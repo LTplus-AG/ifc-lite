@@ -87,7 +87,7 @@ function OptionChrome({ owner, icon: Icon, label, detail, disabled, reason, stat
           <span className="flex max-w-[55%] shrink-0 items-center justify-end gap-2 text-xs text-muted-foreground">
             {categoryLabel && <span className="truncate">{categoryLabel}</span>}
             {state && <span className="shrink-0">{state}</span>}
-            {shortcut && <kbd className="hidden sm:inline-flex h-5 min-w-[20px] items-center justify-center rounded border bg-muted px-1.5 text-xs font-medium shrink-0">
+            {shortcut && <kbd className="hidden sm:inline-flex h-5 min-w-5 items-center justify-center rounded border bg-muted px-1.5 text-xs font-medium shrink-0">
               {shortcutLabel(shortcut)}
             </kbd>}
           </span>

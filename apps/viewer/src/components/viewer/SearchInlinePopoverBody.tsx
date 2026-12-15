@@ -152,11 +152,11 @@ export function SearchPopoverBody({
           className={cn(
             'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors',
             i === highlightIndex
-              ? 'bg-zinc-100 dark:bg-zinc-800'
+              ? 'bg-muted'
               : 'hover:bg-muted',
           )}
         >
-          <span className="shrink-0 rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground dark:bg-zinc-800">
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs uppercase text-muted-foreground">
             {r.typeName}
           </span>
           <span className="min-w-0 flex-1 truncate font-medium">

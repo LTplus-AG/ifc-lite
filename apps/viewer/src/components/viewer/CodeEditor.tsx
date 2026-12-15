@@ -51,22 +51,29 @@ const baseTheme = EditorView.theme({
   },
 });
 
+/** Shell ink and paper (`--ifl-*`, which flip with the theme), so the editor matches the panels around it. */
+const INK = 'var(--ifl-ink)';
+const INK_MUTED = 'var(--ifl-ink-2)';
+const INK_FAINT = 'var(--ifl-ink-3)';
+const PAPER = 'var(--ifl-paper)';
+const LINE = 'var(--ifl-line)';
+
 /** Dark mode colors */
 const darkTheme = EditorView.theme({
-  '&': { color: '#e4e4e7' },
-  '.cm-content': { caretColor: '#e4e4e7' },
-  '.cm-gutters': { color: '#71717a' },
-  '.cm-activeLineGutter': { color: '#e4e4e7' },
+  '&': { color: INK },
+  '.cm-content': { caretColor: INK },
+  '.cm-gutters': { color: INK_FAINT },
+  '.cm-activeLineGutter': { color: INK },
   '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,0.04)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(255,255,255,0.1)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.3)',
   },
-  '.cm-cursor': { borderLeftColor: '#e4e4e7' },
+  '.cm-cursor': { borderLeftColor: INK },
   '.cm-tooltip': {
-    backgroundColor: '#1c1c22',
-    color: '#e4e4e7',
-    border: '1px solid #27272a',
+    backgroundColor: PAPER,
+    color: INK,
+    border: `1px solid ${LINE}`,
     borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
@@ -76,20 +83,20 @@ const darkTheme = EditorView.theme({
 
 /** Light mode colors */
 const lightTheme = EditorView.theme({
-  '&': { color: '#18181b' },
-  '.cm-content': { caretColor: '#18181b' },
-  '.cm-gutters': { color: '#a1a1aa' },
-  '.cm-activeLineGutter': { color: '#52525b' },
+  '&': { color: INK },
+  '.cm-content': { caretColor: INK },
+  '.cm-gutters': { color: INK_FAINT },
+  '.cm-activeLineGutter': { color: INK_MUTED },
   '.cm-activeLine': { backgroundColor: 'rgba(0,0,0,0.03)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(99,102,241,0.15)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.2)',
   },
-  '.cm-cursor': { borderLeftColor: '#18181b' },
+  '.cm-cursor': { borderLeftColor: INK },
   '.cm-tooltip': {
-    backgroundColor: '#ffffff',
-    color: '#18181b',
-    border: '1px solid #e4e4e7',
+    backgroundColor: PAPER,
+    color: INK,
+    border: `1px solid ${LINE}`,
     borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {

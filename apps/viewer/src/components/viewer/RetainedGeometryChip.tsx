@@ -70,7 +70,7 @@ function RetainedGeometryChipBody({ modelId, summary, sourceFile, reload }: {
   // Order 4: after the edit-mode (0), level (1), section (2) and measurements (3) chips.
   return (
     <HudItem region="top-left" order={4}>
-      <HudSurface className="flex max-w-[22rem] items-center px-0.5 py-0.5 text-xs">
+      <HudSurface className="flex max-w-88 items-center px-0.5 py-0.5 text-xs">
         <button type="button" onClick={() => setOpen(true)} title={title} aria-label={t('retainedGeometry.chip.aria')}
           data-retained-chip={state} className="flex min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left hover:bg-accent">
           <Shapes aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

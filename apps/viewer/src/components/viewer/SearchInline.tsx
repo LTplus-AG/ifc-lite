@@ -413,7 +413,7 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
             }}
             onFocus={() => setSearchOpen(true)}
             onKeyDown={handleInputKeyDown}
-            className={cn(hasFilters ? 'pr-[4.5rem]' : 'pr-9', compact && 'h-7 bg-raised text-xs shadow-none')}
+            className={cn(hasFilters ? 'pr-18' : 'pr-9', compact && 'h-7 bg-raised text-xs shadow-none')}
             // Input renders a native input; the combobox role permits its expanded state.
             // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
             role="combobox"

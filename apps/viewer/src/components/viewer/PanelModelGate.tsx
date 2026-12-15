@@ -157,8 +157,8 @@ function NoModelPanelState({ id, onClose }: { id: WorkspacePanelId; onClose: () 
             {local && <Button variant="outline" size="sm" onClick={openFile}>
               {t('viewportLighting.container.emptyState.openButton.open')}
             </Button>}
-            {local && <p className="max-w-[240px] text-2xs text-muted-foreground">{t('panelNoModel.dropHint')}</p>}
-            {hostOpens && <p className="max-w-[240px] text-2xs text-muted-foreground">{t('viewportLighting.container.emptyState.hostOpens.lead')}</p>}
+            {local && <p className="max-w-60 text-2xs text-muted-foreground">{t('panelNoModel.dropHint')}</p>}
+            {hostOpens && <p className="max-w-60 text-2xs text-muted-foreground">{t('viewportLighting.container.emptyState.hostOpens.lead')}</p>}
           </div>
         }
       />

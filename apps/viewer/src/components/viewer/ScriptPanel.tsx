@@ -347,7 +347,7 @@ export function ScriptPanel() {
 
       {/* Delete confirmation dialog */}
       <Dialog open={deleteConfirmId !== null} onOpenChange={(open) => { if (!open) setDeleteConfirmId(null); }}>
-        <DialogContent className="sm:max-w-[400px]">
+        <DialogContent className="sm:max-w-100">
           <DialogHeader>
             <DialogTitle>{t('scriptPanel.deleteDialog.title')}</DialogTitle>
             <DialogDescription>

@@ -46,7 +46,7 @@ export function OpDropdown<T extends string>({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="h-7 min-w-[3.5rem] gap-1 text-xs font-mono">
+        <Button variant="outline" size="sm" className="h-7 min-w-14 gap-1 text-xs font-mono">
           {label(value)}
         </Button>
       </DropdownMenuTrigger>

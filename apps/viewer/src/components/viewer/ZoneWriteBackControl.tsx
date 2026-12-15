@@ -155,7 +155,7 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
     <div className="space-y-1 rounded border-t pt-1.5">
       <div className="flex items-center gap-1">
         <Select value={basis} onValueChange={(v) => setBasis(v as VolumeBasis)}>
-          <SelectTrigger className="h-6 w-[104px] text-2xs" aria-label={t('zonesPanel.writeBack.volumeBasisAriaLabel')}>
+          <SelectTrigger className="h-6 w-26 text-2xs" aria-label={t('zonesPanel.writeBack.volumeBasisAriaLabel')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

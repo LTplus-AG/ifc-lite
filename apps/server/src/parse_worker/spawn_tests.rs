@@ -591,6 +591,9 @@ async fn a_frame_that_keeps_arriving_is_not_stalled() {
 #[cfg(feature = "mimalloc")]
 fn the_allocator_purges_freed_pages_at_once() {
     use crate::parse_worker::cap_alloc::{purge_delay, purge_eagerly};
+    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+        return; // the operator's setting stands
+    }
     assert!(matches!(purge_delay(), Some(10 | 1000)), "not mimalloc's purge delay");
     purge_eagerly();
     assert_eq!(purge_delay(), Some(0));

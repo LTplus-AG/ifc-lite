@@ -165,9 +165,6 @@
         arrow::compute::concat_batches(&schema, batches).unwrap()
     }
 
-    /// The incremental cache writer must produce a blob DECODE-equivalent to
-    /// the one-shot serializer for the same meshes: same schemas, same rows,
-    /// same GLOBAL vertex/index offsets - only the row-group layout differs.
     /// #13710 round 11 (Opus, Astra): the stream's cache fill is held to what
     /// its tables have allocated, not what they have written: a `Vec` grows
     /// by doubling, so the two differ by up to half.
@@ -182,6 +179,9 @@
         assert!(writer.buffered_bytes() > written, "counted what was written, not allocated");
     }
 
+    /// The incremental cache writer must produce a blob DECODE-equivalent to
+    /// the one-shot serializer for the same meshes: same schemas, same rows,
+    /// same GLOBAL vertex/index offsets - only the row-group layout differs.
     #[test]
     fn incremental_writer_matches_one_shot_serializer() {
         let mesh = |id: u32, verts: usize| {

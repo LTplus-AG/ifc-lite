@@ -75,7 +75,7 @@ pub(super) async fn read_frame(
         // The worker cuts batches below this: only one mesh alone gets here.
         return Err(ApiError::MeshTooLarge {
             frame_mb: len.div_ceil(1 << 20),
-            cap_mb: batch_limit.div_ceil(1 << 20),
+            cap_mb: (batch_limit >> 20).max(1),
         });
     }
     let mut payload = vec![0u8; frame_len(len, limit)?];

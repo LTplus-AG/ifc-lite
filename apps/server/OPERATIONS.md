@@ -119,15 +119,19 @@ is held to its limit less the reserve, which is 30% of the limit, at least
 64 MiB and at most half the limit (a 1 GiB limit keeps about 307 MiB). Of the
 reserve:
 
-- A frame gets a sixteenth (about 19 MiB on a 1 GiB limit), so its copies
-  take a little over half. The worker cuts geometry into frames of at most
-  that or 8 MiB, whichever is smaller; only a single mesh can make a larger
-  one, and it is refused with `413 PARSE_MEMORY_LIMIT`, naming the mesh and
-  the frame cap.
+- A frame gets a sixteenth (about 19 MiB on a 1 GiB limit, down to 4 MiB
+  or less on small limits), so its copies take a little over half. The
+  worker cuts geometry into frames of at most that or 8 MiB, whichever is
+  smaller; only a single mesh goes past the cut, and one past the frame cap
+  is refused with `413 PARSE_MEMORY_LIMIT`, naming the mesh and the cap.
 - The cache fill gets a quarter (about 77 MiB), counted by what its buffers
   have allocated. Past it the fill is dropped, that model is not cached, and
   the stream goes on. Finishing the fill copies it once more, after the last
   frame, so it then holds up to half the reserve.
+
+The data model frame of a parquet stream is not in the reserve: it is held
+to the worker's limit, and the server keeps it while it writes it to the
+cache.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

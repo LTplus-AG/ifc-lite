@@ -199,8 +199,11 @@ extern "C" {
 /// resident: measured on Linux at 1 GiB, a parquet stream's server peaked at
 /// 260 MiB instead of 115, and its worker passed its limit (#13710 round 11).
 /// It costs full parses some speed, so only a process under a memory budget
-/// or limit turns it on.
+/// or limit turns it on, and an explicit `MIMALLOC_PURGE_DELAY` wins.
 pub fn purge_eagerly() {
+    if std::env::var_os("MIMALLOC_PURGE_DELAY").is_some() {
+        return;
+    }
     #[cfg(feature = "mimalloc")]
     // SAFETY: setting an option is thread-safe and takes effect from the
     // next purge; any value is valid.

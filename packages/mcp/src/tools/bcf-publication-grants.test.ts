@@ -22,24 +22,23 @@ afterEach(async () => {
   await rm(outbox, { recursive: true, force: true });
 });
 
-function check(bcfPublicationGrants?: readonly string[]) {
+const tool = buildDefaultToolRegistry().get('bcf_publication_check');
+
+async function check(bcfPublicationGrants?: readonly string[]) {
   const ctx: ToolContext = { registry: new InMemoryModelRegistry(), scope: fullScope(), progress: NOOP_PROGRESS,
     log: SILENT_LOGGER, signal: new AbortController().signal, config: { ...DEFAULT_CONFIG, bcfPublicationGrants } };
-  const tool = buildDefaultToolRegistry().get('bcf_publication_check');
   if (!tool) throw new Error('bcf_publication_check is not registered');
-  return Promise.resolve().then(() => tool.handler({ entry_id: 'missing-entry', token_env: 'BCF_GRANT_TEST_TOKEN',
-    capabilities: ['network.fetch:bcf.example.test', 'secret.read:BCF_GRANT_TEST_TOKEN'] }, ctx));
+  return await tool.handler({ entry_id: 'missing-entry', token_env: 'BCF_GRANT_TEST_TOKEN',
+    capabilities: ['network.fetch:bcf.example.test', 'secret.read:BCF_GRANT_TEST_TOKEN'] }, ctx);
 }
 
 it('refuses a caller-requested token_env secret the host did not grant', async () => {
-  for (const grants of [undefined, [], ['secret.read:OTHER_TOKEN'], ['network.fetch:bcf.example.test']]) {
+  for (const grants of [undefined, [], ['secret.read:OTHER_TOKEN'], ['secret.read:*'], ['network.fetch:bcf.example.test']]) {
     await expect(check(grants)).rejects.toMatchObject({
       code: 'PERMISSION_DENIED',
       message: 'the host did not grant secret.read:BCF_GRANT_TEST_TOKEN for BCF publication checks.',
     });
   }
-  // A wildcard host grant is malformed, so the check fails closed.
-  await expect(check(['secret.read:*'])).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
 });
 
 it('reads token_env once the host granted that exact secret', async () => {

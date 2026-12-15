@@ -4,7 +4,6 @@
 
 import { createHash } from 'node:crypto';
 import { parseCapabilities } from '@ifc-lite/extensions';
-import { missingExternalGrants } from '@ifc-lite/flow-nodes';
 import { createNativeBcfWriteGateway } from '@ifc-lite/flow-nodes/bcf-publication-node';
 import type { ToolContext } from '../context.js';
 import { scopeAllows } from '../auth/scope.js';
@@ -87,20 +86,16 @@ const check: Tool = {
     let token: string | undefined;
     if (input.token_env !== undefined) {
       const name = required(input, 'token_env');
-      const requested = parsed.value.filter(capability => capability.raw === `secret.read:${name}`);
-      if (requested.length === 0) {
+      const capability = `secret.read:${name}`;
+      if (!input.capabilities.includes(capability)) {
         throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: 'token_env requires its exact secret.read capability.' });
       }
       // The caller's capability is only a request: the host grants which
       // environment secret this tool may read, before the environment is read.
-      const hostGrants = parseCapabilities(ctx.config.bcfPublicationGrants ?? []);
-      if (!hostGrants.ok) {
-        throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'the host has malformed BCF publication grants.' });
-      }
-      if (missingExternalGrants(requested, hostGrants.value).length > 0) {
+      if (!ctx.config.bcfPublicationGrants?.includes(capability)) {
         throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED,
-          message: `the host did not grant secret.read:${name} for BCF publication checks.`,
-          hint: `The server operator can grant it with --bcf-grant secret.read:${name}.` });
+          message: `the host did not grant ${capability} for BCF publication checks.`,
+          hint: `The server operator can grant it with --bcf-grant ${capability}.` });
       }
       token = process.env[name]?.trim();
       if (!token) {

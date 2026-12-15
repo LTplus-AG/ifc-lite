@@ -59,7 +59,7 @@ fn loop_area(loop_: &[Point2<f64>]) -> f64 {
 fn simplify_thin_annular_sector_stays_simple_and_area_preserving() {
     // Regression for issue #820 *and* the silent-area-distortion class the
     // review flagged. A thin curved wall has a feature size (its thickness)
-    // far below the bbox diagonal; the thickness-capped RDP epsilon must
+    // far below the bbox diagonal; skipping thin, doubling-back loops must
     // keep every simplification both topologically simple (no folded-flap
     // seam) and area-faithful. The first row is the real fixture's
     // proportions (r=12000, 100 mm, 240°); the rest are the thicker/shorter
@@ -410,4 +410,26 @@ fn rdp_measures_against_short_chords_perpendicularly() {
     let pts = [Point2::new(0.0, 0.0), Point2::new(5e-9, 3e-9), Point2::new(1e-8, 0.0)];
     // Perpendicular distance is 3e-9, below epsilon: the middle point goes.
     assert_eq!(rdp_simplify_open(&pts, 4e-9).len(), 2);
+}
+
+/// #13373. Mean spacing alone misses the straight chord closing a densely
+/// sampled arc. The implicit closing edge matters even without a repeated tip.
+#[test]
+fn a_long_closing_chord_preserves_a_dense_profile_in_both_windings_13373() {
+    let ring: Vec<_> = (0..128)
+        .map(|i| {
+            let a = std::f64::consts::TAU * f64::from(i) / 128.;
+            Point2::new(a.cos(), a.sin())
+        })
+        .collect();
+    assert!(simplify_smooth_curve_polyline(&ring, 1.).len() < ring.len());
+
+    let mut arc = ring[..=112].to_vec();
+    for _ in 0..2 {
+        assert_eq!(simplify_smooth_curve_polyline(&arc, 1.), arc);
+        let mut closed = arc.clone();
+        closed.push(arc[0]);
+        assert_eq!(simplify_smooth_curve_polyline(&closed, 1.), closed);
+        arc.reverse();
+    }
 }

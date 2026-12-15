@@ -13,7 +13,7 @@ import { discoverOracles, oracleArgs } from './revert-oracle-discover.mjs';
 import { ciMirrorGates, UI_DRIFT } from './lib/pre-handoff-ci-mirror.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
-export function gateCommands(base) {
+export function gateCommands(base, tip) {
   return [
     { name: 'source-text-assertions', args: ['scripts/check-source-text-assertions.mjs', '--base', base], deps: ['typescript'] },
     { name: 'icon-standard', args: ['scripts/check-icon-standard.mjs'] },
@@ -24,7 +24,7 @@ export function gateCommands(base) {
     { name: 'ci-aggregate-coverage', args: ['scripts/check-ci-aggregate-coverage.mjs'] },
     { name: 'workflow-report-paths', args: ['scripts/check-workflow-report-paths.mjs'], deps: ['yaml'] },
     { name: 'agents-md-size', args: ['scripts/check-agents-md-size.mjs'] },
-    { name: 'silent-revert', args: ['scripts/check-silent-revert.mjs', '--base', base] },
+    { name: 'silent-revert', args: ['scripts/check-silent-revert.mjs', '--base', tip] },
     { name: 'no-retained-evidence', args: ['scripts/check-no-retained-evidence.mjs', '--base', base] },
     { name: 'license-headers', args: ['scripts/add-license-headers.mjs', '--check'] },
     { name: 'pr-review-signal lanes', args: ['--test', '--test-name-pattern=the REAL test.yml derives', 'scripts/lib/pr-review-signal.test.mjs'] },
@@ -130,26 +130,69 @@ export function oraclePrerequisites(root, oracle, base, contrastBrowser = probeC
   return missing.size ? `unavailable prerequisites: ${[...missing].join(', ')}` : null;
 }
 
+/** Where pre-handoff fetches main: a per-worktree ref, so the tip never comes
+ *  from FETCH_HEAD (which any other fetch may rewrite) and pre-handoff runs in
+ *  sibling worktrees cannot race on it. */
+export const FETCHED_MAIN = 'refs/worktree/pre-handoff/origin-main';
+
+/**
+ * Pin the base to SHAs once. `origin/main` is only as fresh as the checkout's
+ * fetch refspec: on fleet mirrors `git fetch origin main` left it stale, and
+ * `stale...HEAD` then pulled unrelated main commits into the oracle's revert
+ * set (a false OBSERVED). So main is fetched with an explicit refspec into
+ * FETCHED_MAIN and read from there.
+ * Both refs are fully qualified: a bare `main` fetch source resolves a tag
+ * named `main` before the branch, and a bare `origin/main` resolves a local
+ * branch named `origin/main` before the remote-tracking ref.
+ * The fetch is bounded and never prompts for HTTPS credentials, so an
+ * unreachable remote falls back to the local ref instead of hanging the
+ * handoff; `stale` then carries the reason for the results table.
+ * Returns the merge base (diff-scoped gates, oracle) and the base tip
+ * (silent-revert merges against the tip), or null when either is unresolvable.
+ */
+export function resolveFetchedBase(root, ref, git = (args) => spawnSync('git', args, {
+  cwd: root, encoding: 'utf8', timeout: 60000,
+  env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+})) {
+  const sha = (args) => { const r = git(args); return r.status === 0 ? r.stdout.trim() || null : null; };
+  const isOriginMain = ref === 'origin/main';
+  let tip = null, stale = null;
+  if (isOriginMain) {
+    const fetch = git(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/main:${FETCHED_MAIN}`]);
+    if (fetch.status === 0) tip = sha(['rev-parse', '--verify', '--quiet', `${FETCHED_MAIN}^{commit}`]);
+    else {
+      const why = fetch.error?.message ?? (fetch.signal ? `killed by ${fetch.signal}` : fetch.stderr?.trim().split('\n')[0] || `exit ${fetch.status}`);
+      stale = `git fetch origin main failed (${why}); diffed against the local refs/remotes/origin/main, which may be stale`;
+      console.warn(`Pre-handoff: ${stale}.`);
+    }
+  }
+  tip ??= sha(['rev-parse', '--verify', '--quiet', `${isOriginMain ? 'refs/remotes/origin/main' : ref}^{commit}`]);
+  const mergeBase = tip && sha(['merge-base', 'HEAD', tip]);
+  return mergeBase ? { tip, mergeBase, stale } : null;
+}
+
 export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL('..', import.meta.url)), commands = gateCommands) {
-  let base = 'origin/main';
+  let ref = 'origin/main';
   if (argv.length) {
     if (argv.length !== 2 || argv[0] !== '--base' || !argv[1]) throw new Error('Usage: node scripts/pre-handoff.mjs [--base origin/main]');
-    base = argv[1];
+    ref = argv[1];
   }
   // A dirty/untracked manifest would otherwise silently escape HEAD discovery.
   const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim();
   if (status) throw new Error('Commit local changes before pre-handoff; mutation checks require a clean tree.');
-  const baseMissing = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], { cwd: root }).status === 0
-    ? null : `${base} not found; run git fetch origin main`;
+  const resolved = resolveFetchedBase(root, ref);
+  const baseMissing = resolved ? null : `${ref} not found or shares no history with HEAD; fetch it (git fetch origin +refs/heads/main:refs/remotes/origin/main) or deepen a shallow clone`;
+  const base = resolved?.mergeBase ?? ref;
+  const tip = resolved?.tip ?? ref;
   const diff = baseMissing ? [] : execFileSync('git', ['diff', '--name-only', '-z', `${base}...HEAD`], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
   console.log(baseMissing ? `Pre-handoff: ${baseMissing}; diff-scoped gates are skipped.`
-    : `Pre-handoff: ${diff.length} changed paths vs ${base}; global CI invariants scan their full input scope.`);
+    : `Pre-handoff: ${diff.length} changed paths vs ${ref} (merge base ${base.slice(0, 12)}, tip ${tip.slice(0, 12)}); global CI invariants scan their full input scope.`);
   let oracles = [], discoveryError;
   if (!baseMissing) {
     try { oracles = discoverOracles(root, base); }
     catch (error) { discoveryError = error.message; }
   }
-  const results = runGates(root, commands(base).map((gate) => (baseMissing && gate.args.includes(base) ? { ...gate, unavailable: baseMissing } : gate)));
+  const results = runGates(root, commands(base, tip).map((gate) => (baseMissing && gate.args.includes(base) ? { ...gate, unavailable: baseMissing } : gate)));
   results.push(baseMissing ? { gate: 'oracle discovery', result: 'SKIPPED', detail: baseMissing }
     : { gate: 'oracle discovery', result: discoveryError ? 'FAIL' : 'PASS', detail: discoveryError ?? `${oracles.length} added manifests` });
   for (const oracle of oracles) {
@@ -181,6 +224,8 @@ export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL(
   results.push(...runGates(root, mirror));
   // Every diff-scoped gate above is SKIPPED without a base; that is not a passing handoff.
   if (baseMissing) results.push({ gate: 'base', result: 'FAIL', detail: baseMissing });
+  // A stale base is the bug this resolution exists for; never let it pass unseen.
+  else if (resolved.stale) results.push({ gate: 'base', result: 'WARN', detail: resolved.stale });
   console.table(results);
   return results.some((row) => row.result === 'FAIL') ? 1 : 0;
 }

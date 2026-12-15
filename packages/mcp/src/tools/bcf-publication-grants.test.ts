@@ -42,8 +42,11 @@ it('refuses a caller-requested token_env secret the host did not grant', async (
 });
 
 it('reads token_env once the host granted that exact secret', async () => {
-  // The grant passes; the unknown entry then fails in the gateway, not on authorization.
-  const error = await check(['secret.read:BCF_GRANT_TEST_TOKEN']).catch((e: unknown) => e);
-  expect(error).toBeInstanceOf(Error);
-  expect(error).not.toMatchObject({ code: 'PERMISSION_DENIED' });
+  const granted = ['secret.read:BCF_GRANT_TEST_TOKEN'];
+  // Past authorization the environment is read: an unset variable is reported...
+  vi.stubEnv('BCF_GRANT_TEST_TOKEN', '');
+  await expect(check(granted)).rejects.toMatchObject({ code: 'INVALID_INPUT', message: 'token_env must name a set nonempty secret.' });
+  // ...and a set one lets the check reach the gateway, which refuses the unknown entry.
+  vi.stubEnv('BCF_GRANT_TEST_TOKEN', 'host-bearer-token');
+  await expect(check(granted)).rejects.toThrow('BCF publication refused: invalid entry id');
 });

@@ -1,5 +1,32 @@
 # @ifc-lite/ifcx
 
+## 5.0.0
+
+### Major Changes
+
+- [#13344](https://github.com/LTplus-AG/ifc-lite/pull/13344) [`f5e4ccc`](https://github.com/LTplus-AG/ifc-lite/commit/f5e4ccc449ec74332cd4cd05e29979882dab5982) Thanks [@louistrue](https://github.com/louistrue)! - Keep the stored geometry and report invalid type overrides, inherited key conflicts and mismatched baked mesh digests before dispatching parametric evaluation.
+  
+  **Breaking change** — IFCX composition and `PathEntry.hierarchicalPaths` now enforce expansion limits. Excessive template or nested alias expansion can raise `RangeError` during composition. Reading a very large alias list can also raise `RangeError` instead of returning an incomplete list. For a known path, use `pathIndex.resolvePath(path)` to avoid enumerating aliases. See the parsing guide for the limits.
+
+### Minor Changes
+
+- [#13219](https://github.com/LTplus-AG/ifc-lite/pull/13219) [`5d0dac3`](https://github.com/LTplus-AG/ifc-lite/commit/5d0dac3c6fb74b97c873fe82a1ef522e1c61d040) Thanks [@louistrue](https://github.com/louistrue)! - Allow IFCX parsing and overlay composition to evaluate stale parametric geometry through an injected evaluator. Add a browser worker adapter for the IFCX parameter slice.
+
+### Patch Changes
+
+- [#13269](https://github.com/LTplus-AG/ifc-lite/pull/13269) [`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f) Thanks [@louistrue](https://github.com/louistrue)! - Replace untyped `any` annotations with structural and ambient types across `server-client`, `export`, and `parser`, document an intentional catch swallow in `sdk`, and remove unused imports/locals across the touched packages.
+
+- [#13437](https://github.com/LTplus-AG/ifc-lite/pull/13437) [`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers and types that nothing outside their module uses, and delete the helpers that have no callers. The public API surface is unchanged.
+
+- [#13389](https://github.com/LTplus-AG/ifc-lite/pull/13389) [`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969) Thanks [@louistrue](https://github.com/louistrue)! - Drop dependencies that nothing imports: `@ifc-lite/spatial` (and a duplicate `@ifc-lite/export` devDependency) from `@ifc-lite/sdk`, `@ifc-lite/cache` from `@ifc-lite/cli`, `@ifc-lite/create` from the viewer HTML package, and unused dev tooling from `@ifc-lite/encoding` and `@ifc-lite/ifcx`. No exports or runtime behaviour change.
+
+- [#13188](https://github.com/LTplus-AG/ifc-lite/pull/13188) [`08ca21d`](https://github.com/LTplus-AG/ifc-lite/commit/08ca21d119cb93d26516d854367f03f339f8ce04) Thanks [@louistrue](https://github.com/louistrue)! - Prepare the internal IFCX evaluator seam and detect stale parametric bake stamps using the composed inputs hash.
+- Updated dependencies [[`1634098`](https://github.com/LTplus-AG/ifc-lite/commit/1634098595b550d37751a0a7f3c4395edc444f28), [`3443736`](https://github.com/LTplus-AG/ifc-lite/commit/3443736ac53f3d8210c0368a3396d1202f06f035), [`f15d032`](https://github.com/LTplus-AG/ifc-lite/commit/f15d032ac96f06992497f6b361284d901415804b), [`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca), [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196), [`5a02f88`](https://github.com/LTplus-AG/ifc-lite/commit/5a02f88eb60c55568aab2c1d7c6ae992adac63cd), [`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`6471664`](https://github.com/LTplus-AG/ifc-lite/commit/6471664175db76e0f006123be8a2f660d28cd2aa), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`64e223b`](https://github.com/LTplus-AG/ifc-lite/commit/64e223b12ee4742c770c2db24cd2e9223f4868a8), [`43d042c`](https://github.com/LTplus-AG/ifc-lite/commit/43d042cb6c82add0896c99c7eec72410833b61c6), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`2726dff`](https://github.com/LTplus-AG/ifc-lite/commit/2726dff972967f2d88683524a45c631f78e83d49), [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10), [`50c84cd`](https://github.com/LTplus-AG/ifc-lite/commit/50c84cda008ea4620cd6008e26ec85107bd9cfb5), [`dfee76a`](https://github.com/LTplus-AG/ifc-lite/commit/dfee76a6d44f81b6c69bbc6c6a568e6c8d798393), [`b762f15`](https://github.com/LTplus-AG/ifc-lite/commit/b762f15a12192ee176a7fcee62e02400ba04da3c), [`aac5344`](https://github.com/LTplus-AG/ifc-lite/commit/aac5344c696ecc0929bb66bdd44ddd7eab49768f), [`6c17d9a`](https://github.com/LTplus-AG/ifc-lite/commit/6c17d9a1c8e0ac2bba997cc444e58d68f8315321), [`3d09589`](https://github.com/LTplus-AG/ifc-lite/commit/3d09589346142e95cd25ae8d6a4e25188602c858)]:
+  - @ifc-lite/mutations@5.0.0
+  - @ifc-lite/pointcloud@0.16.1
+  - @ifc-lite/data@7.2.1
+  - @ifc-lite/encoding@2.5.1
+
 ## 4.8.1
 
 ### Patch Changes

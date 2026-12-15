@@ -89,7 +89,7 @@ function safeIsDir(path) {
 
 /**
  * Fail closed on an unreadable directory, same reasoning as
- * `check-module-size.mjs`'s `walk`: a gate that skips what it cannot read
+ * `lib/module-size-measure.mjs`'s `walk`: a gate that skips what it cannot read
  * reports success having looked at less than it claims.
  *
  * Directory SYMLINKS are deliberately NOT followed (review, #4973): a

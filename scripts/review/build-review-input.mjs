@@ -98,8 +98,8 @@ import {
   retrievalFailed,
   retrievalFailedMessage,
   SHALLOW_CHECKOUT_REMEDY,
-  MAX_PROMPT_BYTES,
 } from './build-context-pack.mjs';
+import { MAX_PROMPT_BYTES } from './lib/prompt-budget.mjs';
 import { gh, GhError } from '../lib/gh.mjs';
 import { addedLineRanges } from './lib/patch-lines.mjs';
 import { fitFilesToPrompt } from './lib/prompt-fit.mjs';

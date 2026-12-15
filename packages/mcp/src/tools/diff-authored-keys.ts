@@ -30,7 +30,7 @@ export interface FingerprintAdapterOptions {
 }
 
 /** Prefix on a fingerprint key taken from an authored property rather than a GlobalId. */
-export const AUTHORED_KEY_PREFIX = 'prop:';
+const AUTHORED_KEY_PREFIX = 'prop:';
 
 /**
  * A collision found on either revision invalidates that authored value on

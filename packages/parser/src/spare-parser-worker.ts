@@ -20,7 +20,7 @@
  */
 
 /** Request id of the warm parse; real requests use `parse_<time>_<n>`. */
-export const WARM_PARSE_ID = 'spare-warm-parse';
+const WARM_PARSE_ID = 'spare-warm-parse';
 
 interface Spare {
   worker: Worker;

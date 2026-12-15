@@ -1,5 +1,11 @@
 # @ifc-lite/oci
 
+## 0.3.1
+
+### Patch Changes
+
+- [#13475](https://github.com/LTplus-AG/ifc-lite/pull/13475) [`0cdbb9f`](https://github.com/LTplus-AG/ifc-lite/commit/0cdbb9ff2d01d10511543741301b1f2d6bd4395d) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete the few helpers with no callers. The public API surface is unchanged.
+
 ## 0.3.0
 
 ### Minor Changes

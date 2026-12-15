@@ -615,9 +615,7 @@ function ViewportContainerLive() {
 
   return (
     <div
-      className={showEmptyState
-        ? 'relative h-full w-full bg-zinc-50 dark:bg-[#111219] text-zinc-900 dark:text-zinc-50 overflow-hidden'
-        : 'relative h-full w-full bg-zinc-50 overflow-hidden'}
+      className={`relative h-full w-full overflow-hidden ${showEmptyState ? 'bg-background text-foreground' : 'bg-canvas'}`}
       data-viewport
     >
       {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
@@ -690,7 +688,7 @@ function ViewportContainerLive() {
 
         {/* Drop overlay — full window, since the whole window is the drop target (#5845) */}
         {isDragging && createPortal(
-          <div className="pointer-events-none fixed inset-0 z-50 bg-primary/10 backdrop-blur-[2px] flex items-center justify-center p-8">
+          <div className="pointer-events-none fixed inset-0 z-(--z-modal) bg-primary/10 backdrop-blur-[2px] flex items-center justify-center p-8">
             <div className="border-4 border-dashed border-primary bg-popover/90 p-12 max-w-2xl w-full text-center shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] dark:shadow-[8px_8px_0px_0px_rgba(255,255,255,1)] transition-all">
               <Upload className="h-20 w-20 mx-auto text-primary mb-6" />
               <p className="text-3xl font-black uppercase tracking-tight text-primary">{t('viewportLighting.container.emptyState.dropOverlay.title')}</p>
@@ -701,7 +699,7 @@ function ViewportContainerLive() {
 
         {/* WebGPU Not Supported Banner — compact on mobile; tokens, not the hard-coded Tokyo Night hex (#5504). */}
         {!webgpu.checking && !webgpu.supported && (
-          <div className="absolute top-0 left-0 right-0 z-40 max-h-[40vh] overflow-auto">
+          <div className="absolute top-0 left-0 right-0 z-(--z-float) max-h-[40vh] overflow-auto">
             {/* Hazard stripes background */}
             <div
               className="absolute inset-0 opacity-10"
@@ -772,7 +770,7 @@ function ViewportContainerLive() {
             beyond scroll reach (the logo used to vanish under the toolbar
             on short viewports). Instead an inner min-h-full column centers
             when there is room and grows scrollably from the top when not. */}
-        <div className={`absolute inset-0 z-10 overflow-auto px-4 pb-4 pt-16 md:p-8 ${!webgpu.checking && !webgpu.supported ? 'pt-[min(40vh,14rem)] md:pt-[min(40vh,14rem)]' : ''}`}>
+        <div className={`absolute inset-0 z-(--z-scene) overflow-auto px-4 pb-4 pt-16 md:p-8 ${!webgpu.checking && !webgpu.supported ? 'pt-[min(40vh,14rem)] md:pt-[min(40vh,14rem)]' : ''}`}>
           <div className="min-h-full w-full flex flex-col items-center justify-center">
 
           {/* The start screen — its own modules (#5119) so this file's
@@ -792,7 +790,7 @@ function ViewportContainerLive() {
       {scanRunActive && <Suspense fallback={null}><ScanDetectionOverlay /></Suspense>}
       {/* Drop overlay for a loaded file - "Add Model"; `status-ok` (tokens, #5504) sets it apart from the plain overlay above. */}
       {isDragging && createPortal(
-        <div className="pointer-events-none fixed inset-0 z-50 bg-status-ok/10 backdrop-blur-[2px] flex items-center justify-center">
+        <div className="pointer-events-none fixed inset-0 z-(--z-modal) bg-status-ok/10 backdrop-blur-[2px] flex items-center justify-center">
           <div className="bg-background border-4 border-dashed border-status-ok p-8 shadow-2xl">
             <div className="text-center">
               <Plus className="h-12 w-12 mx-auto text-status-ok mb-4" />

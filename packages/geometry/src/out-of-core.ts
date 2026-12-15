@@ -170,7 +170,7 @@ export interface SparseFetchStats {
  * Default merge rule. A read is served from memory, so the gap only trades install calls against
  * copying bytes nobody asked for.
  */
-export const DEFAULT_READ_PLAN: ReadPlanOptions = { gapBytes: 512, maxReadBytes: 2 * 1024 * 1024 };
+const DEFAULT_READ_PLAN: ReadPlanOptions = { gapBytes: 512, maxReadBytes: 2 * 1024 * 1024 };
 
 /**
  * `sparseInstall`, with the whole-file path's answer to a runtime that refuses a view over shared

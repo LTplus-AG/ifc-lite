@@ -314,7 +314,8 @@ function ensureWithinRoots(absolute: string, roots: string[]): void {
 }
 
 function isWithinRoot(absolute: string, root: string): boolean {
-  return absolute === root || absolute.startsWith(root + sep);
+  // A filesystem root ('/', 'C:\\') already ends in the separator (#13674).
+  return absolute === root || absolute.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 function rejectIfSensitiveHome(absolute: string): void {

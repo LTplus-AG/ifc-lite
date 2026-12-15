@@ -10,7 +10,7 @@
  */
 
 import type { Ray, Vec3 } from './raycaster.js';
-import type { MagneticSnapResult, SnapOptions, SnapTarget } from './snap-detector.js';
+import type { SnapOptions, SnapTarget } from './snap-detector.js';
 import { screenToWorldRadius } from './snap-geometry-utils.js';
 import type { PickClipState, PickOptions } from './types.js';
 import { clipIsActive, pointClipped } from './scene-raycaster.js';
@@ -204,18 +204,4 @@ export function queryPointClouds(
     }
   }
   return best;
-}
-
-/** A released (non-locked) edge-lock result, used whenever a point-cloud
- *  snap wins — point snapping has no edge-lock concept of its own. */
-export function releasedEdgeLock(): MagneticSnapResult['edgeLock'] {
-  return {
-    edge: null,
-    meshExpressId: null,
-    edgeT: 0,
-    shouldLock: false,
-    shouldRelease: true,
-    isCorner: false,
-    cornerValence: 0,
-  };
 }

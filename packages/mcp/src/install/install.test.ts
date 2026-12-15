@@ -285,6 +285,12 @@ describe('ifc-lite-mcp install: existing configs', () => {
     expect(install(['--client', 'cursor', 'b/m.ifc', '--', '--allow', 'b'], io)).toBe(0);
   });
 
+  it('--allow / admits every model below the filesystem root (#13674)', () => {
+    const io = fakeIo();
+    expect(install(['--client', 'cursor', 'a/m.ifc', '--', '--allow', '/'], io)).toBe(0);
+    expect(io.stderr).not.toContain('outside every --allow root');
+  });
+
   it('an HTTP entry in a conflict shows its origin, never its headers', () => {
     const io = fakeIo();
     io.files.set(path, JSON.stringify({ mcpServers: { 'ifc-lite': { url: 'https://h.example/mcp?key=sk', headers: { Authorization: 'Bearer sk' } } } }));

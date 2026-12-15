@@ -1,0 +1,34 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * `keepaliveIntervalMs` is validated at startup: a period that cannot clear
+ * the client's 30 s watchdog with margin (over 25 s), or one `setInterval`
+ * would coerce to ~1 ms (0, negative, non-finite), refuses to start instead
+ * of looking configured while connections drop. No test covered it.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { startCollabServer, type CollabServerHandle } from '../src/server.js';
+import { MemoryPersistence } from '../src/persistence.js';
+
+let handle: CollabServerHandle | null = null;
+afterEach(async () => {
+  await handle?.stop();
+  handle = null;
+});
+
+const start = (keepaliveIntervalMs: number) =>
+  startCollabServer({ port: 0, persistence: new MemoryPersistence(), keepaliveIntervalMs });
+
+describe('startCollabServer keepaliveIntervalMs', () => {
+  it('starts with the 25 s ceiling itself', async () => {
+    handle = await start(25_000);
+    expect(handle.url).toMatch(/^ws:\/\//);
+  });
+
+  it.each([25_001, 0, -1, Number.NaN])('refuses %d', async (ms) => {
+    await expect(start(ms)).rejects.toThrow(/keepaliveIntervalMs must be a finite number in \(0, 25000\]/);
+  });
+});

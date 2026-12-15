@@ -23,6 +23,9 @@ const { fullScope } = await import('./auth/scope.js');
 
 /** A helper that never answers, like one blocked opening a FIFO. */
 const HUNG = 'setInterval(() => {}, 1000);';
+const TWO_HOURS_AGO = new Date(Date.now() - 2 * 60 * 60 * 1000);
+/** Named as the helper names its temps, so the reaper considers it. */
+const HELPER_TEMP_NAME = '.ifclite-0123456789abcdef01234567.tmp';
 
 describe('safe write helper lifecycle (#13675)', () => {
   let scratch: string;
@@ -39,11 +42,16 @@ describe('safe write helper lifecycle (#13675)', () => {
     otherTemp = undefined;
   });
 
-  const ctx = (signal = new AbortController().signal) => ({
-    config: { allowedPaths: [scratch] },
+  const ctx = (signal = new AbortController().signal, allowedPaths = [scratch]) => ({
+    config: { allowedPaths },
     registry: { list: () => [] },
     signal,
   });
+  const checkpointCtx = (registry: unknown, allowedPaths: string[] | undefined) => ({
+    registry, scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
+    signal: new AbortController().signal,
+    config: { ...DEFAULT_CONFIG, allowedPaths },
+  }) as never;
 
   it('cancels a write mid-payload and leaves no partial file', async () => {
     // The helper starts reading late, so most of the body is still unsent when the call is cancelled.
@@ -122,29 +130,27 @@ describe('safe write helper lifecycle (#13675)', () => {
   }, 10_000);
 
   it.skipIf(process.platform === 'win32')('never reaps the destination even when its name looks like a temp', async () => {
-    const target = join(scratch, '.ifclite-0123456789abcdef01234567.tmp');
+    const target = join(scratch, HELPER_TEMP_NAME);
     await writeFile(target, 'previous');
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    await utimes(target, twoHoursAgo, twoHoursAgo);
+    await utimes(target, TWO_HOURS_AGO, TWO_HOURS_AGO);
     await expect(writeOutputFile(target, 'new', ctx(), { exclusive: true })).rejects.toMatchObject({ code: 'EEXIST' });
     expect(await readFile(target, 'utf-8')).toBe('previous');
   });
 
-  it.skipIf(process.platform === 'win32')('reaps nothing beside a file that is the only allowed root', async () => {
-    const target = join(scratch, 'out.ifc');
-    const stale = join(scratch, '.ifclite-0123456789abcdef01234567.tmp');
-    await writeFile(target, 'old');
-    await writeFile(stale, 'x');
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    await utimes(stale, twoHoursAgo, twoHoursAgo);
-    await writeOutputFile(target, 'new', { config: { allowedPaths: [target] }, registry: { list: () => [] } });
-    expect(await readFile(target, 'utf-8')).toBe('new');
-    expect(await readFile(stale, 'utf-8')).toBe('x');
-  });
+  it.skipIf(process.platform === 'win32').each([true, false])(
+    'reaps nothing beside a file that is the only allowed root (file exists: %s)', async (exists) => {
+      const target = join(scratch, 'out.ifc');
+      const stale = join(scratch, HELPER_TEMP_NAME);
+      if (exists) await writeFile(target, 'old');
+      await writeFile(stale, 'x');
+      await utimes(stale, TWO_HOURS_AGO, TWO_HOURS_AGO);
+      await writeOutputFile(target, 'new', ctx(undefined, [target]));
+      expect(await readFile(target, 'utf-8')).toBe('new');
+      expect(await readFile(stale, 'utf-8')).toBe('x');
+    });
 
   it.skipIf(process.platform === 'win32')('removes temporary files a killed helper left, and only those', async () => {
-    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    const stale = ['.ifclite-0123456789abcdef01234567.tmp', 'out.ifc.4242.01234567-89ab-cdef-0123-456789abcdef.tmp'];
+    const stale = [HELPER_TEMP_NAME, 'out.ifc.4242.01234567-89ab-cdef-0123-456789abcdef.tmp'];
     const kept = [
       '.ifclite-fedcba9876543210fedcba98.tmp', // fresh: a write may still be streaming into it
       '.ifclite-0123456789abcdef01234567.old', // may hold the only copy of an output
@@ -153,11 +159,11 @@ describe('safe write helper lifecycle (#13675)', () => {
     ];
     for (const name of [...stale, ...kept]) {
       await writeFile(join(scratch, name), 'x');
-      if (name !== kept[0]) await utimes(join(scratch, name), twoHoursAgo, twoHoursAgo);
+      if (name !== kept[0]) await utimes(join(scratch, name), TWO_HOURS_AGO, TWO_HOURS_AGO);
     }
     // An aged link with a temp name is not a file the helper made: keep it.
     await symlink(join(scratch, 'notes.tmp'), join(scratch, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp'));
-    await lutimes(join(scratch, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp'), twoHoursAgo, twoHoursAgo);
+    await lutimes(join(scratch, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp'), TWO_HOURS_AGO, TWO_HOURS_AGO);
     await writeOutputFile(join(scratch, 'out.ifc'), 'new', ctx());
     expect((await readdir(scratch)).sort()).toEqual(
       [...kept, '.ifclite-aaaaaaaaaaaaaaaaaaaaaaaa.tmp', 'out.ifc'].sort());
@@ -183,13 +189,8 @@ describe('safe write helper lifecycle (#13675)', () => {
     vi.stubEnv('TMP', process.env.TMPDIR);
     vi.stubEnv('TEMP', process.env.TMPDIR);
     let models = [{ filePath: join(scratch, 'model.ifc') }];
-    const toolCtx = {
-      registry: Object.assign(new InMemoryModelRegistry(), { list: () => models }),
-      scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
-      signal: new AbortController().signal,
-      config: { ...DEFAULT_CONFIG, allowedPaths: undefined },
-    };
-    const store = new SafeCheckpointStore(join(scratch, 'review.json'), toolCtx as never);
+    const registry = Object.assign(new InMemoryModelRegistry(), { list: () => models });
+    const store = new SafeCheckpointStore(join(scratch, 'review.json'), checkpointCtx(registry, undefined));
     // Unloaded before the store's first use, as when a flow pauses later.
     models = [];
     await expect(store.read('missing')).resolves.toBeNull();
@@ -202,14 +203,9 @@ describe('safe write helper lifecycle (#13675)', () => {
       await chmod(locked, 0o000);
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
-        const toolCtx = {
-          registry: new InMemoryModelRegistry(),
-          scope: fullScope(), progress: NOOP_PROGRESS, log: SILENT_LOGGER,
-          signal: new AbortController().signal,
-          config: { ...DEFAULT_CONFIG, allowedPaths: [join(locked, 'root')] },
-        };
         // `scratch` is under the default temp-dir root, which must not come back.
-        const store = new SafeCheckpointStore(join(scratch, 'review.json'), toolCtx as never);
+        const store = new SafeCheckpointStore(join(scratch, 'review.json'),
+          checkpointCtx(new InMemoryModelRegistry(), [join(locked, 'root')]));
         await expect(store.read('missing')).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
       } finally {
         warn.mockRestore();

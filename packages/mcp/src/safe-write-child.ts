@@ -158,15 +158,14 @@ async function createExclusive(config, payload) {
   const temp = tempName('.tmp');
   await writeNew(temp, payload, config.mode == null ? 0o666 : config.mode);
   try {
-    try {
-      fs.linkSync(temp, config.leaf);
-    } catch (error) {
-      if (error && error.code === 'EEXIST') refuseExisting(config.leaf);
-      // A filesystem without hard links (FAT, some shares): an exclusive copy
-      // still never replaces an entry or follows a link.
-      if (!error || !['EPERM', 'ENOTSUP', 'ENOSYS', 'EOPNOTSUPP'].includes(error.code)) throw error;
-      fs.copyFileSync(temp, config.leaf, fs.constants.COPYFILE_EXCL);
-    }
+    fs.linkSync(temp, config.leaf);
+  } catch (error) {
+    if (error && error.code === 'EEXIST') refuseExisting(config.leaf);
+    // A filesystem without hard links (FAT, some shares): an exclusive copy
+    // still never replaces an entry or follows a link, though a kill during
+    // the copy can leave a partial file there.
+    if (!error || !['EPERM', 'ENOTSUP', 'ENOSYS', 'EOPNOTSUPP'].includes(error.code)) throw error;
+    fs.copyFileSync(temp, config.leaf, fs.constants.COPYFILE_EXCL);
   } finally {
     // swallow-ok: the output is in place or the link error propagates; a stale temp is reaped later.
     try { fs.unlinkSync(temp); } catch { /* swallow-ok */ }

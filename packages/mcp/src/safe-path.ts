@@ -56,7 +56,7 @@ export interface PathContext {
  * everything; it never falls back to the default workspace roots.
  */
 export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
-  return { config: ctx.config, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
+  return { config: {}, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
 }
 
 /**
@@ -130,18 +130,19 @@ export async function prepareSafeWritePath(
     .sort((a, b) => b.length - a.length);
 
   for (const root of candidates) {
+    // The target is the allowed root itself, so its folder is not allowed:
+    // the swap may stage a temp there, but the helper must not reap it.
+    const fileRoot = canonical === root;
     const rootStat = await lstatIfPresent(root);
     if (!rootStat) {
       // An absent configured root has no descriptor yet. Retain its closest
       // existing ancestor and let the child create only the exact downward
       // components that lead to the approved target.
-      return writePlan(canonical, await closestExistingDirectory(dirname(root)));
+      return writePlan(canonical, await closestExistingDirectory(dirname(root)), fileRoot);
     }
     if (rootStat.isSymbolicLink()) continue;
     if (rootStat.isDirectory()) return writePlan(canonical, root);
-    // The swap stages a sibling temp in the file's folder, which is not itself
-    // allowed: never reap other files there.
-    if (canonical === root && rootStat.isFile()) return { ...await writePlan(canonical, dirname(root)), fileRoot: true };
+    if (fileRoot && rootStat.isFile()) return writePlan(canonical, dirname(root), true);
   }
 
   throw new ToolExecutionError({
@@ -232,9 +233,10 @@ async function resolveSafePathWithRoots(
   }
 }
 
-async function writePlan(path: string, anchor: string): Promise<SafeWritePlan> {
+async function writePlan(path: string, anchor: string, fileRoot = false): Promise<SafeWritePlan> {
   const anchorStat = await verifiedDirectoryStat(anchor);
-  return buildSafeWritePlan(path, anchor, anchorStat, await lstatIfPresent(path));
+  const plan = buildSafeWritePlan(path, anchor, anchorStat, await lstatIfPresent(path));
+  return fileRoot ? { ...plan, fileRoot } : plan;
 }
 
 /** Loaded sources are read-only even inside an explicitly allowed directory. */

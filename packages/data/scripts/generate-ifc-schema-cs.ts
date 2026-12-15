@@ -100,7 +100,7 @@ const NEW_ARRAY_RX = /new\s*(?:[A-Za-z<>]+)?\s*\[\s*\]\s*\{/y;
  * Requiring the next character not to continue an identifier makes a
  * missing marker actually read as missing.
  */
-export function indexOfMarker(src: string, marker: string, from = 0): number {
+function indexOfMarker(src: string, marker: string, from = 0): number {
   const rx = new RegExp(
     marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_])',
     'g'
@@ -111,7 +111,7 @@ export function indexOfMarker(src: string, marker: string, from = 0): number {
 }
 
 /** Every whole-token occurrence of `marker` in `src`. */
-export function indicesOfMarker(src: string, marker: string): number[] {
+function indicesOfMarker(src: string, marker: string): number[] {
   const out: number[] = [];
   for (
     let i = indexOfMarker(src, marker);
@@ -237,7 +237,7 @@ export function tokenise(src: string): CsToken[] {
 }
 
 /** Read one C# string literal starting at the opening quote index. */
-export function readString(
+function readString(
   src: string,
   start: number
 ): { value: string; end: number } | null {
@@ -269,7 +269,7 @@ export function readString(
  * that appear inside nested `{ ... }` initialisers (so per-property
  * `Definition = "..."` text doesn't leak into the entity list).
  */
-export function collectStringsFlat(slice: string): string[] {
+function collectStringsFlat(slice: string): string[] {
   const out: string[] = [];
   let i = 0;
   while (i < slice.length) {
@@ -299,7 +299,7 @@ export function collectStringsFlat(slice: string): string[] {
 }
 
 /** Find the index of the matching `)` for the `(` at `openIdx`, or -1. */
-export function findMatchingParen(src: string, openIdx: number): number {
+function findMatchingParen(src: string, openIdx: number): number {
   if (src.charAt(openIdx) !== '(') return -1;
   let depth = 1;
   let i = openIdx + 1;

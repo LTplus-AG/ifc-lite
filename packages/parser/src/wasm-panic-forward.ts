@@ -15,5 +15,4 @@ export {
   WASM_PANIC_STASH_KEY,
   takeWasmPanicStash,
   restashWasmPanicLocation,
-  type WasmPanicStash,
 } from '@ifc-lite/wasm-lifecycle';

@@ -10,12 +10,9 @@
  * translator for existing call sites.
  */
 
-import {
-  translateXsdRegex,
-  type TranslateResult,
-} from '../../constraints/xsd-regex.js';
+import { translateXsdRegex } from '../../constraints/xsd-regex.js';
 
-export { translateXsdRegex, type TranslateResult };
+export { translateXsdRegex };
 
 /**
  * Try to compile `pattern` as XSD regex semantics. Returns:

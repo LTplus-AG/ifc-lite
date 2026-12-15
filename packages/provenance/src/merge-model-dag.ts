@@ -8,7 +8,7 @@
  * certificates carry.
  */
 
-import { encodePropertySet } from './composite-encoding.js';
+import { assertUniqueComponentKeys, encodePropertySet } from './composite-encoding.js';
 import { ProvenanceDag, type AnyNodeSpec } from './dag-engine.js';
 import { assertGeometryMeshDomain, bytesToHex } from './node-hash.js';
 import type {
@@ -46,6 +46,10 @@ function canonicalMesh(payload: GeometryMeshPayload): unknown {
   };
 }
 
+/** The element hash's component keys, shared so the oracle checks the same ones. */
+const meshComponentKey = (meshId: string) => `geometry-mesh:${meshId}`;
+const psetComponentKey = (psetId: string) => `pset:${psetId}`;
+
 /** A pset as the hex of the exact bytes its node hash covers, so the oracle
  *  inherits that encoding's rules instead of restating them: NFC names sorted
  *  by their normalized bytes, duplicate names rejected, -0 folded to 0, and
@@ -70,6 +74,7 @@ export function canonicalStateBytes(state: ModelState): string {
     const entity = state.entities.get(id) as EntityState;
     const psetIds = [...entity.psets.keys()].sort();
     const meshIds = [...entity.meshes.keys()].sort();
+    assertUniqueComponentKeys([...meshIds.map(meshComponentKey), ...psetIds.map(psetComponentKey)]);
     return {
       id,
       // NFC, as the element hash encodes them.
@@ -136,8 +141,8 @@ export function buildStateDag(state: ModelState): ProvenanceDag {
         key: entity.key,
         ifcType: entity.ifcType,
         components: [
-          ...meshIds.map((mid) => ({ componentKey: `geometry-mesh:${mid}`, hash: h.get(mid) as string })),
-          ...psetIds.map((pid) => ({ componentKey: `pset:${pid}`, hash: h.get(pid) as string })),
+          ...meshIds.map((mid) => ({ componentKey: meshComponentKey(mid), hash: h.get(mid) as string })),
+          ...psetIds.map((pid) => ({ componentKey: psetComponentKey(pid), hash: h.get(pid) as string })),
         ],
       }),
     });

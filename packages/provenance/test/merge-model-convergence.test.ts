@@ -103,6 +103,28 @@ describe('canonicalStateBytes and hashModelState agree on convergence (#13756)',
     expect(outcome.status).toBe('apply-failed');
   });
 
+  /** One entity holding two psets, or two meshes, whose node ids are NFC-equivalent. */
+  function collidingIds(kind: 'psets' | 'meshes'): ModelState {
+    const s = state({});
+    const entity = s.entities.get('element:a')!;
+    const ids = [`p${String.fromCharCode(0x00e9)}`, `pe${String.fromCharCode(0x0301)}`];
+    if (kind === 'psets') {
+      entity.psets = new Map(ids.map((id, i) => [id, { name: `P${i}`, properties: [] }]));
+    } else {
+      entity.meshes = new Map(ids.map((id) => [id, mesh(POSITIONS)]));
+    }
+    return s;
+  }
+
+  it.each(['psets', 'meshes'] as const)('NFC-equivalent %s ids on one entity', async (kind) => {
+    const v = await verdicts(collidingIds(kind), state({}));
+    expect(v).toEqual({ bytes: 'rejected', hash: 'rejected' });
+  });
+
+  it('replay over NFC-equivalent component ids reports apply-failed, never converged', () => {
+    expect(attemptBothOrders(collidingIds('psets'), [], []).status).toBe('apply-failed');
+  });
+
   it('storey order', async () => {
     const v = await verdicts(state({ storeyIds: ['S0', 'S1'] }), state({ storeyIds: ['S1', 'S0'] }));
     expect(v).toEqual({ bytes: 'same', hash: 'same' });

@@ -7,6 +7,11 @@
 //! process boundary itself is tested in `tests/parse_worker_isolation.rs`.
 
 use super::*;
+use crate::parse_worker::cap_alloc::EXIT_MEMORY_LIMIT;
+use crate::parse_worker::child::EXIT_ABANDONED;
+use std::process::ExitStatus;
+
+const MIB: u64 = 1024 * 1024;
 use crate::parse_worker::mesh_codec::{decode_batch, encode_batch};
 use crate::parse_worker::pipe::{frame_len, read_frame};
 use crate::parse_worker::protocol::{write_frame, JobKind, WireError};

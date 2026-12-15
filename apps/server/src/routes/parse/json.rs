@@ -110,17 +110,21 @@ pub async fn parse_full(
     // dedicated `{cache_key}-symbolic-v5` entry so it's reachable through
     // `GET /api/v1/parse/symbolic/{cache_key}` regardless of which endpoint
     // first processed the file (issue #900).
+    // The write shares the body's bytes, so it holds their reservation too.
+    let resident = admission.into_resident();
     let cache = state.cache.clone();
     let cached_body = body.clone();
     let symbolic_fill = begin_symbolic_fill(&state, &cache_key);
+    let held = resident.clone();
     tokio::spawn(async move {
         cache_symbolic_json(&cache, symbolic_fill, &cache_key, &symbolic).await;
         if let Err(e) = cache.set_bytes(&response_cache_key, &cached_body).await {
             tracing::error!(error = %e, "Failed to cache result");
         }
+        drop((cached_body, held));
     });
 
-    Ok(json_body(body, admission.into_resident()))
+    Ok(json_body(body, resident))
 }
 
 /// Encode a `POST /api/v1/parse` body. It is the whole model, so call this

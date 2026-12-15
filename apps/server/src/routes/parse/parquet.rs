@@ -120,12 +120,15 @@ pub async fn parse_parquet(
     cache_symbolic_json(&state.cache, symbolic_fill, &cache_key, &parsed.symbolic).await;
 
     let metadata_json = parsed.metadata_json;
+    // The write shares the body's bytes, so it holds their reservation too.
+    let resident = admission.into_resident();
     spawn_parquet_cache_fill(
         state.cache.clone(),
         cache_key,
         query.parquet_layout,
         parsed.body.clone(),
         metadata_json.clone(),
+        resident.clone(),
     );
 
     // Build response with binary body and metadata header
@@ -134,7 +137,7 @@ pub async fn parse_parquet(
         .header(header::CONTENT_TYPE, "application/x-parquet-geometry")
         .header("X-IFC-Metadata", metadata_json)
         .header(header::CONTENT_LENGTH, parsed.body.len())
-        .body(resident_body(parsed.body, admission.into_resident()))
+        .body(resident_body(parsed.body, resident))
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
     Ok(response)
@@ -242,6 +245,7 @@ fn spawn_parquet_cache_fill(
     layout: ParquetLayout,
     combined_parquet: bytes::Bytes,
     metadata_json: String,
+    resident: crate::admission::ResidentBytes,
 ) {
     let parquet_cache_key = parquet_geometry_key(&cache_key, layout);
     let metadata_cache_key = parquet_metadata_key(&cache_key);
@@ -263,5 +267,6 @@ fn spawn_parquet_cache_fill(
             parquet_size = combined_parquet.len(),
             "Cached Parquet response"
         );
+        drop((combined_parquet, resident));
     });
 }

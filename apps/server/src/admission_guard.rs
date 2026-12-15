@@ -56,12 +56,6 @@ impl AdmissionGuard {
         Ok(before)
     }
 
-    /// Refuse `bytes` above the whole budget (`413`), as [`Self::resize_to`]
-    /// would, without changing the reservation.
-    pub fn refuse_over_budget(&self, bytes: u64) -> Result<(), ApiError> {
-        self.admission.permits_for(bytes).map(drop)
-    }
-
     /// Make the reservation exactly `bytes` (to the permit), refusing more
     /// than the whole budget. To grow it gives everything back and waits for
     /// all of `bytes` (bounded like [`Self::grow_to`]): two jobs that each
@@ -86,6 +80,6 @@ impl AdmissionGuard {
     /// End the job: free its CPU slot now and keep only its bytes, for as
     /// long as the returned value lives. See [`ResidentBytes`].
     pub fn into_resident(mut self) -> ResidentBytes {
-        ResidentBytes { _mem: self.mem.take() }
+        ResidentBytes { _mem: self.mem.take().map(std::sync::Arc::new) }
     }
 }

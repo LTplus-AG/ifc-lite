@@ -51,7 +51,7 @@ is refused with `413 MEMORY_BUDGET_EXCEEDED`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `IFC_PARSE_MEM_FACTOR` | `48` | Parse limit as a multiple of the model size |
+| `IFC_PARSE_MEM_FACTOR` | `48` | Parse limit as a multiple of the model size (`/parse/metadata`, which builds no geometry, uses 4) |
 | `IFC_PARSE_MEM_MIN_MB` | `256` | Smallest parse limit, for small models with a large fixed cost |
 
 Measured heap peaks are 20-33x the upload (53.7 MiB model: `parquet-stream`
@@ -80,6 +80,12 @@ killed as stalled (an `error` event with `PARSE_WORKER_DIED`; `REQUEST_TIMEOUT_S
 when that is `0`); a full route's
 worker is bounded by `REQUEST_TIMEOUT_SECS`. A stream whose client leaves
 while its worker is silent notices at once rather than at the next event.
+The bound covers quiet phases too: the symbolic scan after the last batch,
+and the data model a stream's worker still owes after its client left. One
+that takes longer than the idle timeout (600 s by default; a 177 MB model
+parses whole in about 2 s) is killed, and its stream ends in an error or its
+data model is not cached. Raise `IFC_STREAM_IDLE_TIMEOUT_SECS` for models
+that need more.
 
 Full (non-streaming) routes spool the worker's output to a file in
 `CACHE_DIR` (writable, and on disk) that is unlinked at once and read back

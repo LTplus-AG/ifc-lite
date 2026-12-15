@@ -149,7 +149,7 @@ async fn charged_job(
     cache_key: &str,
     model_bytes: u64,
 ) -> Result<(Job, u64), ApiError> {
-    let limit = charge_parse(state, admission, model_bytes).await?;
+    let limit = charge_parse(state, admission, kind, model_bytes).await?;
     let job = Job {
         kind,
         query: raw_query.unwrap_or_default(),

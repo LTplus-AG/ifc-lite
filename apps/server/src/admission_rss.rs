@@ -36,8 +36,11 @@ pub(crate) fn statm_bytes(path: &str) -> Option<(u64, u64)> {
         // Fields 1 and 2 (0-based) are resident and shared pages.
         let mut pages = statm.split_whitespace().skip(1).map(|v| v.parse::<u64>().ok());
         let (resident, shared) = (pages.next()??, pages.next()??);
-        // Page size is 4096 on every target we ship.
-        Some((resident * 4096, shared * 4096))
+        // The kernel's page size, not the architecture's: arm64 kernels can
+        // use 16 or 64 KiB pages.
+        // SAFETY: `sysconf` has no preconditions.
+        let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+        Some((resident * page, shared * page))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -54,7 +57,12 @@ pub fn spawn_rss_sampler(admission: Arc<Admission>) {
         loop {
             tick.tick().await;
             admission.set_resident_bytes(resident_bytes_now());
-            crate::parse_worker::running::sample(|pid| statm_resident(&format!("/proc/{pid}/statm")));
+            // A worker as its own limit measures it: without the file-backed
+            // pages every worker shares with the server's binary.
+            crate::parse_worker::running::sample(|pid| {
+                statm_bytes(&format!("/proc/{pid}/statm"))
+                    .map_or(0, |(resident, shared)| resident.saturating_sub(shared))
+            });
         }
     });
 }

@@ -94,24 +94,16 @@ fn count(delta: isize) {
 fn count_shared(pending: isize) {
     let total = LIVE.fetch_add(pending, Ordering::Relaxed) + pending;
     if pending > 0 && total > 0 && total as u64 > limit() {
-        exceeded("live heap", total as u64);
+        exceeded();
     }
 }
 
-/// End the worker as over its limit: `what` measured `total` bytes. The
-/// first caller wins; later ones (another thread, the RSS watch) return.
+/// End the worker as over its limit, at once: nothing is written (a full
+/// stderr would block it with the limit no longer counted). The server logs
+/// the exit (`spawn::exit_error`).
 #[cold]
-pub(super) fn exceeded(what: &str, total: u64) {
-    if EXITING.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    // stderr is unbuffered; with EXITING set, anything this allocates passes.
-    use std::io::Write as _;
-    let _ = writeln!(
-        std::io::stderr(),
-        "parse worker: {what} {total} bytes passed the {} byte limit, exiting",
-        limit()
-    );
+pub(super) fn exceeded() {
+    EXITING.store(true, Ordering::Relaxed);
     exit_now(EXIT_MEMORY_LIMIT);
 }
 

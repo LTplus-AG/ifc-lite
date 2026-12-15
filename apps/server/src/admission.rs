@@ -88,9 +88,12 @@ pub struct AdmissionGuard {
 /// CPU slot, because draining computes nothing, but keeps the bytes charged
 /// against the budget until the body is dropped, because a slow reader keeps
 /// every one of them resident for up to the write-idle timeout.
-#[derive(Debug)]
+///
+/// Clones share the one reservation, released when the last is dropped: a
+/// background cache write of the same bytes holds one (#13710).
+#[derive(Debug, Clone)]
 pub struct ResidentBytes {
-    _mem: Option<OwnedSemaphorePermit>,
+    _mem: Option<Arc<OwnedSemaphorePermit>>,
 }
 
 // `AdmissionGuard`'s sizing and hand-off methods (`shrink_to`, `reserved`,
@@ -211,11 +214,11 @@ impl Admission {
         };
         let want = self.permits_clamped(bytes);
         if let Ok(permit) = Arc::clone(mem).try_acquire_many_owned(want) {
-            return Ok(ResidentBytes { _mem: Some(permit) });
+            return Ok(ResidentBytes { _mem: Some(Arc::new(permit)) });
         }
         let _queued = self.enter_queue()?;
         match tokio::time::timeout(self.cfg.queue_timeout, Arc::clone(mem).acquire_many_owned(want)).await {
-            Ok(Ok(permit)) => Ok(ResidentBytes { _mem: Some(permit) }),
+            Ok(Ok(permit)) => Ok(ResidentBytes { _mem: Some(Arc::new(permit)) }),
             _ => Err(self.overloaded()),
         }
     }

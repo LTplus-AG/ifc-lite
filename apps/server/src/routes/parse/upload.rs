@@ -44,6 +44,9 @@ pub(crate) async fn admit_upload(
     Ok((admission, file))
 }
 
+/// Parse limit factor for `POST /parse/metadata`.
+const METADATA_PARSE_MEM_FACTOR: u64 = 4;
+
 /// Charge `admission` for parsing a `model_bytes` model in a worker, and
 /// return the worker's memory limit (`0`: none, the byte gate is off).
 ///
@@ -55,12 +58,19 @@ pub(crate) async fn admit_upload(
 pub(crate) async fn charge_parse(
     state: &AppState,
     admission: &mut AdmissionGuard,
+    kind: crate::parse_worker::JobKind,
     model_bytes: u64,
 ) -> Result<u64, ApiError> {
     let config = &state.config;
+    // A metadata scan builds no geometry: its worker peaks at about 1.1-1.4x
+    // the model (177 MB and 35 MB models, Linux release).
+    let factor = match kind {
+        crate::parse_worker::JobKind::Metadata => METADATA_PARSE_MEM_FACTOR,
+        _ => config.parse_mem_factor,
+    };
     let limit = state.admission.parse_limit(
         model_bytes,
-        config.parse_mem_factor,
+        factor,
         config.parse_mem_floor_bytes,
     )?;
     if limit > 0 {

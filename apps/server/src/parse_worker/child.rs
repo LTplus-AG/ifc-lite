@@ -96,7 +96,7 @@ fn watch_resident_set(limit: u64) {
                 crate::admission::rss::statm_bytes("/proc/self/statm").unwrap_or((0, 0));
             let resident = resident.saturating_sub(shared);
             if resident > limit {
-                cap_alloc::exceeded("resident set", resident);
+                cap_alloc::exceeded();
             }
         });
     }

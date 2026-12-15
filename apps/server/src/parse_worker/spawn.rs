@@ -5,8 +5,6 @@
 //! The parent side: start a worker, feed it, read its frames, and turn the way
 //! it ended into the request's answer.
 
-use super::cap_alloc::EXIT_MEMORY_LIMIT;
-use super::child::EXIT_ABANDONED;
 use super::pipe::read_frames;
 use super::protocol::{input_head, Job, WireError};
 use super::{run_reporting, Emit, Frame, Mode, Tag, WriteEmit, LIMIT_ENV, WORKER_FLAG};
@@ -16,18 +14,16 @@ use crate::error::ApiError;
 use bytes::Bytes;
 use std::io;
 use std::future::Future;
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
-use super::running::WorkerChild;
+use super::running::{exit_error, WorkerChild};
 use super::spool::{split_frames, Spool};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-
-const MIB: u64 = 1024 * 1024;
 
 /// A running worker. Holds `H` (the request's admission) until the worker has
 /// actually exited: dropped early (the client left, the request timed out),
@@ -85,7 +81,9 @@ impl<H: Send + 'static> Worker<H> {
                     stopped: false,
                     held: Some(held),
                 };
-                worker.feed(&job, content).await;
+                // Dropped or failed here, the worker is killed and reaped
+                // before `held` is released (`Drop`).
+                worker.feed(&job, content).await?;
                 Ok(worker)
             }
         }
@@ -110,21 +108,26 @@ impl<H: Send + 'static> Worker<H> {
     }
 
     /// Write the job and the model to the worker, keeping its stdin open.
-    /// A worker that dies while reading is reported by [`Self::finish`].
-    async fn feed(&mut self, job: &Job, content: Bytes) {
+    /// A worker that dies while reading is reported by [`Self::finish`]; one
+    /// that stops reading for `silence` is taken as stalled.
+    async fn feed(&mut self, job: &Job, content: Bytes) -> Result<(), ApiError> {
         let Some(Run::Process(child)) = self.run.as_mut() else {
-            return;
+            return Ok(());
         };
         let Some(mut stdin) = child.stdin.take() else {
-            return;
+            return Ok(());
         };
         let Ok(head) = input_head(job, content.len()) else {
-            return;
+            return Ok(());
         };
-        if stdin.write_all(&head).await.is_ok() && stdin.write_all(&content).await.is_ok() {
-            let _ = stdin.flush().await;
-        }
+        let written = within(self.silence, async {
+            if stdin.write_all(&head).await.is_ok() && stdin.write_all(&content).await.is_ok() {
+                let _ = stdin.flush().await;
+            }
+        })
+        .await;
         self.input = Some(Input::Pipe(stdin));
+        written
     }
 
     /// The next frame, or `None` once the worker has written its last.
@@ -189,10 +192,9 @@ impl<H: Send + 'static> Worker<H> {
                     }
                 }
             }
-            Some(Run::Inline(handle)) => {
-                handle.abort();
-                None
-            }
+            // A blocking task cannot be aborted: it stays in `self`, stopped
+            // by the cancel flag, so `Drop` holds `H` until it has ended.
+            Some(Run::Inline(_)) => return None,
             None => None,
         };
         self.run = None;
@@ -274,18 +276,16 @@ pub(crate) async fn run_full(
                 stopped: false,
                 held: Some(admission),
             };
-            worker.feed(&job, content).await;
+            worker.feed(&job, content).await?;
             worker.finish().await?;
             // Charged for what is read in before it is: the output can be
             // larger than the limit (blobs are freed as they are written).
             // The read rides the admission, so a request dropped meanwhile
             // keeps its slot until the result is no longer being read in.
             let mut admission = worker.into_held();
-            // Grows keeping what it holds, so a finished parse is not given
-            // up to other waiters; a result above the budget is refused.
-            let len = spool.len().map_err(io_error)?;
-            admission.refuse_over_budget(len)?;
-            admission.grow_to(len).await?;
+            // Refused above the budget; to grow it releases first, so two
+            // finished parses never wait on each other (see `resize_to`).
+            admission.resize_to(spool.len().map_err(io_error)?).await?;
             let (written, admission) =
                 tokio::task::spawn_blocking(move || (spool.read_back(), admission)).await?;
             (written.map_err(io_error)?, admission)
@@ -348,34 +348,6 @@ fn spawn(path: &std::path::Path, limit: u64, stdout: Stdio) -> Result<WorkerChil
         .spawn()
         .map(WorkerChild::new)
         .map_err(|e| ApiError::Internal(format!("could not start a parse worker: {e}")))
-}
-
-/// How the worker ended, as the request's error; `None` for a clean exit.
-fn exit_error(status: ExitStatus, limit: u64, stopped: bool) -> Option<ApiError> {
-    // Abandoned: it saw its input end. Clean only when the server ended it.
-    if status.success() || (stopped && status.code() == Some(EXIT_ABANDONED)) {
-        return None;
-    }
-    if status.code() == Some(EXIT_MEMORY_LIMIT) {
-        return Some(ApiError::ParseMemoryLimit {
-            limit_mb: limit.div_ceil(MIB),
-        });
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt as _;
-        if let Some(signal) = status.signal() {
-            let hint = if signal == 9 {
-                " (the system ran out of memory, or the worker was stopped)"
-            } else {
-                ""
-            };
-            return Some(ApiError::ParseWorkerDied(format!(
-                "killed by signal {signal}{hint}"
-            )));
-        }
-    }
-    Some(ApiError::ParseWorkerDied(format!("exited with {status}")))
 }
 
 pub(super) fn io_error(e: io::Error) -> ApiError {

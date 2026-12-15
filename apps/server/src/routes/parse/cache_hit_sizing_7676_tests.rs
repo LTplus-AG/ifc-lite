@@ -96,8 +96,9 @@ async fn an_upload_route_hit_holds_the_stored_size_until_drained() {
             "POST {uri}: a hit on 4 MiB+ of stored entries held only the upload's charge"
         );
         drain(hit).await;
+        // The whole budget: free only once every permit is back.
         assert!(
-            state.admission.acquire_resident(11 * MIB).await.is_ok(),
+            state.admission.acquire_resident(14 * MIB).await.is_ok(),
             "POST {uri}: the charge outlived the body"
         );
     }
@@ -134,7 +135,7 @@ async fn a_hit_that_misses_gives_the_bytes_back_to_the_parse() {
     assert_eq!(reparsed.status(), StatusCode::OK);
     drain(reparsed).await;
     assert!(
-        state.admission.acquire(9 * MIB).await.is_ok(),
+        state.admission.acquire(14 * MIB).await.is_ok(),
         "the re-parse's reservation was not given back after the response"
     );
 }

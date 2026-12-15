@@ -165,6 +165,22 @@ describe('ifc-lite flow', () => {
     expect((c.json() as { capabilityErrors: string[] }).capabilityErrors).toHaveLength(1);
   });
 
+  it('validate fails on a malformed capability when the graph has no other problem (#13732)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
+    const graph = join(dir, 'only-malformed.flow.json');
+    await writeFile(graph, JSON.stringify({
+      flowVersion: 1, id: 'o', name: 'o', capabilities: ['not a capability'], inputs: [], outputs: [],
+      nodes: [{ id: 'list', type: 'core.list', params: { items: [] } }],
+      edges: [],
+    }));
+    const c = capture();
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => { throw new Error('exit'); }) as never);
+    await expect(flowCommand(['validate', graph, '--json'])).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(c.json()).toMatchObject({ ok: false, wiring: [], ungranted: [], nodes: [{ nodeId: 'list', status: 'ok' }] });
+    expect((c.json() as { capabilityErrors: string[] }).capabilityErrors).toHaveLength(1);
+  });
+
   it('validate --json still exits 2 when a node cannot run, and a bad --input key is refused before the run', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
     const graph = join(dir, 'secret.flow.json');

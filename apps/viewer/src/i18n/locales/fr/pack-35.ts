@@ -306,7 +306,6 @@ export const pack35Fr = {
   "shellChrome.panelWindowHost.closeWindowTitle": "Fermer la fenêtre",
   "shellChrome.panelWindowHost.liveSyncedNotice": "En direct · synchronisé avec la fenêtre principale",
   "shellChrome.layout.safeModeNotice": "Mode sans échec : les extensions et le profil actif ne sont pas chargés pour cette session. Ajoutez {flag} ou rechargez sans ce paramètre pour reprendre.",
-  "shellChrome.layout.appTitle": "IFClite Viewer",
   "shellChrome.layout.hierarchyLabel": "Hiérarchie",
   "shellChrome.layout.closePanelsAriaLabel": "Fermer les panneaux",
   "shellChrome.layout.panelsLabel": "Panneaux",

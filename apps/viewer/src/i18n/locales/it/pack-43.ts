@@ -306,7 +306,6 @@ export const pack43It = {
   "shellChrome.panelWindowHost.closeWindowTitle": "Chiudi finestra",
   "shellChrome.panelWindowHost.liveSyncedNotice": "In tempo reale · sincronizzato con la finestra principale",
   "shellChrome.layout.safeModeNotice": "Modalità provvisoria: estensioni e profilo attivo non vengono caricati in questa sessione. Aggiungi {flag} o ricarica senza il flag per ripristinarli.",
-  "shellChrome.layout.appTitle": "IFClite Viewer",
   "shellChrome.layout.hierarchyLabel": "Gerarchia",
   "shellChrome.layout.closePanelsAriaLabel": "Chiudi i pannelli",
   "shellChrome.layout.panelsLabel": "Pannelli",

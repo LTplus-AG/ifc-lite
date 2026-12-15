@@ -148,8 +148,6 @@ export const pack12En = {
   // ViewerLayout.tsx
   'shellChrome.layout.safeModeNotice':
     'Safe mode: extensions and the active profile are not loaded for this session. Append {flag} or reload without the flag to resume.',
-  // The page's one <h1>, visually hidden: names the app for screen readers and axe.
-  'shellChrome.layout.appTitle': 'IFClite Viewer',
   'shellChrome.layout.hierarchyLabel': 'Hierarchy',
   'shellChrome.layout.closePanelsAriaLabel': 'Close panels',
   'shellChrome.layout.panelsLabel': 'Panels',

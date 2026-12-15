@@ -305,7 +305,6 @@ export const pack38De = {
   "shellChrome.panelWindowHost.closeWindowTitle": "Fenster schließen",
   "shellChrome.panelWindowHost.liveSyncedNotice": "Live · synchronisiert mit dem Hauptfenster",
   "shellChrome.layout.safeModeNotice": "Abgesicherter Modus: Erweiterungen und das aktive Profil werden für diese Sitzung nicht geladen. {flag} anhängen oder ohne das Flag neu laden, um fortzufahren.",
-  "shellChrome.layout.appTitle": "IFClite Viewer",
   "shellChrome.layout.hierarchyLabel": "Hierarchie",
   "shellChrome.layout.closePanelsAriaLabel": "Bereiche schließen",
   "shellChrome.layout.panelsLabel": "Bereiche",

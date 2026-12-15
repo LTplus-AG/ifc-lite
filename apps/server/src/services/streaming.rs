@@ -23,7 +23,7 @@
 
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
-use crate::parse_worker::mesh_codec::{decode_batch, encode_batch};
+use crate::parse_worker::mesh_codec::{decode_batch, encode_batch, frame_runs};
 use crate::parse_worker::protocol::{from_cbor, to_cbor};
 use crate::parse_worker::{Emit, Frame, FrameCredit, Job, JobKind, Mode, Tag, Worker};
 use crate::routes::parse::{DataModelFill, ParseQuery};
@@ -53,9 +53,8 @@ pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 
 /// Stream `job` (a `Stream` or `StreamWithDataModel` job) on `content` in a
 /// worker limited to `limit` bytes, killed if it sends nothing for `silence`
-/// (once the `200` is out, the request timeout no longer covers it). One
-/// frame is in flight at a time: a client that stops reading stops the
-/// worker, which counts toward `silence`.
+/// (once the `200` is out, the request timeout no longer covers it). A
+/// client that stops reading stops the worker; that pause is not silence.
 ///
 /// The admission is held until every holder is done: the worker (it keeps its
 /// memory until it has exited), the response stream (the channel can still
@@ -356,10 +355,11 @@ impl ProcessingSink for FrameSink<'_> {
         if let Some(mesh) = meshes.last() {
             self.last_type = mesh.ifc_type.clone();
         }
-        if !meshes.is_empty() {
+        let finishes = std::mem::take(&mut self.finishes);
+        for run in frame_runs(meshes) {
             self.batch_number += 1;
-            let finishes = std::mem::take(&mut self.finishes);
-            let batch = encode_batch(self.batch_number, self.baked_basis.as_ref(), meshes, &finishes);
+            let finishes = finishes.get(run.start..run.end.min(finishes.len())).unwrap_or(&[]);
+            let batch = encode_batch(self.batch_number, self.baked_basis.as_ref(), &meshes[run], finishes);
             self.broken |= self.emit.frame(Tag::Batch, &batch).is_err();
         }
         let progress = StreamEvent::Progress {

@@ -21,6 +21,34 @@ use std::io;
 /// origin, the option flags), for bounding a declared count.
 const MIN_ENCODED_MESH: usize = 4 + 8 + 4 + 8 * 3 + 16 + 2 + 1 + 1 + 24;
 
+/// About the most a streamed batch frame carries. The server holds a few
+/// copies of a frame while it turns it into an event (decoded meshes, JSON,
+/// the SSE line), none charged, so frames stay small whatever the model.
+pub(crate) const BATCH_FRAME_BYTES: usize = 8 << 20;
+
+/// About what `mesh` encodes to.
+fn encoded_len(mesh: &ifc_lite_processing::MeshData) -> usize {
+    (mesh.positions.len() + mesh.normals.len() + mesh.indices.len()) * 4 + 128
+}
+
+/// `meshes` cut into runs that each encode to about [`BATCH_FRAME_BYTES`] at
+/// most; a mesh larger than that alone is a run of its own.
+pub(crate) fn frame_runs(meshes: &[ifc_lite_processing::MeshData]) -> Vec<std::ops::Range<usize>> {
+    let (mut runs, mut start, mut bytes) = (Vec::new(), 0, 0);
+    for (i, mesh) in meshes.iter().enumerate() {
+        let len = encoded_len(mesh);
+        if i > start && bytes + len > BATCH_FRAME_BYTES {
+            runs.push(start..i);
+            (start, bytes) = (i, 0);
+        }
+        bytes += len;
+    }
+    if start < meshes.len() {
+        runs.push(start..meshes.len());
+    }
+    runs
+}
+
 /// Encode one batch: its number, its baked basis, its meshes and their
 /// finishes (`finishes[i]` is `meshes[i]`'s; missing ones are unauthored).
 pub(crate) fn encode_batch(
@@ -29,11 +57,7 @@ pub(crate) fn encode_batch(
     meshes: &[ifc_lite_processing::MeshData],
     finishes: &[Option<SpecularMaterial>],
 ) -> Vec<u8> {
-    let vertex_bytes: usize = meshes
-        .iter()
-        .map(|m| (m.positions.len() + m.normals.len() + m.indices.len()) * 4)
-        .sum();
-    let mut out = Vec::with_capacity(vertex_bytes + meshes.len() * 128 + 160);
+    let mut out = Vec::with_capacity(meshes.iter().map(encoded_len).sum::<usize>() + 160);
     put_u64(&mut out, batch_number as u64);
     put_opt(&mut out, baked_basis, |out, basis| {
         basis.iter().for_each(|v| put_f64(out, *v))

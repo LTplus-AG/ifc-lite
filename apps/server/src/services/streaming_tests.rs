@@ -145,3 +145,66 @@ async fn issue_7782_d66_stream_option_reaches_router() {
         assert_eq!(count, expected);
     }
 }
+
+/// #13710 round 9 (Astra): the server holds a few uncharged copies of each
+/// frame, so a batch is cut into frames of at most about
+/// [`BATCH_FRAME_BYTES`]. Here one surface instanced 400 times, about 96 MiB
+/// in one batch, the shape that took a 1 GiB box down.
+#[test]
+fn an_instanced_surface_batch_is_cut_into_small_frames() {
+    use crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES;
+    use std::sync::Mutex;
+    struct Frames(Mutex<Vec<(Tag, Vec<u8>)>>);
+    impl Emit for Frames {
+        fn frame(&self, tag: Tag, payload: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().push((tag, payload.to_vec()));
+            Ok(())
+        }
+    }
+    let surface = |id| {
+        ifc_lite_processing::MeshData::new(
+            id,
+            "IfcSlab".into(),
+            vec![0.5; 3 * 20_000],
+            vec![0.0; 3 * 20_000],
+            (0..20_000).collect(),
+            [0.5, 0.5, 0.5, 1.0],
+        )
+    };
+    let meshes: Vec<_> = (0..400).map(surface).collect();
+    let emit = Frames(Mutex::new(Vec::new()));
+    let mut sink = FrameSink {
+        emit: &emit,
+        finishes: vec![None; 3],
+        baked_basis: None,
+        started: false,
+        batch_number: 0,
+        last_type: String::new(),
+        broken: false,
+    };
+    sink.on_batch(&meshes, 400, 400);
+    let frames = emit.0.into_inner().unwrap();
+    let batches: Vec<_> = frames.iter().filter(|(tag, _)| *tag == Tag::Batch).collect();
+    assert!(batches.len() > 1, "the batch went out whole");
+    let largest = batches.iter().map(|(_, b)| b.len()).max().unwrap();
+    assert!(largest <= BATCH_FRAME_BYTES, "a {largest}-byte frame");
+    let ids: Vec<u32> = batches
+        .iter()
+        .flat_map(|(_, b)| decode_batch(b).unwrap().2)
+        .map(|mesh| mesh.express_id)
+        .collect();
+    assert_eq!(ids, (0..400).collect::<Vec<_>>(), "every mesh, in order");
+}
+
+/// A mesh past the frame bound cannot be cut, and goes alone.
+#[test]
+fn a_mesh_past_the_frame_bound_is_a_frame_of_its_own() {
+    use crate::parse_worker::mesh_codec::{frame_runs, BATCH_FRAME_BYTES};
+    let mesh = |vertices: usize| {
+        ifc_lite_processing::MeshData::new(1, "IfcSlab".into(), vec![0.0; vertices * 3], vec![], vec![], [0.0; 4])
+    };
+    let huge = BATCH_FRAME_BYTES / 12 + 1;
+    assert_eq!(frame_runs(&[mesh(3), mesh(huge), mesh(3)]), vec![0..1, 1..2, 2..3]);
+    assert_eq!(frame_runs(&[mesh(3), mesh(3)]), vec![0..2]);
+    assert!(frame_runs(&[]).is_empty());
+}

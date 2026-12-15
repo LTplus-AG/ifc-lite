@@ -82,6 +82,7 @@ export function loadMaplibre() {
  */
 export function disposeMap(map: InstanceType<typeof import('maplibre-gl').Map>) {
   try {
+    containPainterTeardown(map.painter);
     map.remove();
   } catch (err) {
     console.warn('[location-map] map teardown failed; continuing:', err);
@@ -107,6 +108,8 @@ export function constructMap(
   let partial: MapInstance | undefined;
   class RecoverableMap extends library.Map {
     override _setupContainer() {
+      // Keep the instance even when the constructor cannot return it.
+      // eslint-disable-next-line typescript/no-this-alias
       partial = this;
       super._setupContainer();
     }
@@ -144,21 +147,31 @@ function deferRelease(release: () => void) {
   });
 }
 
+const guardedPainters = new WeakSet<MapInstance['painter']>();
+
 /**
- * Make a failed map's `painter.destroy()` log instead of throw. `remove()`
+ * Make `painter.destroy()` log instead of throw. `remove()`
  * destroys the painter before it detaches the map's input handlers, worker-pool
  * `restart` listener, style and window `online` listener, so a throw there
  * would keep all of them and the map with them (#13713).
  */
-function containPainterTeardown(painter: MapInstance['painter']) {
-  const destroy = painter.destroy.bind(painter);
-  painter.destroy = () => {
-    try {
-      destroy();
-    } catch (err) {
-      console.warn('[location-map] failed map painter teardown threw; finishing the release:', err);
-    }
-  };
+function containPainterTeardown(painter: MapInstance['painter'] | undefined) {
+  if (!painter || guardedPainters.has(painter)) return;
+  try {
+    const destroy = painter.destroy.bind(painter);
+    painter.destroy = () => {
+      try {
+        destroy();
+      } catch (err) {
+        console.warn('[location-map] painter teardown threw; continuing map cleanup:', err);
+      }
+    };
+    guardedPainters.add(painter);
+  } catch (err) {
+    // Release can run while handling a setup error. Preserve that error if
+    // the half-built painter cannot be wrapped.
+    console.warn('[location-map] could not guard painter teardown:', err);
+  }
 }
 
 /**
@@ -171,11 +184,12 @@ function containPainterTeardown(painter: MapInstance['painter']) {
  *
  * - With a painter, `remove()` releases everything, its context included.
  *   Its ResizeObserver is cut at once, so a deferred release cannot see the
- *   purged container resize and re-run the step that threw. A throw from the
- *   painter's own teardown is contained (`containPainterTeardown`), so
- *   `remove()` still goes on to the listeners, the style and the context. If
- *   `remove()` stops partway anyway (the constructor threw before building its
- *   input handlers), MapLibre's context-lost listener is detached first and
+ *   purged container resize and re-run the step that threw. Guard the painter
+ *   before deferring release because MapLibre can destroy it on context loss
+ *   while the model loads. Guard it again before `remove()` in case context
+ *   restoration installed a new painter. If `remove()` stops partway anyway
+ *   because the constructor threw before building its input handlers,
+ *   MapLibre's context-lost listener is detached first and
  *   the context lost only then: losing it under that listener re-enters the
  *   teardown that just threw. If the listener cannot be detached, the context
  *   is left for the browser to collect. What `remove()` releases after the
@@ -194,6 +208,7 @@ function containPainterTeardown(painter: MapInstance['painter']) {
 export function releaseFailedMap(map: MapInstance | undefined, container: HTMLElement) {
   if (!map) return;
   if (map.painter) {
+    containPainterTeardown(map.painter);
     map._resizeObserver?.disconnect();
     deferRelease(() => {
       containPainterTeardown(map.painter);

@@ -160,7 +160,7 @@ export function entryForms(code: string, nameTokens: readonly string[]): Readonl
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'mk', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'um', 'kg', 'ae', 'ca', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
 /** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
 export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);

@@ -313,6 +313,8 @@ describe('sample material names (#13669, #13691)', () => {
       'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
       // Mutation on 8552e5b9a6: a rough finish stays a qualifier beside MDF or sand-lime.
       'MDF Platte brut': '07.012', 'Sand lime brick roh': '02.002',
+      // Mutation on f5af88d345: units after a number besides m, l, t, g.
+      'MDF Platte 500 N': '07.012', 'Sand lime brick 230 V': '02.002',
       // /code-review on 340e12e41b: unit and tolerance signs, `o.ä` at the end.
       'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte 30 ± 1 mm': '11.015', 'Granitplatte geschliffen o.ä': '11.015',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).

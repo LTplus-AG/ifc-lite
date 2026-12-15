@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Explicit admission for audited allocations. This is not an allocator or RSS bound.
 mod account;
+mod cancellation;
 #[cfg(feature = "retained-runtime")]
 mod budget;
 #[cfg(all(feature = "retained-runtime", test))]
@@ -24,6 +25,9 @@ mod storage;
 pub(crate) use storage::reserve_headers;
 pub mod mesh;
 pub use account::{ExecutionAccount, Reservation, Usage};
+#[doc(hidden)]
+pub use cancellation::with_cancellation;
+pub(crate) use cancellation::{check_stopped, requested as cancellation_requested};
 pub use pool::{ModelResourcePool, RequestAdmission};
 use std::cell::{Cell, RefCell};
 
@@ -128,7 +132,6 @@ pub fn ambient_scope_active() -> bool {
         || SOURCE_STOP.with(|slot| slot.borrow().is_some())
         || TERMINAL.with(|slot| slot.get().is_some())
 }
-
 pub fn current_account() -> Option<ExecutionAccount> {
     CURRENT.with(|slot| slot.borrow().clone())
 }
@@ -166,8 +169,12 @@ fn current_terminal() -> Option<ProgramStop> {
 
 /// Poll live stop state without constructing an aggregate result for a live
 /// source-only authority. Presence and the source's atomic stop are read afresh.
+/// A raised request token counts; `check_stopped` then reports it as `Cancelled`.
 #[inline]
 pub fn is_stopped() -> bool {
+    if cancellation_requested() {
+        return true;
+    }
     let source_stopped = SOURCE_STOP.with_borrow(|source| {
         source
             .as_ref()
@@ -357,7 +364,8 @@ pub fn detached<T>(operation: impl FnOnce() -> T) -> T {
         ))]
         owned: owned::OWNED.with(|slot| slot.borrow_mut().take()),
     };
-    operation()
+    // A stolen task belongs to another request: it must not see this one's token.
+    cancellation::with_cancellation(None, operation)
 }
 
 /// Install only a validated source capability's shared terminal handle. The

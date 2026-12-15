@@ -47,7 +47,7 @@ describe('session-owned asynchronous native imports', () => {
     await h.handler(request(`imports/${id}/cancel`, auth, 'POST'));
   });
   it('returns 202 before conversion, hides another session, pins artifact and consumes it once', async () => {
-    const d = deferred(); const h = harness({ adapters: [d.adapter], maxConcurrentImports: 1 });
+    const d = deferred(); const h = harness({ adapters: [d.adapter], maxConcurrentImports: 2 });
     const a = await sessionCsrf(h.handler, await login(h.handler));
     const b = await sessionCsrf(h.handler, await login(h.handler));
     const accepted = await h.handler(request('import', a, 'POST', { kind: 'proposal', ref, region: 'EMEA' }));
@@ -68,7 +68,7 @@ describe('session-owned asynchronous native imports', () => {
     expect((await h.handler(request(`imports/${id}/artifact`, a))).status).toBe(404);
   });
   it('bounds preparing jobs and retained artifacts until cancelled work settles', async () => {
-    const d = deferred(); const h = harness({ adapters: [d.adapter], maxConcurrentImports: 1 });
+    const d = deferred(); const h = harness({ adapters: [d.adapter], maxConcurrentImports: 2 });
     const a = await sessionCsrf(h.handler, await login(h.handler));
     const start = () => h.handler(request('import', a, 'POST', { kind: 'proposal', ref, region: 'US' }));
     const { id } = await (await start()).json() as { id: string };
@@ -85,6 +85,24 @@ describe('session-owned asynchronous native imports', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect((await start()).status).toBe(429);
     await h.handler(request(`imports/${next}/cancel`, a, 'POST'));
+  });
+  it('reserves import capacity across sessions belonging to the same Autodesk account (#13608)', async () => {
+    const d = deferred();
+    const h = harness({ adapters: [d.adapter], maxConcurrentImports: 2,
+      identities: ['account-a', 'account-a', 'account-a', 'account-a', 'account-b', 'account-b'] });
+    const a = await sessionCsrf(h.handler, await login(h.handler));
+    const samePrincipal = await sessionCsrf(h.handler, await login(h.handler));
+    const otherPrincipal = await sessionCsrf(h.handler, await login(h.handler));
+    const start = (auth: Auth) => h.handler(request('import', auth, 'POST', { kind: 'proposal', ref, region: 'US' }));
+    const first = await start(a); expect(first.status).toBe(202);
+    const blocked = await start(samePrincipal); expect(blocked.status).toBe(429);
+    const second = await start(otherPrincipal); expect(second.status).toBe(202);
+    d.complete({ revisionId: 'version', format: 'ifcx', bytes: new Uint8Array([1]) });
+    await new Promise(resolve => setImmediate(resolve));
+    const firstId = (await first.json() as { id: string }).id;
+    const secondId = (await second.json() as { id: string }).id;
+    await h.handler(request(`imports/${firstId}/cancel`, a, 'POST'));
+    await h.handler(request(`imports/${secondId}/cancel`, otherPrincipal, 'POST'));
   });
   it('sign-out aborts conversion and mismatched revisions cannot become downloadable artifacts', async () => {
     const d = deferred(); const h = harness({ adapters: [d.adapter] });

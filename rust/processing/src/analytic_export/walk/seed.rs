@@ -7,7 +7,7 @@
 use super::WalkItem;
 use crate::analytic_export::placement::validate_placement_chain;
 use crate::analytic_export::MAX_VISITED_ITEMS;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::{representation::meshed_representations_with_context, GeometryRouter};
 use nalgebra::Matrix4;
 
@@ -19,7 +19,7 @@ pub(super) fn seed_product(
     router: &GeometryRouter,
 ) -> Result<Option<Vec<WalkItem>>, String> {
     let id = product.id;
-    let rep_attr = product.get(6)
+    let rep_attr = product.attr(slot::IfcProduct::REPRESENTATION)
         .ok_or_else(|| format!("product #{id}: missing Representation attribute"))?;
     if rep_attr.is_null() { return Ok(None); }
     let rep_id = rep_attr.as_entity_ref()
@@ -29,7 +29,7 @@ pub(super) fn seed_product(
     if representation.ifc_type != IfcType::IfcProductDefinitionShape {
         return Err(format!("product #{id}: Representation #{rep_id} is not IfcProductDefinitionShape"));
     }
-    let reps_attr = representation.get(2).ok_or_else(|| format!(
+    let reps_attr = representation.attr(slot::IfcProductDefinitionShape::REPRESENTATIONS).ok_or_else(|| format!(
         "product #{id}: IfcProductDefinitionShape #{rep_id} has no Representations attribute"
     ))?;
     let reps_list = reps_attr.as_list().ok_or_else(|| format!(
@@ -51,7 +51,7 @@ pub(super) fn seed_product(
     let transform = Matrix4::from_column_slice(&matrix);
     let mut stack = Vec::new();
     for rep in meshed_representations_with_context(product, &reps, decoder) {
-        let items_attr = rep.get(3).ok_or_else(|| format!(
+        let items_attr = rep.get(slot::IfcRepresentation::ITEMS.index()).ok_or_else(|| format!(
             "product #{id}: representation #{} is missing Items", rep.id
         ))?;
         let item_refs = items_attr.as_list().ok_or_else(|| format!(

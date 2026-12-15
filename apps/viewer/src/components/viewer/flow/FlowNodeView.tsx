@@ -16,11 +16,11 @@ import type { CanvasNode } from '@/lib/flow/view-model';
 import { KIND_COLOR } from '@/lib/flow/view-model';
 
 const STATUS_CLASS: Record<string, string> = {
-  ok: 'bg-emerald-500/20 text-ok',
-  memo: 'bg-sky-500/20 text-info',
-  noop: 'bg-zinc-500/20 text-zinc-300',
-  skipped: 'bg-amber-500/20 text-warn',
-  error: 'bg-red-500/20 text-danger',
+  ok: 'bg-ok-surface text-ok',
+  memo: 'bg-info-surface text-info',
+  noop: 'bg-muted text-muted-foreground',
+  skipped: 'bg-warn-surface text-warn',
+  error: 'bg-danger-surface text-danger',
 };
 
 function accessMark(p: PortDef): string {
@@ -38,7 +38,7 @@ function PortRow({ port, side }: { port: PortDef; side: 'in' | 'out' }) {
         type={side === 'in' ? 'target' : 'source'}
         position={side === 'in' ? Position.Left : Position.Right}
         id={port.name}
-        style={{ background: color, width: 10, height: 10, border: '1px solid var(--background, #1a1b26)' }}
+        style={{ background: color, width: 10, height: 10, borderWidth: 1, borderStyle: 'solid', borderColor: 'var(--color-background)' }}
       />
       {side === 'in' && <span className="text-muted-foreground">{accessMark(port)}</span>}
       <span className={port.optional ? 'text-muted-foreground' : ''}>{port.name}</span>
@@ -52,14 +52,14 @@ function FlowNodeViewInner({ data, selected }: NodeProps<CanvasNode>) {
   const status = data.status;
   return (
     <div
-      className={`min-w-[150px] rounded border bg-card text-card-foreground shadow-sm ${selected ? 'border-[#7aa2f7]' : 'border-border'} ${data.known ? '' : 'border-dashed border-danger-border'}`}
+      className={`min-w-37.5 rounded border bg-card text-card-foreground shadow-sm ${selected ? 'border-overlay-accent' : 'border-border'} ${data.known ? '' : 'border-dashed border-danger-border'}`}
       data-flow-node={data.nodeId}
     >
       <div className="flex items-center gap-1 rounded-t border-b border-border bg-muted/40 px-2 py-1 text-2xs font-medium">
         <span className="truncate" title={data.type}>{data.label ?? data.title}</span>
-        {data.tracked && <span className="text-2xs text-[#bb9af7]" title={t('flowPanel.inspector.tracking')}>◎</span>}
-        {data.isInput && <span className="text-2xs text-[#e0af68]" title={t('flowPanel.inspector.isInput')}>▸</span>}
-        {data.isOutput && <span className="text-2xs text-[#9ece6a]" title={t('flowPanel.inspector.isOutput')}>▪</span>}
+        {data.tracked && <span className="text-2xs text-overlay-accent" title={t('flowPanel.inspector.tracking')}>◎</span>}
+        {data.isInput && <span className="text-2xs text-status-warn" title={t('flowPanel.inspector.isInput')}>▸</span>}
+        {data.isOutput && <span className="text-2xs text-status-ok" title={t('flowPanel.inspector.isOutput')}>▪</span>}
         <span className="ml-auto" />
         {status && (
           <span className={`rounded px-1 text-2xs ${STATUS_CLASS[status] ?? ''}`} title={data.error}>

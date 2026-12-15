@@ -207,7 +207,7 @@ export class ServerEntityIndex {
   }
 }
 
-export interface Property {
+interface Property {
   property_name: string;
   property_value: string;
   property_type: string;
@@ -221,7 +221,7 @@ export interface Property {
   values?: string[];
 }
 
-export interface PropertySet {
+interface PropertySet {
   pset_id: number;
   pset_name: string;
   properties: Property[];
@@ -240,7 +240,7 @@ export interface QuantitySet {
   quantities: Quantity[];
 }
 
-export interface Relationship {
+interface Relationship {
   rel_type: string;
   relating_id: number;
   related_id: number;
@@ -250,7 +250,7 @@ export interface Relationship {
   rel_id?: number;
 }
 
-export interface SpatialNode {
+interface SpatialNode {
   entity_id: number;
   parent_id: number;
   level: number;
@@ -262,7 +262,7 @@ export interface SpatialNode {
   element_ids: number[];
 }
 
-export interface SpatialHierarchy {
+interface SpatialHierarchy {
   nodes: SpatialNode[];
   project_id: number;
   element_to_storey: Map<number, number>;

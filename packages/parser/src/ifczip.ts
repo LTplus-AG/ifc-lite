@@ -15,8 +15,6 @@
  * can resolve textures without re-opening the archive.
  */
 
-import type JSZip from 'jszip';
-
 /** Little-endian `PK\x03\x04` — the local-file-header signature every
  *  standard zip archive starts with (including .ifcZIP/.bcfzip/.docx/...). */
 const ZIP_MAGIC = 0x04034b50;
@@ -42,34 +40,6 @@ function isZipView(view: Uint8Array): boolean {
   );
 }
 
-/** Case-insensitive match for a model file entry inside the archive. */
-const MODEL_ENTRY_RE = /\.(ifc|ifcxml)$/i;
-
-/**
- * Archive entries that look like models but are metadata, not content.
- *
- * Compressing a file in macOS Finder adds an AppleDouble sidecar for each
- * entry: `__MACOSX/._<name>`, carrying resource forks and extended attributes.
- * It keeps the original extension, so `__MACOSX/._model.ifc` matched
- * {@link MODEL_ENTRY_RE} and every Mac-made .ifczip was rejected as containing
- * two models — the error this fixes, reported from production.
- *
- * The test is the BASENAME, not the directory. `._` is what makes a file a
- * sidecar; `__MACOSX/` is merely where macOS happens to put them, and matching
- * on it is both redundant (every entry inside is already `._`-prefixed) and
- * WRONG for a user whose archive genuinely contains a folder of that name — it
- * would drop a real model.
- *
- * The basename form also covers the sidecar left beside its original by an
- * unzip/rezip round trip that flattens the `__MACOSX/` directory away.
- */
-const APPLE_DOUBLE_RE = /(^|\/)\._[^/]*$/;
-
-/** Whether an archive entry is a real model rather than a macOS sidecar. */
-function isModelEntry(name: string): boolean {
-  return MODEL_ENTRY_RE.test(name) && !APPLE_DOUBLE_RE.test(name);
-}
-
 /**
  * Ceiling on the DECOMPRESSED size of the extracted model entry (4 GiB).
  * Generous enough for any real IFC file this project handles (the desktop
@@ -77,7 +47,8 @@ function isModelEntry(name: string): boolean {
  * maliciously crafted archive that declares a tiny compressed size and a
  * huge uncompressed one (a zip bomb) from exhausting memory — `unwrapIfcZip`
  * runs unconditionally on every CLI/MCP/viewer load, including
- * server-adjacent (MCP) processes.
+ * server-adjacent (MCP) processes. Callers with an admission policy pass a
+ * narrower limit through `unwrapIfcZipWithResources`.
  */
 const MAX_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024;
 
@@ -109,31 +80,9 @@ export async function unwrapIfcZipWithLimit(
   maxUncompressedBytes: number,
 ): Promise<ArrayBuffer> {
   if (!isZipBuffer(buffer)) return buffer;
-  const { entry } = await openZipModelEntry(buffer, maxUncompressedBytes);
-  const bytes = await extractEntryWithLimit(entry, maxUncompressedBytes);
-  return bytes.buffer as ArrayBuffer;
+  const { extractModel } = await import('./ifczip-extract.js');
+  return extractModel(buffer, maxUncompressedBytes);
 }
-
-/** Sibling raster-image entries `IfcImageTexture.URLReference` can point at. */
-const IMAGE_ENTRY_RE = /\.(png|jpe?g)$/i;
-
-/**
- * Ceiling on ONE decompressed sibling image (256 MiB — a 16384² RGBA PNG is
- * ~1 GiB decoded but well under this encoded; real texture JPEGs are a few
- * MB). An oversized entry is SKIPPED, not fatal: the model must still load,
- * it just renders that texture with its style colour.
- */
-const MAX_IMAGE_BYTES = 256 * 1024 * 1024;
-
-/**
- * Aggregate ceilings across ALL retained sibling images (512 MiB / 256
- * entries): a hostile archive stuffed with thousands of per-entry-legal
- * images must not exhaust memory through sheer count. Once either budget is
- * spent, further images are skipped (model load unaffected). Real textured
- * exports ship a handful of images.
- */
-const MAX_TOTAL_IMAGE_BYTES = 512 * 1024 * 1024;
-const MAX_IMAGE_ENTRIES = 256;
 
 /** Result of `unwrapIfcZipWithResources`. */
 export interface IfcZipContents {
@@ -149,7 +98,8 @@ export interface IfcZipContents {
   originalResources: Map<string, Uint8Array>;
   /** Preserve this entry path when exporting relative texture references. */
   modelPath?: string;
-  /** At least one raster entry was omitted by extraction budgets. */
+  /** At least one raster entry was omitted: over the extraction budgets, or
+   *  refused for its size metadata, mismatched data or a failed allocation. */
   resourcesIncomplete: boolean;
 }
 
@@ -165,138 +115,8 @@ export async function unwrapIfcZipWithResources(
   maxModelBytes: number = MAX_UNCOMPRESSED_BYTES,
 ): Promise<IfcZipContents> {
   if (!isZipBuffer(buffer)) return { model: buffer, resources: new Map(), originalResources: new Map(), resourcesIncomplete: false };
-  const { zip, entry } = await openZipModelEntry(buffer, maxModelBytes);
-  const modelBytes = await extractEntryWithLimit(entry, maxModelBytes);
-  const model = modelBytes.buffer as ArrayBuffer;
-
-  const resources = new Map<string, Uint8Array>();
-  const originalResources = new Map<string, Uint8Array>();
-  let totalImageBytes = 0;
-  let resourcesIncomplete = false;
-  for (const res of Object.values(zip.files)) {
-    if (res.dir || !IMAGE_ENTRY_RE.test(res.name)) continue;
-    if (originalResources.size >= MAX_IMAGE_ENTRIES) { resourcesIncomplete = true; break; }
-    const size = declaredUncompressedSize(res);
-    if (typeof size === 'number' && size > MAX_IMAGE_BYTES) { resourcesIncomplete = true; continue; }
-    const basename = res.name.split('/').pop()?.toLowerCase();
-    if (!basename) continue;
-    const remaining = MAX_TOTAL_IMAGE_BYTES - totalImageBytes;
-    let bytes: Uint8Array;
-    try {
-      bytes = await extractEntryWithLimit(res, Math.min(MAX_IMAGE_BYTES, remaining));
-    } catch (error) {
-      if (!(error instanceof ZipEntryLimitError)) throw error;
-      resourcesIncomplete = true;
-      if (remaining <= MAX_IMAGE_BYTES) break;
-      continue;
-    }
-    // Enforce the aggregate budget on REAL decompressed sizes (the central-
-    // directory declaration is advisory and absent on some writers).
-    if (bytes.byteLength > MAX_IMAGE_BYTES) { resourcesIncomplete = true; continue; }
-    if (totalImageBytes + bytes.byteLength > MAX_TOTAL_IMAGE_BYTES) { resourcesIncomplete = true; break; }
-    totalImageBytes += bytes.byteLength;
-    originalResources.set(res.name, bytes);
-    // Preserve basename first-wins compatibility, retaining every original.
-    if (!resources.has(basename)) resources.set(basename, bytes);
-  }
-
-  return { model, resources, originalResources, modelPath: entry.name, resourcesIncomplete };
-}
-
-class ZipEntryLimitError extends Error {}
-
-interface ZipUint8Stream {
-  on(event: 'data', callback: (chunk: Uint8Array) => void): ZipUint8Stream;
-  on(event: 'error', callback: (error: Error) => void): ZipUint8Stream;
-  on(event: 'end', callback: () => void): ZipUint8Stream;
-  pause(): ZipUint8Stream;
-  resume(): ZipUint8Stream;
-}
-
-/** Inflate incrementally so falsified ZIP metadata cannot bypass the limit. */
-function extractEntryWithLimit(entry: JSZip.JSZipObject, limit: number): Promise<Uint8Array<ArrayBuffer>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    let settled = false;
-    // `internalStream` is JSZip's browser streaming API but is omitted from
-    // the package's public TypeScript declaration.
-    const stream = (entry as unknown as {
-      internalStream(type: 'uint8array'): ZipUint8Stream;
-    }).internalStream('uint8array');
-    stream.on('data', (chunk: Uint8Array) => {
-      if (settled) return;
-      total += chunk.byteLength;
-      if (total > limit) {
-        settled = true;
-        stream.pause();
-        reject(new ZipEntryLimitError(
-          `This .ifcZIP archive's extracted entry "${entry.name}" exceeds the ${(limit / (1024 * 1024)).toFixed(0)} MiB limit.`,
-        ));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    stream.on('error', (error: Error) => { if (!settled) { settled = true; reject(error); } });
-    stream.on('end', () => {
-      if (settled) return;
-      settled = true;
-      const output = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength; }
-      resolve(output);
-    });
-    stream.resume();
-  });
-}
-
-/** JSZip's central-directory uncompressed size — internal field, so read
- *  defensively: a future JSZip dropping it just skips the size guard. */
-function declaredUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
-  return (entry as unknown as { _data?: { uncompressedSize?: number } })._data
-    ?.uncompressedSize;
-}
-
-/** Open the archive, locate the SINGLE model entry, and run the zip-bomb
- *  guard. Shared by `unwrapIfcZipWithLimit` / `unwrapIfcZipWithResources`. */
-async function openZipModelEntry(
-  buffer: ArrayBuffer,
-  maxUncompressedBytes: number,
-): Promise<{ zip: JSZip; entry: JSZip.JSZipObject }> {
-  // Wrap in a Uint8Array rather than passing `buffer` directly: some callers
-  // (the browser streaming path) hand us a SharedArrayBuffer-backed view for
-  // large files, which JSZip doesn't declare support for but a Uint8Array
-  // over it reads identically to one over a plain ArrayBuffer.
-  const { default: JSZip } = await import('jszip');
-  const zip = await JSZip.loadAsync(new Uint8Array(buffer));
-  const candidates = Object.values(zip.files).filter(
-    (entry) => !entry.dir && isModelEntry(entry.name),
-  );
-
-  if (candidates.length === 0) {
-    throw new Error(
-      'This .ifcZIP archive contains no .ifc/.ifcxml entry — nothing to parse.',
-    );
-  }
-  if (candidates.length > 1) {
-    throw new Error(
-      `This .ifcZIP archive contains ${candidates.length} model files ` +
-      `(${candidates.map((c) => c.name).join(', ')}) — expected exactly one.`,
-    );
-  }
-
-  const entry = candidates[0];
-  // Zip-bomb guard from the central-directory metadata, before decompressing.
-  const uncompressedSize = declaredUncompressedSize(entry);
-  if (typeof uncompressedSize === 'number' && uncompressedSize > maxUncompressedBytes) {
-    throw new Error(
-      `This .ifcZIP archive's model entry "${entry.name}" declares an uncompressed ` +
-      `size of ${(uncompressedSize / (1024 * 1024 * 1024)).toFixed(1)} GiB, over the ` +
-      `${(maxUncompressedBytes / (1024 * 1024 * 1024)).toFixed(1)} GiB limit — refusing to decompress.`,
-    );
-  }
-
-  return { zip, entry };
+  const { extractModelWithResources } = await import('./ifczip-extract.js');
+  return extractModelWithResources(buffer, maxModelBytes);
 }
 
 /**

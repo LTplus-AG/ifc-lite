@@ -24,8 +24,7 @@
  * authored start. The curve's own `IfcTrimmedCurve.SenseAgreement` is not read.
  */
 
-import { MutablePropertyView } from '@ifc-lite/mutations';
-import { AnchorEntityReader } from './resolve-anchor.js';
+import { AnchorEntityReader, type AnchorOverlayView } from './resolve-anchor.js';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { Vec2 } from './auto-space-detect.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
@@ -184,6 +183,35 @@ export function readGridAxisEnds(
   return isOpposedSense(axis.attributes[2]) ? [ends[1], ends[0]] : ends;
 }
 
+type NamedAttributeOverlay = OverlayWallReader & {
+  getAttributeMutationsForEntity?: (entityId: number) => Array<{ name: string; value: string }>;
+};
+
+function asAnchorOverlay(overlay: NamedAttributeOverlay | undefined): AnchorOverlayView | undefined {
+  if (!overlay || overlay.readEntity) return undefined;
+  const {
+    isDeleted, getNewEntity, readNewEntity, getTypeMutations,
+    getEntityTypeMutation, getAttributeMutationsForEntity, getPositionalMutationsForEntity,
+  } = overlay;
+  if (typeof isDeleted !== 'function'
+    || typeof getNewEntity !== 'function'
+    || typeof getEntityTypeMutation !== 'function'
+    || typeof getAttributeMutationsForEntity !== 'function'
+    || typeof getPositionalMutationsForEntity !== 'function') {
+    return undefined;
+  }
+  return {
+    isDeleted: id => isDeleted.call(overlay, id),
+    getNewEntities: () => Array.from(overlay.getNewEntities()),
+    getNewEntity: id => getNewEntity.call(overlay, id),
+    ...(typeof readNewEntity === 'function' ? { readNewEntity: id => readNewEntity.call(overlay, id) } : {}),
+    ...(typeof getTypeMutations === 'function' ? { getTypeMutations: () => getTypeMutations.call(overlay) } : {}),
+    getEntityTypeMutation: id => getEntityTypeMutation.call(overlay, id),
+    getAttributeMutationsForEntity: id => getAttributeMutationsForEntity.call(overlay, id),
+    getPositionalMutationsForEntity: id => getPositionalMutationsForEntity.call(overlay, id),
+  };
+}
+
 /**
  * The grid axes that apply to `storeyId`, in storey-local metres. Empty (never
  * throwing) for a store without source bytes. An unplaced grid uses identity
@@ -200,7 +228,7 @@ export function extractGridAxesForStorey(
   const extractor = new EntityExtractor(store.source);
   const lookup = createOverlayLookup(overlay);
   // #7304: native grid evidence and binding share effective named/positional records.
-  const nativeView = overlay instanceof MutablePropertyView ? overlay : undefined;
+  const nativeView = asAnchorOverlay(overlay);
   const effective = new AnchorEntityReader(store, nativeView);
   // The public structural OverlayWallReader also accepts lightweight callers
   // without named-edit methods. Preserve that existing positional-only contract.

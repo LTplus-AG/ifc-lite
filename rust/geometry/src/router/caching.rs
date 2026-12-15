@@ -291,14 +291,60 @@ impl GeometryRouter {
                 signatures.push(super::content_hash::item_signature(decoder, item, &mut memo, &mut refused));
             }
         }
-        if signatures.is_empty() {
-            return None;
-        }
-        signatures.sort_unstable();
-        let mix = super::content_hash::fold;
-        let h = signatures.into_iter().fold(mix(0, 0x17E3_C0DE), |h, s| mix(mix(h, s as u64), (s >> 64) as u64));
-        Some(h)
+        fold_item_signatures(signatures)
     }
+
+    /// Project references from the same indexed records as the decoder.
+    /// This avoids constructing owned attributes for the common case.
+    /// Fall back to the cached path for complex or oversized records.
+    pub fn geometry_item_key_from_bytes(&self, id: u32, decoder: &mut ifc_lite_core::EntityDecoder) -> Option<u128> {
+        let raw = decoder.get_raw_bytes(id)?;
+        if let Some(key) = self.geometry_item_key_raw(raw, decoder) {
+            return key;
+        }
+        let element = decoder.decode_by_id(id).ok()?;
+        self.geometry_item_key(&element, decoder)
+    }
+
+    /// Bound total tokenization per job, including repeated references.
+    /// Without this limit N occurrences can rescan an O(N) shared wrapper
+    /// N times. A larger path uses the decoder's cached records (#13295).
+    fn geometry_item_key_raw(&self, raw: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> Option<Option<u128>> {
+        use crate::representation::structural::{pds_representation_ids_raw, product_shape_id_raw, rep_item_ids_raw_into};
+        const MAX_PROJECTED_BYTES: usize = 1024;
+        let mut remaining = MAX_PROJECTED_BYTES.checked_sub(raw.len())?;
+        let Some(shape_id) = product_shape_id_raw(raw)? else {
+            return Some(None);
+        };
+        let mut wrapper = |id| {
+            let bytes = decoder.get_raw_bytes(id)?;
+            remaining = remaining.checked_sub(bytes.len())?;
+            Some(bytes)
+        };
+        let (mut rep_ids, mut items) = (Vec::new(), Vec::new());
+        pds_representation_ids_raw(wrapper(shape_id)?, &mut rep_ids)?;
+        for rep_id in rep_ids {
+            rep_item_ids_raw_into(wrapper(rep_id)?, &mut items)?;
+        }
+        let mut memo = self.content_sig_memo.borrow_mut();
+        let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
+        let signatures = items
+            .into_iter()
+            .map(|item| super::content_hash::item_signature(decoder, item, &mut memo, &mut refused))
+            .collect();
+        Some(fold_item_signatures(signatures))
+    }
+}
+
+/// The item key of an element's item signatures: their sorted multiset folded
+/// into one hash, or `None` without items.
+fn fold_item_signatures(mut signatures: Vec<u128>) -> Option<u128> {
+    if signatures.is_empty() {
+        return None;
+    }
+    signatures.sort_unstable();
+    let mix = super::content_hash::fold;
+    Some(signatures.into_iter().fold(mix(0, 0x17E3_C0DE), |h, s| mix(mix(h, s as u64), (s >> 64) as u64)))
 }
 
 #[cfg(test)]

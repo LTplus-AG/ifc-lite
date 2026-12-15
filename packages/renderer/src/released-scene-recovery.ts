@@ -20,7 +20,7 @@
 import type { WebGPUDevice } from './device.js';
 import type { DeviceRecoveryResult, RendererRecoveryHost, ownsLifecycle } from './device-recovery.js';
 import type { RenderPipeline } from './pipeline.js';
-import type { Scene } from './scene.js';
+import type { Scene, SceneInternalHostMember } from './scene.js';
 import type { SceneRecoveryHost } from './scene-device-recovery.js';
 import { forgetReleasedMembership, keepReleasedMembership, keptReleasedMembership, releasedMembershipHooks, releasedMembershipRevision } from './released-template-membership.js';
 
@@ -39,7 +39,7 @@ export interface ReleasedSceneRebuildContext {
   readonly pipeline: RenderPipeline;
   /** Model indices that had instanced templates before the loss or gained them since (during device init), less any removed or reshaped away since: restage exactly these. */
   readonly instancedModelIndices: ReadonlySet<number>;
-  readonly scene: Scene;
+  readonly scene: Omit<Scene, SceneInternalHostMember>;
   /** False once this recovery is superseded (newer init/destroy, replacement device lost). */
   isCurrent(): boolean;
   requestRender(): void;
@@ -55,13 +55,13 @@ export async function recoverReleasedScene(
   const lossSequence = host.deviceLossSequence;
   const scene = host.scene;
   // From now on the scene's reshapes keep the released template membership (`released-template-membership.ts`).
-  (scene as unknown as { releasedMembership?: typeof releasedMembershipHooks }).releasedMembership = releasedMembershipHooks;
+  scene.releasedMembership = releasedMembershipHooks;
   // The scene's content epoch right after this recovery's reset: a clear() or reshape during the rebuild
   // replaces the content it restores (same object, device and init), so the rebuild is stale. Before the
   // reset, only a clear() (new content) is: the membership hooks apply a removal or reshape to the kept set.
   let contentAt: number | undefined, membershipAt: number | undefined;
-  const contentEpoch = () => (scene as unknown as { replayEpoch: number }).replayEpoch;
-  const clearEpoch = () => (scene as unknown as { clearEpoch: number }).clearEpoch;
+  const contentEpoch = () => scene.replayEpoch;
+  const clearEpoch = () => scene.clearEpoch;
   const clearedAt = clearEpoch();
   const current = () => generation === host.initGeneration && !host.destroyed
     && host.deviceLossSequence === lossSequence && host.scene === scene && clearEpoch() === clearedAt
@@ -129,7 +129,7 @@ export async function recoverReleasedScene(
     if (!current() || !whole) return failed(new Error(whole ? 'Released scene rebuild was superseded' : 'Released scene rebuild was incomplete'));
     // Restaged templates carry CPU vertices; a released scene keeps only occurrence transforms.
     scene.releaseInstancedCpuGeometry();
-    const rebuilt = scene as unknown as SceneRecoveryHost & { meshDataMap: ReadonlyMap<number, unknown> };
+    const rebuilt: SceneRecoveryHost = scene;
     // A replay with no flat fragment never finishes released, and the reset cleared the flag: with no CPU piece
     // kept, the scene is released again, so the next loss rebuilds instead of restoring vertex-less templates.
     if (rebuilt.meshDataMap.size === 0) rebuilt.geometryReleased = true;

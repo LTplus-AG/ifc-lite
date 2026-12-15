@@ -25,6 +25,7 @@ import { panelModelGateMode, type WorkspacePanelId } from './registry';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { HierarchyPanelHost } from '@/components/viewer/HierarchyPanelHost';
 import { PropertiesPanelHost } from '@/components/viewer/PropertiesPanelHost';
+const LcaPanel = lazyChunk(() => import('@/components/viewer/lca/LcaPanel').then(module => ({ default: module.LcaPanel })));
 const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPanel').then(module => ({ default: module.InfluxPanel })));
 
 const ComparePanel = lazyChunk(() => import('@/components/viewer/ComparePanel').then(module => ({ default: module.ComparePanel })));
@@ -201,11 +202,12 @@ export function renderPanelBody(id: WorkspacePanelId, onClose: () => void): Reac
 
 function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
   switch (id) {
-    // Hierarchy's home is the left slot (#1267); it is never routed to the right
-    // pane / float / pop-out, but the case keeps the id to body map exhaustive.
+    case 'lca': return <ChunkErrorBoundary key="lca" label="LCA panel"><Suspense fallback={null}><LcaPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'influx': return <ChunkErrorBoundary key="influx" label="InfluxDB 2"><Suspense fallback={null}><InfluxPanel /></Suspense></ChunkErrorBoundary>;
     case 'assistant': return <ChunkErrorBoundary label="Assistant panel"><Suspense fallback={null}><AssistantPanel /></Suspense></ChunkErrorBoundary>;
     case 'appearance': return <AppearancePanelBody />;
+    // Hierarchy's home is the left slot (#1267); it is never routed to the right
+    // pane / float / pop-out, but the case keeps the id to body map exhaustive.
     case 'hierarchy': return <HierarchyPanelHost />;
     // The anchor wraps every Information branch (entity, model metadata,
     // multi-selection, empty): the welcome tour's "Read its data" step broke

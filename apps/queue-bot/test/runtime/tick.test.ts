@@ -374,6 +374,25 @@ describe('runTick', () => {
     await runTick(deps(storage, h, stubRead(() => ({ commands: [command] }))));
     expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [99] });
   });
+  it('leaves a command on a PR read in part out of the cursor, so the next read hands it over again (#13704 review)', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const release = { commentId: 99, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue release', grokRun: null, createdAt: T0 };
+    const { report } = await runTick(deps(storage, harness(), stubRead(() => ({ prs: [pr(42, { readIncomplete: true })], commands: [release] }))));
+    expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [] });
+    expect(report.commands).toEqual([]); // reported once, when it applies
+  });
+
+  it('a read stopped by a null comment fails the tick with its message, moving no cursor and applying nothing', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const message = 'GitHub returned comment 2 of the last 2 on PR #42 unread (null); the tick stops until it reads in full (#13700)';
+    const { report } = await runTick(deps(storage, harness(), async () => { throw new Error(message); }));
+    expect(report).toMatchObject({ ok: false, error: message, actions: [] });
+    expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [] });
+    expect(storage.data.get('status')).toMatchObject({ ok: false, error: message });
+  });
+
   describe('/queue release replies only after the hold label is gone (#13224)', () => {
     const HELD = pr(42, { labels: ['queue', 'queue:hold'] });
     const release = { commentId: 99, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue release', grokRun: null, createdAt: T0 };

@@ -76,7 +76,7 @@ export function FlowValuePreview({ data, limit: requestedLimit = LIMIT, full = f
     <div className="space-y-1">
       {branches.map(([key, items]) => (
         <div key={key}>
-          <div className="font-mono text-2xs text-[#7dcfff]">{key || '""'} <span className="text-muted-foreground">· {items.length}</span></div>
+          <div className="font-mono text-2xs text-status-info">{key || '""'} <span className="text-muted-foreground">· {items.length}</span></div>
           <div className="pl-2"><Items items={items} limit={limit} full={full} /></div>
         </div>
       ))}

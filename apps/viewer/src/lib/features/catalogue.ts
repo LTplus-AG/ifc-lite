@@ -90,7 +90,7 @@ export const FEATURE_CATALOGUE = [
   { id: 'view.environment', group: 'view', label: 'Environment',
     description: 'The Environment panel: sky, lighting presets and the sun study.' },
   { id: 'view.render', group: 'view', label: 'Photoreal Render',
-    description: 'The experimental path-traced Render mode.' },
+    description: 'Explore the model in Live or refine a still image with Trace.' },
   { id: 'view.appearance', group: 'view', label: 'Appearance',
     description: 'The Appearance panel: images and textures on model surfaces.' },
   { id: 'view.drawings', group: 'view', label: '2D drawings',
@@ -123,6 +123,8 @@ export const FEATURE_CATALOGUE = [
     description: 'The Schedule panel (4D) and its commands.' },
   { id: 'data.cost', group: 'data', label: 'Cost',
     description: 'The Cost panel (5D).' },
+  { id: 'data.lca', group: 'data', label: 'Life cycle assessment',
+    description: 'The LCA panel: material impacts from a KBOB edition, with what-if overrides.' },
   { id: 'data.zones', group: 'data', label: 'Location zones',
     description: 'The Zones panel.' },
   { id: 'data.documents', group: 'data', label: 'Documents',
@@ -147,6 +149,8 @@ export const FEATURE_CATALOGUE = [
   { id: 'automate.extensions', group: 'automate', label: 'Extensions',
     description: 'Installing and running extensions and profiles. When off, installed extensions are not started.' },
 
+  { id: 'ai.ifcrender', group: 'ai', label: 'IFCRender',
+    description: 'Create architectural images with a personal Gemini API key or prepare a shot for the Gemini app.' },
   { id: 'ai.assistant', group: 'ai', label: 'AI assistant',
     description: 'Every AI feature: the Assistant panel, the AI chat in the Script panel, "Discuss with AI", the IDS and Flow assistants, extension ideas, the local agent bridge and the AI key settings.' },
 

@@ -3,8 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
-import type { PropertySet, PropertyValue, QuantitySet } from '@ifc-lite/data';
+import type { Property, PropertySet, PropertyValue, QuantitySet } from '@ifc-lite/data';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySetContext } from './step-property-set-readers.js';
+
+/** Duck-typed metadata adapter for callers passing partial `MutablePropertyView` mocks. */
+export function asMetadataReadView(view: MutablePropertyView | null | undefined): Parameters<typeof extractPropertiesOnDemand>[2] {
+  if (!view) return undefined;
+  return typeof view.getNewEntity === 'function'
+    && typeof view.getNewEntities === 'function'
+    && typeof view.getPositionalMutationsForEntity === 'function'
+    && typeof view.getAttributeMutationsForEntity === 'function'
+    && typeof view.getMutationRevision === 'function'
+    && typeof view.isDeleted === 'function'
+    && typeof view.getEntityTypeMutation === 'function'
+    && typeof view.getTypeMutations === 'function'
+    ? view
+    : undefined;
+}
 
 /** A new occurrence's saved definitions are reached through its new
  * relationships, rather than its id in the immutable source's metadata map.
@@ -22,10 +38,16 @@ export function overlayPropertyBase(
     onDemandPropertyMap: new Map([[entityId, ids]]),
     onDemandQuantityMap: new Map([[entityId, ids]]),
   };
+  const view = asMetadataReadView(ctx.mutationView);
   return {
-    properties: extractPropertiesOnDemand(source, entityId).map(set => ({
+    properties: extractPropertiesOnDemand(source, entityId, view).map(set => ({
       name: set.name, globalId: set.globalId ?? '',
-      properties: set.properties.map(property => ({ ...property, value: property.value as PropertyValue })),
+      properties: set.properties.map(property => {
+        const copy: Property = { ...property, value: property.value as PropertyValue };
+        const expressId = (property as Property & { expressId?: number }).expressId;
+        if (expressId !== undefined) Object.defineProperty(copy, 'expressId', { value: expressId });
+        return copy;
+      }),
       ...(set.predefined ? { predefined: true as const } : {}),
     })),
     quantities: extractQuantitiesOnDemand(source, entityId).map(set => ({

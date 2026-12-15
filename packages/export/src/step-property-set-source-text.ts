@@ -29,7 +29,7 @@ export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: 
     try {
       line = currentSetLine(ctx, setId);
     } catch {
-      // swallow-ok: callers pass allowUnwritable only when !pass.willBeEmitted(entityId) so omitted hosts skip safely (#12585)
+      // swallow-ok: callers pass allowUnwritable when omitted or when refuseUnwritableMembers owns refusal (#12585)
       return null;
     }
   } else {

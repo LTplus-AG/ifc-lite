@@ -9,10 +9,11 @@
  *
  * Split out of the gate when widening it from the two isolation actions to
  * hide/show/colour tripled the allowlist prose and pushed the single file past
- * its module-size budget. The gate keeps the LOGIC (how a call site is
- * classified); this file keeps the JUDGEMENTS (which call sites are fine, and
- * why) -- the half a reviewer actually has to read and check, and the half
- * that grows every time a channel is added.
+ * its module-size budget. The LOGIC lives in presentation-channel-call-sites.mjs
+ * (how a call site is judged routed) and presentation-channel-classify.mjs (how
+ * a file is classified against these lists); this file keeps the JUDGEMENTS
+ * (which call sites are fine, and why) -- the half a reviewer actually has to
+ * read and check, and the half that grows every time a channel is added.
  */
 
 /**

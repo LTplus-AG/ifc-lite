@@ -51,6 +51,7 @@ import { viewportLightingFr } from './fr/viewport-lighting';
 import { pack40Fr } from './fr/pack-40';
 import { pack41Fr } from './fr/pack-41';
 import { storeyManagerFr } from './fr/storey-manager';
+import { lcaPanelFr } from './fr/lca-panel';
 
 export default {
   ...productEditorFr,
@@ -101,4 +102,5 @@ export default {
   ...pack40Fr,
   ...pack41Fr,
   ...storeyManagerFr,
+  ...lcaPanelFr,
 } satisfies Catalogue;

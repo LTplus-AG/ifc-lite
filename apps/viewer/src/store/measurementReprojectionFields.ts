@@ -12,7 +12,7 @@
  *
  *  - `updateMeasurementScreenCoords` (store/slices/measurementSlice.ts)
  *    reprojects each of these fields once per frame.
- *  - `hasPendingMeasurementState` (utils/viewportUtils.ts) decides whether
+ *  - `hasPendingMeasurementState` (utils/pendingMeasurementState.ts) decides whether
  *    that pass runs AT ALL — Viewport.tsx consults it first.
  *
  * A field reprojected but not gated is dead code: with only that kind of
@@ -27,7 +27,7 @@
  * reprojection arm, or an arm added there without an entry here, is a
  * compile error rather than a runtime nothing.
  *
- * Keep this module dependency-free: `viewportUtils.ts` imports it and must
+ * Keep this module dependency-free: `pendingMeasurementState.ts` imports it and must
  * stay a pure, store-free unit.
  *
  * NOT every field holding a `MeasurePoint` belongs here. `snapTarget` also

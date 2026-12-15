@@ -104,6 +104,30 @@ it('a failed or cancelled first pick keeps the invitation until a federated load
   expectReturning(screen);
 });
 
+it('ignores broken Recent rows when deciding whether to show onboarding (#13463)', async () => {
+  const key = 'ifc-lite:recent-files';
+  const invalid = [
+    null,
+    { name: {}, size: 4, timestamp: 1 },
+    { name: 'missing-size.ifc', timestamp: 1 },
+    { name: 'invalid-date.ifc', size: 4, timestamp: -1e20 },
+  ];
+  localStorage.setItem(key, JSON.stringify(invalid));
+  const screen = welcome();
+  await settle();
+  assert.match(screen.textContent ?? '', /Explore sample building/);
+  assert.deepEqual(getRecentFiles(), []);
+
+  const valid = { name: 'prior.ifc', size: 23, timestamp: 1 };
+  act(() => {
+    localStorage.setItem(key, JSON.stringify([...invalid, valid]));
+    window.dispatchEvent(new StorageEvent('storage', { key, storageArea: localStorage }));
+  });
+  await settle();
+  assert.match(screen.textContent ?? '', /prior\.ifc/);
+  expectReturning(screen);
+});
+
 it('respects Recent entries saved before the completion flag existed', async () => {
   localStorage.setItem('ifc-lite:recent-files', JSON.stringify([{ name: 'prior.ifc', size: 23, timestamp: 1 }]));
   const screen = welcome();

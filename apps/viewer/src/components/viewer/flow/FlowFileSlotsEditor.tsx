@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { automationInput, automationButton } from './automation/editor-styles';
 import type { FlowDocument, FlowFileSlot } from '@ifc-lite/flow';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 
 export function FlowFileSlotsEditor({ doc, nodeId, onChange, defaultAccept = '.json,.ids,.ifc' }: { doc: FlowDocument; nodeId: string; onChange: (doc: FlowDocument) => void; defaultAccept?: string }) {
@@ -15,13 +18,13 @@ export function FlowFileSlotsEditor({ doc, nodeId, onChange, defaultAccept = '.j
   return <div className="space-y-2">
     {slots.map((slot, index) => <fieldset key={index} className="rounded border border-border p-1">
       <legend>{t('automationEditor.fileSlot', { index: index + 1 })}</legend>
-      <input className={automationInput} aria-label={t('automationEditor.slotId')} value={slot.id} onChange={(event) => patch(index, { id: event.target.value })} />
-      <input className={automationInput} aria-label={t('automationEditor.slotLabel')} value={slot.label} onChange={(event) => patch(index, { label: event.target.value })} />
-      <input className={automationInput} aria-label={t('automationEditor.slotAccept')} value={slot.accept} onChange={(event) => patch(index, { accept: event.target.value })} />
-      <label><input type="checkbox" checked={slot.multiple} onChange={(event) => patch(index, { multiple: event.target.checked })} />{t('automationEditor.slotMultiple')}</label>
-      <label><input type="checkbox" checked={slot.required} onChange={(event) => patch(index, { required: event.target.checked })} />{t('automationEditor.slotRequired')}</label>
-      <button className={automationButton} type="button" onClick={() => change(slots.filter((_, i) => i !== index))}>{t('common.remove')}</button>
+      <Input className={automationInput} aria-label={t('automationEditor.slotId')} value={slot.id} onChange={(event) => patch(index, { id: event.target.value })} />
+      <Input className={automationInput} aria-label={t('automationEditor.slotLabel')} value={slot.label} onChange={(event) => patch(index, { label: event.target.value })} />
+      <Input className={automationInput} aria-label={t('automationEditor.slotAccept')} value={slot.accept} onChange={(event) => patch(index, { accept: event.target.value })} />
+      <label className="inline-flex items-center gap-1"><Checkbox checked={slot.multiple} onCheckedChange={(checked) => patch(index, { multiple: checked })} />{t('automationEditor.slotMultiple')}</label>
+      <label className="inline-flex items-center gap-1"><Checkbox checked={slot.required} onCheckedChange={(checked) => patch(index, { required: checked })} />{t('automationEditor.slotRequired')}</label>
+      <Button variant="ghost" className={automationButton} type="button" onClick={() => change(slots.filter((_, i) => i !== index))}>{t('common.remove')}</Button>
     </fieldset>)}
-    <button className={automationButton} type="button" onClick={() => change([...slots, { id: `slot-${slots.length + 1}`, label: `Files ${slots.length + 1}`, accept: defaultAccept, multiple: false, required: true }])}>{t('automationEditor.addSlot')}</button>
+    <Button variant="ghost" className={automationButton} type="button" onClick={() => change([...slots, { id: `slot-${slots.length + 1}`, label: `Files ${slots.length + 1}`, accept: defaultAccept, multiple: false, required: true }])}>{t('automationEditor.addSlot')}</Button>
   </div>;
 }

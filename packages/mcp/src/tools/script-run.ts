@@ -359,7 +359,7 @@ function slotKey(ctx: ToolContext): string {
 
 const SHARED_DESCRIPTION = `Runs in a QuickJS sandbox with only the \`bim\` SDK global (bim.query, bim.model, bim.clash, bim.cost, bim.structural, bim.schedule; script_run_mutate adds ${MUTATE_ONLY_LIST}; bim.export and bim.create only with the export scope; both tools also need the read scope) and console; no network, filesystem, viewer or timers. Returns the last expression value plus captured console output. memory_mb bounds the QuickJS heap only, not data bim calls build on the host (such as bim.create projects in script_run_mutate). Script code runs on the server's event loop, so other requests wait while it runs (bounded by timeout_ms, except a single synchronous bim call already running). At most ${MAX_CONCURRENT_SCRIPTS} scripts run at once per server process and one per session; more get RATE_LIMITED.`;
 
-export const scriptRunTool: Tool = {
+const scriptRunTool: Tool = {
   name: 'script_run',
   title: 'Run SDK script (read-only)',
   description: `script, eval, javascript, sdk: run a read-only SDK script against a loaded model. ${SHARED_DESCRIPTION} ${MUTATE_ONLY_LIST} are absent; use script_run_mutate for them.`,
@@ -370,7 +370,7 @@ export const scriptRunTool: Tool = {
   handler: (input, ctx) => runScript('read', input, ctx),
 };
 
-export const scriptRunMutateTool: Tool = {
+const scriptRunMutateTool: Tool = {
   name: 'script_run_mutate',
   title: 'Run SDK script (can edit)',
   description: `script, eval, javascript, sdk, edit: run an SDK script that may edit the model through bim.mutate and bim.store. ${SHARED_DESCRIPTION} Edits are queued like other mutation tools (mutation_diff, mutation_undo) and persist only via export_ifc or model_save. Not atomic: if the script throws, times out or is cancelled, edits made before that stay queued and the error's details.mutations_queued says how many. Hidden in --read-only mode.`,

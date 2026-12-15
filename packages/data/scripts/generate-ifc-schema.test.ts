@@ -53,8 +53,9 @@ beforeAll(() => {
   upstreamDir = join(scriptsDir, 'upstream');
   fs.mkdirSync(upstreamDir, { recursive: true });
   scriptPath = join(scriptsDir, 'generate-ifc-schema.ts');
-  fs.copyFileSync(resolve(__dirname, 'generate-ifc-schema.ts'), scriptPath);
-  fs.copyFileSync(resolve(__dirname, 'schema-table-module.ts'), join(scriptsDir, 'schema-table-module.ts'));
+  for (const name of fs.readdirSync(__dirname).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) {
+    fs.copyFileSync(resolve(__dirname, name), join(scriptsDir, name));
+  }
   // The generator encodes the tables with the package's codec.
   fs.mkdirSync(join(workDir, 'src', 'ifc-schema'), { recursive: true });
   fs.copyFileSync(resolve(__dirname, '../src/ifc-schema/table-codec.ts'), join(workDir, 'src', 'ifc-schema', 'table-codec.ts'));

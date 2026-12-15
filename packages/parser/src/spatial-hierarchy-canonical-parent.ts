@@ -32,7 +32,7 @@ const log = createLogger('SpatialHierarchy');
  * falls back to plain first-declared-wins (the pre-#4285 behaviour) and says
  * so once, instead of stalling the parse.
  */
-export const CYCLE_CHECK_VISIT_BUDGET = 2_000_000;
+const CYCLE_CHECK_VISIT_BUDGET = 2_000_000;
 
 /**
  * Aggregated descendants of `childId` (transitive, forward `Aggregates`),

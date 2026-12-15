@@ -112,6 +112,7 @@ module, run `check-test-revert-oracle.mjs` with a surgical `--mutation <patch>`.
 
 ## Changesets & published API
 - Changes to published `packages/*` need `pnpm changeset` (never hand-edit versions or `CHANGELOG.md`). Bump level = biggest API change: removing/renaming an export is `major` (>=1.0 pkg) or `minor` (0.x), never `patch` when the surface shrank.
+- Releases: stable ships to npm `latest` when the Version Packages PR lands; `release.yml` publishes snapshots of packages with pending changesets to `nightly` daily (`npm i @ifc-lite/<pkg>@nightly`). See `RELEASE.md`.
 - Only re-export from a package's `index.ts` what has a real consumer: an unused public export is permanent semver liability.
 - The exported surface of every published package is snapshotted in `scripts/api-surface.json` and CI-enforced (`scripts/check-api-surface.mjs`): when you intentionally add/remove/rename an export, run `pnpm api-surface:update` and commit the snapshot alongside the changeset.
 

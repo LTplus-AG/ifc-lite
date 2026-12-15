@@ -7,7 +7,7 @@
  */
 
 import type { MutationType } from './mutation-type.js';
-import type { PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
+import type { Property, PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
 
 /** Canonical STEP values live in data, avoiding the parser -> mutations cycle.
  * Sharing the alias also keeps write-only literal/REAL/SELECT markers in sync. */
@@ -15,6 +15,9 @@ export type IfcAttributeValue = CanonicalIfcAttributeValue;
 
 /** Property value types supported by mutations */
 export type PropertyValue = string | number | boolean | null | PropertyValue[];
+
+/** Omit propName to address a whole IfcPropertySet. */
+export interface PropertyPath { psetName: string; propName?: string }
 
 export type { MutationType } from './mutation-type.js';
 
@@ -37,6 +40,14 @@ export interface Mutation {
   sessionKind?: string;
 
   // Property/Quantity specific fields
+  /** Hint for exporters to consult the live overlay for renamed sets and members. */
+  propertyRename?: boolean;
+  /** Retain the source set's visibility when replaying a standalone removal. */
+  renameRemoval?: PropertyMutation['renameRemoval'];
+  /** On both records of a rename, the source removal and the destination
+   * write: the paths it moved between, so a replay repeats the rename and
+   * keeps the source record's provenance. */
+  renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
   /** Property set or quantity set name */
   psetName?: string;
   /** Property or quantity name */
@@ -133,6 +144,18 @@ export interface ChangeSet {
  * Property mutation for overlay tracking
  */
 export interface PropertyMutation {
+  /** A move masks only its member, even when it vacated the visible set. */
+  renameRemoval?: 'member' | 'vacated';
+  /** Native member hidden by this removal, independent of subsequent Name edits. */
+  removedId?: number;
+  /** Native member ids hidden when multiple distinct members are rename-removed at one key. */
+  removedIds?: number[];
+  /** Plain delete at a key, carried onto subsequent SET rows (including a move into a plainly deleted slot): hides every base member at the key; any removed ids are preserved. */
+  deleteAll?: true;
+  /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
+  renameDestination?: true;
+  /** Original path and effective row. Edited values reuse source metadata, never the old value. */
+  renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */
   operation: 'SET' | 'DELETE';
   /** New value (for SET operations) */

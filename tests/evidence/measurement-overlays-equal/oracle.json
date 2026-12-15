@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the finished-measurement start world-coordinate comparison from measurementOverlaysPropsEqual so a start point that moves in world space while projecting to the same pixel no longer re-renders MeasurementOverlays, failing MeasurementVisuals.memo.test.tsx (MeasurementVisuals decomposition, #13380).",
+  "key": "apps/viewer/src/components/viewer/tools/measurement-overlays-equal.ts",
+  "mutation": "tests/evidence/measurement-overlays-equal/skip-measurement-start-world.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/tools/MeasurementVisuals.memo.test.tsx"
+}

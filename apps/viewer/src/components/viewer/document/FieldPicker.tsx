@@ -52,7 +52,7 @@ export function FieldPicker({ bindings, onInsert }: { bindings: BindingContext; 
     <>
       <label className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-muted-foreground">
         {t('document.block.fieldSourceLabel')}
-        <select className={`${field} max-w-[190px]`} value={source?.id ?? ''} onChange={(event) => setModelId(event.target.value)} aria-label={t('document.block.fieldSourceAriaLabel')}>
+        <select className={`${field} max-w-47.5`} value={source?.id ?? ''} onChange={(event) => setModelId(event.target.value)} aria-label={t('document.block.fieldSourceAriaLabel')}>
           <option value="">{t('document.block.fieldSourceDefault')}</option>
           {bindings.models.map((model) => (
             <option key={model.id} value={model.id} disabled={(nameCounts.get(model.name) ?? 0) > 1}>
@@ -63,7 +63,7 @@ export function FieldPicker({ bindings, onInsert }: { bindings: BindingContext; 
       </label>
       <label className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-muted-foreground">
         {t('document.block.insertFieldLabel')}
-        <select className={`${field} max-w-[190px]`} disabled={ambiguous} value="" onChange={(event) => { if (event.target.value) onInsert(event.target.value); }} aria-label={t('document.block.insertFieldLabel')} title={t(ambiguous ? 'document.block.fieldSourceDuplicateTitle' : 'document.block.insertFieldTitle')}>
+        <select className={`${field} max-w-47.5`} disabled={ambiguous} value="" onChange={(event) => { if (event.target.value) onInsert(event.target.value); }} aria-label={t('document.block.insertFieldLabel')} title={t(ambiguous ? 'document.block.fieldSourceDuplicateTitle' : 'document.block.insertFieldTitle')}>
           <option value="">…</option>
           {options.map((option) => <option key={option.path} value={option.path}>{option.label}</option>)}
         </select>

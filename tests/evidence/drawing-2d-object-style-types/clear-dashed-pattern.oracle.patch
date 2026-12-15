@@ -1,0 +1,11 @@
+--- a/packages/drawing-2d/src/object-style-types.ts
++++ b/packages/drawing-2d/src/object-style-types.ts
+@@ -82,7 +82,7 @@ export type ObjectStyleOverrides = Partial<Record<string, ObjectStyleOverride>>;
+ /** SVG stroke-dasharray values (mm) for each line pattern preset */
+ export const LINE_PATTERN_DASH_ARRAYS: Record<LinePatternPreset, number[]> = {
+   solid: [],
+-  dashed: [],
++  dashed: [2, 1],
+   dotted: [0.5, 0.5],
+   dashdot: [3, 1, 0.5, 1],
+   center: [6, 1, 1, 1],

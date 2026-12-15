@@ -16,7 +16,8 @@ function panel(expressId: number, color: MeshData['color'], x: number, z: number
 }
 
 /** A sloping grey panel on the left reflects a red wall on the right.
- * A flat green pane in front of the panel blends colour without writing depth. */
+ * Glass over the mirror would mask SSR. Put the pane in front of the wall
+ * so rays hit opaque wall depth and sample its glass-blended colour. */
 export async function reflectionHide() {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'width:256px;height:256px';
@@ -28,9 +29,10 @@ export async function reflectionHide() {
     if (!device) throw new Error('Missing WebGPU device');
     device.pushErrorScope('validation');
     const loaded = renderer.loadGeometry([
-      panel(1, [0.12, 0.12, 0.12, 1], -1, Math.sqrt(3) / 2, -Math.sqrt(3)),
+      // Opaque panels default to matte. Only the sloped reflector is polished.
+      { ...panel(1, [0.12, 0.12, 0.12, 1], -1, Math.sqrt(3) / 2, -Math.sqrt(3)), material: { roughness: 0.1 } },
       panel(2, [1, 0, 0, 1], 0.1, -0.61),
-      panel(3, [0, 1, 0, 0.4], -1, 1.1),
+      panel(3, [0, 1, 0, 0.4], 0.1, 1.1),
     ]);
     if (!loaded.ok) throw new Error('Failed to load reflection scene');
     const camera = renderer.getCamera();
@@ -54,6 +56,8 @@ export async function reflectionHide() {
       throw new Error('No reflection frame submitted');
     }
     const all = new Set<number>();
+    const unreflected = await draw(all);
+    renderer.setRasterResolveOptions({ reflections: true });
     const bare = await draw(new Set([3]));
     const glazed = await draw(all);
     renderer.setRasterResolveOptions({ reflections: true, temporalAA: true });
@@ -72,7 +76,7 @@ export async function reflectionHide() {
       const x = (i / 4) % canvas.width / canvas.width;
       // Restrict to panel interiors so jittered silhouettes cannot earn a hit.
       if (x > 0.36 && x < 0.47 && glazed[i + 1] > bare[i + 1] + 10
-        && warm[i] > glazed[i] + 5 && warm[i] > first[i] + 5) reflected++;
+        && warm[i] > unreflected[i] + 5 && warm[i] > first[i] + 5) reflected++;
       if (x > 0.54 && x < 0.66 && warm[i] > first[i] + 20) wall++;
       if (first[i] !== cold[i] || first[i + 1] !== cold[i + 1] || first[i + 2] !== cold[i + 2]) stale++;
     }

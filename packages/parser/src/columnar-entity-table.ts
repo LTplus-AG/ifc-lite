@@ -25,7 +25,7 @@ import { extractRootAttributesFromEntity, pickLongName } from './columnar-parser
 import { getAttributeNamesAcrossSchemas } from './ifc-schema.js';
 import { indexTypeRelationship, type SelectionRelationshipIndex } from './selection-relationship-index.js';
 
-export type PreparedColumnarEntities = Awaited<ReturnType<typeof prepareColumnarEntities>>;
+type PreparedColumnarEntities = Awaited<ReturnType<typeof prepareColumnarEntities>>;
 
 export interface BuildColumnarEntitiesParams {
     byteReader: Uint8Array | IfcSourceBytes;

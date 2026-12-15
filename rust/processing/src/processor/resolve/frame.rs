@@ -38,14 +38,17 @@ pub(super) fn placement_phase(
             Some(matrix.to_vec())
         })
     };
-    let site_transform = placement(s.site_pos);
-    let building_transform = placement(s.building_pos);
+    // A cancelled pass still announces a frame, but skips the file sampling.
+    let cancelled = req.is_cancelled();
+    let site_transform = placement(s.site_pos.filter(|_| !cancelled));
+    let building_transform = placement(s.building_pos.filter(|_| !cancelled));
 
     // The RTC sample window is the file's, not this pipeline's job list
     // (#4611): `entity_jobs` is a schedule (priority-sorted under
     // `fast_first_batch`, plus the #957 synthetic type jobs appended at the
     // end), and the frame must not be a function of the schedule.
-    let detected_rtc_offset = router.detect_rtc_offset_for_file(content, &mut s.decoder);
+    let detected_rtc_offset =
+        (!cancelled).then(|| router.detect_rtc_offset_for_file(content, &mut s.decoder)).flatten();
 
     // The three-tier frame selection lives on `MeshFrame::select`; this is
     // the site-tier caller (the browser pre-pass passes no site).

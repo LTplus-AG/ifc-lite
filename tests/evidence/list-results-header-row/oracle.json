@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Raise the grouping-level marker threshold in ListResultsHeaderRow from more than one to more than two group columns so a two-level grouping loses its level numbers, failing ListResultsTable.header.test.tsx (ListResultsTable decomposition, #13380).",
+  "key": "apps/viewer/src/components/viewer/lists/ListResultsHeaderRow.tsx",
+  "mutation": "tests/evidence/list-results-header-row/hide-second-level-marker.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/lists/ListResultsTable.header.test.tsx"
+}

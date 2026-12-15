@@ -39,7 +39,7 @@ import { deterministicGlobalId } from './deterministic-global-id.js';
  * need the WorkSchedule-only fields present-but-unused or a confusing
  * partial overlap.
  */
-export const WORK_CALENDAR_ATTR = {
+const WORK_CALENDAR_ATTR = {
   GlobalId: 0,
   Name: 2,
   Description: 3,

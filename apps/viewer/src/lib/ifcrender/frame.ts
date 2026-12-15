@@ -11,6 +11,7 @@ import { isGeometryHeld } from '../pick-gating';
 import { isSceneSettled } from '../scene-settled';
 import { viewportCaptureOptions } from '../viewport-capture';
 import { readViewerCamera, type ViewerCameraSnapshot } from '../photoreal/photoreal-camera';
+import { readLiveStatus } from '../photoreal/photoreal-state';
 import { getPhotorealHdri, getPhotorealSettings } from '../photoreal/photoreal-settings-store';
 import { photorealEditKey } from '../photoreal/photoreal-viewer-lookups';
 import { photorealContentKey } from '../photoreal/photoreal-watch';
@@ -63,6 +64,14 @@ export function sameModels(models: readonly string[]): boolean {
   return models.length > 0 && current.size === models.length && models.every(key => current.has(key));
 }
 
+/** Scalar lighting is compared by value. Immutable probe and grid data can
+ * be megabytes, so compare by replacement without walking their pixels. */
+export function environmentRevision(environment: RenderOptions['environment']) {
+  if (!environment) return null;
+  const { daylightVolume, specularMipmaps, diffuseIrradiance, ...lighting } = environment;
+  return [lighting, objectIdentity(daylightVolume), objectIdentity(specularMipmaps), objectIdentity(diffuseIrradiance)];
+}
+
 /** All metadata stays local. Capture checks never walk mesh arrays. */
 export function readFrame(renderer: Renderer, trace: boolean, selection: boolean): ShotFrame {
   const blocked = captureBlocker();
@@ -77,11 +86,11 @@ export function readFrame(renderer: Renderer, trace: boolean, selection: boolean
     photorealContentKey(options, renderer.getPickGeometryRevision(), scene.getColorOverrides()), photorealEditKey(),
     scene.getInstancedEntityRevision?.(), objectIdentity(options.ghostExceptIds), objectIdentity(state.elementOpacity),
     objectIdentity(state.appearanceAssignments), objectIdentity(state.appearanceDraft), state.typeVisibility,
-    options.clearColor, options.visualEnhancement, options.environment, options.sunShadows, options.buildingRotation,
+    options.clearColor, options.visualEnhancement, environmentRevision(options.environment), options.sunShadows, options.buildingRotation,
     Array.from(state.models, ([id, model]) => [id, model.visible]),
     // Guide pixels depend on membership, independent of Set identity or insertion order.
     selection && [options.selectedId, [...(options.selectedIds ?? [])].sort((a, b) => a - b), options.selectedModelIndex],
-    trace && [getPhotorealSettings(), objectIdentity(getPhotorealHdri())],
+    (trace || readLiveStatus() === 'ready') && [getPhotorealSettings(), objectIdentity(getPhotorealHdri())],
   ]);
   return { camera: readViewerCamera(renderer), models: modelSessionKeys(state.models), revision };
 }

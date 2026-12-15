@@ -11,7 +11,8 @@ export function createExchangeWorkerHandler(key: string, adapter: NativeArtifact
   validateWorkerKey(key);
   if (adapter.kind !== 'exchange') throw new Error('The remote worker must use the exchange adapter.');
   const owner = { active: true, operations: new Set<AbortController>() };
-  const jobs = new ImportJobs(2, maxBytes);
+  // The authenticated gateway is the worker's sole trusted principal, so it may use both worker slots.
+  const jobs = new ImportJobs(2, maxBytes, 2);
   const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
   const handle = async (request: Request): Promise<Response> => {
     try {

@@ -8,9 +8,9 @@ import type { ConversionLossEntry, IfcSchemaVersion } from '@ifc-lite/export';
 import type { JsonSchema, ToolAnnotations } from '../protocol/index.js';
 import type { LoadedModel, ToolContext } from '../context.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { stat } from 'node:fs/promises';
 import { resolveSafePath } from '../safe-path.js';
+import { prepareOutputDirectory, removeOutputFile, writeOutputFile } from '../safe-write.js';
 import { withSourceWriteLock } from '../source-write-lock.js';
 import { modelAllowed, scopeAllows } from '../auth/scope.js';
 import { resolveModel } from './util.js';
@@ -167,21 +167,29 @@ export async function writeTransformOutput(
       // Create every destination directory before the first file is touched,
       // after the cancel and scope checks. A directory that cannot be created
       // (ENOTDIR, EACCES) then fails before the primary is replaced.
-      for (const path of paths) await mkdir(dirname(path), { recursive: true });
+      // Planning each helper call is async: re-run the cancel, scope and
+      // pending-edit checks after it, right before the helper touches a file.
+      const recheck = () => {
+        beforeWrite(ctx, ...models);
+        beforePrimary?.();
+      };
+      for (const path of paths) await prepareOutputDirectory(path, ctx, recheck);
       beforeWrite(ctx, ...models);
       beforePrimary?.();
       // Invalidate the previous map before replacing the IFC. A revoked
       // request or failed map write after that point cannot leave a stale map.
       if (sidecar) {
-        await rm(sidecar.path, { force: true });
+        await removeOutputFile(sidecar.path, ctx, recheck);
         beforeWrite(ctx, ...models);
         beforePrimary?.();
       }
-      await writeFile(primary, content);
+      await writeOutputFile(primary, content, ctx, { beforeDispatch: recheck });
       if (!sidecar) return;
       try {
         beforeWrite(ctx, ...models);
-        await writeFile(sidecar.path, sidecar.data, { encoding: 'utf-8', mode: sidecar.mode, flag: 'wx' });
+        await writeOutputFile(sidecar.path, sidecar.data, ctx, {
+          encoding: 'utf-8', mode: sidecar.mode, exclusive: true, beforeDispatch: () => beforeWrite(ctx, ...models),
+        });
       } catch (error) {
         throw new ToolExecutionError({
           code: error instanceof ToolExecutionError ? error.code : ToolErrorCode.INTERNAL_ERROR,

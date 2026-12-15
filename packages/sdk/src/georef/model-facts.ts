@@ -99,7 +99,7 @@ export interface GeorefModelFacts {
   ePSetMapConversion: EPSetLocation | null;
   ePSetProjectedCRS: EPSetLocation | null;
   /** IFC2X3 only: every copy of either set, on any host (the reader reads any of them). */
-  ePSets: EPSetLocation[];
+  ePSets: readonly EPSetLocation[];
   /**
    * What the effective view cannot answer reliably (an entity whose attributes the exporter will write but this
    * reader cannot interpret). A write planned from these facts refuses, naming each.

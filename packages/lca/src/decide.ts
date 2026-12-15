@@ -124,13 +124,14 @@ export function undecided(
   if (withoutImitatedStone(name) !== name) return true;
   // `plan de travail` is a worktop only whole: not `Plan de façade`, `Travail du granit`.
   const byPart = parts.map((p) => tokens(p.replace(WORKTOP_PHRASE, WORKTOP_WORD)));
-  const authoredWords = byPart.flatMap((ws, k) => ID_OR_LEVEL.test(folded(parts[k])) ? [] : ws);
+  const metadata = parts.map((part) => ID_OR_LEVEL.test(folded(part)));
+  const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) && authored.replace(STONE_WORDS, '') !== authored) return true;
   // The area factor describes the stated thickness of the slab. Keep it as a suggestion when the authored measurement disagrees.
   if (e.material.unit === 'm2' && e.lengths.size > 0 &&
     (e.nameTokens.includes('natursteinplatte') || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w))) &&
-    slabThicknesses(name).some((mm) => !e.lengths.has(mm))) return true;
+    slabThicknesses(parts.filter((_, k) => !metadata[k]).join(' ; ')).some((mm) => !e.lengths.has(mm))) return true;
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));
@@ -177,7 +178,7 @@ export function undecided(
   // `EG:MDF Platte`); anything else may be another material (`Granite slab:Marble`) (Opus on 5442a61500).
   const decidingWords = deciding.flatMap((c) => c.words);
   const keyed = byPart.map((ws) => ws.some((w) => decidingWords.includes(w)));
-  const level = parts.map((p, k) => !keyed[k] && ID_OR_LEVEL.test(folded(p)));
+  const level = metadata.map((isMetadata, k) => isMetadata && !keyed[k]);
   // A part of the pick's own forms is no other material either (`MDF 40 mm:lackiert`).
   const forms = byStem ? entryForms(e.material.code, e.nameTokens) : deciding.map((c) => formsOf(c.key));
   const isForm = (w: string) => forms.some((f) => f.has(w));

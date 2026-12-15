@@ -44,15 +44,19 @@ export function numbers(text: string): NameNumber[] {
 }
 
 const THICKNESS_LABEL = /(?:^|[^a-z])(?:(?:thickness|dicke|staerke|epaisseur|ep\.?)\s*[:=]?|d\s*=)\s*$/u;
+const TRAILING_THICKNESS_LABEL = /^\s+(?:thick|dick|epais|epaisse)(?![a-z0-9])/u;
 const OTHER_DIMENSION_LABEL = /(?:^|[^a-z])(?:width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur)\s*[:=]?\s*$/u;
 
 /** An explicit thickness, or a lone measurement that could be the thickness. An unlabelled dimension chain provides no such evidence. */
 export function slabThicknesses(text: string): string[] {
   const { read, found } = scan(text);
   const thicknesses = found.filter((m, i) => {
+    if (!m[2]) return false;
     const previous = found[i - 1];
     const start = previous ? previous.index + previous[0].length : 0;
-    return m[2] && THICKNESS_LABEL.test(read.slice(start, m.index));
+    const end = m.index + m[0].length;
+    return THICKNESS_LABEL.test(read.slice(start, m.index)) ||
+      TRAILING_THICKNESS_LABEL.test(read.slice(end, found[i + 1]?.index));
   });
   if (thicknesses.length === 0 && found.length === 1 && found[0][2] &&
     !OTHER_DIMENSION_LABEL.test(read.slice(0, found[0].index))) {

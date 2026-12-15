@@ -39,6 +39,20 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
   });
 
+  it('ignores slab level metadata and retains measurements in separate clauses (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm:Level 2', 'Granite slab 150 mm:123456', 'Granite slab:Level 2:150 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granite slab 15 mm:Level 2', 'Granite slab:150 mm:Level 2:60 cm', 'Granitplatte 2 × 3 m:Level 2'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('reads a trailing thickness label alongside slab dimensions (#13751)', async () => {
+    const conflicts = ['Granitplatte 2 × 3 m, 30 mm dick', 'Granitplatte 2 m x 3 m, Dicke 30 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granitplatte 2 × 3 m, 15 mm dick', 'Granitplatte 2 m x 3 m, Dicke 15 mm'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
   it('leaves a worktop paired with a roof or ceiling unassigned regardless of the candidate (#13751)', async () => {
     const conflicts = ['Naturstein Arbeitsplatte Dach', 'Natursteinarbeitsplatte Decke'];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));

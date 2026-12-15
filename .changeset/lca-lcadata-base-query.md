@@ -1,5 +1,5 @@
 ---
-'@ifc-lite/lca': patch
+'@ifc-lite/lca': minor
 '@ifc-lite/cli': patch
 ---
 

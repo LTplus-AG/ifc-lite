@@ -68,6 +68,8 @@ import { join, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { extractBlocks } from './doc-samples-fences.mjs';
+import { judgeTscRun } from './doc-samples-verdict.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
@@ -97,8 +99,10 @@ function fail(message) {
  * answers false for EACCES and ENOTDIR too, and "absent" here means "skip
  * this package", which is how one leaves the audit without leaving a trace.
  * Not the shared scripts/lib/ helper, for the reason that gate documents -
- * both files are copied alone into synthetic trees by their harnesses, so
- * neither may import outside node builtins.
+ * both gates are copied into synthetic trees by their harnesses, so neither
+ * may import outside node builtins and its own scripts/docs/ siblings (this
+ * gate's are doc-samples-fences.mjs and doc-samples-verdict.mjs, which the
+ * harness copies with it).
  */
 function existsOrFail(path, what) {
   try {
@@ -184,46 +188,6 @@ function targetDocs() {
   return files;
 }
 
-/**
- * Extract fenced ts/typescript blocks from one file. Returns
- * { code, startLine (1-based doc line of the first code line), skipped }.
- */
-function extractBlocks(relPath) {
-  const abs = join(ROOT, relPath);
-  const lines = readFileSync(abs, 'utf-8').split('\n');
-  const blocks = [];
-  let fenceIndex = 0;
-  let i = 0;
-  while (i < lines.length) {
-    const open = lines[i].match(/^```(\s*)(ts|typescript)(\s+(.*))?$/);
-    if (!open) {
-      i += 1;
-      continue;
-    }
-    const infoTail = (open[4] ?? '').trim();
-    const prev = i > 0 ? lines[i - 1].trim() : '';
-    const skipped =
-      infoTail.length > 0 || prev === '<!-- docs-check: skip -->';
-    const startLine = i + 2; // 1-based line of the first code line
-    const body = [];
-    let j = i + 1;
-    while (j < lines.length && !/^```\s*$/.test(lines[j])) {
-      body.push(lines[j]);
-      j += 1;
-    }
-    blocks.push({
-      file: relPath,
-      fenceIndex,
-      startLine,
-      code: body.join('\n'),
-      skipped,
-    });
-    fenceIndex += 1;
-    i = j + 1;
-  }
-  return blocks;
-}
-
 /** Resolve published packages and the viewer host entry to source. */
 function buildPaths() {
   const paths = { '@/bootstrap': ['apps/viewer/src/bootstrap.tsx'] };
@@ -275,7 +239,9 @@ function buildPaths() {
 const argv = process.argv.slice(2);
 const KEEP = argv.includes('--keep');
 
-const allBlocks = targetDocs().flatMap(extractBlocks);
+const allBlocks = targetDocs().flatMap((rel) =>
+  extractBlocks(readFileSync(join(ROOT, rel), 'utf-8'), rel),
+);
 const checked = allBlocks.filter((b) => !b.skipped);
 const skippedCount = allBlocks.length - checked.length;
 
@@ -343,152 +309,7 @@ try {
     },
   );
 
-  // The compiler could not be RUN AT ALL - missing binary, not executable, no
-  // memory to fork. This is the #3194 shape exactly: an absent instrument read
-  // as a clean report. It is distinct from, and louder than, a compiler that
-  // ran and disliked something.
-  if (res.error) {
-    console.error(`\n❌ The doc-samples typecheck could not be RUN: ${res.error.message}\n`);
-    console.error(`   Tried to spawn: ${tsc}`);
-    console.error(
-      '   Refusing a vacuous pass: no snippet was typechecked, so this run has proved\n' +
-        '   nothing about the docs. Run `pnpm install` and try again.\n',
-    );
-    process.exit(1);
-  }
-  if (res.signal) {
-    console.error(`\n❌ The doc-samples typecheck was KILLED by ${res.signal} before it finished.\n`);
-    console.error(
-      '   Refusing a vacuous pass: a compiler that died partway through has not\n' +
-        '   cleared the snippets it never reached (an OOM here looks exactly like a\n' +
-        '   clean run to anything that only reads the output).\n',
-    );
-    process.exit(1);
-  }
-
-  const out = `${res.stdout ?? ''}${res.stderr ?? ''}`;
-  // Only diagnostics in the snippet files are in scope: a doc snippet's use
-  // of the API. Errors inside the imported package SOURCE (e.g. a missing
-  // WebGPU ambient in @ifc-lite/renderer, a `?url` import) are that package's
-  // concern — it has its own `turbo typecheck` lane — so they are ignored
-  // here. Diagnostics in our own support files or the generated tsconfig do
-  // fail: they mean this harness is misconfigured.
-  // `\d{3,}`, not `\d{3}`, for the same reason `listedSnippet` below carries
-  // it: `padStart(3, '0')` pads TO three digits, it does not cap at three, so
-  // index 1000 is written as `snippet-1000.ts`. This anchor fails in the worse
-  // direction of the two. A diagnostic line matching none of these three
-  // regexes is dropped where the loop below falls off the end, so a real
-  // TS2322 in `snippet-1000.ts` would leave `failures` empty and the gate
-  // would print its ✅ over a snippet tsc had just rejected — a clean report
-  // over broken code, rather than the false alarm the listed-snippet anchor
-  // would have raised. 261 snippets today, so this is latent, not live.
-  const snippetRe = /(?:^|[/\\])(snippet-\d{3,})\.ts\((\d+),(\d+)\):\s*(error\s+TS\d+:\s*.*)$/;
-  const supportRe = /(?:^|[/\\])(doc-samples-globals\.d\.ts|doc-samples-externals\.d\.ts|tsconfig\.json)(?:\((\d+),(\d+)\))?:\s*(error\s+TS\d+:\s*.*)$/;
-  // A `--listFiles` line is a bare path with no `(line,col): error` tail. One
-  // per file tsc actually placed in the program - the proof of work.
-  const listedSnippet = (line) => {
-    const t = line.trim();
-    if (!t.startsWith(tmp)) return null;
-    const rest = t.slice(tmp.length).replace(/^[/\\]/, '');
-    return /^snippet-\d{3,}\.ts$/.test(rest) ? rest : null;
-  };
-  // A diagnostic with NO file prefix is tsc talking about the invocation
-  // itself, not about any code: TS5083 (cannot read tsconfig), TS6053 (file
-  // not found), TS18003 (no inputs were found), a bad flag. The program was
-  // never built, so nothing was checked.
-  const configErrorRe = /^error TS(\d+): (.*)$/;
-
-  const failures = [];
-  const supportFailures = [];
-  const configErrors = [];
-  const confirmed = new Set();
-  for (const line of out.split('\n')) {
-    const listed = listedSnippet(line);
-    if (listed) {
-      confirmed.add(listed);
-      continue;
-    }
-    const cfg = line.match(configErrorRe);
-    if (cfg) {
-      configErrors.push(`TS${cfg[1]}: ${cfg[2]}`);
-      continue;
-    }
-    const m = line.match(snippetRe);
-    if (m) {
-      const block = byTmpName.get(`${m[1]}.ts`);
-      if (!block) continue;
-      const docLine = block.startLine + (Number(m[2]) - 1);
-      failures.push({
-        file: block.file,
-        fenceIndex: block.fenceIndex,
-        docLine,
-        message: m[4],
-      });
-      continue;
-    }
-    const s = line.match(supportRe);
-    if (s) supportFailures.push(`${s[1]}: ${s[4]}`);
-  }
-
-  // The compiler RAN and refused the job. Reported before snippet diagnostics
-  // because there are none to report: no program was built.
-  if (configErrors.length > 0) {
-    console.error(
-      `\n❌ The doc-samples typecheck could not be CONFIGURED (tsc exited ${res.status}):\n`,
-    );
-    for (const e of configErrors) console.error(`   ${e}`);
-    console.error(
-      `\n   Refusing a vacuous pass: tsc reported on the invocation rather than on any\n` +
-        `   code, so none of the ${checked.length} snippets was typechecked.\n`,
-    );
-    process.exit(1);
-  }
-
-  if (supportFailures.length > 0) {
-    console.error('❌ The doc-samples typecheck harness is misconfigured:\n');
-    for (const f of supportFailures) console.error(`   ${f}`);
-    console.error('\nFix scripts/docs/doc-samples-globals.d.ts or doc-samples-externals.d.ts.');
-    process.exit(1);
-  }
-
-  if (failures.length > 0) {
-    console.error(
-      `\n❌ Doc code samples failed to typecheck (${failures.length} error${failures.length === 1 ? '' : 's'}):\n`,
-    );
-    for (const f of failures) {
-      console.error(`   ${f.file}:${f.docLine} (fence #${f.fenceIndex})`);
-      console.error(`      ${f.message}\n`);
-    }
-    console.error(
-      `Fix the snippet against the real API (verify against the package source),\n` +
-        `or, only for deliberately illustrative pseudo-code, opt it out with a\n` +
-        `\`<!-- docs-check: skip -->\` comment on the line above the fence.\n`,
-    );
-    process.exit(1);
-  }
-
-  // The floor. Not a heuristic threshold: the exact set of snippets written is
-  // known, so the exact set tsc compiled must match it. Anything less means a
-  // snippet silently dropped out of the program, and a clean report over a
-  // snippet nobody compiled is the whole subject of #3200.
-  const missing = [...byTmpName.keys()].filter((n) => !confirmed.has(n));
-  if (missing.length > 0) {
-    console.error(
-      `\n❌ tsc exited ${res.status} but confirmed only ${confirmed.size} of ${checked.length} snippets in its program.\n`,
-    );
-    for (const name of missing.slice(0, 10)) {
-      const block = byTmpName.get(name);
-      console.error(`   never compiled: ${block.file}:${block.startLine} (fence #${block.fenceIndex})`);
-    }
-    if (missing.length > 10) console.error(`   … and ${missing.length - 10} more`);
-    console.error(
-      '\n   Refusing a vacuous pass: this gate reports on snippets tsc actually\n' +
-        '   compiled (`--listFiles`), not on snippets it wrote to a temp dir. A\n' +
-        '   compiler that never ran, was killed, or bailed out before building the\n' +
-        '   program lands here rather than printing a clean tick.\n',
-    );
-    process.exit(1);
-  }
+  const confirmed = judgeTscRun({ res, tsc, tmp, byTmpName, checkedCount: checked.length });
 
   console.log(
     `✅ Doc code samples typecheck clean (${confirmed.size} snippet${confirmed.size === 1 ? '' : 's'} compiled across ${targetDocs().length} docs, ${skippedCount} skipped).`,

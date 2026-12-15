@@ -60,6 +60,10 @@ describe('ui-drift preserved bucket', () => {
     const { counted, preserved } = classify(PANEL, '<select a /><button b /><input c />');
     assert.equal(preserved['native-control'], 1);
     assert.equal(counted['native-control'], 2);
+    // A select cap never transfers: with the <select> migrated away, a new button is drift, not preserved.
+    const migrated = classify(PANEL, '<button a /><input b />');
+    assert.equal(migrated.preserved['native-control'], 0, 'a <select> cap must not cover a <button>');
+    assert.equal(migrated.counted['native-control'], 2);
   });
 
   it('keeps a listed drafting ink value out of the count, up to its cap', () => {

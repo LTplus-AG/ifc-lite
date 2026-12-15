@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const patterns = {
@@ -65,30 +65,88 @@ function stripComments(text) {
   return output.join('');
 }
 
-/** Count occurrences, including repeats, in one source file. */
-export function scanSource(text, { path }) {
-  const source = stripComments(text);
-  const counts = emptyCounts();
-  for (const [category, pattern] of Object.entries(patterns)) {
-    if (!path.endsWith('.tsx') && ['hex-literal', 'native-control'].includes(category)) continue;
-    counts[category] = [...source.matchAll(pattern)].length;
+/** `scripts/ui-drift-preserved.json`: the snapshot of the two exceptions below. */
+export const PRESERVED_PATH = 'scripts/ui-drift-preserved.json';
+
+/** No exceptions: every match counts. */
+export const NO_PRESERVED = Object.freeze({ selects: {}, draftingHex: {} });
+
+const SELECT_TAG = '<select';
+
+/**
+ * #13381's two explicit exceptions, read from {@link PRESERVED_PATH}. Both are
+ * capped snapshots, never a rule: `selects` maps a file to how many native
+ * `<select>` elements it had when the snapshot was taken, and `draftingHex`
+ * maps a 2D drafting file to how many times each paper/ink value appeared.
+ * Anything past a cap, in any other file, or of any other value still counts.
+ */
+export function loadPreserved(repoRoot) {
+  const path = join(repoRoot, PRESERVED_PATH);
+  if (!existsSync(path)) return NO_PRESERVED;
+  const data = JSON.parse(readFileSync(path, 'utf8'));
+  const counts = (value) => value && typeof value === 'object' && !Array.isArray(value)
+    && Object.values(value).every((n) => Number.isSafeInteger(n) && n > 0);
+  if (data.version !== 1 || !counts(data.selects) || !data.draftingHex || typeof data.draftingHex !== 'object'
+    || !Object.values(data.draftingHex).every(counts)) {
+    throw new Error(`Invalid ${PRESERVED_PATH} (expected version 1, selects {path: n}, draftingHex {path: {hex: n}})`);
   }
-  return counts;
+  return { selects: data.selects, draftingHex: data.draftingHex };
 }
 
-/** Scan tracked working-tree contents only; primitives deliberately own raw values. */
-export function scanTree(repoRoot) {
+/**
+ * Occurrences in one source file, split into `counted` (drift) and
+ * `preserved` (inside a snapshot cap). `raw = counted + preserved` per category.
+ */
+export function classifySource(text, { path, preserved = NO_PRESERVED }) {
+  const source = stripComments(text);
+  const counted = emptyCounts();
+  const kept = emptyCounts();
+  for (const [category, pattern] of Object.entries(patterns)) {
+    if (!path.endsWith('.tsx') && ['hex-literal', 'native-control'].includes(category)) continue;
+    const matches = [...source.matchAll(pattern)].map((match) => match[0]);
+    let keep = 0;
+    if (category === 'native-control') {
+      keep = Math.min(preserved.selects[path] ?? 0, matches.filter((tag) => tag === SELECT_TAG).length);
+    } else if (category === 'hex-literal') {
+      const left = new Map(Object.entries(preserved.draftingHex[path] ?? {}).map(([hex, n]) => [hex.toLowerCase(), n]));
+      for (const hex of matches.map((value) => value.toLowerCase())) {
+        const n = left.get(hex) ?? 0;
+        if (n > 0) { keep++; left.set(hex, n - 1); }
+      }
+    }
+    counted[category] = matches.length - keep;
+    kept[category] = keep;
+  }
+  return { counted, preserved: kept };
+}
+
+/** Drift occurrences, including repeats, in one source file (preserved sites excluded). */
+export function scanSource(text, { path, preserved = NO_PRESERVED }) {
+  return classifySource(text, { path, preserved }).counted;
+}
+
+/**
+ * Scan tracked working-tree contents only; primitives deliberately own raw values.
+ * `totals`/`files` are drift; `preserved` holds the snapshot's sites, reported
+ * beside them but never counted toward the drift total or the ratchet.
+ */
+export function scanTree(repoRoot, { preserved = loadPreserved(repoRoot) } = {}) {
   const paths = execFileSync('git', ['ls-files', '-z', '--', 'apps/viewer/src/'], {
     cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   }).split('\0').filter(Boolean).sort();
   const totals = emptyCounts();
   const files = {};
+  const kept = { totals: emptyCounts(), files: {} };
   for (const path of paths) {
     if (!/\.tsx?$/.test(path) || /\.(?:test|spec)\.tsx?$|\.d\.ts$/.test(path)
       || /^apps\/viewer\/src\/(?:test|components\/ui)\//.test(path)) continue;
-    const counts = scanSource(readFileSync(join(repoRoot, path), 'utf8'), { path });
-    files[path] = counts;
-    for (const category of Object.keys(totals)) totals[category] += counts[category];
+    const result = classifySource(readFileSync(join(repoRoot, path), 'utf8'), { path, preserved });
+    files[path] = result.counted;
+    for (const category of Object.keys(totals)) {
+      totals[category] += result.counted[category];
+      kept.totals[category] += result.preserved[category];
+    }
+    if (Object.values(result.preserved).some(Boolean)) kept.files[path] = result.preserved;
   }
-  return { totals, files };
+  return { totals, files, preserved: kept };
 }

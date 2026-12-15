@@ -9,12 +9,17 @@
  * bw-class, hex-literal, arbitrary-value and native-control occurrences.
  * components/ui/ is excluded on purpose: primitives may own raw design values.
  * The baseline stores totals only so parallel migration PRs avoid per-file conflicts.
+ *
+ * #13381's two exceptions (existing native <select> elements, 2D drafting
+ * paper/ink hex) are snapshotted in scripts/ui-drift-preserved.json. Their
+ * sites are reported as `preserved` beside the drift but never counted toward
+ * it or the ratchet: raw = preserved + counted, per category.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { scanTree } from './lib/ui-drift.mjs';
+import { loadPreserved, PRESERVED_PATH, scanTree } from './lib/ui-drift.mjs';
 
 function run() {
   const { values } = parseArgs({ options: {
@@ -24,7 +29,8 @@ function run() {
   } });
   if (values.update && (values.report || values.json)) throw new Error('--update cannot be combined with --report or --json');
   const root = resolve(values.root);
-  const { totals, files } = scanTree(root);
+  const preservedSnapshot = loadPreserved(root);
+  const { totals, files, preserved } = scanTree(root, { preserved: preservedSnapshot });
   const topFiles = Object.fromEntries(Object.keys(totals).map((category) => [category,
     Object.entries(files).map(([path, counts]) => ({ path, count: counts[category] }))
       .filter(({ count }) => count > 0).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path)).slice(0, 20),
@@ -33,13 +39,17 @@ function run() {
   const printFiles = (category, limit) => {
     for (const { path, count } of topFiles[category].slice(0, limit)) console.log(`  ${count}\t${path}`);
   };
+  const preservedTotal = Object.values(preserved.totals).reduce((a, b) => a + b, 0);
   if (values.json) {
-    console.log(JSON.stringify({ totals, grandTotal, topFiles }, null, 2));
+    console.log(JSON.stringify({ totals, grandTotal, preserved: { totals: preserved.totals, total: preservedTotal }, topFiles }, null, 2));
     return 0;
   }
   if (values.report) {
-    for (const [category, count] of Object.entries(totals)) console.log(`${category}: ${count}`);
-    console.log(`Grand total: ${grandTotal}`);
+    console.log('category: raw = preserved + counted');
+    for (const [category, count] of Object.entries(totals)) {
+      console.log(`${category}: ${count + preserved.totals[category]} = ${preserved.totals[category]} + ${count}`);
+    }
+    console.log(`Grand total: ${grandTotal + preservedTotal} = ${preservedTotal} + ${grandTotal} (drift counts ${grandTotal})`);
     for (const category of Object.keys(totals)) {
       console.log(`\n${category} — top 20 files:`);
       printFiles(category, 20);
@@ -78,6 +88,13 @@ function run() {
     console.error('Use design tokens/primitives (apps/viewer/src/index.css @theme tokens, components/ui/*), or for a justified increase run node scripts/check-ui-drift.mjs --update --allow-increase and explain in the PR.');
   }
   if (mismatched || increased) return 1;
+  // A snapshot cap above what a file still has is slack a new site could use.
+  const stale = [
+    ...Object.entries(preservedSnapshot.selects).filter(([path, cap]) => (preserved.files[path]?.['native-control'] ?? 0) < cap),
+    ...Object.entries(preservedSnapshot.draftingHex).filter(([path, caps]) => (preserved.files[path]?.['hex-literal'] ?? 0)
+      < Object.values(caps).reduce((a, b) => a + b, 0)),
+  ].map(([path]) => path);
+  if (stale.length) console.log(`${PRESERVED_PATH}: lower the cap for ${stale.join(', ')}; it has fewer preserved sites now.`);
   if (values.update) {
     writeFileSync(baselinePath, `${JSON.stringify({ version: 1, totals }, null, 2)}\n`);
     console.log('Updated UI drift baseline.');

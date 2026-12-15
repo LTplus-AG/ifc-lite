@@ -88,14 +88,26 @@ export function loadPreserved(repoRoot) {
   const path = join(repoRoot, PRESERVED_PATH);
   if (!existsSync(path)) throw new Error(`Missing ${PRESERVED_PATH}; without it every preserved site would count as drift`);
   const data = JSON.parse(readFileSync(path, 'utf8'));
-  const counts = (value) => value && typeof value === 'object' && !Array.isArray(value)
-    && Object.values(value).every((n) => Number.isSafeInteger(n) && n > 0);
-  if (data.version !== 1 || !counts(data.selects) || !data.draftingHex || typeof data.draftingHex !== 'object'
-    || !Object.values(data.draftingHex).every(counts)) {
-    throw new Error(`Invalid ${PRESERVED_PATH} (expected version 1, selects {path: n}, draftingHex {path: {hex: n}})`);
+  const invalid = (why) => new Error(`Invalid ${PRESERVED_PATH}: ${why}`);
+  const plain = (value) => value && typeof value === 'object' && !Array.isArray(value);
+  const counts = (value) => plain(value) && Object.values(value).every((n) => Number.isSafeInteger(n) && n > 0);
+  const scanned = (file) => /^apps\/viewer\/src\/.+\.tsx$/.test(file);
+  if (data.version !== 1) throw invalid('expected version 1');
+  if (!counts(data.selects) || !Object.keys(data.selects).every(scanned)) {
+    throw invalid('selects must map apps/viewer/src/**/*.tsx paths to positive counts');
   }
-  const draftingHex = Object.fromEntries(Object.entries(data.draftingHex).map(([file, caps]) =>
-    [file, Object.fromEntries(Object.entries(caps).map(([hex, n]) => [hex.toLowerCase(), n]))]));
+  if (!plain(data.draftingHex)) throw invalid('draftingHex must be an object');
+  const draftingHex = {};
+  for (const [file, caps] of Object.entries(data.draftingHex)) {
+    if (!scanned(file) || !counts(caps)) throw invalid(`draftingHex.${file} must be a scanned .tsx path mapping hex values to positive counts`);
+    draftingHex[file] = {};
+    for (const [hex, n] of Object.entries(caps)) {
+      const key = hex.toLowerCase();
+      if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.test(key)) throw invalid(`draftingHex.${file}: ${hex} is not a hex colour`);
+      if (key in draftingHex[file]) throw invalid(`draftingHex.${file}: ${hex} is listed twice (case-insensitively)`);
+      draftingHex[file][key] = n;
+    }
+  }
   return { selects: data.selects, draftingHex };
 }
 

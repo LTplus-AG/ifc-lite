@@ -161,9 +161,18 @@ describe('check-ui-drift gate', () => {
 
   it('rejects a malformed snapshot', () => {
     const root = fixture('export const P = () => null;\n');
-    writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), JSON.stringify({ version: 1, selects: { [PANEL]: 0 }, draftingHex: {} }));
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /Invalid scripts\/ui-drift-preserved\.json/);
+    const bad = [
+      { selects: { [PANEL]: 0 }, draftingHex: {} },
+      { selects: { 'apps/viewer/src/lib/a.ts': 1 }, draftingHex: {} },
+      { selects: {}, draftingHex: [] },
+      { selects: {}, draftingHex: { [CANVAS]: { '000000': 1 } } },
+      { selects: {}, draftingHex: { [CANVAS]: { '#FFFFFF': 1, '#ffffff': 2 } } },
+    ];
+    for (const snapshot of bad) {
+      writeFileSync(join(root, 'scripts/ui-drift-preserved.json'), JSON.stringify({ version: 1, ...snapshot }));
+      const result = run(root);
+      assert.equal(result.status, 1, JSON.stringify(snapshot));
+      assert.match(result.stderr, /Invalid scripts\/ui-drift-preserved\.json/, JSON.stringify(snapshot));
+    }
   });
 });

@@ -389,12 +389,8 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
-  let latest: { c: RawComment; at: Millis } | null = null;
-  for (const c of pr.comments.nodes) {
-    if (!c || !isApproval(c)) continue;
-    const at = Date.parse(c.createdAt);
-    if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
-  }
+  // The last by position: GraphQL and the merged REST read both list comments in creation order, ties broken by id.
+  const latest = pr.comments.nodes.filter((c): c is RawComment => c !== null && isApproval(c)).at(-1);
   if (!latest || approvalUnread(pr.comments.nodes, isApproval)) return null;
-  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
+  return { by: latest.author?.login ?? '', atHeadSha: headAtComment(pr, Date.parse(latest.createdAt), headSeenAt) ?? '', grokRun: grokMarker(latest.body), commentId: latest.databaseId };
 }

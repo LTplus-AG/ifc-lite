@@ -366,13 +366,36 @@ describe('how a workflow approval binds (#13768 review)', () => {
     expect((await read(client, HEADS)).world.prs[0].approvalUnread).toBe(true);
   });
 
-  it('binds no approval that newer comments pushed out of the window, though REST read it', async () => {
-    const thirty = Array.from({ length: 30 }, (_, i) => gql(100 + i, `chatter ${i}`, NOW - 30_000 + i));
+  it.each([
+    ['earlier', NOW - 120_000],
+    ['in the same second as the window\'s first', NOW - 30_000],
+  ])('binds no approval that newer comments pushed out of the window, %s, though REST read it', async (_, at) => {
+    const thirty = Array.from({ length: 30 }, (_, i) => gql(100 + i, `chatter ${i}`, NOW - 30_000 + i * 1_000));
     const { gh, client } = harness();
     scriptRepo(gh, { prs: [wfPr(thirty)] });
-    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(99, APPROVE, NOW - 120_000, 'User', 'louistrue')] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(99, APPROVE, at, 'User', 'louistrue')] });
     const { world } = await read(client, HEADS);
     expect(world.prs[0].workflowApproval).toBeNull();
     expect(world.commands.map((c) => c.commentId)).toEqual([99]); // its command is still read, and refused with a reply
+  });
+
+  it('orders comments made in the same second by id, so REST fills a null before a newer marked approval', async () => {
+    const MARKED = `${APPROVE}\n<!-- grok-bot-run: run-1 -->`;
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([gql(3, 'chatter', NOW - 90_000), null, louis(5, MARKED, NOW - 60_000)])] });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(4, APPROVE, NOW - 60_000, 'User', 'louistrue')] });
+    const pr = (await read(client, HEADS)).world.prs[0];
+    expect(pr.workflowApproval).toMatchObject({ commentId: 5, grokRun: 'run-1' }); // the newer, marked one decides
+    expect(needsWorkflowApproval(pr, parsePolicy(POLICY_TEXT))).toBe(true);
+  });
+
+  it('accounts for a null only with a REST row, never with the batch alias\'s copy of a comment', async () => {
+    const approval = louis(4, APPROVE, NOW - 120_000);
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [wfPr([approval, null])], extras: { 1: wfPr([approval, gql(6, 'chatter', NOW - 90_000)]) } });
+    gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(4, APPROVE, NOW - 120_000, 'User', 'louistrue')] });
+    const memory = emptyMemory();
+    memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr: 1, headSha: rawPr(1).headRefOid, tree: null, merged: false }], refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null });
+    expect((await read(client, HEADS, memory)).world.prs[0]).toMatchObject({ approvalUnread: true, workflowApproval: null });
   });
 });

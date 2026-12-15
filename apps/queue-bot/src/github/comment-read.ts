@@ -114,7 +114,7 @@ export async function readComments(client: GitHubClient, api: string, windows: r
   const byTarget = new Map<number | 'control', CommentWindow[]>();
   for (const w of windows) byTarget.set(w.target, [...(byTarget.get(w.target) ?? []), w]);
   const comments = new Map<number | 'control', RawComment[]>();
-  const viaRest = new Set<number | 'control'>();
+  const viaRest = new Map<number | 'control', RawComment[]>(); // the rows a full REST read listed
   const capped = new Set<number>();
   // One made after the tick began may postdate the head it would bind to, by GraphQL as by REST: the next tick reads it.
   const beforeTick = (c: RawComment | null) => c === null || Date.parse(c.createdAt) < now;
@@ -126,42 +126,47 @@ export async function readComments(client: GitHubClient, api: string, windows: r
       const rest = await restComments(client, api, issue, floor, now);
       if (rest.capped && target === 'control') throw new Error(`#${issue} has more than ${REST_PAGES} pages of comments since the last read; the tick stops rather than skip one (#13724)`);
       if (rest.capped) capped.add(issue);
-      else viaRest.add(target);
+      else viaRest.set(target, rest.rows);
       read.push(...rest.rows);
     }
     const byId = new Map(read.map((c) => [c.databaseId, c]));
-    comments.set(target, [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)));
+    comments.set(target, [...byId.values()].sort(byCreation));
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
     const cut = nodes.filter(beforeTick);
     const merged = comments.get(target) ?? [];
     const first = cut.find((c): c is RawComment => c !== null);
-    // Approvals read only the window: one that newer comments pushed out of it no longer binds (README).
-    return first && viaRest.has(target) && nullsListed(cut, merged, floorOf(target), now) ? merged.filter((c) => Date.parse(c.createdAt) >= Date.parse(first.createdAt)) : cut;
+    const listed = viaRest.get(target);
+    // Approvals read only the window: one that newer comments pushed out of it, even in the same second, no longer binds (README).
+    return first && listed && nullsListed(cut, listed, floorOf(target)) ? merged.filter((c) => byCreation(c, first) >= 0) : cut;
   };
   return { comments, covered, capped, fill };
 }
 
+/** Creation order that cannot tie: GitHub dates comments to the second, and their ids only grow (#13768 review). */
+export function byCreation(a: RawComment, b: RawComment): number {
+  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.databaseId ?? 0) - (b.databaseId ?? 0);
+}
+
 /**
  * True when the REST rows account for every null: each run of nulls lies after a readable comment made since `floor`,
- * and REST listed at least as many comments the window lacks between its neighbours. A null REST left out (hidden, or
- * made after `now`) is not accounted for, so it is not taken for the comment before it (#13768 review).
+ * and REST listed at least as many comments the window lacks strictly between its neighbours, each for one null. Only
+ * REST rows count, not another window's copy. A null REST left out (hidden, or made after `now`) is not accounted for,
+ * so it is not taken for the comment before it (#13768 review).
  */
-function nullsListed(nodes: ReadonlyArray<RawComment | null>, merged: readonly RawComment[], floor: Millis, now: Millis): boolean {
+function nullsListed(nodes: ReadonlyArray<RawComment | null>, rest: readonly RawComment[], floor: Millis): boolean {
   const inWindow = new Set(nodes.map((c) => c?.databaseId));
-  const extra = merged.filter((c) => !inWindow.has(c.databaseId)).map((c) => Date.parse(c.createdAt)).sort((a, b) => a - b);
-  let k = 0; // each REST comment accounts for one null at most
+  const extra = rest.filter((c) => !inWindow.has(c.databaseId)).sort(byCreation);
+  let k = 0;
   for (let i = 0; i < nodes.length; i++) {
     if (nodes[i] !== null) continue;
     let j = i;
     while (j < nodes.length && nodes[j] === null) j++;
-    if (i === 0) return false; // nothing dates a leading null
-    const lo = Date.parse((nodes[i - 1] as RawComment).createdAt);
-    const hi = j < nodes.length ? Date.parse((nodes[j] as RawComment).createdAt) : now;
-    if (lo < floor) return false;
-    while (k < extra.length && extra[k] < lo) k++;
-    for (let need = j - i; need > 0; need--, k++) if (!(k < extra.length && extra[k] <= hi)) return false;
+    const prev = nodes[i - 1], next = nodes[j];
+    if (!prev || Date.parse(prev.createdAt) < floor) return false; // nothing dates a leading null
+    while (k < extra.length && byCreation(extra[k], prev) <= 0) k++;
+    for (let need = j - i; need > 0; need--, k++) if (!(k < extra.length && (!next || byCreation(extra[k], next) < 0))) return false;
     i = j;
   }
   return true;

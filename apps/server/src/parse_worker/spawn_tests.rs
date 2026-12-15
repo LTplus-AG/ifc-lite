@@ -504,7 +504,8 @@ async fn the_feed_does_not_count_against_the_first_frame() {
     let (frame, _) = big_batch_frame("slow-feed");
     let worker = stand_in(
         "slow-feed",
-        &format!("sleep 1.5; cat <&0 > /dev/null & sleep 1.5; cat '{}'", frame.display()),
+        // Takes all but the job header, which fits in the pipe.
+        &format!("sleep 1.5; head -c {} > /dev/null; sleep 1.5; cat '{}'", 8 << 20, frame.display()),
     );
     let events = process_streaming(
         &Mode::Process(worker),

@@ -18,7 +18,7 @@ import { tokens } from './words.js';
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`): not `P.U. à`, whose `u. a` is a code and a word (Astra on a28d8566f1). */
 const ABBREVIATED = /(?<![a-z])(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a|o\.\s*ae)\./g;
 /** French `ép.` (épaisseur), also as `ep` before a dot or number; a bare `EP` is a code (Opus on a28d8566f1). */
-const THICKNESS = /(?<!\p{L})(?:ép(?!\p{L})|ep(?=\s*[.\d]))\.?/giu;
+const THICKNESS = /(?<!\p{L})(?:ép|ep(?=\s*[.\d]))\.?/giu;
 /**
  * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`). Some read plainly whatever stands beside them: a French
  * elision before a word (`l'extérieur`, not `L'U`), a unit after a number (`2 m`, `0.99 W/mK`) and a dimension `x` (`60 cm x 60`). A letter
@@ -155,11 +155,10 @@ export function undecided(
   const formWords = forms.flatMap((f) => [...f]).filter((x) => x.length > 5);
   const formed = (w: string) => isForm(w) || formWords.some((x) => w.endsWith(x));
   if (byStem && !rest.some(([w]) => formed(w))) return true;
-  // A `:` part without a deciding key is a wrapper (`Casework:MDF board:123456`): only a material word there may be another product.
+  // A `:` part without a deciding key is a wrapper (`Casework:MDF board:123456`): only a word of an entry's name there may be another product.
   const keyed = new Set(deciding.flatMap((c) => c.words));
   const main = new Set(words.flatMap((w, i) => (keyed.has(w) ? [partOf[i]] : [])));
-  const material = (w: string) => vocabulary.has(w) || expandSynonyms(w).concepts.length > 0;
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
   return rest.some(([w, i]) => otherForm(forms, w) || otherFinish(forms, w) ||
-    !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w) && (main.has(partOf[i]) || material(w)));
+    !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w) && (main.has(partOf[i]) || vocabulary.has(w)));
 }

@@ -269,6 +269,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Dalle granit brut', 'Granite slab raw', 'Granitplatte gestockt', 'Granite worktop leathered', 'Granitplatte geschliffen u. geflammt', 'Granite slab split', 'Granite slab flamed', 'Granitplatte geflammt', "Dalle en granit type P.U. à l'extérieur",
       'Granite plan;;de;;travail', 'Granite plan::de::travail', 'Granite plan//de//travail', 'MDF Holz: ρU', '🅟🅤 MDF Platte', 'M\u0336D\u0336F\u0336 Holz',
       'MDF Platte \ufff9PU', 'Granitplatte \u00adPU',
+      // Mutations on 8552e5b9a6: an undotted abbreviation, one doubled mark.
+      'Granitplatte U A.', 'Granite plan;;de travail',
     ];
     expect(await assigned(unknown)).toEqual(all(unknown, null));
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
@@ -303,6 +305,8 @@ describe('sample material names (#13669, #13691)', () => {
       'Casework:MDF board:123456': '07.012', 'Furniture:MDF:123456': '07.012', 'Basic Wall:MDF Partition:123456': '07.012', 'Möbel: MDF': '07.012',
       'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=30 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
       'Granitplatte ep 3 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
+      // Mutation on 8552e5b9a6: `λ` is in the closed set.
+      'MDF Platte λ 0.1 W/mK': '07.012', 'Sand lime brick λ 0.99 W/mK': '02.002',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).
       'Kalksandstein Wienerberger Łódź': '02.002', 'Brettschichtholz Fichte č': '07.002', 'Beton ΔT 20': '01.002', 'Stahl α': '06.012',
       'EPS ε': '10.004.03', 'МDF Holz PVC': '07.002' };

@@ -10,8 +10,9 @@ import { postWorkerHeartbeat } from './in-call-heartbeat.js';
 /**
  * What the geometry package asks of the realm it runs in, pinned when its
  * `globalThis` / `self` casts were replaced by checked reads (#13378): a host
- * broadcast needs BOTH `dispatchEvent` and `CustomEvent`, and a worker post goes
- * to `self.postMessage` with `self` as its receiver.
+ * broadcast needs BOTH `dispatchEvent` and `CustomEvent`, and a worker post reads
+ * `self.postMessage` once and calls it with `self` as its receiver, whether `self`
+ * is an object or a callable shim.
  */
 
 const SKEW = "Response has unsupported MIME type 'text/plain' expected 'application/wasm'";
@@ -68,5 +69,36 @@ describe('worker posts', () => {
     postWorkerHeartbeat();
 
     expect(calls).toEqual([{ receiver: scope, args: [{ type: 'progress', processedJobs: 0, totalJobs: 0 }] }]);
+  });
+
+  it('a callable worker scope with a postMessage method still receives the post', () => {
+    const receivers: unknown[] = [];
+    const scope = Object.assign(function workerShim() {}, {
+      postMessage(this: unknown) { receivers.push(this); },
+    });
+    vi.stubGlobal('self', scope);
+
+    postWorkerHeartbeat();
+
+    expect(receivers.length, 'posts').toBe(1);
+    expect(receivers[0] === scope, 'receiver is the scope').toBe(true);
+  });
+
+  it('reads self.postMessage once per post, so an instrumenting accessor sees the post', () => {
+    let reads = 0;
+    let posts = 0;
+    const scope = {
+      get postMessage() {
+        reads++;
+        // One-shot instrumentation: only the first read hands out the counting wrapper.
+        return reads === 1 ? () => { posts++; } : () => {};
+      },
+    };
+    vi.stubGlobal('self', scope);
+
+    postWorkerHeartbeat();
+
+    expect(reads, 'postMessage reads').toBe(1);
+    expect(posts, 'posts seen by the wrapper').toBe(1);
   });
 });

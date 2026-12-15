@@ -4,23 +4,34 @@
 
 import type { MessageEndpoint } from '@ifc-lite/load-trace';
 
+const NO_ENDPOINT = 'Worker global scope has no postMessage endpoint';
+
+/** This realm's `self`, as anything that can carry a `postMessage` method: an object or a callable shim. */
+function workerScope(): object {
+  const target: unknown = self;
+  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) throw new Error(NO_ENDPOINT);
+  return target;
+}
+
 /**
- * This worker realm's global scope as a message endpoint. The DOM typings
- * give `self` the window's `postMessage(message, targetOrigin)` signature, so
- * the worker one is established here by reading it, not by casting `self` to
- * `Worker`.
+ * This worker realm's global scope as a message endpoint, for code that needs
+ * its identity (load-trace output accounting). The DOM typings give `self` the
+ * window's `postMessage(message, targetOrigin)` signature, so the worker one is
+ * established here by reading it, not by casting `self` to `Worker`.
  */
 export function workerEndpoint(): MessageEndpoint {
-  const target: unknown = self;
-  if (typeof target !== 'object' || target === null || typeof Reflect.get(target, 'postMessage') !== 'function') {
-    throw new Error('Worker global scope has no postMessage endpoint');
-  }
+  const target = workerScope();
+  if (typeof Reflect.get(target, 'postMessage') !== 'function') throw new Error(NO_ENDPOINT);
   return target as MessageEndpoint;
 }
 
-/** Post a message from this worker realm, with `self` as the receiver. */
+/**
+ * Post a message from this worker realm, with `self` as the receiver.
+ * `self.postMessage` is read once per post and that same function is called.
+ */
 export function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
-  const endpoint = workerEndpoint();
-  if (transfer) endpoint.postMessage(message, transfer);
-  else endpoint.postMessage(message);
+  const target = workerScope();
+  const post: unknown = Reflect.get(target, 'postMessage');
+  if (typeof post !== 'function') throw new Error(NO_ENDPOINT);
+  Reflect.apply(post, target, transfer ? [message, transfer] : [message]);
 }

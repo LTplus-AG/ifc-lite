@@ -82,6 +82,8 @@ export async function prepareMcpFlowReview(input: Record<string, unknown>, ctx: 
   const restored = new Set(Object.keys(checkpoint?.outputs ?? {}));
   const reviewAhead = doc.nodes.some(node => !restored.has(node.id) && registry.get(node.type)?.review === 'required');
   const destination = reviewAhead ? await unusedDestination(resuming ? input.next_checkpoint_path : input.checkpoint_path, ctx) : undefined;
+  // Built now so its allowed roots are the ones that approved the destination.
+  const destinationStore = destination ? new SafeCheckpointStore(destination, ctx) : undefined;
   // Claiming is deferred until the caller has checked wiring, capabilities, secrets and availability.
   let claimed: FlowCheckpoint | undefined;
   return {
@@ -108,14 +110,14 @@ export async function prepareMcpFlowReview(input: Record<string, unknown>, ctx: 
       let next: FlowCheckpoint | undefined;
       try {
         if (result.ok && result.review.length) {
-          if (!destination) throw refusal('No prepared destination exists for the pending artifact');
+          if (!destinationStore) throw refusal('No prepared destination exists for the pending artifact');
           const active = ctx.registry.get(activeModelId);
           if (!active || !modelAllowed(ctx.scope, active.id)) throw refusal('The active checkpoint model is no longer accessible');
           next = createCheckpoint({ doc, registry, result, inputs: player, sourceDigest: sourceDigest(ctx, active), budget: { ...budget, usageReceipts: receipts } });
           const config = flowAiConfig(process.env);
           const credentials = buildRedactionMap(new Map(config ? [['AI_API_KEY', config.apiKey]] : []));
           if (JSON.stringify(next) !== JSON.stringify(redactDeep(redactDeep(next, redaction), credentials))) throw refusal('The paused record contains a secret; no checkpoint can be persisted');
-          if (!await new SafeCheckpointStore(destination, ctx).write(next, null)) throw refusal('The pending checkpoint destination was claimed by another process');
+          if (!await destinationStore.write(next, null)) throw refusal('The pending checkpoint destination was claimed by another process');
         }
         if (store && claimed) await updateCheckpoint(store, claimed.id, current => finishCheckpoint(current, owner, { ok: result.ok }));
       } catch (error) {

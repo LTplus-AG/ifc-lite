@@ -90,7 +90,7 @@ These complete the table in [Collaboration Server](./collab-server.md#configurat
 | `COLLAB_BLOB_GC` | on | `0` or `false` turns off the sweep that deletes unreferenced geometry blobs. |
 | `COLLAB_BLOB_GC_INTERVAL_MS` | `21600000` (6 h) | Time between sweeps. |
 | `COLLAB_BLOB_GC_GRACE_MS` | `86400000` (24 h) | Minimum age before an unreferenced blob is deleted. At least `60000`. |
-| `COLLAB_LAYER_REGISTRY` | off | `1` or `true` turns on the layer registry. It stores its data in `COLLAB_DATA_DIR`. |
+| `COLLAB_LAYER_REGISTRY` | off | `1` or `true` turns on the layer registry. It stores its data in `COLLAB_DATA_DIR`. With `COLLAB_TOKEN_SECRET` set, the standalone server answers every registry request with `401`, because room tokens are not registry credentials. |
 | `COLLAB_REGISTRY_WEBHOOK_URL` | none | URL the layer registry notifies of changes. |
 | `COLLAB_REGISTRY_WEBHOOK_SECRET` | none | Secret for that webhook. Used only with `COLLAB_REGISTRY_WEBHOOK_URL`. |
 

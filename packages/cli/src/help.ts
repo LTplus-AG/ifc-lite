@@ -186,7 +186,7 @@ export function buildHelp(version: string): string {
     ifc-lite lca model.ifc
     ifc-lite lca model.ifc --json
     ifc-lite lca model.ifc --csv --out lca.csv
-    ifc-lite lca model.ifc --assign "stone_sand-lime=02.002"
+    ifc-lite lca model.ifc --assign "Mauerwerk=02.002"
     ifc-lite bsdd class IfcWall
     ifc-lite bsdd search "concrete wall"
     ifc-lite bsdd psets IfcWall

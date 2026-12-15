@@ -1,5 +1,13 @@
 # create-ifc-lite
 
+## 1.16.3
+
+### Patch Changes
+
+- [#13663](https://github.com/LTplus-AG/ifc-lite/pull/13663) [`dd5bc46`](https://github.com/LTplus-AG/ifc-lite/commit/dd5bc46efd5dfe569998b5f36d1872a8d4e6faf4) Thanks [@louistrue](https://github.com/louistrue)! - Scaffolds pin the newest stable `@ifc-lite/*` versions and skip prereleases, so the daily `nightly` snapshots never end up in a new project.
+
+- [#13484](https://github.com/LTplus-AG/ifc-lite/pull/13484) [`2580ae1`](https://github.com/LTplus-AG/ifc-lite/commit/2580ae1407b51d9db535857d3d4091384459ad2c) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `react.ts`, `server-native.ts`, and `server.ts` template scaffolders into focused helper modules with no changes to scaffolded output or CLI behaviour.
+
 ## 1.16.2
 
 ### Patch Changes

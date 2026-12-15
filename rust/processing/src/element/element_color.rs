@@ -16,7 +16,7 @@
 
 use super::BooleanOperandStyles;
 use crate::style::{FullIndexedColourMap, GeometryStyleInfo};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 // Re-exported, not merely imported: the depth-cap test reads it back through
 // THIS module so that swapping to a private copy here fails the test. Importing
 // it straight from core in the test compares the constant with itself.
@@ -116,7 +116,7 @@ fn find_geometry_item_style_source_at(
     let mapped_representation_id = mapped_item_representation_id(&geom, decoder)?;
     let mapped_representation = decoder.decode_by_id(mapped_representation_id).ok()?;
     // IfcShapeRepresentation.Items (attr 3).
-    let items = mapped_representation.get_refs(3)?;
+    let items = mapped_representation.get_refs(slot::IfcShapeRepresentation::ITEMS.index())?;
     for underlying in items {
         if let Some(source) =
             find_geometry_item_style_source_at(underlying, has_style, operand_styles, decoder, depth + 1, visited)
@@ -154,7 +154,7 @@ pub(crate) fn representation_map_style_source(
     let mapped_rep_id = rep_map.get_ref(ifc_lite_core::slot::IfcRepresentationMap::MAPPED_REPRESENTATION.index())?;
     let mapped_rep = decoder.decode_by_id(mapped_rep_id).ok()?;
     // IfcShapeRepresentation.Items = attr 3.
-    let item_ids = mapped_rep.get_refs(3)?;
+    let item_ids = mapped_rep.get_refs(slot::IfcShapeRepresentation::ITEMS.index())?;
     item_ids
         .into_iter()
         .find_map(|item_id| find_geometry_item_style_source(item_id, has_style, None, decoder))
@@ -182,7 +182,7 @@ pub(crate) fn product_shape_style_source(
             continue;
         };
         // IfcShapeRepresentation.Items = attr 3.
-        let Some(items) = shape_repr.get_refs(3) else {
+        let Some(items) = shape_repr.get_refs(slot::IfcShapeRepresentation::ITEMS.index()) else {
             continue;
         };
         for item_id in items {
@@ -242,7 +242,7 @@ pub(crate) fn find_indexed_colour_for_element<'a>(
     let repr_ids = pds_representation_ids(&pds);
     for repr_id in repr_ids {
         if let Ok(repr) = decoder.decode_by_id(repr_id) {
-            if let Some(items) = repr.get_refs(3) {
+            if let Some(items) = repr.get_refs(slot::IfcShapeRepresentation::ITEMS.index()) {
                 for item_id in items {
                     if let Some(full) = indexed_colour_full.get(&item_id) {
                         return Some((item_id, full));
@@ -276,7 +276,7 @@ pub(crate) fn element_reaches_indexed_colour(
             continue;
         }
         let Ok(rep) = decoder.decode_by_id(rep_id) else { continue };
-        for item_id in rep.get_refs(3).unwrap_or_default() {
+        for item_id in rep.get_refs(slot::IfcShapeRepresentation::ITEMS.index()).unwrap_or_default() {
             if indexed_colour_full.get(&item_id).is_some_and(FullIndexedColourMap::has_multiple_colours) {
                 return true;
             }

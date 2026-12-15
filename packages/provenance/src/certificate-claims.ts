@@ -41,8 +41,16 @@ function extractMetric(resolved: ResolvedNode, claim: ScalarDeltaClaim): number 
     claim.metric === 'property-numeric'
       ? claim.property
       : METRIC_PROPERTY_NAME[claim.metric];
-  if (!propertyName) return undefined;
-  const prop = resolved.payload.properties.find((p) => p.name === propertyName);
+  // Deserialized certificates and resolver payloads are untrusted: a
+  // non-string name fails the claim instead of throwing.
+  if (typeof propertyName !== 'string' || !propertyName) return undefined;
+  // Names compare under NFC, as attr-set matches and stores them (#13756).
+  // Two NFC-equal names are ambiguous, so neither resolves.
+  const name = propertyName.normalize('NFC');
+  const matches = resolved.payload.properties.filter(
+    (p) => typeof p.name === 'string' && p.name.normalize('NFC') === name,
+  );
+  const prop = matches.length === 1 ? matches[0] : undefined;
   // Non-finite resolved values are rejected the same way as non-numeric ones:
   // a NaN metric would make every |actual - expected| comparison false.
   return typeof prop?.value === 'number' && Number.isFinite(prop.value) ? prop.value : undefined;

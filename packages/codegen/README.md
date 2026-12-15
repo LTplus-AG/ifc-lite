@@ -41,12 +41,13 @@ node dist/cli.js schemas/IFC4X3.exp --rust \
 ```
 
 To also emit the typed attribute slots (`slots.rs`, consumed as `ifc_lite_core::slot`), pass
-every other bundled release with `--rust-slot-schema` and the same-position rename table with
+every other bundled release with `--rust-slot-schema` and the rename table with
 `--rust-slot-renames`. Slots are named by the canonical attribute name, stable positions become
 `Slot<Kind>` consts and positions that move between releases become `SchemaSlot<Kind>`; every
-row of `schemas/attribute-renames.json` is validated against the schemas and a rename whose names
-sit at different positions fails generation. `scripts/check-codegen-sync.mjs` regenerates the
-committed file:
+row of `schemas/attribute-renames.json` is validated against the schemas. A `renames` row whose
+names sit at different positions fails generation, as does a `moves` row (an older spelling that
+moved, joined into one `SchemaSlot`) whose names never do. `scripts/check-codegen-sync.mjs`
+regenerates the committed file:
 
 ```bash
 node dist/cli.js schemas/IFC4X3.exp --rust \

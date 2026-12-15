@@ -202,9 +202,9 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     <div className="h-full flex flex-col bg-background">
       {/* Header: the model's name in real case, its kind and schema quietly below */}
       <div className="border-b border-border px-3 py-2.5">
-        <h3 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={model.name}>
+        <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={model.name}>
           {model.name}
-        </h3>
+        </h2>
         <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           <FileBox className="h-3 w-3 shrink-0" />
           <span className="truncate">{t(modelKindLabelKey(source))}</span>

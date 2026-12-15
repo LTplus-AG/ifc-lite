@@ -43,7 +43,7 @@ export function IfcSharedVerticalDatumNotice({ model }: { model: FederatedModel 
   const { t } = useTranslation();
   return (
     <section className="border-b border-warn-border bg-warn-surface p-3 text-xs space-y-1">
-      <h4 className="font-semibold">{t('settings.ifcFederation.assumed')}</h4>
+      <h3 className="font-semibold">{t('settings.ifcFederation.assumed')}</h3>
       <p>{t(model.ifcSharedVerticalDatumAssumed === 'unresolved'
         ? 'settings.ifcFederation.appliedUnresolved' : 'settings.ifcFederation.applied')}</p>
     </section>

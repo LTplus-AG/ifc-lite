@@ -85,7 +85,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
     <section className="border-b border-border" aria-labelledby={`site-context-card-${model.id}`}>
       <div className="flex items-center gap-2 px-3 py-2">
         <Mountain className="h-3 w-3 text-muted-foreground" />
-        <h4 id={`site-context-card-${model.id}`} className="text-xs font-semibold">{t('siteContext.card.title')}</h4>
+        <h3 id={`site-context-card-${model.id}`} className="text-xs font-semibold">{t('siteContext.card.title')}</h3>
       </div>
       <div className="divide-y divide-border">
         <Row label={t('siteContext.card.category')} value={`${t(CATEGORY_KEY[info.kind])} · ${t(info.complete ? 'siteContext.card.complete' : 'siteContext.card.incomplete')}`} />

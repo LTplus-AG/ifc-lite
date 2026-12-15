@@ -1,0 +1,11 @@
+--- a/packages/provenance/src/merge-model-dag.ts
++++ b/packages/provenance/src/merge-model-dag.ts
+@@ -80,7 +80,7 @@
+       // Hosting is part of the logical state (an opening cut into a different
+       // wall is a different model), so the convergence oracle sees it.
+       hostId: entity.hostId ?? null,
+-      psets: psetIds.map((pid) => ({ id: pid, pset: entity.psets.get(pid) as PropertySetPayload })),
++      psets: psetIds.map((pid) => ({ id: pid, pset: canonicalPset(entity.psets.get(pid) as PropertySetPayload) })),
+       meshes: meshIds.map((mid) => ({ id: mid, ...(canonicalMesh(entity.meshes.get(mid) as GeometryMeshPayload) as object) })),
+     };
+   });

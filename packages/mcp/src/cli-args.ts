@@ -29,6 +29,7 @@ export const MCP_VALUE_FLAGS: readonly string[] = [
   '--allow',
   '--allow-origin',
   '--flow-grant',
+  '--bcf-grant',
   '--viewer-port',
   '--bridge-port',
   '--bridge-viewer-url',
@@ -69,7 +70,9 @@ export interface CliOptions {
   allowedPaths?: string[];
   /** Exact graph digest → independently approved external capabilities. */
   flowGrants: Record<string, string[]>;
-  /** Browser Origins allowed to read HTTP responses cross-origin. Empty = none. */
+  /** `--bcf-grant`: exact secret.read capabilities `bcf_publication_check` may read for `token_env`. */
+  bcfPublicationGrants: string[];
+  /** Browser Origins allowed to make HTTP requests and read responses cross-origin. Empty = none. */
   allowedOrigins?: string[];
   autoViewer: boolean;
   viewerPort: number;
@@ -141,6 +144,7 @@ export function parseArgs(rawArgv: string[]): CliOptions {
     insecure: false,
     bridge: false,
     flowGrants: {},
+    bcfPublicationGrants: [],
     channel: false,
     help: false,
     version: false,
@@ -221,6 +225,15 @@ export function parseArgs(rawArgv: string[]): CliOptions {
         opts.errors.push('--flow-grant must be DIGEST=CAPABILITY: DIGEST is 64 lowercase hex characters (from `ifc-lite flow digest`), CAPABILITY an exact secret.read:NAME or network.fetch:HOST with no wildcards.');
       } else {
         (opts.flowGrants[digest] ??= []).push(capability);
+      }
+    } else if (arg === '--bcf-grant') {
+      const capability = value(arg);
+      if (capability === undefined) continue;
+      const parsed = parseCapability(capability);
+      if (!parsed.ok || parsed.value.scope !== 'secret' || !isExactExternalCapability(parsed.value)) {
+        opts.errors.push('--bcf-grant must be an exact secret.read:NAME capability with no wildcards.');
+      } else if (!opts.bcfPublicationGrants.includes(capability)) {
+        opts.bcfPublicationGrants.push(capability);
       }
     } else if (arg === '--allow-origin') {
       const origin = value(arg);

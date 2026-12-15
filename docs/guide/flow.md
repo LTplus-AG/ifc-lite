@@ -149,7 +149,8 @@ move a `Table` to and from a mapping spreadsheet:
   position), `delimiter` and `key` (default `GlobalId` when present, else the first
   column) params, and returns
   `table` plus `problems` — a malformed row (wrong field count, a cell that will not
-  parse as its column's type) is **reported, never dropped**.
+  parse as its column's type) is **reported, never dropped**. A quote that never
+  closes fails the node, since everything after it would be read into one cell.
 - `table.writeCsv` is the reverse, through `@ifc-lite/export`'s `tableToCsv` — the one
   place in the repo that guards a cell against spreadsheet formula injection
   (CWE-1236; `scripts/check-csv-escaper-copies.mjs` fails the build on a second copy).

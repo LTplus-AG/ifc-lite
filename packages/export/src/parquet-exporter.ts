@@ -371,8 +371,3 @@ function filterColumns<T extends Record<string, unknown[]>>(columns: T, keep: bo
     }
     return out;
 }
-
-// Kept exported under its original name here (moved to `parquet-type-strings.ts`
-// so the on-demand writers can share it without importing this file): unused
-// in-repo from this path, but was public surface before the split, so keep it.
-export { quantityTypeToString as QuantityTypeToString } from './parquet-type-strings.js';

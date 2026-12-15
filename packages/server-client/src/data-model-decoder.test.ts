@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { ServerEntityIndex, type EntityMetadata } from './data-model-decoder.js';
+import { ServerEntityIndex, type EntityMetadata, type ServerEntityColumns } from './data-model-decoder.js';
 
 const rows: EntityMetadata[] = [
   {
@@ -97,6 +97,40 @@ describe('ServerEntityIndex', () => {
       seen.push(key);
     });
     expect(seen).toEqual([300, 100, 200]);
+  });
+
+  it("materializes older-payload rows: absent columns and empty strings read as undefined, a null type_name as ''", () => {
+    // Pre-v4 servers (#1765) send no description/object_type/tag/predefined_type
+    // columns; the decoder passes them through as `undefined`, not as arrays.
+    // Pins row materialization across the move out of this file (#13375).
+    const columns: ServerEntityColumns = {
+      count: 2,
+      expressId: new Uint32Array([7, 3]),
+      typeName: ['IfcDoor', null],
+      globalId: ['GUID-7', ''],
+      name: [null, 'Door B'],
+      description: undefined,
+      objectType: undefined,
+      tag: undefined,
+      predefinedType: undefined,
+      hasGeometry: new Uint8Array([1, 0]),
+    };
+    const index = new ServerEntityIndex(columns);
+    expect(index.get(7)).toStrictEqual({
+      entity_id: 7,
+      type_name: 'IfcDoor',
+      global_id: 'GUID-7',
+      name: undefined,
+      description: undefined,
+      object_type: undefined,
+      tag: undefined,
+      predefined_type: undefined,
+      has_geometry: true,
+    });
+    expect([...index.values()].map((e) => [e.entity_id, e.type_name, e.global_id, e.name])).toEqual([
+      [7, 'IfcDoor', 'GUID-7', undefined],
+      [3, '', undefined, 'Door B'],
+    ]);
   });
 
   it('handles an empty model without throwing', () => {

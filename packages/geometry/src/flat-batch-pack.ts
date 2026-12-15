@@ -37,6 +37,17 @@ export interface PackedFlatVertices {
   fence: Uint8Array;
 }
 
+/**
+ * A batch mesh as the worker posts it. A packed mesh's three arrays (and a
+ * fence `appearanceSource`) travel in the streams, so the object carries none
+ * until `unpackFlatBatch` gives them back on the main thread.
+ */
+export type PackedMesh = Omit<MeshData, 'positions' | 'normals' | 'indices'> & {
+  positions?: Float32Array;
+  normals?: Float32Array;
+  indices?: Uint32Array;
+};
+
 /** Whether a mesh's arrays can move into the packed streams without breaking a reference. */
 function packable(mesh: MeshData): boolean {
   if (mesh.entityIds) return false;
@@ -55,7 +66,7 @@ function packable(mesh: MeshData): boolean {
 export function packFlatBatch(
   meshes: MeshData[],
   transfers: ArrayBuffer[],
-): { meshes: MeshData[]; flatVertices?: PackedFlatVertices } {
+): { meshes: PackedMesh[]; flatVertices?: PackedFlatVertices } {
   const n = meshes.length;
   const packed = new Uint8Array(n);
   let p = 0, q = 0, r = 0, count = 0;
@@ -80,8 +91,9 @@ export function packFlatBatch(
       p += m.positions.length; q += m.normals.length; r += m.indices.length;
       for (const b of [m.positions.buffer, m.normals.buffer, m.indices.buffer]) if (!kept.has(b)) moved.add(b);
       // Cleared in place, not rebuilt without them: the keys keep their order, so the
-      // main thread refills the same object shape. The worker drops these objects after the post.
-      const hole = m as unknown as Record<'positions' | 'normals' | 'indices' | 'appearanceSource', undefined>;
+      // main thread refills the same object shape. The input array is consumed: its
+      // packed meshes are PackedMesh from here, as the return type says.
+      const hole: PackedMesh = m;
       hole.positions = undefined; hole.normals = undefined; hole.indices = undefined;
       if (m.appearanceSource) { fence[k] = 1; hole.appearanceSource = undefined; }
     }

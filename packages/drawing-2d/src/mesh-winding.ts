@@ -24,8 +24,8 @@
 const WINDING_VOLUME_EPSILON = 1e-6;
 
 /**
- * `-1` when the mesh is a closed solid wound INWARD, `+1` otherwise
- * (issue #2682).
+ * `-1` when the signed volume is decisively negative, as an inward-wound
+ * closed solid's is; `+1` otherwise (issue #2682).
  *
  * Six times the enclosed signed volume is `Σ v0 · (v1 × v2)`, positive for
  * outward winding. It is translation-invariant for a closed mesh, so the sum

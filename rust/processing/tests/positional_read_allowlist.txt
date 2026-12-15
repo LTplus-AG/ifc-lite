@@ -8,9 +8,6 @@
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
 19 rust/geometry/src/curve_source.rs
 9 rust/geometry/src/material_layer_index.rs
-2 rust/geometry/src/placement/grid.rs
-2 rust/geometry/src/placement/validate.rs
-14 rust/geometry/src/processors/sectioned_positions.rs
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs
 2 rust/geometry/src/processors/tessellated/mod.rs
@@ -21,7 +18,6 @@
 16 rust/geometry/src/profiles/mod.rs
 1 rust/geometry/src/profiles/placement.rs
 2 rust/geometry/src/profiles/regions.rs
-2 rust/geometry/src/profiles/shapes.rs
 4 rust/geometry/src/router/annotation.rs
 2 rust/geometry/src/router/instancing.rs
 3 rust/geometry/src/router/mapped_item.rs

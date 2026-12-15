@@ -71,10 +71,25 @@ describe('sample material names (#13669, #13691)', () => {
     const conflicts = [
       'Granite slab 2 m x 3 m, 30 mm thickness', 'Granitplatte 30 ± 1 mm', 'Granitplatte 2 m x 3 m, Dicke:30 ± 1 mm',
       'Granite slab 30 mm thickness, thickness 15 mm',
+      'Granitplatte 30 mm ± 1',
     ];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));
-    const compatible = ['Granite slab 2 m x 3 m, 15 mm thickness', 'Granitplatte 15 ± 1 mm', 'Granitplatte 1,5 cm ± 1 mm'];
+    const compatible = ['Granite slab 2 m x 3 m, 15 mm thickness', 'Granitplatte 15 ± 1 mm', 'Granitplatte 1,5 cm ± 1 mm', 'Granitplatte 15 mm ± 1'];
     expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('checks thickness for limestone slabs in both dataset languages (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const limestone = parseDataset({
+      ...dataset,
+      materials: [{ ...slab, name: { de: 'Kalksteinplatte, Dicke 15 mm', fr: 'Dalle en calcaire, épaisseur 15 mm' } }],
+    });
+    const names = ['Kalksteinplatte 30 mm', 'Dalle en calcaire 30 mm', 'Kalksteinplatte 15 mm', 'Dalle en calcaire 15 mm'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, names))).toEqual({
+      'Kalksteinplatte 30 mm': null, 'Dalle en calcaire 30 mm': null,
+      'Kalksteinplatte 15 mm': '11.015', 'Dalle en calcaire 15 mm': '11.015',
+    });
   });
 
   it('compares a slab measurement with the dataset thickness only (#13751)', async () => {

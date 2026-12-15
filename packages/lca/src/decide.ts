@@ -13,7 +13,7 @@ import { cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutIm
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
@@ -101,6 +101,8 @@ const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);
 /** Whether a key is a family's generic word (`wood`, `holz`), not a product that shares it (`plywood`). */
 export const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
 
+const STONE_SLAB_NAMES = new Set(SYNONYMS.naturstein.flatMap(tokens));
+
 /**
  * Whether the authored name leaves its best lexical entry `e` undecided. A unit entry
  * (KBOB's masonry, or what a unit, stone or MDF key names) beside a binder may
@@ -130,7 +132,7 @@ export function undecided(
   if (conflictingWorktop(authoredWords) && authored.replace(STONE_WORDS, '') !== authored) return true;
   // Compare the authored thickness with the slab's thickness, even if its name also lists width or length.
   if (e.material.unit === 'm2' && e.lengths.size > 0 &&
-    (e.nameTokens.includes('natursteinplatte') || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w)))) {
+    (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) || ['dalle', 'pierre', 'naturelle'].every((w) => e.nameTokens.includes(w)))) {
     const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
     if (requested.length > 0) {
       const reference = slabThicknesses(e.material.name.de.split(':'), e.material.name.fr.split(':'));

@@ -194,10 +194,10 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   });
 
   // ── Handlers ──
-  // One pure updater: StrictMode runs updaters twice, so a nested setState toggled twice (#13689).
-  const handleHeaderClick = useCallback((index: number) => {
+  // A header click (no `dir`) toggles; the menu sets. One pure updater: StrictMode runs updaters twice (#13689).
+  const handleSort = useCallback((index: number, dir?: 'asc' | 'desc') => {
     const column = columns[index];
-    if (column) setSort((prev) => ({ col: { index, column }, dir: columnIndexOf(columns, prev?.col) === index && prev?.dir === 'asc' ? 'desc' : 'asc' }));
+    if (column) setSort((prev) => ({ col: { index, column }, dir: dir ?? (columnIndexOf(columns, prev?.col) === index && prev?.dir === 'asc' ? 'desc' : 'asc') }));
   }, [columns]);
 
   const handleColorByColumn = useCallback((col: ColumnDefinition, index: number) => {
@@ -295,7 +295,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
           totals={totals}
           widthOverrides={widthOverrides}
           setWidthOverrides={setWidthOverrides}
-          onHeaderClick={handleHeaderClick}
+          onHeaderClick={handleSort}
           virtualizer={virtualizer}
           isRowSelected={selection.isSelected}
           onRowActivate={selection.activate}
@@ -316,8 +316,8 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
             coloredColIdx={activeLensId === AUTO_COLOR_FROM_LIST_ID ? colorByColIdx : null}
             materialLayers={!!listRunDefinition(result)?.materialLayers}
             unitSymbol={unitResolver.unitSymbol}
-            onHeaderClick={handleHeaderClick}
-            onSort={(index, dir) => { const column = columns[index]; if (column) setSort({ col: { index, column }, dir }); }}
+            onHeaderClick={handleSort}
+            onSort={handleSort}
             onToggleGroup={onGroupingChange ? toggleGroupBy : undefined}
             onToggleSum={toggleSum}
             onColorBy={handleColorByColumn}

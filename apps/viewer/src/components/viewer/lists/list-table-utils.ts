@@ -51,6 +51,7 @@ const sameColumn = (a: ColumnDefinition, b: ColumnDefinition) => a.id === b.id &
 export function columnIndexOf(columns: readonly ColumnDefinition[], ref: ColumnRef | null | undefined): number | null {
   if (!ref) return null;
   const at = columns[ref.index];
+  // First, so an identical copy of the column elsewhere can't make it ambiguous.
   if (at && sameColumn(at, ref.column)) return ref.index;
   const only = (match: (col: ColumnDefinition) => boolean) => {
     const found = columns.flatMap((col, index) => (match(col) ? [index] : []));

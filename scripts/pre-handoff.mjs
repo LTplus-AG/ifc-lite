@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -130,38 +131,61 @@ export function oraclePrerequisites(root, oracle, base, contrastBrowser = probeC
   return missing.size ? `unavailable prerequisites: ${[...missing].join(', ')}` : null;
 }
 
-/** Where pre-handoff fetches main: a per-worktree ref, so the tip never comes
- *  from FETCH_HEAD (which any other fetch may rewrite) and pre-handoff runs in
- *  sibling worktrees cannot race on it. */
-export const FETCHED_MAIN = 'refs/worktree/pre-handoff/origin-main';
+/**
+ * The environment for git calls that must fail rather than wait for a human.
+ * An empty GIT_ASKPASS beats core.askPass and SSH_ASKPASS in git's own lookup;
+ * an OpenSSH command (GIT_SSH_COMMAND, else core.sshCommand, else plain `ssh`)
+ * keeps its options and gains BatchMode. A bare GIT_SSH wrapper is left as is.
+ */
+export function nonInteractiveGitEnv(root, env = process.env) {
+  const configured = spawnSync('git', ['config', '--get', 'core.sshCommand'], { cwd: root, encoding: 'utf8', env }).stdout?.trim();
+  const ssh = env.GIT_SSH_COMMAND ?? (configured || (env.GIT_SSH ? null : 'ssh'));
+  const openSsh = ssh && /^(?:\S*[\\/])?ssh(?:\.exe)?(?:\s|$)/i.test(ssh.trim());
+  return {
+    ...env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '',
+    ...(openSsh ? { GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes` } : {}),
+  };
+}
+
+function nonInteractiveGit(root) {
+  const env = nonInteractiveGitEnv(root);
+  return (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', env });
+}
 
 /**
  * Pin the base to SHAs once. `origin/main` is only as fresh as the checkout's
  * fetch refspec: on fleet mirrors `git fetch origin main` left it stale, and
  * `stale...HEAD` then pulled unrelated main commits into the oracle's revert
- * set (a false OBSERVED). So main is fetched with an explicit refspec into
- * FETCHED_MAIN and read from there.
+ * set (a false OBSERVED). So main is fetched with an explicit refspec into a
+ * throwaway per-worktree ref, read once, and deleted. `--refmap=` keeps the
+ * configured refspec out of it: a mirror's `+refs/*:refs/*` would otherwise
+ * rewrite local branches, main included.
  * Both refs are fully qualified: a bare `main` fetch source resolves a tag
  * named `main` before the branch, and a bare `origin/main` resolves a local
  * branch named `origin/main` before the remote-tracking ref.
- * The fetch is bounded and never prompts for HTTPS credentials, so an
- * unreachable remote falls back to the local ref instead of hanging the
- * handoff; `stale` then carries the reason for the results table.
+ * The fetch is bounded and never prompts, so an unreachable remote falls back
+ * to the local ref instead of hanging the handoff; `stale` then carries the
+ * reason for the results table.
  * Returns the merge base (diff-scoped gates, oracle) and the base tip
  * (silent-revert merges against the tip), or null when either is unresolvable.
  */
-export function resolveFetchedBase(root, ref, git = (args) => spawnSync('git', args, {
-  cwd: root, encoding: 'utf8', timeout: 60000,
-  env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-})) {
+export function resolveFetchedBase(root, ref, git = nonInteractiveGit(root)) {
   const sha = (args) => { const r = git(args); return r.status === 0 ? r.stdout.trim() || null : null; };
   const isOriginMain = ref === 'origin/main';
   let tip = null, stale = null;
   if (isOriginMain) {
-    const fetch = git(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/main:${FETCHED_MAIN}`]);
-    if (fetch.status === 0) tip = sha(['rev-parse', '--verify', '--quiet', `${FETCHED_MAIN}^{commit}`]);
-    else {
-      const why = fetch.error?.message ?? (fetch.signal ? `killed by ${fetch.signal}` : fetch.stderr?.trim().split('\n')[0] || `exit ${fetch.status}`);
+    const fetched = `refs/worktree/pre-handoff/${process.pid}-${randomBytes(4).toString('hex')}`;
+    let why = null;
+    try {
+      const fetch = git(['-c', 'credential.interactive=never', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head',
+        '--refmap=', 'origin', `+refs/heads/main:${fetched}`]);
+      if (fetch.status !== 0) why = fetch.error?.message ?? (fetch.signal ? `killed by ${fetch.signal}` : fetch.stderr?.trim().split('\n')[0] || `exit ${fetch.status}`);
+      else tip = sha(['rev-parse', '--verify', '--quiet', `${fetched}^{commit}`]);
+      if (!why && !tip) why = 'the fetched ref did not resolve to a commit';
+    } finally {
+      git(['update-ref', '-d', fetched]);
+    }
+    if (why) {
       stale = `git fetch origin main failed (${why}); diffed against the local refs/remotes/origin/main, which may be stale`;
       console.warn(`Pre-handoff: ${stale}.`);
     }

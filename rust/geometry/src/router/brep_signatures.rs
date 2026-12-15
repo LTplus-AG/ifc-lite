@@ -103,19 +103,19 @@ impl GeometryRouter {
             if let Some(cache) = &self.shared_brep_signatures {
                 if super::content_hash::is_faceted_brep(decoder, item.id) {
                     if let Some(signature) = super::content_hash::try_faceted_brep_signature(decoder, item.id) {
-                        self.content_sig_memo.borrow_mut().insert(item.id, signature);
+                        self.signature_memo(decoder).insert(item.id, signature);
                         cache.0.lock().unwrap_or_else(|e| e.into_inner()).insert(item.id, signature);
                         return Some(self.meshed_item_key(signature, rtc));
                     }
                 }
-                let mut memo = self.content_sig_memo.borrow_mut();
+                let mut memo = self.signature_memo(decoder);
                 let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
                 let signature = super::content_hash::item_signature_after_failed_brep(decoder, item.id, &mut memo, &mut refused);
                 return Some(self.meshed_item_key(signature, rtc));
             }
         }
         let structural = {
-            let mut memo = self.content_sig_memo.borrow_mut();
+            let mut memo = self.signature_memo(decoder);
             let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
             super::content_hash::item_signature(decoder, item.id, &mut memo, &mut refused)
         };

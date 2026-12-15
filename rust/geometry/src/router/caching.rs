@@ -270,71 +270,8 @@ fn f32_bits_eq(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
 }
 
-impl GeometryRouter {
-    /// Content key over an element's geometry ITEMS only: the sorted multiset
-    /// of the item signatures across all of its representations, or `None`
-    /// without items. Unlike [`Self::geometry_routing_key`] it ignores the
-    /// representation wrappers (identifiers, contexts, per-element
-    /// `IfcShapeRepresentation` records), so identical solids exported with
-    /// per-element wrappers share a key. Meshing-free; reuses the same memo.
-    /// The global instance plan counts these keys model-wide.
-    pub fn geometry_item_key(&self, element: &ifc_lite_core::DecodedEntity, decoder: &mut ifc_lite_core::EntityDecoder) -> Option<u128> {
-        use crate::representation::structural::{pds_representation_ids, product_shape_id, rep_item_ids};
-        let shape = decoder.decode_by_id(product_shape_id(element)?).ok()?;
-        let mut memo = self.content_sig_memo.borrow_mut();
-        let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
-        let mut signatures: Vec<u128> = Vec::new();
-        for rep_id in pds_representation_ids(&shape) {
-            let Ok(rep) = decoder.decode_by_id(rep_id) else { continue };
-            let items: Vec<u32> = rep_item_ids(&rep).collect();
-            for item in items {
-                signatures.push(super::content_hash::item_signature(decoder, item, &mut memo, &mut refused));
-            }
-        }
-        fold_item_signatures(signatures)
-    }
-
-    /// Project references from the same indexed records as the decoder.
-    /// This avoids constructing owned attributes for the common case.
-    /// Fall back to the cached path for complex or oversized records.
-    pub fn geometry_item_key_from_bytes(&self, id: u32, decoder: &mut ifc_lite_core::EntityDecoder) -> Option<u128> {
-        let raw = decoder.get_raw_bytes(id)?;
-        if let Some(key) = self.geometry_item_key_raw(raw, decoder) {
-            return key;
-        }
-        let element = decoder.decode_by_id(id).ok()?;
-        self.geometry_item_key(&element, decoder)
-    }
-
-    /// Bound total tokenization per job, including repeated references.
-    /// Without this limit N occurrences can rescan an O(N) shared wrapper
-    /// N times. A larger path uses the decoder's cached records (#13295).
-    fn geometry_item_key_raw(&self, raw: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> Option<Option<u128>> {
-        use crate::representation::structural::{pds_representation_ids_raw, product_shape_id_raw, rep_item_ids_raw_into};
-        const MAX_PROJECTED_BYTES: usize = 1024;
-        let mut remaining = MAX_PROJECTED_BYTES.checked_sub(raw.len())?;
-        let Some(shape_id) = product_shape_id_raw(raw)? else {
-            return Some(None);
-        };
-        let mut wrapper = |id| {
-            let bytes = decoder.get_raw_bytes(id)?;
-            remaining = remaining.checked_sub(bytes.len())?;
-            Some(bytes)
-        };
-        let (mut rep_ids, mut items) = (Vec::new(), Vec::new());
-        pds_representation_ids_raw(wrapper(shape_id)?, &mut rep_ids)?;
-        for rep_id in rep_ids {
-            rep_item_ids_raw_into(wrapper(rep_id)?, &mut items)?;
-        }
-        let mut memo = self.content_sig_memo.borrow_mut();
-        let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
-        let signatures = items
-            .into_iter()
-            .map(|item| super::content_hash::item_signature(decoder, item, &mut memo, &mut refused))
-            .collect();
-        Some(fold_item_signatures(signatures))
-    }
-}
+mod shape_keys;
+pub(super) use shape_keys::SignatureCache;
 
 /// The item key of an element's item signatures: their sorted multiset folded
 /// into one hash, or `None` without items.

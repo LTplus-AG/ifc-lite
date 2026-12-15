@@ -381,7 +381,7 @@ impl super::GeometryRouter {
     /// tens of thousands of products during streaming affinity prepass.
     pub fn geometry_routing_key_from_bytes(&self, raw: &[u8], decoder: &mut EntityDecoder) -> Option<u128> {
         let rep = StepRecord::parse(raw)?.ref_at(ifc_lite_core::slot::IfcProduct::REPRESENTATION.index())?;
-        let mut memo = self.content_sig_memo.borrow_mut();
+        let mut memo = self.signature_memo(decoder);
         let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
         Some(item_signature(decoder, rep, &mut memo, &mut refused))
     }

@@ -66,7 +66,7 @@ export function ScriptOutputConsole({
       </button>
 
       {!collapsed && (
-        <ScrollArea className="h-[140px]">
+        <ScrollArea className="h-35">
           <div className="px-2 pb-2 font-mono text-xs space-y-0.5">
             {/* Error message */}
             {lastError && (

@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/actions/model-authoring-pins.ts
++++ b/apps/viewer/src/lib/actions/model-authoring-pins.ts
+@@ -39,7 +39,7 @@
+   const chain = value.chain;
+   if (value.kind === 'slab') return Array.isArray(chain.footprint) && chain.footprint.every(isPair) && finite(chain.thickness);
+   if ((value.kind !== 'wall' && value.kind !== 'linear') || !isPoint3(chain.startCoordinates)) return false;
+-  return value.kind === 'wall' ? finite(chain.height) && finite(chain.thickness)
++  return value.kind === 'wall' ? finite(chain.wallLength) && finite(chain.height) && finite(chain.thickness)
+     : finite(chain.depth) && finite(chain.profileWidth) && finite(chain.profileHeight)
+       && (chain.profile === undefined || chain.profile === null || record(chain.profile));
+ }

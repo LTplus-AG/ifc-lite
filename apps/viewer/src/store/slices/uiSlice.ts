@@ -17,6 +17,7 @@ import { hasUnboundedStreamingModel } from '../unboundedStreaming.js';
 import { isToolAvailable } from '@/lib/features/tools.js';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { CesiumPlacementDraft } from './cesiumSlice.js';
+import type { MeasureGestureView, WorkspaceView } from './crossSliceViews.js';
 import { applyThemeClasses, hasLoadedModel, initialPointerInput, initialShowPerformanceStats, persistShowPerformanceStats } from './uiSlice.helpers.js';
 import type { NavigationPreset } from '@/lib/navigation/presets.js';
 import type { WheelZoomSensitivity } from '@/lib/navigation/wheel-input.js';
@@ -61,14 +62,6 @@ const AUTHORING_TOOLS: ReadonlySet<string> = new Set([
   'cesium-placement',
   'command',
 ]);
-
-/** The authoring session and collab gate, reached through the combined `get()`. */
-interface WorkspaceCrossSlice {
-  canCollabEdit?: () => boolean;
-  workspaceMode?: 'view' | 'model';
-  enterModelWorkspace?: () => boolean;
-  exitModelWorkspace?: () => void;
-}
 
 /**
  * Cross-slice surface UISlice reaches into via the combined Zustand
@@ -209,7 +202,7 @@ export interface UISlice extends GeometryLoadSettingsState, GeometryLoadSettings
   setAnonymizedExportRequested: (requested: boolean) => void;
 }
 
-export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UISlice> = (set, get) => ({
+export const createUISlice: StateCreator<UISlice & UICrossSliceState & WorkspaceView & MeasureGestureView, [], [], UISlice> = (set, get) => ({
   ...geometryLoadSettingsInitialState,
   ...createGeometryLoadSettings(set, get, () => hasLoadedModel(get())),
   // Initial state
@@ -276,31 +269,30 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
       // Collab role gate: in a shared session only editor/admin may
       // unlock authoring. Viewers/commenters can still pick read-only
       // tools, so we only block the authoring branch.
-      const cross = get() as unknown as WorkspaceCrossSlice;
-      if (cross.canCollabEdit && !cross.canCollabEdit()) return;
-      if (crossingMeasure) (get() as unknown as { resetMeasureGesture?: () => void }).resetMeasureGesture?.();
+      const { canCollabEdit, workspaceMode, enterModelWorkspace } = get();
+      if (canCollabEdit && !canCollabEdit()) return;
+      if (crossingMeasure) get().resetMeasureGesture?.();
       // Authoring happens in the Model workspace; no editable model, no tool.
-      if (cross.workspaceMode !== 'model' && cross.enterModelWorkspace && !cross.enterModelWorkspace()) return;
+      if (workspaceMode !== 'model' && enterModelWorkspace && !enterModelWorkspace()) return;
       set({ activeTool, editEnabled: true });
       return;
     }
-    if (crossingMeasure) (get() as unknown as { resetMeasureGesture?: () => void }).resetMeasureGesture?.();
+    if (crossingMeasure) get().resetMeasureGesture?.();
     set({ activeTool });
   },
   setEditEnabled: (editEnabled) => {
     // Data edits no longer need this flag (#9296). Turning edit mode on is
     // for geometry and authoring, so it enters Model, which keeps the flag in
     // step; the bare flag is for a UISlice composed without the session slice.
-    const cross = get() as unknown as WorkspaceCrossSlice;
+    const { models, canCollabEdit, workspaceMode, enterModelWorkspace, exitModelWorkspace } = get();
     if (editEnabled) {
-      const { models } = get();
-      if ((models && hasUnboundedStreamingModel(models)) || (cross.canCollabEdit && !cross.canCollabEdit())) return;
-      if (cross.enterModelWorkspace) cross.enterModelWorkspace();
+      if ((models && hasUnboundedStreamingModel(models)) || (canCollabEdit && !canCollabEdit())) return;
+      if (enterModelWorkspace) enterModelWorkspace();
       else set({ editEnabled: true });
       return;
     }
-    if (cross.workspaceMode === 'model' && cross.exitModelWorkspace) {
-      cross.exitModelWorkspace();
+    if (workspaceMode === 'model' && exitModelWorkspace) {
+      exitModelWorkspace();
       return;
     }
     // Flipping edit mode off must clear every authoring sub-state that
@@ -315,9 +307,9 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
     }));
   },
   toggleEditEnabled: () => {
-    const cross = get() as unknown as WorkspaceCrossSlice;
-    if (cross.workspaceMode === 'model') cross.exitModelWorkspace?.();
-    else if (cross.enterModelWorkspace) cross.enterModelWorkspace();
+    const { workspaceMode, exitModelWorkspace, enterModelWorkspace } = get();
+    if (workspaceMode === 'model') exitModelWorkspace?.();
+    else if (enterModelWorkspace) enterModelWorkspace();
     else get().setEditEnabled(!get().editEnabled);
   },
 

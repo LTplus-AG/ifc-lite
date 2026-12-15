@@ -51,6 +51,7 @@ export interface DrawingGeometryDeps {
   typeOf(globalId: number): string | undefined;
   /** Resident occurrences; null when the scene has none or released them. */
   scene: InstancedScene | null;
+  tessellated?: { ids: ReadonlySet<number>; read(ids: ReadonlySet<number>): AsyncIterable<MeshData[]> };
   /** Whether instanced occurrences must come from the backings (scene CPU templates released). */
   instancedReleased: boolean;
   /** Whether the model ever streamed instanced shards (the store's record, independent of any backing). */
@@ -166,6 +167,7 @@ export class DrawingGeometry {
   /** Whether `keep` passes nothing at all; reads metadata only, never geometry. */
   isEmpty(keep: DrawingMeshFilter, options: DrawingSourceOptions): boolean {
     if (this.meshes.some(keep)) return false;
+    for (const id of this.deps.tessellated?.ids ?? []) if (keep(this.occurrenceMeta(id))) return false;
     if (!options.instanced) return true;
     for (const id of this.instancedIds()) if (keep(this.occurrenceMeta(id))) return false;
     return true;
@@ -217,6 +219,13 @@ export class DrawingGeometry {
           streamed.add(run.modelId);
           yield* this.backedFlat(run.modelId, run.modelIndex, keep);
         }
+      }
+    }
+    if (this.deps.tessellated) {
+      const wanted = new Set([...this.deps.tessellated.ids].filter((id) => keep(this.occurrenceMeta(id))));
+      for await (const meshes of this.deps.tessellated.read(wanted)) {
+        this.fence();
+        yield meshes.map((mesh) => ({ ...mesh, ifcType: this.deps.typeOf(mesh.expressId) }));
       }
     }
     if (options.instanced) yield* this.instanced(keep);

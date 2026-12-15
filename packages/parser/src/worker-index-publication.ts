@@ -12,4 +12,4 @@
 export { WorkerIndexPublisher } from './worker-index-publisher.js';
 export { WorkerIndexReceiver } from './worker-index-receiver.js';
 export { LazyPackedIdListMap } from './packed-id-list-map.js';
-export type { IndexTransportMode, WorkerStorePayload } from './worker-index-types.js';
+export type { WorkerStorePayload } from './worker-index-types.js';

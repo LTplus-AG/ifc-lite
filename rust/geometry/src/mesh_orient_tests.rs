@@ -838,3 +838,28 @@ fn orient_grid_keys_are_quantised_without_libm_round() {
     assert_eq!(INLINE_ROUNDS.with(Cell::get) - before, 12, "three inline roundings per vertex");
     assert!(verdict.is_single_closed_solid());
 }
+
+/// #13373. One copy of a corner on an inward face has drifted away from the
+/// origin. Either side of half a 10 µm cell must give a different topology.
+#[test]
+fn weld_grid_distinguishes_roundoff_from_an_open_seam_13373() {
+    for sign in [-1.0, 1.0] {
+        let mut rounded = cube(&[0]);
+        rounded.positions[0] = sign * 4e-6;
+        let mut open = rounded.clone();
+        open.positions[0] = sign * 6e-6;
+        let authored = open.indices.clone();
+
+        let solid = orient_mesh_outward_verdict(&mut rounded);
+        assert!(solid.is_single_closed_solid());
+        assert!(solid.flipped);
+        assert_eq!(bad_edges(&rounded), 0);
+        assert!((mesh_volume(&rounded) - 1.0).abs() < 1e-12);
+
+        let sheet = orient_mesh_outward_verdict(&mut open);
+        assert_eq!(sheet.components, 1);
+        assert!(!sheet.all_closed);
+        assert!(!sheet.flipped);
+        assert_eq!(open.indices, authored);
+    }
+}

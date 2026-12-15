@@ -9,6 +9,7 @@
     "packages/create-ifc-lite/src/templates/**",
     "apps/viewer/src/lib/scripts/templates/**",
     "packages/extensions/test/fixtures/**",
+    "packages/diff/test/oracle/**",
     "tests/extensions/canaries/**",
     "docs/javascripts/**",
     "apps/landing/app.jsx",
@@ -28,6 +29,9 @@
     },
     "packages/server-bin": {
       "entry": ["src/postinstall.ts"]
+    },
+    "packages/mcp": {
+      "entry": ["src/apps/a2ui/app.ts", "src/test/*.mjs", "release/build.mjs"]
     },
     "apps/viewer-embed": {
       "ignoreDependencies": ["@ifc-lite/.+", "zustand"]

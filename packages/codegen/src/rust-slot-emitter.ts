@@ -24,9 +24,12 @@
  * IFC4X3 does not declare uses the newest schema that does). Same-position
  * renames between releases are listed in `schemas/attribute-renames.json`;
  * every row is validated here, and a row whose names sit at different
- * positions fails generation, so a rename can never cover a move. A semantic
- * replacement (CompositionType -> PredefinedType, ...) is not a rename: it
- * stays a moving slot and reads as absent in the older schema.
+ * positions fails generation, so a rename can never cover a move. A spelling
+ * that did move (UrlReference 4 -> URLReference 5 on IfcImageTexture) is a
+ * `moves` row instead: both spellings become one moving slot (#13678), and a
+ * `moves` row that never moves fails generation. A semantic replacement
+ * (CompositionType -> PredefinedType, ...) is neither: it stays a moving slot
+ * and reads as absent in the older schema.
  */
 
 import type { EntityDefinition, ExpressSchema } from './generator-schema.js';
@@ -137,10 +140,7 @@ export function classifySlots(
   table: RenameTable,
   entityFilter: (name: string) => boolean,
 ): SlotEntity[] {
-  const { renames, omit } = table;
   const inputs = [canonical, ...others];
-  const omitted = new Set(omit.map((o) => `${o.entity}.${o.attribute}`));
-  const omitUsed = new Set<string>();
   const seenVersions = new Set<string>();
   for (const input of inputs) {
     if (seenVersions.has(input.version)) throw new Error(`slot schema ${input.version} given twice`);
@@ -152,12 +152,16 @@ export function classifySlots(
     (a, b) => SLOT_SCHEMAS.indexOf(b.version) - SLOT_SCHEMAS.indexOf(a.version),
   );
 
-  const scopes = renames.map((row) => ({ row, scope: renameScope(row, schemas) }));
+  const scopes = [
+    ...table.renames.map((row) => ({ row, moves: false, scope: renameScope(row, schemas) })),
+    ...table.moves.map((row) => ({ row, moves: true, scope: renameScope(row, schemas) })),
+  ];
+  // Each `moves` row found: true once seen away from its canonical position.
+  const moved = new Map<AttributeRenameRow, boolean>();
   const resolveName = (entity: string, name: string): string => {
-    for (const { row, scope } of scopes) {
-      if (scope.has(entity) && row.aliases.includes(name)) return row.name;
-    }
-    return name;
+    const hits = scopes.filter(({ row, scope }) => scope.has(entity) && row.aliases.includes(name));
+    if (hits.length > 1) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
+    return hits[0]?.row.name ?? name;
   };
 
   const allNames = new Set<string>();
@@ -181,7 +185,7 @@ export function classifySlots(
       assertUnique(entity, schema.version, names);
       normalised.set(schema.version, names);
     }
-    for (const { row, scope } of scopes) {
+    for (const { row, moves, scope } of scopes) {
       if (!scope.has(entity)) continue;
       for (const alias of row.aliases) {
         for (const schema of declaring) {
@@ -189,7 +193,9 @@ export function classifySlots(
           const at = raw.indexOf(alias);
           if (at < 0) continue;
           const canonicalAt = homeNames.indexOf(row.name);
-          if (canonicalAt >= 0 && canonicalAt !== at) {
+          if (moves) {
+            if (canonicalAt >= 0) moved.set(row, moved.get(row) || canonicalAt !== at);
+          } else if (canonicalAt >= 0 && canonicalAt !== at) {
             throw new Error(
               `rename ${alias} -> ${row.name} on ${entity}: ${alias} is at ${at} in ${schema.version} ` +
                 `but ${row.name} is at ${canonicalAt} in ${home.version}; a rename must keep the position`,
@@ -209,9 +215,7 @@ export function classifySlots(
     }));
     for (const schema of declaring.slice(1)) {
       normalised.get(schema.version)!.forEach((name, index) => {
-        if (omitted.has(`${entity}.${name}`)) {
-          omitUsed.add(`${entity}.${name}`);
-        } else if (!slotNames.some((s) => s.name === name)) {
+        if (!slotNames.some((s) => s.name === name)) {
           slotNames.push({ name, index, kind: schema.kinds.get(entity)![index] });
         }
       });
@@ -260,8 +264,10 @@ export function classifySlots(
     }
     out.push({ name: entity, declaredMask, attributes });
   }
-  for (const key of omitted) {
-    if (!omitUsed.has(key)) throw new Error(`attribute-renames.json: omit row ${key} matches no older-release attribute`);
+  for (const row of table.moves) {
+    const what = `attribute-renames.json: moves row ${row.aliases.join('/')} -> ${row.name}`;
+    if (!moved.has(row)) throw new Error(`${what} matches no entity that declares both names`);
+    if (!moved.get(row)) throw new Error(`${what} never moves; a same-position spelling belongs under "renames"`);
   }
   return out;
 }

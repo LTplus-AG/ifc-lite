@@ -538,7 +538,7 @@ export function SearchModalFilter() {
 
         {progress && progress.total > 0 && (
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            <span className="relative h-1.5 w-32 overflow-hidden rounded bg-zinc-200 dark:bg-zinc-800">
+            <span className="relative h-1.5 w-32 overflow-hidden rounded bg-border">
               <span
                 className="absolute left-0 top-0 h-full bg-primary transition-[width] duration-100"
                 style={{
@@ -644,7 +644,7 @@ export function SearchModalFilter() {
       </div>
 
       {multiModel && (
-        <div className="border-b bg-zinc-50 px-3 py-1.5 text-2xs text-muted-foreground dark:bg-zinc-900/30">
+        <div className="border-b bg-muted/50 px-3 py-1.5 text-2xs text-muted-foreground">
           {t('searchModal.filterRun.multiModelNote', { count: models.size })}
         </div>
       )}
@@ -711,7 +711,7 @@ function FilterResultTable({ result, selectionKeyIndex, onRowClick }: FilterResu
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
-      <div className="flex items-center border-b bg-zinc-50/50 px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground dark:bg-zinc-900/30">
+      <div className="flex items-center border-b bg-muted/50 px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
         {result.columns.map((c) => (
           <div key={c} className="flex-1 truncate px-2 font-mono">
             {c}

@@ -82,6 +82,7 @@ export function loadMaplibre() {
  */
 export function disposeMap(map: InstanceType<typeof import('maplibre-gl').Map>) {
   try {
+    containPainterTeardown(map.painter);
     map.remove();
   } catch (err) {
     console.warn('[location-map] map teardown failed; continuing:', err);
@@ -107,6 +108,8 @@ export function constructMap(
   let partial: MapInstance | undefined;
   class RecoverableMap extends library.Map {
     override _setupContainer() {
+      // Keep the instance even when the constructor cannot return it.
+      // eslint-disable-next-line typescript/no-this-alias
       partial = this;
       super._setupContainer();
     }
@@ -144,8 +147,36 @@ function deferRelease(release: () => void) {
   });
 }
 
+const guardedPainters = new WeakSet<MapInstance['painter']>();
+
 /**
- * Release what a map whose constructor threw still holds. Only needed where
+ * Make `painter.destroy()` log instead of throw. `remove()`
+ * destroys the painter before it detaches the map's input handlers, worker-pool
+ * `restart` listener, style and window `online` listener, so a throw there
+ * would keep all of them and the map with them (#13713).
+ */
+function containPainterTeardown(painter: MapInstance['painter'] | undefined) {
+  if (!painter || guardedPainters.has(painter)) return;
+  try {
+    const destroy = painter.destroy.bind(painter);
+    painter.destroy = () => {
+      try {
+        destroy();
+      } catch (err) {
+        console.warn('[location-map] painter teardown threw; continuing map cleanup:', err);
+      }
+    };
+    guardedPainters.add(painter);
+  } catch (err) {
+    // Release can run while handling a setup error. Preserve that error if
+    // the half-built painter cannot be wrapped.
+    console.warn('[location-map] could not guard painter teardown:', err);
+  }
+}
+
+/**
+ * Release what a map whose constructor threw still holds, or a built map our
+ * setup failed on before it reached `mapRef` (#13713). Only needed where
  * the failure does NOT latch the session gate (#13645): the next mount
  * retries, and each try would otherwise keep its context and listeners. The
  * release waits out an in-flight model load, like every other
@@ -153,16 +184,19 @@ function deferRelease(release: () => void) {
  *
  * - With a painter, `remove()` releases everything, its context included.
  *   Its ResizeObserver is cut at once, so a deferred release cannot see the
- *   purged container resize and re-run the step that threw. If `remove()`
- *   stops partway (the constructor threw before building its input handlers,
- *   or the painter's own teardown threw), MapLibre's context-lost listener is
- *   detached first and the context lost only then: losing it under that
- *   listener re-enters the teardown that just threw. If the listener cannot be
- *   detached, the context is left for the browser to collect. What
- *   `remove()` releases after the step that threw stays: up to the input
- *   handlers' window and document listeners, the window `online` listener,
- *   the image throttle and the worker-pool `restart` listener. The session
- *   cap (`MAP_CONSTRUCTION_ATTEMPTS`) bounds how many such maps there can be.
+ *   purged container resize and re-run the step that threw. Guard the painter
+ *   before deferring release because MapLibre can destroy it on context loss
+ *   while the model loads. Guard it again before `remove()` in case context
+ *   restoration installed a new painter. If `remove()` stops partway anyway
+ *   because the constructor threw before building its input handlers,
+ *   MapLibre's context-lost listener is detached first and
+ *   the context lost only then: losing it under that listener re-enters the
+ *   teardown that just threw. If the listener cannot be detached, the context
+ *   is left for the browser to collect. What `remove()` releases after the
+ *   step that threw stays: the image throttle and the worker-pool `restart`
+ *   listener (the window `online` listener comes after the input handlers, so
+ *   it was never added). The session cap (`MAP_CONSTRUCTION_ATTEMPTS`) bounds
+ *   how many such maps there can be.
  * - Without one, `remove()` throws at once, so the context is all there is to
  *   release, and only a canvas MapLibre took back out itself has one: its
  *   `_setupPainter` asked for the context and then threw, and MapLibre's own
@@ -174,8 +208,10 @@ function deferRelease(release: () => void) {
 export function releaseFailedMap(map: MapInstance | undefined, container: HTMLElement) {
   if (!map) return;
   if (map.painter) {
+    containPainterTeardown(map.painter);
     map._resizeObserver?.disconnect();
     deferRelease(() => {
+      containPainterTeardown(map.painter);
       try {
         map.remove();
         return;
@@ -212,10 +248,10 @@ export function nonDeviceErrorKind(err: unknown): string {
  * Undo what MapLibre's `_setupContainer` did to our div.
  *
  * It adds its class and builds the canvas plus control containers BEFORE the
- * context is requested, so both failure paths (v5 threw, v6 leaves `painter`
- * undefined) leave that debris behind with `mapRef` never assigned, which puts
- * it out of reach of the unmount cleanup. Purging before the fallback renders
- * keeps any frame from showing a dead canvas.
+ * context is requested, so a constructor that throws, or a built map our setup
+ * then fails on, leaves that debris behind with `mapRef` never assigned, which
+ * puts it out of reach of the unmount cleanup. Purging before the fallback
+ * renders keeps any frame from showing a dead canvas.
  */
 export function purgeMapContainer(container: HTMLElement) {
   container.replaceChildren();

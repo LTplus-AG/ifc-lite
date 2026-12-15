@@ -108,6 +108,8 @@ export interface BuildFingerprintsModel {
   meshes: readonly MeshData[];
   /** OPFS records primary-load evidence in the source IFC's local express IDs. */
   cachedFlatGeometry?: AnalysisEvidence['flat'];
+  /** Canonical CPU evidence computed on demand for products rendered from IFGP. */
+  gpuFlatGeometry?: AnalysisEvidence['flat'];
   /**
    * Geometry-diff hashes for instanced-ONLY entities (#924) — repeated opaque
    * geometry that GPU-instancing took off the flat `meshes` array, so it carries
@@ -232,6 +234,12 @@ export async function buildEntityFingerprints(
       volumeByLocalId.set(localId, mesh.geometryVolume);
     }
   }
+  if (model.gpuFlatGeometry) for (const mesh of model.gpuFlatGeometry) {
+    const localId = mesh.expressId;
+    if (geometryByLocalId.get(localId) === undefined) geometryByLocalId.set(localId, mesh.geometryHash);
+    if (mesh.geometryAabb && !aabbByLocalId.has(localId)) aabbByLocalId.set(localId, mesh.geometryAabb);
+    if (volumesTrusted && mesh.geometryVolume !== undefined && !volumeByLocalId.has(localId)) volumeByLocalId.set(localId, mesh.geometryVolume);
+  }
   // A GPU-only reopen stores the original evidence without reading triangle
   // data. Map.has preserves resident evidence even when hashing is disabled.
   if (model.cachedFlatGeometry) for (const mesh of model.cachedFlatGeometry) {
@@ -241,10 +249,7 @@ export async function buildEntityFingerprints(
     if (mesh.geometryAabb) aabbByLocalId.set(localId, mesh.geometryAabb);
     if (volumesTrusted && mesh.geometryVolume !== undefined) volumeByLocalId.set(localId, mesh.geometryVolume);
   }
-  // Fold in instanced-only entities (#924): repeated opaque geometry GPU-instancing
-  // took off the flat `meshes` array. They have no MeshData, so they'd be absent
-  // from compare entirely — add them here so geometry changes are still detected.
-  // A real flat-mesh hash always wins (set first above); only fill gaps.
+  // GPU-instanced hashes, bounds and volumes fill gaps in the flat mesh evidence.
   if (instancedGeometryHashes) {
     for (const [expressId, hash] of instancedGeometryHashes) {
       const localId = expressId - idOffset;
@@ -253,17 +258,12 @@ export async function buildEntityFingerprints(
       }
     }
   }
-  // Their boxes need the same fold, and for the same reason squared: a
-  // GPU-instanced element is by definition one of several identical copies, so
-  // it is the population tier 3's mutual-nearest pairing was written for. Fill
-  // gaps only, so a flat mesh's box (measured on this very load) always wins.
   if (instancedGeometryAabbs) {
     for (const [expressId, aabb] of instancedGeometryAabbs) {
       const localId = expressId - idOffset;
       if (!aabbByLocalId.has(localId)) aabbByLocalId.set(localId, aabb);
     }
   }
-  // And their volumes, gap-filling on the same rule.
   if (volumesTrusted && instancedGeometryVolumes) {
     for (const [expressId, volume] of instancedGeometryVolumes) {
       const localId = expressId - idOffset;

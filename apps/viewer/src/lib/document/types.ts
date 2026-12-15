@@ -365,6 +365,9 @@ function validateTableBlock(block: Record<string, unknown>, at: string, errors: 
       errors.push({ path: `${at}.source.list`, message: 'expected a list definition' });
     } else if (list.expressIdsByModel !== undefined) {
       errors.push({ path: `${at}.source.list.expressIdsByModel`, message: 'not allowed in a document' });
+    } else if (Array.isArray(list.columns) && new Set(list.columns.map((column: unknown) => (isRecord(column) ? column.id : column))).size !== list.columns.length) {
+      // So a stored document migrates its list, which renames the repeat (#13776).
+      errors.push({ path: `${at}.source.list.columns`, message: 'repeats a column id' });
     }
     if (source.fromListId !== undefined && !isString(source.fromListId)) errors.push({ path: `${at}.source.fromListId`, message: 'expected a string' });
   } else if (source.kind === 'comparison') {

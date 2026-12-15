@@ -1,0 +1,10 @@
+--- a/scripts/lib/module-size-measure.mjs
++++ b/scripts/lib/module-size-measure.mjs
+@@ -80,6 +80,7 @@ export function measureTree(root, searchDirs, fail) {
+ 
+   const files = paths
+     .map((p) => ({ rel: relative(root, p).split('\\').join('/'), path: p }))
++    .filter(({ rel }) => !isExempt(rel))
+     .map(({ rel, path }) => ({ rel, lines: countLines(readFileSync(path, 'utf8')) }));
+ 
+   if (files.length === 0) {

@@ -315,7 +315,7 @@ ifc-lite lca model.ifc --json
 ifc-lite lca model.ifc --csv --out lca.csv
 ifc-lite lca model.ifc --format csv --separator ';'
 ifc-lite lca model.ifc --mass-range mean --json
-ifc-lite lca model.ifc --assign "stone_sand-lime=02.002" --min-score 0.7
+ifc-lite lca model.ifc --assign "Mauerwerk=02.002" --min-score 0.7
 ifc-lite lca model.ifc --edition current --refresh
 ifc-lite lca model.ifc --dataset kbob-9.0.json
 ```
@@ -1635,6 +1635,7 @@ ifc-lite mcp install --client claude-desktop ./model.ifc   # add it to a client'
 | `--bsdd <url>` | Override the bSDD endpoint |
 | `--allow <path>` | Restrict file-system access (repeatable) |
 | `--flow-grant <digest>=<capability>` | Grant one exact Flow `secret.read` or `network.fetch` request to one graph-and-input digest (repeatable). Compute the digest from the reviewed graph with `ifc-lite flow digest <graph.flow.json> [--input nodeId.param=value]...` (from `@ifc-lite/cli`, e.g. via `npx @ifc-lite/cli`), passing the same inputs the client sends; `--input` values parse as JSON, so a string that looks like a number needs quotes (`--input 'a.code="5"'`). Never copy the digest a client's `run_flow` refusal reports, since the client chose what it sent |
+| `--bcf-grant <secret.read:NAME>` | Let `bcf_publication_check` read the `token_env` variable NAME from the environment (repeatable). The caller's `secret.read:NAME` is only a request; without this grant the tool refuses |
 | `--viewer` | Auto-open the 3D viewer |
 | `--viewer-port <N>` | Preferred viewer port (0 = auto) |
 | `--open` | Auto-open the viewer and open the URL in the browser |

@@ -13,6 +13,8 @@ export interface SafeWritePlan {
   readonly anchorIno: string;
   readonly parentSegments: readonly string[];
   readonly leaf: string;
+  /** The allowed root is the target file itself, so its folder is not allowed. */
+  readonly fileRoot?: boolean;
   readonly expectedTarget:
     | { readonly exists: false }
     | { readonly exists: true; readonly dev: string; readonly ino: string };

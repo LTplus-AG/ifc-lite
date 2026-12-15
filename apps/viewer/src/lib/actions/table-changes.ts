@@ -10,7 +10,7 @@
  * already hold the value are counted as unchanged and left out.
  */
 
-import type { CsvRow } from '@ifc-lite/mutations';
+import { effectiveClass, resolveTargetPset, type CsvRow } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
 import { toConversion, type ChangeConversion, type ConversionIssue } from './change-conversion';
 import type { ModelChange } from '@ifc-lite/ai/artifacts';
@@ -45,9 +45,12 @@ function cellChange(reader: ModelReader, expressId: number, globalId: string, mo
     if (!typed.ok) return { outcome: typed };
     return { change: { op: 'quantity.set', target: at, qset: target.qset, name: target.name, expected: quantity.value, value: typed.value as number } };
   }
-  const typed = propertyCell(reader, expressId, target.pset, target.name, cell, target.valueType, target.unit);
+  // A `Pset_{Class}Common` mapping names this element's own common set (#13761).
+  const pset = resolveTargetPset(target.pset, effectiveClass(reader.dataStore.entities, reader.view, expressId));
+  if (pset === null) return { outcome: { ok: false, kind: 'invalid-value', detail: `no IFC class to name ${target.pset}` } };
+  const typed = propertyCell(reader, expressId, pset, target.name, cell, target.valueType, target.unit);
   if (!typed.ok) return { outcome: typed };
-  return { change: { op: 'property.set', target: at, pset: target.pset, name: target.name, expected: null, value: typed.value,
+  return { change: { op: 'property.set', target: at, pset, name: target.name, expected: null, value: typed.value,
     ...(typed.dataType ? { dataType: typed.dataType } : {}) } };
 }
 

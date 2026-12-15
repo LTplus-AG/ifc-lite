@@ -19,9 +19,11 @@ use ifc_lite_core::limits::{
 /// object's `Name`, else its `Identification` (an external reference, a
 /// person), else `#<id>` so the property still reads as present. Mirrors
 /// `resolvePropertyReferenceValue` in
-/// `packages/parser/src/property-reference-value.ts`.
-pub(super) fn property_reference_label(decoder: &mut EntityDecoder, id: u32) -> String {
-    let label = decoder.decode_by_id(id).ok().and_then(|target| {
+/// `packages/parser/src/property-reference-value.ts`. The target is read
+/// losslessly: a strict-reals decoder would refuse (and count) a named record
+/// holding an unrepresentable REAL just to read its Name (#7678).
+pub(crate) fn property_reference_label(decoder: &mut EntityDecoder, id: u32) -> String {
+    let label = decoder.decode_by_id_lossless(id).ok().and_then(|target| {
         ["Name", "Identification"].iter().find_map(|attribute| {
             let index = SchemaVersion::Ifc4x3
                 .attribute(target.ifc_type.as_str(), attribute)?

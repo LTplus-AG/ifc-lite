@@ -13,6 +13,7 @@ import { planeBasis, nearestCardinalAxis } from '@ifc-lite/renderer/core';
 import { facePickPlaneDistance } from './sectionFacePick.js';
 import { createSectionBoxSlice, type SectionBoxSlice } from './sectionBoxSlice.js';
 import { createSectionPlaneSetSlice, type SectionPlaneSetSlice } from './sectionPlaneSetSlice.js';
+import type { SectionVisibilityView } from './crossSliceViews.js';
 import { FIRST_SECTION_PLANE_NAME, newSectionPlaneId } from '@/lib/section/section-plane-set';
 import {
   clearPersistedSectionCapPreferences,
@@ -140,15 +141,14 @@ export const getDefaultSectionPlane = (): SectionPlane => ({
   capStyle:     getDefaultCapStyle(),
 });
 
-export const createSectionSlice: StateCreator<SectionSlice, [], [], SectionSlice> = (set, get, api) => {
+export const createSectionSlice: StateCreator<SectionSlice & SectionVisibilityView, [], [], SectionSlice> = (set, get, api) => {
   // Every action below that creates/re-enables a cut goes through this one
   // path (#5893 review): `enabled` and `sceneState.section.visible` must
-  // never diverge, or nothing renders with no feedback. `get()` is cast:
-  // this slice types `set`/`get` narrowly (`sectionSlice.test.ts` stubs it
-  // alone) — same as `uiSlice.ts`'s `setActiveTool` reaching `resetMeasureGesture`.
+  // never diverge, or nothing renders with no feedback. The toggle lives on
+  // `sceneStateSlice`, reached through `SectionVisibilityView`.
   const enableSectionPlane = (planePatch: Partial<SectionPlane> = {}): void => {
     set((state) => ({ sectionPlane: { ...state.sectionPlane, name: state.sectionPlane.name || FIRST_SECTION_PLANE_NAME, ...planePatch, enabled: true } }));
-    (get() as unknown as { setSectionVisible?: (visible: boolean) => void }).setSectionVisible?.(true);
+    get().setSectionVisible?.(true);
   };
 
   return {

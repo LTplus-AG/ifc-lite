@@ -23,10 +23,16 @@ import type { ScriptEditorSelection, ScriptEditorTextChange } from '@/lib/llm/ty
 import { planScriptEditorChanges } from '@/lib/llm/script-editor-changes';
 import { posthog } from '@/lib/analytics';
 
-/** Shared structural styles (mode-agnostic) */
+/**
+ * Shared styles. Colours come from the semantic `--color-*` tokens (and
+ * `--ifl-ink-3` / `--ifl-line-strong`, whose `@theme inline` aliases are not
+ * emitted), which flip with the theme, so only the translucent fills differ
+ * between the two themes below.
+ */
 const baseTheme = EditorView.theme({
   '&': {
     backgroundColor: 'transparent',
+    color: 'var(--color-foreground)',
     fontSize: '13px',
     height: '100%',
   },
@@ -37,60 +43,49 @@ const baseTheme = EditorView.theme({
   },
   '.cm-content': {
     padding: '8px 0',
+    caretColor: 'var(--color-foreground)',
   },
   '.cm-gutters': {
     backgroundColor: 'transparent',
+    color: 'var(--ifl-ink-3)',
     border: 'none',
     paddingRight: '4px',
   },
   '.cm-activeLineGutter': {
     backgroundColor: 'transparent',
   },
+  '.cm-cursor': { borderLeftColor: 'var(--color-foreground)' },
+  '.cm-tooltip': {
+    backgroundColor: 'var(--color-popover)',
+    color: 'var(--color-foreground)',
+    border: '1px solid var(--ifl-line-strong)',
+    borderRadius: '6px',
+  },
   '.cm-completionIcon': {
     display: 'none',
   },
 });
 
-/** Dark mode colors */
+/** Dark mode fills */
 const darkTheme = EditorView.theme({
-  '&': { color: '#e4e4e7' },
-  '.cm-content': { caretColor: '#e4e4e7' },
-  '.cm-gutters': { color: '#71717a' },
-  '.cm-activeLineGutter': { color: '#e4e4e7' },
+  '.cm-activeLineGutter': { color: 'var(--color-foreground)' },
   '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,0.04)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(255,255,255,0.1)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.3)',
-  },
-  '.cm-cursor': { borderLeftColor: '#e4e4e7' },
-  '.cm-tooltip': {
-    backgroundColor: '#1c1c22',
-    color: '#e4e4e7',
-    border: '1px solid #27272a',
-    borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
     '& > ul > li[aria-selected]': { backgroundColor: 'rgba(99,102,241,0.2)' },
   },
 }, { dark: true });
 
-/** Light mode colors */
+/** Light mode fills */
 const lightTheme = EditorView.theme({
-  '&': { color: '#18181b' },
-  '.cm-content': { caretColor: '#18181b' },
-  '.cm-gutters': { color: '#a1a1aa' },
-  '.cm-activeLineGutter': { color: '#52525b' },
+  '.cm-activeLineGutter': { color: 'var(--color-muted-foreground)' },
   '.cm-activeLine': { backgroundColor: 'rgba(0,0,0,0.03)' },
   '.cm-selectionMatch': { backgroundColor: 'rgba(99,102,241,0.15)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'rgba(99,102,241,0.2)',
-  },
-  '.cm-cursor': { borderLeftColor: '#18181b' },
-  '.cm-tooltip': {
-    backgroundColor: '#ffffff',
-    color: '#18181b',
-    border: '1px solid #e4e4e7',
-    borderRadius: '6px',
   },
   '.cm-tooltip-autocomplete': {
     '& > ul > li[aria-selected]': { backgroundColor: 'rgba(99,102,241,0.12)' },

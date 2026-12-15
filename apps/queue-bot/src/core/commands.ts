@@ -120,13 +120,24 @@ export type ParseResult =
   | { kind: 'ok'; command: QueueCommand; extraLines: number }
   | { kind: 'error'; verb: string; message: string };
 
+/** The `/queue` command lines of a comment body, in order. */
+export function commandLines(body: string): string[] {
+  return commandText(body).filter((l) => /^\s*\/queue(\s|$)/i.test(l));
+}
+
 /** Finds and parses the first `/queue` command line of a comment body. */
 export function parseCommand(body: string): ParseResult {
-  const lines = commandText(body).filter((l) => /^\s*\/queue(\s|$)/i.test(l));
+  const lines = commandLines(body);
   if (lines.length === 0) return { kind: 'none' };
   const tokens = lines[0].trim().split(/\s+/).slice(1);
   const result = parseTokens(tokens);
   return result.kind === 'ok' ? { ...result, extraLines: lines.length - 1 } : result;
+}
+
+/** The verb a comment runs, as `parseCommand` reads its first `/queue` line; null when none runs. */
+export function commandVerb(body: string): Verb | null {
+  const p = parseCommand(body);
+  return p.kind === 'ok' ? p.command.verb : null;
 }
 
 function reasonOf(tokens: string[]): string {

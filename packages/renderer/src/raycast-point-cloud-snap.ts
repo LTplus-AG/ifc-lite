@@ -9,12 +9,12 @@ import { SnapType, type SnapOptions, type MagneticSnapResult } from './snap-dete
 import type { PickClipState, PickOptions } from './types.js';
 import {
     queryPointClouds,
-    releasedEdgeLock,
     pointCloudSnapEnabled,
     pointCloudWinsOverMeshSnap,
     type PointCloudRayProvider,
     type PointCloudSnapCamera,
 } from './raycast-point-cloud-query.js';
+import { releasedEdgeLock } from './snap-magnetic.js';
 
 export interface PointCloudSnapArgs {
     ray: Ray;

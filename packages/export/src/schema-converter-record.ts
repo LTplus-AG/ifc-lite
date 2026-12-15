@@ -23,7 +23,7 @@ import { skipStepTrivia } from './step-slot-grammar.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import { referencesAnyExpressId } from './step-ref-scan.js';
 import { productProxy } from './schema-converter-product-proxy.js';
-import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
+import { mepIfc2x3Types } from './schema-converter-mep.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { paddedSlots } from './schema-converter-padded-enums.js';
 import { attrMapFor, remapByAttrMap } from './schema-converter-attr-maps.js';
@@ -171,7 +171,7 @@ export function convertRecord(
         finalAttrs = `${finalAttrs}${paddedSlots(toSchema, newType, currentCount, tgtAttrs.length)}`;
       }
     } else if (isGridPlacementInSourceLayout(entityType, args.length, tgtAttrs.length) || (entityType !== newType
-      && (newType === 'IFCBUILDINGSTOREY' || BY_NAME_ATTR_REMAP_TYPES.has(entityType) || (toSchema === 'IFC2X3' && MEP_IFC2X3_TYPES.has(entityType))))) {
+      && (newType === 'IFCBUILDINGSTOREY' || BY_NAME_ATTR_REMAP_TYPES.has(entityType) || (toSchema === 'IFC2X3' && mepIfc2x3Types().has(entityType))))) {
       // MEP controls need ControlElementId, never the source PredefinedType (#8019).
       if (newType === 'IFCBUILDINGSTOREY') diagnostics?.forms.omitStoreyAttributes(entityType, args, srcAttrs, tgtAttrs);
       const remapped = remapRenamedAttributesByName(finalAttrs, srcAttrs, tgtAttrs, maxReferenceId);

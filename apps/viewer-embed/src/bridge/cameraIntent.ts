@@ -77,11 +77,11 @@
  *
  * The queue is module state, and its owner is the embed component rather than
  * the bridge: the `?modelUrl=` auto-load drives `aroundDestructiveLoad` too,
- * and the bridge never sees it. Nothing resets it in production — the embed
+ * and the bridge never sees it. Nothing resets it — the embed
  * mounts once and this state dies with the page — and deliberately so: hanging
  * the reset off the bridge effect's cleanup meant StrictMode's dev-only
  * mount -> cleanup -> remount zeroed the queue while the auto-load's fetch was
- * still outstanding. `resetCameraIntent` exists for tests.
+ * still outstanding.
  */
 
 import type { GeometryResult } from '@ifc-lite/geometry';
@@ -137,8 +137,7 @@ let poseActuatedSinceLastLoad: CameraRotation | null = null;
  *
  * Non-empty only while a destructive load is running: entries are added on
  * `offerHostPose`'s queued branch alone, and every load drains them as it
- * leaves. That is why the only other caller is `resetCameraIntent`, which a
- * test can reach mid-load and which would otherwise strand a promise.
+ * leaves.
  */
 let queuedPoseWaiters: Array<() => void> = [];
 
@@ -147,16 +146,6 @@ function settleQueuedPoseWaiters(): void {
   const waiting = queuedPoseWaiters;
   queuedPoseWaiters = [];
   for (const resolve of waiting) resolve();
-}
-
-/** Put the queue back to its initial state. For tests: no production caller
- *  resets this module, see the note on ownership above. */
-export function resetCameraIntent(): void {
-  queuedPose = null;
-  destructiveLoadsInFlight = 0;
-  poseAppliedToCurrentModel = false;
-  poseActuatedSinceLastLoad = null;
-  settleQueuedPoseWaiters();
 }
 
 /**
@@ -171,9 +160,9 @@ export function hostPoseAppliedToCurrentModel(): boolean {
   return poseAppliedToCurrentModel;
 }
 
-/** Clamped, because a test can call `resetCameraIntent` between cases while a
- *  load is still pending; a negative count would leave every later pose
- *  unqueueable. */
+/** Clamped, because a throw from `releaseQueuedPose` after a successful load
+ *  reaches the `catch` in `aroundDestructiveLoad`, which ends the same load a
+ *  second time; a negative count would leave every later pose unqueueable. */
 function endDestructiveLoad(): void {
   destructiveLoadsInFlight = Math.max(0, destructiveLoadsInFlight - 1);
 }

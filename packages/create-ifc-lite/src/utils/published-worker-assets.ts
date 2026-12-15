@@ -30,7 +30,7 @@ function literalWorkerUrls(source: string): string[] {
 }
 
 /** A tarball's relative literal worker URLs must resolve to files it actually ships. */
-export function missingWorkerAssets(archive: string): Array<{ file: string; specifier: string }> {
+function missingWorkerAssets(archive: string): Array<{ file: string; specifier: string }> {
   const files = new Set<string>();
   const references: Array<{ file: string; specifier: string }> = [];
   list({ file: archive, sync: true, strict: true, onReadEntry(entry) {

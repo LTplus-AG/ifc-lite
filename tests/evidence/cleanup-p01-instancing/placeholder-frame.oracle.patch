@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/instancing/group/occurrences.rs b/rust/geometry/src/instancing/group/occurrences.rs
+--- a/rust/geometry/src/instancing/group/occurrences.rs
++++ b/rust/geometry/src/instancing/group/occurrences.rs
+@@ -52,5 +52,5 @@
+     /// A rejected group can still place its pose-only members.
+     pub(super) fn emit(&self, native: Matrix4<f64>) -> Matrix4<f64> {
+-        if !self.emit_in_basis {
++        if self.emit_in_basis {
+             self.baked(native)
+         } else {

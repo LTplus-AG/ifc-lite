@@ -27,6 +27,7 @@ import {
 } from './gpu-dispatch-helpers.js';
 import { revolvedWgsl } from './revolved.wgsl.js';
 import { surfaceCurveSweepWgsl } from './surface-curve-sweep.wgsl.js';
+import { retainGpuTessellatedSpans } from './retain-spans.js';
 import { sweptDiskWgsl } from './swept-disk.wgsl.js';
 import {
   GPU_VERTEX_BYTES,
@@ -52,9 +53,26 @@ export interface GpuReadbackBuffers { vertexBytes: ArrayBuffer; indices: Uint32A
 export interface GpuDispatchHandle {
   result: GpuTessellationResult;
   fallbackBuffer: GPUBuffer | null;
+  /** Per packed span in shader order. Null means the staging copy could not be read. */
+  fallbackFlags?: Promise<Uint32Array | null>;
   gpuTimePromise: Promise<number | null>;
   /** Resolves to the first WebGPU `out-of-memory`, `internal`, or `validation` error from this dispatch, or `null` if valid. */
   ready: Promise<GPUError | null>;
+}
+
+interface DispatchOptions { measureGpuTime?: boolean; readFallbackFlags?: boolean }
+
+async function mapFallbackFlags(buffer: GPUBuffer, byteLength: number): Promise<Uint32Array | null> {
+  try {
+    await buffer.mapAsync(GPUMapMode.READ);
+    return new Uint32Array(buffer.getMappedRange().slice(0, byteLength));
+  } catch (error) {
+    // swallow-ok: the caller treats an unreadable batch as a CPU fallback
+    void error;
+    return null;
+  } finally {
+    buffer.destroy();
+  }
 }
 
 type PipeKey = 'fast' | 'complex' | 'arbTiny' | 'arbSmall' | 'arbMed' | 'arbGeneral' | 'diskFrames' | 'diskTube' | 'revolved' | 'surfaceSweep';
@@ -103,7 +121,7 @@ export class GpuTessellator {
   private runDispatch(
     label: string,
     batch: { totalVertices: number; totalIndices: number; count: number; spans: GpuTessellationResult['spans']; fallbackIndices: number[] },
-    measureGpuTime: boolean | undefined,
+    options: DispatchOptions | undefined,
     extraChecks: [number, string][],
     record: (ctx: {
       pass: GPUComputePassEncoder;
@@ -131,17 +149,23 @@ export class GpuTessellator {
         };
         let outs: { vOut: GPUBuffer; iOut: GPUBuffer; fOut: GPUBuffer } | undefined;
         let ts: ReturnType<typeof createGpuTimestampPair> = null;
+        let flagStage: GPUBuffer | undefined;
         try {
           outs = this.allocOutputs(vBytes, iBytes, fBytes);
-          ts = createGpuTimestampPair(this.device, measureGpuTime);
+          ts = createGpuTimestampPair(this.device, options?.measureGpuTime);
           const enc = this.device.createCommandEncoder({ label });
           const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
           record({ pass, outs, tempBuf, pipe: (k) => this.getPipe(k, createdPipes) });
           pass.end();
           if (ts) { enc.resolveQuerySet(ts.querySet, 0, 2, ts.resolveBuf, 0); enc.copyBufferToBuffer(ts.resolveBuf, 0, ts.readBuf, 0, 16); }
+          if (options?.readFallbackFlags) {
+            flagStage = this.device.createBuffer({ label: 'gpu-tess-fallback-read', size: fBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+            enc.copyBufferToBuffer(outs.fOut, 0, flagStage, 0, fBytes);
+          }
           this.device.queue.submit([enc.finish()]);
-          return { ...outs, ts };
+          return { ...outs, ts, flagStage };
         } catch (error) {
+          flagStage?.destroy();
           destroyGpuTimestampPair(ts);
           outs?.fOut.destroy(); outs?.iOut.destroy(); outs?.vOut.destroy();
           for (const k of createdPipes) this.pipes.delete(k);
@@ -156,18 +180,19 @@ export class GpuTessellator {
       },
     );
 
-    const { vOut, iOut, fOut, ts } = value;
+    const { vOut, iOut, fOut, ts, flagStage } = value;
     const result: GpuTessellationResult = {
       vertexBuffer: vOut, indexBuffer: iOut, vertexCount: batch.totalVertices, indexCount: batch.totalIndices,
       spans: batch.spans, fallbackIndices: [...batch.fallbackIndices], gpuTimeMs: null,
       destroy: () => { vOut.destroy(); iOut.destroy(); fOut.destroy(); },
     };
     const gpuTimePromise = readGpuTimestampMs(ts).then((ms) => { result.gpuTimeMs = ms; return ms; });
-    return { result, fallbackBuffer: fOut, gpuTimePromise, ready };
+    const fallbackFlags = flagStage ? mapFallbackFlags(flagStage, batch.spans.length * 4) : undefined;
+    return { result, fallbackBuffer: fOut, fallbackFlags, gpuTimePromise, ready };
   }
 
-  dispatchParametricExtrusions(batch: PackedParametricExtrusionBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
-    return this.runDispatch('gpu-tess-param', batch, options?.measureGpuTime, [[batch.descriptors.byteLength, 'gpu-tess-param-in']], ({ pass, outs, tempBuf, pipe }) => {
+  dispatchParametricExtrusions(batch: PackedParametricExtrusionBatch, options?: DispatchOptions): GpuDispatchHandle {
+    return this.runDispatch('gpu-tess-param', batch, options, [[batch.descriptors.byteLength, 'gpu-tess-param-in']], ({ pass, outs, tempBuf, pipe }) => {
       const dBuf = tempBuf(batch.descriptors, GPUBufferUsage.STORAGE, 'gpu-tess-param-in');
       const tier = (key: PipeKey, start: number, count: number) => {
         if (count <= 0) return;
@@ -190,8 +215,8 @@ export class GpuTessellator {
     });
   }
 
-  dispatchArbitraryExtrusions(batch: PackedArbitraryExtrusionBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
-    return this.runDispatch('gpu-tess-arb', batch, options?.measureGpuTime, [
+  dispatchArbitraryExtrusions(batch: PackedArbitraryExtrusionBatch, options?: DispatchOptions): GpuDispatchHandle {
+    return this.runDispatch('gpu-tess-arb', batch, options, [
       [batch.descriptors.byteLength, 'gpu-tess-arb-in'],
       [batch.points.byteLength, 'gpu-tess-arb-pts'],
       [batch.holeMeta.byteLength, 'gpu-tess-arb-holes'],
@@ -228,8 +253,8 @@ export class GpuTessellator {
     });
   }
 
-  dispatchSweptDisks(batch: PackedSweptDiskBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
-    return this.runDispatch('gpu-tess-disk', batch, options?.measureGpuTime, [
+  dispatchSweptDisks(batch: PackedSweptDiskBatch, options?: DispatchOptions): GpuDispatchHandle {
+    return this.runDispatch('gpu-tess-disk', batch, options, [
       [batch.descriptors.byteLength, 'gpu-tess-disk-in'],
       [batch.stations.byteLength, 'gpu-tess-disk-stations'],
     ], ({ pass, outs, tempBuf, pipe }) => {
@@ -258,8 +283,8 @@ export class GpuTessellator {
     });
   }
 
-  dispatchRevolvedSolids(batch: PackedRevolvedBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
-    return this.runDispatch('gpu-tess-revolved', batch, options?.measureGpuTime, [
+  dispatchRevolvedSolids(batch: PackedRevolvedBatch, options?: DispatchOptions): GpuDispatchHandle {
+    return this.runDispatch('gpu-tess-revolved', batch, options, [
       [batch.descriptors.byteLength, 'gpu-tess-rev-in'],
       [batch.points.byteLength, 'gpu-tess-rev-pts'],
       [batch.holeMeta.byteLength, 'gpu-tess-rev-holes'],
@@ -284,8 +309,8 @@ export class GpuTessellator {
     });
   }
 
-  dispatchSurfaceCurveSweeps(batch: PackedSurfaceSweepBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
-    return this.runDispatch('gpu-tess-surface-sweep', batch, options?.measureGpuTime, [
+  dispatchSurfaceCurveSweeps(batch: PackedSurfaceSweepBatch, options?: DispatchOptions): GpuDispatchHandle {
+    return this.runDispatch('gpu-tess-surface-sweep', batch, options, [
       [batch.descriptors.byteLength, 'gpu-tess-surf-in'],
       [batch.points2d.byteLength, 'gpu-tess-surf-pts'],
       [batch.holeMeta.byteLength, 'gpu-tess-surf-holes'],
@@ -312,7 +337,12 @@ export class GpuTessellator {
     });
   }
 
-  /** Read back vertex/index/fallback buffers; when `fallbackBuffer` is `null` (already destroyed on adoption), flags default to `0` (zero-filled degenerate spans are still caught by `readbackBatchAsMeshData`). */
+  /** Keep only spans for accepted entities, compacting their indices on the GPU when needed. */
+  retainSpans(result: GpuTessellationResult, rejected: ReadonlySet<number>): Promise<GpuTessellationResult | null> {
+    return retainGpuTessellatedSpans(this.device, result, rejected);
+  }
+
+  /** Read back vertex/index/fallback buffers. Pass the live flag buffer to inspect rejected spans. */
   async readback(result: GpuTessellationResult, fallbackBuffer: GPUBuffer | null, gpuTimePromise?: Promise<number | null>): Promise<GpuReadbackBuffers> {
     const vBytes = Math.max(GPU_VERTEX_BYTES, result.vertexCount * GPU_VERTEX_BYTES);
     const iBytes = Math.max(16, result.indexCount * 4);

@@ -1,18 +1,6 @@
 {
-  "empty": {
-    "region": 1
-  },
-  "loaded": {
-    "landmark-one-main": 1,
-    "page-has-heading-one": 1,
-    "region": 1
-  },
-  "mobile-empty": {
-    "region": 1
-  },
-  "mobile-loaded": {
-    "landmark-one-main": 1,
-    "page-has-heading-one": 1,
-    "region": 1
-  }
+  "empty": {},
+  "loaded": {},
+  "mobile-empty": {},
+  "mobile-loaded": {}
 }

@@ -46,7 +46,7 @@ export interface GeneratorOptions {
    * `rustSlotRenamesPath` are both given, and never for a crate-private run.
    */
   rustSlotSchemaPaths?: string[];
-  /** The same-position rename table for the slot generator. */
+  /** The rename table (`renames` and `moves`) for the slot generator. */
   rustSlotRenamesPath?: string;
   /** Skip type ID collision check */
   skipCollisionCheck?: boolean;

@@ -31,7 +31,7 @@
  * exact lesson of the CodeRabbit RCE: a `rubocop.yml` carried in a PR, executed
  * by a linter that autoloads config, reached write access on a million repos.
  *
- * Everything assembled here is UNTRUSTED and is fenced by run-reviewer.mjs
+ * Everything assembled here is UNTRUSTED and is fenced by review-prompt.mjs
  * alongside the diff. Base-branch content is merged, reviewed text and is
  * lower risk than the head, but it is fenced the same way: the fence is cheap
  * and a carve-out is a thing to get wrong later.

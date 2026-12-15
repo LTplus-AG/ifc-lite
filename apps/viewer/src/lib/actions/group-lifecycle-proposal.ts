@@ -2,22 +2,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { isValidIfcGuid } from '@ifc-lite/encoding';
-import type { GroupCreateEvidence, GroupInStoreParams, GroupInStorePatch, GroupRootIdentity, GroupNativeEvidence } from '@ifc-lite/create';
+import type { GroupInStoreParams, GroupInStorePatch, GroupRootIdentity } from '@ifc-lite/create';
 import { isRecord, onlyKeys, requiredText } from '@/lib/check-authoring/proposal-json';
 
 export const GROUP_OPS = ['group.create', 'group.update', 'group.remove'] as const;
 export type GroupOperation = { op: 'group.create'; params: GroupInStoreParams }
   | { op: 'group.update'; target: GroupRootIdentity; params: GroupInStorePatch }
   | { op: 'group.remove'; target: GroupRootIdentity };
+/** What the parser checks of attached Group evidence (bounded JSON). Review
+ * reads the captured selection again and compares the whole pin with that read. */
+export interface GroupEvidencePin { selected: number[]; scope?: 'no-group-context' }
 export interface GroupProposal {
   version: 1; kind: 'group.lifecycle'; title: string; modelId: string;
-  expected: GroupNativeEvidence | GroupCreateEvidence; operations: GroupOperation[];
+  expected: GroupEvidencePin; operations: GroupOperation[];
 }
+const isExpressId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
 function identity(value: unknown): GroupRootIdentity {
   if (!isRecord(value)) throw new Error('Group requires a captured native Root identity');
   onlyKeys(value, ['expressId', 'GlobalId'], 'Group identity');
-  if (typeof value.expressId !== 'number' || !Number.isSafeInteger(value.expressId) || value.expressId < 1
-    || typeof value.GlobalId !== 'string' || !isValidIfcGuid(value.GlobalId)) throw new Error('Group identity must pin current expressId and GlobalId');
+  if (!isExpressId(value.expressId) || typeof value.GlobalId !== 'string' || !isValidIfcGuid(value.GlobalId)) throw new Error('Group identity must pin current expressId and GlobalId');
   return { expressId: value.expressId, GlobalId: value.GlobalId };
 }
 function params(value: unknown, creating: boolean): GroupInStorePatch {
@@ -46,6 +49,14 @@ function boundedJson(value: unknown): void {
     else if (item.value !== null && !['number', 'string', 'boolean'].includes(typeof item.value)) throw new Error('Supply complete native JSON evidence');
   }
 }
+const isEvidencePin = (value: unknown): value is GroupEvidencePin => isRecord(value) && Array.isArray(value.selected)
+  && value.selected.every(isExpressId) && (value.scope === undefined || value.scope === 'no-group-context');
+function evidencePin(value: unknown): GroupEvidencePin {
+  if (!isRecord(value)) throw new Error('Attach the complete current native Group evidence');
+  boundedJson(value);
+  if (!isEvidencePin(value)) throw new Error('Attach the complete current native Group evidence');
+  return value;
+}
 export function declaresGroupLifecycle(content: string): boolean { return /"kind"\s*:\s*"group\.lifecycle"/.test(content); }
 export function parseGroupProposal(content: string): GroupProposal {
   if (content.length > 100_000) throw new Error('Group proposal exceeds its transport budget');
@@ -53,8 +64,7 @@ export function parseGroupProposal(content: string): GroupProposal {
   const value: unknown = JSON.parse(fenced ? fenced[1] : content);
   if (!isRecord(value) || value.version !== 1 || value.kind !== 'group.lifecycle') throw new Error('Expected version 1 Group lifecycle');
   onlyKeys(value, ['version', 'kind', 'title', 'modelId', 'expected', 'operations'], 'Group proposal');
-  if (!isRecord(value.expected)) throw new Error('Attach the complete current native Group evidence');
-  boundedJson(value.expected);
+  const expected = evidencePin(value.expected);
   if (!Array.isArray(value.operations) || !value.operations.length || value.operations.length > 20) throw new Error('Supply 1–20 explicit Group operations');
   const targets = new Set<number>();
   const operations = value.operations.map((row): GroupOperation => {
@@ -75,6 +85,6 @@ export function parseGroupProposal(content: string): GroupProposal {
     targets.add(target.expressId);
     return row.op === 'group.update' ? { op: row.op, target, params: params(row.params, false) } : { op: row.op, target };
   });
-  return { version: 1, kind: 'group.lifecycle', title: requiredText(value, 'title', 'Group proposal'), modelId: requiredText(value, 'modelId', 'Group proposal'), expected: value.expected as unknown as GroupNativeEvidence | GroupCreateEvidence, operations };
+  return { version: 1, kind: 'group.lifecycle', title: requiredText(value, 'title', 'Group proposal'), modelId: requiredText(value, 'modelId', 'Group proposal'), expected, operations };
 }
 export const GROUP_LIFECYCLE_GUIDANCE = `Exact generic IfcGroup lifecycle uses kind:"group.lifecycle", version:1, title, modelId, expected equal to the complete available nativeGroup.snapshot (or JSON parsed from the matching summary.nativeGroups entry's expectedJsonParts.join('')), and operations group.create/group.update/group.remove. RelatedObjects is the entire intended membership, including an explicit [] to clear it, with captured {expressId,GlobalId} identities. Create requires Name; update/remove require the captured exact IfcGroup target. Preserve all unrelated memberships and members. Protected dependencies or stale/incomplete evidence require a fresh attachment. unavailable-transport-budget means the complete escaped facts exceed the shared request budget: reduce the selected groups or long metadata before capturing again, rather than retrying the same attachment. A snapshot with scope:"no-group-context" means no selected element is an exact IfcGroup or a member of one: it supports only group.create from those members. Never infer omitted facts. Updates refuse typed RelatedObjectsType assignments or consolidation of relationships with distinct OwnerHistory, Name or Description; this member list cannot express their separate semantics. Reads and safe removal remain supported. Specialized Structural groups are outside this generic lifecycle. Output a proposal for explicit native review; never raw STEP patches or an automatic edit.`;

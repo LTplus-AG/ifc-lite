@@ -10,7 +10,7 @@
 use super::chain::LinkKind;
 use super::chain_walk::{climb, Climb, Frame};
 use super::{missing, unsupported, Axis2Placement, PlacementError, PlacementResult};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 /// What a consumer accepts in a chain. All `false` is the strictest
 /// `IfcLocalPlacement`-only, 3D-only chain.
@@ -97,7 +97,7 @@ fn check_relative(
     let at = frame.entity.id;
     let attr = frame
         .entity
-        .get(1)
+        .attr(slot::IfcLocalPlacement::RELATIVE_PLACEMENT)
         .filter(|attr| !attr.is_null())
         .ok_or_else(|| missing(decoder, at, "RelativePlacement"))?;
     let rel = decoder
@@ -131,9 +131,15 @@ pub fn validate_spatial_frame(
     decoder: &mut EntityDecoder,
 ) -> PlacementResult<()> {
     let frame = Axis2Placement::read_3d(rel, decoder)?;
-    for slot in 0..3 {
-        if let Some(record) = decoder.resolve_optional(rel, slot)? {
-            if record.get_list(0).is_none_or(|list| list.len() != 3) {
+    use slot::IfcAxis2Placement3D as Placement;
+    let ratios = slot::IfcDirection::DIRECTION_RATIOS;
+    for (reference, values) in [
+        (Placement::LOCATION, slot::IfcCartesianPoint::COORDINATES),
+        (Placement::AXIS, ratios),
+        (Placement::REF_DIRECTION, ratios),
+    ] {
+        if let Some(record) = decoder.resolve_optional(rel, reference.index())? {
+            if record.list_at(values.index()).is_none_or(|list| list.len() != 3) {
                 return Err(PlacementError::Policy {
                     at: rel.id,
                     rule: "placement point or direction must have exactly 3 components",

@@ -17,7 +17,7 @@ import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import { MaterialReferents } from './schema-converter-material-referent.js';
 import { SpaceBoundaryElements } from './schema-converter-space-boundary.js';
-import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
+import { mepIfc2x3Types } from './schema-converter-mep.js';
 import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
 import { indexedCurveRecord } from './schema-converter-indexed-curves.js';
 import { DELETED_SUBTYPES, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
@@ -155,7 +155,7 @@ export function convertEntityType(
   const upper = entityType.toUpperCase();
   const upgraded = upgradeNamedType(upper, fromSchema, toSchema);
   if (upgraded) return upgraded;
-  const target = (toSchema === 'IFC2X3' ? MEP_IFC2X3_TYPES.get(upper) : undefined) ?? upgradeRename(upper, fromSchema, toSchema);
+  const target = (toSchema === 'IFC2X3' ? mepIfc2x3Types().get(upper) : undefined) ?? upgradeRename(upper, fromSchema, toSchema);
   if (target) return target;
 
   const map = getConversionMap(fromSchema, toSchema);

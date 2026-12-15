@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Moving the keepalive constants and resolveKeepaliveMs out of server.ts into keepalive.ts must keep startCollabServer's keepaliveIntervalMs validation: a period over the 25 s ceiling is refused at startup. Raising the ceiling to the client's 30 s watchdog (the mutant) must fail the new keepalive-config test.",
+  "key": "packages/collab-server/src/keepalive.ts",
+  "mutation": "tests/evidence/cleanup-p03-collab-server-helpers/keepalive-ceiling.oracle.patch",
+  "test": "packages/collab-server/test/keepalive-config.test.ts"
+}

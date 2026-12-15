@@ -657,8 +657,27 @@ fn asymmetric_i_dimensions_follow_the_file_schema_13176() {
 
 /// #12952: exercise the IFC product's actual descriptor admission and CPU mesh.
 fn extrusion_admission(
-    profile: &str, [x, y]: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
+    profile: &str, xy: [f64; 2], item_z: f64, dz: f64, depth: f64, rtc_z: f64,
 ) -> (bool, crate::Mesh) {
+    let (accepted, _, mesh) = extrusion_admission_with(
+        GpuParametricWriter::ALL_CLASSES, profile, xy, item_z, None, dz, depth, rtc_z,
+    );
+    (accepted, mesh)
+}
+
+/// As [`extrusion_admission`], with a class mask and an optional second body
+/// item at `second_z`; also returns the emitted record kinds.
+#[allow(clippy::too_many_arguments)]
+fn extrusion_admission_with(
+    class_mask: u32, profile: &str, [x, y]: [f64; 2], item_z: f64, second_z: Option<f64>,
+    dz: f64, depth: f64, rtc_z: f64,
+) -> (bool, Vec<u32>, crate::Mesh) {
+    let (second, items) = match second_z {
+        Some(z) => (format!("#15=IFCCARTESIANPOINT((0.,0.,{z:?}));
+#16=IFCAXIS2PLACEMENT3D(#15,$,$);
+#17=IFCEXTRUDEDAREASOLID(#10,#16,#6,{depth:?});"), "#11,#17"),
+        None => (String::new(), "#11"),
+    };
     let dx = if dz.abs() == 1.0 { 0.0 } else { 0.6 };
     let ifc = format!("ISO-10303-21;
 HEADER;
@@ -673,7 +692,8 @@ DATA;
 #6=IFCDIRECTION(({dx:?},0.,{dz:?}));
 #10={profile};
 #11=IFCEXTRUDEDAREASOLID(#10,#5,#6,{depth:?});
-#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#11));
+{second}
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',({items}));
 #13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
 #14=IFCCOLUMN('0001',$,'Column',$,$,#3,#13,$);
 #20=IFCCARTESIANPOINT((0.,0.));
@@ -695,12 +715,18 @@ END-ISO-10303-21;");
     let router = GeometryRouter::with_scale_and_rtc(0.001, (0.0, 0.0, rtc_z));
     let mut decoder = EntityDecoder::new(&ifc);
     let product = decoder.decode_by_id(14).unwrap();
-    let mut writer = GpuParametricWriter::new();
+    let mut writer = GpuParametricWriter::with_class_mask(class_mask);
     let accepted = router.try_extract_gpu_parametric_element(
         &product, &mut decoder, &|_| [1.; 4], &|_| false, &mut writer,
     );
-    assert_eq!(writer.item_count(), usize::from(accepted));
-    (accepted, router.process_element(&product, &mut decoder).unwrap())
+    let item_count = 1 + usize::from(second_z.is_some());
+    assert_eq!(writer.item_count(), if accepted { item_count } else { 0 }, "a refused product leaves no records");
+    let kinds = if accepted {
+        parse_header_and_records(&writer.into_bytes()).iter().map(|r| r.0).collect()
+    } else {
+        Vec::new()
+    };
+    (accepted, kinds, router.process_element(&product, &mut decoder).unwrap())
 }
 
 #[test]
@@ -787,3 +813,105 @@ fn near_equal_volume_does_not_hide_cpu_item_rounding_shift_12952() {
         assert!(near_zero > 1e-6, "fixture must reproduce the CPU's uniform shift");
     }
 }
+
+/// A product from `ISSUE_098` with one or two extruded wall solids. `points`
+/// lists the outer ring in metres; the second solid, when present, is a
+/// separate box. `per_metre` writes the file in another length unit.
+fn wall_admission(points: &[[f64; 2]], second_solid: bool, per_metre: f64) -> (bool, crate::Mesh) {
+    use std::fmt::Write;
+    let (mut defs, mut refs) = (String::new(), String::new());
+    for (i, [x, y]) in points.iter().enumerate() {
+        let (x, y) = (x * per_metre, y * per_metre);
+        writeln!(defs, "#{}=IFCCARTESIANPOINT(({x:?},{y:?}));", 100 + i).unwrap();
+        write!(refs, "#{},", 100 + i).unwrap();
+    }
+    let items = if second_solid { "#11,#16" } else { "#11" };
+    let [depth, cap, width, height] = [3.3, 0.5, 1., 0.5].map(|v: f64| v * per_metre);
+    let ifc = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCDIRECTION((0.,0.,1.));
+{defs}#9=IFCPOLYLINE(({refs}#100));
+#10=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#9);
+#11=IFCEXTRUDEDAREASOLID(#10,#2,#4,{depth:?});
+#14=IFCCARTESIANPOINT((0.,0.,{depth:?}));
+#15=IFCAXIS2PLACEMENT3D(#14,$,$);
+#16=IFCEXTRUDEDAREASOLID(#17,#15,#4,{cap:?});
+#17=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,{width:?},{height:?});
+#12=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',({items}));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#18=IFCWALL('0001',$,'Wall',$,$,#3,#13,$,$);
+ENDSEC;
+END-ISO-10303-21;");
+    let router = GeometryRouter::with_scale(1. / per_metre);
+    let mut decoder = EntityDecoder::new(&ifc);
+    let wall = decoder.decode_by_id(18).unwrap();
+    let mut writer = GpuParametricWriter::new();
+    let accepted = router.try_extract_gpu_parametric_element(
+        &wall, &mut decoder, &|_| [1.; 4], &|_| false, &mut writer,
+    );
+    assert_eq!(writer.item_count(), usize::from(accepted), "a refusal writes no record");
+    (accepted, router.process_element(&wall, &mut decoder).unwrap())
+}
+
+// `ISSUE_098` #927056: the top edge repeats nearly collinear vertices that GPU
+// sanitizing removes. The CPU sides keep them, so its cap must too.
+const WALL_098: [[f64; 2]; 10] = [
+    [3.13138904793335, -0.275000000000013], [3.16689211309, -0.219727010271848],
+    [3.46413362287061, 0.243033792053013], [3.48466622603057, 0.274999999999994],
+    [2.70024359697616, 0.274999999999993], [2.70000000000005, 0.274999999999992],
+    [2.40000000000005, 0.274999999999992], [0.30000000000002, 0.274999999999993],
+    [0., 0.274999999999993], [0., -0.275000000000013],
+];
+
+#[test]
+fn an_incomplete_cpu_cap_on_a_sanitized_ring_stays_on_cpu() {
+    // Source hygiene runs in metres, so a millimetre file must reach the same verdict.
+    for per_metre in [1., 1000.] {
+        let (accepted, cpu) = wall_admission(&WALL_098, false, per_metre);
+        assert!(!crate::exact_topology::strict_closed_mesh(&cpu), "the test must reproduce the open CPU cap");
+        assert!(!accepted, "{per_metre} units per metre");
+        // Without the vertex the CPU cap skips, both paths close and the GPU keeps it.
+        let kept: Vec<[f64; 2]> = WALL_098.iter().copied().filter(|p| p[0] != 2.70024359697616).collect();
+        let (accepted, cpu) = wall_admission(&kept, false, per_metre);
+        assert!(crate::exact_topology::strict_closed_mesh(&cpu));
+        assert!(accepted, "{per_metre} units per metre");
+    }
+}
+
+#[test]
+fn a_product_with_several_solids_stays_on_cpu() {
+    let square = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    assert!(wall_admission(&square, false, 1.).0);
+    assert!(!wall_admission(&square, true, 1.).0);
+}
+
+/// #13589: a rectangle that fails the analytic precision bound falls through to
+/// an arbitrary-extrusion record, and the class mask gates the record it would
+/// write. A product with both items leaves no GPU records under the one-record admission rule.
+#[test]
+fn class_mask_gates_rectangle_that_falls_through_to_arbitrary_tier_13589() {
+    use GpuParametricWriter as W;
+    let rect = "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)";
+    let analytic = 1 << IFGP_KIND_PARAMETRIC_EXTRUSION;
+    let arbitrary = 1 << IFGP_KIND_ARBITRARY_EXTRUSION;
+    let near = |mask| extrusion_admission_with(mask, rect, [0.; 2], 0., None, 1., 7., 0.);
+    let far = |mask| extrusion_admission_with(mask, rect, [16_000., 0.], 16_000., None, 1., 7., 16.);
+    // Analytic item first, then an item that needs the arbitrary fall-through.
+    let mixed = |mask| extrusion_admission_with(mask, rect, [16_000., 0.], 0., Some(16_000.), 1., 7., 16.);
+    assert_eq!(near(W::ALL_CLASSES).1, [IFGP_KIND_PARAMETRIC_EXTRUSION]);
+    assert_eq!(far(W::ALL_CLASSES).1, [IFGP_KIND_ARBITRARY_EXTRUSION]);
+    assert!(!mixed(W::ALL_CLASSES).0, "#13658 keeps multi-solid products on the CPU");
+    assert_eq!(near(analytic).1, [IFGP_KIND_PARAMETRIC_EXTRUSION]);
+    assert!(!far(analytic).0, "analytic-only must not emit the arbitrary fall-through");
+    assert!(!mixed(analytic).0, "a class mask cannot partially admit the product");
+    // Classification follows the profile type: an analytic profile needs the
+    // analytic class even when only its arbitrary fall-through would be written.
+    assert!(!near(arbitrary).0 && !far(arbitrary).0);
+}
+

@@ -4,14 +4,19 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { GPUInitializationError } from 'maplibre-gl';
 
 import {
   describeMapInitFailure,
   isMapWebglInitFailureMessage,
   isWebglContextCreationError,
-  reconstructMapInitFailure,
-  watchContextCreationStatus,
 } from './map-webgl-support.js';
+
+/** MapLibre's own refusal, as its `_setupPainter` throws it. */
+function refusal(statusMessage: string | null): GPUInitializationError {
+  const creationEvent = statusMessage === null ? null : Object.assign(new Event('webglcontextcreationerror'), { statusMessage });
+  return new GPUInitializationError({}, creationEvent);
+}
 
 function withWarnSpy<T>(fn: (calls: unknown[][]) => T): T {
   const calls: unknown[][] = [];
@@ -46,56 +51,19 @@ describe('map-webgl-errors failure-shape recognition', () => {
     });
   });
 
-  it('captures non-empty capture-phase webglcontextcreationerror statusMessage and stops cleanly', () => {
-    const listeners: Array<{ type: string; listener: (ev: Event) => void; capture: boolean }> = [];
-    let removed = false;
-    const container = {
-      addEventListener(type: string, listener: (ev: Event) => void, capture: boolean) {
-        listeners.push({ type, listener, capture });
-      },
-      removeEventListener(type: string, listener: (ev: Event) => void, capture: boolean) {
-        removed = listeners.length === 1
-          && listeners[0]?.type === type
-          && listeners[0].listener === listener
-          && listeners[0].capture === capture;
-      },
-    };
-    const watcher = watchContextCreationStatus(container);
-    const entry = listeners[0];
-    assert.ok(entry);
-    assert.equal(listeners.length, 1);
-    assert.equal(entry.type, 'webglcontextcreationerror');
-    assert.equal(entry.capture, true);
-    assert.equal(watcher.statusMessage(), null);
-    const makeEvent = (statusMessage: string) =>
-      Object.assign(new Event('webglcontextcreationerror'), { statusMessage });
-    entry.listener(makeEvent(''));
-    assert.equal(watcher.statusMessage(), null);
-    entry.listener(makeEvent('GPU process disabled'));
-    assert.equal(watcher.statusMessage(), 'GPU process disabled');
-    watcher.stop();
-    assert.equal(removed, true);
-  });
-
-  it('reconstructs GPUInitializationError and rejects quoted WebGL2 substrings', () => {
-    const err = reconstructMapInitFailure('Missing OES_packed_depth_stencil');
-    assert.equal(err.name, 'GPUInitializationError');
-    assert.equal((err as Error & { statusMessage: string | null }).statusMessage, 'Missing OES_packed_depth_stencil');
-    assert.ok(err.message.startsWith('WebGL2 is required to display this map'));
-
-    assert.equal(isWebglContextCreationError(err), true);
+  it('recognises MapLibre\'s GPUInitializationError and rejects quoted WebGL2 substrings', () => {
+    assert.equal(isWebglContextCreationError(refusal('Missing OES_packed_depth_stencil')), true);
     assert.equal(isWebglContextCreationError(new Error('WebGL2 is required to display this map')), true);
     assert.equal(isWebglContextCreationError('TileCache: WebGL2 is required to display this map, so aborting'), false);
     assert.equal(isWebglContextCreationError(''), false);
   });
 
   it('extracts status and eventType for v6 and v5 failures and warns without payload on invalid JSON', () => {
-    const v6 = reconstructMapInitFailure('Context lost on tab');
-    assert.deepEqual(describeMapInitFailure(v6), {
+    assert.deepEqual(describeMapInitFailure(refusal('Context lost on tab')), {
       status: 'Context lost on tab',
       eventType: 'webglcontextcreationerror',
     });
-    assert.deepEqual(describeMapInitFailure(reconstructMapInitFailure(null)), {});
+    assert.deepEqual(describeMapInitFailure(refusal(null)), {});
     assert.deepEqual(
       describeMapInitFailure(new Error(JSON.stringify({ statusMessage: 'No DX11', type: 'webglcontextcreationerror' }))),
       { status: 'No DX11', eventType: 'webglcontextcreationerror' },

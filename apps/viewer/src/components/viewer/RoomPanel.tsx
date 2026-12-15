@@ -239,7 +239,7 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
         return (
           <PeerRow
             key={p.user.id}
-            color={p.user.color ?? '#888'}
+            color={p.user.color ?? 'var(--ifl-ink-3)'}
             name={name}
             role={(p as { role?: CollabRole }).role}
             activity={p.status ?? (p.tool && p.tool !== 'select' ? p.tool : undefined)}

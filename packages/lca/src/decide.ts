@@ -12,14 +12,24 @@ import type { LcaMaterial } from './dataset.js';
 import { cleaning, folded, normalized, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, within } from './normalize.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, entryForms, formsOf, otherForm } from './synonyms.js';
 import { tokens } from './words.js';
 
-/** Single letters in a row that abbreviate no material. */
-const SPELLED_WORDS = new Set(['zb', 'ua', 'dh', 'ia']);
-/** Letters spelled apart (`P. U.`, `p.v.c.`, `H-P-L`) may be any material code; not `z.B.`, nor `3 x 4`. */
-const spelledOut = (name: string) => folded(name).split(/[^a-z0-9]+/).some((t, i, all) =>
-  /^[a-z]$/.test(t) && /^[a-z]$/.test(all[i + 1] ?? '') && !SPELLED_WORDS.has(t + all[i + 1]));
+/** Abbreviations that name no material (`z.B.`, `o.ä.`). */
+const ABBREVIATED = /(?<![a-z])(?:z\W*b|u\W*a|d\W*h|i\W*a|o\W*ae)(?![a-z])/g;
+/**
+ * A single letter may be a spelled code (`P. U.`, `p.v.c.`, `H-P-L`); it is known only as an elision (`d'outre-mer`),
+ * a dimension `x` (`3 x 4`), a type (`Typ A`), a symbol before `=` (`d=30`) or French `à`.
+ */
+const LONE = /(?<![a-z0-9])[a-z](?![a-z0-9])/g;
+const lonelyLetter = (name: string) => {
+  const text = folded(name.replace(/[µμ]/gu, 'u')).replace(ABBREVIATED, ' ');
+  return [...text.matchAll(LONE)].some(({ 0: l, index: at }) => {
+    const before = text.slice(0, at), after = text.slice(at + 1);
+    return l !== 'a' && !/^['’]/.test(after) && !/^\s*=/.test(after) && !(l === 'x' && /\d\s*$/.test(before) && /^\s*\d/.test(after)) &&
+      !/(?:typ|type|variante|klasse|class)\W*$/.test(before);
+  });
+};
 /** The name the decision reads: every `:` part from the kept one on (`MDF Holz: mit PVC`), not just the kept one. */
 function decidedName(materialName: string): string {
   const { text, parts, kept } = cleaning(normalized(materialName));
@@ -70,7 +80,8 @@ export function undecided(
   const binder = words.map(isBinder);
   // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
-  const unit = e.material.code.startsWith(MASONRY_GROUP) || units.some((c) => keysNamed([c], e.nameTokens) > 0);
+  const masonry = e.material.code.startsWith(MASONRY_GROUP);
+  const unit = masonry || units.some((c) => keysNamed([c], e.nameTokens) > 0);
   // A binder and the `free` after it say the units come without it (`mortar-free`).
   const without = new Set(words.flatMap((w, i) => (binder[i] && PRIVATIVE.has(words[i + 1]) ? [i, i + 1] : [])));
   const entryNames = [e.material.name.de, e.material.name.fr];
@@ -86,10 +97,10 @@ export function undecided(
   if (deciding.length === 0) return true;
   // A letter outside Latin script is a word no list can know (`бетон`); the micro sign is a unit.
   if (/[^\P{L}\p{Script=Latin}]/u.test(name.replace(/[µμ]/gu, ''))) return true;
-  if (spelledOut(name)) return true;
+  if (lonelyLetter(name)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));
-  if (folded(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !ownShort(t))) return true;
+  if (folded(name).split(/[^a-z]+/).some((t) => t.length === 2 && !SHORT_QUALIFIERS.has(t) && !(masonry && MASONRY_CODES.has(t)) && !ownShort(t))) return true;
   // The words the deciding keys do not name, each key word once (`Sand lime brick jointing sand` keeps a `sand`).
   const unitWords = deciding.flatMap((c) => c.words);
   const rest = words.flatMap((w, i) => {
@@ -112,5 +123,5 @@ export function undecided(
   const formed = (w: string) => isForm(w) || formWords.some((x) => w.endsWith(x));
   if (byStem && !rest.some(([w]) => formed(w))) return true;
   // Anything but a known qualifier or the family's form may be another material, binder or look; minScore does not apply.
-  return rest.some(([w, i]) => !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w));
+  return rest.some(([w, i]) => otherForm(forms, w) || !QUALIFIERS.has(w) && !isForm(w) && !own(w, i) && !ofFamily(w));
 }

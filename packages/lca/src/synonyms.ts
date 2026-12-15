@@ -85,11 +85,11 @@ export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
  * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
 export const QUALIFIERS = new Set([
-  'facade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', 'floor',
-  // Finish
-  'polished', 'poliert', 'poli', 'polie', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
-  'sandblasted', 'gestrahlt', 'sawn', 'gesaegt', 'scie', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
-  'naturelle', 'rau', 'matt', 'matte', 'glossy', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert',
+  'facade', 'fassade', 'roof', 'dach', 'toiture', 'decke', 'ceiling', 'wall', 'walls', 'wand', 'mauer', 'mur', 'murs', 'floor', 'boden', 'sol', 'plancher',
+  // Finish; not one that names a KBOB variant (polished 11.017, cut 11.016), which only the entry's own name allows (Opus on 71ce31fac4)
+  'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
+  'sandblasted', 'gestrahlt', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
+  'naturelle', 'rau', 'matt', 'matte', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert',
   // Laid
   'collee', 'collees', 'pose', 'posee', 'posees', 'verlegt', 'geklebt', 'gemauert', 'vermoertelt', 'verfugt', 'laid', 'glued', 'bedded',
   // Colour
@@ -104,8 +104,8 @@ export const QUALIFIERS = new Set([
   'exterieure', 'standard', 'format', 'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low',
   'heavy', 'schwer', 'leicht', 'lightweight',
   // Stone finishes; qualifiers, never the form a stem must name (Opus on 8f0b696101)
-  'gestockt', 'boucharde', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen', 'cut', 'coupe',
-  'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antiderapant', 'anti', 'slip', 'geschnitten', 'rectifie', 'rectifiee',
+  'gestockt', 'boucharde', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'feingeschliffen',
+  'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antiderapant', 'anti', 'slip', 'rectifie', 'rectifiee',
   // Status, type, dimension nouns and places (Opus on 8f0b696101)
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default', 'dicke',
   'staerke', 'epaisseur', 'thickness', 'breite', 'hoehe', 'laenge', 'grossformat', 'stk', 'stueck', 'innenwand', 'aussenwand', 'trennwand',
@@ -138,14 +138,19 @@ export function formsOf(key: string): ReadonlySet<string> {
   if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
   return BOARD_FORMS;
 }
+/** A floor beside a worktop is a second form, not a place (`Granite worktop floor`) (Opus on 71ce31fac4). */
+const FLOOR_WORDS = new Set(['floor', 'boden', 'sol', 'plancher']);
+export const otherForm = (forms: readonly ReadonlySet<string>[], word: string) => FLOOR_WORDS.has(word) && forms.includes(WORKTOP_FORMS);
 /** The forms an entry's own name takes, for a pick a no-entry stem reached (`Granit Küche Arbeitsplatte`). */
 export function entryForms(code: string, nameTokens: readonly string[]): ReadonlySet<string>[] {
   if (code.startsWith(MASONRY_GROUP)) return [MASONRY_FORMS];
   return [SLAB_FORMS, WORKTOP_FORMS, BOARD_FORMS].filter((f) => nameTokens.some((t) => f.has(t)));
 }
 /** Two-letter words that say nothing beside a decisive key: units, formats and connectives, not `PU` or `PE`. */
-export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'kg', 'ae', 'nf', 'df', 'ks', 'xl', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
+export const SHORT_QUALIFIERS = new Set(['mm', 'cm', 'dm', 'kg', 'ae', 'ca', 'ep', 'nr', 'st', 'de', 'en', 'la', 'le', 'et', 'du', 'au', 'un', 'il', 'lo', 'di', 'da', 'of', 'in',
   'on', 'or', 'ou', 'im', 'am', 'an', 'zu', 'to']);
+/** Sand-lime unit formats, beside a masonry entry only (`KS XL`, `2DF`; not `Granite tiles NF`) (Opus on 71ce31fac4). */
+export const MASONRY_CODES = new Set(['nf', 'df', 'ks', 'xl']);
 
 /**
  * The German word a foreign key's material family shares, excluded with the

@@ -68,10 +68,10 @@ const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l|lasur|grund|farbe))|\p{L}*(?:fugensand|fugenband|kitt|lasur|abdichtband)\p{L}*)(?!\p{L})/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
 const KNOWN = [
-  'fa[cç]ade', 'fassade', 'boden', 'sol', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling', 'walls?', 'wand', 'mauer', 'murs?', 'floor',
-  'polished', 'poliert', 'polie?', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flammé', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
-  'gestrahlt', 'sawn', 'gesägt', 'scié', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'natural', 'naturel(?:le)?', 'matte?',
-  'glossy', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt',
+  'fa[cç]ade', 'fassade', 'roof', 'dach', 'toiture', 'decke', 'ceiling', 'walls?', 'wand', 'mauer', 'murs?', 'floor', 'boden', 'sol', 'plancher',
+  'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flammé', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
+  'gestrahlt', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'natural', 'naturel(?:le)?', 'matte?',
+  'satin', 'smooth', 'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt',
   'laid', 'glued', 'bedded',
   'white', 'wei(?:ss|ß)', 'blanc(?:he)?', 'gr[ae]y', 'grau', 'grise?', 'black', 'schwarz', 'noire?', 'red', 'rot', 'rouge', 'beige', 'brown', 'braun',
   'brun', 'green', 'grün', 'verte?', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell', 'claire?', 'dark', 'dunkel', 'foncée?',
@@ -82,8 +82,7 @@ const KNOWN = [
   'for', 'the', 'and', 'with', 'und', 'mit', 'für', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
   'neu', 'new', 'bestehend', 'bestand', 'existing', 'existant', 'abbruch', 'demolition', 'typ', 'type', 'variante', 'generic', 'default',
   'dicke', 'stärke', 'épaisseur', 'thickness', 'breite', 'höhe', 'länge', 'gro(?:ss|ß)format', 'stk', 'stück', '(?:innen|au(?:ss|ß)en|trenn)wand',
-  'gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'hochglanz', 'gloss', 'feingeschliffen',
-  'cut', 'coupée?', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'geschnitten', 'rectifiée?',
+  'gestockt', 'bouchardée?', 'bush', 'hammered', 'leathered', 'antik', 'tumbled', 'satiniert', 'feingeschliffen', 'kalibriert', 'gefast', 'chamfered', 'rutschfest', 'antidérapante?', 'anti', 'slip', 'rectifiée?',
   'cloison', 'bad', 'sockel', '(?:hell|dunkel|mittel)grau', 'nero', 'bianco', 'grigio', 'elfenbein', 'sandfarben',
 ];
 /**
@@ -102,16 +101,23 @@ const KNOWN_FOR: Record<string, readonly string[]> = {
   '07.012': ['mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'densité', 'moyenne', 'mitteldichte', 'fib(?:re|er)s?', 'faser(?:platte)?',
     'fib(?:re|er)board', 'boards?', 'panels?', 'panneaux?', 'sheets?', 'plates?', 'platten?', 'mdf(?:platte|board)', 'cladding'],
 };
-const SHORT = /^(?:mm|cm|dm|kg|ae|nf|df|ks|xl|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
+const SHORT = /^(?:mm|cm|dm|kg|ae|ca|ep|nr|st|de|en|la|le|et|du|au|un|il|lo|di|da|of|in|on|or|ou|im|am|an|zu|to)$/i;
 /** A binder and the `free` after it: the units come without it. */
 const WITHOUT_BINDER = /(?<!\p{L})(?:mortars?|m(?:ö|oe)rtel|adhesives?|glue|plaster|render)[\s-]*(?:free|frei|less|los)(?!\p{L})/giu;
-/** Two lone letters in a row, whatever between them but a digit: a spelled code (`P. U.`, `p.v.c.`), unless `z.B.`, `u.a.`, `d.h.`, `i.a.`. */
-const SPELLED_OUT = /(?<!\p{L})(?!z\P{L}+b|u\P{L}+a|d\P{L}+h|i\P{L}+a)\p{L}[^\p{L}\p{N}]+\p{L}(?!\p{L})/iu;
+/** Sand-lime formats, known beside Kalksandstein only. */
+const FORMAT = /^(?:nf|df|ks|xl)$/i;
+/**
+ * A letter standing alone may spell a code (`P. U.`, `p.v.c.`). Known only as `z.B.`, `u.a.`, `d.h.`, `i.a.` or `o.ä.`, French `à` or
+ * an elision (`d'outre-mer`), `x` between numbers, after `Typ` or before `=`.
+ */
+const LONE_LETTER = /(?<!\p{L}|\p{N})(?<!(?:typ|type|variante|klasse|class)\P{L}*)(?![aà](?!\p{L}))\p{L}(?!\p{L}|\p{N}|['’]|\s*=)/iu;
+const DIMENSION_X = /\d\s*x\s*\d/giu;
+const ABBREVIATION = /(?<!\p{L})(?:z\P{L}*b|u\P{L}*a|d\P{L}*h|i\P{L}*a|o\P{L}*ä)(?!\p{L})/giu;
 /** Whether every word of `affirmed` is known beside `now`. */
 const allKnown = (affirmed: string, now: string) => {
-  if (SPELLED_OUT.test(affirmed)) return false;
+  if (LONE_LETTER.test(affirmed.replace(ABBREVIATION, ' ').replace(DIMENSION_X, '1 1').replace(/[µμ]/gu, 'u'))) return false;
   const known = new RegExp(`^(?:${[...(KNOWN_FOR[now] ?? []), ...KNOWN].join('|')})$`, 'iu');
-  return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) : w.length < 2 || known.test(w)));
+  return affirmed.split(/[^\p{L}]+/u).filter(Boolean).every((w) => (w.length === 2 ? SHORT.test(w) || (now === '02.002' && FORMAT.test(w)) : w.length < 2 || known.test(w)));
 };
 /** A negation keyword and the word after it, as the matcher reads a look or a binder. */
 const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/giu;
@@ -138,6 +144,7 @@ export function allowedChange(authored: string, main: string | null, now: string
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);
-  if (now === '21.007') return stone && WORKTOP_FORM.test(name);
+  // A floor beside a worktop names a second form.
+  if (now === '21.007') return stone && WORKTOP_FORM.test(name) && !/(?<!\p{L})(?:floor|boden|sol|plancher)(?!\p{L})/iu.test(affirmed);
   return now === '07.012' && mdf;
 }

@@ -10,6 +10,7 @@
 
 import { encodePropertySet } from './composite-encoding.js';
 import { ProvenanceDag, type AnyNodeSpec } from './dag-engine.js';
+import { assertGeometryMeshDomain, bytesToHex } from './node-hash.js';
 import type {
   ElementPayload,
   GeometryMeshPayload,
@@ -23,19 +24,24 @@ import type { EntityState, ModelState } from './merge-model.js';
 /* Canonical bytes ("the deterministic kernel model")                    */
 /* ------------------------------------------------------------------ */
 
-/** Keep the sign of -0: the `geometry-mesh` hash encodes raw float bits, so
- *  -0 and 0 are different meshes there, while `JSON.stringify` writes both as
- *  `0`. */
-function signedNumbers(values: ArrayLike<number>): (number | string)[] {
-  return Array.from(values, (v) => (Object.is(v, -0) ? '-0' : v));
+/** Keep the sign of -0, which `JSON.stringify` writes as `0`. */
+function signedNumbers(values: ArrayLike<number>, narrow?: (v: number) => number): (number | string)[] {
+  return Array.from(values, (v) => {
+    const n = narrow ? narrow(v) : v;
+    return Object.is(n, -0) ? '-0' : n;
+  });
 }
 
+/** A mesh in the form its `geometry-mesh` hash sees: same domain check,
+ *  positions and normals narrowed to f32, and the sign of -0 kept, since the
+ *  hash encodes raw float bits. */
 function canonicalMesh(payload: GeometryMeshPayload): unknown {
+  assertGeometryMeshDomain(payload);
   return {
     expressId: payload.expressId,
     geometryClass: payload.geometryClass,
-    positions: signedNumbers(payload.positions),
-    normals: signedNumbers(payload.normals),
+    positions: signedNumbers(payload.positions, Math.fround),
+    normals: signedNumbers(payload.normals, Math.fround),
     indices: Array.from(payload.indices as ArrayLike<number>),
     origin: signedNumbers(payload.origin),
   };
@@ -46,7 +52,7 @@ function canonicalMesh(payload: GeometryMeshPayload): unknown {
  *  by their normalized bytes, duplicate names rejected, -0 folded to 0, and
  *  null / NaN / ±Infinity kept distinct. */
 function canonicalPset(payload: PropertySetPayload): string {
-  return Array.from(encodePropertySet(payload), (b) => b.toString(16).padStart(2, '0')).join('');
+  return bytesToHex(encodePropertySet(payload));
 }
 
 /**
@@ -56,7 +62,7 @@ function canonicalPset(payload: PropertySetPayload): string {
  * same logical state produce byte-identical output regardless of the order
  * edits arrived in -- this string (UTF-8) IS the "model bytes" the
  * merge-soundness contract quantifies over in this prototype. Pset contents,
- * storey order and mesh -0 use the same canonical form as
+ * storey order and meshes use the same canonical form as
  * {@link hashModelState}, so the two agree on convergence there (#13756).
  */
 export function canonicalStateBytes(state: ModelState): string {

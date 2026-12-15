@@ -94,6 +94,22 @@ describe('canonicalStateBytes and hashModelState agree on convergence (#13756)',
     expect(v).toEqual({ bytes: 'different', hash: 'different' });
   });
 
+  it('mesh coordinates that differ only below f32 precision', async () => {
+    const wide = [...POSITIONS];
+    wide[3] = 0.1;
+    const narrow = [...POSITIONS];
+    narrow[3] = Math.fround(0.1);
+    const v = await verdicts(state({ positions: wide }), state({ positions: narrow }));
+    expect(v).toEqual({ bytes: 'same', hash: 'same' });
+  });
+
+  it('a mesh coordinate outside the hash domain', async () => {
+    const bad = [...POSITIONS];
+    bad[0] = NaN;
+    const v = await verdicts(state({ positions: bad }), state({ positions: bad }));
+    expect(v).toEqual({ bytes: 'rejected', hash: 'rejected' });
+  });
+
   it.each([
     ['NaN vs null', NaN, null],
     ['Infinity vs null', Infinity, null],

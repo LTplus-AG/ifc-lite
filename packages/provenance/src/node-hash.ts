@@ -209,7 +209,7 @@ function assertF32Array(vals: ArrayLike<number>, what: string): void {
  * a gap no golden vector could ever pin, because it is about which payloads
  * are refused, not about how an accepted payload encodes.
  */
-function assertGeometryMeshDomain(payload: GeometryMeshPayload): void {
+export function assertGeometryMeshDomain(payload: GeometryMeshPayload): void {
   assertU32(payload.expressId, 'expressId');
   if (
     typeof payload.geometryClass !== 'number' ||
@@ -266,7 +266,7 @@ function computeGeometryMeshHash(payload: GeometryMeshPayload): string {
   return `fnv1a64:${hex64(top)}`;
 }
 
-function bytesToHex(bytes: Uint8Array): string {
+export function bytesToHex(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
   return out;

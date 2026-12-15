@@ -271,6 +271,8 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   const queue = new GPUQueue();
   queue.writeBuffer({ usage: 0x80 }, 0, new Float32Array(16), 0, 8); // 8 elements = 32 bytes, storage
   queue.writeBuffer({ usage: 0x80 }, 0, new Float32Array(16), 4); // from element 4 to the end = 48 bytes
+  queue.writeBuffer({ usage: 0x10 }, 0, new Uint16Array(32), 0, 6); // 6 indices = 12 bytes
+  queue.writeBuffer({ usage: 0x40 }, 0, new ArrayBuffer(64), 16); // ArrayBuffer offsets are bytes: 48
   queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(4096), { bytesPerRow: 256 }, [1, 1]); // 1 texel
   queue.writeTexture({ texture: { format: 'rgba16float' } }, new ArrayBuffer(4096), {}, { width: 2, height: 2 }); // 4 texels
   queue.writeTexture({ texture: { format: 'bc7-rgba-unorm' } }, new Uint8Array(64), {}, [4, 4]); // unknown: bytes passed
@@ -279,6 +281,6 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   frame(2);
   const [record] = globalThis[FRAME_PROBE_GLOBAL].take();
 
-  assert.equal(record.outsideWriteBytes, 32 + 48, '#13726: the gated count is bytes, like the split');
-  assert.deepEqual(record.uploads, { vertex: 0, index: 0, uniform: 0, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 6, largest: 16384 });
+  assert.equal(record.outsideWriteBytes, 32 + 48 + 12 + 48, '#13726: the gated count is bytes, like the split');
+  assert.deepEqual(record.uploads, { vertex: 0, index: 12, uniform: 48, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 8, largest: 16384 });
 });

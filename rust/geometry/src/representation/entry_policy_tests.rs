@@ -409,6 +409,23 @@ fn issue_8020_wrong_class_root_map_and_representation_keep_shape_errors() {
 }
 
 #[test]
+fn opening_probe_refuses_a_point_without_representations_13373() {
+    // The unchecked probe accepts any record type, so reading Representations
+    // must not run the owner check: a point stays an Err, not a debug panic.
+    let model = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCOPENINGELEMENT('opening',$,$,$,$,$,#1,$,$);";
+    let mut decoder = EntityDecoder::new(model);
+    let opening = decoder.decode_by_id(2).unwrap();
+    assert!(matches!(
+        product_shape(&opening, &mut decoder),
+        Err(ShapeError::NotAProductDefinitionShape(IfcType::IfcCartesianPoint))
+    ));
+    assert!(matches!(
+        product_shape_unchecked(&opening, &mut decoder),
+        Err(ShapeError::MissingRepresentations)
+    ));
+}
+
+#[test]
 fn issue_7781_root_budget_error_names_expansion_without_claiming_a_mapped_item() {
     // A first root read is free (#9102); the repeated #20 is refused.
     let model = "#5=IFCWALL('g',$,$,$,$,$,#6,$);\

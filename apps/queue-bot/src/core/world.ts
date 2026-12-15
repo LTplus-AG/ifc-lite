@@ -119,6 +119,7 @@ export interface Command {
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
   createdAt: Millis;
+  updatedAt?: Millis; // last edit; a decision answer counts when this is before the deadline (#13724)
   /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
    * the approval binds to that head. Null or missing for the control issue or when unknown. */
   prHeadSha?: string | null;

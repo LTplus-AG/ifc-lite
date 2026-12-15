@@ -164,6 +164,12 @@ describe('workflow approval and comment heads', () => {
     expect(workflowApproval(rawPr(4, { comments: { nodes: [approval, null] } }), 0)).toBeNull();
   });
 
+  it('binds the latest approval when the only null comes before it, so a fresh approval clears a stuck null (#13724)', () => {
+    const approval = comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z');
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, approval] } }), 0)?.commentId).toBe(1);
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [null, approval, null] } }), 0)).toBeNull();
+  });
+
   it('ignores bot comments and the queue bot\'s own replies', () => {
     expect(isBotComment(comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot'))).toBe(true);
     expect(isBotComment(comment(1, '<!-- queue-bot -->\n> /queue hold', '2026-12-01T10:05:00Z'))).toBe(true);

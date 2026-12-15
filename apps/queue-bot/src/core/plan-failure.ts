@@ -376,7 +376,7 @@ export function decisionVerdict(ctx: PlanContext, id: string): Verdict | null {
   const d = ctx.mem.decisions.find((x) => x.id === id);
   if (!d) return ctx.policy.hooks.classifyUnknown.default;
   if (d.answer !== null) return d.answer;
-  if (d.deadline !== null && ctx.world.now >= d.deadline) return d.default;
+  if (d.deadline !== null && ctx.world.now >= d.deadline) return (d.answer = d.default); // recorded: a later answer is late (#13724)
   // The kill switch went on while waiting: nobody will answer.
   if (!ctx.grokAvailable) return d.default;
   return null;

@@ -41,6 +41,7 @@ const APPROVE_WORKFLOWS = /^\s*\/queue\s+approve-workflows\s*$/im;
 /** A `/queue` command on a line of its own. */
 const QUEUE_COMMAND = /^\s*\/queue\b/m;
 
+export const PR_COMMENT_WINDOW = 30, CONTROL_COMMENT_WINDOW = 50; // comment-read.ts reads past them by REST (#13724)
 const PR_FIELDS = `
 fragment QueuePr on PullRequest {
   number
@@ -79,12 +80,13 @@ fragment QueuePr on PullRequest {
       }
     } } } }
   }
-  comments(last: 30) { nodes { ...QueueComment } }
+  comments(last: ${PR_COMMENT_WINDOW}) { nodes { ...QueueComment } }
 }
 fragment QueueComment on IssueComment {
   databaseId
   body
   createdAt
+  updatedAt
   author { login __typename }
 }`;
 
@@ -113,7 +115,7 @@ export function buildWorldQuery(opts: { labels: readonly string[]; extraPrs: rea
       parts.push(`    pr${n}: pullRequest(number: ${n}) { ...QueuePr }`);
     }
     if (opts.controlIssue > 0) {
-      parts.push(`    control: issue(number: ${Math.trunc(opts.controlIssue)}) { comments(last: 50) { nodes { ...QueueComment } } }`);
+      parts.push(`    control: issue(number: ${Math.trunc(opts.controlIssue)}) { comments(last: ${CONTROL_COMMENT_WINDOW}) { nodes { ...QueueComment } } }`);
     }
   }
   parts.push(`  }`, `}`, PR_FIELDS);
@@ -128,6 +130,7 @@ export interface RawComment {
   databaseId: number | null;
   body: string;
   createdAt: string;
+  updatedAt?: string;
   author: { login: string; __typename?: string } | null;
 }
 
@@ -385,13 +388,13 @@ export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis):
 
 /** The latest `/queue approve-workflows` comment among the recent ones, bound to the head it was made on. */
 export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApproval | null {
-  let latest: { c: RawComment; at: Millis } | null = null;
+  let latest: { c: RawComment; at: Millis } | null = null, unread = false;
   for (const c of pr.comments.nodes) {
-    if (!c) return null; // unreachable: readWorld stops the tick on a null comment (null-nodes.ts); kept for the type
+    if (!c) { unread = true; continue; } // after the latest approval it may be a newer one that blocks (#13700); before it, it cannot (#13724)
     if (isBotComment(c) || !APPROVE_WORKFLOWS.test(c.body)) continue;
     const at = Date.parse(c.createdAt);
-    if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
+    if (Number.isFinite(at) && (latest === null || at >= latest.at)) [latest, unread] = [{ c, at }, false];
   }
-  if (!latest) return null;
+  if (!latest || unread) return null;
   return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
 }

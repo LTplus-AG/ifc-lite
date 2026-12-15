@@ -139,7 +139,29 @@ describe('priority / retry / decide', () => {
 
   it('a late answer is logged and ignored', () => {
     const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold')] }));
-    expect(after.decisions[0].answer).toBeNull();
+    expect(after.decisions[0].answer).toBe('admit'); // the default, recorded
+    expect(replies(actions)[0]).toMatch(/late answer/);
+  });
+
+  // #13724: a tick stopped past a deadline must not judge an answer written in time as late. The plan records the
+  // default when it takes it, so an answer first read after that is settled.
+  it('accepts an answer written before the deadline but first read after it, when no tick took the default', () => {
+    const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold', { updatedAt: T0 - 500 })] }));
+    expect(after.decisions[0].answer).toBe('hold');
+    expect(of(actions, 'buildBatch')).toEqual([]);
+  });
+
+  it('records the default once the plan takes it, so an in-time answer read later is settled', () => {
+    const taken = step(world({ prs: [pr(1)], memory: pending(T0 - 1) }));
+    expect(taken.memory.decisions[0].answer).toBe('admit');
+    const later = step(world({ prs: [pr(1)], memory: taken.memory, commands: [cmd('/queue decide d-0001 hold', { updatedAt: T0 - 500 })] }));
+    expect(later.memory.decisions[0].answer).toBe('admit');
+    expect(replies(later.actions)[0]).toMatch(/already settled/);
+  });
+
+  it('judges an answer edited at or after the deadline as late', () => {
+    const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold', { updatedAt: T0 - 1 })] }));
+    expect(after.decisions[0].answer).toBe('admit');
     expect(replies(actions)[0]).toMatch(/late answer/);
   });
 

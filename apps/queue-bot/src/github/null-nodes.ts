@@ -4,7 +4,7 @@
 
 /** GitHub can return a null node in a connection without an error entry (#13681, #13700). */
 
-import type { RawComment, RawPr } from './read-world-query.js';
+import type { RawPr } from './read-world-query.js';
 
 const hasNull = (nodes: readonly unknown[]): boolean => nodes.includes(null);
 
@@ -14,25 +14,12 @@ export function labelNames(pr: RawPr): string[] {
 }
 
 /**
- * Comments carry commands, decision answers and workflow approvals, whose order matters, so an unread one stops the
- * tick (as an unguarded null did before #13700): no command, decision, batch, ejection or cursor move happens. The
- * message names the comment, and the status page shows it on every failing tick until GitHub reads it in full.
+ * Adds a PR node to the read. A PR read twice (the list and a batch alias) keeps a copy read in part over a full one,
+ * so a null anywhere for a PR counts (#13704 review). Its comment windows are checked apart (comment-read.ts).
  */
-export function readableComments<T>(nodes: readonly (T | null)[], where: string): T[] {
-  const i = nodes.indexOf(null);
-  if (i >= 0) throw new Error(`GitHub returned comment ${i + 1} of the last ${nodes.length} on ${where} unread (null); the tick stops until it reads in full (#13700)`);
-  return nodes as T[];
-}
-
-/**
- * Adds a PR node to the read. A PR read twice (the list and a batch alias) is checked in every copy, and a copy read in
- * part replaces a full one, so a null anywhere for a PR counts (#13704 review). Returns the first copy's comments.
- */
-export function addPrNode(byNumber: Map<number, RawPr>, pr: RawPr): RawComment[] | null {
-  const comments = readableComments(pr.comments.nodes, `PR #${pr.number}`);
+export function addPrNode(byNumber: Map<number, RawPr>, pr: RawPr): void {
   const kept = byNumber.get(pr.number);
   if (!kept || (readIncomplete(pr) && !readIncomplete(kept))) byNumber.set(pr.number, pr);
-  return kept ? null : comments;
 }
 
 /**

@@ -98,7 +98,7 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
   The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
 - **Valid confirmation.** The latest `/queue approve-workflows` comment must come from a listed maintainer, carry no Grok marker, and initially bind to the PR head observed when it was posted.
 - **Later pushes.** The reader remembers that comment and its approved SHA. Approval carries forward to a descendant head when GitHub returns a complete comparison with no changes to `.github/workflows/**`, including renames into or out of that directory. Workflow edits, rewritten history, and unavailable, malformed or potentially truncated comparisons require a fresh approval to proceed. The reader reuses the comparison result while the approval comment and head stay the same. It compares up to eight heads per tick after required GitHub reads, reserving request capacity for queue actions. Heads deferred by that limit or the remaining request budget stay held and can be compared on a later tick.
-- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again.
+- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again. Commands are read past the window (see [Reading comments](#reading-comments-13724)); approvals are not.
 - **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
 
 ### Review signal
@@ -371,6 +371,16 @@ The Worker entry point and environment-specific bindings are in [wrangler.toml](
 
 Each `/queue` comment reaches `World.commands` once, through a cursor in DO storage. The first boot starts the cursor at that moment, so older comments are never replayed.
 
+### Reading comments (#13724)
+
+The world query reads the 30 newest comments per PR and the 50 newest on the control issue. `CommandCursor.readAt` is the last read whose commands were handed over, less 5 minutes for clock skew. A window is trusted when it reaches back past `readAt` with no null node in that span. Otherwise the reader lists the target's comments since `readAt` by REST (`src/github/comment-read.ts`). A null GraphQL node (#13700) or a window that newer comments overran therefore costs one REST read, not a stopped tick or a lost command. REST leaves out comments GitHub hides, such as a suspended author's, which nobody can see either, so a null only GraphQL returns cannot hold the queue. The tick stops only if the REST read fails or reaches 1000 comments.
+
+A command on a PR read in part waits (see `PlanContext.readInPart`). It is kept in `CommandCursor.pending` with its command line, marker and author permission, so it applies once the PR reads in full even after newer comments push it out of the window, and its author's permission is not asked again.
+
+Workflow approvals read only the window. A null after the latest approval may be a newer approval that blocks, so it binds nothing; a null before it cannot be, so a fresh approval clears it.
+
+`/queue decide` is judged by when its comment was last edited (`Command.updatedAt`), not when the tick reads it. When the plan takes a decision's default it records it as the answer, so an answer written in time but first read after that is still late.
+
 `Command.prHeadSha` and `WorkflowApproval.atHeadSha` bind a comment to a head only if the comment is newer than both of these:
 
 - the earliest check suite on that commit, which GitHub creates and the author cannot backdate (commit dates can be backdated, so they are not used);
@@ -389,7 +399,9 @@ A tick writes a journal to DO storage before its first side effect and after eac
   - A rerun request is not repeated.
 - A ledger of finished keys, kept for 7 days, stops a later tick from repeating a mutating action.
 
-Recovery runs before the read, so it also runs on a tick whose read then stops on a null comment (#13700): the journal's actions, planned on an earlier full read, finish, and nothing new is planned. It stays first because the read and the plan start from the recovered memory.
+Recovery runs before the read, so it also runs on a tick whose read then fails: the journal's actions, planned on an earlier full read, finish, and nothing new is planned. It stays first because the read and the plan start from the recovered memory.
+
+When every tick has failed for 30 minutes, the bot pages the control issue once (`src/runtime/stop-alert.ts`). The page says when the stretch began and how many decisions passed their deadline meanwhile. Nothing settles while ticks fail; once they resume, an answer written before the deadline still counts, and otherwise the default applies. `/status` shows when the stretch began. A refused page is tried again on the next failing tick.
 
 ### Routes
 

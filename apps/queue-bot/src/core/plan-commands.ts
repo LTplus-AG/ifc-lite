@@ -122,7 +122,8 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       if (!HOOK_VERDICTS[d.hook].includes(c.verdict)) {
         return `\`${c.verdict}\` is not a valid answer to \`${d.hook}\`; use one of ${HOOK_VERDICTS[d.hook].join(', ')}.`;
       }
-      if (d.answer !== null || (d.deadline !== null && world.now >= d.deadline)) {
+      // Judged by when it was written, so a stopped tick does not make it late; a default the plan took is recorded (#13724).
+      if (d.answer !== null || (d.deadline !== null && (cmd.updatedAt ?? world.now) >= d.deadline)) {
         return `Decision \`${d.id}\` is already settled; this late answer was logged and ignored.`;
       }
       d.answer = c.verdict;

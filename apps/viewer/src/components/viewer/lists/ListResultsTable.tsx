@@ -196,13 +196,13 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   // ── Handlers ──
   // One pure updater: StrictMode runs updaters twice, so a nested setState toggled twice (#13689).
   const handleHeaderClick = useCallback((index: number) => {
-    const id = columns[index]?.id;
-    if (id !== undefined) setSort((prev) => ({ col: { index, id }, dir: columnIndexOf(columns, prev?.col) === index && prev?.dir === 'asc' ? 'desc' : 'asc' }));
+    const column = columns[index];
+    if (column) setSort((prev) => ({ col: { index, column }, dir: columnIndexOf(columns, prev?.col) === index && prev?.dir === 'asc' ? 'desc' : 'asc' }));
   }, [columns]);
 
   const handleColorByColumn = useCallback((col: ColumnDefinition, index: number) => {
     activateAutoColorFromColumn(columnToAutoColor(col), col.label ?? col.propertyName);
-    setColorByCol({ index, id: col.id });
+    setColorByCol({ index, column: col });
   }, [activateAutoColorFromColumn]);
 
   // Toggling a column in/out of the grouping: a second (third, …) column adds
@@ -317,7 +317,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
             materialLayers={!!listRunDefinition(result)?.materialLayers}
             unitSymbol={unitResolver.unitSymbol}
             onHeaderClick={handleHeaderClick}
-            onSort={(index, dir) => { const id = columns[index]?.id; if (id !== undefined) setSort({ col: { index, id }, dir }); }}
+            onSort={(index, dir) => { const column = columns[index]; if (column) setSort({ col: { index, column }, dir }); }}
             onToggleGroup={onGroupingChange ? toggleGroupBy : undefined}
             onToggleSum={toggleSum}
             onColorBy={handleColorByColumn}

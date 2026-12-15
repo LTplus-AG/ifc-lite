@@ -133,10 +133,16 @@ describe('ListResultsTable — column header row', () => {
     assert.equal(isColoured('Type'), false, 'nor highlighted');
   });
 
-  it('sorts and colours the clicked column when two columns share an id (#13689)', () => {
+  it('sorts and colours the clicked column when two columns share an id, and lets go when they swap (#13689)', () => {
     // Imported list definitions accept a repeated column id; Storey and Type share one here.
     const shared: ListResult = { ...result, columns: result.columns.map((col) => (col.id === 'type' ? { ...col, id: 'storey' } : col)) };
-    render(<ListResultsTable result={shared} modelUnits={new Map()} onGroupingChange={() => {}} />);
+    let rerun: (next: ListResult) => void = () => {};
+    function Rerunnable() {
+      const [current, setCurrent] = useState(shared);
+      rerun = setCurrent;
+      return <ListResultsTable result={current} modelUnits={new Map()} onGroupingChange={() => {}} />;
+    }
+    render(<Rerunnable />);
     showAllRows();
     click(sortButton('Type'));
     colourByColumn('Type');
@@ -144,6 +150,12 @@ describe('ListResultsTable — column header row', () => {
     assert.deepEqual(typeColumn(), ['Door', 'Slab', 'Wall'], 'the rows sort by Type');
     assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, 'up'], 'the arrow is on Type, not on the other column with its id');
     assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, true], 'and so is the colour-by highlight');
+
+    const [storey, type, area] = shared.columns;
+    act(() => rerun({ ...shared, columns: [type!, storey!, area!],
+      rows: shared.rows.map((row) => ({ ...row, values: [row.values[1], row.values[0], row.values[2]] })) }));
+    assert.deepEqual(['Storey', 'Type'].map(sortArrow), [null, null], 'swapped, the shared id is ambiguous, so the sort lets go rather than jump to Storey');
+    assert.deepEqual(['Storey', 'Type'].map(isColoured), [false, false], 'and so does the colour-by highlight');
   });
 
   it('marks each grouped column with its level, and summed columns with the sum marker', () => {

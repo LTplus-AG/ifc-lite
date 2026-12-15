@@ -35,18 +35,22 @@ export function rebuildGrouping(
   return { ...previous, columnId: columnIds[0] ?? '', columnIds, sumColumnIds };
 }
 
-/** A column as the table remembers it: its position and id, since an imported list may repeat an id. */
-export interface ColumnRef { index: number; id: string }
+/** A column as the table remembers it: its position and definition, since an imported list may repeat an id. */
+export interface ColumnRef { index: number; column: ColumnDefinition }
+
+const sameColumn = (a: ColumnDefinition, b: ColumnDefinition) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Where `ref`'s column is in `columns` now: its position while that still holds
- * its id, else the one column with its id. Null when it is unset, gone, or its
- * id is no longer unique to it (#13689).
+ * Where `ref`'s column is in `columns` now: its position while the same column
+ * is still there, else the one column with its id (a reorder, or an in-place
+ * edit). Null when it is unset, gone, or its id now names more than one column
+ * (#13689).
  */
 export function columnIndexOf(columns: readonly ColumnDefinition[], ref: ColumnRef | null | undefined): number | null {
   if (!ref) return null;
-  if (columns[ref.index]?.id === ref.id) return ref.index;
-  const matches = columns.flatMap((col, index) => (col.id === ref.id ? [index] : []));
+  const at = columns[ref.index];
+  if (at && sameColumn(at, ref.column)) return ref.index;
+  const matches = columns.flatMap((col, index) => (col.id === ref.column.id ? [index] : []));
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 

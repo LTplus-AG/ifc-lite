@@ -133,7 +133,7 @@ pub async fn parse_parquet_stream(
     // ONE admission and ONE worker for the whole request (#7676, SERVER-8):
     // the worker extracts the data model beside the stream, under the same
     // limit, and the admission is released when the worker, the stream and
-    // the data-model cache write have all ended.
+    // the data-model, geometry and symbolic cache writes have all ended.
     let (job, limit) = charged_job(
         &state,
         &mut admission_guard,

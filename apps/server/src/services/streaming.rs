@@ -67,8 +67,10 @@ pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 ///
 /// The admission is held until every holder is done: the worker (it keeps its
 /// memory until it has exited), the response stream (the channel can still
-/// hold emitted events after the worker exits), and the data-model cache
-/// write. An Arc'd guard held by each releases on whichever finishes last.
+/// hold emitted events after the worker exits), the data-model cache write,
+/// and the caller's own background writes (the parquet stream's geometry and
+/// symbolic cache). An Arc'd guard held by each releases on whichever
+/// finishes last.
 ///
 /// A client that goes away ends the worker's stdin: the worker stops meshing
 /// between chunks and skips `Complete`, but still finishes the data model for

@@ -213,13 +213,33 @@ fn a_non_finite_float_crosses_in_an_event() {
 }
 
 /// A worker that never reads its input: `sleep` under the worker flag.
+/// Written once per test binary, and run once before any test uses it: an
+/// exec while a concurrently forked child still holds the write fd fails
+/// with "Text file busy" on Linux.
 #[cfg(unix)]
-fn stand_in_worker(label: &str) -> Mode {
-    use std::os::unix::fs::PermissionsExt as _;
-    let path = std::env::temp_dir().join(format!("ifc-lite-stand-in-{}-{label}", std::process::id()));
-    std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Mode::Process(path)
+fn stand_in_worker() -> Mode {
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = std::env::temp_dir().join(format!("ifc-lite-stand-in-{}", std::process::id()));
+        std::fs::write(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for _ in 0..100 {
+            match std::process::Command::new(&path).spawn() {
+                Ok(mut probe) => {
+                    let _ = probe.kill();
+                    let _ = probe.wait();
+                    return path;
+                }
+                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("stand-in worker: {e}"),
+            }
+        }
+        panic!("stand-in worker stayed busy");
+    });
+    Mode::Process(path.clone())
 }
 
 #[cfg(unix)]
@@ -249,7 +269,7 @@ async fn a_worker_that_never_reads_its_input_is_stalled_and_then_releases() {
     let started = tokio::time::timeout(
         Duration::from_secs(10),
         Worker::start(
-            &stand_in_worker("stall"),
+            &stand_in_worker(),
             stream_job(JobKind::Stream),
             big_model(),
             0,
@@ -280,7 +300,7 @@ async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
     let guard = Arc::new(state.admission.acquire(0).await.unwrap());
     let weak = Arc::downgrade(&guard);
     let stream = process_streaming(
-        &stand_in_worker("leave"),
+        &stand_in_worker(),
         stream_job(JobKind::Stream),
         big_model(),
         0,
@@ -296,7 +316,7 @@ async fn a_client_leaving_the_hand_over_ends_it_unless_a_data_model_is_owed() {
     let weak = Arc::downgrade(&guard);
     let fill = crate::routes::parse::DataModelFill::begin(&state, "owed", Default::default());
     let stream = process_streaming(
-        &stand_in_worker("owed"),
+        &stand_in_worker(),
         stream_job(JobKind::StreamWithDataModel),
         big_model(),
         0,

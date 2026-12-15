@@ -175,8 +175,9 @@ jobs:
         run: |
           runs=$(gh run list --repo "$REPO" --workflow browser-frames.yml --branch main --status completed --limit 100 \
             --json databaseId,conclusion,headSha,event,displayTitle)
-          read -r run conclusion sha <<< "$(jq -r '[.[] | select(.event == "schedule" or .displayTitle == "Browser frames (mode frames)")][0]
-            // empty | "\(.databaseId) \(.conclusion) \(.headSha)"' <<< "$runs")"
+          sel=$(jq -r '[.[] | select(.event == "schedule" or .displayTitle == "Browser frames (mode frames)")][0]
+            // empty | "\(.databaseId) \(.conclusion) \(.headSha)"' <<< "$runs")
+          read -r run conclusion sha <<< "$sel"
           if [ -z "$run" ]; then
             echo "::notice::No browser-frames measurement run on main among the last 100 completed runs; the browser-frames family is not lowered today."
             exit 0

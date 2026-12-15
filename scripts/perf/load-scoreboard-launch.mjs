@@ -178,29 +178,38 @@ export function measuredFixturePaths(fixtures, only, root) {
 /**
  * The mount tree from a /proc/self/mountinfo text: each mount's id, parent id and mount point (escapes decoded), and
  * whether it is a Windows drive (drvfs: `drvfs`, or `9p` with `aname=drvfs`), wherever the automount root puts it.
- * null when the table is unreadable or malformed (a record without its numeric ids, device, absolute mount point,
- * separator, fstype, source field (possibly empty) or options, or a repeated id), has no single namespace root (the one mount whose parent is not listed,
- * at `/`; any other such orphan could not be placed), or has no drive mount (drives mounted some other way, e.g.
- * virtiofs): which reads are local is then unknown, never all 9P.
+ * null when the table is unreadable or malformed, has no single namespace root, or has no drive mount (drives mounted
+ * some other way, e.g. virtiofs): which reads are local is then unknown, never all 9P. Malformed: a record whose six
+ * fixed fields (numeric id and parent, major:minor, absolute root and mount point, rw/ro options) do not check, whose
+ * optional fields are not `tag[:n]` up to a lone `-`, or with no fstype, source field (it may print empty) or super
+ * options (the rest of the line); a repeated id; or a mount the tree from the root (the one mount at `/` whose parent
+ * is not listed) does not reach, such as an orphan or a parent cycle.
  */
 export function windowsDriveMounts(readMounts = () => readFileSync('/proc/self/mountinfo', 'utf8')) {
   let text;
   try { text = readMounts(); } catch { return null; } // swallow-ok: no mount table, so the read kind is unknown
   const mounts = [];
   for (const entry of text.split('\n').filter(Boolean)) {
-    const halves = entry.split(' - ');
-    if (halves.length !== 2) return null;
-    const fields = halves[0].split(' '), [type, source, opts] = halves[1].split(' ');
-    const [id, parent, device, , at] = fields;
-    if (fields.length < 6 || !/^\d+$/.test(id) || !/^\d+$/.test(parent) || !/^\d+:\d+$/.test(device) || !at.startsWith('/')
-      || !type || source === undefined || opts === undefined) return null; // a source may print empty
+    const fields = entry.split(' ');
+    const [id, parent, device, root, at, options] = fields;
+    if (fields.length < 6 || !/^\d+$/.test(id) || !/^\d+$/.test(parent) || !/^\d+:\d+$/.test(device) || !root.startsWith('/')
+      || !at.startsWith('/') || !/^r[wo](,|$)/.test(options)) return null;
+    let sep = 6;
+    while (sep < fields.length && fields[sep] !== '-') if (!/^[a-z_]+(:\d+)?$/.test(fields[sep++])) return null;
+    const [type, source] = fields.slice(sep + 1, sep + 3), superOptions = fields.slice(sep + 3).join(' '); // may hold ' - '
+    if (!type || source === undefined || !superOptions) return null;
     mounts.push({ id, parent, at: at.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))),
-      drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(opts)) });
+      drive: type === 'drvfs' || (type === '9p' && /(^|[,;])aname=drvfs([,;]|$)/.test(superOptions)) });
   }
   const ids = new Set(mounts.map((mount) => mount.id));
-  const orphans = mounts.filter((mount) => !ids.has(mount.parent));
-  const tree = ids.size === mounts.length && orphans.length === 1 && orphans[0].at === '/';
-  return tree && mounts.some((mount) => mount.drive) ? mounts : null;
+  const roots = mounts.filter((mount) => !ids.has(mount.parent));
+  if (ids.size !== mounts.length || roots.length !== 1 || roots[0].at !== '/') return null;
+  const reached = new Set([roots[0].id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const mount of mounts) if (!reached.has(mount.id) && reached.has(mount.parent)) { reached.add(mount.id); grew = true; }
+  }
+  return reached.size === mounts.length && mounts.some((mount) => mount.drive) ? mounts : null;
 }
 
 /**

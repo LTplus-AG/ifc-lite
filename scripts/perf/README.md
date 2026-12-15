@@ -1260,7 +1260,8 @@ parametric-objects PRs that touch ingest get a before and after.
   path is on a Windows drive: the mount visible at that path, walked down the mount tree of `/proc/self/mountinfo`
   (ids, not table order, so a custom automount root counts and a Linux mount nested under, stacked on or moved over
   a drive does not, and a mount stacked on `/` is passed over, as the kernel's absolute lookups pass it over; no or
-  malformed mountinfo, an unlisted parent other than the root's, or two mounts on one point under one parent:
+  malformed mountinfo, a mount the root does not reach (an orphan or a parent cycle), or two mounts on one point
+  under one parent:
   `unknown`), `mixed` when some do; `direct` when
   the harness runs on Chrome's own host), and
   the report names CDP rows whose plan read fixtures through 9P. `--resume` checks the earlier segments and rows and

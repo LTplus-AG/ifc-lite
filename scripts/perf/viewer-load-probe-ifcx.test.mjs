@@ -795,6 +795,17 @@ test('a scoreboard run resolves its launch once: no browser row is local, a CDP 
     }
     assert.notEqual(windowsDriveMounts(() => `${good}\n3 1 0:3 / /mnt/c/x rw shared:1 - tmpfs src rw`), null, 'optional fields parse');
     assert.notEqual(windowsDriveMounts(() => `${good}\n3 1 0:3 / /mnt/c/x rw - tmpfs  rw`), null, 'an empty source parses');
+    // An optional field never fills a missing fixed one, and the super options may not be empty.
+    for (const [why, line] of [['optional field in the options slot', '3 2 0:3 / /mnt/c/x shared:1 - tmpfs src rw'],
+      ['empty root', '3 2 0:3  /mnt/c/x rw - tmpfs src rw'], ['empty super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src '],
+      ['no super options', '3 2 0:3 / /mnt/c/x rw - tmpfs src'], ['bad optional field', '3 2 0:3 / /mnt/c/x rw shared:x - tmpfs src rw']]) {
+      assert.equal(windowsDriveMounts(() => `${good}\n${line}`), null, why);
+    }
+    // A parent cycle off the root is never reached from it: unknown, though it has no orphan.
+    assert.equal(windowsDriveMounts(() => `${good}\n3 4 0:3 / /mnt/c/x rw - tmpfs src rw\n4 3 0:4 / /mnt/c/x rw - tmpfs src rw`), null, 'cycle');
+    // Super options run to the end of the line, so an unescaped ` - ` in them still parses, and a drive stays a drive.
+    const dashInOptions = windowsDriveMounts(() => mountinfo(ROOT, ['2', '1', '/mnt/c', '9p', 'rw,aname=drvfs;path=C:\\a - b']));
+    assert.equal(visibleMount('/mnt/c/a.ifcx', dashInOptions)?.drive, true);
     // The one orphan must be the root at `/`: a loop through the root leaves an orphan elsewhere and no root.
     assert.equal(windowsDriveMounts(() => mountinfo(['1', '3', '/', 'ext4'], driveC, ['3', '7', '/mnt/x', 'tmpfs'])), null, 'orphan off /');
     // Only the fixtures a run measures decide: a --fixtures subset on the Windows disk is a direct read.

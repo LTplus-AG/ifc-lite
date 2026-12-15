@@ -217,7 +217,7 @@ export function StatusBar() {
   }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, mutationVersion, physicalIdsByModel, totalObjects]);
 
   return (
-    <div className="h-7 px-3 border-t border-divider bg-panel flex items-center justify-between text-xs text-muted-foreground">
+    <footer className="h-7 px-3 border-t border-divider bg-panel flex items-center justify-between text-xs text-muted-foreground">
       {/* Left: Status */}
       <div className="flex items-center gap-3">
         {/* A load error shows once, in the viewport's load-error card
@@ -343,6 +343,6 @@ export function StatusBar() {
         <span>{t('shellChrome.statusBar.appVersion', { version: __APP_VERSION__ })}</span>
       </div>
 
-    </div>
+    </footer>
   );
 }

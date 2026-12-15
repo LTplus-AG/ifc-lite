@@ -68,10 +68,11 @@ class FakeWorker {
 }
 
 let transcript: string[];
-
+let pendingTimers: Record<string, number>;
 
 beforeEach(() => {
   transcript = [];
+  pendingTimers = {};
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -89,12 +90,24 @@ function installWorkers(script: Script): void {
     const index = created++;
     const worker = new FakeWorker(index, (self, msg) => {
       transcript.push(summarize(index, msg));
+      // Sample before the next phase arms its timer and before generator teardown.
+      if (msg.type === 'set-entity-index' || msg.type === 'finalize-styles' || msg.type === 'stream-chunk') {
+        pendingTimers[msg.type] ??= vi.getTimerCount();
+      }
       const later = (data: unknown) => queueMicrotask(() => self.reply(data));
       const emit = (event: Record<string, unknown>) => later({ type: 'prepass-stream', event });
       switch (msg.type) {
         case 'scan-shard': {
           const i = msg.shardIndex as number;
-          if (script.abortOnScan) { queueMicrotask(() => script.abortOnScan?.abort()); return; }
+          const controller = script.abortOnScan;
+          if (controller) {
+            if (i === 0) queueMicrotask(() => {
+              pendingTimers.beforeAbort = vi.getTimerCount();
+              controller.abort();
+              pendingTimers.afterAbort = vi.getTimerCount();
+            });
+            return;
+          }
           if (i === script.silentShard) return;
           const s = SHARDS[i] ?? { ids: [], starts: [], classes: [], handoff: -1 };
           later({
@@ -219,6 +232,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
     const { events, failure } = await load(8);
     expect(failure).toBeUndefined();
     expect(failureReasons(events)).toEqual([]);
+    expect(pendingTimers).toEqual({ 'set-entity-index': 0, 'finalize-styles': 0, 'stream-chunk': 0 });
     expect(transcript).toEqual([
       ...created(0), ...created(1),
       ...SHARDED_PREPASS,
@@ -236,6 +250,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
     const { events, failure } = await load(8, { abortOnScan: new AbortController() });
     expect(failure).toBeUndefined();
     expect(events.map(event => event.type)).toEqual(['start', 'model-open']);
+    expect(pendingTimers).toEqual({ beforeAbort: 1, afterAbort: 0 });
     expect(transcript).toContain('w0:scan-shard #0');
     expect(transcript).not.toContain('w2:prepass-streaming');
     expect(transcript.slice(-3)).toEqual(['w0:terminate', 'w1:terminate', 'w2:terminate']);

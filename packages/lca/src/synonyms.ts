@@ -62,11 +62,11 @@ export const DECISIVE_KEYS = new Set(
 /** A stone's name, wherever it stands, alone or heading a compound (`Granit`, `natural-stone`, `Granitplatte`, `Natursteinplatte`). */
 export const STONE_WORDS = /(?<!\p{L})(?:granit\p{L}*|naturstein\p{L}*|natural[^\p{L}\p{N}]+stone|pierre[^\p{L}\p{N}]+naturelle)(?!\p{L})/giu;
 /** Folded words of a product that only looks like stone, alone or anywhere in a compound (`Granitoptik`, `Feinsteinzeugbelag`). */
-export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'simulat', 'nachbild', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl', 'solid surface', 'sinter', 'agglomer', 'corian', 'dekton', 'silestone'];
+export const IMITATIONS = ['dekor', 'decor', 'look', 'effect', 'effekt', 'optik', 'imitat', 'simulat', 'nachbild', 'faux', 'effet', 'aspect', 'facon', 'laminat', 'schichtstoff', 'resin', 'vinyl', 'ceram', 'keramik', 'steinzeug', 'porcelain', 'porzellan', 'stoneware', 'kunstharz', 'kunststein', 'melamin', 'komposit', 'composite', 'quarz', 'quartz', 'engineered', 'mineralwerkstoff', 'acryl', 'solid surface', 'sinter', 'agglomer', 'corian', 'dekton', 'silestone', 'druck', 'print', 'folie', 'foliert'];
 /** Look words too short to find inside a compound (`Dachplatte`), so only at a word's start (`HPLplatte`). */
 export const IMITATION_WORDS = ['hpl'];
-/** Folded words for what units are laid, finished or sealed with, alone or heading a compound (`klebemoertel`). */
-export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'putz', 'leim', 'spachtel', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'hydrofugeant', 'primaire', 'etancheite', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif'];
+/** Folded binder words (en, fr), whole or plural: not `rendering`, `schallabsorbierender` or `collee`. */
+export const BINDERS = ['mortar', 'render', 'adhesive', 'plaster', 'glue', 'grout', 'sealer', 'sealant', 'sealing', 'compound', 'mastic', 'grouting', 'joint', 'jointing', 'waterproofing', 'impregnation', 'primer', 'coating', 'mortier', 'enduit', 'colle', 'crepi', 'impermeabilisant', 'hydrofugeant', 'primaire', 'etancheite', 'impregnator', 'repellent', 'caulk', 'caulking', 'adhesif'];
 /** Folded German binders anywhere in a compound (`duennbettmoertelmischung`, `fugenversiegelung`), not one without it (`moertelfrei`). */
 export const BINDER_STEMS = [
   'moertel', 'kleber', 'versiegelung', 'dichtmasse', 'dichtstoff', 'dichtmittel', 'silikon', 'fugenmasse', 'fugenfuell', 'anstrich',
@@ -76,15 +76,42 @@ export const BINDER_STEMS = [
 ];
 /** Binders only as a whole word: `Fuge` is the filler, `Dehnfuge` or `Fugenbild` the layout. */
 export const BINDER_WORDS = ['fuge', 'fugen'];
+/** Folded German binders, alone or heading a compound (`kalkputz`, `holzleim`, `feinspachtel`). */
+export const BINDER_HEADS = ['putz', 'leim', 'spachtel'];
 /**
- * Folded materials that score only as a compound part, too weakly to read as
- * another entry on their own, but are one beside a unit (`Sand lime brick Porenbeton`).
+ * Folded words that may stand beside a decisive key: the unit's own form,
+ * a finish, colour, size or position, and connectives. Any other word leaves
+ * the pick to the user, so a material, binder or look the lists never named
+ * cannot slip through (`Sand lime brick stoneware`, `Cement backer board for granite tiles`).
  */
-export const OTHER_MATERIALS = [
-  'kunstharz', 'steinzeug', 'keramik', 'ziegel', 'backstein', 'beton', 'lehm', 'gips', 'glas', 'stahl', 'aluminium', 'kupfer', 'zink', 'bitumen',
-  'marmor', 'marble', 'marbre', 'kunststoff', 'plastic', 'plastique', 'clay', 'polystyr', 'asphalt', 'wool', 'gummi', 'rubber', 'caoutchouc', 'cork', 'terracotta', 'tuile',
-  'hanf', 'hemp', 'chanvre', 'blech', 'copper', 'cuivre', 'zinc', 'gypsum', 'wolle', 'steel', 'acier', 'concrete', 'verre',
-];
+export const QUALIFIERS = new Set([
+  // Form
+  'brick', 'bricks', 'brickwork', 'masonrywork', 'block', 'blocks', 'blockwork', 'stone', 'stones', 'unit', 'units', 'masonry', 'wall', 'walls', 'mauerwerk', 'mauer', 'wand',
+  'stein', 'steine', 'planstein', 'bloc', 'blocs', 'brique', 'briques', 'maconnerie', 'mur', 'murs', 'slab', 'slabs', 'tile', 'tiles', 'paving',
+  'paver', 'pavers', 'cladding', 'floor', 'flooring', 'platte', 'platten', 'fliese', 'fliesen', 'belag', 'bodenbelag', 'dalle', 'dalles',
+  'plaque', 'plaques', 'carrelage', 'revetement', 'pave', 'paves', 'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte',
+  'arbeitsplatten', 'plan', 'plans', 'travail', 'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates',
+  'facade', 'fassade', 'boden', 'sol', 'kitchen', 'kueche', 'cuisine', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling',
+  'mdfplatte', 'mdfboard', 'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard',
+  // Finish
+  'polished', 'poliert', 'poli', 'polie', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flamme', 'brushed', 'gebuerstet', 'brosse',
+  'sandblasted', 'gestrahlt', 'sawn', 'gesaegt', 'scie', 'split', 'gespalten', 'rough', 'raw', 'roh', 'brut', 'natur', 'natural', 'naturel',
+  'naturelle', 'rau', 'matt', 'matte', 'glossy', 'satin', 'smooth', 'glatt', 'textured', 'strukturiert',
+  // Laid
+  'collee', 'collees', 'pose', 'posee', 'posees', 'verlegt', 'geklebt', 'gemauert', 'vermoertelt', 'verfugt', 'laid', 'glued', 'bedded',
+  // Colour
+  'white', 'weiss', 'blanc', 'blanche', 'grey', 'gray', 'grau', 'gris', 'grise', 'black', 'schwarz', 'noir', 'noire', 'red', 'rot', 'rouge',
+  'beige', 'brown', 'braun', 'brun', 'green', 'gruen', 'vert', 'verte', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell',
+  'clair', 'claire', 'dark', 'dunkel', 'fonce', 'foncee', 'anthracite', 'anthrazit', 'cream', 'creme',
+  // Size and position
+  'thick', 'dick', 'epais', 'epaisse', 'thin', 'duenn', 'mince', 'large', 'gross', 'grand', 'grande', 'small', 'klein', 'petit', 'petite', 'fine', 'fin',
+  'fein', 'coarse', 'grob', 'massive', 'massiv', 'massif', 'solid', 'voll', 'hollow', 'hohl', 'load', 'bearing', 'tragend', 'tragende',
+  'porteur', 'porteuse', 'interior', 'exterior', 'internal', 'external', 'innen', 'aussen', 'interieur', 'interieure', 'exterieur',
+  'exterieure', 'standard', 'format', 'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low',
+  'heavy', 'schwer', 'leicht', 'lightweight',
+  // Connectives
+  'for', 'the', 'and', 'with', 'und', 'mit', 'fuer', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
+]);
 
 /**
  * The German word a foreign key's material family shares, excluded with the

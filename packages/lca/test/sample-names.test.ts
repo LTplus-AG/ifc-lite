@@ -34,16 +34,18 @@ describe('sample material names (#13669, #13691)', () => {
       'Calcium silicate masonry plaster façade', 'Kalksandstein Klebemörtel', 'Brick mortar', 'Masonry mortar',
     ];
     expect(await assigned(binders)).toEqual(all(binders, null));
-    // A binder word only as a whole word or a compound's end or start: a mortarboard is no mortar.
-    // A negated binder says the units come without it.
-    const units = ['Sandlime blocks mortarboard', 'Sandlime blocks rendering', 'Sandlime blocks plasterwork', 'Kalksandstein ohne Mörtel', 'Sand lime brick without mortar'];
+    // A negated or privative binder says the units come without it; a participle is a laid unit (Astra on 945ac921a5).
+    const units = ['Kalksandstein ohne Mörtel', 'Sand lime brick without mortar', 'Mortar-free sand lime masonry', 'Kalksandstein vermörtelt'];
     expect(await assigned(units)).toEqual(all(units, '02.002'));
+    // A word that only resembles a binder is no qualifier either: left to the user.
+    const unknown = ['Sandlime blocks mortarboard', 'Sandlime blocks rendering', 'Sandlime blocks plasterwork'];
+    expect(await assigned(unknown)).toEqual(all(unknown, null));
   });
 
-  it('lets a unit key decide only when no other word names another material', async () => {
-    // A second material, or a qualifier KBOB has as a product (`white`, `Platte`).
+  it('lets a unit key decide only beside known qualifiers', async () => {
+    // Any word that is not a known qualifier: a second material, a binder, a look.
     // A word the entry only contains counts too (`sand` and `Kalk` in Kalksandstein).
-    const undecided = ['Sandlime blocks Platte', 'Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sand lime brick white', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
+    const undecided = ['Sand lime brick Steinwolle', 'Steinwolle Sand lime brick', 'Sandlime blocks bedding sand', 'Sand lime brick jointing sand', 'Sand lime blocks Kalk'];
     expect(await assigned(undecided)).toEqual(all(undecided, null));
     // A word that names the entry itself (`Stein`) leaves it decided.
     const decided = ['Sandlime blocks Stein', 'Sand lime brick wall'];
@@ -102,7 +104,7 @@ describe('sample material names (#13669, #13691)', () => {
       // Beside the stem, a word counts as another material only as strongly as a synonym (`Wand`, `weiss`, `fine`).
       'Sand lime weiss masonry', 'Sand lime Wand masonry', 'Sand lime fine masonry', 'Sand lime Dach masonry',
       // After the key too, whatever compound the qualifier appears in (Opus on f3d4c3b564).
-      'Sand lime brick weiss', 'Sand lime masonry Wand', 'Sand lime masonry weiss', 'Sand lime masonry massiv', 'Sand lime masonry intérieur',
+      'Sand lime brick weiss', 'Sand lime brick white', 'Sandlime blocks Platte', 'Sand lime masonry Wand', 'Sand lime masonry weiss', 'Sand lime masonry massiv', 'Sand lime masonry intérieur',
       // A treated unit is the unit: a participle is no binder.
       'Kalksandstein beschichtet', 'Kalksandstein gespachtelt', 'Kalksandstein hydrofugé'];
     expect(await assigned(masonry)).toEqual(all(masonry, '02.002'));
@@ -175,8 +177,7 @@ describe('sample material names (#13669, #13691)', () => {
       'bitumen', 'marmor', 'marble', 'marbre', 'kunststoff', 'plastic', 'plastique', 'clay', 'polystyrene', 'asphalt', 'wool', 'gummi', 'rubber', 'caoutchouc', 'cork',
       'terracotta', 'tuile', 'hanf', 'hemp', 'chanvre', 'blech', 'copper', 'cuivre', 'zinc', 'gypsum', 'wolle', 'steel', 'acier', 'concrete', 'glass', 'verre',
     ];
-    const { OTHER_MATERIALS } = (await import('../src/synonyms.js')) as { OTHER_MATERIALS?: readonly string[] };
-    expect(materials.filter((w) => !OTHER_MATERIALS?.some((m) => w.includes(m)))).toEqual([]);
+    expect(await assigned(materials.map((m) => `Sand lime brick ${m}`))).toEqual(all(materials.map((m) => `Sand lime brick ${m}`), null));
     // Also for a caller stricter than the default score (Astra on f3d4c3b564).
     const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, [...competing, 'Sand lime brick']));
     expect(strict).toEqual({ ...all(competing, null), 'Sand lime brick': '02.002' });
@@ -204,13 +205,35 @@ describe('sample material names (#13669, #13691)', () => {
     for (const code of ['02.002', '07.012', null]) expect(moved.some((n) => now.get(n) === code), String(code)).toBe(true);
   }, 60_000);
 
+  it('decides a stone, sand-lime or MDF key only beside known qualifiers (Astra on 945ac921a5)', async () => {
+    const unknown = [
+      'Bonding agent for granite tiles', 'Waterproofer for granite tiles', 'Dichtschlämme für Granitplatten', 'Fliesenklebstoff für Granitplatten',
+      'Hydrofuge pour carrelage en granit', 'Artificial granite worktop', 'SolidSurface granite worktop', 'Synthetic granite tiles', 'Granitplatte Nachahmung',
+      'Kunstgranit Granitplatte', 'Cement backer board for granite tiles', 'Sand lime brick stoneware', 'Sand lime brick ceramic',
+      // Opus on 945ac921a5: materials, prints and treatments no list named.
+      'Sandlime blocks Bims', 'Granite slab Hartfaser', 'Granite worktop Stroh', 'Granite slab chipboard', 'Sand lime brick Sandstein', 'MDF Eisen',
+      'Granite slab cement', 'Granit Arbeitsplatte Druck', 'Granit Arbeitsplatte foliert', 'Granite worktop printed', 'Sand lime brick Acrylfuge',
+      'Granitplatte Hydrophobierung', 'Granitplatte Tiefgrund', 'Granitplatte Haftbrücke', 'Granitplatte Mastix', 'Granitplatte Dichtband',
+    ];
+    expect(await assigned(unknown)).toEqual(all(unknown, null));
+    const strict = Object.fromEntries(await assignedAll((m, d) => matchMaterials(m, d, { minScore: 0.9 }), dataset, unknown));
+    expect(strict).toEqual(all(unknown, null));
+    const kept = ['Granitplatte rau', 'Granitplatte geschliffen', 'Granite slab polished', 'Sand lime masonry standard', 'Granitplatte gebürstet'];
+    expect(await assigned(kept)).toEqual({ ...all(kept, '11.015'), 'Sand lime masonry standard': '02.002' });
+    expect(await assigned(['Granitplatte poliert grau 30 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
+      'Granitplatte poliert grau 30 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
+    });
+  });
+
   it('has an oracle that rejects a look, a binder or the wrong stone form (Astra and Opus on f3d4c3b564)', () => {
     const wrong: [string, string][] = [
       ['Granite tiles without resin, ceramic', '11.015'], ['Granite tiles sealant', '11.015'], ['Granite tiles', '21.007'],
-      ['Granite worktop', '11.015'], ['Granitplatte Fuge', '11.015'], ['Granite tiles sealant, grey', '11.015'], ['MDF colle UF Silikon', '07.012'], ['Laminat Arbeitsplatte Granit ohne Dekor', '21.007'], ['Sand lime brick mortar', '02.002'],
+      ['Granite worktop', '11.015'], ['Granitplatte Fuge', '11.015'], ['Granite tiles mastic', '11.015'], ['Granite tiles Fugenversiegelung', '11.015'],
+      ['Granitplatte Dichtmasse', '11.015'], ['Bonding agent for granite tiles', '11.015'], ['Artificial granite worktop', '21.007'],
+      ['Cement backer board for granite tiles', '11.015'], ['Sand lime brick stoneware', '02.002'], ['Granite tiles sealant, grey', '11.015'], ['MDF colle UF Silikon', '07.012'], ['Laminat Arbeitsplatte Granit ohne Dekor', '21.007'], ['Sand lime brick mortar', '02.002'],
     ];
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
-    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['Sand lime brick Dehnfuge', '02.002'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002']];
+    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
   });
 });

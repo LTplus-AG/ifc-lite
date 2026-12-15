@@ -356,7 +356,7 @@ export async function matchMaterials(
       top && !unclear && best.score >= minScore &&
       !conflicts(top, valueGroups(cleanMaterialName(m.materialName))) &&
       !lacksAffirmed(top, nameAffirms(m.materialName)) &&
-      (matcher !== lexicalMatcher || !undecided(m.materialName, top, (w) => outright(w, dataset)))
+      (matcher !== lexicalMatcher || !undecided(m.materialName, top))
     ) {
       assignments.set(m.materialName, { code: best.code });
     }

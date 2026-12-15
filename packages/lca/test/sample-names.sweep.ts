@@ -16,7 +16,7 @@ import type { LcaDataset, matchMaterials } from '../src/index.js';
 const SAND_LIME_STEMS = ['Sand lime', 'Sandlime', 'Calcium silicate'];
 const STEMS = ['Granite', 'Natural stone', ...SAND_LIME_STEMS, 'Granit', 'Naturstein', 'Kalksandstein', 'Pierre naturelle', 'Silico-calcaire', 'MDF', 'Wood', 'Holz', 'Bois'];
 const MODIFIERS = [
-  'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board', 'brick mortar', 'blocks mortar', 'blocks mortar bed', 'brick render', 'blocks adhesive', 'brick plaster', 'brick Mörtel', 'brick mortier', 'stone mortar', 'brick wall', 'masonry mortar', 'masonry wall', 'masonry Platte', 'masonry mur', 'masonry revêtement', 'masonry panneau', 'masonry façade', 'masonrywork', 'MDF board', 'MDFplatte', 'MDF ohne Holz', 'Holzfenster',
+  'plate', 'block', 'blocks', 'profile', 'façade', 'facade', 'roof', 'element', 'fibre', 'ballast', 'composite', 'White', 'wall', 'units', 'dust', 'terrazzo', 'panel', 'board', 'sheet', 'beam', 'column', 'foundation', 'kerb', 'step', 'stairs', 'window sill', 'coping', 'veneer', 'finish', 'polished', 'honed', 'grey', '30mm', '20 mm', 'bed', 'fill', 'gravel', 'aggregate', 'sand', 'powder', 'chips', 'concrete', 'cement', 'mortar', 'render', 'plaster', 'plasterboard', 'insulation', 'steel', 'glass', 'wood', 'slab', 'slabs', 'tile', 'tiles', 'paving', 'pavers', 'pavers jointing sand', 'pavers bedding sand', 'pavers bedding mortar', 'pavers sealer', 'tile adhesive', 'paving sand', 'cladding', 'floor', 'flooring', 'floorboards', 'brick', 'bricks', 'brickwork', 'masonry', 'stone', 'stones', 'blockwork', 'brickwork', 'masonrywork', 'blockboard', 'sealer', 'grout', 'adhesive', 'worktop', 'countertop', 'stoneware tiles', 'plate 15mm', 'sand steel', 'frame', 'door', 'window', 'parquet', 'fibre board', 'brick mortar', 'blocks mortar', 'blocks mortar bed', 'brick render', 'blocks adhesive', 'brick plaster', 'brick Mörtel', 'brick mortier', 'stone mortar', 'brick wall', 'masonry mortar', 'masonry wall', 'masonry Platte', 'masonry mur', 'masonry revêtement', 'masonry panneau', 'masonry façade', 'masonrywork', 'MDF board', 'MDFplatte', 'MDF ohne Holz', 'Holzfenster',
   'Platte', 'Fassade', 'Kalk', 'Stein', 'Mauerwerk', 'Mauerstein', 'Stahl', 'Beton', 'Holz', 'Glas', 'Sand', 'Kies', 'Mörtel', 'Putz', 'Fliesen', 'Bodenbelag', 'Pflaster', 'Dach', 'Wand', 'Arbeitsplatte', 'Gipskarton', 'Dämmung', 'Splitt', 'Schotter', 'Fenster', 'Tür', 'Rahmen', 'Spanplatte', 'Faserplatte', 'ohne Mörtel',
   'revêtement', 'dalle', 'dalles', 'carrelage', 'pavé', 'mur', 'toiture', 'façade ventilée', 'mortier', 'enduit', 'sable', 'gravier', 'acier', 'verre', 'bois', 'béton', 'brique', 'maçonnerie', 'plan de travail', 'panneau', 'plaque', 'composite bois', 'composite de bois', 'fenêtre', 'porte', 'cadre',
 ];
@@ -59,10 +59,38 @@ const STONE = /(?<!\p{L})(?:granit|natural stone|pierre naturelle|naturstein)/iu
 const SLAB_FORM = /(?<!\p{L})(?:slabs?|tiles?|paving|pavers|cladding|floor(?:ing)?|platten?|dalles?|plaques?|carrelage|revêtement|pavés?|(?:boden)?belag)(?!\p{L})|(?:stein|granit)(?:platten?|fliesen?)(?!\p{L})/iu;
 const WORKTOP_FORM = /(?:(?<!\p{L})(?:worktops?|countertops?|plans? de travail)|(?:(?<!\p{L})|stein|granit)arbeitsplatten?)(?!\p{L})/iu;
 // IMITATION and BINDER are written apart from synonyms.ts, so the oracle does not move when a matcher list does.
-const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone/iu;
+const IMITATION = /dekor|decor|look|effe[ck]t|effet|aspect|fa[cç]on|optik|imitat|simulat|nachbild|faux|laminat|schichtstoff|(?<!\p{L})hpl|r[eé]sin|vinyl|c[eé]ram|keramik|steinzeug|porcelain|porzellan|stoneware|kunstharz|kunststein|melamin|komposit|composite|quar[tz]|engineered|mineralwerkstoff|acryl|solid[^\p{L}]+surface|sinter|agglom[eé]r|corian|dekton|silestone|druck|print|folie|foliert/iu;
 const MDF = /\bmdf\b/i;
 const BINDER = /(?:mortars?|renders?|adhesives?|adh[eé]sifs?|plasters?|glue|grout|seal(?:er|ant)|caulk(?:ing)?|m(?:ö|oe)rtel(?:bett)?|putze?|kleber|leim|mortiers?|enduits?|colles?|crépi|grouting|joint(?:ing)?|coating|primer|waterproofing|impregnation|impregnator|repellent|hydrofugeant|imperméabilisant|primaire|[eé]tanch[eé]it[eé]|\p{L}*silikon\p{L}*|(?<!\p{L})fugen?|\p{L}*spachtel(?:masse|ung)?|\p{L}*(?:fugenmasse|fugenf(?:ü|ue)ller|fugendicht|dichtmittel|grundier(?:ung|mittel|farbe)|beschichtung|abdichtung|anstrich|impr(?:ä|ae)gn(?:ierung|iermittel|at|ier(?:ö|oe)l|lasur|grund|farbe))|\p{L}*(?:fugensand|fugenband|kitt|lasur|abdichtband)\p{L}*)(?!\p{L})/iu;
 const NEGATION = /\b(?:ohne|without|sans)\b/i;
+/**
+ * The words a decisive pick may stand beside, typed out here rather than read
+ * from the matcher: the stone, sand-lime and MDF names themselves, forms,
+ * finishes, laying, colours, sizes and connectives. Words under three letters
+ * and numbers say nothing.
+ */
+const KNOWN_WORD = new RegExp(`^(?:${[
+  'sand', 'lime', 'sandlime', 'calcium', 'silicate', 'silico', 'calcaire', '(?:kalksand|granit|naturstein)\\p{L}*', 'granite', 'natural', 'stone', 'pierre',
+  'naturelle', 'mdf', 'wood', 'timber', 'holz', 'bois', 'medium', 'density', 'fibre', 'fiber', 'fibreboard', 'faserplatte', 'fibres',
+  'bricks?', 'blocks?', 'blockwork', 'brickwork', 'masonrywork', 'stones?', 'units?', 'masonry', 'walls?', 'mauerwerk', 'mauer', 'wand', 'steine?', 'planstein', 'blocs?', 'briques?',
+  'maçonnerie', 'murs?', 'slabs?', 'tiles?', 'paving', 'pavers?', 'cladding', 'floor(?:ing)?', 'platten?', 'fliesen?', '(?:boden)?belag', 'dalles?',
+  'plaques?', 'carrelage', 'revêtement', 'pavés?', 'worktops?', 'countertops?', 'arbeitsplatten?', 'plans?', 'travail', 'boards?', 'panels?',
+  'panneaux?', 'sheets?', 'plates?', 'fa[cç]ade', 'fassade', 'boden', 'sol', 'kitchen', 'küche', 'cuisine', 'roof', 'dach', 'toiture', 'plancher', 'decke', 'ceiling', 'mdf(?:platte|board)', 'fib(?:re|er)s?', 'faser(?:platte)?', 'fib(?:re|er)board',
+  'polished', 'poliert', 'polie?', 'honed', 'geschliffen', 'adouci', 'flamed', 'geflammt', 'flammé', 'brushed', 'gebürstet', 'brossé', 'sandblasted',
+  'gestrahlt', 'sawn', 'gesägt', 'scié', 'split', 'gespalten', 'rough', 'raw', 'roh', 'rau', 'brut', 'natur', 'naturel', 'matte?', 'glossy', 'satin', 'smooth',
+  'glatt', 'textured', 'strukturiert', 'collée?s?', 'posée?s?', 'verlegt', 'geklebt', 'gemauert', 'vermörtelt', 'verfugt', 'laid', 'glued', 'bedded',
+  'white', 'wei(?:ss|ß)', 'blanc(?:he)?', 'gr[ae]y', 'grau', 'grise?', 'black', 'schwarz', 'noire?', 'red', 'rot', 'rouge', 'beige', 'brown', 'braun',
+  'brun', 'green', 'grün', 'verte?', 'blue', 'blau', 'bleu', 'yellow', 'gelb', 'jaune', 'light', 'hell', 'claire?', 'dark', 'dunkel', 'foncée?',
+  'anthra(?:cite|zit)', 'cr[eè]me?', 'thick', 'dick', 'épais(?:se)?', 'thin', 'dünn', 'mince', 'large', 'gro(?:ss|ß)', 'grande?', 'small', 'klein',
+  'petite?', 'fine?', 'fein', 'coarse', 'grob', 'massive', 'massiv', 'massif', 'solid', 'voll', 'hollow', 'hohl', 'load', 'bearing', 'tragende?',
+  'porteu(?:r|se)', 'interior', 'exterior', 'internal', 'external', 'innen', 'au(?:ss|ß)en', 'intérieure?', 'extérieure?', 'standard', 'format',
+  'normal', 'wide', 'breit', 'narrow', 'schmal', 'long', 'lang', 'short', 'kurz', 'high', 'hoch', 'low', 'heavy', 'schwer', 'leicht', 'lightweight',
+  'for', 'the', 'and', 'with', 'und', 'mit', 'für', 'aus', 'auf', 'pour', 'des', 'avec', 'les', 'aux',
+].join('|')})$`, 'iu');
+/** Whether every word but a negated one, a privative binder pair or `colle UF` is {@link KNOWN_WORD}. */
+const allKnown = (affirmed: string) =>
+  affirmed.replace(/colle\s+uf/gi, ' ').replace(/(?<!\p{L})\p{L}+[^\p{L}\s]*(?:free|frei)(?!\p{L})/giu, ' ').split(/[^\p{L}]+/u)
+    .filter((w) => w.length >= 3).every((w) => KNOWN_WORD.test(w));
 /** A negation keyword and the word after it, as the matcher reads a look or a binder. */
 const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/giu;
 
@@ -72,7 +100,8 @@ const NEGATED_WORD = /(?<!\p{L})(?:ohne|without|sans|senza|kein\p{L}*)\s+\p{L}+/
  * slab or tile, the worktop for a worktop, and MDF for an MDF name. Those
  * names may also drop to unassigned, and so may a masonry unit beside a
  * binder. A stone-look name or one with a binder (each unless negated, and
- * KBOB's own `colle UF` aside) may only drop to unassigned. Nothing else moves.
+ * KBOB's own `colle UF` aside) may only drop to unassigned, and so may a
+ * name with any word outside {@link KNOWN_WORD}. Nothing else moves.
  */
 export function allowedChange(name: string, main: string | null, now: string | null): boolean {
   if (main?.startsWith('02.') && BINDER.test(name) && !NEGATION.test(name) && now === null) return true;
@@ -80,6 +109,8 @@ export function allowedChange(name: string, main: string | null, now: string | n
   if (now === null) return sandLime || stone || mdf;
   const affirmed = name.replace(NEGATED_WORD, ' ');
   if (BINDER.test(affirmed.replace(/colle\s+uf/gi, ' '))) return false;
+  // A decisive pick stands only beside known words, whatever an unknown one is.
+  if (!allKnown(affirmed)) return false;
   if (now === '02.002') return sandLime && UNIT_FORM.test(name);
   if (stone && IMITATION.test(affirmed)) return false;
   if (now === '11.015') return stone && SLAB_FORM.test(name);

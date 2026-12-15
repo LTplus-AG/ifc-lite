@@ -235,6 +235,29 @@ fn stand_in(name: &str, body: &str) -> std::path::PathBuf {
     panic!("stand-in worker stayed busy");
 }
 
+/// One framed batch larger than a pipe, written under a temp dir named for
+/// `name`, beside the path a stand-in may note its progress at.
+#[cfg(unix)]
+fn big_batch_frame(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("ifc-lite-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (frame, progress) = (dir.join("frame"), dir.join("progress"));
+    let mesh = ifc_lite_processing::MeshData::new(
+        1,
+        "IfcWall".into(),
+        vec![0.5; 3 * 40_000],
+        vec![0.0; 3 * 40_000],
+        (0..40_000).collect(),
+        [0.5, 0.5, 0.5, 1.0],
+    );
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, Tag::Batch, &encode_batch(1, None, &[mesh], &[None])).unwrap();
+    assert!(bytes.len() > 1 << 20, "a frame must not fit in a pipe");
+    std::fs::write(&frame, bytes).unwrap();
+    let _ = std::fs::remove_file(&progress);
+    (frame, progress)
+}
+
 /// A worker that never reads its input.
 #[cfg(unix)]
 fn stand_in_worker() -> Mode {
@@ -343,22 +366,7 @@ async fn a_paused_client_holds_the_worker_at_its_pipe() {
     use crate::services::process_streaming;
     use crate::types::StreamEvent;
     use futures::StreamExt as _;
-    let dir = std::env::temp_dir().join(format!("ifc-lite-slow-reader-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (frame, progress) = (dir.join("frame"), dir.join("progress"));
-    let mesh = ifc_lite_processing::MeshData::new(
-        1,
-        "IfcWall".into(),
-        vec![0.5; 3 * 40_000],
-        vec![0.0; 3 * 40_000],
-        (0..40_000).collect(),
-        [0.5, 0.5, 0.5, 1.0],
-    );
-    let mut bytes = Vec::new();
-    write_frame(&mut bytes, Tag::Batch, &encode_batch(1, None, &[mesh], &[None])).unwrap();
-    assert!(bytes.len() > 1 << 20, "a frame must not fit in a pipe");
-    std::fs::write(&frame, bytes).unwrap();
-    let _ = std::fs::remove_file(&progress);
+    let (frame, progress) = big_batch_frame("slow-reader");
     let worker = stand_in(
         "frames",
         &format!(
@@ -415,16 +423,14 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     };
     let mut bytes = Vec::new();
     write_frame(&mut bytes, Tag::Event, &to_cbor(&complete).unwrap()).unwrap();
-    let complete_len = bytes.len();
     // Larger than a pipe: it is read only if the server reads on.
     write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
     std::fs::write(&frames, &bytes).unwrap();
     let worker = stand_in(
         "complete",
         &format!(
-            "head -c {complete_len} '{f}'; tail -c +{} '{f}'; exec sleep 30",
-            complete_len + 1,
-            f = frames.display()
+            "cat '{}'; exec sleep 30",
+            frames.display()
         ),
     );
     let fill = crate::routes::parse::DataModelFill::begin(&state, "complete", Default::default());
@@ -442,15 +448,13 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     // The client holds `Complete` and reads no further.
     let key = crate::routes::parse::cache_keys::data_model_cache_key("complete", Default::default());
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let mut cached = false;
-    while !cached && std::time::Instant::now() < deadline {
+    while state.cache.lookup(&key).await.unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the data model is stuck behind a client paused at Complete"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
-        cached = state.cache.lookup(&key).await.unwrap().is_some();
     }
-    assert!(
-        cached,
-        "the data model is stuck behind a client paused at Complete"
-    );
     drop(stream);
 }
 
@@ -463,20 +467,7 @@ async fn a_client_pausing_past_the_silence_bound_is_not_a_stalled_worker() {
     use crate::services::process_streaming;
     use crate::types::StreamEvent;
     use futures::StreamExt as _;
-    let dir = std::env::temp_dir().join(format!("ifc-lite-pause-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let frame = dir.join("frame");
-    let mesh = ifc_lite_processing::MeshData::new(
-        1,
-        "IfcWall".into(),
-        vec![0.5; 3 * 40_000],
-        vec![0.0; 3 * 40_000],
-        (0..40_000).collect(),
-        [0.5, 0.5, 0.5, 1.0],
-    );
-    let mut bytes = Vec::new();
-    write_frame(&mut bytes, Tag::Batch, &encode_batch(1, None, &[mesh], &[None])).unwrap();
-    std::fs::write(&frame, bytes).unwrap();
+    let (frame, _) = big_batch_frame("pause");
     let f = frame.display();
     let worker = stand_in("pause", &format!("cat '{f}'; cat '{f}'; cat '{f}'"));
     let mut stream = process_streaming(

@@ -162,6 +162,11 @@ impl JobKeys for PrepassKeys<'_> {
         if super::batch_partition::is_class_toggled(ifc_type.name()) {
             return None;
         }
+        // Only planned keys count toward the instance gate. Match batch
+        // decoding on fallback without changing off/capped affinity (#13295).
+        if !self.decoder.strict_reals() {
+            self.decoder.enable_strict_reals();
+        }
         self.router.geometry_item_key_from_bytes(id, &mut self.decoder)
     }
 

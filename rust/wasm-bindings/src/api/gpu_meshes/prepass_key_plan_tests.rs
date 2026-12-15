@@ -161,7 +161,7 @@ fn prepass_keys_equal_the_decoded_keys_without_decoding_on_every_fixture() {
         let content = std::fs::read(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
         let pre = crate::api::IfcAPI::new().build_prepass_once_data(&content);
         let mut keys = prepass_keys(&content);
-        let (reference, mut reference_decoder) = (GeometryRouter::new(), EntityDecoder::new(&content));
+        let (reference, mut reference_decoder) = (GeometryRouter::new(), EntityDecoder::new(&content).with_strict_reals());
         for job in pre.simple_jobs.iter().chain(&pre.complex_jobs) {
             if super::super::batch_partition::is_class_toggled(job.3.name()) {
                 continue;
@@ -189,7 +189,8 @@ fn key_one(records: &str) -> (Option<u128>, Option<u128>, bool) {
     let end = start + content[start..].find(";\n").expect("record end") + 1;
     let mut keys = prepass_keys(bytes);
     let key = keys.item_key(&(12, start, end, IfcType::IfcProxy));
-    (key, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(bytes), 12), keys.decoder.get_cached(12).is_none())
+    let mut reference = EntityDecoder::new(bytes).with_strict_reals();
+    (key, decoded_key(&GeometryRouter::new(), &mut reference, 12), keys.decoder.get_cached(12).is_none())
 }
 
 /// Records the strict raw readers settle key without decoding the product;
@@ -230,6 +231,7 @@ fn prepass_keys_reject_malformed_gate_members() {
     assert_eq!(plan(&keys).keys, 1);
     for bad in [
         records("#4294967296", "(#3)", "(#10)", "'g'"),
+        records("1.E400", "(#3)", "(#10)", "'g'"),
         records("#6", "(#3)(#5)", "(#10)", "'g'"),
         records("#6", "(#3)", "(#10)(#10)", "'g'"),
         records("#6", "(#3)", "(#10)", "#4294967296"),
@@ -259,7 +261,7 @@ fn prepass_keys_bound_shared_wrapper_scans() {
         let end = start + content[start..].find(';').unwrap() + 1;
         let actual = keys.item_key(&(id, start, end, IfcType::IfcProxy));
         assert!(actual.is_some());
-        assert_eq!(actual, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(content.as_bytes()), id));
+        assert_eq!(actual, decoded_key(&GeometryRouter::new(), &mut EntityDecoder::new(content.as_bytes()).with_strict_reals(), id));
         assert!(keys.decoder.get_cached(10).is_some() && keys.decoder.get_cached(11).is_some(), "shared wrappers must be cached");
     }
 }

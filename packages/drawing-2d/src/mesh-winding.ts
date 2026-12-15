@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Signed-volume winding test for `EdgeExtractor` (issue #2682): `-1` only for a
- * decisively inward-wound closed solid, `+1` whenever the test is inconclusive.
+ * Signed-volume winding test for `EdgeExtractor` (issue #2682): `-1` when the
+ * signed volume is decisively negative, as an inward-wound closed solid's is
+ * (an open or inconsistently wound mesh can land there too); `+1` otherwise,
+ * including whenever the test is inconclusive.
  */
 
 /**

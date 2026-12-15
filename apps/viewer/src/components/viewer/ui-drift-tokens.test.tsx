@@ -12,14 +12,23 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyFilterGroup } from '@ifc-lite/rules';
-import { cleanup, click, press, render } from '@/test/render';
+import { fileURLToPath } from 'node:url';
+import tailwind from '@tailwindcss/postcss';
+import postcss from 'postcss';
+import { EntityTableBuilder, StringTable } from '@ifc-lite/data';
+import { emptyFilterGroup, Rule } from '@ifc-lite/rules';
+import { cleanup, click, press, render, waitFor } from '@/test/render';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { useViewerStore } from '@/store';
 import { setLocale } from '@/i18n';
 import type { ManualReportBlock } from '@/lib/document/manual-report-types';
 import type { IdsReportBlock } from '@/lib/document/types';
 import { CodeEditor } from './CodeEditor';
 import { AutoColorRow, RuleRow } from './LensLegendRows';
 import { PropertyBooleanChoices } from './PropertyBooleanChoices';
+import { SearchModalFilter } from './SearchModal.filter';
+import { SearchPopoverBody } from './SearchInlinePopoverBody';
+import { ViewportOverlays } from './ViewportOverlays';
 import { SearchableSelect } from './SearchableSelect';
 import { TextAnnotationEditor } from './TextAnnotationEditor';
 import { IdsReportPreview } from './document/IdsReportPreview';
@@ -272,20 +281,147 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
     assert.deepEqual(cancelled, ['a1']);
   });
 
-  it('script editor: its CodeMirror theme reads the semantic colour variables', () => {
-    render(<CodeEditor value="console.log(1)" onChange={() => {}} />);
-    // Only CodeMirror's own theme rules (style-mod scopes them under `.ͼ…` classes).
-    const css = [
-      ...[...document.querySelectorAll('style')].flatMap((s) => (s.textContent ?? '').split('}')),
-      ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
-    ].filter((rule) => rule.includes('.ͼ')).join('\n');
-    assert.match(css, /var\(--color-foreground\)/, 'editor text and caret follow the foreground token');
-    assert.match(css, /var\(--color-popover\)/, 'tooltips sit on the popover token');
-    assert.match(css, /var\(--ifl-line-strong\)/, 'tooltips take the floating-surface edge');
-    // Only `@theme` tokens the app's utilities use reach :root; `@theme inline` aliases such as
-    // `--color-line-strong` / `--color-ink-3` never do, so the editor may only read these.
-    const EMITTED = new Set(['--color-foreground', '--color-muted-foreground', '--color-popover']);
-    const semanticVars = [...new Set([...css.matchAll(/var\((--color-[\w-]+)\)/g)].map((m) => m[1]))];
-    assert.deepEqual(semanticVars.filter((name) => !EMITTED.has(name)), [], 'editor theme reads only emitted --color-* tokens');
+  it('keeps the popover fill behind the pressed basepoint toggle (#13812)', () => {
+    const original = useViewerStore.getState();
+    useViewerStore.setState({
+      ...fixtureModels(fixtureModel('basepoint')),
+      isMobile: false,
+      showModelBasepoints: false,
+    });
+    try {
+      const ui = render(<ViewportOverlays hideViewCube hideAxis hideScale />);
+      const toggle = ui.querySelector<HTMLButtonElement>('button[aria-pressed="false"]');
+      assert.ok(toggle);
+      click(toggle);
+      assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+      assertTokens(toggle, 'bg-popover/80', 'active-overlay', 'border-active-border');
+    } finally {
+      cleanup();
+      useViewerStore.setState(original, true);
+    }
+  });
+
+  it('keeps the type chip outlined on a highlighted search result (#13812)', () => {
+    const ui = render(
+      <SearchPopoverBody
+        results={[{
+          modelId: 'model', expressId: 42, typeName: 'IfcWall', name: 'Wall',
+          globalId: '', description: '', objectType: '', matchField: 'name', score: 1,
+        }]}
+        query="Wall"
+        highlightIndex={0}
+        modelsCount={1}
+        indexingCount={0}
+        onSelect={() => {}}
+        onHover={() => {}}
+        onOpenAdvanced={() => {}}
+      />,
+    );
+    const selected = ui.querySelector('[role="option"][aria-selected="true"]');
+    const chip = [...(selected?.querySelectorAll('span') ?? [])].find((el) => el.textContent === 'IfcWall');
+    assertTokens(chip, 'bg-border', 'ring-1', 'ring-inset', 'ring-line-strong');
+  });
+
+  it('keeps a visible progress track while the filter scans a model (#13812)', async () => {
+    const original = useViewerStore.getState();
+    // One entity beyond the viewer's scan chunk leaves the progress UI visible
+    // while the evaluator yields. A rule that finds nothing avoids an early limit.
+    const scanned = 20_000;
+    const total = scanned + 1;
+    const model = fixtureModel('progress');
+    assert.ok(model.ifcDataStore);
+    const strings = new StringTable();
+    const builder = new EntityTableBuilder(total, strings);
+    for (let id = 1; id <= total; id++) builder.add(id, 'IFCWALL', '', 'Wall', '', '', false, false);
+    useViewerStore.setState({
+      ...fixtureModels({
+        ...model,
+        maxExpressId: total,
+        ifcDataStore: { ...model.ifcDataStore, strings, entities: builder.build() },
+      }),
+      searchFilter: { ...original.searchFilter, groups: [{ rules: [Rule.name('contains', 'Missing')], combinator: 'AND' }] },
+    });
+    try {
+      const ui = render(<SearchModalFilter />);
+      const run = [...ui.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Run');
+      assert.ok(run);
+      click(run);
+      const progress = `${scanned.toLocaleString()} / ${total.toLocaleString()}`;
+      const count = [...ui.querySelectorAll('span')].find((span) =>
+        span.childElementCount === 0 && span.textContent === progress,
+      );
+      const track = count?.previousElementSibling;
+      await waitFor(() => !useViewerStore.getState().searchFilterRunning, 'filter finishes after showing progress');
+      assert.equal(useViewerStore.getState().searchFilterError, null);
+      assert.ok(useViewerStore.getState().searchFilterResult);
+      assertTokens(track, 'bg-border');
+      assertTokens(track?.firstElementChild, 'bg-primary');
+    } finally {
+      cleanup();
+      useViewerStore.setState(original, true);
+    }
+  });
+
+  it('resolves each active CodeMirror theme against compiled viewer CSS without test candidates (#13812)', async () => {
+    const from = fileURLToPath(new URL('../../ui-drift-test-entry.css', import.meta.url));
+    const input = [
+      '@import "./index.css";',
+      '@source not "./**/*.test.{ts,tsx}";',
+      '@source not "./**/__tests__";',
+      '@source not "./test";',
+    ].join('\n');
+    const { root: productionCss } = await postcss([tailwind()]).process(input, { from });
+    // Tailwind would emit this test-only utility if it scanned this file.
+    assert.doesNotMatch(productionCss.toString(), /z-index: 1234567\b/, 'omits test-only z-[1234567]');
+    const html = document.documentElement;
+    const originalDark = html.classList.contains('dark');
+    const originalTheme = html.getAttribute('data-theme');
+
+    try {
+      for (const theme of ['light', 'dark']) {
+        html.classList.toggle('dark', theme === 'dark');
+        html.setAttribute('data-theme', theme);
+        const ui = render(<CodeEditor value="console.log(1)" onChange={() => {}} />);
+        const editor = ui.querySelector('.cm-editor');
+        assert.ok(editor);
+
+        const injectedStyles = [
+          ...[...document.querySelectorAll('style')].map((style) => style.textContent ?? ''),
+          ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
+        ].join('\n');
+        const activeRules: string[] = [];
+        postcss.parse(injectedStyles).walkRules((rule) => {
+          const scopedClasses = [...rule.selector.matchAll(/\.(ͼ[\w]+)/g)].map((match) => match[1]);
+          if (scopedClasses.some((name) => editor.classList.contains(name))) activeRules.push(rule.toString());
+        });
+        const css = activeRules.join('\n');
+        const gutter = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
+        assert.ok(activeRules.some((rule) => rule.includes('.cm-activeLineGutter') && rule.includes(`color: var(${gutter})`)));
+        assert.match(css, /var\(--color-foreground\)/);
+        assert.match(css, /var\(--color-popover\)/);
+        assert.match(css, /var\(--ifl-ink-3\)/);
+        assert.match(css, /var\(--ifl-line-strong\)/);
+
+        const rootVariables = new Set<string>();
+        productionCss.walkRules((rule) => {
+          if (rule.selectors.some((selector) =>
+            /^(?::root|html\b|\.dark\b|\[data-theme)/.test(selector) && html.matches(selector),
+          )) {
+            for (const node of rule.nodes) {
+              if (node.type === 'decl' && node.prop.startsWith('--')) rootVariables.add(node.prop);
+            }
+          }
+        });
+        for (const [, name] of css.matchAll(/var\((--(?:color|ifl)-[\w-]+)/g)) {
+          assert.ok(rootVariables.has(name), `${name} is emitted on the ${theme} viewer root`);
+        }
+        cleanup();
+      }
+    } finally {
+      cleanup();
+      html.classList.toggle('dark', originalDark);
+      if (originalTheme === null) html.removeAttribute('data-theme');
+      else html.setAttribute('data-theme', originalTheme);
+    }
   });
 });

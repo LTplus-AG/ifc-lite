@@ -114,3 +114,67 @@ fn issue_7887_terminal_precedes_logical_and_shape_refusal_on_both_mesh_paths() {
         });
     }
 }
+
+/// #13741: each `check_stopped` site in `product_budget` stops a cancelled
+/// request on its own. `ProductItems::check` is pinned through admission's
+/// entry check; the other three see a token raised after a clean admission,
+/// so no earlier site can stop the product first.
+mod issue_13741 {
+    use super::*;
+    use crate::resource::{with_cancellation, ProgramStop};
+    use crate::Error;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    fn raised() -> Option<Arc<AtomicBool>> {
+        Some(Arc::new(AtomicBool::new(true)))
+    }
+
+    fn cancelled<T: std::fmt::Debug>(result: crate::Result<T>) {
+        assert!(matches!(result, Err(Error::ProgramStopped(ProgramStop::Cancelled))), "{result:?}");
+    }
+
+    /// Admit a wall with two roots under `cancel`, then run `test` on its plan.
+    fn admit_wall(cancel: Option<Arc<AtomicBool>>, test: impl FnOnce(ProductItems, &GeometryRouter, &EntityDecoder)) {
+        let content = model::wall("#160", "#160=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#140,#240));");
+        let mut decoder = EntityDecoder::new(&content);
+        let router = GeometryRouter::new();
+        let wall = decoder.decode_by_id(100).unwrap();
+        let plan = with_cancellation(cancel, || admit_product(&wall, &mut decoder, 2, &router));
+        test(plan, &router, &decoder);
+    }
+
+    /// Admitted with no cancellation: both roots, ready to mesh.
+    fn admitted(test: impl FnOnce(ProductItems, &GeometryRouter, &EntityDecoder)) {
+        admit_wall(None, |plan, router, decoder| {
+            assert_eq!(plan.representations[0].1.len(), 2);
+            test(plan, router, decoder);
+        });
+    }
+
+    #[test]
+    fn admission_entry_check_stops_on_a_cancelled_request() {
+        admit_wall(raised(), |plan, _, _| {
+            assert_eq!(plan.terminal.as_deref(), Some(&ProgramStop::Cancelled));
+            assert!(plan.representations.is_empty(), "the walk ran after the cancel");
+        });
+    }
+
+    #[test]
+    fn strict_admission_stops_on_a_cancelled_request() {
+        admitted(|mut plan, _, _| cancelled(with_cancellation(raised(), || plan.strict())));
+    }
+
+    #[test]
+    fn plan_validation_stops_on_a_cancelled_request() {
+        admitted(|plan, router, decoder| cancelled(with_cancellation(raised(), || plan.validate(router, decoder))));
+    }
+
+    #[test]
+    fn admitted_product_validation_stops_on_a_cancelled_request() {
+        admitted(|plan, router, decoder| {
+            let admitted = plan.into_admitted();
+            admitted.validate(router, decoder).unwrap();
+            cancelled(with_cancellation(raised(), || admitted.validate(router, decoder)));
+        });
+    }
+}

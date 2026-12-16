@@ -1,0 +1,100 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
+
+const source = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
+FILE_NAME('test.ifc','2026-12-16T00:00:00',(''),(''),'test','test','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#3=IFCPROJECT('1CCCCCCCCCCCCCCCCCCCCC',$,'Project',$,$,$,$,$,#4);
+#4=IFCUNITASSIGNMENT((#5));
+#5=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#1=IFCWALL('1AAAAAAAAAAAAAAAAAAAAA',$,'Wall A',$,$,$,$,$,.STANDARD.);
+#2=IFCWALL('1BBBBBBBBBBBBBBBBBBBBB',$,'Wall B',$,$,$,$,$,.STANDARD.);
+#10=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI60'),$);
+#11=IFCPROPERTYSINGLEVALUE('Width',$,IFCPOSITIVELENGTHMEASURE(200.),$);
+#12=IFCPROPERTYSET('1DDDDDDDDDDDDDDDDDDDDD',$,'Pset_WallCommon',$,(#10,#11));
+#13=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEEEE',$,$,$,(#1,#2),#12);
+#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL(''),$);
+#31=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
+#32=IFCPROPERTYSET('1HHHHHHHHHHHHHHHHHHHHH',$,'Pset_WallCommon',$,(#30,#31));
+#33=IFCRELDEFINESBYPROPERTIES('1IIIIIIIIIIIIIIIIIIIII',$,$,$,(#1,#2),#32);
+#40=IFCQUANTITYLENGTH('Length',$,$,2.,$);
+#41=IFCELEMENTQUANTITY('1JJJJJJJJJJJJJJJJJJJJJ',$,'Qto_WallBaseQuantities',$,$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('1KKKKKKKKKKKKKKKKKKKKK',$,$,$,(#1,#2),#41);
+#50=IFCQUANTITYLENGTH('Length',$,$,0.,$);
+#51=IFCELEMENTQUANTITY('1LLLLLLLLLLLLLLLLLLLLL',$,'Qto_WallBaseQuantities',$,$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('1MMMMMMMMMMMMMMMMMMMMM',$,$,$,(#1,#2),#51);
+ENDSEC;
+END-ISO-10303-21;`;
+const good = '1DDDDDDDDDDDDDDDDDDDDD';
+const junk = '1HHHHHHHHHHHHHHHHHHHHH';
+const qGood = '1JJJJJJJJJJJJJJJJJJJJJ';
+const qJunk = '1LLLLLLLLLLLLLLLLLLLLL';
+const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
+
+async function fixture(text = source) {
+  const store = await parse(text);
+  const view = new MutablePropertyView(null, 'test');
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+  view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+  const write = () => new TextDecoder().decode(new StepExporter(store, view).export({
+    schema: 'IFC4', applyMutations: true,
+  }).content);
+  return { view, write };
+}
+
+describe('shared namesakes (#13829)', () => {
+  it('narrows only the selected relations and preserves the source records', async () => {
+    const { view, write } = await fixture();
+    view.deletePropertySet(1, 'Pset_WallCommon', { globalId: junk });
+    view.deleteQuantitySet(1, 'Qto_WallBaseQuantities', { globalId: qJunk });
+    const text = write();
+    const result = await parse(text);
+    expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good]);
+    expect(extractPropertiesOnDemand(result, 2).map(s => s.globalId)).toEqual([good, junk]);
+    expect(extractQuantitiesOnDemand(result, 1).map(s => s.globalId)).toEqual([qGood]);
+    expect(extractQuantitiesOnDemand(result, 2).map(s => s.globalId)).toEqual([qGood, qJunk]);
+    for (const line of source.split('\n').filter(line => /^#(?:10|11|12|13|32|41|42|51)=/.test(line))) {
+      expect(text).toContain(line);
+    }
+    expect(text).toMatch(/#33=IFCRELDEFINESBYPROPERTIES\(.*\(#2\),#32\);/);
+    expect(text).toMatch(/#52=IFCRELDEFINESBYPROPERTIES\(.*\(#2\),#51\);/);
+  });
+
+  it('prunes only unreferenced atoms after the last owner leaves', async () => {
+    const { view, write } = await fixture(source.replace('(#30,#31)', '(#30,#31,#11)'));
+    for (const id of [1, 2]) view.deletePropertySet(id, 'Pset_WallCommon', { globalId: junk });
+    const result = await parse(write());
+    for (const id of [30, 31, 32, 33]) expect(result.entityIndex.byId.has(id)).toBe(false);
+    for (const id of [10, 11, 12, 13]) expect(result.entityIndex.byId.has(id)).toBe(true);
+  });
+
+  it('keeps other owners when the removed instances also belong to a type', async () => {
+    const { view, write } = await fixture(source.replace('DATA;', `DATA;
+#60=IFCWALLTYPE('1NNNNNNNNNNNNNNNNNNNNN',$,'Type',$,$,(#12,#32,#41,#51),$,$,$,.STANDARD.);`));
+    view.deletePropertySet(60, 'Pset_WallCommon', { globalId: junk });
+    view.deleteQuantitySet(60, 'Qto_WallBaseQuantities', { globalId: qJunk });
+    const text = write();
+    expect(text).toMatch(/#60=IFCWALLTYPE\(.*\(#12,#41\),/);
+    const result = await parse(text);
+    expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good, junk]);
+    expect(extractQuantitiesOnDemand(result, 1).map(s => s.globalId)).toEqual([qGood, qJunk]);
+  });
+
+  it('exports the live mask after undo and redo, ignoring stale journal entries', async () => {
+    const { view, write } = await fixture();
+    const mutation = view.deletePropertySet(1, 'Pset_WallCommon', { globalId: junk });
+    view.restoreSetOverlay(mutation.setOverlay!.before);
+    expect(extractPropertiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([good, junk]);
+    view.restoreSetOverlay(mutation.setOverlay!.after);
+    expect(extractPropertiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([good]);
+  });
+});

@@ -10,7 +10,8 @@
 import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { ComplexPropertyBudget, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { collectDetachedSets } from './step-detached-sets.js';
+import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
 import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName } from './step-property-set-readers.js';
@@ -24,6 +25,7 @@ import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-typ
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
+  readonly detachedSets: readonly EffectiveChange[];
   readonly renamedOwners: ReadonlySet<number>;
   readonly entityPropMutations: Map<number, Set<string>>;
   readonly entityQuantMutations: Map<number, Set<string>>;
@@ -66,9 +68,7 @@ export function collectPropertyAndQuantitySetMutations(
   ctx: PropertySetContext,
 ): void {
   const { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel } = groups;
-  // `export()` narrowed this through the enclosing `if`, and the caller still
-  // owns that gate: reaching here means the view exists and mutations are
-  // enabled. Named once here rather than asserted at each of the six reads.
+  // The caller already checked that overlay edits are enabled.
   const mutationView = ctx.mutationView as MutablePropertyView;
   // A shared set reached by an edit is only withheld once nothing else is
   // left on it; see `step-pset-copy-on-write.ts` (#5794).
@@ -388,6 +388,7 @@ export function collectPropertyAndQuantitySetMutations(
 
   // Both loops have named every shared relation they reached; only now is it
   // known which of them still relate somebody else.
+  collectDetachedSets(pass, ctx, options, groups, detachments);
   detachments.settle(pass, ctx, { relatedByRel, relDefinesByEntity });
   retainReusedSourceMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.

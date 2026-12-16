@@ -14,6 +14,11 @@ function id(value: unknown, minimum = 1): void { if (typeof value !== 'number' |
 function tuple(value: unknown, length: number): unknown[] { const row = list(value); if (row.length !== length) throw new TypeError('Invalid snapshot row length.'); return row; }
 function optionalText(value: unknown): void { if (value !== undefined) text(value); }
 function optionalEnum(value: unknown): void { if (value !== undefined) id(value, 0); }
+function detached(value: unknown): void {
+  const row = record(value);
+  text(row.name); text(row.globalId);
+  if (!row.globalId.trim() || (row.kind !== 'property' && row.kind !== 'quantity')) throw new TypeError('Invalid detached set.');
+}
 function edit(value: unknown): void {
   const row = record(value);
   if (row.operation !== 'SET' && row.operation !== 'DELETE') throw new TypeError('Invalid snapshot mutation operation.');
@@ -120,6 +125,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
     for (const item of list(created[kind])) { const row = tuple(item, 2); id(row[0]); sets(row[1], kind); }
     for (const item of list(deleted[kind])) { const row = tuple(item, 2); id(row[0]); text(row[1]); }
   }
+  for (const item of list(state.detachedSets ?? [])) { const row = tuple(item, 2); id(row[0]); detached(row[1]); }
   for (const item of list(state.createdEntities)) entity(item);
   for (const item of list(state.tombstones)) id(item);
   for (const item of list(state.aliases)) { const row = tuple(item, 2); id(row[0]); id(row[1]); }
@@ -135,6 +141,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
       for (const item of list(created[kind])) sets(item, kind);
       for (const item of list(deleted[kind])) text(item);
     }
+    for (const row of list(rows.detachedSets ?? [])) detached(row);
     journal(rows.journal);
   }
 }

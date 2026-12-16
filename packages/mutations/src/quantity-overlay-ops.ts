@@ -6,6 +6,7 @@
  * Quantity-set read, write, and undo-removal overlay operations for `MutablePropertyView`.
  */
 
+import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
@@ -17,6 +18,7 @@ import {
 } from './types.js';
 
 export interface QuantityOverlayContext {
+  detachedSets: DetachedSets;
   modelId: string;
   quantityMutations: Map<string, QuantityMutation>;
   quantityKeysByEntity: Map<number, Set<string>>;
@@ -44,7 +46,7 @@ export function readQuantitiesForEntity(
   const seenQsets = new Set<string>();
 
   const baseQsets = baseProvider
-    ? baseProvider(ctx.resolveBaseEntityId(entityId))
+    ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)))
     : ctx.getBaseQuantitiesForEntity(entityId);
   const claims = computeSetClaims(baseQsets, qset => qset.quantities);
 

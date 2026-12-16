@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
 import { overlayChanged, subscribeOverlayChanges } from './overlay-change-tracker.js';
 import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
@@ -24,6 +25,7 @@ export interface ForgottenEntityOverlay {
   typeMutation: EntityTypeMutation | null;
   newPsets: Map<string, PropertySet> | null;
   newQsets: Map<string, QuantitySet> | null;
+  detachedSets?: Map<string, DetachedSet>;
   deletedPsetKeys: string[];
   deletedQsetKeys: string[];
   /** This entity's own records, removed from the append-only `mutationHistory`. */
@@ -35,16 +37,11 @@ export class MutableOverlayState {
   protected quantityTargets: Map<string, readonly [string, string]> = new Map();
   protected propertyMutations: Map<string, PropertyMutation> = new OrderedOverlayMap();
   protected quantityMutations: Map<string, QuantityMutation> = new Map();
-  /**
-   * Secondary indices: entityId → mutation keys for that entity.
-   *
-   * `getForEntity` previously iterated the entire `propertyMutations` /
-   * `quantityMutations` map per pset to find newly-added properties — O(M·P)
-   * per call. These indices keep that step O(M_entity) instead.
-   */
+  /** Index mutation keys by entity to keep reads proportional to its own edits. */
   protected propertyKeysByEntity: Map<number, Set<string>> = new OrderedOverlayMap();
   protected quantityKeysByEntity: Map<number, Set<string>> = new Map();
   protected attributeKeysByEntity: Map<number, Set<string>> = new Map();
+  protected detachedSets: DetachedSets = new Map();
   protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
   protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
   protected newPsets: Map<number, Map<string, PropertySet>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
@@ -276,14 +273,15 @@ export class MutableOverlayState {
       [...(keys ?? [])]
         .filter(owns)
         .map((key): [string, M] => [key, rows.get(key)!]);
+    const detachedGlobalIds = detachedIds(this.detachedSets, entityId, kind, setName);
     return structuredClone(kind === 'property'
       ? {
-        kind, entityId, setName, masked: this.deletedPsets.has(maskKey),
+        kind, entityId, setName, detachedGlobalIds, masked: this.deletedPsets.has(maskKey),
         entries: rowsUnder(this.propertyKeysByEntity.get(entityId), this.propertyMutations),
         created: this.newPsets.get(entityId)?.get(setName) ?? null,
       }
       : {
-        kind, entityId, setName, masked: this.deletedQsets.has(maskKey),
+        kind, entityId, setName, detachedGlobalIds, masked: this.deletedQsets.has(maskKey),
         entries: rowsUnder(this.quantityKeysByEntity.get(entityId), this.quantityMutations),
         created: this.newQsets.get(entityId)?.get(setName) ?? null,
       });
@@ -293,6 +291,7 @@ export class MutableOverlayState {
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
     const { entityId, setName } = copy;
+    restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId);
     const prefix = `${entityId}:${setName}:`;
     const maskKey = `${entityId}:${setName}`;
@@ -319,10 +318,7 @@ export class MutableOverlayState {
     }
   }
 
-  /**
-   * Record the set's overlay state on either side of a whole-set edit on the
-   * mutation it produced, for undo / redo (#5965). `before` is taken first.
-   */
+  /** Capture both sides for undo / redo (#5965). */
   protected stampSetOverlay(mutation: Mutation, before: SetOverlaySnapshot): void {
     this.markOverlayChanged(mutation.entityId);
     mutation.setOverlay = { before, after: this.captureSetOverlay(before.kind, before.entityId, before.setName) };
@@ -344,6 +340,7 @@ export class MutableOverlayState {
       propertyKeysByEntity: this.propertyKeysByEntity,
       quantityKeysByEntity: this.quantityKeysByEntity,
       attributeKeysByEntity: this.attributeKeysByEntity,
+      detachedSets: this.detachedSets,
       deletedPsets: this.deletedPsets,
       deletedQsets: this.deletedQsets,
       newPsets: this.newPsets,

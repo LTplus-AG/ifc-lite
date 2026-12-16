@@ -46,6 +46,17 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
   });
 
+  it('keeps a label connected across metadata while retaining the clause boundary (#13751)', async () => {
+    const conflicts = [
+      'Granitplatte 2 m x 3 m, Dicke:Level 2:30 mm',
+      'Granitplatte 2 m x 3 m, Dicke:Level 2:OG:30 mm',
+      'Granitplatte 2 m x 3 m, Dicke:Level 2:15',
+    ];
+    const compatible = ['Granitplatte 2 m x 3 m, Dicke:Level 2:15 mm', 'Granitplatte Breite:Level 2:60 cm',
+      'Granite slab 2 m x 3 m x 30 mm:Level 2:thick'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
   it('reads a trailing thickness label alongside slab dimensions (#13751)', async () => {
     const conflicts = ['Granitplatte 2 × 3 m, 30 mm dick', 'Granitplatte 2 m x 3 m, Dicke 30 mm'];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));
@@ -65,6 +76,13 @@ describe('sample material names (#13669, #13691)', () => {
 
   it('recognizes a colon-separated slab width as a separate dimension (#13751)', async () => {
     expect(await assigned(['Granitplatte Breite:60 cm'])).toEqual({ 'Granitplatte Breite:60 cm': '11.015' });
+  });
+
+  it('leaves lone width, length and height adjectives outside thickness matching (#13751)', async () => {
+    const measurements = ['wide', 'long', 'high'].flatMap((word) => [
+      `Granite slab 600 mm ${word}`, `Granite slab >600 mm ${word}`,
+    ]);
+    expect(await assigned(measurements)).toEqual(all(measurements, '11.015'));
   });
 
   it('keeps a slab measurement when its name also contains fire-class digits (#13751)', async () => {
@@ -160,6 +178,20 @@ describe('sample material names (#13669, #13691)', () => {
     conflicts.push('Granitplatte 2 m x 3 m, Dicke: ≥ 10');
     const compatible = ['≥ 10 mm', '>= 15 mm', '≤ 15 mm', '< 20 mm', '≥ 1 cm'].map((name) => prefix + name);
     expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('keeps comma-separated bounds on the same slab thickness (#13751)', async () => {
+    const prefix = 'Granitplatte Dicke ';
+    const conflicts = ['≥10 mm, ≤14 mm', '≥10 mm, Dicke ≤14 mm', '≥10 mm, <15 mm', '≥10 mm, ≤14'];
+    const compatible = [
+      '≥10 mm, ≤15 mm', '≥10 mm, Dicke ≤15 mm', '≤15 mm, ≥10 mm',
+      '≥10 mm, Breite ≤14 mm', '≥10 mm, Länge ≤14 mm', '≥10 mm, ≤14 mm wide',
+      '≥10 mm:≤14 mm', '≥10 mm; ≤14 mm',
+    ];
+    const names = (bounds: readonly string[]) => bounds.map((bound) => prefix + bound);
+    expect(await assigned(names([...conflicts, ...compatible]))).toEqual({
+      ...all(names(conflicts), null), ...all(names(compatible), '11.015'),
+    });
   });
 
   it('treats a comparator-prefixed lone length as a bound only when it can be thickness (#13751)', async () => {

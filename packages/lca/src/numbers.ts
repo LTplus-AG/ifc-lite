@@ -49,12 +49,12 @@ const THICKNESS_NOUN = 'thickness|dicke|staerke|epaisseur';
 const THICKNESS_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:(?:${THICKNESS_NOUN}|ep\.?)\s*[:=]?|d\s*=)\s*$`, 'u');
 const COMPARISON = '[<>]=?|[≤≥]';
 const COMPARISON_SUFFIX = new RegExp(String.raw`(${COMPARISON})\s*$`, 'u');
+const CONTINUED_BOUND = new RegExp(String.raw`^\s*,\s*(${COMPARISON})\s*$`, 'u');
 const THICKNESS_BOUND = new RegExp(String.raw`(?:^|[^a-z])(?:${THICKNESS_NOUN}|ep\.?|d)\s*:?\s*(${COMPARISON})\s*$`, 'u');
 const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse|d['’]\s*epaisseur)(?![a-z0-9])`, 'u');
 const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
 const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*(?:${COMPARISON})?\s*$`, 'u');
-const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION})(?![a-z0-9])`, 'u');
-const TRAILING_BOUND_DIMENSION = /^\s+(?:wide|long|high)(?![a-z0-9])/u;
+const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION}|wide|long|high)(?![a-z0-9])`, 'u');
 const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?(?:\s*(${UNITS})(?![a-z0-9²³]))?`, 'gu');
 /** Smoke and droplet grades in a fire class, such as `B-s1, d0`, are independent of slab dimensions. */
 const FIRE_CLASS = /(?<![\p{L}\p{N}])(?:a2|[b-d])\s*-\s*s[1-3](?:\s*(?:[,/-]\s*)?d[0-2])?(?![\p{L}\p{N}])/gu;
@@ -105,6 +105,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
   }));
   const explicit: string[] = [];
   const bounds: ThicknessBound[] = [];
+  let lastBound: RegExpExecArray | undefined;
   let unitless = false;
   for (const [i, m] of found.entries()) {
     const end = m.index + m[0].length;
@@ -115,6 +116,11 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     let bound = THICKNESS_BOUND.exec(before)?.[1];
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
+    // An immediately following comma and comparator can continue the same thickness interval.
+    if (!bound && previous && previous === lastBound &&
+      !TRAILING_OTHER_DIMENSION.test(gap) && !(next && CHAIN_SEPARATOR.test(gap))) {
+      bound = CONTINUED_BOUND.exec(before)?.[1];
+    }
     if (!prefix && !bound) {
       const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
       if (!trailing) continue;
@@ -128,6 +134,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const sharedUnit = prefix || bound ? sharedChainUnit(read, m) : undefined;
     const { mm } = nameNumber(m, sharedUnit);
     if (bound) {
+      lastBound = m;
       if (mm === undefined) unitless = true;
       else bounds.push({ operator: bound, mm: Number(mm) });
       continue;
@@ -149,21 +156,26 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     if (!OTHER_DIMENSION_LABEL.test(before) && !TRAILING_OTHER_DIMENSION.test(after)) {
       const operator = COMPARISON_SUFFIX.exec(before)?.[1];
       if (!operator) inferred.push(mm);
-      else if (!TRAILING_BOUND_DIMENSION.test(after)) bounds.push({ operator, mm: Number(mm) });
+      else bounds.push({ operator, mm: Number(mm) });
     }
   }
   return { explicit, inferred, bounds, unitless };
 }
 
 export function matchesSlabThickness(parts: readonly string[], metadata: readonly boolean[], labels: readonly string[]): boolean {
-  // A bare colon clause is normally an ID, but `thickness:30` or `thickness:≥30` is an incomplete dimension.
-  const relevant = parts.map((part, i) => {
-    if (!metadata[i]) return part;
+  // Drop metadata clauses. The scanner joins the remaining clauses with a single colon.
+  const relevant: string[] = [];
+  for (const [i, part] of parts.entries()) {
+    if (!metadata[i]) {
+      relevant.push(part);
+      continue;
+    }
+    // A bare colon clause is normally an ID, but `thickness:30` or `thickness:≥30` is an incomplete dimension.
     const bare = BARE_DIMENSION.exec(part);
-    if (!bare) return '';
-    const label = `${affirmed(parts[i - 1] ?? '')}:${bare[1]}`;
-    return THICKNESS_LABEL.test(label) || THICKNESS_BOUND.test(label) ? part : '';
-  });
+    if (!bare) continue;
+    const label = `${affirmed(relevant.at(-1) ?? '')}:${bare[1]}`;
+    if (THICKNESS_LABEL.test(label) || THICKNESS_BOUND.test(label)) relevant.push(part);
+  }
   const { explicit, inferred, bounds, unitless } = readSlabThicknesses(relevant);
   if (unitless) return false;
   const requested = explicit.length ? explicit : inferred;

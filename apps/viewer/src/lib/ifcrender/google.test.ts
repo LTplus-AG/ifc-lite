@@ -204,3 +204,27 @@ it('classifies bounded Google diagnostics without reflecting provider data or re
   }
   assert.equal(calls, cases.length);
 });
+
+it('honours HTTP-date retry hints without retrying or accepting arbitrary dates (#13861)', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2037-12-31T23:59:51.500Z'));
+  const cases: [string, number | undefined][] = [
+    ['Fri, 01 Jan 2038 00:00:00 GMT', 9],
+    ['Thu, 31 Dec 2037 23:59:50 GMT', undefined],
+    ['2038-01-01', undefined],
+    ['-1', undefined],
+    ['7', 7],
+  ];
+  let attempts = 0;
+  for (const [header, seconds] of cases) {
+    globalThis.fetch = async () => {
+      attempts++;
+      return new Response(null, { status: 429, headers: { 'Retry-After': header } });
+    };
+    await assert.rejects(generateImage(key, input, signal), (error: Error) => {
+      assert.match(error.message, /quota/);
+      assert.equal(Reflect.get(error, 'seconds'), seconds);
+      return true;
+    });
+  }
+  assert.equal(attempts, cases.length);
+});

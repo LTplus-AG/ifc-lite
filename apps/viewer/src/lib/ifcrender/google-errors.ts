@@ -26,6 +26,12 @@ function records(value: unknown) {
 
 function delay(value: unknown, duration = false) {
   if (typeof value !== 'string') return 0;
+  // Retry-After can also be an absolute HTTP date. Require the canonical
+  // wire format so Date.parse cannot reinterpret malformed numeric hints.
+  if (!duration && value.length === 29) {
+    const date = new Date(value);
+    if (date.toUTCString() === value) return Math.max(0, Math.ceil((date.getTime() - Date.now()) / 1000));
+  }
   const match = (duration ? /^(\d{1,5}(?:\.\d{1,9})?)s$/ : /^(\d{1,5})$/).exec(value);
   const seconds = Math.ceil(Number(match?.[1]));
   return seconds > 0 && seconds <= 86400 ? seconds : 0;

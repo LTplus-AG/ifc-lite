@@ -69,6 +69,5 @@
   1371 packages/geometry/src/geometry-parallel.ts
   1117 packages/geometry/src/geometry.worker.ts
   1318 packages/geometry/src/index.ts
-   882 packages/provenance/src/merge-model.ts
   3589 packages/renderer/src/renderer.ts
   3646 packages/renderer/src/scene.ts

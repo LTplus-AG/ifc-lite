@@ -190,7 +190,7 @@ function packs(t, mode) {
   const registry = async url => {
     const { name, version, tarball } = receipt.evidence.plan.flat().find(row =>
       decodeURIComponent(url) === 'https://registry.npmjs.org/' + row.name + '/' + row.version);
-    assert.ok(writes.flat().includes(name), 'only read back attempted packages');
+    assert.ok(new Set(writes.at(-1)).has(name), 'read back the current batch before starting another');
     const bytes = readFileSync(join(path, 'packs', tarball.path));
     return { name, version, dist: { integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') } };
   };
@@ -255,10 +255,16 @@ test('#13830 9: require all seven exact registry identities and six provenance r
   const seven = await registryEvidence('continue', installed, record);
   assert.equal(seven.length, 7);
   for (const pkg of ['param-runtime', 'wasm-lifecycle']) {
-    await assert.rejects(registryEvidence('continue', installed, url => url.includes(pkg) ? null : record(url)));
+    await assert.rejects(registryEvidence('continue', installed, url => {
+      const row = record(url);
+      return row?.name === '@ifc-lite/' + pkg ? null : row;
+    }));
   }
   await assert.rejects(registryEvidence('continue', installed.slice(1), record));
-  await assert.rejects(registryEvidence('continue', installed, url => url.includes('ifcx/') ? { ...record(url), dist: { integrity } } : record(url)));
+  await assert.rejects(registryEvidence('continue', installed, url => {
+    const row = record(url);
+    return row?.name === '@ifc-lite/ifcx' ? { ...row, dist: { integrity } } : row;
+  }));
   const receipt = { seven, evidence: { plan: [] } };
   await verifyPublished(receipt, '', record);
   await assert.rejects(verifyPublished(receipt, '', url => ({ ...record(url), dist: { integrity: 'other' } })));

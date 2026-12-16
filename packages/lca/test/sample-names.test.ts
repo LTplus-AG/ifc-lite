@@ -137,6 +137,20 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned([materialCode])).toEqual(all([materialCode], null));
   });
 
+  it('keeps a lone slab thickness alongside a percentage (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm 5%', 'Granitplatte 5 % 30 mm'];
+    const compatible = ['Granite slab 15 mm 5%', 'Granitplatte 5 % 15 mm', 'Granite slab 30 x 600 x 600 mm 5%'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('leaves a standalone labelled slab thickness without units for review (#13751)', async () => {
+    const unitless = [
+      'Granite slab thickness 30', 'Granite slab thickness 15', 'Granite slab thickness:15',
+      'Granitplatte Dicke=15', 'Granitplatte 15 mm, 30 dick', 'Dalle en pierre naturelle 15 d’épaisseur',
+    ];
+    expect(await assigned(unitless)).toEqual(all(unitless, null));
+  });
+
   it('leaves explicit slab thickness for review when the dataset only lists unlabelled dimensions (#13751)', async () => {
     const slab = dataset.materials.find((entry) => entry.code === '11.015');
     if (!slab) throw new Error('Expected synthetic natural stone slab');
@@ -147,9 +161,9 @@ describe('sample material names (#13669, #13691)', () => {
         name: { de: 'Natursteinplatte 15 mm x 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle 15 mm x 600 mm x 1200 mm' },
       }],
     });
-    const names = ['Granite slab 15 mm', 'Granite slab 600 mm', 'Granite slab'];
+    const names = ['Granite slab 15 mm', 'Granite slab 600 mm', 'Granite slab thickness 30', 'Granite slab'];
     expect(Object.fromEntries(await assignedAll(matchMaterials, unlabelled, names))).toEqual({
-      'Granite slab 15 mm': null, 'Granite slab 600 mm': null, 'Granite slab': '11.015',
+      'Granite slab 15 mm': null, 'Granite slab 600 mm': null, 'Granite slab thickness 30': null, 'Granite slab': '11.015',
     });
   });
 

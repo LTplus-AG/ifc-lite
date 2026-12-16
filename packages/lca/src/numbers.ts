@@ -63,15 +63,18 @@ const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
 export const STUECK_SUFFIX = String.raw`st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L}{2}|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`;
 /** Whole piece counts. Leave a number in a dimension chain or a steel grade for the normal scanner. */
 const PIECE_COUNT = new RegExp(String.raw`(?<![\p{L}\p{N}.,+-]|\d\s*[x×]\s*)\d+(?:\s+(?:stueck|stk)\.?(?![\p{L}\d])|\s*${STUECK_SUFFIX})`, 'gu');
-/** Mass, load, pressure, volume and area quantities do not supply thickness dimensions. */
 const QUANTITY_NUMBER = String.raw`(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?\s*`;
 const UNIT_END = String.raw`(?![\p{L}\p{N}])`;
-const OTHER_QUANTITY = new RegExp(String.raw`${QUANTITY_NUMBER}(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|[gkm]?pa|(?:${UNITS})[23²³])${UNIT_END}`, 'gu');
+/** Percentages and other non-length quantities do not supply thickness dimensions. */
+const OTHER_QUANTITY = new RegExp(String.raw`${QUANTITY_NUMBER}(?:%|(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|[gkm]?pa|(?:${UNITS})[23²³])${UNIT_END})`, 'gu');
 /** The numeric SI unit `Pa` before folding, where `PA` may be a material code. */
 export const PASCAL_UNIT = new RegExp(`(${QUANTITY_NUMBER})Pa${UNIT_END}`, 'gu');
 /** A chain whose only unit follows its final dimension, such as `x 600 x 600 mm`. */
 const SHARED_CHAIN_TAIL = new RegExp(String.raw`^(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+\s*(${UNITS})(?![a-z0-9²³]|\s*[x×]\s*\d)`, 'u');
-function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[] } {
+const CHAIN_SEPARATOR = /^\s*[x×]\s*$/u;
+const BARE_DIMENSION = /^\s*\d+(?:[.,]\d+)?\s*$/u;
+
+function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[]; unitless: boolean } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
   const text = parts.map((part) => {
     // Type marks are case-sensitive, but a following measurement unit is not.
@@ -86,30 +89,47 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const unit = nominalUnit ?? toleranceUnit;
     return unit ? `${nominal} ${unit}` : measurement;
   }));
-  const explicit = found.flatMap((m, i) => {
+  const explicit: string[] = [];
+  let unitless = false;
+  for (const [i, m] of found.entries()) {
     const end = m.index + m[0].length;
     const previous = found[i - 1];
     const start = previous ? previous.index + previous[0].length : 0;
-    const prefix = THICKNESS_LABEL.test(read.slice(start, m.index));
-    const sharedUnit = prefix && !m[2] && !m[3] ? SHARED_CHAIN_TAIL.exec(read.slice(end))?.[1] : undefined;
-    const { mm } = nameNumber(m, sharedUnit);
-    if (mm === undefined) return [];
-    if (prefix) return [mm];
-
+    const before = read.slice(start, m.index);
+    const prefix = THICKNESS_LABEL.test(before);
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
-    const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
-    if (!trailing) return [];
-    // In `600 mm Dicke 15 mm`, Dicke belongs to the following length.
-    const nextPrefix = next?.[2] ? THICKNESS_LABEL.exec(gap) : null;
-    return nextPrefix && nextPrefix.index < trailing[0].length ? [] : [mm];
-  });
+    if (!prefix) {
+      const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
+      if (!trailing) continue;
+      // In `600 mm Dicke 15 mm`, Dicke labels the following length.
+      const nextPrefix = next?.[2] ? THICKNESS_LABEL.exec(gap) : null;
+      if (nextPrefix && nextPrefix.index < trailing[0].length) continue;
+    }
+    const sharedUnit = prefix && !m[2] && !m[3] ? SHARED_CHAIN_TAIL.exec(read.slice(end))?.[1] : undefined;
+    const { mm } = nameNumber(m, sharedUnit);
+    if (mm !== undefined) {
+      explicit.push(mm);
+      continue;
+    }
+    // A chain without a usable shared unit remains ambiguous. A standalone labelled value needs a unit.
+    const inChain = (previous && CHAIN_SEPARATOR.test(before)) || (next && CHAIN_SEPARATOR.test(gap));
+    if (!m[3] && !inChain) unitless = true;
+  }
   const [only] = found;
   const mm = found.length === 1 ? nameNumber(only).mm : undefined;
   const inferred = mm !== undefined &&
     !OTHER_DIMENSION_LABEL.test(read.slice(0, only.index)) &&
     !TRAILING_OTHER_DIMENSION.test(read.slice(only.index + only[0].length)) ? [mm] : [];
-  return { explicit, inferred };
+  return { explicit, inferred, unitless };
+}
+
+export function authoredSlabThickness(parts: readonly string[], metadata: readonly boolean[]): { values: string[]; unitless: boolean } {
+  // A bare colon clause is normally an ID, but `thickness:30` is an incomplete dimension.
+  const relevant = parts.map((part, i) => metadata[i] &&
+    !(BARE_DIMENSION.test(part) && THICKNESS_LABEL.test(affirmed(parts[i - 1] ?? ''))) ? '' : part);
+  const { explicit, inferred, unitless } = readSlabThicknesses(relevant);
+  return { values: explicit.length ? explicit : inferred, unitless };
 }
 
 /** Explicit thickness takes precedence across translations. A lone unlabelled length can also be the slab thickness. */

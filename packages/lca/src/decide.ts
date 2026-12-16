@@ -11,7 +11,7 @@
 import type { LcaMaterial } from './dataset.js';
 import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
-import { PASCAL_UNIT, STUECK_SUFFIX, slabThicknesses } from './numbers.js';
+import { PASCAL_UNIT, STUECK_SUFFIX, authoredSlabThickness, slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
@@ -125,10 +125,11 @@ export function undecided(
   const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
     names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key))));
   if (stoneSlab) {
-    const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
-    if (requested.length > 0) {
+    const requested = authoredSlabThickness(parts, metadata);
+    if (requested.unitless) return true;
+    if (requested.values.length > 0) {
       const reference = slabThicknesses(...names.map((name) => name.split(':')));
-      if (requested.some((mm) => !reference.includes(mm))) return true;
+      if (requested.values.some((mm) => !reference.includes(mm))) return true;
     }
   }
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));

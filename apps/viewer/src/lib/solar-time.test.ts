@@ -104,3 +104,18 @@ test('reverse playback wraps within daylight and the selected calendar year (#13
     assert.equal(advanceSolarYear(utc, first, -1, '12:00'), Date.parse(`${year}-12-31T12:00Z`));
   }
 });
+
+test('#13845 rollback through midnight keeps each playback interval on its own date', () => {
+  const clock = studyClock({ ...siteState, solarTimeZone: 'America/Goose_Bay' });
+  const instant = (time: string) => Date.parse(`2010-11-07T${time}:00Z`);
+  for (const time of ['04:15', '03:30', '03:00', '02:59', '03:30', '04:15']) {
+    const ms = instant(time);
+    const [start, end] = clock.bounds(ms);
+    assert.ok(start <= ms && ms < end);
+    assert.equal(clock.date(start), clock.date(ms));
+    assert.equal(clock.date(end - 1), clock.date(ms));
+    assert.notEqual(clock.date(start - 1), clock.date(ms));
+    assert.notEqual(clock.date(end), clock.date(ms));
+  }
+  assert.deepEqual(clock.bounds(instant('03:30')), [instant('03:01'), instant('04:00')]);
+});

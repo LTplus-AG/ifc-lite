@@ -64,14 +64,14 @@ function civilClock(formatter: Intl.DateTimeFormat): StudyClock {
     return Date.parse(`${date}T${time}:${parts.get('second')}Z`) - ms;
   }
 
-  function exactInstant(wall: number): number | null {
+  function exactInstant(wall: number, latest = false): number | null {
     // Probe both sides of a transition. Both offsets can match during an
     // overlap, in which case the earlier instant wins.
     const offsets = [offsetAt(wall - MS_PER_DAY), offsetAt(wall), offsetAt(wall + MS_PER_DAY)];
     let match: number | null = null;
     for (const offset of new Set(offsets)) {
       const candidate = wall - offset;
-      if (candidate + offsetAt(candidate) === wall && (match === null || candidate < match)) {
+      if (candidate + offsetAt(candidate) === wall && (match === null || (latest ? candidate > match : candidate < match))) {
         match = candidate;
       }
     }
@@ -95,6 +95,32 @@ function civilClock(formatter: Intl.DateTimeFormat): StudyClock {
     return high;
   }
 
+  function civilBounds(ms: number): [number, number] {
+    const date = read(ms).date;
+    const wall = Date.parse(`${date}T00:00:00Z`);
+    const start = dayStart(wall);
+    const end = dayStart(wall + MS_PER_DAY);
+
+    // A rollback shortly after midnight can briefly enter the next date,
+    // return to this one, then cross midnight a second time (#13845).
+    // Keep the cache and playback within the contiguous span containing ms.
+    const midnight = ms >= end ? end : start;
+    const later = exactInstant(ms >= end ? wall + MS_PER_DAY : wall, true);
+    if (later === null || later === midnight || read(later - 1).date === read(midnight).date) {
+      return [start, end]; // Ordinary repeated hours stay in the same day.
+    }
+    if (ms >= later) return [later, end];
+    let low = midnight;
+    let high = later - 1;
+    const firstDate = read(midnight).date;
+    while (high - low > 1) {
+      const mid = Math.floor((high + low) / 2);
+      if (read(mid).date === firstDate) low = mid;
+      else high = mid;
+    }
+    return ms >= end ? [high, later] : [start, high];
+  }
+
   let lastBounds: [number, number] | undefined;
   return {
     date: (ms) => read(ms).date,
@@ -105,8 +131,7 @@ function civilClock(formatter: Intl.DateTimeFormat): StudyClock {
     },
     bounds: (ms) => {
       if (!lastBounds || ms < lastBounds[0] || ms >= lastBounds[1]) {
-        const wall = Date.parse(`${read(ms).date}T00:00:00Z`);
-        lastBounds = [dayStart(wall), dayStart(wall + MS_PER_DAY)];
+        lastBounds = civilBounds(ms);
       }
       return [...lastBounds];
     },

@@ -2,9 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Property, PropertySet, PropertyValueType } from '@ifc-lite/data';
+import type { Property, PropertySet, PropertyValueType, QuantitySet } from '@ifc-lite/data';
 import type { PropertyValue } from './types.js';
-import type { PropertyExtractor } from './mutable-property-view.js';
+import type { MutablePropertyView } from './mutable-property-view.js';
+
+/** Function type for on-demand property extraction. */
+export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, occurrenceId?: number) => Array<{
+  name: string;
+  globalId?: string;
+  properties: Array<{ expressId?: number; name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;
+  predefined?: true;
+}>;
+
+/** Function type for on-demand quantity extraction. */
+export type QuantityExtractor = (entityId: number, view: MutablePropertyView, occurrenceId: number) => QuantitySet[];
+/** A set the view's quantity base reads differently from the file (a refreshed `Qto_*` of an edited element). */
+export type QuantityBaseRevision = { readonly entityId: number; readonly setName: string };
 
 /** An on-demand extractor's answer as `PropertySet[]` (`globalId` defaults to an empty string). */
 export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): PropertySet[] {

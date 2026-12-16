@@ -2,10 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Property-set read and write overlay operations for `MutablePropertyView`.
- */
-
+/** Property-set reads and writes for MutablePropertyView. */
+import { attached, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
@@ -18,6 +16,7 @@ import {
 export type OverlayPropertySet = PropertySet & { renamedFrom?: string };
 
 export interface PropertyOverlayContext {
+  detachedSets: DetachedSets;
   modelId: string;
   propertyMutations: Map<string, PropertyMutation>;
   propertyTargets: Map<string, readonly [string, string]>;
@@ -58,7 +57,7 @@ export function readPropertiesForEntity(
   const result: OverlayPropertySet[] = [];
   const seenPsets = new Set<string>();
   const basePsets = baseProvider
-    ? baseProvider(ctx.resolveBaseEntityId(entityId))
+    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)))
     : ctx.getBasePropertiesForEntity(entityId);
 
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();

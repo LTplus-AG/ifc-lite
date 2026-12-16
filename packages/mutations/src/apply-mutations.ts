@@ -31,8 +31,8 @@ export interface MutationApplyTarget {
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
-  deletePropertySet(entityId: number, psetName: string): unknown;
-  deleteQuantitySet(entityId: number, qsetName: string): unknown;
+  deletePropertySet(entityId: number, psetName: string, options?: { globalId?: string }): unknown;
+  deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
   setQuantity(
     entityId: number,
@@ -192,13 +192,13 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          target.deletePropertySet(mutation.entityId, mutation.psetName);
+          target.deletePropertySet(mutation.entityId, mutation.psetName, { globalId: mutation.setGlobalId });
         }
         break;
 
       case 'DELETE_QUANTITY_SET':
         if (mutation.psetName) {
-          target.deleteQuantitySet(mutation.entityId, mutation.psetName);
+          target.deleteQuantitySet(mutation.entityId, mutation.psetName, { globalId: mutation.setGlobalId });
           // The marker is recorded even when this view cannot SEE the base
           // set, unlike the live path. `deleteQuantitySet` only masks a set
           // the quantity extractor reports, and that extractor is opt-in
@@ -208,7 +208,7 @@ export function applyMutationsBatch(
           // later export regenerate a set the user removed. An inert marker
           // on a set that does not exist costs a row in the change list;
           // losing the deletion costs the user's edit.
-          markQuantitySetDeleted(mutation.entityId, mutation.psetName);
+          if (mutation.setGlobalId === undefined) markQuantitySetDeleted(mutation.entityId, mutation.psetName);
         }
         break;
 

@@ -51,7 +51,7 @@ function editedIds(state: OverlaySnapshot): Set<number> {
   return new Set([
     ...structuralIds(state), ...state.attributeKeysByEntity.keys(),
     ...state.propertyKeysByEntity.keys(), ...state.quantityKeysByEntity.keys(),
-    ...state.newPsets.keys(), ...state.newQsets.keys(),
+    ...state.detachedSets.keys(), ...state.newPsets.keys(), ...state.newQsets.keys(),
     ...Array.from(state.deletedPsets, setTarget), ...Array.from(state.deletedQsets, setTarget),
   ]);
 }
@@ -61,6 +61,9 @@ function modifiedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Se
   const rows = property ? state.propertyMutations : state.quantityMutations;
   const targets = property ? state.propertyTargets : state.quantityTargets;
   const result = new Set(property ? state.deletedPsets : state.deletedQsets);
+  for (const [id, rows] of state.detachedSets) {
+    for (const row of rows.values()) if (row.kind === kind) result.add(id + ':' + row.name);
+  }
   for (const [id, sets] of property ? state.newPsets : state.newQsets) {
     for (const name of sets.keys()) result.add(id + ':' + name);
   }
@@ -112,6 +115,7 @@ function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): Ove
     propertyKeysByEntity: unionIndexes(other.propertyKeysByEntity, preferred.propertyKeysByEntity),
     quantityKeysByEntity: unionIndexes(other.quantityKeysByEntity, preferred.quantityKeysByEntity),
     attributeKeysByEntity: unionIndexes(other.attributeKeysByEntity, preferred.attributeKeysByEntity),
+    detachedSets: unionBuckets(other.detachedSets, preferred.detachedSets),
     deletedPsets: setUnion(other.deletedPsets, preferred.deletedPsets),
     deletedQsets: setUnion(other.deletedQsets, preferred.deletedQsets),
     newPsets: unionBuckets(other.newPsets, preferred.newPsets),

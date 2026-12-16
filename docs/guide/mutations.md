@@ -62,6 +62,26 @@ Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. 
 
 The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
 
+### Detaching one of several same-named sets
+
+Pass the source set's `globalId` from `view.getForEntity(entityId)` or
+`view.getQuantitiesForEntity(entityId)` to remove only that instance from the
+selected element. Omitting the option removes all sets of that name.
+
+```typescript
+view.deletePropertySet(entityId, 'Pset_WallCommon', { globalId: '1HHHHHHHHHHHHHHHHHHHHH' });
+view.deleteQuantitySet(entityId, 'Qto_WallBaseQuantities', { globalId: '1LLLLLLLLLLLLLLLLLLLLL' });
+```
+
+The kind, name and GlobalId must all match. An empty GlobalId is rejected.
+A full STEP export keeps the other sets and their GlobalIds. Other elements
+sharing the detached set retain it. The exporter removes an empty relationship
+and drops the set and its members only when unreferenced.
+
+The journal and effective changes expose the selected identifier as
+`setGlobalId`. Use a full STEP export for this operation. Name-based layer
+components cannot express a selective removal, so `changeSetToOps` rejects it.
+
 ### Changing a property's declared IFC type
 
 The fifth argument is the property's `PropertyValueType`. Most of its members

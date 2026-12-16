@@ -10,6 +10,7 @@ import {
   probeLandXmlAlignmentAtDistanceWithApi,
   probeLandXmlAlignmentAtStationWithApi,
 } from './landXmlAlignmentWasm.js';
+import { dedicatedWorkerScope } from '../../workers/dedicatedWorkerScope.js';
 
 type ProbeRequest = {
   buffer: LandXmlSourceBuffer;
@@ -19,10 +20,7 @@ type ProbeRequest = {
   offsetRight: number;
 };
 
-const workerScope = self as unknown as {
-  onmessage: ((event: MessageEvent<ProbeRequest>) => void) | null;
-  postMessage(message: unknown): void;
-};
+const workerScope = dedicatedWorkerScope<ProbeRequest>();
 
 workerScope.onmessage = async (event: MessageEvent<ProbeRequest>): Promise<void> => {
   try {

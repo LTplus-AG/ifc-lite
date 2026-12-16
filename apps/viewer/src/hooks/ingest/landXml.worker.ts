@@ -13,11 +13,9 @@ import { streamLandXmlBlobWithSink } from './landXmlBlobStreamDriver.js';
 import { parseLandXmlSourceWithApi } from './landXmlWasm.js';
 import type { LandXmlPreflightComponent } from './landXmlStreamPreflight.js';
 import type { LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions.js';
+import { dedicatedWorkerScope } from '../../workers/dedicatedWorkerScope.js';
 
-const workerScope = self as unknown as {
-  onmessage: ((event: MessageEvent<LandXmlSourceBuffer | LandXmlBlobWorkerRequest | LandXmlWorkerContinue>) => void) | null;
-  postMessage(message: unknown, transfer?: Transferable[]): void;
-};
+const workerScope = dedicatedWorkerScope<LandXmlSourceBuffer | LandXmlBlobWorkerRequest | LandXmlWorkerContinue>();
 
 interface LandXmlBlobWorkerRequest {
   file: Blob;

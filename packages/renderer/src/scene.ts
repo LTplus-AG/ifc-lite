@@ -42,15 +42,9 @@ import { hostsOtherEntities } from './mesh-entity-hosting.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { IndividualMeshFrame } from './individual-mesh-upload.js';
 import { BATCH_CONSTANTS } from './constants.js';
-import {
-  type BoundingBox,
-  type RaycastHit,
-  prepareRayDirInv,
-  raycastBoundingBoxes,
-  raycastTriangles,
-  rayIntersectsBox,
-} from './scene-raycaster.js';
-import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
+import type { BoundingBox, RaycastHit } from './scene-raycaster.js';
+import type { RectangleRteFrame } from './scene-rect-select.js';
+import { raycastScene, selectSceneRect } from './scene-selection.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
@@ -3615,59 +3609,8 @@ export class Scene {
     isolatedIds?: Set<number> | null,
     clip?: PickClipState | null
   ): RaycastHit | null {
-    const { rayDirInv, rayDirSign } = prepareRayDirInv(rayDir);
-
-    // When geometry data has been released, use bounding-box-only raycast.
-    if (this.geometryReleased) {
-      const boxes = this.snapshots.visibleSelectionBoxes(this.boundingBoxes, this.meshDataMap, this.instancedEntityMap, this.instancedTemplates, this.instancedTemplateCpu);
-      const cpu = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, boxes, hiddenIds, isolatedIds, clip);
-      return this.instancedVisible ? this.gpuBatches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpu;
-    }
-
-    // Full triangle-level raycast with bounding-box pre-filter
-    const flatHit = raycastTriangles(
-      rayOrigin,
-      rayDir,
-      rayDirInv,
-      rayDirSign,
-      this.meshDataMap,
-      (id) => this.getEntityBoundingBox(id),
-      hiddenIds,
-      isolatedIds,
-      clip,
-    );
-
-    // Instanced-only occurrences live in the shard, not meshDataMap, so the CPU
-    // pick fallback would miss them. Materialize triangles lazily ONLY for
-    // entities whose world AABB the ray actually hits (never the whole instanced
-    // population), then return whichever hit is closer. (#1238 review)
-    let instancedHit: RaycastHit | null = null;
-    if (this.instancedEntityMap.size > 0) {
-      const instancedMap = new Map<number, MeshData[]>();
-      for (const eid of this.instancedEntityMap.keys()) {
-        if (!isEntityVisible(eid, hiddenIds, isolatedIds)) continue;
-        const bounds = this.getInstancedEntityBounds(eid);
-        if (!bounds || !rayIntersectsBox(rayOrigin, rayDirInv, rayDirSign, bounds)) continue;
-        const pieces = this.getInstancedMeshDataPieces(eid, this.snapshots.directHiddenModelIndices());
-        if (pieces && pieces.length > 0) instancedMap.set(eid, pieces);
-      }
-      if (instancedMap.size > 0) {
-        instancedHit = raycastTriangles(
-          rayOrigin,
-          rayDir,
-          rayDirInv,
-          rayDirSign,
-          instancedMap,
-          (id) => this.getInstancedEntityBounds(id),
-          hiddenIds,
-          isolatedIds,
-          clip,
-        );
-      }
-    }
-
-    const cpuHit = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : (flatHit ?? instancedHit);
-    return this.instancedVisible ? this.gpuBatches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip) : cpuHit;
+    return raycastScene(this, this.instancedVisible ? this.gpuBatches : null,
+      rayOrigin, rayDir, hiddenIds, isolatedIds, clip);
   }
 
   /**
@@ -3697,28 +3640,7 @@ export class Scene {
     clip?: PickClipState | null,
     rte?: RectangleRteFrame | null,
   ): Set<number> {
-    // After release the cache is already the complete set; before it, boxes are
-    // computed lazily, so make sure every entity that still has mesh data has
-    // one. Same authoritative id set pick() uses, so colour-fused fillers whose
-    // id lives only in per-vertex entityIds are not skipped (#1358).
-    // Cost shape: `getEntityBoundingBox` walks every vertex of an entity on a
-    // miss and memoises into `boundingBoxes`, so the scan is O(total vertices)
-    // but one-time — it is the same cache the CPU raycast path warms, and every
-    // later drag only pays the O(entities) box loop below. Earlier picks do not
-    // necessarily prime all of it, though: the raycast path applies the
-    // hiddenIds/isolatedIds filters *before* it calls getEntityBoundingBox (see
-    // raycastTriangles in scene-raycaster.ts), so under isolation the first
-    // Ctrl+drag can still scan entities no click ever reached.
-    if (!this.geometryReleased) {
-      for (const expressId of this.getAllMeshDataExpressIds()) {
-        this.getEntityBoundingBox(expressId);
-      }
-    }
-
-    const boxes = this.snapshots.visibleSelectionBoxes(this.boundingBoxes, this.meshDataMap, this.instancedEntityMap, this.instancedTemplates, this.instancedTemplateCpu);
-    const rect = { x0, y0, x1, y1 };
-    const selected = selectBoundingBoxesInRect(boxes, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
-    if (this.instancedVisible) this.gpuBatches.selectRectInto(selected, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
-    return selected;
+    return selectSceneRect(this, this.instancedVisible ? this.gpuBatches : null,
+      x0, y0, x1, y1, viewportWidth, viewportHeight, viewProj, hiddenIds, isolatedIds, clip, rte);
   }
 }

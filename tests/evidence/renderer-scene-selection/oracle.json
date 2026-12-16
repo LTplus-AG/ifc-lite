@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-selection.ts",
+  "mutation": "tests/evidence/renderer-scene-selection/instance-tie.oracle.patch",
+  "test": "packages/renderer/src/scene-instanced-model-scope.test.ts",
+  "why": "An instanced hit must be strictly nearer to displace the flat hit. An equal distance must preserve the flat entity and its model."
+}

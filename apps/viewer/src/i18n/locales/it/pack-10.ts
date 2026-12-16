@@ -230,6 +230,7 @@ export const pack10It = {
   'clashPanel.viewSectionLabel': 'Vista ed esportazione',
   'clashPanel.listOnly.enter': 'Solo elenco',
   'clashPanel.listOnly.exit': 'Mostra riepilogo e filtri',
+  'clashPanel.listOnly.noStatuses': 'Nessuno stato selezionato',
   'clashPanel.rerunTooltip': 'Esegui di nuovo il rilevamento sull’intero modello',
   'clashPanel.rerunTooltipMatrix': 'Esegui di nuovo l’insieme di regole attive',
   'clashPanel.rerunTooltipPreset': 'Esegui di nuovo la regola «{name}»',

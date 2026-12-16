@@ -326,7 +326,9 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   // The setup, quality gates, filters and exclusions fold into one strip of
   // toggles once a result exists, so the result list gets the vertical room.
   // None is open by default; opening one closes the previous.
-  const [openSection, setOpenSection] = useState<string | null>(null);
+  // In the store so a tour step can open the section holding its anchor.
+  const openSection = useViewerStore((s) => s.clashOpenSection);
+  const setOpenSection = useViewerStore((s) => s.setClashOpenSection);
   // "List only": everything above the list folds into one slim line (per-user preference).
   const [listOnly, setListOnly] = useClashListOnly();
 
@@ -866,11 +868,23 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   ].join(' · ');
   const listOnlyFilters = [
     ...(hideTouching ? [t('clashPanel.hideTouchingLabel')] : []),
-    ...(statusFilter.size < CLASH_REVIEW_STATUSES.length
-      ? [CLASH_REVIEW_STATUSES.filter((st) => statusFilter.has(st)).map((st) => t(REVIEW_STATUS[st].labelKey)).join('/')]
-      : []),
+    ...(statusFilter.size === 0
+      ? [t('clashPanel.listOnly.noStatuses')]
+      : statusFilter.size < CLASH_REVIEW_STATUSES.length
+        ? [CLASH_REVIEW_STATUSES.filter((st) => statusFilter.has(st)).map((st) => t(REVIEW_STATUS[st].labelKey)).join('/')]
+        : []),
   ];
   const qualitySummary = useQualityGateSummary();
+  const exclusionsList = (
+    <ClashExclusionsList
+      exclusions={exclusions}
+      suppressedCount={suppressedCount}
+      countOf={exclusionCountOf}
+      onSetEnabled={(id, enabled) => applyExclusion(() => setExclusionEnabled(id, enabled))}
+      onRemove={(id) => applyExclusion(() => removeExclusion(id))}
+      onClearAll={() => applyExclusion(clearExclusions)}
+    />
+  );
   const stripSections: ClashStripSection[] = [
     { id: 'detection', label: t('clashPanel.detectionSectionLabel'), content: <div className="space-y-3 border-b border-border p-3">{detectionControls}</div> },
     { id: 'quality', label: t('clashQuality.title'), summary: qualitySummary, content: <ClashQualityGates /> },
@@ -878,16 +892,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     {
       id: 'excluded', label: t('clashPanel.excluded.header'), hidden: exclusions.length === 0,
       summary: suppressedCount > 0 ? t('clashPanel.excluded.countHidden', { count: suppressedCount }) : exclusions.length,
-      content: (
-        <ClashExclusionsList
-          exclusions={exclusions}
-          suppressedCount={suppressedCount}
-          countOf={exclusionCountOf}
-          onSetEnabled={(id, enabled) => applyExclusion(() => setExclusionEnabled(id, enabled))}
-          onRemove={(id) => applyExclusion(() => removeExclusion(id))}
-          onClearAll={() => applyExclusion(clearExclusions)}
-        />
-      ),
+      content: exclusionsList,
     },
   ];
 
@@ -928,10 +933,17 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     >
       {showHelp && <ClashHelp />}
 
-      {/* Before the first run the setup is the only way forward, so it sits open;
-          once a result exists it folds into the section strip below, so the list
-          keeps the height. */}
-      {result == null && <div className="p-3 space-y-3 border-b border-border">{detectionControls}</div>}
+      {/* Before the first run there is no list to make room for: the setup sits
+          open with the quality gates and any saved exclusions, so a gate can be
+          edited and an exclusion disabled before running. Once a result exists all
+          three fold into the section strip below, so the list keeps the height. */}
+      {result == null && (
+        <>
+          <div className="p-3 space-y-3 border-b border-border">{detectionControls}</div>
+          <ClashQualityGates />
+          {exclusions.length > 0 && exclusionsList}
+        </>
+      )}
 
       <ClashModelTagNotice />
 

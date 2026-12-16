@@ -14,7 +14,7 @@
 import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import { loadDemoClashModel } from '../demo-kit';
-import type { TourDefinition } from '../types';
+import type { TourDefinition, ViewerStoreApi } from '../types';
 import { CLASH_FOCUS_MODES } from '@/store/slices/clashSlice.types';
 
 /**
@@ -25,6 +25,18 @@ import { CLASH_FOCUS_MODES } from '@/store/slices/clashSlice.types';
  * Single-tour-at-a-time is guaranteed by the controller.
  */
 let hadClashResultAtTourStart = 0;
+
+/**
+ * Once a result exists the clash panel folds its controls into a section strip,
+ * and "list only" folds the summary too. A step whose anchor sits in a folded
+ * section leaves list-only and opens that section (or, with null, only leaves
+ * list-only), so the anchor is mounted when the step resolves it.
+ */
+function revealClashControls(store: ViewerStoreApi, section: 'detection' | 'filters' | null): void {
+  const s = store.getState();
+  s.setClashListOnly(false);
+  if (section) s.setClashOpenSection(section);
+}
 
 export const CLASH_TOUR: TourDefinition = {
   id: 'clash',
@@ -65,6 +77,10 @@ export const CLASH_TOUR: TourDefinition = {
       arm: (state, ctx) => {
         ctx.baseline.clashRunSeq = state.clashRunSeq;
       },
+      // With a result already present the run controls sit in the folded Detection section.
+      prepare: (store) => {
+        if (store.getState().clashResult) revealClashControls(store, 'detection');
+      },
       gate: {
         predicate: (s, ctx) => s.clashRunSeq > ctx.baseline.clashRunSeq && !s.clashRunning,
         // Large models legitimately take a while to check.
@@ -79,6 +95,7 @@ export const CLASH_TOUR: TourDefinition = {
       placement: 'left',
       title: 'Read the results',
       body: 'The summary counts every clash by severity. Severity comes from the element-type pair, not from how deep the overlap is.',
+      prepare: (store) => revealClashControls(store, null),
     },
     {
       id: 'zoom-to-clash',
@@ -132,6 +149,7 @@ export const CLASH_TOUR: TourDefinition = {
       arm: (state, ctx) => {
         ctx.baseline.focusModeIdx = CLASH_FOCUS_MODES.indexOf(state.clashFocusMode);
       },
+      prepare: (store) => revealClashControls(store, 'filters'),
       gate: {
         predicate: (s, ctx) => CLASH_FOCUS_MODES.indexOf(s.clashFocusMode) !== ctx.baseline.focusModeIdx,
       },
@@ -144,6 +162,7 @@ export const CLASH_TOUR: TourDefinition = {
       placement: 'left',
       title: 'Hand it off',
       body: 'BCF topic files the focused clash with a snapshot. Clear removes the highlights when you are done.',
+      prepare: (store) => revealClashControls(store, 'filters'),
     },
   ],
 };

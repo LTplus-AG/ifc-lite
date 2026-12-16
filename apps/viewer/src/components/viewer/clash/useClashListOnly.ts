@@ -2,22 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useState } from 'react';
-import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
+import { useViewerStore } from '@/store';
 
-/** localStorage key, namespaced like the other `ifc-lite:` panel preferences. */
-export const CLASH_LIST_ONLY_KEY = 'ifc-lite:clash:list-only';
+/** Re-exported so callers and tests keep one spelling of the key; it lives with the store field it backs. */
+export { CLASH_LIST_ONLY_KEY } from '@/store/slices/clashSlice';
 
 /**
  * "List only" mode of the clash panel: everything between the header and the
- * result list folds into one slim line. The choice is a per-user preference,
- * so it survives a reload and a re-run.
+ * result list folds into one slim line. The choice is a per-user preference in
+ * the store (persisted by `setClashListOnly`), so it survives a reload and a
+ * re-run, and a tour step can leave it to reach a folded anchor.
  */
 export function useClashListOnly(): [boolean, (next: boolean) => void] {
-  const [listOnly, setListOnly] = useState(() => safeStorageGet(CLASH_LIST_ONLY_KEY) === '1');
-  const change = useCallback((next: boolean) => {
-    setListOnly(next);
-    safeStorageSet(CLASH_LIST_ONLY_KEY, next ? '1' : '0');
-  }, []);
-  return [listOnly, change];
+  const listOnly = useViewerStore((s) => s.clashListOnly);
+  const setListOnly = useViewerStore((s) => s.setClashListOnly);
+  return [listOnly, setListOnly];
 }

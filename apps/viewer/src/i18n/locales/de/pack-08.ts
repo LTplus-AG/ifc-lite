@@ -177,6 +177,7 @@ export const pack08De = {
   'clashPanel.viewSectionLabel': 'Ansicht und Export',
   'clashPanel.listOnly.enter': 'Nur Liste',
   'clashPanel.listOnly.exit': 'Zusammenfassung und Filter zeigen',
+  'clashPanel.listOnly.noStatuses': 'Kein Status ausgewählt',
   'clashPanel.rerunTooltip': 'Prüfung für das ganze Modell erneut ausführen',
   'clashPanel.rerunTooltipMatrix': 'Aktivierten Regelsatz erneut ausführen',
   'clashPanel.rerunTooltipPreset': 'Regel „{name}“ erneut ausführen',

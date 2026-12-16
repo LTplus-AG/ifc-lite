@@ -17,6 +17,7 @@ import type { Clash, ClashResult } from '@ifc-lite/clash';
 import { typeAnyExclusion } from '@/lib/clash/exclusions';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
+import { CLASH_TOUR } from '@/lib/tours/tours/clash';
 import { ClashPanel } from './ClashPanel.js';
 
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 800, configurable: true });
@@ -127,6 +128,19 @@ describe('Clash panel keeps the list roomy once results exist', () => {
     assert.ok(!ui.querySelector('[data-clash-section-strip]'), 'no strip before the first run');
   });
 
+  it('shows the quality gates and saved exclusions with the setup before the first run', async () => {
+    const rule = typeAnyExclusion('IfcDoor');
+    const ui = await mount({ clashResult: null, clashExclusions: [rule] });
+    assert.match(text(ui), /Configure quality gates/, 'gates are editable before a run');
+    assert.match(text(ui), /IfcDoor/, 'the saved exclusion is listed before a run');
+    const box = ui.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label*="IfcDoor"]');
+    assert.ok(box, 'the exclusion has its enable checkbox');
+    assert.equal(box!.checked, true);
+    click(box!);
+    const saved = useViewerStore.getState().clashExclusions.find((r) => r.id === rule.id);
+    assert.equal(saved?.enabled, false, 'the exclusion can be disabled before the first run');
+  });
+
   it('moves the solid status line behind the view toggle', async () => {
     const ui = await mount({ clashSelectedId: 'c1', clashSolidStatus: 'solid', clashSolidVolumeM3: 0.5 });
     assert.ok(!ui.querySelector('[data-testid="clash-solid-status"]'), 'folded by default');
@@ -170,9 +184,36 @@ describe('Clash panel list-only mode', () => {
     assert.equal(stored(), '0');
   });
 
+  it('names an empty status filter instead of showing nothing', async () => {
+    const ui = await mount({ clashStatusFilter: new Set() });
+    click(listOnlyButton(ui)!);
+    assert.match(text(ui.querySelector('[data-clash-list-only]')!), /No statuses selected/);
+  });
+
   it('names the active filters in the slim line', async () => {
     const ui = await mount({ clashHideTouching: true });
     click(listOnlyButton(ui)!);
     assert.match(text(ui.querySelector('[data-clash-list-only]')!), /Hide touching/);
+  });
+});
+
+describe('Clash tour reaches controls the panel folds', () => {
+  const step = (id: string) => CLASH_TOUR.steps.find((st) => st.id === id);
+
+  it('leaves list-only and opens View and export for the focus-mode and BCF steps', async () => {
+    for (const id of ['focus-mode', 'bcf-handoff']) {
+      useViewerStore.setState({ clashResult: RESULT, clashListOnly: true, clashOpenSection: null });
+      await step(id)?.prepare?.(useViewerStore);
+      assert.equal(useViewerStore.getState().clashListOnly, false, `${id}: list-only left`);
+      assert.equal(useViewerStore.getState().clashOpenSection, 'filters', `${id}: View and export opened`);
+    }
+  });
+
+  it('leaves list-only for the summary step, and opens Detection for a re-run', async () => {
+    useViewerStore.setState({ clashResult: RESULT, clashListOnly: true, clashOpenSection: null });
+    await step('read-summary')?.prepare?.(useViewerStore);
+    assert.equal(useViewerStore.getState().clashListOnly, false);
+    await step('run-detection')?.prepare?.(useViewerStore);
+    assert.equal(useViewerStore.getState().clashOpenSection, 'detection');
   });
 });

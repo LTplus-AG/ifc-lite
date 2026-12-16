@@ -30,6 +30,7 @@ export const pack10Ru = {
   "clashPanel.viewSectionLabel": "Вид и экспорт",
   "clashPanel.listOnly.enter": "Только список",
   "clashPanel.listOnly.exit": "Показать сводку и фильтры",
+  "clashPanel.listOnly.noStatuses": "Статусы не выбраны",
   "clashPanel.rerunTooltip": "Перезапустить поиск коллизий во всей модели",
   "clashPanel.rerunTooltipMatrix": "Перезапустить включённый набор правил",
   "clashPanel.rerunTooltipPreset": "Перезапустить правило \"{name}\"",

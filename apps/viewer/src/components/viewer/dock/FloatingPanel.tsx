@@ -82,25 +82,37 @@ export function FloatingPanel({
   const gestureCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => gestureCleanupRef.current?.(), []);
 
-  // Maximize fills the free-floating area (the window below the toolbar);
-  // restore puts the panel back where it was. Any drag or resize ends it.
-  const [restoreRect, setRestoreRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  // Maximize fills the free-floating area (the window below the toolbar) and
+  // follows it while the window is resized; restore puts back the rect AND the
+  // snap mode the panel had. A snap button, drag or resize ends it.
+  const [restore, setRestore] = useState<Pick<FloatingPanelState, 'x' | 'y' | 'w' | 'h' | 'snap'> | null>(null);
+  const maximized = restore !== null;
+  const areaTop = area?.top ?? 0;
+  const areaWidth = area?.width ?? null;
+  const areaHeight = area?.height ?? null;
   const toggleMaximize = () => {
-    const el = ref.current;
-    if (restoreRect) {
-      onRect(restoreRect);
-      setRestoreRect(null);
+    if (restore) {
+      onRect({ x: restore.x, y: restore.y, w: restore.w, h: restore.h });
+      if (restore.snap !== 'free') onSnap(restore.snap);
+      setRestore(null);
       return;
     }
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
-    setRestoreRect({ x: rect.left - (parent?.left ?? 0), y: rect.top - (parent?.top ?? 0), w: rect.width, h: rect.height });
-    const width = area?.width ?? window.innerWidth;
-    const top = area?.top ?? 0;
+    setRestore({ x: panel.x, y: panel.y, w: panel.w, h: panel.h, snap: panel.snap });
     if (panel.snap !== 'free') onSnap('free');
-    onRect({ x: 0, y: top, w: width, h: (area?.height ?? window.innerHeight) - top });
   };
+  // While maximized, the rect is derived from the current area, so enlarging the
+  // window enlarges the panel. Writes only on a difference, so the store update
+  // this causes cannot re-trigger it.
+  useEffect(() => {
+    if (!maximized) return;
+    const target = {
+      x: 0,
+      y: areaTop,
+      w: areaWidth ?? window.innerWidth,
+      h: (areaHeight ?? window.innerHeight) - areaTop,
+    };
+    if (panel.x !== target.x || panel.y !== target.y || panel.w !== target.w || panel.h !== target.h) onRect(target);
+  }, [maximized, areaTop, areaWidth, areaHeight, panel.x, panel.y, panel.w, panel.h, onRect]);
 
   // Drag by the header: snapped windows convert to free-float at their current
   // on-screen rect first, so they don't jump.
@@ -110,14 +122,17 @@ export function FloatingPanel({
     if (!el) return;
     e.preventDefault();
     onFocus();
-    setRestoreRect(null);
 
     const rect = el.getBoundingClientRect();
     const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
-    const startX = rect.left - (parent?.left ?? 0);
+    // Dragging a maximized panel ends maximize at its normal size, with the grab
+    // point kept at the same fraction of the title bar, so it moves at once.
+    const w = restore ? restore.w : rect.width;
+    const h = restore ? restore.h : rect.height;
+    const grabFraction = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+    const startX = restore ? e.clientX - (parent?.left ?? 0) - grabFraction * w : rect.left - (parent?.left ?? 0);
     const startY = rect.top - (parent?.top ?? 0);
-    const w = rect.width;
-    const h = rect.height;
+    setRestore(null);
     const maxX = Math.max(0, (el.offsetParent as HTMLElement | null ? (el.offsetParent as HTMLElement).clientWidth : window.innerWidth) - w);
     // Never above the toolbar bottom: a header dropped under the z-50 toolbar
     // could not be grabbed again (#5957).
@@ -151,7 +166,7 @@ export function FloatingPanel({
     e.preventDefault();
     e.stopPropagation();
     onFocus();
-    setRestoreRect(null);
+    setRestore(null);
     const rect = el.getBoundingClientRect();
     const startW = rect.width;
     const startH = rect.height;
@@ -196,7 +211,7 @@ export function FloatingPanel({
       type="button"
       data-no-drag
       title={label}
-      onClick={() => onSnap(zone)}
+      onClick={() => { setRestore(null); onSnap(zone); }}
       className={cn(
         'h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors',
         panel.snap === zone && 'bg-muted text-primary',
@@ -236,13 +251,13 @@ export function FloatingPanel({
             type="button"
             data-no-drag
             data-floating-maximize
-            title={t(restoreRect ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
-            aria-label={t(restoreRect ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
-            aria-pressed={restoreRect !== null}
+            title={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            aria-label={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            aria-pressed={maximized}
             onClick={toggleMaximize}
             className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
           >
-            {restoreRect ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            {maximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
           <button
             type="button"

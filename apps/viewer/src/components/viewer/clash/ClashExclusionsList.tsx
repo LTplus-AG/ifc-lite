@@ -13,7 +13,6 @@ import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import type { SaveResult } from '@/lib/clash/persistence';
 import type { ClashExclusionKind, ClashExclusionRule } from '@/lib/clash/exclusions';
 
 const EXCLUSION_KIND_LABEL_KEY: Record<ClashExclusionKind, TranslationKey> = {

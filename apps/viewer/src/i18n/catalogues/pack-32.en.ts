@@ -33,6 +33,7 @@ export const pack32En = {
   'clashPanel.viewSectionLabel': 'View and export',
   'clashPanel.listOnly.enter': 'List only',
   'clashPanel.listOnly.exit': 'Show summary and filters',
+  'clashPanel.listOnly.noStatuses': 'No statuses selected',
   'clashPanel.rerunTooltip': 'Re-run detection on the whole model',
   'clashPanel.rerunTooltipMatrix': 'Re-run the enabled rule set',
   'clashPanel.rerunTooltipPreset': 'Re-run rule "{name}"',

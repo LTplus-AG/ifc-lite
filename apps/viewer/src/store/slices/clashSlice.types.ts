@@ -117,6 +117,13 @@ export interface ClashSlice {
   clashHideTouching: boolean;
   /** On-select focus presentation (highlight / isolate / ghost). (#1464) */
   clashFocusMode: ClashFocusMode;
+  /** The clash panel's open folded section ('detection' | 'quality' | 'filters'
+   *  | 'excluded'), or null. In the store so a tour step can open the section
+   *  that holds its anchor. */
+  clashOpenSection: string | null;
+  /** "List only": everything between the panel header and the result list folds
+   *  into one line. A per-user preference, persisted (`CLASH_LIST_ONLY_KEY`). */
+  clashListOnly: boolean;
   /** Built-in + custom rule presets (persisted). */
   clashPresets: ClashPreset[];
   /**
@@ -283,6 +290,8 @@ export interface ClashSlice {
   setClashSortBy: (sortBy: ClashSortBy) => void;
   setClashHideTouching: (hide: boolean) => void;
   setClashFocusMode: (mode: ClashFocusMode) => void;
+  setClashOpenSection: (section: string | null) => void;
+  setClashListOnly: (listOnly: boolean) => void;
   resetClashSettings: () => void;
   setClashSelectedId: (id: string | null) => void;
   setClashHighlightColors: (colors: Map<number, [number, number, number, number]> | null) => void;

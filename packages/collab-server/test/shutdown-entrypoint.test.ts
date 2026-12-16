@@ -27,8 +27,6 @@ import { FilePersistence } from '../src/persistence.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.join(here, '..');
-const repoRoot = path.join(pkgRoot, '..', '..');
-const tsx = path.join(repoRoot, 'node_modules', '.bin', 'tsx');
 
 const ROOM = 'sigterm-room';
 const LATE_CLAIM = 'claimed-just-before-sigterm';
@@ -93,7 +91,10 @@ async function startEntrypoint(dir: string): Promise<Entrypoint> {
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith('COLLAB_')),
   );
-  const proc = spawn(tsx, [path.join(pkgRoot, 'src', 'bin.ts')], {
+  // Signal the entrypoint itself. The tsx CLI supervises a separate process
+  // and can force-kill it if its signal relay acknowledgement is delayed.
+  const proc = spawn(process.execPath, ['--import', 'tsx', path.join(pkgRoot, 'src', 'bin.ts')], {
+    cwd: pkgRoot,
     env: {
       ...env,
       COLLAB_HOST: '127.0.0.1',

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Prove the #13375 extraction preserves the project ID parsed from the spatial section by forcing the hierarchy to report zero.",
+  "key": "packages/server-client/src/data-model-tail.ts",
+  "mutation": "tests/evidence/server-client-data-model-tail/project-id.oracle.patch",
+  "test": "packages/server-client/src/data-model-decoder.decode.test.ts"
+}

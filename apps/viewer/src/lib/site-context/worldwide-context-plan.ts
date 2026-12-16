@@ -23,6 +23,7 @@ import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalRe
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
+import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
 import { modelPlacement } from './site-context-anchor';
 
@@ -242,6 +243,8 @@ export function clearWorldwideContextPlanCache(modelId?: string): void {
     if (key.startsWith(prefix)) planCache.delete(key);
   }
 }
+
+registerSiteContextCleanup('plans', clearWorldwideContextPlanCache);
 
 function putPlanEntry(key: string, entry: CachedPlanEntry): void {
   if (planCache.size >= MAX_PLAN_CACHE_ENTRIES) {

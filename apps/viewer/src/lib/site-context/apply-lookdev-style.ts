@@ -11,6 +11,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { registerSiteContextCleanup } from './session-cleanup';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import type { LightingPresetId } from '@/lib/lighting-presets';
 import { getGlobalRenderer } from '@/hooks/useBCF';
@@ -57,6 +58,8 @@ export function clearSavedSiteContextDrapes(modelId?: string): void {
     savedPreShadowEnv = null;
   }
 }
+
+registerSiteContextCleanup('drapes', clearSavedSiteContextDrapes);
 
 function isSkirtMesh(mesh: MeshData, anyHasUvs: boolean): boolean {
   return mesh.material?.roughness === 0.97 || (anyHasUvs && !mesh.uvs && !mesh.textureRef);

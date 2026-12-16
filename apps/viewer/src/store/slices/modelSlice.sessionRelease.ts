@@ -20,8 +20,7 @@ import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { forgetLiveMarkup } from './drawing2DSlice.markupTransition.js';
 import { discardInstancedShards } from '../instancedShardQueue.js';
 import { discardGpuParametricBlobs } from '../gpuParametricQueue.js';
-import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
-import { clearSavedSiteContextDrapes } from '@/lib/site-context/apply-lookdev-style';
+import { releaseSiteContextCaches } from '@/lib/site-context/session-cleanup';
 
 /** After `removeModel`'s `set`: release `modelId`'s session state. */
 export function releaseRemovedModelSession(modelId: string): void {
@@ -29,8 +28,7 @@ export function releaseRemovedModelSession(modelId: string): void {
   forgetLiveMarkup(modelId);
   discardInstancedShards(modelId);
   discardGpuParametricBlobs(modelId);
-  clearWorldwideContextPlanCache(modelId);
-  clearSavedSiteContextDrapes(modelId);
+  releaseSiteContextCaches(modelId);
 }
 
 /** After `clearAllModels`' `set`: release every model's session state. */
@@ -39,6 +37,5 @@ export function releaseAllModelSessions(): void {
   forgetLiveMarkup();
   discardInstancedShards();
   discardGpuParametricBlobs();
-  clearWorldwideContextPlanCache();
-  clearSavedSiteContextDrapes();
+  releaseSiteContextCaches();
 }

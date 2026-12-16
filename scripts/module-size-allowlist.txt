@@ -58,7 +58,6 @@
    450 apps/viewer/src/components/viewer/DataConnector.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
-   522 apps/viewer/src/components/viewer/properties/BsddCard.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx

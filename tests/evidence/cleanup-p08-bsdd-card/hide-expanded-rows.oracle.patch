@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/viewer/properties/BsddPropertySet.tsx
++++ b/apps/viewer/src/components/viewer/properties/BsddPropertySet.tsx
+@@ -90,3 +90,3 @@
+       {/* Properties */}
+-      {false && (
++      {isExpanded && (
+         <div className="border-t-2 border-line-strong divide-y divide-line-strong">

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The #13380 bSDD extraction must preserve the ability to reveal quantity inputs by expanding their property set.",
+  "key": "apps/viewer/src/components/viewer/properties/BsddPropertySet.tsx",
+  "mutation": "tests/evidence/cleanup-p08-bsdd-card/hide-expanded-rows.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/properties/BsddCard.quantity.test.tsx"
+}

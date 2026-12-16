@@ -96,6 +96,8 @@ test('streaming clock survives a warm-index rebuild and stops on unsubscribe (#1
   visibleTriangles = 3;
   tick();
   assert.ok(interactiveProbe(1)?.firstFrameMs >= 0);
+  globalThis.__benchSettle.unsub();
+  tick();
   assert.equal(frames.length, 0);
 
   armLoadClock({ count: 1 });
@@ -112,9 +114,10 @@ test('streaming clock survives a warm-index rebuild and stops on unsubscribe (#1
 test('streaming metrics require the current model trace and use the change event as origin (#13165)', t => {
   const tracer = createLoadTracer({ enabled: true, sink: null, counters: null });
   const state = { models: new Map([['picked', { isUnboundedStreaming: true, interactiveReady: true }]]) };
+  const session = {};
   const globals = {
-    __benchT0: 100, __benchSettle: { change: 120, at: 210, streamPaint: 199 },
-    __ifc_lite_viewer_store__: { getState: () => state }, __ifc_lite_unbounded__: {},
+    __benchT0: 100, __benchSettle: { change: 120, at: 210, streamPaint: 199, streamSession: session, streamModelId: 'picked' },
+    __ifc_lite_viewer_store__: { getState: () => state }, __ifc_lite_unbounded__: session,
     __IFC_LITE_LOAD_TRACE__: { loads: tracer.snapshots },
   };
   t.after(() => { for (const key of Object.keys(globals)) delete globalThis[key]; });
@@ -128,4 +131,66 @@ test('streaming metrics require the current model trace and use the change event
   assert.equal(result.firstFrameMs, 79);
   assert.equal(result.interactiveMs, 90);
   assert.deepEqual(result.spans, [[{ name: 'streaming.firstVisible', startMs: 10, ms: 69 }]]);
+  globalThis.__benchSettle.streamPaint = 209;
+  assert.match(interactiveProbe(1).error, /stale streaming.firstVisible/);
+});
+
+function previewClock(t, initialModels = []) {
+  const trace = streamingTrace();
+  const frames = [];
+  const state = { models: new Map(initialModels), loading: false };
+  let update;
+  const globals = {
+    __IFC_LITE_LOAD_TRACE__: trace,
+    __benchSettle: undefined, __benchT0: undefined, __ifc_lite_unbounded__: undefined,
+    document: { getElementById: () => null },
+    requestAnimationFrame: cb => frames.push(cb),
+    __ifc_lite_viewer_store__: { getState: () => state, subscribe: cb => { update = cb; } },
+  };
+  Object.assign(globalThis, globals);
+  t.after(() => {
+    globalThis.__benchSettle.unsub();
+    for (const key of Object.keys(globals)) delete globalThis[key];
+  });
+  armLoadClock({ count: 1 });
+  return {
+    trace,
+    notify: () => update(state),
+    tick: () => { for (const cb of frames.splice(0)) cb(); },
+    publish(visible) {
+      globalThis.__ifc_lite_unbounded__ = trace.session(visible);
+      state.models = new Map([['file', { ifcDataStore: {}, isUnboundedStreaming: true, interactiveReady: true }]]);
+      update(state);
+    },
+  };
+}
+
+test('a discarded visible preview cannot supply the replacement first frame (#13884)', t => {
+  const clock = previewClock(t);
+  clock.publish(() => 25);
+  clock.tick();
+  const stale = globalThis.__benchSettle.streamPaint;
+  assert.ok(Number.isFinite(stale));
+  let triangles = 0;
+  clock.publish(() => triangles); // Same model ID and load trace, new session between polls.
+  assert.equal(interactiveProbe(1), null);
+  clock.tick();
+  assert.equal(interactiveProbe(1), null);
+  assert.equal(clock.trace.loads()[0].spans.length, 0);
+  const earliest = performance.now();
+  triangles = 10;
+  clock.tick();
+  const result = interactiveProbe(1);
+  assert.ok(result.firstFrameMs >= earliest - result.originAbs);
+  assert.equal(clock.trace.loads()[0].spans.length, 1);
+  assert.equal(result.firstFrameMs, clock.trace.loads()[0].spans[0].end - result.originAbs);
+});
+
+test('preflight publishing an old ordinary model cannot suppress the streaming clock (#13884)', t => {
+  const clock = previewClock(t, [['ordinary', { ifcDataStore: {} }]]);
+  clock.notify();
+  clock.tick();
+  clock.publish(() => 2);
+  clock.tick();
+  assert.ok(interactiveProbe(1)?.firstFrameMs >= 0);
 });

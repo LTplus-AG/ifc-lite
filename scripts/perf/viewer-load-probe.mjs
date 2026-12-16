@@ -171,12 +171,19 @@ export function interactiveProbe(count) {
   });
   // The gigabyte probe times a streaming preview, then independently requires
   // the OPFS index and hydrated properties. Never report whole-file timings here.
-  if (count === 1 && models.length === 1 && models[0].isUnboundedStreaming && globalThis.__ifc_lite_unbounded__) {
+  if (count === 1 && models.length === 1 && models[0].isUnboundedStreaming) {
     if (!settled || !models[0].interactiveReady || !Number.isFinite(st.streamPaint) || st.streamPaint < t) return null;
     const modelId = s.models.keys().next().value;
+    const session = globalThis.__ifc_lite_unbounded__;
+    if (!session || session !== st.streamSession || modelId !== st.streamModelId) return null;
+    // Milestones are write-once per load. Only commit the observed timestamp
+    // after checking the hook again, including swaps between animation frames.
+    session.recordFirstVisible?.(modelId, st.streamPaint);
     const load = trace?.loads().findLast(l => l.loadId === modelId && l.start >= t0 - 50);
     const paint = load?.spans.find(sp => sp.name === 'streaming.firstVisible' && sp.milestone)?.end;
-    if (!Number.isFinite(paint) || paint < t) return { error: 'Missing streaming.firstVisible on the picked model load trace' };
+    if (!Number.isFinite(paint) || paint < t || Math.abs(paint - st.streamPaint) > 1e-6) {
+      return { error: 'Missing or stale streaming.firstVisible on the picked model load trace' };
+    }
     return { firstFrameMs: paint - t, interactiveMs: Math.max(paint, st.at ?? 0) - t,
       geometryMs: null, propsMs: null, loadPaths: ['streaming'], originAbs: t, ...diagnostics([load]) };
   }

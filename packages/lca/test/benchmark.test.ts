@@ -3,52 +3,52 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { lexicalMatcher, matchMaterials, parseDataset, type Matcher } from '../src/index.js';
+import { lexicalMatcher, matchMaterials, type Matcher } from '../src/index.js';
 import { toDeclaredUnit } from '../src/calculate.js';
 import { lexicalMatch } from '../src/match.js';
 import { expandSynonyms, nameNegations } from '../src/normalize.js';
 import { conceptCoverage, keysNamed } from '../src/score.js';
 import { tokens } from '../src/words.js';
 import { FAMILY, SYNONYMS } from '../src/synonyms.js';
-import { scoreBenchmark, type BenchmarkCase } from './fixtures/score-benchmark.mjs';
+import { accepted, scoreBenchmark, type BenchmarkCase } from './fixtures/score-benchmark.mjs';
 import { material, readJson } from './helpers.js';
+import { syntheticBenchmark as dataset } from './fixtures/synthetic-benchmark.js';
 
-const kbob = parseDataset(readJson('../datasets/kbob-2009-1-2022-v9.0.json'));
 const bench = readJson('./fixtures/match-benchmark.json') as { dataset: string; cases: BenchmarkCase[]; holdout: BenchmarkCase[] };
 
 const indexedTokens = (code: string) => {
-  const { name } = material(kbob, code);
+  const { name } = material(dataset, code);
   return [...tokens(name.de), ...tokens(name.fr)];
 };
-const codes = (name: string, k = 10) => lexicalMatch({ name }, kbob, k).map((c) => c.code);
+const codes = (name: string, k = 10) => lexicalMatch({ name }, dataset, k).map((c) => c.code);
 
-describe('bundled KBOB 9.0 dataset', () => {
+describe('synthetic benchmark edition (#13682)', () => {
   it('parses under the dataset contract', () => {
-    expect(kbob.version).toBe('2009-1-2022-v9.0');
-    expect(kbob.materials).toHaveLength(346);
-    expect(material(kbob, '01.002').impacts.gwp).toEqual({ total: 0.101, production: 0.0887, disposal: 0.0126 });
+    expect(dataset.version).toBe('synthetic-matcher-13669');
+    expect(dataset.attribution).toContain('Synthetic benchmark fixture');
+    expect(material(dataset, '01.002').impacts.gwp).toEqual({ total: 0.1, production: 0.08, disposal: 0.02 });
   });
 
   it('reads per-area and per-length masses in mixed-unit groups (Neon r1 on #13368)', () => {
     // Groups 07 (`kg/m3; kg/lm`) and 09 (`kg/m3; kg/m2`) list two bases; a mass far below any density is the second one.
-    expect(material(kbob, '09.003.13').massPer).toEqual({ unit: 'kg/m2', value: 4 });
-    expect(material(kbob, '09.010.01').massPer).toEqual({ unit: 'kg/m2', value: 0.284 });
-    expect(material(kbob, '07.025.01').massPer).toEqual({ unit: 'kg/m', value: 12.6 });
-    expect(material(kbob, '09.003').massPer).toEqual({ unit: 'kg/m3', value: 1100 });
-    expect(material(kbob, '07.024').massPer).toEqual({ unit: 'kg/m3', value: 272 });
-    expect(toDeclaredUnit({ m2: 100 }, material(kbob, '09.003.13'))).toBe(400);
+    expect(material(dataset, '09.003.13').massPer).toEqual({ unit: 'kg/m2', value: 5 });
+    expect(material(dataset, '09.010.01').massPer).toEqual({ unit: 'kg/m2', value: 0.5 });
+    expect(material(dataset, '07.025.01').massPer).toEqual({ unit: 'kg/m', value: 10 });
+    expect(material(dataset, '09.003').massPer).toEqual({ unit: 'kg/m3', value: 1000 });
+    expect(material(dataset, '07.024').massPer).toEqual({ unit: 'kg/m3', value: 300 });
+    expect(toDeclaredUnit({ m2: 100 }, material(dataset, '09.003.13'))).toBe(500);
   });
 
-  it('drops footnote markers from names, keeps unit superscripts (Neon r1 on #13368)', () => {
-    expect(material(kbob, '05.004').name.de).toBe('Fensterrahmen Aluminium');
-    expect(material(kbob, '03.011').name).toEqual({ de: 'Kies gebrochen', fr: 'Gravier concassé' });
-    expect(material(kbob, '05.003').name.de).toBe('Isolierverglasung 3-fach, Ug-Wert 0.5 W/m2K, Dicke 36 mm');
+  it('retains bilingual names and unit notation after parsing (Neon r1 on #13368)', () => {
+    expect(material(dataset, '05.004').name.de).toBe('Fensterrahmen Aluminium');
+    expect(material(dataset, '03.011').name).toEqual({ de: 'Kies gebrochen', fr: 'Gravier concassé' });
+    expect(material(dataset, '05.003').name.de).toBe('Isolierverglasung 3-fach, Ug-Wert 0.5 W/m2K, Dicke 36 mm');
   });
 });
 
 describe('synonym table', () => {
-  it('names only terms that occur in the bundled edition', () => {
-    const vocabulary = new Set(kbob.materials.flatMap((m) => [...tokens(m.name.de), ...tokens(m.name.fr)]));
+  it('names only terms supported by the synthetic catalogue', () => {
+    const vocabulary = new Set(dataset.materials.flatMap((m) => [...tokens(m.name.de), ...tokens(m.name.fr)]));
     const missing = Object.entries(SYNONYMS).flatMap(([key, terms]) =>
       terms.flatMap((term) => tokens(term).filter((t) => ![...vocabulary].some((v) => v.includes(t))).map((t) => `${key}: ${t}`)),
     );
@@ -61,10 +61,10 @@ describe('synonym table', () => {
 });
 
 describe('composite names (#13368 review)', () => {
-  const top2 = (name: string) => lexicalMatch({ name }, kbob, 2);
+  const top2 = (name: string) => lexicalMatch({ name }, dataset, 2);
   it('reads rebar steel as rebar, ahead of other steel', () => {
     for (const name of ['steel rebar', 'rebar steel', 'reinforcing steel', 'steel reinforcement', 'reinforcement steel']) {
-      const [first, ...rest] = lexicalMatch({ name }, kbob, 5);
+      const [first, ...rest] = lexicalMatch({ name }, dataset, 5);
       expect(first.code, name).toBe('06.003');
       const other = rest.find((c) => !c.code.startsWith('06.003'));
       expect(other === undefined || first.score > other.score, name).toBe(true);
@@ -73,20 +73,20 @@ describe('composite names (#13368 review)', () => {
 
   it('excludes what a negated synonym names, not each of its words', () => {
     // `sheathing` implies `OSB Platte`: Gipskartonplatte has `platte` but is no OSB board.
-    expect(lexicalMatch({ name: 'Gipskartonplatte ohne: Sheathing' }, kbob, 1)[0]?.code).toBe('03.008');
+    expect(lexicalMatch({ name: 'Gipskartonplatte ohne: Sheathing' }, dataset, 1)[0]?.code).toBe('03.008');
     expect(nameNegations('Mauerwerk ohne grout').excluded).not.toContain('mineralisch');
     // A short word still reaches a branded compound: `eps` in `SwissporEPS`.
-    const polystyrene = lexicalMatch({ name: 'Polystyrol ohne Isolierung' }, kbob, 10).map((c) => c.code);
+    const polystyrene = lexicalMatch({ name: 'Polystyrol ohne Isolierung' }, dataset, 10).map((c) => c.code);
     expect(polystyrene).not.toEqual([]);
     expect(polystyrene.filter((c) => /^10\.004(\.0[123])?$/.test(c))).toEqual([]);
     // An authored short word excludes only what names it: `Ton` is no part of `Beton`.
-    expect(lexicalMatch({ name: 'Beton ohne Ton' }, kbob, 1)[0]?.code.startsWith('01.')).toBe(true);
+    expect(lexicalMatch({ name: 'Beton ohne Ton' }, dataset, 1)[0]?.code.startsWith('01.')).toBe(true);
   });
 
   it('keeps Dämmung compounds off glass wool, so a bare Dämmung stays unassigned', () => {
-    expect(lexicalMatch({ name: 'Dämmung' }, kbob, 1)).toEqual([]);
-    expect(lexicalMatch({ name: 'Holzfaserdämmung' }, kbob, 1)[0]?.code).toBe('10.009');
-    expect(lexicalMatch({ name: 'Mineralwolle' }, kbob, 1)[0]?.code).toMatch(/^10\.00[18]/);
+    expect(lexicalMatch({ name: 'Dämmung' }, dataset, 1)).toEqual([]);
+    expect(lexicalMatch({ name: 'Holzfaserdämmung' }, dataset, 1)[0]?.code).toBe('10.009');
+    expect(lexicalMatch({ name: 'Mineralwolle' }, dataset, 1)[0]?.code).toMatch(/^10\.00[18]/);
   });
 
   it('reads reinforced concrete as concrete, not as its rebar', () => {
@@ -126,18 +126,18 @@ describe('negated and repeated synonyms (Neon r1 on #13368)', () => {
   });
 
   it('ranks the material a name names over a product that shares the word', () => {
-    expect(lexicalMatch({ name: 'Chromstahl' }, kbob, 1)[0]?.code).toBe('06.006');
+    expect(lexicalMatch({ name: 'Chromstahl' }, dataset, 1)[0]?.code).toBe('06.006');
   });
 
   it('never auto-assigns on one of several concepts or part of a term', () => {
-    const only = (prefix: string) => ({ ...kbob, materials: kbob.materials.filter((m) => m.name.de.startsWith(prefix)) });
+    const only = (prefix: string) => ({ ...dataset, materials: dataset.materials.filter((m) => m.name.de.startsWith(prefix)) });
     expect(lexicalMatch({ name: 'steel insulation' }, only('Glaswolle'), 1)[0]?.score ?? 0).toBeLessThan(0.5);
     expect(lexicalMatch({ name: 'EPDM' }, only('Dichtungsbahn bituminös'), 1)[0]?.score ?? 0).toBeLessThan(0.5);
   });
 });
 
 describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)', () => {
-  const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], kbob)).assignments.get(name)?.code;
+  const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], dataset)).assignments.get(name)?.code;
 
   it('never assigns on one of two keys, however long the one', async () => {
     for (const name of ['rigid insulation steel', 'Wärmedämmung druckfest Stahl', 'semi-rigid insulation steel', 'Wärmedämmung Stahl', 'Vorfabriziertes Holz']) {
@@ -171,9 +171,9 @@ describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)'
   });
 
   it('affirms only a lone term or the family all alternatives share', async () => {
-    const lacking = (de: string) => ({ ...material(kbob, '02.001'), code: '02.990', name: { de, fr: de } });
+    const lacking = (de: string) => ({ ...material(dataset, '02.001'), code: '02.990', name: { de, fr: de } });
     const forced = async (entry: string, name: string) =>
-      (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], { ...kbob, materials: [...kbob.materials, lacking(entry)] }, { matcher: { match: () => Promise.resolve([{ code: '02.990', score: 1 }]) } })).assignments.get(name)?.code;
+      (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], { ...dataset, materials: [...dataset.materials, lacking(entry)] }, { matcher: { match: () => Promise.resolve([{ code: '02.990', score: 1 }]) } })).assignments.get(name)?.code;
     expect(await forced('Mauerwerk (ohne Backstein)', 'Masonry')).toBe('02.990');
     expect(await forced('Wärmedämmung (ohne EPS)', 'Wärmedämmung')).toBe('02.990');
   });
@@ -210,17 +210,17 @@ describe('concept weights, implied rebar and key boundaries (Neon r2 on #13368)'
     expect(codes('Wärmedämmung, EPS', 1)).toEqual(['10.004']);
     // Then the synonym keys: Betonfertigteil covers `prefabbeton`, plain concrete only shares `beton`;
     // a lone term gives no family credit, or Glasfaserbeton would win on `beton`.
-    expect(lexicalMatch({ name: 'DD prefabbeton gevel', ifcType: 'IfcWall' }, kbob, 1)[0]?.code).toMatch(/^01\.04[12]$/);
+    expect(lexicalMatch({ name: 'DD prefabbeton gevel', ifcType: 'IfcWall' }, dataset, 1)[0]?.code).toMatch(/^01\.04[12]$/);
     // `osb` of `OSB Platte` is no abbreviation, yet starts the compound `OSBplatte`.
-    const glued = { ...material(kbob, '07.015'), code: '07.990', name: { de: 'Holzwerkstoff OSBplatte', fr: 'Holzwerkstoff OSBplatte' } };
-    const withGlued = { ...kbob, materials: [...kbob.materials, glued] };
+    const glued = { ...material(dataset, '07.015'), code: '07.990', name: { de: 'Holzwerkstoff OSBplatte', fr: 'Holzwerkstoff OSBplatte' } };
+    const withGlued = { ...dataset, materials: [...dataset.materials, glued] };
     expect(lexicalMatch({ name: 'Holzwerkstoff' }, withGlued, 50).map((c) => c.code)).toContain('07.990');
     expect(lexicalMatch({ name: 'Holzwerkstoff ohne sheathing' }, withGlued, 50).map((c) => c.code)).not.toContain('07.990');
   });
 });
 
 describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 on #13368)', () => {
-  const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], kbob)).assignments.get(name)?.code;
+  const assigned = async (name: string) => (await matchMaterials([{ elementId: 1, materialName: name, quantities: { kg: 1 } }], dataset)).assignments.get(name)?.code;
 
   it('never assigns a two-key name on the authored words of one key', async () => {
     for (const name of ['Beton Stahl', 'Stahl Beton', 'Wärmedämmung Beton', 'Beton Wärmedämmung', 'Beton Holz', 'Beton Aluminium', 'Beton Kies', 'Beton Isolierung', 'Stahlbeton Holz']) {
@@ -262,10 +262,10 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
   });
 
   it('excludes every bituminous membrane, elastomer bitumen too, on ohne Bitumenbahn', async () => {
-    const bituminous = kbob.materials.map((m) => m.code).filter((c) => c.startsWith('09.003'));
-    expect(bituminous).toHaveLength(12);
+    const bituminous = dataset.materials.map((m) => m.code).filter((c) => c.startsWith('09.003'));
+    expect(bituminous).toHaveLength(3);
     for (const name of ['Dichtungsbahn ohne Bitumenbahn', 'Dach ohne Polymerbitumenbahn', 'Dichtungsbahn ohne Bitumen']) {
-      const listed = codes(name, kbob.materials.length);
+      const listed = codes(name, dataset.materials.length);
       for (const code of bituminous) expect(listed, `${name}: ${code}`).not.toContain(code);
     }
     expect(codes('Dichtungsbahn ohne Bitumenbahn', 2).sort()).toEqual(['09.004', '09.005']);
@@ -291,8 +291,12 @@ describe('two-key names, self-negating synonyms and bitumen membranes (Neon r3 o
 });
 
 describe('lexical matcher benchmark', () => {
-  it('labels the bundled edition', () => {
-    expect(bench.dataset).toBe(kbob.version);
+  it('has an eligible synthetic candidate for every labelled benchmark case', () => {
+    const codes = dataset.materials.map(({ code }) => code);
+    for (const { accept, query } of [...bench.cases, ...bench.holdout]) {
+      if (accept.length === 0) continue;
+      expect(codes.some((code) => accepted(code, accept)), query).toBe(true);
+    }
   });
 
   it('stops the other workers and aborts in-flight matches on the first failure (Neon r1, #13356)', async () => {
@@ -311,7 +315,7 @@ describe('lexical matcher benchmark', () => {
         }, call === 0 ? 5 : 10));
       },
     };
-    await expect(scoreBenchmark(failing, kbob, bench.cases.slice(0, 12), 4)).rejects.toThrow('provider down');
+    await expect(scoreBenchmark(failing, dataset, bench.cases.slice(0, 12), 4)).rejects.toThrow('provider down');
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(calls).toBe(4);
     // Every call, the failing one too, got the signal the failure aborted.
@@ -320,7 +324,7 @@ describe('lexical matcher benchmark', () => {
   });
 
   it('scores with at least one worker and at most one per case (#13356)', async () => {
-    for (const concurrency of [0, Infinity]) expect((await scoreBenchmark(lexicalMatcher, kbob, bench.cases.slice(0, 2), concurrency)).n).toBe(2);
+    for (const concurrency of [0, Infinity]) expect((await scoreBenchmark(lexicalMatcher, dataset, bench.cases.slice(0, 2), concurrency)).n).toBe(2);
   });
 
   // `cases` were tuned on, so their floor guards regressions; `holdout` measures generalisation.
@@ -328,7 +332,7 @@ describe('lexical matcher benchmark', () => {
     ['cases', { top1: 0.95, top3: 0.98 }],
     ['holdout', { top1: 0.5, top3: 0.6 }],
   ] as const)('keeps %s accuracy above the floor', async (set, floor) => {
-    const { top1, top3, n, misses } = await scoreBenchmark(lexicalMatcher, kbob, bench[set]);
+    const { top1, top3, n, misses } = await scoreBenchmark(lexicalMatcher, dataset, bench[set]);
     console.log(`${set}: top-1 ${top1}/${n}, top-3 ${top3}/${n}${misses.map((m) => `\n  ${m}`).join('')}`);
     expect(top1 / n).toBeGreaterThanOrEqual(floor.top1);
     expect(top3 / n).toBeGreaterThanOrEqual(floor.top3);

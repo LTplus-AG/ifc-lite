@@ -16,3 +16,5 @@ export function scoreBenchmark(
   cases: readonly BenchmarkCase[],
   concurrency?: number,
 ): Promise<{ top1: number; top3: number; n: number; misses: string[] }>;
+
+export function accepted(code: string, accept: readonly string[]): boolean;

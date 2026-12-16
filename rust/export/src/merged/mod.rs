@@ -34,6 +34,7 @@ mod header;
 mod line_edit;
 pub(crate) use line_edit::arg_refs;
 mod orphan_shape;
+mod output;
 mod plan;
 mod run;
 mod single_parents;
@@ -136,26 +137,50 @@ pub struct MergedStats {
 /// visibility, spatial-merge strategies, and unit reconciliation.
 /// An unrepresentable bounded property (#11117) yields empty output and a diagnostic.
 pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (String, MergedStats) {
+    let mut text = String::new();
+    match emit(models, opts, output::Destination::Text(&mut text)) {
+        Ok(stats) => (text, stats),
+        Err(error) => MergedStats::new(models.len()).refused(error),
+    }
+}
+
+/// Merge into a buffered destination and flush it. Inspect `unmerged_model_count`
+/// and `unit_rescale_required` before publishing a file. Use a temporary file
+/// because an I/O error can leave a prefix in the destination.
+///
+/// The regular path replays source spans. Whole-section schema repairs can still
+/// require a materialized DATA section. Conversion refusals return InvalidData.
+pub fn export_merged_models_to_writer<W: std::io::Write>(
+    models: &[MergedModel<'_>],
+    opts: &MergedOptions,
+    writer: &mut W,
+) -> std::io::Result<MergedStats> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, writer);
+    let stats = emit(models, opts, output::Destination::Writer(&mut out))?;
+    out.flush()?;
+    Ok(stats)
+}
+
+fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, out: output::Destination<'_>) -> std::io::Result<MergedStats> {
     let schema = header::output_schema(models, opts);
-    let mut out = header::merged_header(opts, &schema);
-    let data = out.len();
+    let header = header::merged_header(opts, &schema);
     let mut stats = MergedStats::new(models.len());
     if models.is_empty() {
-        out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
-        return (out, stats);
+        out.publish(header, Some(&output::Body::default()))?;
+        return Ok(stats);
     }
 
     let setup = run::MergeSetup::new(models, opts, &schema);
     stats.dropped_container_count = setup.drop_plan.as_ref().map_or(0, |p| p.count);
     let mut merge = run::MergeRun::new(&schema);
+    let mut body = output::Body::default();
     for i in 0..models.len() {
-        match merge.merge_model(&setup, i, &mut out, &mut stats) {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(error) => return stats.refused(error),
+        if !merge.merge_model(&setup, i, &mut body, &mut stats)? {
+            break;
         }
     }
-    merge.finish(&schema, out, stats, data)
+    merge.finish(&schema, header, stats, body, out)
 }
 
 #[cfg(test)]

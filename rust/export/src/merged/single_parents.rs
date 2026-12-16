@@ -335,6 +335,10 @@ impl ParentClaims {
         self.release_retypes(omitted, &dropped);
     }
 
+    pub(super) fn pending_relationships(&self) -> HashSet<u32> {
+        self.folds.keys().copied().chain(self.retyped.iter().map(|r| r.from)).collect()
+    }
+
     /// Write the folds of [`Self::claim`] into the finished DATA section of
     /// `out`, which starts at `data` (an owner may be written before the rel
     /// folded into it), and return a warning per later rel whose objects lost

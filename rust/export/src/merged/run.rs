@@ -121,7 +121,7 @@ impl<'r> MergeRun<'r> {
         &mut self,
         setup: &'r MergeSetup<'_, '_>,
         i: usize,
-        out: &mut String,
+        out: &mut super::output::Body<'r>,
         stats: &mut MergedStats,
     ) -> Result<bool, UnrepresentedEntityError> {
         let (models, schema, opts) = (setup.models, setup.schema, setup.opts);
@@ -189,7 +189,7 @@ impl<'r> MergeRun<'r> {
         }
 
         let converting = index.add_materials(&mut self.checks.materials, &source_schema, schema, &included, &plan, offset);
-        let model_start = out.len();
+        out.begin(offset);
         let writes = Writes { included: &included, plan: &plan };
         let mut pass = ModelPass {
             i,
@@ -214,21 +214,42 @@ impl<'r> MergeRun<'r> {
                 self.emit_line(setup, &mut pass, id, out, stats)?;
             }
         }
-        if i + 1 < models.len() { warnings::forget_omitted_guids(&out[model_start..], schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
         self.checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
+        out.end(plan.shared_remap);
+        if i + 1 < models.len() && !self.upgrade.omitted.is_empty() { warnings::forget_omitted_guids(&out.last_model(), schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
         self.offset = next;
         Ok(true)
     }
 
     /// Push the merge warnings and run the deferred passes over the whole
     /// output, once every model is written.
-    pub(super) fn finish(mut self, schema: &str, mut out: String, mut stats: MergedStats, data: usize) -> (String, MergedStats) {
+    pub(super) fn finish(
+        mut self, schema: &str, mut header: String, mut stats: MergedStats,
+        mut body: super::output::Body<'_>, out: super::output::Destination<'_>,
+    ) -> std::io::Result<MergedStats> {
         warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
-        let retyped = match warnings::finish_merged_output(&mut out, &mut stats, schema, &self.slot_fill, &mut self.checks, self.parents, &mut self.kept_apart, &self.upgrade, &self.dropped_shapes, self.offset, data) {
-            Ok(retyped) => retyped,
-            Err(error) => return stats.refused(error),
-        };
-        stats.warnings.extend(self.kept_apart.warnings(&out, &retyped)); // on the final records, as TypeScript reads them
-        (out, stats)
+        // The origin index and GUID comparisons are finished. Release them
+        // before allocating the ownership graph or the conversion buffer.
+        drop(self.guid_to_final);
+        drop(self.emitted_guids);
+        let data = header.len();
+        let deferred = self.checks.typed_properties.defers() || self.checks.forms.defers_temporal_values()
+            || !self.upgrade.omitted.is_empty() || !self.upgrade.varying.is_empty()
+            || (crate::schema_convert::targets_ifc2x3(schema) && body.needs_placement_repair());
+        if deferred {
+            body.append(&mut header);
+            drop(body);
+            let retyped = warnings::finish_merged_output(&mut header, &mut stats, schema, &self.slot_fill, &mut self.checks, self.parents, &mut self.kept_apart, &self.upgrade, &self.dropped_shapes, self.offset, data)?;
+            stats.warnings.extend(self.kept_apart.warnings([&header[data..]], &retyped));
+            out.publish(header, None)?;
+        } else {
+            stats.warnings.extend(self.slot_fill.warnings());
+            let retyped = body.repair_relationships(&self.parents, &mut stats);
+            stats.written = stats.written.saturating_sub(orphan_shape::prune_body(&mut body, &self.dropped_shapes));
+            stats.warnings.extend(self.checks.warnings());
+            stats.warnings.extend(self.kept_apart.warnings(body.lines(), &retyped));
+            out.publish(header, Some(&body))?;
+        }
+        Ok(stats)
     }
 }

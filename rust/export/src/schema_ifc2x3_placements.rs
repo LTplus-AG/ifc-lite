@@ -39,7 +39,7 @@ mod style_assignments;
 #[path = "schema_ifc2x3_users.rs"]
 mod users;
 
-pub(crate) use users::{users, Users};
+pub(crate) use users::{users, users_from_records, Users};
 
 use crate::schema_ifc2x3_records::{
     is_dollar, list, num, ref_id, triple, GridFrame, Records, EPS, GRID_PLACEMENT, INTERSECTION, LOCAL, OBJECT_PLACEMENT, RELATIVE_PLACEMENT, Z,

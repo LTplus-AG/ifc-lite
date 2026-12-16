@@ -850,6 +850,12 @@ Supports every `IfcProduct` subtype declared in the IFC2X3, IFC4 and IFC4X3 sche
 
 ### Multi-Model Merged Export
 
+Rust callers can use `ifc_lite_export::export_merged_models_to_writer` to write
+a federation directly to a file. The merger keeps source bytes, record spans
+and edits while it resolves cross-model relationships. Some schema conversions
+and IFC2X3 placement or style repairs still need the complete DATA section in
+memory. See the [Rust API](../api/rust.md) for error handling and coverage checks.
+
 Merge multiple IFC models into a single file. The models are passed to the
 constructor; `export()` (sync) or `exportAsync()` (yields to the event loop for
 progress reporting, and required when any model carries pending mutation-view

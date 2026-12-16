@@ -862,10 +862,15 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     </div>
   );
 
-  const listOnlyCounts = [
-    t(effectiveResultView === 'groups' ? 'clashGroups.groupCount' : 'clashGroups.clashCount', { count: effectiveResultView === 'groups' ? manualGroupCount : total }),
-    ...(groups != null && !isDuplicateSetView && effectiveResultView !== 'groups' ? [t('clashGroups.issueCount', { count: issueCount })] : []),
-  ].join(' · ');
+  // The same wording as the regular summary, so a filtered list still says how
+  // many findings are shown ("100 clashes · 1 shown").
+  const listOnlyWithIssues = groups != null && !isDuplicateSetView;
+  const listOnlyCounts = effectiveResultView === 'groups'
+    ? t('clashGroups.groupCount', { count: manualGroupCount })
+    : t(shown < total
+      ? (listOnlyWithIssues ? 'clashGroups.clashSummaryShownIssues' : 'clashGroups.clashSummaryShown')
+      : (listOnlyWithIssues ? 'clashGroups.clashSummaryIssues' : 'clashGroups.clashSummary'),
+    { clashes: t('clashGroups.clashCount', { count: total }), shown, issues: t('clashGroups.issueCount', { count: issueCount }) });
   const listOnlyFilters = [
     ...(hideTouching ? [t('clashPanel.hideTouchingLabel')] : []),
     ...(statusFilter.size === 0

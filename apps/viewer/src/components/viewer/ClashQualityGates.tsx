@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useMemo, useState } from 'react';
-import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
@@ -10,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { analysisStampOf, useAnalysisStaleness } from '@/hooks/useAnalysisStaleness';
-import { newQualityBand, displayQualityPercent, evaluateQualityGates, isQualityGateConfig, qualityBand, type QualityGateConfig, type QualityGateRow, type QualityGateSnapshot } from '@/lib/clash/quality-gate';
+import { newQualityBand, displayQualityPercent, evaluateQualityGates, isQualityGateConfig, qualityBand, type QualityGateRow, type QualityGateSnapshot } from '@/lib/clash/quality-gate';
 import { runRequestOf } from '@/lib/clash/run-request';
 import { useQualityGatePreferences } from '@/lib/clash/quality-gate-preferences';
 
@@ -45,10 +44,13 @@ function QualityGateEditor() {
   const { t } = useTranslation();
   const config = useQualityGatePreferences(s => s.config);
   const save = useQualityGatePreferences(s => s.save);
-  const [draft, setDraft] = useState<QualityGateConfig>(() => structuredClone(config));
-  if (useChanged([config])) setDraft(structuredClone(config));
+  const pending = useQualityGatePreferences(s => s.draft);
+  const setDraft = useQualityGatePreferences(s => s.setDraft);
+  const draft = pending ?? config;
+  // Open on mount when an unsaved edit is waiting, so it is not hidden behind the summary.
+  const [open, setOpen] = useState(() => pending != null);
   const valid = isQualityGateConfig(draft);
-  return <details className="text-xs">
+  return <details className="text-xs" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer">{t('clashQuality.configure')}</summary>
     <div className="space-y-3 py-2">
       {(['clash', 'duplicates'] as const).map(kind => <fieldset key={kind} className="space-y-1">

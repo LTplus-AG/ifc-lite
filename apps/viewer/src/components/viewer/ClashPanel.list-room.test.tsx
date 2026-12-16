@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { Clash, ClashResult } from '@ifc-lite/clash';
 import { typeAnyExclusion } from '@/lib/clash/exclusions';
+import { useQualityGatePreferences } from '@/lib/clash/quality-gate-preferences';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
 import { CLASH_TOUR } from '@/lib/tours/tours/clash';
@@ -59,6 +60,7 @@ afterEach(() => {
   cleanup();
   globalThis.localStorage?.removeItem('ifc-lite:clash:list-only');
   useViewerStore.setState(initial, true);
+  useQualityGatePreferences.setState({ draft: null });
 });
 
 async function mount(state: Record<string, unknown> = {}) {
@@ -79,6 +81,20 @@ const toggle = (root: ParentNode, label: RegExp) =>
   [...root.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((b) => shown(b) && label.test(b.textContent ?? ''));
 const button = (root: ParentNode, label: RegExp) =>
   [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => shown(b) && label.test(b.textContent ?? ''));
+
+const listOnlyButton = (ui: ParentNode) => ui.querySelector<HTMLButtonElement>('[data-panel-action="clash-list-only"]');
+const gateLabel = (ui: ParentNode) => [...ui.querySelectorAll<HTMLInputElement>('input[aria-label]')]
+  .find((i) => shown(i) && /Category name 1$/.test(i.getAttribute('aria-label') ?? ''));
+/** Type into the first gate label the way a user would, without saving. */
+async function typeGateLabel(ui: ParentNode, value: string): Promise<void> {
+  const input = gateLabel(ui);
+  assert.ok(input, 'setup: the first gate label is editable');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.equal(gateLabel(ui)!.value, value, 'setup: the edit landed in the draft');
+}
 
 describe('Clash panel keeps the list roomy once results exist', () => {
   it('stacks none of the setup, gate, filter or export controls above the list by default', async () => {
@@ -135,6 +151,26 @@ describe('Clash panel keeps the list roomy once results exist', () => {
     assert.equal(label(), undefined, 'the gates are out of sight while another section is open');
     click(toggle(ui, /Quality gates/)!);
     assert.equal(label()?.value, 'Draft not saved', 'the unsaved edit is still there');
+  });
+
+  it('keeps an unsaved quality gate edit through list-only and back', async () => {
+    const ui = await mount();
+    click(toggle(ui, /Quality gates/)!);
+    await typeGateLabel(ui, 'Draft not saved');
+    click(listOnlyButton(ui)!);
+    assert.equal(gateLabel(ui), undefined, 'setup: list-only folds the gates away');
+    click(listOnlyButton(ui)!);
+    // The strip remembers the open section across list-only; open it only if it is closed.
+    if (toggle(ui, /Quality gates/)!.getAttribute('aria-expanded') !== 'true') click(toggle(ui, /Quality gates/)!);
+    assert.equal(gateLabel(ui)?.value, 'Draft not saved', 'the unsaved edit survives list-only');
+  });
+
+  it('keeps an unsaved edit from the pre-run editor once the first run completes', async () => {
+    const ui = await mount({ clashResult: null });
+    await typeGateLabel(ui, 'Draft not saved');
+    await act(async () => { useViewerStore.setState({ clashResult: RESULT }); });
+    if (toggle(ui, /Quality gates/)!.getAttribute('aria-expanded') !== 'true') click(toggle(ui, /Quality gates/)!);
+    assert.equal(gateLabel(ui)?.value, 'Draft not saved', 'the edit made before the run is still there');
   });
 
   it('folds the exclusion list behind a toggle that names how many it hides', async () => {
@@ -197,7 +233,6 @@ describe('Clash panel keeps the list roomy once results exist', () => {
 });
 
 describe('Clash panel list-only mode', () => {
-  const listOnlyButton = (ui: ParentNode) => ui.querySelector<HTMLButtonElement>('[data-panel-action="clash-list-only"]');
   const stored = () => globalThis.localStorage?.getItem('ifc-lite:clash:list-only');
 
   it('collapses the summary, toolbar and strip to one line and keeps the list', async () => {
@@ -251,7 +286,7 @@ describe('Clash panel list-only mode', () => {
     click(listOnlyButton(ui)!);
     const bar = ui.querySelector('[data-clash-list-only]')!;
     const truncating = [...bar.querySelectorAll('.truncate')];
-    assert.ok(truncating.length > 0, 'the counts and filters still truncate');
+    assert.ok(truncating.length > 0, 'the counts still truncate');
     assert.ok(truncating.every((el) => !/excluded/.test(el.textContent ?? '')), 'the count is not in a truncating span');
     const own = bar.querySelector('[data-clash-list-only-excluded]');
     assert.match(own?.textContent ?? '', /1 excluded/);
@@ -264,6 +299,30 @@ describe('Clash panel list-only mode', () => {
     assert.equal(fresh(), true);
     globalThis.localStorage.setItem('ifc-lite:clash:list-only', '0');
     assert.equal(fresh(), false);
+  });
+
+  it('says how many findings a filter leaves, like the regular summary', async () => {
+    const touching: Clash = { ...clash('c3', 'IfcSlab'), status: 'touch', distance: 0 };
+    const ui = await mount({ clashHideTouching: true, clashResult: { ...RESULT, clashes: [CLASHES[0], CLASHES[1], touching] } });
+    assert.match(text(ui), /3 clashes · 2 shown/, 'setup: the regular summary names the shown count');
+    click(listOnlyButton(ui)!);
+    assert.match(text(ui.querySelector('[data-clash-list-only]')!), /3 clashes · 2 shown/);
+  });
+
+  it('never lets the counts or the expand button push the active filters out of a narrow line', async () => {
+    const ui = await mount({ clashHideTouching: true, clashStatusFilter: new Set(['open']) });
+    click(listOnlyButton(ui)!);
+    const bar = ui.querySelector('[data-clash-list-only]')!;
+    assert.match(bar.className, /flex-wrap/, 'the line wraps instead of cutting');
+    const chips = [...bar.querySelectorAll('[data-clash-list-only-filter]')];
+    assert.ok(chips.some((el) => /Hide touching/.test(el.textContent ?? '')), 'Hide touching has its own chip');
+    assert.ok(chips.some((el) => /Open/.test(el.textContent ?? '')), 'the status filter has its own chip');
+    for (const el of chips) {
+      assert.equal(el.closest('.truncate'), null, `"${el.textContent}" is outside any truncating span`);
+      assert.match(el.className, /shrink-0/, `"${el.textContent}" does not shrink`);
+    }
+    const truncating = [...bar.querySelectorAll('.truncate')];
+    assert.ok(truncating.every((el) => !/Hide touching|Open/.test(el.textContent ?? '')), 'only the counts truncate');
   });
 
   it('names the active filters in the slim line', async () => {

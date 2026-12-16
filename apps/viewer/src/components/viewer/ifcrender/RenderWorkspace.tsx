@@ -17,7 +17,9 @@ import { compose, initialBrief, type Source } from '@/lib/ifcrender/brief';
 import { prepareImage, type PreparedImage } from '@/lib/ifcrender/images';
 import { renderBatch, type Request } from '@/lib/ifcrender/job';
 import { afterRemoval, type RenderRecord } from '@/lib/ifcrender/library';
-import { Choice, KeyField, ManualHandoff, Review } from './Controls';
+import { GoogleError } from '@/lib/ifcrender/google-errors';
+import { ManualHandoff } from './ManualHandoff';
+import { Choice, KeyField, Review } from './Controls';
 import { Compose, type Options } from './Compose';
 import { Gallery } from './Gallery';
 
@@ -111,6 +113,9 @@ function Session({ tab, select }: WorkspaceProps) {
     catch (err) {
       if (controller.signal.aborted) {
         setNotice(kind === 'send' ? t('ifcrender.cancelledGoogleMayStillBill') : '');
+      } else if (err instanceof GoogleError) {
+        setNotice([t(err.reason), err.seconds && t('ifcrender.waitSeconds', { seconds: err.seconds }), err.diagnostics]
+          .filter(Boolean).join(' '));
       } else {
         setNotice(err instanceof Error ? err.message : t('ifcrender.cannotCompleteThisAction'));
       }
@@ -134,9 +139,9 @@ function Session({ tab, select }: WorkspaceProps) {
   }, [run]);
 
   const prepared = step === 'review' && source ? compose(source, brief, parent?.image) : undefined;
+  const containsKey = !!key.trim() && prepared?.prompt.includes(key.trim());
   function review() {
     if (!source) return;
-    setManual(true);
     setConsent(false);
     setKeep(false);
     setState(shotStatus(source.shot));
@@ -167,6 +172,8 @@ function Session({ tab, select }: WorkspaceProps) {
       return;
     }
     void run('send', async controller => {
+      // Reopening the review must never repeat the original batch by default.
+      setCount('1');
       await renderBatch({
         count: Number(count), allowChanged: keep, input: { ...prepared, model, resolution }, shot: source.shot, parentId: parent?.id, save,
       }, credential, controller, (result, storageFailed) => {
@@ -189,7 +196,7 @@ function Session({ tab, select }: WorkspaceProps) {
       setSource({ shot, frame: { ...frame, blob: shot.image }, guide: guide && { ...guide, blob: shot.guide ?? guide.blob } });
       setBrief(initialBrief());
       setCount('1');
-      setManual(true);
+      setConsent(false);
       setStep('compose');
       select('generate');
     });
@@ -240,14 +247,14 @@ function Session({ tab, select }: WorkspaceProps) {
             <SegmentedControl<'app' | 'api'> label={t('ifcrender.generationMethod')} size="sm"
               className="w-full flex-wrap" value={manual ? 'app' : 'api'}
               options={[{ value: 'app', label: t('ifcrender.geminiAppManual') }, { value: 'api', label: 'Gemini API' }]}
-              onValueChange={v => { setConsent(false); setManual(v === 'app'); }} />
+              onValueChange={v => { setConsent(false); setNotice(''); setManual(v === 'app'); }} />
           </div>
           {state === 'blocked' && <p role="alert">{source?.guide ? t('ifcrender.theSelectionOrViewChanged') : t('ifcrender.retakeRequired')}</p>}
-          {state !== 'blocked' && <Review images={prepared.images} prompt={prepared.prompt} />}
-          {state === 'changed' && <Checkbox checked={keep} onCheckedChange={setKeep}
+          {state !== 'blocked' && (!manual || (state === 'changed' && !keep)) && <Review images={prepared.images} prompt={prepared.prompt} />}
+          {state === 'changed' && <Checkbox checked={keep} onCheckedChange={value => { setConsent(false); setKeep(value); }}
             label={t('ifcrender.theViewChangedUseThe')} />}
           {(state === 'ready' || (state === 'changed' && keep)) && <>
-          {manual ? <ManualHandoff prompt={prepared.prompt} onImport={importResult} /> : <>
+          {manual && containsKey ? <p role="alert">{t('ifcrender.googleErrorSecret')}</p> : manual ? <ManualHandoff images={prepared.images} prompt={prepared.prompt} onImport={importResult} /> : <>
             <div className="grid gap-3">
               <KeyField value={key} change={v => { setConsent(false); session.setKey(v); }} />
               <div className="space-y-3">
@@ -256,7 +263,7 @@ function Session({ tab, select }: WorkspaceProps) {
                   <Choice label={t('ifcrender.resolution')} value={resolution} choices={[['1K','1K'],['2K','2K'],['4K','4K']]} change={v => { setConsent(false); setResolution(v); }} />
                   <Choice label={t('ifcrender.images')} value={count} choices={[['1','1'],['2','2'],['3','3']]} change={v => { setConsent(false); setCount(v); }} />
                 </div>
-                <Checkbox checked={save} onCheckedChange={setSave} label={t('ifcrender.saveInputsAndResultsIn')} />
+                <Checkbox checked={save} onCheckedChange={value => { setConsent(false); setSave(value); }} label={t('ifcrender.saveInputsAndResultsIn')} />
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">

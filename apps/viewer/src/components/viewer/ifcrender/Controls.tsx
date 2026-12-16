@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -40,43 +40,31 @@ export function Choice<T extends string>({ label, value, choices, change }: {
   </Field>;
 }
 
-export function Review({ images, prompt }: { images: PreparedImage[]; prompt: string }) {
+export function imageName(blob: Blob, index: number) {
+  return 'IFCRender-' + (index + 1) + (blob.type === 'image/png' ? '.png' : '.jpg');
+}
+
+export function Review({ images, prompt, copy }: {
+  images: PreparedImage[]; prompt: string; copy?: (index: number) => void;
+}) {
   const { t } = useTranslation();
   return <>
     <div className="grid grid-cols-2 gap-2">
       {images.map((img, index) => <figure key={index} className="min-w-0 space-y-1">
         <Picture blob={img.blob} alt={t('ifcrender.image') + (index + 1)} small />
         <figcaption className="text-xs text-muted-foreground">{index + 1} · {img.width} × {img.height}</figcaption>
-        <Button type="button" size="sm" variant="outline" onClick={() => downloadBlob(img.blob,
-          'IFCRender-' + (index + 1) + (img.blob.type === 'image/png' ? '.png' : '.jpg'))}>
-          {t('ifcrender.download')} {index + 1}
-        </Button>
+        <div className="flex flex-wrap gap-1">
+          {copy && <Button type="button" size="sm" variant="outline" onClick={() => copy(index)}>
+            {t('ifcrender.copyImage')} {index + 1}
+          </Button>}
+          <Button type="button" size="sm" variant="outline" onClick={() => downloadBlob(img.blob, imageName(img.blob, index))}>
+            {t('ifcrender.download')} {index + 1}
+          </Button>
+        </div>
       </figure>)}
     </div>
     <p className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 leading-relaxed" dir="auto">{prompt}</p>
   </>;
-}
-
-export function ManualHandoff({ prompt, onImport }: { prompt: string; onImport: (file: File) => void }) {
-  const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  return <section className="space-y-3">
-    <p>{t('ifcrender.downloadTheNumberedImagesAbove')}</p>
-    <div className="flex flex-wrap items-center gap-3">
-      <Button size="sm" variant="outline" onClick={async () => {
-        try { await navigator.clipboard.writeText(prompt); setCopied(true); }
-        catch { downloadBlob(new Blob([prompt], { type: 'text/plain' }), 'IFCRender.txt'); }
-      }}>{copied ? t('ifcrender.copied') : t('ifcrender.copyBrief')}</Button>
-      <a className="underline" href="https://gemini.google.com/app" target="_blank" rel="noreferrer">{t('ifcrender.openGemini')} ↗</a>
-    </div>
-    <Field label={t('ifcrender.importResult')} hint={t('ifcrender.importHelp')}>
-      <Input type="file" accept="image/jpeg,image/png" onChange={event => {
-        const file = event.target.files?.[0];
-        event.target.value = '';
-        if (file) onImport(file);
-      }} />
-    </Field>
-  </section>;
 }
 
 export function KeyField({ value, change }: { value: string; change: (value: string) => void }) {
@@ -91,6 +79,7 @@ export function KeyField({ value, change }: { value: string; change: (value: str
     </div>
     <div className="flex flex-wrap gap-3">
       <a href="https://aistudio.google.com/api-keys" className="underline" target="_blank" rel="noreferrer">{t('ifcrender.getAKey')} ↗</a>
+      <a href="https://aistudio.google.com/rate-limit" className="underline" target="_blank" rel="noreferrer">{t('ifcrender.projectLimits')} ↗</a>
       <a href="https://ai.google.dev/gemini-api/docs/pricing" className="underline" target="_blank" rel="noreferrer">{t('ifcrender.googlePricing')} ↗</a>
     </div>
     <p className="text-muted-foreground">{t('ifcrender.useARestrictedKeyOn')}

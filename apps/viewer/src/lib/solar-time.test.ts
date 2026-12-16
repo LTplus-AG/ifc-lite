@@ -138,3 +138,19 @@ test('#13845 skipped New Year’s Eve wraps both playback directions within the 
   assert.equal(advanceSolarYear(clock, wrapped, 1, '12:17'), clock.compose('1994-01-02', '12:17'));
   assert.equal(advanceSolarYear(clock, wrapped, -1, '12:17'), clock.compose('1994-12-30', '23:59'));
 });
+
+test('#13845 annual playback advances and wraps in year 9999', () => {
+  const zurich = studyClock({ ...siteState, solarTimeZone: 'Europe/Zurich' });
+  for (const clock of [zurich, utc, site]) {
+    for (const [from, days, to] of [
+      ['9999-06-01', 1, '9999-06-02'],
+      ['9999-12-31', 1, '9999-01-01'],
+      ['9999-01-01', -1, '9999-12-31'],
+    ] as const) {
+      const start = clock.compose(from, '12:00')!;
+      const next = advanceSolarYear(clock, start, days, '12:00');
+      assert.equal(clock.date(next), to);
+      assert.equal(clock.time(next), '12:00');
+    }
+  }
+});

@@ -54,8 +54,12 @@ const utcClock = fixedClock(0, 'UTC');
 function civilClock(formatter: Intl.DateTimeFormat): StudyClock {
   function read(ms: number) {
     const parts = new Map(formatter.formatToParts(ms).map(({ type, value }) => [type, value]));
-    const year = Number(parts.get('year'));
-    const date = `${String(parts.get('era') === 'BC' ? 1 - year : year).padStart(4, '0')}-${parts.get('month')}-${parts.get('day')}`;
+    const value = Number(parts.get('year'));
+    const year = parts.get('era') === 'BC' ? 1 - value : value;
+    // Offset probes can cross into year 10000, which requires signed ISO notation.
+    const isoYear = year >= 0 && year <= 9999 ? String(year).padStart(4, '0')
+      : (year < 0 ? '-' : '+') + String(Math.abs(year)).padStart(6, '0');
+    const date = `${isoYear}-${parts.get('month')}-${parts.get('day')}`;
     return { date, time: `${parts.get('hour')}:${parts.get('minute')}`, parts };
   }
 
@@ -202,7 +206,7 @@ export function advanceSolarYear(clock: StudyClock, ms: number, days: number, ti
   const wallDay = Date.parse(`${clock.date(ms)}T00:00:00Z`);
   const year = new Date(wallDay).getUTCFullYear();
   const yearStart = Date.parse(`${String(year).padStart(4, '0')}-01-01T00:00:00Z`);
-  const yearEnd = Date.parse(`${String(year + 1).padStart(4, '0')}-01-01T00:00:00Z`);
+  const yearEnd = new Date(yearStart).setUTCFullYear(year + 1);
   const yearLength = (yearEnd - yearStart) / MS_PER_DAY;
   const dayIndex = ((wallDay - yearStart) / MS_PER_DAY + days % yearLength + yearLength) % yearLength;
   const target = yearStart + dayIndex * MS_PER_DAY;

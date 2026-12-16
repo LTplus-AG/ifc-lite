@@ -11,7 +11,7 @@
 import type { LcaMaterial } from './dataset.js';
 import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
-import { STUECK_SUFFIX, slabThicknesses } from './numbers.js';
+import { PASCAL_UNIT, STUECK_SUFFIX, slabThicknesses } from './numbers.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
@@ -121,15 +121,14 @@ export function undecided(
   if (conflictingWorktop(authoredWords) &&
     (authoredWords.some((word) => STONE_SLAB_NAMES.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
   // A requested slab thickness needs a comparable reference, including when its name supplies no units.
-  if (e.material.unit === 'm2') {
-    const names = [e.material.name.de, e.material.name.fr];
-    if (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
-      names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key)))) {
-      const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
-      if (requested.length > 0) {
-        const reference = slabThicknesses(...names.map((name) => name.split(':')));
-        if (requested.some((mm) => !reference.includes(mm))) return true;
-      }
+  const names = [e.material.name.de, e.material.name.fr];
+  const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
+    names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key))));
+  if (stoneSlab) {
+    const requested = slabThicknesses(parts.map((part, k) => metadata[k] ? '' : part));
+    if (requested.length > 0) {
+      const reference = slabThicknesses(...names.map((name) => name.split(':')));
+      if (requested.some((mm) => !reference.includes(mm))) return true;
     }
   }
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
@@ -184,7 +183,9 @@ export function undecided(
   const isForm = (w: string) => forms.some((f) => f.has(w));
   if (byPart.some((ws, k) => !keyed[k] && !level[k] && !ws.every((w) => QUALIFIERS.has(w) || WRAPPER_WORDS.has(w) || isForm(w)))) return true;
   // The micro sign is a unit (`80 µm`); an id or level is no code (`Étage B`).
-  const flat = folded(parts.filter((_, k) => !level[k]).join(' ; ').replace(DECOR_TEXTURE, '$1').replace(STUECK, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
+  const withoutWrappers = parts.filter((_, k) => !level[k]).join(' ; ');
+  const qualifiers = stoneSlab ? withoutWrappers.replace(PASCAL_UNIT, '$1') : withoutWrappers;
+  const flat = folded(qualifiers.replace(DECOR_TEXTURE, '$1').replace(STUECK, '$1').replace(TYPE_MARK, ' ').replace(THICKNESS, ' ').replace(CONDUCTIVITY, ' ').replace(/μ/gu, 'u'));
   if (lonelyLetter(flat)) return true;
   // A two-letter word may be a material code (`PU`, `PE`), not only `mm` or `de`; a negation does not hide it (`ohne Mörtel PU`).
   const ownShort = (t: string) => entryNames.some((n) => new RegExp(`(?<![a-z])${t}(?![a-z])`).test(folded(n)));

@@ -63,8 +63,12 @@ const LENGTH = String.raw`\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])`;
 export const STUECK_SUFFIX = String.raw`st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L}{2}|${LENGTH}|\d+(?:[.,]\d+)?\s*[x×]\s*${LENGTH}))`;
 /** Whole piece counts. Leave a number in a dimension chain or a steel grade for the normal scanner. */
 const PIECE_COUNT = new RegExp(String.raw`(?<![\p{L}\p{N}.,+-]|\d\s*[x×]\s*)\d+(?:\s+(?:stueck|stk)\.?(?![\p{L}\d])|\s*${STUECK_SUFFIX})`, 'gu');
-/** Mass, load and volume or area quantities do not supply thickness dimensions. */
-const OTHER_QUANTITY = new RegExp(String.raw`(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?\s*(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|(?:${UNITS})[23²³])(?![\p{L}\p{N}])`, 'gu');
+/** Mass, load, pressure, volume and area quantities do not supply thickness dimensions. */
+const QUANTITY_NUMBER = String.raw`(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?\s*`;
+const UNIT_END = String.raw`(?![\p{L}\p{N}])`;
+const OTHER_QUANTITY = new RegExp(String.raw`${QUANTITY_NUMBER}(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|[gkm]?pa|(?:${UNITS})[23²³])${UNIT_END}`, 'gu');
+/** The numeric SI unit `Pa` before folding, where `PA` may be a material code. */
+export const PASCAL_UNIT = new RegExp(`(${QUANTITY_NUMBER})Pa${UNIT_END}`, 'gu');
 /** A chain whose only unit follows its final dimension, such as `x 600 x 600 mm`. */
 const SHARED_CHAIN_TAIL = new RegExp(String.raw`^(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+\s*(${UNITS})(?![a-z0-9²³]|\s*[x×]\s*\d)`, 'u');
 function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[] } {

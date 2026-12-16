@@ -125,10 +125,16 @@ describe('sample material names (#13669, #13691)', () => {
       `Granitplatte ${thickness} mm, 5 kN`,
       `Granitplatte ${thickness} mm 2 m²`,
       `Granitplatte ${thickness} mm 25 kg/m2`,
+      `Granitplatte ${thickness} mm 25 MPa`,
+      `Granitplatte ${thickness} mm 25000 Pa`,
+      `Granitplatte 25 kPa ${thickness} mm`,
+      `Granitplatte ${thickness} mm 2GPa`,
     ];
     expect(await assigned([...names(30), ...names(15)])).toEqual({ ...all(names(30), null), ...all(names(15), '11.015') });
-    const chain = 'Granitplatte 30 x 600 x 600 mm 25 kg';
-    expect(await assigned([chain])).toEqual(all([chain], '11.015'));
+    const chains = ['Granitplatte 30 x 600 x 600 mm 25 kg', 'Granitplatte 30 x 600 x 600 mm 25 MPa'];
+    expect(await assigned(chains)).toEqual(all(chains, '11.015'));
+    const materialCode = 'Granitplatte 15 mm 25 PA';
+    expect(await assigned([materialCode])).toEqual(all([materialCode], null));
   });
 
   it('leaves explicit slab thickness for review when the dataset only lists unlabelled dimensions (#13751)', async () => {

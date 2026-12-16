@@ -91,11 +91,11 @@ interface ThicknessBound {
 
 const ATTACHED_NUMBER_PREFIX = /(?:[\p{L}\p{N}.,]|[+–−-]\s*)$/u;
 
-function sharedUnitRange(read: string, found: readonly RegExpExecArray[]): ThicknessBound[] {
+function slabRange(read: string, found: readonly RegExpExecArray[]): ThicknessBound[] {
   if (found.length !== 2) return [];
   const [first, last] = found;
   const unit = last[2];
-  if (first[2] || first[3] || !unit) return [];
+  if (first[3] || !unit) return [];
 
   const before = read.slice(0, first.index);
   const between = read.slice(first.index + first[0].length, last.index);
@@ -139,7 +139,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const unit = nominalUnit ?? toleranceUnit;
     return unit ? `${nominal} ${unit}` : measurement;
   }));
-  const bounds = sharedUnitRange(read, found);
+  const bounds = slabRange(read, found);
   if (bounds.length > 0) return { explicit: [], inferred: [], bounds, unitless: false };
   const explicit: string[] = [];
   let lastBound: RegExpExecArray | undefined;
@@ -158,8 +158,8 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
       const continuation = CONTINUED_BOUND.exec(before)?.[1];
       if (continuation) {
         const trailing = TRAILING_OTHER_DIMENSION.exec(gap);
-        // In `≤14 mm Breite 600 mm`, Breite belongs to the next measurement.
-        const nextPrefix = trailing && next && (next[2] || sharedChainUnit(read, next)) && OTHER_DIMENSION_LABEL.exec(gap);
+        // In `≤14 mm Breite 600`, Breite belongs to the next dimension even without its unit.
+        const nextPrefix = trailing && next && OTHER_DIMENSION_LABEL.exec(gap);
         if (!trailing || (nextPrefix && nextPrefix.index < trailing[0].length)) bound = continuation;
       }
     }

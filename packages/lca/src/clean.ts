@@ -67,7 +67,7 @@ const dangles = (part: string) => {
 };
 
 /** Which `:` parts (folded) a dangling keyword in the part before negates; mark-only parts in between are skipped. */
-function carriedParts(flat: readonly string[]): boolean[] {
+export function carriedParts(flat: readonly string[]): boolean[] {
   let carries = false;
   return flat.map((p) => {
     const negated = carries;

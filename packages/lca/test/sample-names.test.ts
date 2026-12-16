@@ -192,12 +192,14 @@ describe('sample material names (#13669, #13691)', () => {
     const conflicts = [
       '≥10 mm, ≤14 mm', '≥10 mm, Dicke ≤14 mm', '≥10 mm, <15 mm', '≥10 mm, ≤14',
       '≥10 mm, ≤14 mm Breite 600 mm', '≥10 mm, ≤14 mm Länge:600 mm', '≥10 mm, ≤14 mm Höhe 600 mm',
+      '≥10 mm, ≤14 mm Breite 600', '≥10 mm, ≤14 mm Länge 600', '≥10 mm, ≤14 mm Höhe 600',
     ];
     const compatible = [
       '≥10 mm, ≤15 mm', '≥10 mm, Dicke ≤15 mm', '≤15 mm, ≥10 mm',
       '≥10 mm, Breite ≤14 mm', '≥10 mm, Länge ≤14 mm', '≥10 mm, ≤14 mm wide',
       '≥10 mm, ≤15 mm Breite 600 mm', '≥10 mm, ≤15 mm Länge:600 mm', '≥10 mm, ≤15 mm Höhe 600 mm',
-      '≥10 mm, ≤14 mm wide, Länge 600 mm',
+      '≥10 mm, ≤15 mm Breite 600', '≥10 mm, ≤15 mm Länge 600', '≥10 mm, ≤15 mm Höhe 600',
+      '≥10 mm, ≤14 mm wide, Länge 600 mm', '≥10 mm, ≤14 mm wide, Länge 600',
       '≥10 mm:≤14 mm', '≥10 mm; ≤14 mm',
     ];
     const names = (bounds: readonly string[]) => bounds.map((bound) => prefix + bound);
@@ -206,12 +208,15 @@ describe('sample material names (#13669, #13691)', () => {
     });
   });
 
-  it('compares an isolated slab range with a shared trailing unit (#13751)', async () => {
-    const conflicts = ['Granitplatte 2− 3 cm', 'Granitplatte 2-3 cm', 'Granitplatte 2 – 3 cm', 'Granitplatte 1–1,4 cm'];
-    const compatible = ['Granitplatte 1–2 cm', 'Granitplatte 1,5–2 cm', 'Granitplatte Dicke 1–2 cm'];
+  it('compares an isolated slab range with one or two length units (#13751)', async () => {
+    const conflicts = ['Granitplatte 2− 3 cm', 'Granitplatte 2-3 cm', 'Granitplatte 2 – 3 cm', 'Granitplatte 1–1,4 cm',
+      'Granitplatte Dicke 20 mm - 30 mm', 'Granitplatte 2 cm - 30 mm'];
+    const compatible = ['Granitplatte 1–2 cm', 'Granitplatte 1,5–2 cm', 'Granitplatte Dicke 1–2 cm',
+      'Granitplatte Dicke 10 mm - 20 mm', 'Granitplatte Dicke 1 cm - 15 mm', 'Granitplatte 10 mm - 20 mm'];
     const other = [
       'Granitplatte -2–3 cm', 'Granitplatte 2− −3 cm', 'Granitplatte -15 mm',
       'Granitplatte 2 x 3 cm', 'Granitplatte Breite 2–3 cm', 'Granitplatte 2–3 cm wide',
+      'Granitplatte Dicke 15 mm - Breite 20 mm', 'Granitplatte Breite 20 mm - 30 mm', 'Granitplatte 20 mm - 30 mm wide',
     ];
     expect(await assigned([...conflicts, ...compatible, ...other])).toEqual({
       ...all(conflicts, null), ...all([...compatible, ...other], '11.015'),
@@ -384,12 +389,36 @@ describe('sample material names (#13669, #13691)', () => {
     const conflicts = ['Naturstein Arbeitsplatte Dach', 'Natursteinarbeitsplatte Decke'];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));
     expect(await assigned(['Ground Floor:Granite worktop'])).toEqual({ 'Ground Floor:Granite worktop': '21.007' });
+    const worktop = dataset.materials.find((entry) => entry.code === '21.007');
+    if (!worktop) throw new Error('Expected synthetic natural stone worktop');
+    const limestone = parseDataset({ ...dataset, materials: [{
+      ...worktop, name: { de: 'Kalkstein Arbeitsplatte', fr: 'Plan de travail en calcaire' },
+    }] });
+    const plain = ['Kalkstein Arbeitsplatte', 'Plan de travail en calcaire'];
+    const roof = ['Kalkstein Arbeitsplatte Dach', 'Plan de travail en calcaire toiture'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, [...plain, ...roof]))).toEqual({
+      ...all(plain, '21.007'), ...all(roof, null),
+    });
   });
 
   it('leaves masonry unassigned when a second material follows a completed negation (#13751)', async () => {
-    const conflicts = ['Kalksandstein ohne Mörtel, Steinwolle', 'Kalksandstein ohne Mörtel, mit Steinwolle'];
+    const conflicts = ['Kalksandstein ohne Mörtel, Steinwolle', 'Kalksandstein ohne Mörtel, mit Steinwolle',
+      'Kalksandstein ohne Mörtel:Steinwolle', 'Kalksandstein ohne Mörtel:Level 2:mit Steinwolle'];
     expect(await assigned(conflicts)).toEqual(all(conflicts, null));
     expect(await assigned(['Kalksandstein ohne Mörtel, grau'])).toEqual({ 'Kalksandstein ohne Mörtel, grau': '02.002' });
+
+    // An ordinary concrete block reaches the masonry path without a decisive sand-lime key.
+    const entry = dataset.materials.find((material) => material.code === '02.006');
+    if (!entry) throw new Error('Expected synthetic masonry unit');
+    const masonry = parseDataset({ ...dataset, materials: [{
+      ...entry, name: { de: 'Betonstein', fr: 'Bloc en béton' },
+    }] });
+    const incompatible = ['Betonstein ohne Mörtel:Steinwolle', 'Betonstein ohne Mörtel:Level 2:mit Steinwolle:123456'];
+    const compatible = ['Betonstein ohne Mörtel:grau', 'Betonstein ohne Mörtel:Level 2', 'Betonstein ohne Mörtel:123456',
+      'Betonstein ohne Mörtel:Basic Wall', 'Betonstein ohne Mörtel:ohne Steinwolle', 'Betonstein ohne:Steinwolle'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, masonry, [...incompatible, ...compatible]))).toEqual({
+      ...all(incompatible, null), ...all(compatible, '02.006'),
+    });
   });
 
   it('leaves a masonry unit beside a binder unassigned, wherever the binder stands', async () => {

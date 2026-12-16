@@ -9,7 +9,7 @@
  */
 
 import type { LcaMaterial } from './dataset.js';
-import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
+import { TYPE_MARK, carriedParts, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { CONDUCTIVITY, PASCAL_UNIT, STUECK_SUFFIX, matchesSlabThickness } from './numbers.js';
 import { keysNamed } from './score.js';
@@ -89,6 +89,7 @@ const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);
 export const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
 
 const STONE_SLAB_NAMES = new Set(SYNONYMS.naturstein.flatMap(tokens));
+const LIMESTONE_WORDS = new Set(['kalkstein', 'limestone', 'calcaire']);
 
 /**
  * Whether the authored name leaves its best lexical entry `e` undecided. A unit entry
@@ -117,7 +118,7 @@ export function undecided(
   const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) &&
-    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
+    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word) || LIMESTONE_WORDS.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
   // A requested slab thickness needs a comparable reference, including when its name supplies no units.
   const names = [e.material.name.de, e.material.name.fr];
   const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
@@ -135,14 +136,19 @@ export function undecided(
   // Binders matter here for KBOB masonry reached without a decisive key (`Backstein Klebemörtel`); beside a key, QUALIFIERS rejects them anyway.
   // A binder the entry's own name does not qualify alike (`Panneau de fibres … colle UF`) beside a unit the keys or KBOB's masonry name.
   const masonry = e.material.code.startsWith(MASONRY_GROUP);
-  // A completed negation excludes its binder, not a second material after it.
+  // A completed negation excludes its binder. Later clauses can still name another material.
   if (masonry) {
     const [masonryForms] = entryForms(e.material.code, e.nameTokens);
     const unknown = (w: string) => !QUALIFIERS.has(w) && !e.nameTokens.includes(w) && !masonryForms.has(w);
-    if (parts.some((p) => {
-      const flat = folded(p);
+    const flatParts = parts.map(folded);
+    const carried = carriedParts(flatParts);
+    let afterNegation = false;
+    if (flatParts.some((flat, k) => {
+      if (afterNegation && !carried[k] && !metadata[k] && byPart[k].some((w) => !WRAPPER_WORDS.has(w) && unknown(w))) return true;
       const [first] = flat.matchAll(NEGATION);
-      return first !== undefined && tokens(flat.slice(first.index + first[0].length)).some(unknown);
+      if (!first) return false;
+      afterNegation = true;
+      return tokens(flat.slice(first.index + first[0].length)).some(unknown);
     })) return true;
   }
   const unit = masonry || units.some((c) => keysNamed([c], e.nameTokens) > 0);

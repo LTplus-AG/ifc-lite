@@ -68,11 +68,17 @@ async function mount(state: Record<string, unknown> = {}) {
   return ui;
 }
 
-const text = (root: ParentNode) => root.textContent?.replace(/\s+/g, ' ') ?? '';
+/** What is on screen: closed strip sections stay mounted but `hidden`, so skip those subtrees. */
+function text(root: ParentNode): string {
+  const copy = (root as Node).cloneNode(true) as Element;
+  for (const h of copy.querySelectorAll('[hidden]')) h.remove();
+  return copy.textContent?.replace(/\s+/g, ' ') ?? '';
+}
+const shown = (el: Element) => !el.closest('[hidden]');
 const toggle = (root: ParentNode, label: RegExp) =>
-  [...root.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((b) => label.test(b.textContent ?? ''));
+  [...root.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((b) => shown(b) && label.test(b.textContent ?? ''));
 const button = (root: ParentNode, label: RegExp) =>
-  [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => label.test(b.textContent ?? ''));
+  [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => shown(b) && label.test(b.textContent ?? ''));
 
 describe('Clash panel keeps the list roomy once results exist', () => {
   it('stacks none of the setup, gate, filter or export controls above the list by default', async () => {
@@ -111,6 +117,24 @@ describe('Clash panel keeps the list roomy once results exist', () => {
 
     click(toggle(ui, /Detection/)!);
     assert.ok(!button(ui, /Detect all clashes/), 'the same toggle closes it again');
+  });
+
+  it('keeps an unsaved quality gate edit when another section is opened and closed', async () => {
+    const ui = await mount();
+    click(toggle(ui, /Quality gates/)!);
+    const label = () => [...ui.querySelectorAll<HTMLInputElement>('input[aria-label]')]
+      .find((i) => shown(i) && /Category name 1$/.test(i.getAttribute('aria-label') ?? ''));
+    assert.ok(label(), 'setup: the first gate label is editable');
+    await act(async () => {
+      const input = label()!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Draft not saved');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.equal(label()!.value, 'Draft not saved', 'setup: the edit landed in the draft');
+    click(toggle(ui, /View and export/)!);
+    assert.equal(label(), undefined, 'the gates are out of sight while another section is open');
+    click(toggle(ui, /Quality gates/)!);
+    assert.equal(label()?.value, 'Draft not saved', 'the unsaved edit is still there');
   });
 
   it('folds the exclusion list behind a toggle that names how many it hides', async () => {
@@ -165,9 +189,10 @@ describe('Clash panel keeps the list roomy once results exist', () => {
 
   it('moves the solid status line behind the view toggle', async () => {
     const ui = await mount({ clashSelectedId: 'c1', clashSolidStatus: 'solid', clashSolidVolumeM3: 0.5 });
-    assert.ok(!ui.querySelector('[data-testid="clash-solid-status"]'), 'folded by default');
+    const status = () => [...ui.querySelectorAll('[data-testid="clash-solid-status"]')].some(shown);
+    assert.ok(!status(), 'folded by default');
     click(toggle(ui, /View and export/)!);
-    assert.ok(ui.querySelector('[data-testid="clash-solid-status"]'), 'shown once the section is open');
+    assert.ok(status(), 'shown once the section is open');
   });
 });
 

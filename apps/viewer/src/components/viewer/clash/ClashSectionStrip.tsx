@@ -6,7 +6,8 @@
  * One slim row of section toggles above the clash results. Each toggle opens
  * its section below the row (one at a time, none by default), so setup,
  * quality gates, filters and exclusions are one click away but do not keep
- * their height once a run has produced results.
+ * their height once a run has produced results. Closed sections stay mounted
+ * and hidden, so a draft in one survives opening another.
  */
 
 import type { ReactNode } from 'react';
@@ -53,7 +54,11 @@ export function ClashSectionStrip({ sections, openId, onOpenChange }: ClashSecti
           );
         })}
       </div>
-      {open && <div id={`clash-section-${open.id}`}>{open.content}</div>}
+      {/* Every section stays mounted and only the open one shows, so switching
+          sections keeps what was typed in another (an unsaved quality gate edit). */}
+      {visible.map((s) => (
+        <div key={s.id} id={`clash-section-${s.id}`} hidden={s.id !== open?.id}>{s.content}</div>
+      ))}
     </div>
   );
 }

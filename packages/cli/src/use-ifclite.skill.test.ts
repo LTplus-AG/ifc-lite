@@ -86,6 +86,19 @@ describe('use-ifclite skill proof', { timeout: 60_000 }, () => {
         expect(() => JSON.parse(res.stdout)).not.toThrow();
       }
 
+      const wallEval = runCli(['eval', SAMPLE, 'ref.expressId', '--type', 'IfcWall', '--json']);
+      expect(wallEval.status, wallEval.stderr).toBe(0);
+      const wallId = (JSON.parse(wallEval.stdout) as { results: Array<{ result: number }> }).results[0]?.result;
+      expect(typeof wallId).toBe('number');
+
+      const propsWithJson = runCli(['props', SAMPLE, '--id', String(wallId), '--json']);
+      expect(propsWithJson.status, propsWithJson.stderr).toBe(0);
+      expect(() => JSON.parse(propsWithJson.stdout)).not.toThrow();
+
+      const diffWithJson = runCli(['diff', SAMPLE, SAMPLE, '--json']);
+      expect(diffWithJson.status, diffWithJson.stderr).toBe(0);
+      expect(() => JSON.parse(diffWithJson.stdout)).not.toThrow();
+
       const exportWithJsonFlag = runCli(['export', SAMPLE, '--json']);
       expect(exportWithJsonFlag.status, exportWithJsonFlag.stderr).toBe(0);
       expect(exportWithJsonFlag.stdout.trimStart().startsWith('Type,Name,GlobalId')).toBe(true);
@@ -153,7 +166,7 @@ describe('use-ifclite skill proof', { timeout: 60_000 }, () => {
       expect(mutateGlobalId.stderr).toMatch(/express ID|GlobalId/i);
       expect(mutateGlobalId.written).toEqual([]);
 
-      const propsNumeric = runCli(['props', SAMPLE, '--id', String(expressId)]);
+      const propsNumeric = runCli(['props', SAMPLE, '--id', String(expressId), '--json']);
       expect(propsNumeric.status, propsNumeric.stderr).toBe(0);
       const propsData = JSON.parse(propsNumeric.stdout) as { globalId: string };
       expect(propsData.globalId).toBe(GlobalId);
@@ -194,15 +207,15 @@ describe('use-ifclite skill proof', { timeout: 60_000 }, () => {
 
       const pascalInput = {
         Name: 'PascalWall',
-        [kStart]: [0, 0, 0],
-        [kEnd]: [10, 0, 0],
+        [kStart]: [1, 2, 0],
+        [kEnd]: [11, 2, 0],
         [kHeight]: 4.5,
         [kThickness]: 0.35,
       };
       const camelInput = {
         name: 'CamelWall',
-        start: [0, 0, 0],
-        end: [10, 0, 0],
+        start: [1, 2, 0],
+        end: [11, 2, 0],
         height: 4.5,
         thickness: 0.35,
       };
@@ -212,6 +225,7 @@ describe('use-ifclite skill proof', { timeout: 60_000 }, () => {
       addElement(pascalCreator, pascalStorey, 'wall', pascalInput);
       const pascalIfc = pascalCreator.toIfc().content;
       expect(pascalIfc).toContain("'PascalWall'");
+      expect(pascalIfc).toContain('IFCCARTESIANPOINT((1.,2.,0.))');
       expect(pascalIfc).toContain('10.,0.35');
       expect(pascalIfc).toContain('4.5');
 
@@ -220,6 +234,7 @@ describe('use-ifclite skill proof', { timeout: 60_000 }, () => {
       addElement(camelCreator, camelStorey, 'wall', camelInput);
       const camelIfc = camelCreator.toIfc().content;
       expect(camelIfc).not.toContain("'CamelWall'");
+      expect(camelIfc).not.toContain('IFCCARTESIANPOINT((1.,2.,0.))');
       expect(camelIfc).not.toContain('10.,0.35');
       expect(camelIfc).toContain('5.,0.2');
 
@@ -234,20 +249,26 @@ describe('use-ifclite skill proof', { timeout: 60_000 }, () => {
           input: JSON.stringify(pascalInput),
         });
         expect(pascalCli.status, pascalCli.stderr).toBe(0);
-        const pascalQuery = runCli(['query', 'pascal.ifc', '--type', 'IfcWall', '--json'], { cwd: dir });
-        expect(pascalQuery.status, pascalQuery.stderr).toBe(0);
-        const pascalWalls = JSON.parse(pascalQuery.stdout) as Array<{ name: string }>;
-        expect(pascalWalls[0]?.name).toBe('PascalWall');
+        const pascalLod = runCli(['lod', 'pascal.ifc', '--level', '0', '--json'], { cwd: dir });
+        expect(pascalLod.status, pascalLod.stderr).toBe(0);
+        const pascalWall = (
+          JSON.parse(pascalLod.stdout) as { elements: Array<{ ifcClass: string; name: string; centroid: number[] }> }
+        ).elements.find((el) => el.ifcClass === 'IFCWALL');
+        expect(pascalWall?.name).toBe('PascalWall');
+        expect(pascalWall?.centroid).toEqual([1, 2, 0]);
 
         const camelCli = runCli(['create', 'wall', '--from-json', '--out', 'camel.ifc'], {
           cwd: dir,
           input: JSON.stringify(camelInput),
         });
         expect(camelCli.status, camelCli.stderr).toBe(0);
-        const camelQuery = runCli(['query', 'camel.ifc', '--type', 'IfcWall', '--json'], { cwd: dir });
-        expect(camelQuery.status, camelQuery.stderr).toBe(0);
-        const camelWalls = JSON.parse(camelQuery.stdout) as Array<{ name: string }>;
-        expect(camelWalls[0]?.name).toBe('Wall');
+        const camelLod = runCli(['lod', 'camel.ifc', '--level', '0', '--json'], { cwd: dir });
+        expect(camelLod.status, camelLod.stderr).toBe(0);
+        const camelWall = (
+          JSON.parse(camelLod.stdout) as { elements: Array<{ ifcClass: string; name: string; centroid: number[] }> }
+        ).elements.find((el) => el.ifcClass === 'IFCWALL');
+        expect(camelWall?.name).toBe('Wall');
+        expect(camelWall?.centroid).toEqual([0, 0, 0]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

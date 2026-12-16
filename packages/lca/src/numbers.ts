@@ -48,11 +48,13 @@ export function numbers(text: string): NameNumber[] {
 const THICKNESS_NOUN = 'thickness|dicke|staerke|epaisseur';
 const THICKNESS_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:(?:${THICKNESS_NOUN}|ep\.?)\s*[:=]?|d\s*=)\s*$`, 'u');
 const COMPARISON = '[<>]=?|[≤≥]';
+const COMPARISON_SUFFIX = new RegExp(String.raw`(${COMPARISON})\s*$`, 'u');
 const THICKNESS_BOUND = new RegExp(String.raw`(?:^|[^a-z])(?:${THICKNESS_NOUN}|ep\.?|d)\s*:?\s*(${COMPARISON})\s*$`, 'u');
 const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse|d['’]\s*epaisseur)(?![a-z0-9])`, 'u');
 const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
-const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*$`, 'u');
+const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*(?:${COMPARISON})?\s*$`, 'u');
 const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION})(?![a-z0-9])`, 'u');
+const TRAILING_BOUND_DIMENSION = /^\s+(?:wide|long|high)(?![a-z0-9])/u;
 const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?(?:\s*(${UNITS})(?![a-z0-9²³]))?`, 'gu');
 /** Smoke and droplet grades in a fire class, such as `B-s1, d0`, are independent of slab dimensions. */
 const FIRE_CLASS = /(?<![\p{L}\p{N}])(?:a2|[b-d])\s*-\s*s[1-3](?:\s*(?:[,/-]\s*)?d[0-2])?(?![\p{L}\p{N}])/gu;
@@ -110,7 +112,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const start = previous ? previous.index + previous[0].length : 0;
     const before = read.slice(start, m.index);
     const prefix = THICKNESS_LABEL.test(before);
-    const bound = THICKNESS_BOUND.exec(before)?.[1];
+    let bound = THICKNESS_BOUND.exec(before)?.[1];
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
     if (!prefix && !bound) {
@@ -120,6 +122,8 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
       const nextPrefix = next && (THICKNESS_BOUND.exec(gap) ??
         (next[2] || sharedChainUnit(read, next) ? THICKNESS_LABEL.exec(gap) : null));
       if (nextPrefix && nextPrefix.index < trailing[0].length) continue;
+      bound = COMPARISON_SUFFIX.exec(before)?.[1];
+      if (bound && OTHER_DIMENSION_LABEL.test(before)) continue;
     }
     const sharedUnit = prefix || bound ? sharedChainUnit(read, m) : undefined;
     const { mm } = nameNumber(m, sharedUnit);
@@ -138,9 +142,16 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
   }
   const [only] = found;
   const mm = found.length === 1 && bounds.length === 0 ? nameNumber(only).mm : undefined;
-  const inferred = mm !== undefined &&
-    !OTHER_DIMENSION_LABEL.test(read.slice(0, only.index)) &&
-    !TRAILING_OTHER_DIMENSION.test(read.slice(only.index + only[0].length)) ? [mm] : [];
+  const inferred: string[] = [];
+  if (mm !== undefined) {
+    const before = read.slice(0, only.index);
+    const after = read.slice(only.index + only[0].length);
+    if (!OTHER_DIMENSION_LABEL.test(before) && !TRAILING_OTHER_DIMENSION.test(after)) {
+      const operator = COMPARISON_SUFFIX.exec(before)?.[1];
+      if (!operator) inferred.push(mm);
+      else if (!TRAILING_BOUND_DIMENSION.test(after)) bounds.push({ operator, mm: Number(mm) });
+    }
+  }
   return { explicit, inferred, bounds, unitless };
 }
 
@@ -159,9 +170,9 @@ export function matchesSlabThickness(parts: readonly string[], metadata: readonl
   if (requested.length === 0 && bounds.length === 0) return true;
 
   const reference = slabThicknesses(...labels.map((label) => label.split(':')));
-  // Conflicting reference measurements leave a bound for review if any of them lies outside it.
-  return reference.length > 0 && requested.every((mm) => reference.includes(mm)) &&
-    bounds.every((bound) => reference.every((mm) => withinThicknessBound(Number(mm), bound)));
+  // Every comparable reference must satisfy the exact measurements and bounds.
+  return reference.length > 0 && reference.every((mm) =>
+    requested.every((value) => value === mm) && bounds.every((bound) => withinThicknessBound(Number(mm), bound)));
 }
 
 function withinThicknessBound(mm: number, bound: ThicknessBound): boolean {

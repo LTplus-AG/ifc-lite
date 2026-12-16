@@ -162,6 +162,16 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
   });
 
+  it('treats a comparator-prefixed lone length as a bound only when it can be thickness (#13751)', async () => {
+    const conflicts = ['Granite slab >15 mm', 'Granite slab ≤14 mm', 'Granite slab >15 mm thick'];
+    const compatible = ['Granite slab >=15 mm', 'Granite slab >14 mm', 'Granite slab <20 mm', 'Granite slab <20 mm thick'];
+    const other = ['Granitplatte Breite >600 mm', 'Granitplatte Länge: ≥600 mm', 'Granite slab >600 mm wide',
+      'Granitplatte >600 mm Breite', 'Granite slab >15 x 600 x 600 mm'];
+    expect(await assigned([...conflicts, ...compatible, ...other])).toEqual({
+      ...all(conflicts, null), ...all([...compatible, ...other], '11.015'),
+    });
+  });
+
   it('leaves a standalone labelled slab thickness without units for review (#13751)', async () => {
     const unitless = [
       'Granite slab thickness 30', 'Granite slab thickness 15', 'Granite slab thickness:15',
@@ -194,6 +204,7 @@ describe('sample material names (#13669, #13691)', () => {
       { de: 'Natursteinplatte 30 x 600 x 1200', fr: 'Dalle en pierre naturelle 30 x 600 x 1200' },
       { de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15' },
       { de: 'Natursteinplatte Dicke ≥ 15 mm', fr: 'Dalle en pierre naturelle épaisseur ≥ 15 mm' },
+      { de: 'Natursteinplatte >15 mm', fr: 'Dalle en pierre naturelle >15 mm' },
       { de: 'Natursteinplatte', fr: 'Dalle en pierre naturelle' },
     ]) {
       const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
@@ -271,6 +282,25 @@ describe('sample material names (#13669, #13691)', () => {
       });
       expect(Object.fromEntries(await assignedAll(matchMaterials, mixed, names))).toEqual({
         'Granite slab 600 mm': null, 'Granite slab 1200 mm': null, 'Granite slab 15 mm': '11.015',
+      });
+    }
+  });
+
+  it('leaves an exact slab match for review when comparable translations disagree (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const names = ['Granite slab 15 mm', 'Granite slab 30 mm', 'Granite slab ≥10 mm', 'Granite slab'];
+    for (const { name, measured } of [
+      { name: { de: 'Natursteinplatte 15 mm', fr: 'Dalle en pierre naturelle 30 mm' }, measured: null },
+      { name: { de: 'Natursteinplatte Dicke 15 mm', fr: 'Dalle en pierre naturelle épaisseur 30 mm' }, measured: null },
+      { name: { de: 'Natursteinplatte 15 mm', fr: 'Dalle en pierre naturelle' }, measured: '11.015' },
+      { name: { de: 'Natursteinplatte Dicke 15 mm', fr: 'Dalle en pierre naturelle 600 mm' }, measured: '11.015' },
+      { name: { de: 'Natursteinplatte 15 mm', fr: 'Dalle en pierre naturelle 1,5 cm' }, measured: '11.015' },
+    ]) {
+      const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
+        'Granite slab 15 mm': measured, 'Granite slab 30 mm': null,
+        'Granite slab ≥10 mm': '11.015', 'Granite slab': '11.015',
       });
     }
   });

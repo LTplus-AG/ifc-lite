@@ -82,37 +82,22 @@ export function FloatingPanel({
   const gestureCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => gestureCleanupRef.current?.(), []);
 
-  // Maximize fills the free-floating area (the window below the toolbar) and
-  // follows it while the window is resized; restore puts back the rect AND the
-  // snap mode the panel had. A snap button, drag or resize ends it.
-  const [restore, setRestore] = useState<Pick<FloatingPanelState, 'x' | 'y' | 'w' | 'h' | 'snap'> | null>(null);
-  const maximized = restore !== null;
-  const areaTop = area?.top ?? 0;
-  const areaWidth = area?.width ?? null;
-  const areaHeight = area?.height ?? null;
-  const toggleMaximize = () => {
-    if (restore) {
-      onRect({ x: restore.x, y: restore.y, w: restore.w, h: restore.h });
-      if (restore.snap !== 'free') onSnap(restore.snap);
-      setRestore(null);
-      return;
-    }
-    setRestore({ x: panel.x, y: panel.y, w: panel.w, h: panel.h, snap: panel.snap });
-    if (panel.snap !== 'free') onSnap('free');
-  };
-  // While maximized, the rect is derived from the current area, so enlarging the
-  // window enlarges the panel. Writes only on a difference, so the store update
-  // this causes cannot re-trigger it.
-  useEffect(() => {
-    if (!maximized) return;
-    const target = {
+  // Maximize fills the free-floating area (the window below the toolbar). It is
+  // a render-time override: the stored rect and snap stay as they were, so the
+  // maximized size follows the current area as the window is resized, and
+  // restore only drops the override. A snap button, drag or resize ends it.
+  const [maximized, setMaximized] = useState(false);
+  const toggleMaximize = () => setMaximized((m) => !m);
+  const shown: FloatingPanelState = maximized
+    ? {
+      ...panel,
+      snap: 'free',
       x: 0,
-      y: areaTop,
-      w: areaWidth ?? window.innerWidth,
-      h: (areaHeight ?? window.innerHeight) - areaTop,
-    };
-    if (panel.x !== target.x || panel.y !== target.y || panel.w !== target.w || panel.h !== target.h) onRect(target);
-  }, [maximized, areaTop, areaWidth, areaHeight, panel.x, panel.y, panel.w, panel.h, onRect]);
+      y: area?.top ?? 0,
+      w: area?.width ?? window.innerWidth,
+      h: (area?.height ?? window.innerHeight) - (area?.top ?? 0),
+    }
+    : panel;
 
   // Drag by the header: snapped windows convert to free-float at their current
   // on-screen rect first, so they don't jump.
@@ -127,12 +112,12 @@ export function FloatingPanel({
     const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
     // Dragging a maximized panel ends maximize at its normal size, with the grab
     // point kept at the same fraction of the title bar, so it moves at once.
-    const w = restore ? restore.w : rect.width;
-    const h = restore ? restore.h : rect.height;
+    const w = maximized ? panel.w : rect.width;
+    const h = maximized ? panel.h : rect.height;
     const grabFraction = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
-    const startX = restore ? e.clientX - (parent?.left ?? 0) - grabFraction * w : rect.left - (parent?.left ?? 0);
+    const startX = maximized ? e.clientX - (parent?.left ?? 0) - grabFraction * w : rect.left - (parent?.left ?? 0);
     const startY = rect.top - (parent?.top ?? 0);
-    setRestore(null);
+    setMaximized(false);
     const maxX = Math.max(0, (el.offsetParent as HTMLElement | null ? (el.offsetParent as HTMLElement).clientWidth : window.innerWidth) - w);
     // Never above the toolbar bottom: a header dropped under the z-50 toolbar
     // could not be grabbed again (#5957).
@@ -166,13 +151,19 @@ export function FloatingPanel({
     e.preventDefault();
     e.stopPropagation();
     onFocus();
-    setRestore(null);
     const rect = el.getBoundingClientRect();
     const startW = rect.width;
     const startH = rect.height;
     const px = e.clientX;
     const py = e.clientY;
-    const snap = panel.snap;
+    // Resizing a maximized panel keeps the maximized rect as its new free rect.
+    if (maximized) {
+      const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+      if (panel.snap !== 'free') onSnap('free');
+      onRect({ x: rect.left - (parent?.left ?? 0), y: rect.top - (parent?.top ?? 0), w: startW, h: startH });
+      setMaximized(false);
+    }
+    const snap = shown.snap;
     // Clamp growth so a snapped panel can't be dragged past its dock region
     // (header / inner edge becoming unreachable). Free panels clamp to the
     // window; edge-snapped panels clamp to the viewport region (#1208 / #1245).
@@ -211,10 +202,10 @@ export function FloatingPanel({
       type="button"
       data-no-drag
       title={label}
-      onClick={() => { setRestore(null); onSnap(zone); }}
+      onClick={() => { setMaximized(false); onSnap(zone); }}
       className={cn(
         'h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors',
-        panel.snap === zone && 'bg-muted text-primary',
+        shown.snap === zone && 'bg-muted text-primary',
       )}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -226,7 +217,7 @@ export function FloatingPanel({
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       ref={ref}
-      style={{ ...computeFloatingPanelStyle(panel, bounds, area), zIndex }}
+      style={{ ...computeFloatingPanelStyle(shown, bounds, area), zIndex }}
       onMouseDown={onFocus}
       className="absolute pointer-events-auto flex flex-col border border-foreground bg-background overflow-hidden"
     >
@@ -291,11 +282,11 @@ export function FloatingPanel({
         onMouseDown={onResizeStart}
         className={cn(
           'absolute z-10',
-          panel.snap === 'bottom'
+          shown.snap === 'bottom'
             ? 'top-0 inset-x-0 h-1.5 cursor-row-resize'
-            : panel.snap === 'left'
+            : shown.snap === 'left'
               ? 'right-0 inset-y-0 w-1.5 cursor-col-resize'
-              : panel.snap === 'right'
+              : shown.snap === 'right'
                 ? 'left-0 inset-y-0 w-1.5 cursor-col-resize'
                 : 'bottom-0 right-0 h-3 w-3 cursor-nwse-resize',
         )}

@@ -214,12 +214,18 @@ export function advanceSolarYear(clock: StudyClock, ms: number, days: number, ti
   // calendar date does not require composing all 1,440 missing minutes.
   const tick = days < 0 ? -MS_PER_MIN : MS_PER_MIN;
   const wallTime = Date.parse(`${utcClock.date(target)}T${time}:00Z`);
+  // Wrap both the coarse probe and each minute refined across New Year.
+  const resolve = (wall: number) => {
+    const span = yearEnd - yearStart;
+    const wrapped = yearStart + ((wall - yearStart + span) % span);
+    return clock.compose(utcClock.date(wrapped), utcClock.time(wrapped));
+  };
   for (let hours = 1; hours <= 48; hours++) {
     const probe = wallTime + hours * 60 * tick;
-    if (clock.compose(utcClock.date(probe), utcClock.time(probe)) === null) continue;
+    if (resolve(probe) === null) continue;
     for (let offset = 59; offset >= 0; offset--) {
       const minute = probe - offset * tick;
-      const resolved = clock.compose(utcClock.date(minute), utcClock.time(minute));
+      const resolved = resolve(minute);
       if (resolved !== null) return resolved;
     }
   }

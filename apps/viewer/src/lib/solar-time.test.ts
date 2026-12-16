@@ -129,3 +129,12 @@ test('#13845 reverse playback crosses the missing Apia date without stalling', (
   assert.equal(advanceSolarYear(clock, previous, -1, '12:00'), clock.compose('2011-12-28', '12:00'));
   assert.equal(advanceSolarYear(clock, previous, 1, '12:00'), clock.compose('2011-12-31', '00:00'));
 });
+
+test('#13845 skipped New Year’s Eve wraps both playback directions within the selected year', () => {
+  const clock = studyClock({ ...siteState, solarTimeZone: 'Pacific/Kiritimati' });
+  const noon = clock.compose('1994-12-30', '12:17')!;
+  const wrapped = advanceSolarYear(clock, noon, 1, '12:17');
+  assert.equal(wrapped, clock.compose('1994-01-01', '00:00'));
+  assert.equal(advanceSolarYear(clock, wrapped, 1, '12:17'), clock.compose('1994-01-02', '12:17'));
+  assert.equal(advanceSolarYear(clock, wrapped, -1, '12:17'), clock.compose('1994-12-30', '23:59'));
+});

@@ -13,6 +13,7 @@ async function withEngine(t, run) {
   if (!existsSync(binary) || !existsSync(glue)) { t.skip('WASM bundle missing; run pnpm build:wasm'); return; }
   const module = await import(glue.href);
   module.initSync({ module: readFileSync(binary) });
+  await module.initExtras();
   const api = new module.IfcAPI();
   try { await run(api); } finally { api.free(); }
 }

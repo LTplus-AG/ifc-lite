@@ -49,7 +49,7 @@ export function ByokKeyModal({
           </DialogDescription>
         </DialogHeader>
 
-        <ApiKeysSection initialProvider={initialProvider} requestSource={requestSource} playground />
+        <ApiKeysSection key={initialProvider} initialProvider={initialProvider} requestSource={requestSource} playground />
       </DialogContent>
     </Dialog>
   );

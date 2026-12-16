@@ -2,14 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { EVENT_OPEN_SETTINGS, SETTINGS_SECTIONS, type KeyProvider, type OpenSettingsDetail, type SettingsSection } from '@/lib/settings/open-settings';
 
 export function useSettingsDialog() {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>(SETTINGS_SECTIONS[0]);
   const [provider, setProvider] = useState<KeyProvider>();
-  useEffect(() => {
+  // Chat can request a key from an earlier sibling’s passive mount effect.
+  useLayoutEffect(() => {
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent<OpenSettingsDetail | undefined>).detail;
       setProvider(detail?.provider);

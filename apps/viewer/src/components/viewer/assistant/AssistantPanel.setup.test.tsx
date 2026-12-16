@@ -5,8 +5,8 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
-import { act } from 'react';
-import { cleanup, click, press, render, type } from '@/test/render';
+import { act, useEffect } from 'react';
+import { cleanup, click, press, render, renderCommits, type } from '@/test/render';
 import { useViewerStore } from '@/store';
 import { openSettings } from '@/lib/settings/open-settings';
 import { clearApiKeys, clearProvider, getApiKeys, updateApiKeys } from '@/services/api-keys';
@@ -14,6 +14,7 @@ import { UNCONFIGURED_MODEL_ID, getByokModelsForSource } from '@/lib/llm/models'
 import { replaceEvidence, useAssistant } from '@/lib/assistant/conversation';
 import { captureEvidence } from '@/lib/assistant/evidence';
 import { setAssistantDraft } from '@/lib/assistant/composer-draft';
+import { ByokKeyModal } from '../chat/ByokKeyModal';
 import { SettingsDialogHost } from '../settings/SettingsDialog';
 import { AssistantPanel } from './AssistantPanel';
 
@@ -120,4 +121,41 @@ test('API keys opens independently of Render and removing Gemini preserves chat 
   click(findButton('Remove'));
   assert.doesNotMatch(dialog.textContent ?? '', /Gemini API key saved/);
   assert.deepEqual(getApiKeys(), before);
+});
+
+test('Settings receives an earlier sibling’s mount-time key request (#13885)', () => {
+  function MissingKey() {
+    useEffect(() => { openSettings('api-keys'); }, []);
+    return null;
+  }
+  render(<><MissingKey /><SettingsDialogHost /></>);
+  assert.equal(document.querySelector('[data-settings-dialog] [role=tab][aria-selected=true]')?.textContent, 'API keys');
+});
+
+test('an open playground dialog follows a provider change without carrying over a draft (#13885)', () => {
+  const modal = (provider: 'anthropic' | 'openai') =>
+    <ByokKeyModal open onOpenChange={() => {}} initialProvider={provider} />;
+  const selected = () => document.querySelector('[role=dialog] [role=tab][aria-selected=true]')?.textContent;
+  const ui = renderCommits(modal('anthropic'), selected);
+  assert.equal(selected(), 'Anthropic');
+  type(document.querySelector<HTMLInputElement>('[role=dialog] input[type=password]')!, 'draft-fixture');
+  ui.rerender(modal('openai'));
+  assert.equal(selected(), 'OpenAI');
+  assert.equal(document.querySelector<HTMLInputElement>('[role=dialog] input[type=password]')?.value, '');
+});
+
+test('pagehide clears an unsaved Gemini draft before the page can be restored (#13885)', () => {
+  render(<SettingsDialogHost />);
+  act(() => openSettings('api-keys'));
+  const input = document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type=password]');
+  assert.ok(input);
+  type(input, 'unsaved-fixture');
+  assert.ok(input.value);
+  act(() => {
+    window.dispatchEvent(new window.Event('pagehide'));
+    assert.equal(input.value, '');
+  });
+  window.dispatchEvent(new window.Event('pageshow'));
+  assert.equal(input.value, '');
+  assert.equal(input.form?.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled, true);
 });

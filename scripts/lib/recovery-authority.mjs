@@ -19,15 +19,15 @@ const bytes = readFileSync(new URL('./param-recovery-train.json', import.meta.ur
 assert.equal(digest(bytes), trainHash);
 export const train = JSON.parse(bytes);
 const main = 'refs/heads/main';
-const changedPaths = new Set([
-  workflow, 'RELEASE.md', 'scripts/release-all.mjs', 'scripts/release-nightly.test.mjs',
-  'scripts/release-param-runtime.mjs', 'scripts/release-param-runtime.test.mjs',
-  'scripts/release-recovery.mjs', 'scripts/release-recovery.test.mjs',
-  'scripts/lib/param-recovery-train.json', 'scripts/lib/recovery-authority.mjs',
-  'scripts/lib/recovery-artifacts.mjs', 'tests/evidence/release-param-runtime/oracle.json',
-  'tests/evidence/release-param-runtime/approval.oracle.patch',
-  'tests/evidence/release-recovery/oracle.json', 'tests/evidence/release-recovery/hold.oracle.patch',
-]);
+// Pin the original inert landing (#13843) and both intervening viewer changes
+// (#13861, #13885) by commit and tree. A subsequent main advance needs a fresh review.
+const guardHead = '3a7580c576cbfc295da415cfb8db8ed77f463e53';
+const guardTree = '8dacaa17ed16237d87bbc27b7365eed25b950f96';
+const viewerHead = '7c8591a893a4b9b1893153e5b13ffa5a2187f7df';
+const viewerTree = '722b57e98c2caa5e5cc44abb173b6d152a577d6e';
+const recoveryBase = '4d044030d06e8472dca5bcd8e6fafba1c5c03d6a';
+const recoveryBaseTree = 'ef70a579f01d85bcf74757e63b18f5d4208880ab';
+const updates = ['RELEASE.md', 'scripts/lib/recovery-authority.mjs', 'scripts/release-recovery.test.mjs'];
 export const command = (tool, args, cwd = process.cwd()) => execFileSync(tool, args, {
   cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024,
 }).trim();
@@ -83,16 +83,19 @@ export function classify(env, inputs) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const before = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
   assert.match(before, shaPattern);
-  if (before === train.versionCommit) projection(env.GITHUB_SHA);
+  if (before === train.versionCommit || before === recoveryBase) projection(env.GITHUB_SHA);
   assert.equal(git('merge-base', train.versionCommit, 'HEAD'), train.versionCommit);
   return pushRoute(version, pendingChangesets(process.cwd()), true);
 }
 
-export function checkProjection({ parents, baseTree, paths, pending, dirty, root, cargo, crates }) {
-  assert.deepEqual(parents, [train.versionCommit], 'unexpected landing parent');
+export function checkProjection({ parents, baseTree, guard, viewer, prior, changes, summary, pending, dirty, root, cargo, crates }) {
   assert.equal(baseTree, train.versionTree);
-  assert.ok(paths.includes(workflow) && paths.includes('scripts/release-recovery.mjs'));
-  for (const file of paths) assert.ok(changedPaths.has(file), 'unexpected recovery path ' + file);
+  assert.deepEqual(guard, [guardHead, guardTree, train.versionCommit], 'unexpected original recovery landing');
+  assert.deepEqual(viewer, [viewerHead, viewerTree, guardHead], 'unexpected #13861 ancestry or tree');
+  assert.deepEqual(prior, [recoveryBase, recoveryBaseTree, viewerHead], 'unexpected #13885 ancestry or tree');
+  assert.deepEqual(parents, [recoveryBase], 'unexpected landing parent');
+  assert.deepEqual(changes, updates.map(path => 'M\t' + path), 'unexpected recovery delta');
+  assert.equal(summary, '', 'recovery files must retain their modes');
   assert.deepEqual(pending, []);
   assert.equal(dirty, '');
   assert.equal(root, train.root);
@@ -101,10 +104,16 @@ export function checkProjection({ parents, baseTree, paths, pending, dirty, root
 }
 
 function projection(head) {
+  const history = ref => git('show', '-s', '--format=%H %T %P', ref).split(' ');
+  const delta = flag => git('diff', '--no-renames', flag, recoveryBase, head, '--');
   checkProjection({
-    parents: git('show', '-s', '--format=%P', 'HEAD').split(' '),
+    parents: history(head).slice(2),
     baseTree: git('rev-parse', train.versionCommit + '^{tree}'),
-    paths: git('diff', '--no-renames', '--name-only', train.versionCommit, head).split('\n'),
+    guard: history(head + '^^^'),
+    viewer: history(head + '^^'),
+    prior: history(head + '^'),
+    changes: delta('--name-status').split('\n'),
+    summary: delta('--summary'),
     pending: pendingChangesets(process.cwd()),
     dirty: git('status', '--porcelain', '--untracked-files=normal'),
     root: JSON.parse(readFileSync('package.json', 'utf8')).version,

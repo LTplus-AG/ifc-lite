@@ -66,10 +66,19 @@ This temporary exception overrides the automatic stable flow above. Never rerun
 the original version push. It still uses the old workflow. Clear obsolete
 approvals and reconcile any outstanding releases before landing this change.
 
-1. **Land without publishing.** Central admits one independently reviewed
-   commit with sole parent `e948ac6af24641e5466746d0f0eb865e8c458dd8` (V).
-   Check the complete proposed tree T, the workflow approval on the final head,
-   green CI and the actual landing SHA H. Confirm that the push skipped all
+1. **Land without publishing.** The version commit
+   `e948ac6af24641e5466746d0f0eb865e8c458dd8` (V) was followed by the inert
+   guard in #13843 (`3a7580c576cbfc295da415cfb8db8ed77f463e53`), then
+   #13861 (`7c8591a893a4b9b1893153e5b13ffa5a2187f7df`) and
+   #13885 (`4d044030d06e8472dca5bcd8e6fafba1c5c03d6a`). Verify all three
+   pinned trees and their single-parent links. Central may admit the independently
+   reviewed correction only as a single child of that exact #13885 commit.
+   It must modify only this guide, `scripts/lib/recovery-authority.mjs` and
+   `scripts/release-recovery.test.mjs`, keeping all three file modes.
+   Compare the landed tree T to the independently reviewed tree, record the
+   actual landing SHA H and verify green CI on H. If main advances, stop for
+   fresh review. Changing the target variable alone cannot authorize a new
+   descendant. Confirm that the push skipped all
    writers and verifiers. Zero pending changesets leave this train inert.
    Pending changesets may refresh a PR only. A version change fails closed
    until a reviewed change retires the fence. Nightly keeps its separate route.
@@ -127,7 +136,9 @@ approvals and reconcile any outstanding releases before landing this change.
    attestation verification. Repeat steps 2–4 with phase `continue` and
    fresh approvals covering the remaining 40 approved archives, ten crates,
    all 47 package tags on H (including the seven prerequisites), and root
-   and server releases on V. Require npm, semver,
+   and server releases on V. Obtain separate maintainer permission for the
+   exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.
+   The historical 35.0.0 gap is outside this train. Require npm, semver,
    crates and scaffold verification. Recheck the server binaries and checksums
    separately after the sidecar builds.
 

@@ -15,7 +15,7 @@ export async function buildSwissContextFromPlan(plan: ContextPlan, options: Buil
       const selected = patch.choices[0];
       if (!selected || selected.adapterId !== 'swiss-v1' || selected.providerId !== 'swisstopo'
         || selected.frame.crs !== 'EPSG:2056' || selected.frame.verticalCrs !== 'EPSG:5728'
-        || selected.datasetId !== ({ terrain: 'swissalti3d', parcel: 'cadastre', buildings: 'swissbuildings3d' }[kind])) {
+        || selected.datasetId !== ({ terrain: 'swissalti3d', parcel: 'cadastre', buildings: 'swissbuildings3d', vegetation: 'vector25' }[kind])) {
         throw new RangeError(`Plan for ${kind} requires another adapter or contains uncovered patches`);
       }
     }

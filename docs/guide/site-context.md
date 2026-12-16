@@ -18,7 +18,7 @@ The **Site context** section of a model's Georeference panel (in the
 Information panel) loads the same layers around a georeferenced model. The
 **Site context** ribbon button and the **Load site context** palette command
 open that section; neither fetches anything. Pick a radius (100, 200, 300 or
-500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**) and
+500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**, **Vegetation**) and
 whether to **Drape aerial imagery**, then choose **Load site context**.
 Requests go from the browser straight to geo.admin.ch, only on that click.
 Each layer arrives as its own federated model that the hierarchy can hide like

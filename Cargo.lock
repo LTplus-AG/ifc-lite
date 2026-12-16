@@ -1793,7 +1793,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-city-model"
-version = "33.0.0"
+version = "35.1.0"
 dependencies = [
  "ifc-lite-geometry",
  "nalgebra",
@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-context"
-version = "33.0.0"
+version = "35.1.0"
 dependencies = [
  "hex",
  "ifc-lite-geometry",
@@ -1983,7 +1983,7 @@ dependencies = [
  "ifc-lite-geometry",
  "ifc-lite-testkit",
  "memchr",
- "quick-xml",
+ "quick-xml 0.42.0",
  "serde",
  "serde_json",
 ]
@@ -2755,7 +2755,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "oxrdf",
- "quick-xml",
+ "quick-xml 0.42.0",
  "thiserror 2.0.21",
 ]
 
@@ -3078,7 +3078,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.2",
  "lru-slab",
- "rand 0.10.3",
+ "rand",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -3149,7 +3149,7 @@ version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
 dependencies = [
- "rand_core 0.10.1",
+ "rand_core",
 ]
 
 [[package]]
@@ -3642,7 +3642,7 @@ dependencies = [
  "json-event-parser",
  "memchr",
  "oxrdf",
- "quick-xml",
+ "quick-xml 0.42.0",
  "thiserror 2.0.21",
 ]
 

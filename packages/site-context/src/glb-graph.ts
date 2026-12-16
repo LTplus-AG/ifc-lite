@@ -20,7 +20,7 @@ export function validateContextGraph(value: unknown, layers: unknown, origin: [n
   if (!Array.isArray(json.nodes) || !Array.isArray(layers) || !Array.isArray(json.scenes) || json.scenes.length !== 1 || (json.scene !== undefined && json.scene !== 0)) {
     throw new SiteContextFormatError('context GLB requires one scene with a root and layer groups');
   }
-  if (layers.length > 3 || json.nodes.length > 300_004) throw new SiteContextFormatError('context graph exceeds its node/layer budget');
+  if (layers.length > 4 || json.nodes.length > 300_005) throw new SiteContextFormatError('context graph exceeds its node/layer budget');
   const nodes = json.nodes.map((n) => object(n, 'glTF node'));
   const scene = object(json.scenes[0], 'glTF scene');
   const roots = indices(scene.nodes, nodes.length, 'scene nodes');

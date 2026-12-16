@@ -15,6 +15,7 @@ export async function importCityModel(input: string, output: string, json: boole
   const wasm = await import('@ifc-lite/wasm');
   const binary = new URL('./ifc-lite_bg.wasm', import.meta.resolve('@ifc-lite/wasm'));
   wasm.initSync({ module: await readFile(binary) });
+  await wasm.initExtras();
   const api = new wasm.IfcAPI();
   let document: CityModelData;
   const format = /\.gml$/i.test(input) ? 'CityGML' : 'CityJSON';

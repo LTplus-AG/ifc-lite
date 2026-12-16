@@ -31,7 +31,7 @@ export interface ContextLayerPlan {
   gaps: ContextPlanGap[];
 }
 export interface ContextPlan { catalogRevision: string; bounds: ContextBounds; layers: ContextLayerPlan[] }
-const KINDS: SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings'];
+const KINDS: SiteContextLayerKind[] = ['terrain', 'parcel', 'buildings', 'vegetation'];
 function intersects(a: ContextBounds, b: ContextBounds): boolean { return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; }
 function covers(a: ContextBounds, b: ContextBounds): boolean { return a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]; }
 function lexical(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
@@ -47,7 +47,7 @@ function exclusion(d: ContextDatasetDescriptor, request: ContextPlanRequest): Co
 /** Pure finite discovery over an admitted catalog; no network, projection, or executable plugins. */
 export function planContext(request: ContextPlanRequest, input: ContextCatalog = SWISS_CONTEXT_CATALOG): ContextPlan {
   assertContextBounds(request.bounds);
-  if (!request.layers.length || request.layers.length > 3 || request.layers.some(k => !KINDS.includes(k))) throw new RangeError('expected one to three context layers');
+  if (!request.layers.length || request.layers.length > KINDS.length || request.layers.some(k => !KINDS.includes(k))) throw new RangeError('expected one to four context layers');
   for (const values of [request.availableAdapters, request.availableCapabilities, request.credentialScopes, request.preferredDatasetIds]) {
     if (values && (values.length > 64 || values.some(v => typeof v !== 'string' || v.length > 2048))) throw new RangeError('bounded planning preferences required');
   }

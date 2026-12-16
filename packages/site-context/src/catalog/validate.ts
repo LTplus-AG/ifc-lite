@@ -46,7 +46,7 @@ export function parseContextCatalog(input: unknown): ContextCatalog {
     const identity = `${d.providerId}/${d.datasetId}`;
     if (identities.has(identity)) fail('duplicate dataset identity'); identities.add(identity);
     str(d.adapterId); nullable(d.release);
-    list(d.layers, 3, v => one(v, ['terrain', 'parcel', 'buildings']));
+    list(d.layers, 4, v => one(v, ['terrain', 'parcel', 'buildings', 'vegetation']));
     if (!Array.isArray(d.layers) || !d.layers.length) fail('dataset needs a layer');
     const coverage = object(d.coverage, ['bounds', 'confidence']);
     list(coverage.bounds, 16, assertContextBounds); one(coverage.confidence, ['verified', 'hint', 'unknown', 'no-data']);

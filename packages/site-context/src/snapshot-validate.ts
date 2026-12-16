@@ -161,9 +161,9 @@ export function validateContextSnapshot(value: unknown): asserts value is Contex
   for (const value of array(snapshot.sources, 'snapshot.sources', 10_000)) source(value, frame, sourceIds, budget);
   const layerKinds = new Set<string>();
   const featureIds = new Set<string>();
-  for (const value of array(snapshot.layers, 'snapshot.layers', 3)) {
+  for (const value of array(snapshot.layers, 'snapshot.layers', 4)) {
     const layer = object(value, 'layer');
-    check(layer.kind === 'terrain' || layer.kind === 'parcel' || layer.kind === 'buildings', 'unsupported layer kind');
+    check(layer.kind === 'terrain' || layer.kind === 'parcel' || layer.kind === 'buildings' || layer.kind === 'vegetation', 'unsupported layer kind');
     check(!layerKinds.has(layer.kind), 'layer kinds must be unique');
     layerKinds.add(layer.kind);
     check(typeof layer.complete === 'boolean', 'layer.complete must be boolean');

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import init, { IfcAPI, version } from '@ifc-lite/wasm';
+import init, { IfcAPI, initExtras, version } from '@ifc-lite/wasm';
 import { contextSnapshotFromCityModel, type CityModelData, type CityModelSource, type ContextSnapshot } from '@ifc-lite/site-context';
 
 let initialized: Promise<unknown> | undefined;
@@ -14,7 +14,7 @@ export async function decodeCityModelSource(
   source: Partial<CityModelSource> = {},
 ): Promise<ContextSnapshot> {
   if (bytes.byteLength > 64 * 1024 * 1024) throw new Error('City model input exceeds the 64 MiB snapshot import limit');
-  await (initialized ??= init());
+  await (initialized ??= Promise.all([init(), initExtras()]));
   const api = new IfcAPI();
   let model: CityModelData;
   const format = /\.gml$/i.test(name) ? 'CityGML' : 'CityJSON';

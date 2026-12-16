@@ -36,19 +36,19 @@ describe('smooth normals opt-in and atmospheric horizon fog', () => {
   });
 
   it('packs horizon fog only when skyEnabled is true', () => {
-    assert.equal(ENVIRONMENT_UNIFORM_SIZE, 96);
+    assert.equal(ENVIRONMENT_UNIFORM_SIZE, 240);
     const noSky = packEnvironmentUniforms(resolveEnvironment({ skyEnabled: false }));
-    assert.equal(noSky.length, 24);
-    assert.equal(noSky[23], 0);
+    assert.equal(noSky.length, 60);
+    assert.equal(noSky[59], 0);
 
     const withSky = packEnvironmentUniforms(resolveEnvironment({
       skyEnabled: true,
       sky: { horizon: [0.6, 0.7, 0.8] },
     }));
-    assert.ok(withSky[23] > 0);
-    assert.ok(Math.abs(withSky[20] - 0.6) < 1e-6);
-    assert.ok(Math.abs(withSky[21] - 0.7) < 1e-6);
-    assert.ok(Math.abs(withSky[22] - 0.8) < 1e-6);
+    assert.ok(withSky[59] > 0);
+    assert.ok(Math.abs(withSky[56] - 0.6) < 1e-6);
+    assert.ok(Math.abs(withSky[57] - 0.7) < 1e-6);
+    assert.ok(Math.abs(withSky[58] - 0.8) < 1e-6);
   });
 
   it('derives all main shader variants cleanly with smooth-normal and horizon fog support', () => {

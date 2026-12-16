@@ -23,6 +23,7 @@ export async function materializeElevation(input: string, directory: string, end
   const bounds: [number, number, number, number] = [request.bounds[0], request.bounds[1], request.bounds[2], request.bounds[3]];
   const wasm = await import('@ifc-lite/wasm');
   wasm.initSync({ module: await readFile(new URL('./ifc-lite_bg.wasm', import.meta.resolve('@ifc-lite/wasm'))) });
+  await wasm.initExtras();
   const snapshot = await prepareElevationSnapshot({ query: { bounds, imageIndex, haloPixels: 1,
     ...(endpoint ? { catalog: 'service' as const, transport: { kind: 'service' as const, endpoint } } : {}) },
     decoderVersion: wasm.version(), buildHeightGrid(encoded) {

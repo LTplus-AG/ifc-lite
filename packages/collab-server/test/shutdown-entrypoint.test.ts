@@ -82,6 +82,7 @@ interface Entrypoint {
   port: number;
   base: string;
   output: () => string;
+  waitForShutdownStart: () => Promise<void>;
   /** Exit code, or 'hung' if the process is still running after `ms`. */
   exitWithin: (ms: number) => Promise<number | null | 'hung'>;
 }
@@ -105,7 +106,11 @@ async function startEntrypoint(dir: string): Promise<Entrypoint> {
   });
   children.push(proc);
   let output = '';
-  proc.stdout?.on('data', (d) => (output += String(d)));
+  let stdout = '';
+  proc.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+    stdout += chunk;
+    output += chunk;
+  });
   proc.stderr?.on('data', (d) => (output += String(d)));
   const exited = new Promise<number | null>((resolve) => proc.once('exit', (code) => resolve(code)));
   await until(() => /listening at ws:\/\/[^:]+:\d+/.test(output), 20_000, `startup:\n${output}`);
@@ -115,6 +120,8 @@ async function startEntrypoint(dir: string): Promise<Entrypoint> {
     port,
     base: `http://127.0.0.1:${port}`,
     output: () => output,
+    waitForShutdownStart: () =>
+      until(() => stdout.includes('[collab-server] shutting down…'), 10_000, 'entrypoint to start shutdown'),
     exitWithin: async (ms) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       return Promise.race([
@@ -195,16 +202,20 @@ describe('entrypoint SIGTERM with a live peer (PR #9486)', () => {
       joiner.on('error', () => {}); // the server drops it during shutdown; asserted via exit code
       const feed = await fs.promises.open(fifo, 'w'); // resolves once the server is reading
 
-      await mint(first.base, LATE_CLAIM); // debounced claim write pending
-      first.proc.kill('SIGTERM');
-      await new Promise((r) => setTimeout(r, 50)); // shutdown is now unloading the blocked room
-      // A frame whose payload is not a Yjs update: the load rejects.
-      const frame = Buffer.alloc(6);
-      frame.writeUInt32LE(2, 0);
-      frame[4] = 0xff;
-      frame[5] = 0xff;
-      await feed.write(frame);
-      await feed.close();
+      try {
+        await mint(first.base, LATE_CLAIM); // debounced claim write pending
+        first.proc.kill('SIGTERM');
+        // Keep the FIFO blocked until the signal handler has started shutdown.
+        await first.waitForShutdownStart();
+        // A frame whose payload is not a Yjs update: the load rejects.
+        const frame = Buffer.alloc(6);
+        frame.writeUInt32LE(2, 0);
+        frame[4] = 0xff;
+        frame[5] = 0xff;
+        await feed.write(frame);
+      } finally {
+        await feed.close();
+      }
 
       const code = await first.exitWithin(10_000);
       expect(code, `expected a failed shutdown to exit 1.\nOutput:\n${first.output().slice(-1500)}`).toBe(1);

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Remove the exact receipt check so the offline publisher attempts to write without approval (#13830).",
+  "key": "scripts/release-param-runtime.mjs",
+  "mutation": "tests/evidence/release-param-runtime/approval.oracle.patch",
+  "test": "scripts/release-param-runtime.test.mjs"
+}

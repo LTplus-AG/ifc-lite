@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omitting the live batch check allows a pending landing during an authorized write window.",
+  "key": "scripts/lib/recovery-authority.mjs",
+  "mutation": "tests/evidence/release-recovery/hold.oracle.patch",
+  "test": "scripts/release-recovery.test.mjs"
+}

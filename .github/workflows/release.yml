@@ -20,10 +20,13 @@ name: Release
 # residual repo-scoped secrets are unreachable from other jobs. See
 # docs/security/incident-response.md (Phase E) for the rotation runbook.
 #
-# TWO CHANNELS (RELEASE.md, "Nightly releases"):
+# #13830 temporarily fences the stable train at 17.1.0. See RELEASE.md.
+# Push can only refresh a pending PR or stop. Review and execute are separate
+# explicit dispatches. Retire the fence by review to restore automatic release.
+# Normal channels outside recovery:
 #   push to main          `release`: the stable train (Version Packages PR,
 #                         publish to `latest` when it merges).
-#   schedule / dispatch   `nightly`: Changesets snapshot versions of the
+#   schedule / nightly    `nightly`: Changesets snapshot versions of the
 #                         packages with pending changesets, to the `nightly`
 #                         dist-tag only. It lives in THIS file, in THIS
 #                         environment, because npm trusted publishing matches
@@ -42,6 +45,26 @@ on:
     - cron: '43 1,3,5 * * *'
   workflow_dispatch:
     inputs:
+      operation:
+        description: 'Nightly snapshot or protected #13830 recovery'
+        type: choice
+        options: [nightly, review, execute]
+        default: nightly
+      phase:
+        description: 'Recovery only, bootstrap or continue'
+        type: string
+      target:
+        description: 'Reviewed main SHA for recovery'
+        type: string
+      review_run:
+        description: 'Execution only, successful review run'
+        type: string
+      artifact_id:
+        description: 'Execution only, immutable review artifact'
+        type: string
+      receipt:
+        description: 'Execution only, SHA-256 of receipt.json'
+        type: string
       dry_run:
         description: 'Version, vet, build and pack the nightly, but do not publish.'
         type: boolean
@@ -72,16 +95,222 @@ on:
 # check right before publishing skips rather than ship the older commit; only
 # a merge during the publish step itself (a few minutes) is not caught.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'nightly' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.operation == 'review' || inputs.operation == 'execute') && github.ref || 'nightly' }}
   queue: max
 
 permissions:
   contents: read
 
 jobs:
+  # #13830. Unchanged train pushes must never enter a privileged job. A
+  # malformed dispatch must never fall through to the manual nightly.
+  route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.classify.outputs.route }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: classify
+        run: node scripts/release-recovery.mjs route
+
+  recovery-review:
+    needs: route
+    if: needs.route.outputs.mode == 'review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    env:
+      BUILD_CORE: '1'
+      IFC_LITE_REQUIRE_FRESH_WASM: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the independently pinned review target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
+        run: node scripts/release-recovery.mjs check
+      - uses: ./.github/actions/setup-wasm-build
+        with:
+          cache-prefix: release-recovery
+          save-if: 'false'
+      - name: Build review artifacts
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm fixtures
+          pnpm fixtures:check
+          pnpm build
+          for f in ifc-lite_bg.wasm ifc-lite.js ifc-lite.d.ts; do
+            test -s "packages/wasm/pkg-core/$f"
+          done
+          grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
+          pnpm test:esm
+      - name: Prepare only the review receipt and packed bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
+          RECOVERY_SEVEN: ${{ vars.RECOVERY_SEVEN }}
+        run: node scripts/release-recovery.mjs review
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: review-${{ github.run_id }}-${{ inputs.phase }}
+          path: ${{ runner.temp }}/approved-packs/
+          if-no-files-found: error
+
+  recovery-execute:
+    needs: route
+    if: needs.route.outputs.mode == 'execute'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release-publish
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Require the protected approval and live main hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
+          RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
+          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
+        run: node scripts/release-recovery.mjs check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          run-id: ${{ inputs.review_run }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved-packs
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Publish only approved npm batches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
+          RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
+          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
+          RECOVERY_SEVEN: ${{ vars.RECOVERY_SEVEN }}
+          NPM_CONFIG_PROVENANCE: 'true'
+        run: node scripts/release-recovery.mjs npm
+      # Bootstrap ends above, including on partial failure. No fallback job.
+      - name: Verify the completed npm train
+        if: inputs.phase == 'continue'
+        env:
+          PUBLISH_OUTCOME: success
+          RELEASE_RESULT: success
+        run: node scripts/verify-npm-publish.js --retries 16 --delay 15000 --budget 600000
+      - if: inputs.phase == 'continue'
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - if: inputs.phase == 'continue'
+        uses: taiki-e/install-action@4f5ee4a4759116abc6b10af05f20374e179d8ca3
+      - if: inputs.phase == 'continue'
+        run: pnpm check:rust-semver
+      - if: inputs.phase == 'continue'
+        id: crates-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+      - if: inputs.phase == 'continue'
+        id: minted
+        run: echo "time=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+      - name: Publish only the reviewed crates
+        if: inputs.phase == 'continue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
+          RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
+          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
+          RECOVERY_SEVEN: ${{ vars.RECOVERY_SEVEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
+          CRATES_TOKEN_MINTED_AT_MS: ${{ steps.minted.outputs.time }}
+        run: node scripts/release-recovery.mjs crates
+      - if: inputs.phase == 'continue'
+        env:
+          PUBLISH_OUTCOME: success
+          RELEASE_RESULT: success
+        run: node scripts/verify-crates-publish.js --retries 12 --delay 20000 --budget 600000
+
+  recovery-scaffolds:
+    needs: recovery-execute
+    if: inputs.phase == 'continue' && needs.recovery-execute.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test-templates.yml
+
+  recovery-tags:
+    needs: [recovery-execute, recovery-scaffolds]
+    if: inputs.phase == 'continue' && needs.recovery-execute.result == 'success' && needs.recovery-scaffolds.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release-publish
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: ${{ secrets.RELEASE_PAT }}
+          fetch-depth: 0
+          lfs: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          run-id: ${{ inputs.review_run }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved-packs
+      - name: Verify public bytes and create only approved tags and releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+          RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}
+          RECOVERY_APPROVAL: ${{ secrets.RECOVERY_APPROVAL }}
+          RECOVERY_HOLD: ${{ secrets.RECOVERY_HOLD }}
+          RECOVERY_SEVEN: ${{ vars.RECOVERY_SEVEN }}
+        run: node scripts/release-recovery.mjs tags
+
   release:
+    needs: route
     name: Release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && (needs.route.outputs.mode == 'ordinary' || needs.route.outputs.mode == 'refresh')
     runs-on: ubuntu-latest
     # This job holds a live crates.io token. Bound the whole publish attempt;
     # per-command release deadlines remain the tighter failure signal.
@@ -96,7 +325,7 @@ jobs:
       version: ${{ steps.get-version.outputs.version }}
       # Should the publish verifiers run for this commit? See the comment on
       # `version_changed` in the `pre` step, and on `verify-npm-publish`.
-      verify: ${{ steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true' }}
+      verify: ${{ needs.route.outputs.mode == 'ordinary' && steps.bootstrap.outputs.mode != 'bootstrap' && (steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true') }}
       # What the publish step did, so `verify-npm-publish` can fail at once on a
       # failed publish instead of polling npm for packages nobody published
       # (Release runs 46256234582, 46261481714, 46307768159 held the `queue:
@@ -349,6 +578,10 @@ jobs:
           echo "@changesets/read: ${COUNT} pending changeset(s)"
           PUBLISH=false
           if [ "${COUNT}" = "0" ]; then PUBLISH=true; fi
+          if [ "${{ needs.route.outputs.mode }}" = refresh ] && [ "$PUBLISH" = true ]; then
+            echo "::error::pending changeset count disagrees with recovery fence"
+            exit 1
+          fi
           echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
 
       # rust-toolchain.toml pins nightly-2025-11-15 + wasm32-unknown-unknown.
@@ -411,6 +644,17 @@ jobs:
           done
           grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
 
+      # #13830. Bootstrap and unchanged pushes stop here. Continuation hands
+      # its reviewed archives to release-all in this job's temporary directory.
+      - name: Gate the param-runtime first publication
+        id: bootstrap
+        if: steps.changesets-read.outputs.publish == 'true'
+        env:
+          PARAM_RUNTIME_APPROVAL: ${{ vars.PARAM_RUNTIME_APPROVAL }}
+          VERSION_CHANGED: ${{ steps.pre.outputs.version_changed }}
+          NPM_CONFIG_PROVENANCE: 'true'
+        run: node scripts/release-param-runtime.mjs
+
       # Exchange the workflow's OIDC ID-token for a short-lived (30-minute)
       # crates.io access token. A Trusted Publisher must be configured on
       # crates.io for EACH crate in CRATES (scripts/lib/crates-io.mjs)
@@ -420,7 +664,7 @@ jobs:
       # API token — `cargo publish -p <crate> --token …` — to claim the name,
       # since a Trusted Publisher can only be configured on an existing crate.
       - name: Authenticate to crates.io (OIDC)
-        if: steps.changesets-read.outputs.publish == 'true'
+        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         id: crates-auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
@@ -438,7 +682,7 @@ jobs:
       # the crates loop is charged against the token's real remaining
       # lifetime instead of escaping the bound entirely.
       - name: Stamp crates.io token mint time
-        if: steps.changesets-read.outputs.publish == 'true'
+        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         id: crates-auth-time
         run: echo "minted_at_ms=$(node -e 'process.stdout.write(String(Date.now()))')" >> "$GITHUB_OUTPUT"
 
@@ -452,7 +696,7 @@ jobs:
       # as `cargo +stable semver-checks`, so this only has to exist; it does not
       # become the default toolchain and nothing else in the release uses it.
       - name: Install stable Rust for the crate semver gate
-        if: steps.changesets-read.outputs.publish == 'true'
+        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-05
         with:
           toolchain: stable
@@ -461,11 +705,11 @@ jobs:
       # it from source (~5 min) on a runner that is already the slowest job in
       # the repo.
       - name: Install cargo-semver-checks
-        if: steps.changesets-read.outputs.publish == 'true'
+        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         uses: taiki-e/install-action@4f5ee4a4759116abc6b10af05f20374e179d8ca3 # cargo-semver-checks (snapshot pinned 2026-08)
 
       - name: Create Release Pull Request or Publish
-        if: steps.superseded.outputs.skip != 'true'
+        if: steps.changesets-read.outputs.publish == 'false' || steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
@@ -477,7 +721,8 @@ jobs:
           # nothing. A release that goes green and ships nothing is worse
           # than one that fails, so these names are load-bearing.
           version-script: pnpm run version
-          publish-script: pnpm run release
+          # Continuation already built, tested and packed the approved set.
+          publish-script: ${{ needs.route.outputs.mode == 'refresh' && 'node scripts/release-recovery.mjs deny' || steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release' }}
           commit-message: 'chore: version packages'
           pr-title: 'chore: version packages'
           # Also moved: v2 reads the token from this INPUT and no longer from
@@ -486,6 +731,8 @@ jobs:
           # on the Checkout step. The PAT must stay, and it must be here.
           github-token: ${{ secrets.RELEASE_PAT }}
         env:
+          PARAM_RUNTIME_DIR: ${{ steps.bootstrap.outputs.dir }}
+          PARAM_RUNTIME_APPROVAL: ${{ vars.PARAM_RUNTIME_APPROVAL }}
           # npm publishes use OIDC trusted publishing — no NPM_TOKEN.
           # `id-token: write` (set at job level) + npm CLI ≥ 11.5.1 +
           # NPM_CONFIG_PROVENANCE complete the handshake automatically
@@ -585,7 +832,7 @@ jobs:
       # one, which a single shared flag would skip forever — the same
       # "one flag, two questions" mistake in miniature.
       - name: Decide release artifacts
-        if: steps.superseded.outputs.skip != 'true'
+        if: needs.route.outputs.mode == 'ordinary' && (steps.changesets-read.outputs.publish == 'false' || steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue')
         id: release-gate
         run: |
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
@@ -843,7 +1090,7 @@ jobs:
     # Fail closed when a failed/cancelled release leaves the output unset. An
     # ordinary non-release push writes the explicit literal `false`. A nightly
     # run skips `release`, which also leaves it unset: hence the event check.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.outputs.verify != 'false' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result != 'skipped' && needs.release.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     # A failed publish no longer waits: the verifier reads the publish step's
     # record, asks npm about each package ONCE to report what went out, what
@@ -903,7 +1150,7 @@ jobs:
   verify-crates-publish:
     name: Verify crates.io publish
     needs: release
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.outputs.verify != 'false' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result != 'skipped' && needs.release.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     # Same shape as the npm job (review r4735927928): a failed crates.io half
     # is asked about once per crate, reported, and exits 1 without polling.
@@ -958,7 +1205,8 @@ jobs:
     name: Nightly snapshot release
     # `release-publish` only deploys from main; this keeps a dispatch on any
     # other ref from even asking.
-    if: github.event_name != 'push' && github.ref == 'refs/heads/main'
+    needs: route
+    if: needs.route.outputs.mode == 'nightly' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment: release-publish
@@ -1113,13 +1361,13 @@ jobs:
         run: pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag
 
   report-nightly-failure:
-    needs: [nightly]
-    if: always() && github.event_name == 'schedule' && (needs.nightly.result == 'failure' || needs.nightly.result == 'cancelled')
+    needs: [route, nightly]
+    if: always() && github.event_name == 'schedule' && (needs.route.result != 'success' || needs.nightly.result != 'success')
     uses: ./.github/workflows/report-scheduled-failure.yml
     with:
       workflow_name: Release (nightly)
-      jobs: nightly
-      result: ${{ needs.nightly.result }}
+      jobs: route, nightly
+      result: route=${{ needs.route.result }}, nightly=${{ needs.nightly.result }}
     permissions:
       actions: read
       contents: read

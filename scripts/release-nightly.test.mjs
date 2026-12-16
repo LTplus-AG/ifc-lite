@@ -513,10 +513,21 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   // npm trusted publishing matches on this file and this environment.
   assert.equal(nightlyJob.environment, 'release-publish');
   assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', checks: 'read', 'id-token': 'write' });
-  assert.equal(nightlyJob.if, "github.event_name != 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(nightlyJob.if, "needs.route.outputs.mode == 'nightly' && github.ref == 'refs/heads/main'");
   // The stable job and its verifiers stay on push.
-  assert.equal(release.jobs.release.if, "github.event_name == 'push'");
+  assert.equal(release.jobs.release.if, "github.event_name == 'push' && (needs.route.outputs.mode == 'ordinary' || needs.route.outputs.mode == 'refresh')");
   for (const job of ['verify-npm-publish', 'verify-crates-publish']) assert.match(release.jobs[job].if, /github\.event_name == 'push'/, job);
+});
+
+test('#13830: scheduled failures are reported even when routing skips the nightly job', () => {
+  const report = release.jobs['report-nightly-failure'];
+  assert.equal(nightlyJob.needs, 'route');
+  assert.deepEqual(report.needs, ['route', 'nightly']);
+  assert.equal(report.uses, './.github/workflows/report-scheduled-failure.yml');
+  assert.equal(report.if, "always() && github.event_name == 'schedule' && (needs.route.result != 'success' || needs.nightly.result != 'success')");
+  assert.equal(report.with.jobs, 'route, nightly');
+  // oxlint-disable-next-line no-template-curly-in-string -- GitHub Actions expressions
+  assert.equal(report.with.result, 'route=${{ needs.route.result }}, nightly=${{ needs.nightly.result }}');
 });
 
 test('WIRING: the nightly publishes the vetted pack to nightly, with provenance, and never pushes or tags', () => {
@@ -579,5 +590,5 @@ test('WIRING: main\'s tip is checked again after the build, right before publish
 
 test('WIRING: the nightly does not share the stable concurrency group', () => {
   // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
-  assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || 'nightly' }}");
+  assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.operation == 'review' || inputs.operation == 'execute') && github.ref || 'nightly' }}");
 });

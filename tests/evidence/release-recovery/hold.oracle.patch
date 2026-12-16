@@ -1,0 +1,9 @@
+diff --git a/scripts/lib/recovery-authority.mjs b/scripts/lib/recovery-authority.mjs
+--- a/scripts/lib/recovery-authority.mjs
++++ b/scripts/lib/recovery-authority.mjs
+@@ -177,4 +177,5 @@
+   assert.ok(Number.isSafeInteger(hold.since) && hold.since > 0 && hold.since <= queue.lastTick.at);
+   assert.equal(manual.since, hold.since, 'Central hold changed');
++  assert.deepEqual(queue.batches, [], 'in-flight or landing batch');
+   assert.equal(tip, binding.head, 'main moved');
+ }

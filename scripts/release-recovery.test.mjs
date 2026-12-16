@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
+import { pickGreenCommit } from './release-nightly.mjs';
 import { batches, cohort } from './release-param-runtime.mjs';
 import { checkArtifact, checkProjection, checkProtection, digest, dispatch, pushRoute,
   repo, source, train, trainHash, verifyWindow, windowGuard, workflow } from './lib/recovery-authority.mjs';
@@ -64,7 +65,10 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
     { target: train.versionCommit }, { phase: '' }, { review_run: '42' }, { artifact_id: '' }, { receipt: '' }]) {
     assert.throws(() => dispatch(env, { ...inputs, ...bad }));
   }
-  const check = (delta, rev = head, gate = { tip: head, sha: head }) =>
+  const gateFor = (tip, green) => pickGreenCommit({
+    tip, parentOf: sha => sha === head ? null : head, verdictOf: sha => sha === green ? 'success' : 'failure',
+  });
+  const check = (delta, rev = head, gate = gateFor(head, head)) =>
     source({ ...env, ...delta }, inputs, (_, ref) => ref === 'HEAD' ? rev : tree, () => {}, () => gate);
   assert.deepEqual(check({}), binding);
   for (const bad of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REF: 'refs/heads/topic' }, { GITHUB_REF_PROTECTED: 'false' },
@@ -72,8 +76,8 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
     { GITHUB_SHA: tree }, { GITHUB_EVENT_NAME: 'push' }, { RECOVERY_TARGET: [head, head, trainHash].join(':') },
     { RECOVERY_TARGET: [head, tree, inputs.receipt].join(':') }]) assert.throws(() => check(bad));
   assert.throws(() => check({}, tree));
-  assert.throws(() => check({}, head, { tip: tree, sha: head }));
-  assert.throws(() => check({}, head, { tip: head, sha: null }));
+  assert.throws(() => check({}, head, gateFor(tree, head)));
+  assert.throws(() => check({}, head, gateFor(head, null)));
 });
 
 test('#13830 6: stale approval cannot turn a review into a publisher', async () => {
@@ -183,32 +187,62 @@ function packs(t, mode) {
     const { plan: [batch] } = read(join(args[4], 'publish-plan.json'));
     writes.push(batch.map(r => r.name));
   };
-  return { path, request, receipt, writes, publish, state };
+  const registry = async url => {
+    const { name, version, tarball } = receipt.evidence.plan.flat().find(row =>
+      decodeURIComponent(url) === 'https://registry.npmjs.org/' + row.name + '/' + row.version);
+    assert.ok(writes.flat().includes(name), 'only read back attempted packages');
+    const bytes = readFileSync(join(path, 'packs', tarball.path));
+    return { name, version, dist: { integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') } };
+  };
+  return { path, request, receipt, writes, publish, state, registry };
 }
 
-test('#13830 8 + 13: exactly 3/2/1, stop on corruption, partial failure and a lost hold', t => {
-  const { path, request, receipt, writes, publish } = packs(t, phase);
+test('#13830 8 + 13: exactly 3/2/1, stop on corruption, partial failure and a lost hold', async t => {
+  const { path, request, receipt, writes, publish, registry } = packs(t, phase);
   assert.equal(receipt.manifests.length, 6);
   assert.throws(() => openReceipt(path, binding, inputs));
   assert.throws(() => openReceipt(path, binding, { ...request, review_run: '45' }));
   let valid = false;
   const guard = windowGuard(() => assert.ok(valid));
-  assert.throws(() => publishBatches(path, receipt, guard, publish));
+  await assert.rejects(publishBatches(path, receipt, guard, publish, registry));
   valid = true;
   assert.throws(guard);
   assert.deepEqual(writes, []);
-  publishBatches(path, receipt, () => {}, publish);
+  await publishBatches(path, receipt, () => {}, publish, registry);
   assert.deepEqual(writes, batches.map(batch => batch.map(r => r.name)));
   writes.length = 0;
   const live = windowGuard(() => assert.ok(valid));
-  assert.throws(() => publishBatches(path, receipt, live, args => { publish(args); valid = false; }));
+  await assert.rejects(publishBatches(path, receipt, live, args => { publish(args); valid = false; }, registry));
   valid = true;
   assert.throws(live);
   assert.equal(writes.length, 1);
-  assert.throws(() => publishBatches(path, receipt, () => {}, args => { publish(args); throw Error('partial'); }));
+  await assert.rejects(publishBatches(path, receipt, () => {}, args => { publish(args); throw Error('partial'); }, registry), /partial/);
   assert.equal(writes.length, 2);
   write(join(path, 'packs', receipt.evidence.plan[0][0].tarball.path), 'different');
   assert.throws(() => openReceipt(path, binding, request));
+});
+
+test('#13843 a zero exit cannot advance past missing or mismatched registry bytes', async t => {
+  const { path, receipt, writes, publish, registry, state, request } = packs(t, phase);
+  for (const [target, change, expectedBatches] of [
+    ['data', row => ({ ...row, dist: { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') } }), 1],
+    ['wasm-lifecycle', () => null, 1],
+    ['pointcloud', row => ({ ...row, version: '0.0.0' }), 2],
+    ['ifcx', () => { throw Error('read failed'); }, 3],
+  ]) {
+    writes.length = 0;
+    const services = {
+      check: () => binding, permit: () => () => {}, open: () => receipt, inspect: () => state,
+      invoke: (_, args) => publish(args),
+      read: async url => {
+        const row = await registry(url);
+        return row.name === '@ifc-lite/' + target ? change(row) : row;
+      },
+    };
+    await assert.rejects(recover('npm', { ...env, RUNNER_TEMP: join(path, '..') }, request, services),
+      /registry mismatch|read failed/);
+    assert.deepEqual(writes, batches.slice(0, expectedBatches).map(batch => batch.map(r => r.name)));
+  }
 });
 
 test('#13830 9: require all seven exact registry identities and six provenance records', async () => {
@@ -231,11 +265,11 @@ test('#13830 9: require all seven exact registry identities and six provenance r
 });
 
 test('#13830 10: no expansion after approval, including withdrawn protected/manual rows', async t => {
-  const { path, request, receipt, writes, publish, state } = packs(t, 'continue');
+  const { path, request, receipt, writes, publish, state, registry } = packs(t, 'continue');
   const opts = { ...env, RECOVERY_SEVEN: digest(JSON.stringify(receipt.seven)) };
   let current = state;
   const services = { check: () => receipt.binding, permit: () => () => {}, open: () => receipt,
-    inspect: () => current, invoke: (tool, args) => { assert.equal(tool, 'pnpm'); publish(args); } };
+    inspect: () => current, read: registry, invoke: (tool, args) => { assert.equal(tool, 'pnpm'); publish(args); } };
   for (const row of [cohort[0], cohort.at(-1), { ...remaining[0], tag: 'nightly' }]) {
     current = { ...state, plan: { version: 1, plan: [...rest.plan, [row]] } };
     await assert.rejects(recover('npm', opts, request, services));
@@ -247,7 +281,13 @@ test('#13830 10: no expansion after approval, including withdrawn protected/manu
   await assert.rejects(recover('npm', opts, request, { ...services, permit: () => { throw Error('unauthorized'); } }));
   await assert.rejects(recover('npm', opts, request, { ...services, open: () => openReceipt('/absent', receipt.binding, request) }));
   assert.deepEqual(writes, []);
-  await recover('npm', { ...opts, RUNNER_TEMP: join(path, '..') }, request, { ...services, invoke(tool, args) {
+  const execution = { ...opts, RUNNER_TEMP: join(path, '..') };
+  await assert.rejects(recover('npm', execution, request, {
+    ...services, read: async url => ({ ...await registry(url), name: cohort[0].name }),
+  }), /registry mismatch/);
+  assert.deepEqual(writes, [rest.plan[0].map(row => row.name)]);
+  writes.length = 0;
+  await recover('npm', execution, request, { ...services, invoke(tool, args) {
     current = { ...state, plan };
     services.invoke(tool, args);
   } });

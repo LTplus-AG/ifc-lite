@@ -222,7 +222,7 @@ test('#13830 registry changes after approval cannot expand the continuation at t
     assert.deepEqual(writer(s, { version: 1, plan }, /registry plan changed after approval/), []);
   }
   assert.deepEqual(writer(s, s.plan), [
-    'exec changeset publish --from-pack-dir ' + join(s.dir, 'packs'), 'check:rust-semver', 'release:crates',
+    'exec changeset publish --from-pack-dir ' + join(s.dir, 'packs') + ' --no-git-tag', 'check:rust-semver', 'release:crates',
   ]);
   assert.deepEqual(read(join(s.root, 'registry.json')).plan, [others, [manual]]);
   const written = read(join(s.root, 'written.json'));

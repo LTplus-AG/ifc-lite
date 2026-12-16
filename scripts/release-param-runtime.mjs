@@ -200,7 +200,7 @@ export function npmPublishArgs({ root, env, run = exec }) {
   assert.deepEqual(currentPlan(dir, run, 'before-write.json'), plan, 'registry plan changed after approval');
   const packs = join(dir, 'packs');
   assert.deepEqual(verifyPacks(packs, root, plan.plan), evidence);
-  return ['exec', 'changeset', 'publish', '--from-pack-dir', packs];
+  return ['exec', 'changeset', 'publish', '--from-pack-dir', packs, '--no-git-tag'];
 }
 
 if (isMainEntry(import.meta.url)) {

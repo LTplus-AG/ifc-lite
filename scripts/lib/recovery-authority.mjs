@@ -121,7 +121,7 @@ export function source(env, inputs, checkout = git, inspect = projection, target
   assert.equal(env.RECOVERY_TARGET, [head, tree, trainHash].join(':'), 'unreviewed source');
   inspect(head);
   const green = target({ ...env, REPO: repo });
-  assert.equal(green.tip, head);
+  assert.equal(green.tip.sha, head, 'main moved from the reviewed head');
   assert.equal(green.sha, head, 'main gate is not green on this exact head');
   return { head, tree, train: trainHash, versionCommit: train.versionCommit, phase: inputs.phase };
 }

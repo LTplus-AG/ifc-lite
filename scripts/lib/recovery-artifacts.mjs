@@ -50,11 +50,13 @@ export async function metadata(url) {
   return data;
 }
 
+const versionURL = row => 'https://registry.npmjs.org/' + row.name.replace('/', '%2f') + '/' + row.version;
+
 export async function registryEvidence(phase, installed, read = metadata) {
   // Exact-version GETs distinguish absence from a failed index or plan read.
   const seven = [];
   for (const row of train.npm) {
-    const data = await read('https://registry.npmjs.org/' + row.name.replace('/', '%2f') + '/' + row.version);
+    const data = await read(versionURL(row));
     if (phase === 'bootstrap' || !protectedNames.has(row.name)) {
       assert.equal(data, null, 'unexpected version ' + row.name);
       continue;
@@ -138,13 +140,14 @@ export function openReceipt(dir, binding, inputs) {
 
 // Publish one dependency batch at a time. The only plan the CLI can see is
 // built from approved tarballs. Registry drift can veto but never add rows.
-export function publishBatches(dir, receipt, guard, publish) {
+export async function publishBatches(dir, receipt, guard, publish, read = metadata) {
   const selected = selectPlan(receipt.binding.phase, receipt.plan);
   assert.equal(selected.length, receipt.evidence.plan.length);
   const inventory = [];
   try {
     for (const [i, rows] of receipt.evidence.plan.entries()) {
-      scratch(tmp => {
+      const attempt = { targets: rows.map(r => r.name + '@' + r.version), outcome: 'reconcile' };
+      const expected = scratch(tmp => {
         mkdirSync(join(tmp, 'packages'));
         for (const row of rows) {
           const path = row.tarball.path;
@@ -154,22 +157,41 @@ export function publishBatches(dir, receipt, guard, publish) {
         const batch = { version: 1, plan: [rows] };
         write(join(tmp, 'publish-plan.json'), batch);
         assert.deepEqual(verifyPacks(tmp, process.cwd(), [selected[i]]), batch);
+        const records = rows.map(row => archiveRecord(tmp, row));
         guard();
-        const attempt = { targets: rows.map(r => r.name + '@' + r.version), outcome: 'reconcile' };
         inventory.push(attempt);
         console.log('Attempting npm batch', attempt.targets);
         publish(['exec', 'changeset', 'publish', '--from-pack-dir', tmp, '--no-git-tag']);
-        attempt.outcome = 'command succeeded';
         guard();
+        return records;
       });
+      // Changesets can exit zero for an already published version. Never
+      // advance to dependents on the strength of the command exit alone.
+      for (const row of expected) {
+        attempt.outcome = 'registry read incomplete';
+        attempt.expected = row;
+        const record = await read(versionURL(row));
+        if (record?.name !== row.name || record.version !== row.version || record.dist?.integrity !== row.integrity) {
+          attempt.outcome = 'registry mismatch';
+          attempt.observed = record ? {
+            name: record.name, version: record.version, integrity: record.dist?.integrity,
+          } : null;
+          assert.fail('registry mismatch for ' + row.name + '@' + row.version);
+        }
+      }
+      delete attempt.expected;
+      attempt.outcome = 'registry integrity verified';
     }
   } finally {
     console.log('npm write inventory', JSON.stringify(inventory));
   }
 }
 
+function archiveRecord(packs, { name, version, tarball }) {
+  const bytes = readFileSync(join(packs, tarball.path));
+  return { name, version, integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') };
+}
+
 export function archiveIntegrities(receipt, dir) {
-  return receipt.evidence.plan.flat().map(({ name, version, tarball }) => ({
-    name, version, integrity: 'sha512-' + createHash('sha512').update(readFileSync(join(dir, 'packs', tarball.path))).digest('base64'),
-  }));
+  return receipt.evidence.plan.flat().map(row => archiveRecord(join(dir, 'packs'), row));
 }

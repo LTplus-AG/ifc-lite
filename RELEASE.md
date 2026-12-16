@@ -111,7 +111,10 @@ approvals and reconcile any outstanding releases before landing this change.
    executor reports terminal writers, final tip and inventory to Central.
 5. **Stop after three batches.** Bootstrap publishes data, wasm and
    wasm-lifecycle, then mutations and pointcloud, then ifcx. No batch four,
-   tags, crates or releases. Verify all six public integrity and provenance
+   tags, crates or releases. In both phases, the writer checks every npm
+   package's name, version and SHA-512 integrity against its reviewed archive
+   after each batch, before starting the next. A missing or unreadable record
+   also stops the run. Verify all six public integrity and provenance
    records. Clean-install the exact param-runtime 0.2.0 archive against them.
    Louis alone handles its first publication under a separate artifact-specific
    decision and Central hold. No automatic route performs that publication.
@@ -130,9 +133,14 @@ approvals and reconcile any outstanding releases before landing this change.
 
 On movement, lost hold, drift, partial failure or ambiguous result, stop.
 Requests already sent may finish. Retain the hold, inventory registry writes,
-provenance, tags and releases, then reconcile before a fresh review. Never
-retry the run or reuse approval, even if main returns to H. Clear the protected
-records at termination. Central alone decides when to release the hold.
+provenance, tags and releases, then reconcile against the approved starting
+state for that phase. Start a fresh review only if reconciliation proves
+the failed attempt made no writes and there is no drift. If any writes
+committed or drift remains, prepare a separate, independently reviewed
+procedure for the remaining work. The fixed plans cannot resume a partial
+phase. Keep the hold while any result is unknown. Never retry the run or
+reuse approval, even if main returns to H. Clear the protected records at
+termination. Central alone decides when to release the hold.
 
 ### Nightly releases
 

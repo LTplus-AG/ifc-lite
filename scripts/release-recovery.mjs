@@ -128,7 +128,7 @@ export async function recover(stage, env, inputs, services = {}) {
       assert.deepEqual(state.plan, receipt.plan, 'registry plan changed after review');
       assert.deepEqual(state.seven, receipt.seven);
       assert.deepEqual(check(env, inputs), binding);
-      writer(dir, receipt, guard, args => invoke('pnpm', args));
+      await writer(dir, receipt, guard, args => invoke('pnpm', args), read);
       return;
     }
     assert.equal(binding.phase, 'continue');

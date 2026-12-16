@@ -20,7 +20,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { changedFilesWarned, resolveBase } from './module-size-git.mjs';
+
+const CANONICAL_MAIN_REF_CLI = fileURLToPath(new URL('./canonical-main-ref.mjs', import.meta.url));
 
 const HERMETIC = [
   '-c', 'user.name=t',
@@ -128,7 +131,7 @@ test('locally, missing refs/remotes/origin/main falls back to qualified refs/hea
   assert.equal(derived.base.sha, first);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /WARNING -- no merge base with refs\/remotes\/origin\/main; fell back to local 'refs\/heads\/main'/);
-  assert.match(warnings[0], /Run `git fetch origin main` and re-run\./);
+  assert.match(warnings[0], /Run `git fetch origin \+refs\/heads\/main:refs\/remotes\/origin\/main` and re-run\./);
 
   // Slash-containing remote names (legal in git) must keep their full name in the fetch remedy.
   git(dir, 'remote', 'add', 'a/b', 'https://github.com/LTplus-AG/ifc-lite.git');
@@ -137,7 +140,49 @@ test('locally, missing refs/remotes/origin/main falls back to qualified refs/hea
   assert.equal(slashDerived.error, undefined);
   assert.equal(slashDerived.base.wanted, 'refs/remotes/a/b/main');
   assert.equal(slashWarnings.length, 1);
-  assert.match(slashWarnings[0], /Run `git fetch a\/b main` and re-run\./);
+  assert.match(slashWarnings[0], /Run `git fetch a\/b \+refs\/heads\/main:refs\/remotes\/a\/b\/main` and re-run\./);
+});
+
+test('fallback fetch remedy populates refs/remotes/origin/main in a single-branch clone', (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'module-size-git-single-branch-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const upstream = join(scratch, 'upstream');
+  const clone = join(scratch, 'clone');
+  git(scratch, 'init', '-q', '-b', 'main', upstream);
+  const baseSha = commitFile(upstream, 'base.txt');
+  git(upstream, 'checkout', '-q', '-b', 'feature');
+  commitFile(upstream, 'feature.txt');
+  // Single-branch clone: remote.origin.fetch only tracks `feature`, not `main`.
+  git(scratch, 'clone', '-q', '--single-branch', '--branch', 'feature', upstream, clone);
+  git(clone, 'branch', 'main', baseSha);
+
+  const firstWarnings = [];
+  const before = changedFilesWarned(clone, null, (msg) => firstWarnings.push(msg), {});
+  assert.equal(before.error, undefined);
+  assert.equal(before.base.fellBack, true);
+  assert.equal(firstWarnings.length, 1);
+
+  const match = firstWarnings[0].match(/Run `git (fetch [^`]+)` and re-run\./);
+  assert.ok(match, `expected explicit fetch command in warning: ${firstWarnings[0]}`);
+  git(clone, ...match[1].split(' '));
+
+  const secondWarnings = [];
+  const after = changedFilesWarned(clone, null, (msg) => secondWarnings.push(msg), {});
+  assert.equal(after.error, undefined);
+  assert.equal(after.base.fellBack, false);
+  assert.equal(after.base.ref, 'refs/remotes/origin/main');
+  assert.equal(after.base.sha, baseSha);
+  assert.deepEqual(secondWarnings, []);
+});
+
+test('canonical-main-ref CLI prints qualified refs/remotes/<canonical>/main', (t) => {
+  const { dir } = makeRepo(t);
+  const readCli = () => execFileSync(process.execPath, [CANONICAL_MAIN_REF_CLI], { cwd: dir, encoding: 'utf8' }).trim();
+  assert.equal(readCli(), 'refs/remotes/origin/main');
+
+  git(dir, 'remote', 'add', 'origin', 'https://github.com/someone-fork/ifc-lite.git');
+  git(dir, 'remote', 'add', 'upstream', 'https://github.com/LTplus-AG/ifc-lite.git');
+  assert.equal(readCli(), 'refs/remotes/upstream/main');
 });
 
 test('explicit ref (--base) is used as given with no qualification or fallback', (t) => {

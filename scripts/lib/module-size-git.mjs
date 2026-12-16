@@ -149,7 +149,7 @@ export function changedFilesWarned(root, baseRef, warn = console.warn, env = pro
       `check-module-size: WARNING -- no merge base with ${derived.base.wanted}; fell back to ` +
         `local '${derived.base.ref}' (${derived.base.sha.slice(0, 9)}). If that ref is stale, the scope ` +
         `is WIDER than your change: a regenerate may annex rows you did not touch, and the ` +
-        `merge-base audit may judge rows you did not write. Run \`git fetch ${remote} main\` and re-run.`,
+        `merge-base audit may judge rows you did not write. Run \`git fetch ${remote} +refs/heads/main:${derived.base.wanted}\` and re-run.`,
     );
   }
   return derived;

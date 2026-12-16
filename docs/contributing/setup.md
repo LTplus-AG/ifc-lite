@@ -360,7 +360,7 @@ canonical repository is one of its remotes and has been fetched:
 
 ```bash
 git remote add upstream https://github.com/LTplus-AG/ifc-lite.git
-git fetch upstream main
+git fetch upstream +refs/heads/main:refs/remotes/upstream/main
 ```
 
 What each situation resolves to (`scripts/lib/canonical-remote.mjs`):

@@ -345,23 +345,24 @@ pub fn rollback_catalog(dir: &Path) -> Result<(CatalogPointer, PathBuf), String>
 }
 
 pub fn run_ops_cli(args: &[String]) -> Result<bool, String> {
-    if args.first().map(String::as_str) != Some("context-catalog-ops") { return Ok(false); }
-    let cmd = args.get(1).map(String::as_str).ok_or("usage: context-catalog-ops <stage|promote|rollback|revoke> ...")?;
-    let dir = Path::new(args.get(2).ok_or("missing catalog directory")?);
+    let mut args = args.iter();
+    if args.next().map(String::as_str) != Some("context-catalog-ops") { return Ok(false); }
+    let cmd = args.next().map(String::as_str).ok_or("usage: context-catalog-ops <stage|promote|rollback|revoke> ...")?;
+    let dir = Path::new(args.next().ok_or("missing catalog directory")?);
     match cmd {
         "stage" => {
-            let src = Path::new(args.get(3).ok_or("missing candidate file path")?);
+            let src = Path::new(args.next().ok_or("missing candidate file path")?);
             let entry = stage_catalog(dir, src)?;
             println!("{}", serde_json::to_string_pretty(&entry).map_err(|e| e.to_string())?);
         }
         "promote" => {
-            let digest = args.get(3).ok_or("missing catalog digest")?;
+            let digest = args.next().ok_or("missing catalog digest")?;
             let ptr = promote_catalog(dir, digest)?;
             println!("{}", serde_json::to_string_pretty(&ptr).map_err(|e| e.to_string())?);
         }
         "revoke" => {
-            let digest = args.get(3).ok_or("missing catalog digest")?;
-            let reason = args.get(4).ok_or("missing revocation reason")?;
+            let digest = args.next().ok_or("missing catalog digest")?;
+            let reason = args.next().ok_or("missing revocation reason")?;
             let ptr = revoke_catalog(dir, digest, reason)?;
             println!("{}", serde_json::to_string_pretty(&ptr).map_err(|e| e.to_string())?);
         }

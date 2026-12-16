@@ -54,7 +54,7 @@ const THICKNESS_BOUND = new RegExp(String.raw`(?:^|[^a-z])(?:${THICKNESS_NOUN}|e
 const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse|d['’]\s*epaisseur)(?![a-z0-9])`, 'u');
 const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
 const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*(?:${COMPARISON})?\s*$`, 'u');
-const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION}|wide|long|high)(?![a-z0-9])`, 'u');
+const TRAILING_OTHER_DIMENSION = new RegExp(String.raw`^\s+(?:de\s+)?(?:${OTHER_DIMENSION}|wide|breit|long|high)(?![a-z0-9])`, 'u');
 const TOLERANCE = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(?:(${UNITS})\s*)?±\s*\d+(?:[.,]\d+)?(?:\s*(${UNITS})(?![a-z0-9²³]))?`, 'gu');
 /** Smoke and droplet grades in a fire class, such as `B-s1, d0`, are independent of slab dimensions. */
 const FIRE_CLASS = /(?<![\p{L}\p{N}])(?:a2|[b-d])\s*-\s*s[1-3](?:\s*(?:[,/-]\s*)?d[0-2])?(?![\p{L}\p{N}])/gu;
@@ -91,20 +91,31 @@ interface ThicknessBound {
 
 const ATTACHED_NUMBER_PREFIX = /(?:[\p{L}\p{N}.,]|[+–−-]\s*)$/u;
 
-function slabRange(read: string, found: readonly RegExpExecArray[]): ThicknessBound[] {
-  if (found.length !== 2) return [];
-  const [first, last] = found;
-  const unit = last[2];
-  if (first[3] || !unit) return [];
+function hasTrailingOtherDimension(gap: string, next: RegExpExecArray | undefined): boolean {
+  const trailing = TRAILING_OTHER_DIMENSION.exec(gap);
+  if (!trailing) return false;
+  // In `≤14 mm Breite 600`, Breite belongs to the next dimension even without its unit.
+  const nextPrefix = next && OTHER_DIMENSION_LABEL.exec(gap);
+  return !nextPrefix || nextPrefix.index >= trailing[0].length;
+}
 
-  const before = read.slice(0, first.index);
+function slabRange(read: string, found: readonly RegExpExecArray[], i: number): ThicknessBound[] | undefined {
+  const first = found[i], last = found[i + 1];
+  const unit = last?.[2];
+  if (first[3] || !unit) return undefined;
+
+  const previous = found[i - 1], next = found[i + 2];
+  const before = read.slice(previous ? previous.index + previous[0].length : 0, first.index);
   const between = read.slice(first.index + first[0].length, last.index);
-  const after = read.slice(last.index + last[0].length);
-  // Interpret only a separate, unsigned pair. Other dimensions and multiplication retain their own roles.
+  const after = read.slice(last.index + last[0].length, next?.index);
+  // Only a labelled interval can be recognized among other measurements.
+  const prefix = THICKNESS_LABEL.test(before);
+  if (found.length !== 2 && !prefix) return undefined;
   if (!/^\s*[-–−]\s*$/u.test(between) || ATTACHED_NUMBER_PREFIX.test(before) ||
-    COMPARISON_SUFFIX.test(before) || OTHER_DIMENSION_LABEL.test(before) || TRAILING_OTHER_DIMENSION.test(after)) return [];
+    COMPARISON_SUFFIX.test(before) || OTHER_DIMENSION_LABEL.test(before) ||
+    hasTrailingOtherDimension(after, next) || (next && CHAIN_SEPARATOR.test(after))) return undefined;
 
-  const labelled = THICKNESS_LABEL.test(before) || TRAILING_THICKNESS_LABEL.test(after);
+  const labelled = prefix || TRAILING_THICKNESS_LABEL.test(after);
   return [
     { operator: '>=', mm: Number(nameNumber(first, unit).mm), labelled },
     { operator: '<=', mm: Number(nameNumber(last).mm), labelled },
@@ -139,12 +150,18 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const unit = nominalUnit ?? toleranceUnit;
     return unit ? `${nominal} ${unit}` : measurement;
   }));
-  const bounds = slabRange(read, found);
-  if (bounds.length > 0) return { explicit: [], inferred: [], bounds, unitless: false };
+  const bounds: ThicknessBound[] = [];
   const explicit: string[] = [];
   let lastBound: RegExpExecArray | undefined;
   let unitless = false;
-  for (const [i, m] of found.entries()) {
+  for (let i = 0; i < found.length; i++) {
+    const range = slabRange(read, found, i);
+    if (range) {
+      bounds.push(...range);
+      i++;
+      continue;
+    }
+    const m = found[i];
     const end = m.index + m[0].length;
     const previous = found[i - 1];
     const start = previous ? previous.index + previous[0].length : 0;
@@ -154,21 +171,16 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
     // An immediately following comma and comparator can continue the same thickness interval.
-    if (!bound && previous && previous === lastBound && !(next && CHAIN_SEPARATOR.test(gap))) {
-      const continuation = CONTINUED_BOUND.exec(before)?.[1];
-      if (continuation) {
-        const trailing = TRAILING_OTHER_DIMENSION.exec(gap);
-        // In `≤14 mm Breite 600`, Breite belongs to the next dimension even without its unit.
-        const nextPrefix = trailing && next && OTHER_DIMENSION_LABEL.exec(gap);
-        if (!trailing || (nextPrefix && nextPrefix.index < trailing[0].length)) bound = continuation;
-      }
+    if (!bound && previous && previous === lastBound && !(next && CHAIN_SEPARATOR.test(gap)) &&
+      !hasTrailingOtherDimension(gap, next)) {
+      bound = CONTINUED_BOUND.exec(before)?.[1];
     }
     if (!prefix && !bound) {
       const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
       if (!trailing) continue;
-      // A prefix owns the next axis whether its unit is direct or shared by a chain.
+      // A prefix owns the next measurement, including an interval or a chain with a shared unit.
       const nextPrefix = next && (THICKNESS_BOUND.exec(gap) ??
-        (next[2] || sharedChainUnit(read, next) ? THICKNESS_LABEL.exec(gap) : null));
+        (next[2] || sharedChainUnit(read, next) || slabRange(read, found, i + 1) ? THICKNESS_LABEL.exec(gap) : null));
       if (nextPrefix && nextPrefix.index < trailing[0].length) continue;
       bound = COMPARISON_SUFFIX.exec(before)?.[1];
       if (bound && OTHER_DIMENSION_LABEL.test(before)) continue;

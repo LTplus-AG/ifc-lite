@@ -224,10 +224,19 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Beton C30-37', 'MDF Platte 2-3 cm'])).toEqual({ 'Beton C30-37': '01.002', 'MDF Platte 2-3 cm': '07.012' });
   });
 
+  it('keeps an explicit slab range beside independent dimensions (#13751)', async () => {
+    const conflicts = ['Granitplatte Dicke 20-30 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 20-30 mm',
+      'Granitplatte Dicke 10-14 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm Breite 600 mm, Dicke >15 mm'];
+    const compatible = ['Granitplatte Dicke 10-20 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 10-20 mm',
+      'Granitplatte Dicke 1 cm - 15 mm, Länge 600 mm', 'Granitplatte Dicke 10-20 mm Höhe 600',
+      'Granitplatte 20-30 mm Breite 600 mm', 'Granitplatte 20 x 600 x 600 mm'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
   it('treats a comparator-prefixed lone length as a bound only when it can be thickness (#13751)', async () => {
     const conflicts = ['Granite slab >15 mm', 'Granite slab ≤14 mm', 'Granite slab >15 mm thick'];
     const compatible = ['Granite slab >=15 mm', 'Granite slab >14 mm', 'Granite slab <20 mm', 'Granite slab <20 mm thick'];
-    const other = ['Granitplatte Breite >600 mm', 'Granitplatte Länge: ≥600 mm', 'Granite slab >600 mm wide',
+    const other = ['Granitplatte 600 mm breit', 'Granitplatte >600 mm breit', 'Granitplatte Breite >600 mm', 'Granitplatte Länge: ≥600 mm', 'Granite slab >600 mm wide',
       'Granitplatte >600 mm Breite', 'Granite slab >15 x 600 x 600 mm'];
     expect(await assigned([...conflicts, ...compatible, ...other])).toEqual({
       ...all(conflicts, null), ...all([...compatible, ...other], '11.015'),
@@ -399,6 +408,15 @@ describe('sample material names (#13669, #13691)', () => {
     expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, [...plain, ...roof]))).toEqual({
       ...all(plain, '21.007'), ...all(roof, null),
     });
+    for (const [name, expected] of [['Kalksteinarbeitsplatte', null], ['Holzarbeitsplatte', '21.007']] as const) {
+      const compound = parseDataset({ ...dataset, materials: [{
+        ...worktop, name: { de: name, fr: name },
+      }] });
+      const withRoof = `${name} Dach`;
+      expect(Object.fromEntries(await assignedAll(matchMaterials, compound, [name, withRoof]))).toEqual({
+        [name]: '21.007', [withRoof]: expected,
+      });
+    }
   });
 
   it('leaves masonry unassigned when a second material follows a completed negation (#13751)', async () => {

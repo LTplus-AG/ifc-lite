@@ -13,7 +13,7 @@ import { TYPE_MARK, carriedParts, cleaning, folded, normalized, outsideCharset, 
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
 import { CONDUCTIVITY, PASCAL_UNIT, STUECK_SUFFIX, matchesSlabThickness } from './numbers.js';
 import { keysNamed } from './score.js';
-import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey } from './synonyms.js';
+import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey, isStoneWorktopCompound } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
 
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
@@ -118,7 +118,7 @@ export function undecided(
   const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) &&
-    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word) || LIMESTONE_WORDS.has(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
+    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word) || LIMESTONE_WORDS.has(word) || isStoneWorktopCompound(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
   // A requested slab thickness needs a comparable reference, including when its name supplies no units.
   const names = [e.material.name.de, e.material.name.fr];
   const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||

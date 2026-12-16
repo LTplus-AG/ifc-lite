@@ -143,10 +143,10 @@ const SLAB_FORMS = new Set([
 export const WORKTOP_PHRASE = /plans?[\s-]+de[\s-]+travail/giu;
 export const WORKTOP_WORD = 'plandetravail';
 const WORKTOP_PRODUCTS = new Set(['worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', WORKTOP_WORD]);
-const STONE_WORKTOP_COMPOUND = /^(?:naturstein|granit)arbeitsplatten?$/;
+export const isStoneWorktopCompound = (word: string) => /^(?:naturstein|granit|kalkstein)arbeitsplatten?$/.test(word);
 /** Recognize the authored worktop even if ranking picked a different product. */
 export const conflictingWorktop = (words: readonly string[]) =>
-  words.some((w) => WORKTOP_PRODUCTS.has(w) || STONE_WORKTOP_COMPOUND.test(w)) && words.some((w) => NOT_WORKTOP.has(w));
+  words.some((w) => WORKTOP_PRODUCTS.has(w) || isStoneWorktopCompound(w)) && words.some((w) => NOT_WORKTOP.has(w));
 const WORKTOP_FORMS = new Set([...WORKTOP_PRODUCTS, 'kitchen', 'kueche', 'cuisine']);
 const BOARD_FORMS = new Set([
   'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',

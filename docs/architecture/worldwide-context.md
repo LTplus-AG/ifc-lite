@@ -56,12 +56,9 @@ flowchart TD
   Session --> Freeze["Rights-gated frozen offline package"]
 ```
 
-No second globe engine is embedded. Context shares the existing WebGPU scene
-through a dedicated budget ledger (`ContextBudgetLedger`) rather than the
-proposed BIM-only octree scheduler in [tiled federation](tiled-federation.md),
-following the source-specific LOD pattern proven in
-[COPC LOD streaming](copc-lod-streaming.md). Context sublimits are hard
-admission caps that yield to authored BIM models.
+Finite context meshes share the WebGPU scene through `ContextBudgetLedger`.
+Context sublimits are hard admission caps that yield to authored BIM models.
+The optional 3D World toggle uses the existing Cesium overlay.
 
 | Package / Crate | Ownership |
 | --- | --- |
@@ -74,7 +71,7 @@ admission caps that yield to authored BIM models.
 | `packages/drawing-2d` | Context-aware 2D architectural site sections (`site-section.ts`) for existing/graded terrain, neighbor cuts/silhouettes, and parcel markers |
 | `packages/renderer` | Shared `ContextBudgetLedger` admission/eviction accounting without provider-specific logic |
 | `apps/server` | Opt-in pinned elevation catalog relay, bounded GeoParquet footprint preparation service, staged catalog ops, per-tenant quotas, and redacted Prometheus metrics ([`apps/server/src/context/mod.rs`](../../apps/server/src/context/mod.rs)) |
-| `apps/viewer` & `packages/cli` | Canonical load orchestration (`WorldwideContextSection`, `ViewerContextStreamSession`, look-dev presets, `GeodeticTrustBadge`) and headless CLI workflows (`--import-footprints`, `--plan-corridor`, `--earthworks`, `--solar-shadow`, `--certify-controls`) |
+| `apps/viewer` & `packages/cli` | Canonical load orchestration (`WorldwideContextSection`, `ContextBudgetSession`, look-dev presets, `GeodeticTrustBadge`) and headless CLI workflows (`--import-footprints`, `--plan-corridor`, `--earthworks`, `--solar-shadow`, `--certify-controls`) |
 
 ## 3. Coordinate Operations and Vertical Policy
 
@@ -129,16 +126,15 @@ conditionals in viewer or renderer code:
 | **Global Footprints (Overture GeoParquet)** | Opt-in server preparation (`/api/context/footprints`) reads finite operator-configured manifests under strict shard/byte/row/time caps into an immutable, crash-safe local cache. Preserves source WKB, credits, and nullable height attributes. Visualization-plane footprints keep unknown artifact export permissions until ODbL obligations are reviewed; optional prism extrusion (`massing.rs`) distinguishes `source-attribute-relative` from `estimated-massing`. |
 | **Regional Buildings** | **Switzerland (`geodata-ch`)** LV95/LN02 services; **Netherlands (3DBAG)** CC BY 4.0 `EPSG:7415` single-building CityJSONFeature API (3D Tiles `EXT_meshopt_compression` remains unadmitted); **Japan (PLATEAU)** MLIT `EPSG:6677` CC BY 4.0 adapter; **Germany (`basemap.de`)** runtime-only service terms forbid persistent storage, so snapshot preparation refuses prior to network access. |
 | **Terrain Replacement Masks** | Shared Rust subtracts the union of actual received triangle footprints (not dataset bounding boxes) when a higher-quality terrain with matching datum/sampling is active; hiding or removing the regional model restores the baseline. |
-| **3D Tiles 1.1 Streaming** | `TilesetCameraSession` and `ViewerContextStreamSession` run under `standard` or `constrained` memory profiles with cumulative budgets, replacement parent retention until children load, source-key selection/visibility rehydration across eviction, and WebGPU device-loss recovery. |
+| **3D Tiles 1.1 Streaming** | `TilesetCameraSession` supports bounded explicit camera-window replay through the CLI. It assigns stable local identities from a declared source property and keeps the previous resident set if it cannot adopt a complete replacement. The viewer loads finite context snapshots. |
 | **Corridors, Earthworks & Solar** | `rust/context/src/corridor.rs` consumes LandXML/IFC alignments across southern and multi-frame UTM partitions (refusing polar and unsplit antimeridian boxes). `earthworks.rs` splits triangles along exact `dz = 0` contours for analytical cut/fill volumes and LandXML 1.2 export. `site-section.ts` cuts terrain, neighbor meshes, silhouettes, and parcel ticks into SVG layers. `solar_shadow.rs` + `solar-analysis.ts` compute AABB-accelerated direct sun hours and right-to-light neighbor impact. |
 
 ## 5. Bounded Sessions, Storage, and Server Operations
 
-- **Canonical admission & identity:** Both snapshot and stream modes enter once
-  through `useIfcLoader.loadFile` (or processed-source admission). A session
-  reserves a bounded local entity range up front and allocates sequential IDs
-  per source key without recycling IDs within a session; UI seams resolve
-  through `toGlobalIdFromModels` and `resolveEntityRef`.
+- **Canonical admission and identity:** Viewer context snapshots enter through
+  `useIfcLoader.loadFile` and reserve capacity through `ContextBudgetSession`.
+  Camera replays use a separate bounded identity map in `TilesetCameraSession`.
+  Viewer entity lookup uses `toGlobalIdFromModels` and `resolveEntityRef`.
 - **Frozen offline packages:** `packages/site-context/src/frozen*.ts`
   materializes explicit finite region/quality snapshots independently of camera
   cache state, embedding source pins, releases, gap records, notices, and

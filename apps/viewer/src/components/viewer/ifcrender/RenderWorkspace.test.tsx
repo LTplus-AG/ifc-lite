@@ -131,7 +131,7 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     sent.push(new Request(url, init));
     if (sent.length === 1) return Response.json({ error: {
       message: 'fake-test-key', details: [
-        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '3.5s' },
+        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '79621s' },
         { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [
           { quotaMetric: 'generativelanguage.googleapis.com/generate_content_paid_tier_requests',
             quotaDimensions: { model: 'fake-test-key' } },
@@ -159,11 +159,20 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     assert.equal(shared.length, 0);
     assert.equal(copied.length, 0);
     assert.equal(images.length, 0);
+    const promptToggle = button(ui, 'Show full prompt');
+    const fullPrompt = document.getElementById(promptToggle.getAttribute('aria-controls')!);
+    assert.ok(fullPrompt?.hidden);
+    click(promptToggle);
+    assert.equal(fullPrompt.hidden, false);
+    assert.equal(promptToggle.getAttribute('aria-expanded'), 'true');
     await act(async () => { click(button(ui, 'Copy image 1')); });
     assert.equal(images.length, 1);
     assert.equal(images[0].type, 'image/png');
     await act(async () => { click(button(ui, 'Copy brief')); });
     assert.match(copied[0], /Warm timber/);
+    assert.equal(copied[0], fullPrompt.textContent);
+    click(button(ui, 'Collapse prompt'));
+    assert.ok(fullPrompt.hidden);
     assert.equal(shared.length, 0);
     await act(async () => { click(button(ui, 'Share images and brief…')); });
     assert.equal(shared.length, 1);
@@ -212,11 +221,23 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     click(generate);
     await act(async () => { await setImmediate(); });
     assert.equal(sent.length, 1);
-    assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /Wait at least 4 s/);
+    assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /Wait at least 22 hr 8 min/);
     assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /gemini-3.1-flash-image · generativelanguage.googleapis.com\/generate_content_paid_tier_requests/);
     assert.doesNotMatch(ui.textContent ?? '', /fake-test-key/);
     assert.ok(generate.disabled);
     click(generate);
+    assert.equal(sent.length, 1);
+    const alert = ui.querySelector('[role=alert]');
+    assert.ok(alert);
+    const details = alert.querySelector('details');
+    assert.ok(details && !details.open);
+    assert.equal(alert.querySelector('a')?.href, 'https://aistudio.google.com/rate-limit');
+    click(button(ui, 'Change key'));
+    const newKey = ui.querySelector<HTMLInputElement>('input[type=password]');
+    assert.ok(newKey && document.activeElement === newKey);
+    assert.equal(ui.querySelector('[role=alert]'), null);
+    type(newKey, 'another-fixture-key');
+    assert.ok(generate.disabled);
     assert.equal(sent.length, 1);
     const app = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('Gemini app'));
     assert.ok(app);

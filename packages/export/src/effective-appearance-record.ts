@@ -31,11 +31,10 @@ export function effectiveAppearanceRecord(
   return result.text;
 }
 
-/** URLReference occupies slot 5 after the inherited IfcSurfaceTexture fields. */
-export function effectiveImageUri(line: string): string | undefined {
+export function effectiveImageUri(line: string, urlSlot: number): string | undefined {
   const record = readStepSlots(line);
   if (record === null) throw new Error('Unreadable IFC image during appearance cleanup; resources were retained.');
-  const argument = record.slots[5];
+  const argument = record.slots[urlSlot];
   if (argument === undefined) return undefined;
   const value = parseStepValue(argument.trim());
   return typeof value === 'string' ? value : undefined;

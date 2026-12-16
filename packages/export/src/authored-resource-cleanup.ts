@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { asSourceBytes, getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { authoredEntityRefs, getEffectiveEntityIndex } from './effective-index.js';
 import { collectRefsInByteRange } from './reference-collector.js';
@@ -58,6 +58,9 @@ export function planAuthoredResourceCleanup(
     if (live.size === candidates.size) break;
   }
   const source = asSourceBytes(dataStore.source);
+  // IFC2X3 uses UrlReference. IFC4 added Parameter before URLReference.
+  const urlSlot = getAttributeNamesForSchema('IfcImageTexture', dataStore.schemaVersion)
+    .findIndex(name => name === 'UrlReference' || name === 'URLReference');
   const imageUris = new Map<number, string>();
   const needsGraph = live.size !== candidates.size;
   const imageRecords = function* () {
@@ -86,7 +89,7 @@ export function planAuthoredResourceCleanup(
     if (index.isOverlayCreated(entityId)) {
       const line = effectiveAppearanceRecord(dataStore, view, index, entityId);
       bytes = new TextEncoder().encode(line);
-      if (isImage) { const uri = effectiveImageUri(line); if (uri !== undefined) imageUris.set(entityId, uri); }
+      if (isImage) { const uri = effectiveImageUri(line, urlSlot); if (uri !== undefined) imageUris.set(entityId, uri); }
     } else {
       sourceBytes += record.byteLength;
       if (sourceBytes > 128 * 1024 * 1024) throw new Error('Authored appearance cleanup exceeds its source byte budget; resources were retained.');
@@ -100,7 +103,7 @@ export function planAuthoredResourceCleanup(
       if (isImage || index.hasSourceMutation?.(entityId) || view.getEntityTypeMutation(entityId)) {
         const line = effectiveAppearanceRecord(dataStore, view, index, entityId);
         bytes = new TextEncoder().encode(line);
-        if (isImage) { const uri = effectiveImageUri(line); if (uri !== undefined) imageUris.set(entityId, uri); }
+        if (isImage) { const uri = effectiveImageUri(line, urlSlot); if (uri !== undefined) imageUris.set(entityId, uri); }
       }
     }
     emittedBytes += bytes.length;

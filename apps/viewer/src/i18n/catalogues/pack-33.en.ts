@@ -19,6 +19,7 @@ export const pack33En = {
   'clashQuality.add': 'Add category',
   'clashQuality.remove': 'Remove category',
   'clashQuality.save': 'Save thresholds',
+  'clashQuality.discard': 'Discard changes',
   'clashQuality.saved': 'Quality gate thresholds saved',
   'clashQuality.failed': 'Could not save quality gate thresholds',
   'clashQuality.invalid': 'Start at 0%, use increasing minimums up to 100%, and give each category a name.',

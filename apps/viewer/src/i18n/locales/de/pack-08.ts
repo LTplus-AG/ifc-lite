@@ -311,6 +311,7 @@ export const pack08De = {
   'clashQuality.add': 'Kategorie hinzufügen',
   'clashQuality.remove': 'Kategorie entfernen',
   'clashQuality.save': 'Schwellenwerte speichern',
+  'clashQuality.discard': 'Änderungen verwerfen',
   'clashQuality.saved': 'Schwellenwerte der Qualitätskriterien gespeichert',
   'clashQuality.failed': 'Schwellenwerte der Qualitätskriterien konnten nicht gespeichert werden',
   'clashQuality.invalid': 'Bei 0 % beginnen, aufsteigende Mindestwerte bis 100 % verwenden und jede Kategorie benennen.',

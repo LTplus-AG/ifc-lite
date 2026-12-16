@@ -75,6 +75,8 @@ function QualityGateEditor() {
       <Button type="button" variant="outline" size="sm" disabled={!valid} onClick={() => {
         if (save(draft)) toast.success(t('clashQuality.saved')); else toast.error(t('clashQuality.failed'));
       }}>{t('clashQuality.save')}</Button>
+      {/* The draft outlives the editor, so an edit (an invalid one included) always has a way out. */}
+      {pending != null && <Button type="button" variant="ghost" size="sm" data-clash-quality-discard onClick={() => setDraft(null)}>{t('clashQuality.discard')}</Button>}
     </div>
   </details>;
 }

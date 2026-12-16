@@ -176,6 +176,7 @@ export const pack10Ru = {
   'clashQuality.add': 'Добавить категорию',
   'clashQuality.remove': 'Удалить категорию',
   'clashQuality.save': 'Сохранить пороги',
+  'clashQuality.discard': 'Отменить изменения',
   'clashQuality.saved': 'Пороги критериев качества сохранены',
   'clashQuality.failed': 'Не удалось сохранить пороги критериев качества',
   'clashQuality.invalid': 'Начните с 0 %, задайте возрастающие минимумы до 100 % и название каждой категории.',

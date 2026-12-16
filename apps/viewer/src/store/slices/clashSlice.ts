@@ -34,6 +34,11 @@ import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 
 /** localStorage key of the clash panel's "list only" preference, namespaced like the other `ifc-lite:` panel preferences. */
 export const CLASH_LIST_ONLY_KEY = 'ifc-lite:clash:list-only';
+/** The saved list-only choice, or null when storage holds none (or is unavailable). */
+export function savedClashListOnly(): boolean | null {
+  const raw = safeStorageGet(CLASH_LIST_ONLY_KEY);
+  return raw === '1' ? true : raw === '0' ? false : null;
+}
 
 export type { ClashSlice, ClashFocusMode, ClashPreset } from './clashSlice.types';
 

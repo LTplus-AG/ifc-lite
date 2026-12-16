@@ -165,6 +165,20 @@ describe('Clash panel keeps the list roomy once results exist', () => {
     assert.equal(gateLabel(ui)?.value, 'Draft not saved', 'the unsaved edit survives list-only');
   });
 
+  it('offers to discard an unsaved gate edit, an invalid one included', async () => {
+    const ui = await mount();
+    click(toggle(ui, /Quality gates/)!);
+    const discard = () => ui.querySelector<HTMLButtonElement>('[data-clash-quality-discard]');
+    assert.equal(discard(), null, 'nothing to discard before an edit');
+    await typeGateLabel(ui, '');
+    assert.match(text(ui), /Save thresholds/, 'setup: the editor is open');
+    assert.ok(discard(), 'an edit, even one Save refuses, can be discarded');
+    click(discard()!);
+    assert.equal(useQualityGatePreferences.getState().draft, null, 'the draft is gone');
+    assert.notEqual(gateLabel(ui)?.value, '', 'the editor shows the saved config again');
+    assert.equal(discard(), null);
+  });
+
   it('keeps an unsaved edit from the pre-run editor once the first run completes', async () => {
     const ui = await mount({ clashResult: null });
     await typeGateLabel(ui, 'Draft not saved');
@@ -362,6 +376,16 @@ describe('Clash tour reaches controls the panel folds', () => {
     restoreUiSnapshot(useViewerStore, snapshot);
     assert.equal(useViewerStore.getState().clashListOnly, true, 'reopening the panel this session shows list-only again');
     assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1');
+  });
+
+  it('keeps a list-only choice the user made during the tour', async () => {
+    globalThis.localStorage.setItem('ifc-lite:clash:list-only', '0');
+    useViewerStore.setState({ clashResult: RESULT, clashListOnly: false, clashOpenSection: null });
+    const snapshot = captureUiSnapshot(useViewerStore);
+    useViewerStore.getState().setClashListOnly(true);
+    restoreUiSnapshot(useViewerStore, snapshot);
+    assert.equal(useViewerStore.getState().clashListOnly, true, 'the live value matches the choice');
+    assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1', 'and the saved preference agrees');
   });
 
   it('puts the open section back when the tour ends', async () => {

@@ -19,6 +19,7 @@
 import type { ViewerState } from '@/store';
 import { activeBottomPanel, bottomPanelFlags } from '@/lib/panels/bottom-panels';
 import { releaseOwnedVisibility } from '@/lib/visibility/ownership';
+import { savedClashListOnly } from '@/store/slices/clashSlice';
 import type { UiSnapshot, UiSnapshotKey, ViewerStoreApi } from './types';
 
 export function captureUiSnapshot(store: ViewerStoreApi): UiSnapshot {
@@ -246,8 +247,12 @@ export function restoreUiSnapshot(
     store.setState({ ribbonCollapsed: snapshot.ribbonCollapsed });
   }
   // Clash tour steps leave list-only without saving it; put the live value back
-  // so the panel opens as the user left it for the rest of the session.
-  if (!keep.has('clashListOnly') && store.getState().clashListOnly !== snapshot.clashListOnly) {
+  // so the panel opens as the user left it for the rest of the session. A
+  // toggle of the user's own during the tour is saved, so a saved choice that
+  // differs from the snapshot is theirs, and it wins.
+  const savedListOnly = savedClashListOnly();
+  const userChoseListOnly = savedListOnly != null && savedListOnly !== snapshot.clashListOnly;
+  if (!keep.has('clashListOnly') && !userChoseListOnly && store.getState().clashListOnly !== snapshot.clashListOnly) {
     s.setClashListOnly(snapshot.clashListOnly, { persist: false });
   }
   if (!keep.has('clashOpenSection') && store.getState().clashOpenSection !== snapshot.clashOpenSection) {

@@ -321,6 +321,7 @@ export const pack08Fr = {
   'clashQuality.add': 'Ajouter une catégorie',
   'clashQuality.remove': 'Supprimer la catégorie',
   'clashQuality.save': 'Enregistrer les seuils',
+  'clashQuality.discard': 'Annuler les modifications',
   'clashQuality.saved': 'Seuils des critères de qualité enregistrés',
   'clashQuality.failed': 'Impossible d’enregistrer les seuils des critères de qualité',
   'clashQuality.invalid': 'Commencez à 0 %, utilisez des minimums croissants jusqu’à 100 % et nommez chaque catégorie.',

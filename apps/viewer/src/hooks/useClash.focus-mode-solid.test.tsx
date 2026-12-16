@@ -16,8 +16,9 @@
  *    elements included;
  *  - Ghost: the whole scene ghosted, as before;
  *  - in every mode the pair leaves the renderer's selection (selected elements
- *    draw opaque, exempt from any fade) and only the pair is see-through, so
- *    the solid inside it reads.
+ *    draw opaque, exempt from any fade), keeps its two clash colours, and only
+ *    the pair is see-through, so the solid inside it reads and the two
+ *    elements stay recognisable.
  *
  * The solid comes from the real wasm kernel, loaded from disk as
  * `lib/clash/intersection-solid.test.ts` does; the cases skip when it is not built.
@@ -171,6 +172,16 @@ function assertPairOutOfFrameSelection(clash: Clash): void {
   assert.deepEqual(sorted(useViewerStore.getState().selectedEntityIds), pairOf(clash), 'the store keeps the selection');
 }
 
+/** The two clash colours stay on the pair, so it is clear which two elements clash. */
+function assertPairKeepsItsColours(clash: Clash): void {
+  const s = useViewerStore.getState();
+  const colours = s.clashHighlightColors;
+  assert.ok(colours, 'the pair colours stay set once the solid shows');
+  assert.deepEqual([...colours!.keys()].sort((x, y) => x - y), pairOf(clash));
+  assert.notDeepEqual(colours!.get(clash.a.ref), colours!.get(clash.b.ref), 'the two elements get distinct colours');
+  for (const [id, c] of colours!) assert.deepEqual(s.pendingColorUpdates?.get(id), c, `pair member ${id} is painted`);
+}
+
 const pairOf = (clash: Clash) => [clash.a.ref, clash.b.ref].sort((x, y) => x - y);
 const sorted = (ids: Iterable<number> | null | undefined) => (ids ? [...ids].sort((x, y) => x - y) : null);
 
@@ -186,6 +197,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through`);
     assert.equal(alpha?.has(WALL_C) ?? false, false, 'nothing else is faded');
     assertPairOutOfFrameSelection(clash);
+    assertPairKeepsItsColours(clash);
   });
 
   it('Highlight: the model stays as it was, a tree isolation and hidden elements included', async (t) => {
@@ -203,6 +215,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through`);
     assert.equal(alpha?.has(WALL_C) ?? false, false, 'the rest of the model is drawn as before');
     assertPairOutOfFrameSelection(clash);
+    assertPairKeepsItsColours(clash);
   });
 
   it('Highlight from a clean state leaves everything visible', async (t) => {
@@ -219,8 +232,10 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     const { before, after } = await focus(clash, 'ghost');
     assert.deepEqual(sorted(before.ghostExceptEntities), pairOf(clash), 'no solid yet: everything but the pair is ghosted');
     assert.deepEqual(sorted(after.ghostExceptEntities), [], 'with the solid: the pair ghosts too, so the solid reads');
-    assert.equal(frameTransparency() ?? null, null, 'the ghost fades the pair; no extra override');
+    const alpha = frameTransparency();
+    for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through, not drawn opaque in its tint`);
     assertPairOutOfFrameSelection(clash);
+    assertPairKeepsItsColours(clash);
   });
 
   it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {

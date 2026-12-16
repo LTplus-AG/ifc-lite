@@ -127,9 +127,9 @@ export function createClashFocus(options: {
           if (result.isSolid) {
             // The solid sits inside the pair, so the pair must be see-through
             // for it to read. Keep the chosen mode for everything else (#13864):
-            // Ghost ghosts the whole scene, pair included, as before; Isolate
-            // and Highlight leave their visibility alone and fade only the pair.
-            // In every mode the pair is recorded so the frame can see through it.
+            // Ghost ghosts the rest of the scene, as before; Isolate and
+            // Highlight leave their visibility alone. In every mode the pair is
+            // recorded so the frame draws it tinted and see-through.
             const ghostAll = mode === 'ghost';
             s.setClashSolid(
               { positions: result.positions, indices: result.indices }, result.volumeM3,
@@ -137,8 +137,10 @@ export function createClashFocus(options: {
             );
             const ghostExceptEntities = ghostAll ? new Set<number>() : null;
             if (ghostExceptEntities) installClashGhost(ghostExceptEntities);
-            s.setClashHighlightColors(null);
-            s.setPendingColorUpdates(restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities));
+            // Keep the pair's two clash colours: drawn see-through, they still
+            // tell which two elements clash, with the solid inside them.
+            s.setClashHighlightColors(colors);
+            s.setPendingColorUpdates(new Map([...restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities), ...colors]));
             s.setClashContactLines(null);
             s.setClashOverlapBox(null);
           } else {

@@ -44,9 +44,14 @@ const IFC_RENDER_TAILS = new Set(('local aiGenerate results capture consent impo
   + 'aiConceptImagesCanChange cancel worldImageryStaysOutOf exitWorldToCompose returnToWorld '
   + 'refiningAPreviousResult useSourceOnly backToModel reviewInputs editShot generationMethod geminiAppManual '
   + 'model resolution images saveInputsAndResultsIn theSelectionOrViewChanged theViewChangedUseThe '
+  + 'googleErrorZero googleErrorDay googleErrorRate googleErrorQuota googleErrorLimit googleErrorBilling '
+  + 'googleErrorKey googleErrorAccess googleErrorModel googleErrorInput googleErrorBusy googleErrorUnknown '
+  + 'googleErrorInvalid googleErrorEmpty googleErrorBlocked googleErrorSecret projectLimits copyImage copyFailed '
+  + 'shareInputs shareHelp shareFailed oneImage fullPrompt collapsePrompt limitDetails changeKey keyHelp '
   + 'sendTheImagesAndBrief generate paidRequest paidRequests reopenTheOriginalModelSession').split(' '));
 
 export function renderPanelMessageParameters(key: string): readonly string[] | null {
+  if (key === 'ifcrender.waitTime') return ['time'];
   if (key.startsWith('ifcrender.')) return IFC_RENDER_TAILS.has(key.slice('ifcrender.'.length)) ? [] : null;
   if (!key.startsWith('renderPanel.')) return null;
   const tail = key.slice('renderPanel.'.length);

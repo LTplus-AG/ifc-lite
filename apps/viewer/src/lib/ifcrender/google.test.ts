@@ -165,3 +165,95 @@ it('propagates mid-request cancellation and drops a late response without repeat
   assert.equal(sent.length, 1);
   assert.equal(sent[0].aborted, true);
 });
+
+it('classifies bounded Google diagnostics without reflecting provider data or retrying (#13352)', async () => {
+  const quota = (...violations: object[]) => ({ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations });
+  const retry = { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '8.02s' };
+  const info = (reason: string) => ({ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason });
+  const cases: [number, unknown[], RegExp, number?][] = [
+    [429, [quota({ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel' }), retry], /rate limit/, 9],
+    [429, [quota({ quotaId: 'RequestsPerMinute' }, { quotaId: 'RequestsPerDay' }), retry], /Daily/, 9],
+    [429, [quota({ quotaId: 'RequestsPerMinute', quotaValue: '0' }), retry], /zero quota/, 9],
+    [429, [quota({ quotaId: key, quotaMetric: key, description: 'RequestsPerDay' })], /quota limit/, 4],
+    [429, [null, retry], /unknown/, 9],
+    [429, [{ ...retry, retryDelay: key }, { violations: [{ quotaValue: 0 }] }], /unknown/, 4],
+    [429, [quota({ quotaId: 'RequestsPerDay', description: key.repeat(5000) })], /unknown/, 4],
+    [400, [info('API_KEY_INVALID')], /key/],
+    [400, [], /brief/],
+    [403, [info('BILLING_DISABLED')], /billing/],
+    [403, [info('SERVICE_DISABLED')], /access/],
+    [402, [], /credit/],
+    [404, [], /Model unavailable/],
+    [503, [], /temporarily unavailable/],
+    [500, [], /billed/],
+  ];
+  let calls = 0;
+  for (const [status, details, message, seconds] of cases) {
+    globalThis.fetch = async () => {
+      calls++;
+      return Response.json({ error: { message: key + ' RequestsPerDay', details } }, {
+        status, headers: { 'Retry-After': '4' },
+      });
+    };
+    await assert.rejects(generateImage(key, input, signal), (error: Error) => {
+      assert.match(error.message, message);
+      assert.equal(Reflect.get(error, 'seconds'), seconds);
+      assert.ok(!(String(error) + JSON.stringify(error)).includes(key));
+      return true;
+    });
+  }
+  assert.equal(calls, cases.length);
+});
+
+it('honours HTTP-date retry hints without retrying or accepting arbitrary dates (#13861)', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2037-12-31T23:59:51.500Z'));
+  const cases: [string, number | undefined][] = [
+    ['Fri, 01 Jan 2038 00:00:00 GMT', 9],
+    ['Thu, 31 Dec 2037 23:59:50 GMT', undefined],
+    ['2038-01-01', undefined],
+    ['-1', undefined],
+    ['7', 7],
+  ];
+  let attempts = 0;
+  for (const [header, seconds] of cases) {
+    globalThis.fetch = async () => {
+      attempts++;
+      return new Response(null, { status: 429, headers: { 'Retry-After': header } });
+    };
+    await assert.rejects(generateImage(key, input, signal), (error: Error) => {
+      assert.match(error.message, /quota/);
+      assert.equal(Reflect.get(error, 'seconds'), seconds);
+      return true;
+    });
+  }
+  assert.equal(attempts, cases.length);
+});
+
+it('shows the same multi-day wait for all Google retry hint formats (#13861)', async t => {
+  const now = Date.UTC(2037, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  const cases: [string, string | undefined, number | undefined][] = [
+    ['86400', undefined, 86400],
+    ['86401', undefined, 86401],
+    ['', '86401s', 86401],
+    [new Date(now + 86401_000).toUTCString(), undefined, 86401],
+    ['172800', '86401s', 172800],
+    ['86401', '172800.000000001s', 172801],
+    ['', '172800.000s', 172800],
+    ['9007199254740992', '9007199254740991.1s', undefined],
+  ];
+  let calls = 0;
+  for (const [header, retryDelay, seconds] of cases) {
+    globalThis.fetch = async () => {
+      calls++;
+      const details = retryDelay ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay }] : [];
+      return Response.json({ error: { details } }, { status: 429, headers: { 'Retry-After': header } });
+    };
+    await assert.rejects(generateImage(key, input, signal), (error: Error) => {
+      assert.match(error.message, /quota/);
+      assert.equal(Reflect.get(error, 'seconds'), seconds);
+      return true;
+    });
+  }
+  assert.equal(calls, cases.length);
+});

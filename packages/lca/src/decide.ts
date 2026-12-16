@@ -89,7 +89,16 @@ const PRIVATIVE = new Set(['free', 'frei', 'less', 'los']);
 export const isFamilyKey = (key: string, families: readonly string[]) => families.some((f) => key === f || FAMILY[key] === f);
 
 const STONE_SLAB_NAMES = new Set(SYNONYMS.naturstein.flatMap(tokens));
-const LIMESTONE_WORDS = new Set(['kalkstein', 'limestone', 'calcaire']);
+const WORKTOP_STONE_WORDS = new Set([
+  'kalkstein', 'limestone', 'calcaire',
+  'marmor', 'marble', 'marbre', 'marmorplatte', 'marmorplatten',
+  'sandstein', 'hartsandstein', 'sandstone',
+  'schiefer', 'slate', 'ardoise',
+  'basalt', 'basalte',
+  'gneis', 'gneiss',
+  'quarzit', 'quartzite',
+  'travertin', 'travertine',
+]);
 
 /**
  * Whether the authored name leaves its best lexical entry `e` undecided. A unit entry
@@ -118,7 +127,7 @@ export function undecided(
   const authoredWords = byPart.flatMap((ws, k) => metadata[k] ? [] : ws);
   const authored = authoredWords.join(' ');
   if (conflictingWorktop(authoredWords) &&
-    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word) || LIMESTONE_WORDS.has(word) || isStoneWorktopCompound(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
+    (authoredWords.some((word) => STONE_SLAB_NAMES.has(word) || WORKTOP_STONE_WORDS.has(word) || isStoneWorktopCompound(word)) || authored.replace(STONE_WORDS, '') !== authored)) return true;
   // A requested slab thickness needs a comparable reference, including when its name supplies no units.
   const names = [e.material.name.de, e.material.name.fr];
   const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||

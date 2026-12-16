@@ -143,7 +143,8 @@ const SLAB_FORMS = new Set([
 export const WORKTOP_PHRASE = /plans?[\s-]+de[\s-]+travail/giu;
 export const WORKTOP_WORD = 'plandetravail';
 const WORKTOP_PRODUCTS = new Set(['worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', WORKTOP_WORD]);
-export const isStoneWorktopCompound = (word: string) => /^(?:naturstein|granit|kalkstein)arbeitsplatten?$/.test(word);
+const STONE_WORKTOP_COMPOUND = /^(?:naturstein|granit|kalkstein|marmor|(?:hart)?sandstein|schiefer|basalt|gneis|quarzit|travertin)arbeitsplatten?$/;
+export const isStoneWorktopCompound = (word: string) => STONE_WORKTOP_COMPOUND.test(word);
 /** Recognize the authored worktop even if ranking picked a different product. */
 export const conflictingWorktop = (words: readonly string[]) =>
   words.some((w) => WORKTOP_PRODUCTS.has(w) || isStoneWorktopCompound(w)) && words.some((w) => NOT_WORKTOP.has(w));

@@ -50,7 +50,7 @@ const THICKNESS_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:(?:${THICKNESS_NOUN
 const COMPARISON = '[<>]=?|[≤≥]';
 const COMPARISON_SUFFIX = new RegExp(String.raw`(${COMPARISON})\s*$`, 'u');
 const CONTINUED_BOUND = new RegExp(String.raw`^\s*,\s*(${COMPARISON})\s*$`, 'u');
-const THICKNESS_BOUND = new RegExp(String.raw`(?:^|[^a-z])(?:${THICKNESS_NOUN}|ep\.?|d)\s*:?\s*(${COMPARISON})\s*$`, 'u');
+const THICKNESS_BOUND = new RegExp(String.raw`(?:^|[^a-z])(?:${THICKNESS_NOUN}|ep\.?|d)\s*[:=]?\s*(${COMPARISON})\s*$`, 'u');
 const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse|d['’]\s*epaisseur)(?![a-z0-9])`, 'u');
 const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
 const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*(?:${COMPARISON})?\s*$`, 'u');

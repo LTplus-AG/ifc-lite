@@ -190,8 +190,19 @@ describe('sample material names (#13669, #13691)', () => {
   it('checks the direction and units of authored thickness bounds (#13751)', async () => {
     const prefix = 'Granitplatte 2 m x 3 m, Dicke ';
     const conflicts = ['≥ 30 mm', '> 15 mm', '< 15 mm', '<= 14 mm', '≥ 10'].map((name) => prefix + name);
-    conflicts.push('Granitplatte 2 m x 3 m, Dicke: ≥ 10');
+    conflicts.push(
+      'Granitplatte 2 m x 3 m, Dicke: ≥ 10',
+      'Granitplatte 2 m x 3 m, Dicke=>30 mm',
+      'Granitplatte 2 m x 3 m, Dicke=≥30 mm',
+      'Granitplatte 2 m x 3 m, d=>30 mm',
+      'Granitplatte 2 m x 3 m, Dicke=>10',
+    );
     const compatible = ['≥ 10 mm', '>= 15 mm', '≤ 15 mm', '< 20 mm', '≥ 1 cm'].map((name) => prefix + name);
+    compatible.push(
+      'Granitplatte 2 m x 3 m, Dicke=>10 mm',
+      'Granitplatte 2 m x 3 m, Dicke=<=15 mm',
+      'Granitplatte 2 m x 3 m, d=<=15 mm',
+    );
     expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
   });
 
@@ -424,7 +435,19 @@ describe('sample material names (#13669, #13691)', () => {
     expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, [...plain, ...roof]))).toEqual({
       ...all(plain, '21.007'), ...all(roof, null),
     });
-    for (const [name, expected] of [['Kalksteinarbeitsplatte', null], ['Holzarbeitsplatte', '21.007']] as const) {
+    const marble = parseDataset({ ...dataset, materials: [{
+      ...worktop, name: { de: 'Marmor Arbeitsplatte', fr: 'Plan de travail en marbre' },
+    }] });
+    const marblePlain = ['Marmor Arbeitsplatte', 'Plan de travail en marbre'];
+    const marbleRoof = ['Marmor Arbeitsplatte Dach', 'Plan de travail en marbre toiture'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, marble, [...marblePlain, ...marbleRoof]))).toEqual({
+      ...all(marblePlain, '21.007'), ...all(marbleRoof, null),
+    });
+    for (const [name, expected] of [
+      ['Kalksteinarbeitsplatte', null],
+      ['Marmorarbeitsplatte', null],
+      ['Holzarbeitsplatte', '21.007'],
+    ] as const) {
       const compound = parseDataset({ ...dataset, materials: [{
         ...worktop, name: { de: name, fr: name },
       }] });

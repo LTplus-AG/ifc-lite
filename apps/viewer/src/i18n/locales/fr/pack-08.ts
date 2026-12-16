@@ -181,6 +181,7 @@ export const pack08Fr = {
   'clashPanel.listOnly.enter': 'Liste seule',
   'clashPanel.listOnly.exit': 'Afficher le résumé et les filtres',
   'clashPanel.listOnly.noStatuses': 'Aucun statut sélectionné',
+  'clashPanel.listOnly.excluded': { one: '{count} exclue', other: '{count} exclues' },
   'clashPanel.rerunTooltip': 'Relancer la détection sur l’ensemble du modèle',
   'clashPanel.rerunTooltipMatrix': 'Relancer le jeu de règles activé',
   'clashPanel.rerunTooltipPreset': 'Relancer la règle « {name} »',

@@ -152,27 +152,29 @@ export function FloatingPanel({
     e.stopPropagation();
     onFocus();
     const rect = el.getBoundingClientRect();
-    const startW = rect.width;
-    const startH = rect.height;
+    // A maximized panel starts from the rect it is drawn at, which then becomes
+    // its saved free rect.
+    const startW = maximized ? shown.w : rect.width;
+    const startH = maximized ? shown.h : rect.height;
     const px = e.clientX;
     const py = e.clientY;
-    // Resizing a maximized panel keeps the maximized rect as its new free rect.
     if (maximized) {
-      const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
       if (panel.snap !== 'free') onSnap('free');
-      onRect({ x: rect.left - (parent?.left ?? 0), y: rect.top - (parent?.top ?? 0), w: startW, h: startH });
+      onRect({ x: shown.x, y: shown.y, w: startW, h: startH });
       setMaximized(false);
     }
     const snap = shown.snap;
     // Clamp growth so a snapped panel can't be dragged past its dock region
     // (header / inner edge becoming unreachable). Free panels clamp to the
     // window; edge-snapped panels clamp to the viewport region (#1208 / #1245).
-    const maxW = snap === 'free'
+    // A panel already larger than its limit (a maximized one is) may shrink
+    // smoothly from its size but not grow, so the first move does not jump.
+    const maxW = Math.max(startW, snap === 'free'
       ? Math.max(MIN_W, window.innerWidth - RESIZE_EDGE_MARGIN)
-      : Math.max(MIN_W, bounds?.width ?? window.innerWidth);
-    const maxH = snap === 'free'
+      : Math.max(MIN_W, bounds?.width ?? window.innerWidth));
+    const maxH = Math.max(startH, snap === 'free'
       ? Math.max(MIN_H, window.innerHeight - RESIZE_EDGE_MARGIN)
-      : Math.max(MIN_H, bounds?.height ?? window.innerHeight);
+      : Math.max(MIN_H, bounds?.height ?? window.innerHeight));
 
     const move = (ev: MouseEvent) => {
       const dx = ev.clientX - px;

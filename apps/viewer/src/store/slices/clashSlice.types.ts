@@ -291,7 +291,8 @@ export interface ClashSlice {
   setClashHideTouching: (hide: boolean) => void;
   setClashFocusMode: (mode: ClashFocusMode) => void;
   setClashOpenSection: (section: string | null) => void;
-  setClashListOnly: (listOnly: boolean) => void;
+  /** Saves the choice unless `persist` is false (a tour revealing folded controls). */
+  setClashListOnly: (listOnly: boolean, options?: { persist?: boolean }) => void;
   resetClashSettings: () => void;
   setClashSelectedId: (id: string | null) => void;
   setClashHighlightColors: (colors: Map<number, [number, number, number, number]> | null) => void;

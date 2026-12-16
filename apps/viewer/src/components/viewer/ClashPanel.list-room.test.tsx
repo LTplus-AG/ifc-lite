@@ -18,6 +18,7 @@ import { typeAnyExclusion } from '@/lib/clash/exclusions';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
 import { CLASH_TOUR } from '@/lib/tours/tours/clash';
+import { createClashSlice } from '@/store/slices/clashSlice';
 import { ClashPanel } from './ClashPanel.js';
 
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 800, configurable: true });
@@ -141,6 +142,26 @@ describe('Clash panel keeps the list roomy once results exist', () => {
     assert.equal(saved?.enabled, false, 'the exclusion can be disabled before the first run');
   });
 
+  it('names an unevaluated gate on the folded quality toggle, not just the best score', async () => {
+    const raw: ClashResult = {
+      ...RESULT,
+      clashes: [],
+      rulesRun: [
+        { id: 'rule-0', name: 'Rule 0', a: 'IfcWall', b: 'IfcSlab', mode: 'hard' },
+        { id: 'rule-1', name: 'Rule 1', a: 'IfcDuct', b: 'IfcBeam', mode: 'hard' },
+      ],
+      ruleCoverage: [{
+        rule: 'rule-0', matchedA: 1, matchedB: 1,
+        matchedElements: [{ model: 'm', key: 'w', ref: 5 }, { model: 'm', key: 's', ref: 6 }],
+      }],
+    };
+    const ui = await mount({ clashRawResult: raw });
+    const gates = toggle(ui, /Quality gates/);
+    assert.ok(gates);
+    assert.match(text(gates!), /100(\.0)?%/, 'the evaluated gate is scored');
+    assert.match(text(gates!), /Coverage unavailable/, 'the other gate is not hidden behind 100%');
+  });
+
   it('moves the solid status line behind the view toggle', async () => {
     const ui = await mount({ clashSelectedId: 'c1', clashSolidStatus: 'solid', clashSolidVolumeM3: 0.5 });
     assert.ok(!ui.querySelector('[data-testid="clash-solid-status"]'), 'folded by default');
@@ -190,6 +211,20 @@ describe('Clash panel list-only mode', () => {
     assert.match(text(ui.querySelector('[data-clash-list-only]')!), /No statuses selected/);
   });
 
+  it('names how many findings an exclusion hides, since list-only folds the Excluded section', async () => {
+    const ui = await mount({ clashExclusions: [typeAnyExclusion('IfcWall')], clashSuppressedCount: 1 });
+    click(listOnlyButton(ui)!);
+    assert.match(text(ui.querySelector('[data-clash-list-only]')!), /1 excluded/);
+  });
+
+  it('reads the saved choice when the store is created, as on a reload', () => {
+    const fresh = () => createClashSlice(() => {}, () => ({}) as never, {} as never).clashListOnly;
+    globalThis.localStorage.setItem('ifc-lite:clash:list-only', '1');
+    assert.equal(fresh(), true);
+    globalThis.localStorage.setItem('ifc-lite:clash:list-only', '0');
+    assert.equal(fresh(), false);
+  });
+
   it('names the active filters in the slim line', async () => {
     const ui = await mount({ clashHideTouching: true });
     click(listOnlyButton(ui)!);
@@ -207,6 +242,15 @@ describe('Clash tour reaches controls the panel folds', () => {
       assert.equal(useViewerStore.getState().clashListOnly, false, `${id}: list-only left`);
       assert.equal(useViewerStore.getState().clashOpenSection, 'filters', `${id}: View and export opened`);
     }
+  });
+
+  it('does not overwrite the saved list-only choice', async () => {
+    globalThis.localStorage.setItem('ifc-lite:clash:list-only', '1');
+    useViewerStore.setState({ clashResult: RESULT, clashListOnly: true, clashOpenSection: null });
+    await step('read-summary')?.prepare?.(useViewerStore);
+    await step('focus-mode')?.prepare?.(useViewerStore);
+    assert.equal(useViewerStore.getState().clashListOnly, false, 'the tour still reveals the controls');
+    assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1', 'the next visit opens list-only again');
   });
 
   it('leaves list-only for the summary step, and opens Detection for a re-run', async () => {

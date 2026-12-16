@@ -34,7 +34,8 @@ let hadClashResultAtTourStart = 0;
  */
 function revealClashControls(store: ViewerStoreApi, section: 'detection' | 'filters' | null): void {
   const s = store.getState();
-  s.setClashListOnly(false);
+  // Not saved: the user's own list-only choice is what the next visit opens with.
+  s.setClashListOnly(false, { persist: false });
   if (section) s.setClashOpenSection(section);
 }
 

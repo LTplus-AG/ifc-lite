@@ -31,6 +31,7 @@ export const pack10Ru = {
   "clashPanel.listOnly.enter": "Только список",
   "clashPanel.listOnly.exit": "Показать сводку и фильтры",
   "clashPanel.listOnly.noStatuses": "Статусы не выбраны",
+  "clashPanel.listOnly.excluded": { one: "{count} исключена", few: "{count} исключены", other: "{count} исключено" },
   "clashPanel.rerunTooltip": "Перезапустить поиск коллизий во всей модели",
   "clashPanel.rerunTooltipMatrix": "Перезапустить включённый набор правил",
   "clashPanel.rerunTooltipPreset": "Перезапустить правило \"{name}\"",

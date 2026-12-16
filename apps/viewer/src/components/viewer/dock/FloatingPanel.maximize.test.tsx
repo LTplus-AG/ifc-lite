@@ -105,4 +105,23 @@ describe('FloatingPanel maximize', () => {
     assert.equal(stored().h, 460);
     act(() => { window.dispatchEvent(new window.MouseEvent('mouseup')); });
   });
+
+  it('Free float while maximized returns to the saved size', () => {
+    const { ui, button, shownRect } = mount();
+    click(button);
+    click(ui.querySelector<HTMLButtonElement>('button[title="Free float"]')!);
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(shownRect(), { x: 80, y: 96, w: 360, h: 460 });
+  });
+
+  it('resizing a maximized panel starts from its maximized size without a jump', () => {
+    const { ui, button, stored } = mount();
+    click(button);
+    const handle = ui.querySelector<HTMLElement>('.cursor-nwse-resize')!;
+    mouseDown(handle, { clientX: 1270, clientY: 710 });
+    act(() => { window.dispatchEvent(new window.MouseEvent('mousemove', { clientX: 1270, clientY: 709 })); });
+    act(() => { window.dispatchEvent(new window.MouseEvent('mouseup')); });
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(stored(), { x: 0, y: 48, w: 1280, h: 671 }, 'a 1px upward move changes only the height by 1px');
+  });
 });

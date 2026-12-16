@@ -84,14 +84,22 @@ function useQualityGateRows(): QualityGateRow[] {
   return useMemo(() => result ? evaluateQualityGates(result, stale || running, runRequestOf(result)?.kind === 'duplicates' ? 'duplicates' : 'clash') : [], [result, stale, running]);
 }
 
-/** One-line value for the section toggle: the lowest evaluated percentage, or nothing. */
+/** One-line value for the section toggle: the lowest evaluated percentage, and
+ *  the status of the first gate that has none, so a folded toggle never shows a
+ *  clean score while a gate went unevaluated. Nothing before a run. */
 export function useQualityGateSummary(): string | null {
+  const { t } = useTranslation();
   const config = useQualityGatePreferences(s => s.config);
   const rows = useQualityGateRows();
   const evaluated = rows.filter(row => row.percent !== null);
-  if (evaluated.length === 0) return null;
-  const worst = evaluated.reduce((a, b) => (a.percent as number) <= (b.percent as number) ? a : b);
-  return `${displayQualityPercent(worst.percent as number, config[worst.kind])}%`;
+  const pending = rows.find(row => row.percent === null);
+  const parts: string[] = [];
+  if (evaluated.length > 0) {
+    const worst = evaluated.reduce((a, b) => (a.percent as number) <= (b.percent as number) ? a : b);
+    parts.push(`${displayQualityPercent(worst.percent as number, config[worst.kind])}%`);
+  }
+  if (pending) parts.push(t(`clashQuality.${pending.status as Exclude<QualityGateRow['status'], 'evaluated'>}`));
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 /** The gate editor and cards; the panel's section toggle supplies the title. */

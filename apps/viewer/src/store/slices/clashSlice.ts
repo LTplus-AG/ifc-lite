@@ -248,8 +248,8 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     setClashHideTouching: (clashHideTouching) => set({ clashHideTouching }),
     setClashFocusMode: (clashFocusMode) => set({ clashFocusMode }),
     setClashOpenSection: (clashOpenSection) => set({ clashOpenSection }),
-    setClashListOnly: (clashListOnly) => {
-      safeStorageSet(CLASH_LIST_ONLY_KEY, clashListOnly ? '1' : '0');
+    setClashListOnly: (clashListOnly, options) => {
+      if (options?.persist !== false) safeStorageSet(CLASH_LIST_ONLY_KEY, clashListOnly ? '1' : '0');
       set({ clashListOnly });
     },
     resetClashSettings: () => {

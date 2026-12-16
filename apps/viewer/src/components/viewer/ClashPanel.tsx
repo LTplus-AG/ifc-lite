@@ -873,6 +873,9 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
       : statusFilter.size < CLASH_REVIEW_STATUSES.length
         ? [CLASH_REVIEW_STATUSES.filter((st) => statusFilter.has(st)).map((st) => t(REVIEW_STATUS[st].labelKey)).join('/')]
         : []),
+    // List-only folds the Excluded section away, so an exclusion that hides
+    // findings has to be named here, or a fully excluded run reads as clean.
+    ...(suppressedCount > 0 ? [t('clashPanel.listOnly.excluded', { count: suppressedCount })] : []),
   ];
   const qualitySummary = useQualityGateSummary();
   const exclusionsList = (

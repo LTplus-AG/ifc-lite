@@ -4,20 +4,38 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { tsImport } from 'tsx/esm/api';
 import { armLoadClock } from './viewer-load-probe-clock.mjs';
 import { interactiveProbe } from './viewer-load-probe.mjs';
 
+const { createLoadTracer } = await tsImport('../../packages/load-trace/src/load-trace.ts', import.meta.url);
+
+function streamingTrace() {
+  const tracer = createLoadTracer({ enabled: true, sink: null, counters: null });
+  const load = tracer.startLoad('file');
+  load.finish({ loadPath: 'wasm' }); // The loader finishes at publication, before the visible frame.
+  const session = visible => ({
+    getStats: () => ({ renderer: { visibleTriangles: visible() } }),
+    recordFirstVisible(modelId, at) {
+      assert.equal(modelId, load.loadId);
+      load.milestone('streaming.firstVisible', at - load.start);
+    },
+  });
+  return { loads: tracer.snapshots, session };
+}
+
 test('streaming preview waits for a visible tile and keeps full-index timings separate (#13165)', t => {
+  const trace = streamingTrace();
   const frames = [];
   const state = { models: new Map(), loading: true };
   let update, visibleTriangles = 0;
   const globals = {
+    __IFC_LITE_LOAD_TRACE__: trace,
     __benchSettle: undefined, __benchT0: undefined,
     document: { getElementById: () => null },
     requestAnimationFrame: cb => frames.push(cb),
-    __IFC_LITE_LOAD_TRACE__: undefined,
     __ifc_lite_viewer_store__: { getState: () => state, subscribe: cb => { update = cb; } },
-    __ifc_lite_unbounded__: { getStats: () => ({ renderer: { visibleTriangles } }) },
+    __ifc_lite_unbounded__: trace.session(() => visibleTriangles),
   };
   t.after(() => { for (const key of Object.keys(globals)) delete globalThis[key]; });
   Object.assign(globalThis, globals);
@@ -31,7 +49,13 @@ test('streaming preview waits for a visible tile and keeps full-index timings se
   visibleTriangles = 2;
   for (const frame of frames.splice(0)) frame();
   const result = interactiveProbe(1);
-  assert.ok(result.firstFrameMs >= 0);
+  const [milestone] = trace.loads()[0].spans;
+  assert.equal(milestone.name, 'streaming.firstVisible');
+  assert.equal(milestone.milestone, true);
+  assert.equal(result.firstFrameMs, milestone.end - result.originAbs);
+  assert.equal(result.interactiveMs, Math.max(milestone.end, globalThis.__benchSettle.at) - result.originAbs);
+  assert.equal(result.spans[0][0].name, milestone.name);
+  assert.equal(result.trace[0].spans[0][4], 1);
   assert.equal(result.propsMs, null);
   assert.equal(result.geometryMs, null);
   model.isUnboundedStreaming = false;
@@ -39,15 +63,17 @@ test('streaming preview waits for a visible tile and keeps full-index timings se
 });
 
 test('streaming clock survives a warm-index rebuild and stops on unsubscribe (#13165)', t => {
+  const trace = streamingTrace();
   const frames = [];
   const state = { models: new Map(), loading: false };
   let update;
   const globals = {
+    __IFC_LITE_LOAD_TRACE__: trace,
     __benchSettle: undefined, __benchT0: undefined,
     document: { getElementById: () => null },
     requestAnimationFrame: cb => frames.push(cb),
     __ifc_lite_viewer_store__: { getState: () => state, subscribe: cb => { update = cb; } },
-    __ifc_lite_unbounded__: { getStats: () => ({ renderer: { visibleTriangles: 10 } }) },
+    __ifc_lite_unbounded__: trace.session(() => 10),
   };
   t.after(() => { for (const key of Object.keys(globals)) delete globalThis[key]; });
   Object.assign(globalThis, globals);
@@ -62,7 +88,7 @@ test('streaming clock survives a warm-index rebuild and stops on unsubscribe (#1
   assert.equal(globalThis.__benchSettle.streamPaint, undefined);
 
   let visibleTriangles = 0;
-  globalThis.__ifc_lite_unbounded__ = { getStats: () => ({ renderer: { visibleTriangles } }) };
+  globalThis.__ifc_lite_unbounded__ = trace.session(() => visibleTriangles);
   state.models.set('file', { ...model, ifcDataStore: {} });
   update(state);
   tick();
@@ -81,4 +107,25 @@ test('streaming clock survives a warm-index rebuild and stops on unsubscribe (#1
   tick();
   assert.equal(globalThis.__benchSettle.streamPaint, undefined);
   assert.equal(frames.length, 0);
+});
+
+test('streaming metrics require the current model trace and use the change event as origin (#13165)', t => {
+  const tracer = createLoadTracer({ enabled: true, sink: null, counters: null });
+  const state = { models: new Map([['picked', { isUnboundedStreaming: true, interactiveReady: true }]]) };
+  const globals = {
+    __benchT0: 100, __benchSettle: { change: 120, at: 210, streamPaint: 199 },
+    __ifc_lite_viewer_store__: { getState: () => state }, __ifc_lite_unbounded__: {},
+    __IFC_LITE_LOAD_TRACE__: { loads: tracer.snapshots },
+  };
+  t.after(() => { for (const key of Object.keys(globals)) delete globalThis[key]; });
+  Object.assign(globalThis, globals);
+  tracer.startLoad('other', {}, 125).milestone('streaming.firstVisible', 5);
+  assert.match(interactiveProbe(1).error, /streaming.firstVisible/);
+  const picked = tracer.startLoad('picked', {}, 130);
+  assert.match(interactiveProbe(1).error, /streaming.firstVisible/);
+  picked.milestone('streaming.firstVisible', 69);
+  const result = interactiveProbe(1);
+  assert.equal(result.firstFrameMs, 79);
+  assert.equal(result.interactiveMs, 90);
+  assert.deepEqual(result.spans, [[{ name: 'streaming.firstVisible', startMs: 10, ms: 69 }]]);
 });

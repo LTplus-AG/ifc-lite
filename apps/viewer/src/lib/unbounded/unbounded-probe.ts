@@ -4,6 +4,7 @@
 
 import type { Renderer } from '@ifc-lite/renderer';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { activeLoadTrace } from '../perf/activeLoadTrace.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import type { TileDemand } from './unbounded-tile-demand.js';
 import type { UnboundedTileMeta } from './tile-codec.js';
@@ -57,7 +58,14 @@ export function attachStreamingProbe(
   let demand: ProbeDemand | undefined;
   let focusing = false;
   const host: typeof globalThis & { __ifc_lite_unbounded__?: object } = globalThis;
+  // Publication finishes the load root before the benchmark observes a visible frame.
+  const trace = activeLoadTrace();
   const handle = {
+    recordFirstVisible(modelId: string, at: number) {
+      if (!signal.aborted && trace.enabled && trace.loadId === modelId && at >= trace.start) {
+        trace.milestone('streaming.firstVisible', at - trace.start);
+      }
+    },
     isIndexReady: () => store.isIndexReady(),
     whenIndexReady: () => store.whenIndexReady(),
     flushManifest: () => opfs.flushManifest(),

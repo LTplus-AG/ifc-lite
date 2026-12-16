@@ -30,8 +30,10 @@ export function armLoadClock({ count, replaces, inputId }) {
   const streamingFrame = () => {
     if (globalThis.__benchSettle !== st || !st.unsub) return;
     const session = globalThis.__ifc_lite_unbounded__;
-    if (session && session.getStats().renderer.visibleTriangles > 0) st.streamPaint = performance.now();
-    else requestAnimationFrame(streamingFrame);
+    if (session && session.getStats().renderer.visibleTriangles > 0) {
+      st.streamPaint = performance.now();
+      session.recordFirstVisible?.(store.getState().models.keys().next().value, st.streamPaint);
+    } else requestAnimationFrame(streamingFrame);
   };
   const unsubscribe = store.subscribe((s) => {
     const ok = isSettled(s);

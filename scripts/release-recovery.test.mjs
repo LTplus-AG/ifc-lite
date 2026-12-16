@@ -34,13 +34,33 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: isolated landing only, zero changesets cannot reach a writer', () => {
-  const landing = { parents: [train.versionCommit], baseTree: train.versionTree, paths: [workflow, 'scripts/release-recovery.mjs'],
-    pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder };
+test('#13830 1–3: only the reviewed successor after #13861 and #13885, zero changesets cannot reach a writer', () => {
+  const guard = '3a7580c576cbfc295da415cfb8db8ed77f463e53';
+  const viewer = '7c8591a893a4b9b1893153e5b13ffa5a2187f7df';
+  const base = '4d044030d06e8472dca5bcd8e6fafba1c5c03d6a';
+  const paths = ['RELEASE.md', 'scripts/lib/recovery-authority.mjs', 'scripts/release-recovery.test.mjs'];
+  const landing = {
+    parents: [base], baseTree: train.versionTree,
+    guard: [guard, '8dacaa17ed16237d87bbc27b7365eed25b950f96', train.versionCommit],
+    viewer: [viewer, '722b57e98c2caa5e5cc44abb173b6d152a577d6e', guard],
+    prior: [base, 'ef70a579f01d85bcf74757e63b18f5d4208880ab', viewer],
+    changes: paths.map(path => 'M\t' + path), summary: '',
+    pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
+  };
   checkProjection(landing);
-  for (const delta of [{ parents: [head] }, { parents: [train.versionCommit, head] }, { paths: [workflow] },
-    { paths: [...landing.paths, 'pnpm-lock.yaml'] }, { pending: ['late.md'] }, { root: '17.2.0' },
-    { baseTree: tree }, { dirty: 'M package.json' }, { cargo: '35.0.0' }, { crates: [] }]) {
+  for (const key of ['guard', 'viewer', 'prior']) {
+    for (let i = 0; i < 3; i++) {
+      const altered = landing[key].with(i, head);
+      assert.throws(() => checkProjection({ ...landing, [key]: altered }));
+    }
+    assert.throws(() => checkProjection({ ...landing, [key]: [...landing[key], head] }));
+  }
+  for (const delta of [{ parents: [viewer] }, { parents: [guard] }, { parents: [train.versionCommit] }, { parents: [head] },
+    { parents: [base, head] }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
+    { changes: ['D\tRELEASE.md', ...landing.changes.slice(1)] }, { changes: [...landing.changes, 'M\t' + workflow] },
+    { changes: [...landing.changes, 'M\tscripts/lib/param-recovery-train.json'] },
+    { pending: ['late.md'] }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },
+    { cargo: '35.0.0' }, { crates: [] }]) {
     assert.throws(() => checkProjection({ ...landing, ...delta }));
   }
   assert.equal(pushRoute(train.root, [], true), 'inert');

@@ -205,8 +205,8 @@ export interface ClashSlice {
   clashSolidRequiredM: number;
   /**
    * The clashing pair to draw see-through while the solid shows, so the overlap
-   * volume inside them stays visible in Isolate and Highlight. Null when there
-   * is no solid, and in Ghost mode, where the whole scene is already ghosted.
+   * volume inside them stays visible in every focus mode. Null when there is no
+   * solid.
    */
   clashSolidSeeThrough: ReadonlySet<number> | null;
   /**

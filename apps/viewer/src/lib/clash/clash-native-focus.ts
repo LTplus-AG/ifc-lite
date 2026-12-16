@@ -129,10 +129,11 @@ export function createClashFocus(options: {
             // for it to read. Keep the chosen mode for everything else (#13864):
             // Ghost ghosts the whole scene, pair included, as before; Isolate
             // and Highlight leave their visibility alone and fade only the pair.
+            // In every mode the pair is recorded so the frame can see through it.
             const ghostAll = mode === 'ghost';
             s.setClashSolid(
               { positions: result.positions, indices: result.indices }, result.volumeM3,
-              ghostAll ? null : new Set(globalIds),
+              new Set(globalIds),
             );
             const ghostExceptEntities = ghostAll ? new Set<number>() : null;
             if (ghostExceptEntities) installClashGhost(ghostExceptEntities);

@@ -15,8 +15,9 @@
  *  - Highlight: the model stays as it was, a tree isolation and hidden
  *    elements included;
  *  - Ghost: the whole scene ghosted, as before;
- *  - Isolate and Highlight draw only the pair see-through, so the solid inside
- *    it reads.
+ *  - in every mode the pair leaves the renderer's selection (selected elements
+ *    draw opaque, exempt from any fade) and only the pair is see-through, so
+ *    the solid inside it reads.
  *
  * The solid comes from the real wasm kernel, loaded from disk as
  * `lib/clash/intersection-solid.test.ts` does; the cases skip when it is not built.
@@ -142,8 +143,8 @@ async function focus(clash: Clash, mode: ClashFocusMode) {
   return { before, after };
 }
 
-/** The transparency the viewport would hand the renderer for this state. */
-function frameTransparency(): Map<number, number> | null | undefined {
+/** The options the viewport would hand the renderer for this state. */
+function frameOptions() {
   const s = useViewerStore.getState();
   const refs: Record<string, { current: unknown }> = {
     isolatedEntitiesRef: { current: s.isolatedEntities },
@@ -156,7 +157,18 @@ function frameTransparency(): Map<number, number> | null | undefined {
   };
   const p = new Proxy(refs, { get: (target, key: string) => target[key] ?? { current: undefined } }) as unknown as UseAnimationLoopParams;
   const renderer = { getScene: () => ({ getColorOverrides: () => null }) } as unknown as Renderer;
-  return viewportRenderOptions(renderer, p, false).transparencyOverrides;
+  return viewportRenderOptions(renderer, p, false);
+}
+const frameTransparency = () => frameOptions().transparencyOverrides;
+
+/** The renderer draws selected elements opaque and last; the pair must not be among them. */
+function assertPairOutOfFrameSelection(clash: Clash): void {
+  const { selectedId, selectedIds } = frameOptions();
+  for (const id of pairOf(clash)) {
+    assert.notEqual(selectedId, id, `pair member ${id} is not the frame's primary selection`);
+    assert.equal(selectedIds?.has(id) ?? false, false, `pair member ${id} is not drawn as selected`);
+  }
+  assert.deepEqual(sorted(useViewerStore.getState().selectedEntityIds), pairOf(clash), 'the store keeps the selection');
 }
 
 const pairOf = (clash: Clash) => [clash.a.ref, clash.b.ref].sort((x, y) => x - y);
@@ -173,6 +185,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     const alpha = frameTransparency();
     for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through`);
     assert.equal(alpha?.has(WALL_C) ?? false, false, 'nothing else is faded');
+    assertPairOutOfFrameSelection(clash);
   });
 
   it('Highlight: the model stays as it was, a tree isolation and hidden elements included', async (t) => {
@@ -189,6 +202,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     const alpha = frameTransparency();
     for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through`);
     assert.equal(alpha?.has(WALL_C) ?? false, false, 'the rest of the model is drawn as before');
+    assertPairOutOfFrameSelection(clash);
   });
 
   it('Highlight from a clean state leaves everything visible', async (t) => {
@@ -199,14 +213,14 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     assert.equal(after.ghostExceptEntities, null);
   });
 
-  it('Ghost: the whole scene ghosts as before, with no extra transparency', async (t) => {
+  it('Ghost: the whole scene ghosts as before, and the pair no longer covers the solid', async (t) => {
     if (!ensureWasm(t)) return;
     const clash = await seed();
     const { before, after } = await focus(clash, 'ghost');
     assert.deepEqual(sorted(before.ghostExceptEntities), pairOf(clash), 'no solid yet: everything but the pair is ghosted');
     assert.deepEqual(sorted(after.ghostExceptEntities), [], 'with the solid: the pair ghosts too, so the solid reads');
-    assert.equal(after.clashSolidSeeThrough, null);
-    assert.equal(frameTransparency() ?? null, null);
+    assert.equal(frameTransparency() ?? null, null, 'the ghost fades the pair; no extra override');
+    assertPairOutOfFrameSelection(clash);
   });
 
   it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {

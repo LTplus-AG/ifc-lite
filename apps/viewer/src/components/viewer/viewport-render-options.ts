@@ -79,7 +79,7 @@ let solidPair: { base: Map<number, number> | null; ids: ReadonlySet<number>; res
 
 /**
  * Fade the clashing pair, and only the pair, so the overlap solid inside them
- * reads in Isolate and Highlight (#13864). A user's own lower opacity on a pair
+ * reads in Isolate and Highlight (#13864); Ghost fades everything already. A user's own lower opacity on a pair
  * member wins. Memoized by reference so orbit frames allocate nothing.
  */
 export function withClashSolidSeeThrough(
@@ -96,6 +96,30 @@ export function withClashSolidSeeThrough(
   return result;
 }
 
+let solidPairSelection: { base: { selectedId: number | null; selectedIds: Set<number> }; ids: ReadonlySet<number>; result: { selectedId: number | null; selectedIds: Set<number> } } | null = null;
+
+/**
+ * Take the clashing pair out of the FRAME's selection while its overlap solid
+ * shows (#13864). The renderer draws selected elements opaque and last, exempt
+ * from every fade, so a selected pair covers the solid inside it in every mode.
+ * The store's selection, and with it the Inspector, is left alone.
+ */
+export function withoutClashSolidPair(
+  base: { selectedId: number | null; selectedIds: Set<number> }, ids: ReadonlySet<number> | null | undefined,
+): { selectedId: number | null; selectedIds: Set<number> } {
+  if (!ids?.size) {
+    solidPairSelection = null;
+    return base;
+  }
+  if (solidPairSelection?.base === base && solidPairSelection.ids === ids) return solidPairSelection.result;
+  const result = {
+    selectedId: base.selectedId != null && ids.has(base.selectedId) ? null : base.selectedId,
+    selectedIds: new Set([...base.selectedIds].filter((id) => !ids.has(id))),
+  };
+  solidPairSelection = { base, ids, result };
+  return result;
+}
+
 /** One option builder for ordinary frames and owned captures (#6709). */
 export function viewportRenderOptions(
   renderer: Renderer, p: UseAnimationLoopParams, continuous: boolean,
@@ -108,7 +132,8 @@ export function viewportRenderOptions(
     p.clashHighlightColorsRef.current, colors, state.pendingColorUpdates,
   );
   const held = isGeometryHeld(state);
-  const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
+  const solidPair = state.clashSolidStatus === 'solid' ? state.clashSolidSeeThrough : null;
+  const visibleSelection = withoutClashSolidPair(viewportSelection(state, selection.selectedId, selection.selectedIds), solidPair);
   const clash = p.clashHighlightColorsRef.current;
   return {
     hiddenIds: p.hiddenEntitiesRef.current,
@@ -116,8 +141,8 @@ export function viewportRenderOptions(
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
     transparencyOverrides: withClashSolidSeeThrough(
       userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, clash),
-      // Under a ghost the renderer ignores transparency overrides; the ghost already fades the pair.
-      p.ghostExceptEntitiesRef.current == null && state.clashSolidStatus === 'solid' ? state.clashSolidSeeThrough : null,
+      // Under Ghost the ghost itself fades the pair once it is out of the frame's selection.
+      p.ghostExceptEntitiesRef.current == null ? solidPair : null,
     ),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
     emphasizeOverrides: (clash?.size ?? 0) > 0,

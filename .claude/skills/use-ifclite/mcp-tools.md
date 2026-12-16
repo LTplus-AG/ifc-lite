@@ -46,9 +46,9 @@ The authoritative list for a session is `tools/list` (or the tool catalog in the
 `ifc-lite://server/manifest` resource); it shows only what the session's scope
 allows. The main families:
 
-**Models** — `model_info`, `model_list`, `model_load`, `model_unload`,
-`model_save`, `model_audit`, `model_diff`, `model_stats`,
-`model_diagnose_geometry`, `model_delivery`, `model_door_topology`.
+<!-- skillunit:start mcp-models-family -->
+**Models** — `model_info`, `model_list`, `model_load`, `model_unload`, `model_save`, `model_audit`, `model_diff`, `model_stats`, `model_diagnose_geometry`, `model_delivery`, `model_door_topology`.
+<!-- skillunit:end mcp-models-family -->
 
 `model_diff` compares by GlobalId, so two revisions of the same building read as
 "everything deleted and re-added" whenever the second was re-exported from

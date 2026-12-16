@@ -64,13 +64,14 @@
     "@ifc-lite/wasm": "workspace:^"
   },
   "devDependencies": {
+    "@ifc-lite/bcf-api": "workspace:^",
+    "@mergifyio/vitest": "^2026.11.8",
+    "@types/node": "^26.6.6",
     "ajv": "^8.17.1",
     "apache-arrow": "^21.2.0",
     "parquet-wasm": "^0.9.0",
     "rhino3dm": "8.35.0",
-    "@ifc-lite/bcf-api": "workspace:^",
-    "@mergifyio/vitest": "^2026.11.8",
-    "@types/node": "^26.6.6",
+    "skillunit": "0.6.5",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },

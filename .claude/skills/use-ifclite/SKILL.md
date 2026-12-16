@@ -104,7 +104,9 @@ These are non-negotiable when emitting IFC names or editing models:
 
 ## Tips for agent use
 
+<!-- skillunit:start skill-json-tip -->
 1. Pass `--json` on query/info/props/validate/diff (or `--format json` on `export`/`schedule`); pipe to `jq` for filtering.
+<!-- skillunit:end skill-json-tip -->
 2. Run `ifc-lite schema` before writing `eval`/`run` code.
 3. Use `--count` for quick counts; `--all` to get full entity data in one call.
 4. Use `create --from-json` (reads stdin) for programmatic generation.

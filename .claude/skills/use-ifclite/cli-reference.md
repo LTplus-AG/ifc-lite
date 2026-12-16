@@ -4,8 +4,10 @@ Headless BIM toolkit. Many commands offer machine-readable output through `--jso
 For tabular JSON from `export` or `schedule`, use `--format json`. `gym` speaks a
 newline-delimited JSON protocol. **stdout = data, stderr = status.** Most commands
 exit 0 on success and 1 on failure; some (for example `flow`) have more codes.
-Read/report commands (`query`, `info`, `props`, `schedule`, `validate`, `eval`) write
-to stdout only and exit 1 if `--out` is passed. Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
+<!-- skillunit:start cli-out-flag-guard -->
+Read/report commands (`query`, `info`, `props`, `schedule`, `validate`, `eval`) write to stdout only and exit 1 if `--out` is passed.
+<!-- skillunit:end cli-out-flag-guard -->
+Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
 the full SDK API used by `eval`/`run`.
 
 | Command | Purpose |
@@ -79,8 +81,10 @@ ifc-lite props model.ifc --id 42
 ```
 
 Returns `attributes`, `properties`, `quantities`, `classifications`,
-`materials`, `typeProperties`, `relationships`. `--id` (and `mutate --id`) requires a
-numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`, matching the row by `GlobalId` and using its `result`).
+`materials`, `typeProperties`, `relationships`.
+<!-- skillunit:start cli-props-id-rule -->
+`--id` (and `mutate --id`) requires a numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`, matching the row by `GlobalId` and using its `result`).
+<!-- skillunit:end cli-props-id-rule -->
 
 ## export
 
@@ -90,7 +94,9 @@ ifc-lite export model.ifc --format csv --type IfcWall \
 ifc-lite export model.ifc --format ifc --schema IFC4 --out filtered.ifc
 ```
 
+<!-- skillunit:start cli-export-formats -->
 Flags: `--format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet` ·
+<!-- skillunit:end cli-export-formats -->
 `--type <T>` · `--where <Pset.Prop=Value>` · `--storey <S>` · `--columns <a,b,Pset.Prop>` ·
 `--separator <sep>` · `--schema IFC2X3|IFC4|IFC4X3` · `--limit <N>` · `--name <Model>` ·
 `--name-by-global-id` (glb/gltf) · `--out <file>`. 3DM adds `--units`, `--coordinates`,
@@ -201,7 +207,9 @@ ifc-lite create wall --out w.ifc \
 echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' | ifc-lite create wall --from-json --out wall.ifc
 ```
 
+<!-- skillunit:start cli-create-from-json -->
 `--from-json` expects PascalCase keys (`Start`, `End`, `Height`, `Thickness`, etc.); camelCase keys fall back to defaults.
+<!-- skillunit:end cli-create-from-json -->
 
 Common flags: `--start/--end/--position <x,y,z>` · `--height/--width/--depth/--thickness <N>` ·
 `--name` · `--project` · `--storey` · `--elevation` · `--pset/--qset/--material <json>` ·

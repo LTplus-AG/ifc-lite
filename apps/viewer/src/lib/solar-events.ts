@@ -6,7 +6,7 @@ import { sunTimes } from '@ifc-lite/solar';
 
 const DAY_MS = 86_400_000;
 
-/** Select events inside the displayed day's half-open interval. */
+/** Select the first occurrence of each event inside the displayed day's half-open interval. */
 export function solarEvents(
   ms: number,
   latitude: number,
@@ -23,9 +23,9 @@ export function solarEvents(
   function select(current: number | null, candidate: Date | null): number | null {
     const time = candidate?.getTime();
     if (time === undefined || time < start || time >= end) return current;
-    return current === null || Math.abs(time - midpoint) < Math.abs(current - midpoint)
-      ? time
-      : current;
+    // A 25-hour civil day can repeat a rise or set. The single shortcut
+    // refers to the first occurrence. Playback uses all daylight windows.
+    return current === null || time < current ? time : current;
   }
 
   // A solar cycle can straddle its UTC anchor by more than a day at high

@@ -1,5 +1,14 @@
 # @ifc-lite/lists
 
+## 3.4.1
+
+### Patch Changes
+
+- [#13821](https://github.com/LTplus-AG/ifc-lite/pull/13821) [`7c61001`](https://github.com/LTplus-AG/ifc-lite/commit/7c610010cf6183bb7478928465fb8eb038235b85) Thanks [@louistrue](https://github.com/louistrue)! - A list definition that repeats a column id now loads with unique ids: each repeat after the first gets `<id>-<n>`, and the first keeps its id, so the list's grouping and sort still name the same column. In the viewer, grouping, sums, the schedule sort, the export and the results table's sort and colour-by now act on the column you pick, not on the first column with that id.
+- Updated dependencies [[`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480)]:
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/rules@0.8.16
+
 ## 3.4.0
 
 ### Minor Changes

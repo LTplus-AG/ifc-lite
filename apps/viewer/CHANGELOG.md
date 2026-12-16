@@ -1,5 +1,53 @@
 # @ifc-lite/viewer
 
+## 7.8.1
+
+### Patch Changes
+
+- [#13797](https://github.com/LTplus-AG/ifc-lite/pull/13797) [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480) Thanks [@louistrue](https://github.com/louistrue)! - Fix seven CSV import defects ([#13761](https://github.com/LTplus-AG/ifc-lite/issues/13761)). `CsvConnector` now reads CSV through one shared RFC 4180 reader, `parseCsvText` in `@ifc-lite/data` (moved from `@ifc-lite/flow-nodes`, which now imports it). The viewer's Data Connector reads the file through the same reader before a model is chosen, via the newly exported `parseCsv`:
+  
+  - A quoted cell keeps its line breaks instead of splitting the row. A quote that never closes is now an error in `CsvConnector` instead of reading the rest of the file into one cell.
+  - A quote inside an unquoted cell is a literal and no longer merges columns.
+  - A tab-delimited row with an empty first cell keeps its column positions.
+  - Blank lines before the header are skipped. A header of empty cells (`,`) is still a header.
+  - A repeated header gets a `_2`, `_3` … suffix no other header has, and an empty header cell or a cell past the header width is kept as `col<N>` (suffixed if a header already has that name). Only a record that has such an extra cell carries its key, so one wide record no longer widens every row. A `__proto__` header is an ordinary column. With `skipEmpty: false`, empty records are kept, a blank last line included.
+  - Auto-detected custom property names are never empty (`Column_<N>`) and never shared (`_2` suffix).
+  - FireRating, LoadBearing, IsExternal, AcousticRating and ThermalTransmittance now auto-map to `Pset_{Class}Common`. It resolves per element to its own common set (`Pset_DoorCommon` on a door, `Pset_WallCommon` on a wall type) through the new `resolveTargetPset` and the now-exported `effectiveClass`, in both `CsvConnector` and the viewer's review-as-changes path.
+  
+  Reader behaviour changes for other callers:
+  
+  - `@ifc-lite/data` `parseCsvText(text, options)` takes `delimiter`, `strict`, `unclosedQuote` (`'lenient'` by default, as before, or `'error'`; strict mode always throws), `skipLeadingBlankLines` and `keepBlankLastLine`. Its defaults read as the flow-nodes reader did, apart from the changes below.
+  - `@ifc-lite/flow-nodes` `table.readCsv` now fails on a quote that never closes (it opts into `'error'`) instead of reading the rest of the file into one cell.
+  - In non-strict mode (`table.readCsv`, `CsvConnector`), a quote after spaces now opens a quoted cell: `W1, "a,b"` reads as `W1` and `a,b`, where `table.readCsv` used to read three cells, ` "a` and `b"` among them.
+  - The Influx reader reads in strict mode, which still rejects an unclosed quote and a quote after spaces as before.
+  - In every mode, the Influx reader included, a quoted empty last record (`""`) is now kept instead of being dropped as a trailing blank line.
+
+- [#13821](https://github.com/LTplus-AG/ifc-lite/pull/13821) [`7c61001`](https://github.com/LTplus-AG/ifc-lite/commit/7c610010cf6183bb7478928465fb8eb038235b85) Thanks [@louistrue](https://github.com/louistrue)! - A list definition that repeats a column id now loads with unique ids: each repeat after the first gets `<id>-<n>`, and the first keeps its id, so the list's grouping and sort still name the same column. In the viewer, grouping, sums, the schedule sort, the export and the results table's sort and colour-by now act on the column you pick, not on the first column with that id.
+
+- [#13802](https://github.com/LTplus-AG/ifc-lite/pull/13802) [`5efce9f`](https://github.com/LTplus-AG/ifc-lite/commit/5efce9f8ea65e124c71d829c5bcb2e3b90920ae8) Thanks [@louistrue](https://github.com/louistrue)! - Release a location map that fails after it is built: its WebGL context, painter and listeners are freed and it counts against the session's map limit, so the panel falls back to its no-map view rather than leaking the context. Drop the painter-less map branch that MapLibre has not produced since 6.7.
+
+- [#13816](https://github.com/LTplus-AG/ifc-lite/pull/13816) [`47f002d`](https://github.com/LTplus-AG/ifc-lite/commit/47f002d490dfc85975f2a1c4d05c43aacc5cb148) Thanks [@louistrue](https://github.com/louistrue)! - Behaviour changes: native size proposals now require a string kind (wall, slab or linear). An invalid array kind such as size: { kind: ["linear"], length: 0.1 }, previously coerced to linear, is now rejected. Canonical string kinds retain their behavior.
+- Updated dependencies [[`97c87fc`](https://github.com/LTplus-AG/ifc-lite/commit/97c87fc68a4a52ec3bace2b3741e07b0bf1660a7), [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641), [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d), [`4e76f07`](https://github.com/LTplus-AG/ifc-lite/commit/4e76f0766ea3c6c2a23dd62d2f534327dd0fb6fd), [`0804524`](https://github.com/LTplus-AG/ifc-lite/commit/0804524a72ff76be829c9be1c32aeb86b8f4b369), [`38738d6`](https://github.com/LTplus-AG/ifc-lite/commit/38738d6117a7676dd06592a6c9006671ef074f30), [`ad84fd5`](https://github.com/LTplus-AG/ifc-lite/commit/ad84fd53540df9bdefde1b442cab7a33b0bcadaa), [`7c61001`](https://github.com/LTplus-AG/ifc-lite/commit/7c610010cf6183bb7478928465fb8eb038235b85), [`1226330`](https://github.com/LTplus-AG/ifc-lite/commit/12263308bde4c6a106a45c2970c779f7f17cccdc), [`aee26e4`](https://github.com/LTplus-AG/ifc-lite/commit/aee26e4aba3614591f7a9ec29997620c8338a4a6), [`3ffb3a3`](https://github.com/LTplus-AG/ifc-lite/commit/3ffb3a3ad38d7af1a793fed83de74941c8334125), [`7287b5f`](https://github.com/LTplus-AG/ifc-lite/commit/7287b5ff6b1aa2e70e63e62f6d2e0e5bb178a998), [`2771e2f`](https://github.com/LTplus-AG/ifc-lite/commit/2771e2f6eb9a186fc637ef5e415a693cea3bfb20), [`d88d301`](https://github.com/LTplus-AG/ifc-lite/commit/d88d3018e8290a3287d09df2d214dd7cac3471e3), [`7c708c1`](https://github.com/LTplus-AG/ifc-lite/commit/7c708c1a3da946ee23fbe61e6e8c4a89569c3f90), [`af44f34`](https://github.com/LTplus-AG/ifc-lite/commit/af44f343326cc93744deb1eacc6a9cca0d17d5ad), [`8c2f4c0`](https://github.com/LTplus-AG/ifc-lite/commit/8c2f4c046f38de478e5c902d2f0e2189e4767e40), [`68fef86`](https://github.com/LTplus-AG/ifc-lite/commit/68fef86f208f46b5391bbff38e84986e78e23d14), [`ff735f8`](https://github.com/LTplus-AG/ifc-lite/commit/ff735f83783e3ff3e63aacc4a4672069ec5f8879), [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30), [`4b8be1f`](https://github.com/LTplus-AG/ifc-lite/commit/4b8be1f7df24d0f0f596f5597b1e9379ae48f4b1)]:
+  - @ifc-lite/mcp@0.40.0
+  - @ifc-lite/create@6.4.1
+  - @ifc-lite/drawing-2d@6.1.1
+  - @ifc-lite/export@8.0.1
+  - @ifc-lite/geometry@11.1.0
+  - @ifc-lite/ids@4.1.1
+  - @ifc-lite/parser@11.5.1
+  - @ifc-lite/renderer@9.2.0
+  - @ifc-lite/server-client@6.3.1
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/mutations@5.1.0
+  - @ifc-lite/flow-nodes@0.16.0
+  - @ifc-lite/wasm@17.1.0
+  - @ifc-lite/lca@0.3.0
+  - @ifc-lite/lists@3.4.1
+  - @ifc-lite/ids-agent@0.3.15
+  - @ifc-lite/ids-authoring@0.4.1
+  - @ifc-lite/rules@0.8.16
+  - @ifc-lite/diff@0.13.14
+
 ## 7.8.0
 
 ### Minor Changes

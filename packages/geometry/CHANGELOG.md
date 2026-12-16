@@ -1,5 +1,28 @@
 # @ifc-lite/geometry
 
+## 11.1.0
+
+### Minor Changes
+
+- [#13589](https://github.com/LTplus-AG/ifc-lite/pull/13589) [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d) Thanks [@louistrue](https://github.com/louistrue)! - Support per-solid GPU tessellation flag readback during compute and GPU-side removal of rejected entities' index ranges before scene adoption.
+  
+  Accept an IFGP class mask at load time. Products with a solid outside the mask stay in the CPU meshing pipeline.
+
+### Patch Changes
+
+- [#13733](https://github.com/LTplus-AG/ifc-lite/pull/13733) [`86aeff1`](https://github.com/LTplus-AG/ifc-lite/commit/86aeff14082abd4dc25bb2d91b69c59ab6a52641) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers, constants and types that nothing outside their module uses, and delete parser, renderer and viewer-embed helpers that became unreferenced. The public API surface is unchanged.
+
+- [#13790](https://github.com/LTplus-AG/ifc-lite/pull/13790) [`7287b5f`](https://github.com/LTplus-AG/ifc-lite/commit/7287b5ff6b1aa2e70e63e62f6d2e0e5bb178a998) Thanks [@louistrue](https://github.com/louistrue)! - Internal: split `IfcLiteBridge` into an engine base and the parse and export operations. Public methods are unchanged. `IfcLiteBridge` now extends an unexported `IfcLiteBridgeEngine` base, which keeps the handle private and gives subclasses a read-only `protected` `ifcApi` getter plus `protected` `isWasmRuntimeError` and `recordWasmRuntimeTrap`, where they were `private` before.
+
+- [#13770](https://github.com/LTplus-AG/ifc-lite/pull/13770) [`2771e2f`](https://github.com/LTplus-AG/ifc-lite/commit/2771e2f6eb9a186fc637ef5e415a693cea3bfb20) Thanks [@louistrue](https://github.com/louistrue)! - Replace the package's last five `as unknown as` casts with checked reads and real types: host broadcasts check for `dispatchEvent` and `CustomEvent` in one shared helper, worker posts go through one `self.postMessage` helper, and the flat-batch packer clears packed meshes through a type that admits the cleared arrays. Successful posts and broadcasts are unchanged. A worker realm without `self.postMessage` now fails with one named error instead of a native TypeError.
+
+- [#13813](https://github.com/LTplus-AG/ifc-lite/pull/13813) [`d88d301`](https://github.com/LTplus-AG/ifc-lite/commit/d88d3018e8290a3287d09df2d214dd7cac3471e3) Thanks [@louistrue](https://github.com/louistrue)! - Move the geometry worker's IfcAPI state replay (engine switches, entity index and pre-pass columns) into an internal module. Worker behaviour is unchanged.
+
+- [#13825](https://github.com/LTplus-AG/ifc-lite/pull/13825) [`4b8be1f`](https://github.com/LTplus-AG/ifc-lite/commit/4b8be1f7df24d0f0f596f5597b1e9379ae48f4b1) Thanks [@louistrue](https://github.com/louistrue)! - Keep shard scanning, style resolution and their timeout fallbacks together for each parallel geometry load. Cancel each phase timer when its work finishes.
+- Updated dependencies [[`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480), [`d545850`](https://github.com/LTplus-AG/ifc-lite/commit/d545850b51cf3a6f959ffe854c94b8abab68736d), [`fcdc329`](https://github.com/LTplus-AG/ifc-lite/commit/fcdc329b220cce3d6478f4fea64ba51be1094e30)]:
+  - @ifc-lite/data@7.3.0
+  - @ifc-lite/wasm@17.1.0
+
 ## 11.0.0
 
 ### Major Changes

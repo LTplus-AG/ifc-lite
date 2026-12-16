@@ -107,6 +107,7 @@ describe('sample material names (#13669, #13691)', () => {
       `Granitplatte ${thickness} mm 2 Stück`,
       `Granitplatte Dicke ${thickness} x 600 x 600 mm`,
       `Granitplatte Dicke ${thickness} × 600 × 600 mm`,
+      `Granitplatte Breite 600 mm Dicke ${thickness} x 600 x 600 mm`,
     ];
     expect(await assigned(names(30))).toEqual(all(names(30), null));
     expect(await assigned(names(15))).toEqual(all(names(15), '11.015'));
@@ -143,6 +144,24 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
   });
 
+  it('keeps a lone slab thickness alongside thermal conductivity (#13751)', async () => {
+    const names = (thickness: number) => [
+      `Granitplatte ${thickness} mm λ 0.99 W/mK`,
+      `Granitplatte λ 0,99 W/(m·K) ${thickness} mm`,
+    ];
+    expect(await assigned([...names(30), ...names(15)])).toEqual({ ...all(names(30), null), ...all(names(15), '11.015') });
+    const chain = 'Granitplatte 30 x 600 x 600 mm λ 0.99 W/mK';
+    expect(await assigned([chain])).toEqual(all([chain], '11.015'));
+  });
+
+  it('checks the direction and units of authored thickness bounds (#13751)', async () => {
+    const prefix = 'Granitplatte 2 m x 3 m, Dicke ';
+    const conflicts = ['≥ 30 mm', '> 15 mm', '< 15 mm', '<= 14 mm', '≥ 10'].map((name) => prefix + name);
+    conflicts.push('Granitplatte 2 m x 3 m, Dicke: ≥ 10');
+    const compatible = ['≥ 10 mm', '>= 15 mm', '≤ 15 mm', '< 20 mm', '≥ 1 cm'].map((name) => prefix + name);
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
   it('leaves a standalone labelled slab thickness without units for review (#13751)', async () => {
     const unitless = [
       'Granite slab thickness 30', 'Granite slab thickness 15', 'Granite slab thickness:15',
@@ -170,22 +189,23 @@ describe('sample material names (#13669, #13691)', () => {
   it('leaves requested slab thickness for review when the reference gives no comparable measurement (#13751)', async () => {
     const slab = dataset.materials.find((entry) => entry.code === '11.015');
     if (!slab) throw new Error('Expected synthetic natural stone slab');
-    const names = ['Granitplatte Dicke 30 mm', 'Granitplatte Dicke 15 mm', 'Granite slab'];
+    const names = ['Granitplatte Dicke 30 mm', 'Granitplatte Dicke 15 mm', 'Granitplatte Dicke ≥ 10 mm', 'Granite slab'];
     for (const name of [
       { de: 'Natursteinplatte 30 x 600 x 1200', fr: 'Dalle en pierre naturelle 30 x 600 x 1200' },
       { de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15' },
+      { de: 'Natursteinplatte Dicke ≥ 15 mm', fr: 'Dalle en pierre naturelle épaisseur ≥ 15 mm' },
       { de: 'Natursteinplatte', fr: 'Dalle en pierre naturelle' },
     ]) {
       const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
       expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
-        'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': null, 'Granite slab': '11.015',
+        'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': null, 'Granitplatte Dicke ≥ 10 mm': null, 'Granite slab': '11.015',
       });
     }
     const comparable = parseDataset({ ...dataset, materials: [{ ...slab, name: {
       de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15 mm',
     } }] });
     expect(Object.fromEntries(await assignedAll(matchMaterials, comparable, names))).toEqual({
-      'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': '11.015', 'Granite slab': '11.015',
+      'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': '11.015', 'Granitplatte Dicke ≥ 10 mm': '11.015', 'Granite slab': '11.015',
     });
   });
 
@@ -242,6 +262,7 @@ describe('sample material names (#13669, #13691)', () => {
       { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle, 600 mm de largeur' },
       { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle, 600 mm' },
       { de: 'Natursteinplatte, Breite 600 mm Dicke 15 mm', fr: 'Dalle en pierre naturelle, épaisseur 15 mm' },
+      { de: 'Natursteinplatte, Breite 600 mm Dicke 15 x 600 x 1200 mm', fr: 'Dalle en pierre naturelle, épaisseur 15 mm' },
     ];
     for (const name of labels) {
       const mixed = parseDataset({

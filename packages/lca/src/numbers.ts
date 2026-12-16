@@ -47,6 +47,8 @@ export function numbers(text: string): NameNumber[] {
 
 const THICKNESS_NOUN = 'thickness|dicke|staerke|epaisseur';
 const THICKNESS_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:(?:${THICKNESS_NOUN}|ep\.?)\s*[:=]?|d\s*=)\s*$`, 'u');
+const COMPARISON = '[<>]=?|[≤≥]';
+const THICKNESS_BOUND = new RegExp(String.raw`(?:^|[^a-z])(?:${THICKNESS_NOUN}|ep\.?|d)\s*:?\s*(${COMPARISON})\s*$`, 'u');
 const TRAILING_THICKNESS_LABEL = new RegExp(String.raw`^\s+(?:${THICKNESS_NOUN}|thick|dick|epais|epaisse|d['’]\s*epaisseur)(?![a-z0-9])`, 'u');
 const OTHER_DIMENSION = 'width|length|height|breite|laenge|hoehe|largeur|longueur|hauteur';
 const OTHER_DIMENSION_LABEL = new RegExp(String.raw`(?:^|[^a-z])(?:${OTHER_DIMENSION})\s*[:=]?\s*$`, 'u');
@@ -65,16 +67,26 @@ export const STUECK_SUFFIX = String.raw`st\.?(?![\p{L}\d])(?=\s*(?:$|[;:,)]|\p{L
 const PIECE_COUNT = new RegExp(String.raw`(?<![\p{L}\p{N}.,+-]|\d\s*[x×]\s*)\d+(?:\s+(?:stueck|stk)\.?(?![\p{L}\d])|\s*${STUECK_SUFFIX})`, 'gu');
 const QUANTITY_NUMBER = String.raw`(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?\s*`;
 const UNIT_END = String.raw`(?![\p{L}\p{N}])`;
+const CONDUCTIVITY_UNIT = String.raw`w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?`;
+/** A thermal conductivity unit in a material qualifier, e.g. `W/(m·K)`. */
+export const CONDUCTIVITY = new RegExp(String.raw`(?<!\p{L})${CONDUCTIVITY_UNIT}`, 'giu');
 /** Percentages and other non-length quantities do not supply thickness dimensions. */
-const OTHER_QUANTITY = new RegExp(String.raw`${QUANTITY_NUMBER}(?:%|(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|[gkm]?pa|(?:${UNITS})[23²³])${UNIT_END})`, 'gu');
+const OTHER_QUANTITY = new RegExp(String.raw`${QUANTITY_NUMBER}(?:%|${CONDUCTIVITY_UNIT}|(?:(?:kg|kn|g|t|l)(?:\s*/\s*(?:${UNITS})[23²³]?)?|[gkm]?pa|(?:${UNITS})[23²³])${UNIT_END})`, 'gu');
 /** The numeric SI unit `Pa` before folding, where `PA` may be a material code. */
 export const PASCAL_UNIT = new RegExp(`(${QUANTITY_NUMBER})Pa${UNIT_END}`, 'gu');
 /** A chain whose only unit follows its final dimension, such as `x 600 x 600 mm`. */
 const SHARED_CHAIN_TAIL = new RegExp(String.raw`^(?:\s*[x×]\s*\d+(?:[.,]\d+)?)+\s*(${UNITS})(?![a-z0-9²³]|\s*[x×]\s*\d)`, 'u');
+const sharedChainUnit = (read: string, match: RegExpExecArray): string | undefined =>
+  !match[2] && !match[3] ? SHARED_CHAIN_TAIL.exec(read.slice(match.index + match[0].length))?.[1] : undefined;
 const CHAIN_SEPARATOR = /^\s*[x×]\s*$/u;
-const BARE_DIMENSION = /^\s*\d+(?:[.,]\d+)?\s*$/u;
+const BARE_DIMENSION = new RegExp(String.raw`^(\s*(?:${COMPARISON})?\s*)\d+(?:[.,]\d+)?\s*$`, 'u');
 
-function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[]; unitless: boolean } {
+interface ThicknessBound {
+  operator: string;
+  mm: number;
+}
+
+function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[]; bounds: ThicknessBound[]; unitless: boolean } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
   const text = parts.map((part) => {
     // Type marks are case-sensitive, but a following measurement unit is not.
@@ -90,6 +102,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     return unit ? `${nominal} ${unit}` : measurement;
   }));
   const explicit: string[] = [];
+  const bounds: ThicknessBound[] = [];
   let unitless = false;
   for (const [i, m] of found.entries()) {
     const end = m.index + m[0].length;
@@ -97,17 +110,24 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const start = previous ? previous.index + previous[0].length : 0;
     const before = read.slice(start, m.index);
     const prefix = THICKNESS_LABEL.test(before);
+    const bound = THICKNESS_BOUND.exec(before)?.[1];
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
-    if (!prefix) {
+    if (!prefix && !bound) {
       const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
       if (!trailing) continue;
-      // In `600 mm Dicke 15 mm`, Dicke labels the following length.
-      const nextPrefix = next?.[2] ? THICKNESS_LABEL.exec(gap) : null;
+      // A prefix owns the next axis whether its unit is direct or shared by a chain.
+      const nextPrefix = next && (THICKNESS_BOUND.exec(gap) ??
+        (next[2] || sharedChainUnit(read, next) ? THICKNESS_LABEL.exec(gap) : null));
       if (nextPrefix && nextPrefix.index < trailing[0].length) continue;
     }
-    const sharedUnit = prefix && !m[2] && !m[3] ? SHARED_CHAIN_TAIL.exec(read.slice(end))?.[1] : undefined;
+    const sharedUnit = prefix || bound ? sharedChainUnit(read, m) : undefined;
     const { mm } = nameNumber(m, sharedUnit);
+    if (bound) {
+      if (mm === undefined) unitless = true;
+      else bounds.push({ operator: bound, mm: Number(mm) });
+      continue;
+    }
     if (mm !== undefined) {
       explicit.push(mm);
       continue;
@@ -117,23 +137,47 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     if (!m[3] && !inChain) unitless = true;
   }
   const [only] = found;
-  const mm = found.length === 1 ? nameNumber(only).mm : undefined;
+  const mm = found.length === 1 && bounds.length === 0 ? nameNumber(only).mm : undefined;
   const inferred = mm !== undefined &&
     !OTHER_DIMENSION_LABEL.test(read.slice(0, only.index)) &&
     !TRAILING_OTHER_DIMENSION.test(read.slice(only.index + only[0].length)) ? [mm] : [];
-  return { explicit, inferred, unitless };
+  return { explicit, inferred, bounds, unitless };
 }
 
-export function authoredSlabThickness(parts: readonly string[], metadata: readonly boolean[]): { values: string[]; unitless: boolean } {
-  // A bare colon clause is normally an ID, but `thickness:30` is an incomplete dimension.
-  const relevant = parts.map((part, i) => metadata[i] &&
-    !(BARE_DIMENSION.test(part) && THICKNESS_LABEL.test(affirmed(parts[i - 1] ?? ''))) ? '' : part);
-  const { explicit, inferred, unitless } = readSlabThicknesses(relevant);
-  return { values: explicit.length ? explicit : inferred, unitless };
+export function matchesSlabThickness(parts: readonly string[], metadata: readonly boolean[], labels: readonly string[]): boolean {
+  // A bare colon clause is normally an ID, but `thickness:30` or `thickness:≥30` is an incomplete dimension.
+  const relevant = parts.map((part, i) => {
+    if (!metadata[i]) return part;
+    const bare = BARE_DIMENSION.exec(part);
+    if (!bare) return '';
+    const label = `${affirmed(parts[i - 1] ?? '')}:${bare[1]}`;
+    return THICKNESS_LABEL.test(label) || THICKNESS_BOUND.test(label) ? part : '';
+  });
+  const { explicit, inferred, bounds, unitless } = readSlabThicknesses(relevant);
+  if (unitless) return false;
+  const requested = explicit.length ? explicit : inferred;
+  if (requested.length === 0 && bounds.length === 0) return true;
+
+  const reference = slabThicknesses(...labels.map((label) => label.split(':')));
+  // Conflicting reference measurements leave a bound for review if any of them lies outside it.
+  return reference.length > 0 && requested.every((mm) => reference.includes(mm)) &&
+    bounds.every((bound) => reference.every((mm) => withinThicknessBound(Number(mm), bound)));
+}
+
+function withinThicknessBound(mm: number, bound: ThicknessBound): boolean {
+  switch (bound.operator) {
+    case '<': return mm < bound.mm;
+    case '<=':
+    case '≤': return mm <= bound.mm;
+    case '>': return mm > bound.mm;
+    case '>=':
+    case '≥': return mm >= bound.mm;
+    default: return false;
+  }
 }
 
 /** Explicit thickness takes precedence across translations. A lone unlabelled length can also be the slab thickness. */
-export function slabThicknesses(...names: (readonly string[])[]): string[] {
+function slabThicknesses(...names: (readonly string[])[]): string[] {
   const measurements = names.map(readSlabThicknesses);
   const explicit = measurements.flatMap((m) => m.explicit);
   return explicit.length ? explicit : measurements.flatMap((m) => m.inferred);

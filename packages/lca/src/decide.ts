@@ -11,7 +11,7 @@
 import type { LcaMaterial } from './dataset.js';
 import { TYPE_MARK, cleaning, folded, normalized, outsideCharset, qualifiedAlike, withoutImitatedStone } from './clean.js';
 import { expandSynonyms, headedBy, UNITS, within } from './normalize.js';
-import { PASCAL_UNIT, STUECK_SUFFIX, authoredSlabThickness, slabThicknesses } from './numbers.js';
+import { CONDUCTIVITY, PASCAL_UNIT, STUECK_SUFFIX, matchesSlabThickness } from './numbers.js';
 import { keysNamed } from './score.js';
 import { BINDER_HEADS, BINDER_STEMS, BINDER_WORDS, BINDERS, DECISIVE_KEYS, FAMILY, MASONRY_CODES, MASONRY_GROUP, NO_ENTRY_FAMILY, PHRASE_FAMILY, QUALIFIERS, SHORT_QUALIFIERS, STONE_WORDS, SYNONYMS, WORKTOP_PHRASE, WORKTOP_WORD, ID_OR_LEVEL, WRAPPER_WORDS, conflictingWorktop, contradicts, entryForms, formsOf, isStoneSlabKey } from './synonyms.js';
 import { NEGATION, tokens } from './words.js';
@@ -19,8 +19,6 @@ import { NEGATION, tokens } from './words.js';
 /** Abbreviations that name no material, dotted (`z.B.`, `o.ä.`, `o.ä` at the end): not `P.U. à`, whose `u. a` is a code and a word, nor after a
  * lone letter (`Typ P.U.A.`) (Astra on a28d8566f1, 5442a61500). */
 const ABBREVIATED = /(?<![a-z])(?<!(?<![a-z])[a-z]\W*)(?:(?:z\.\s*b|u\.\s*a|d\.\s*h|i\.\s*a)\.|o\.\s*ae(?:\.|$))/g;
-/** A thermal conductivity unit, letters that spell nothing (`W/mK`, `W/(m·K)`). */
-const CONDUCTIVITY = /(?<!\p{L})w\s*\/\s*\(?\s*m\s*[·.*]?\s*k(?!\p{L})\s*\)?/giu;
 /** French `ép.` (épaisseur), also as `ep` before a length (`ep 3 cm`); a bare `EP`, `EP.` or `EP 25 kg` is a code (Opus on a28d8566f1). */
 const THICKNESS = new RegExp(String.raw`(?<!\p{L})(?:ép\.?|ep\.?(?=\s*\d+(?:[.,]\d+)?\s*(?:${UNITS})(?![\p{L}\d])))`, 'giu');
 /** An EGGER texture after its décor (`W1000 ST9`): part of the décor (Astra on bf6aa23f95); not a steel grade (`U100 ST37`). */
@@ -124,14 +122,7 @@ export function undecided(
   const names = [e.material.name.de, e.material.name.fr];
   const stoneSlab = e.material.unit === 'm2' && (e.nameTokens.some((word) => STONE_SLAB_NAMES.has(word)) ||
     names.some((name) => expandSynonyms(name).concepts.some(({ key }) => isStoneSlabKey(key))));
-  if (stoneSlab) {
-    const requested = authoredSlabThickness(parts, metadata);
-    if (requested.unitless) return true;
-    if (requested.values.length > 0) {
-      const reference = slabThicknesses(...names.map((name) => name.split(':')));
-      if (requested.values.some((mm) => !reference.includes(mm))) return true;
-    }
-  }
+  if (stoneSlab && !matchesSlabThickness(parts, metadata, names)) return true;
   const words = byPart.flat(), partOf = byPart.flatMap((ws, k) => ws.map(() => k));
   const concepts = expandSynonyms(name).concepts;
   const units = concepts.filter((c) => DECISIVE_KEYS.has(c.key));

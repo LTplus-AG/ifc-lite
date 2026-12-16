@@ -25,6 +25,13 @@ const source = '4'.repeat(40);
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 
+// GNU tar rejects trailing garbage before the integrity check, while bsdtar
+// accepts it. Change the payload but keep a valid archive and manifest.
+function replacePayload(root, pkg, archive) {
+  write(join(root, pkg, 'package', 'index.js'), 'changed after packing');
+  execFileSync('tar', ['-czf', archive, '-C', join(root, pkg), 'package']);
+}
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'param-runtime-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -57,7 +64,7 @@ function fixture(t) {
       execFileSync('tar', ['-czf', archive, '-C', join(root, pkg), 'package']);
       const integrity = 'sha256-' + createHash('sha256').update(readFileSync(archive)).digest('base64');
       row.tarball = { path, integrity };
-      if (state.corrupt === pkg) writeFileSync(archive, 'extra', { flag: 'a' });
+      if (state.corrupt === pkg) replacePayload(root, pkg, archive);
     }
     if (state.extra) write(join(out, 'packages', 'other.tgz'), 'other');
     if (state.extraBatch) plan.plan.push([manual]);
@@ -242,9 +249,9 @@ test('#13830 the writer refuses lost approval, receipt substitution and changed 
   write(receipt, approved);
   const file = join(s.dir, 'packs', 'publish-plan.json');
   const plan = read(file);
-  const tarball = plan.plan[0][0].tarball;
+  const { name, tarball } = plan.plan[0][0];
   const path = join(s.dir, 'packs', tarball.path);
-  writeFileSync(path, 'extra', { flag: 'a' });
+  replacePayload(s.root, name.split('/')[1], path);
   tarball.integrity = 'sha256-' + createHash('sha256').update(readFileSync(path)).digest('base64');
   write(file, plan);
   reject(/integrity/);

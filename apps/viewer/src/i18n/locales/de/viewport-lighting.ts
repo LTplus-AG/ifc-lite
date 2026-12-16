@@ -183,7 +183,7 @@ export const viewportLightingDe = {
   "viewportLighting.sunStudyControls.timeZoneOverride": "Zeitzone überschreiben (IANA)",
   "viewportLighting.sunStudyControls.applyZone": "Übernehmen",
   "viewportLighting.sunStudyControls.clearZone": "Löschen",
-  "viewportLighting.sunStudyControls.invalidZone": "Geben Sie eine gültige IANA-Zeitzone ein, z. B. Europe/Zurich.",
+  "viewportLighting.sunStudyControls.invalidZone": "Eine gültige IANA-Zeitzone eingeben, z. B. Europe/Zurich.",
   "viewportLighting.sunStudyControls.unavailableTime": "In der gewählten Zeitbasis ist dieses Datum oder diese Uhrzeit nicht verfügbar.",
   "viewportLighting.sunStudyControls.scrub": "Tageszeit",
   "viewportLighting.sunStudyControls.today": "Heute",

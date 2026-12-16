@@ -95,3 +95,12 @@ test('daylight playback advances across multiple sunlit intervals and wraps', ()
   assert.equal(advanceSolarIntervals(42, 0, intervals), 60);
   assert.equal(advanceSolarIntervals(42, 5, []), 42);
 });
+
+test('reverse playback wraps within daylight and the selected calendar year (#13845)', () => {
+  assert.equal(advanceSolarIntervals(10, -1, [[10, 30]]), 29);
+  assert.equal(advanceSolarIntervals(10, -21, [[10, 20], [30, 40]]), 39);
+  for (const year of [2024, 2026]) {
+    const first = Date.parse(`${year}-01-01T12:00Z`);
+    assert.equal(advanceSolarYear(utc, first, -1, '12:00'), Date.parse(`${year}-12-31T12:00Z`));
+  }
+});

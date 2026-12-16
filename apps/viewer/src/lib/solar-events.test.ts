@@ -46,3 +46,14 @@ it('keeps polar day and night sunrise and sunset absent', () => {
     assert.ok(solarNoonMs >= start && solarNoonMs < end);
   }
 });
+
+it('uses the first sunrise when two occur on the same 25-hour day (#13845)', () => {
+  const ms = Date.parse('2026-11-01T12:00Z');
+  const [start, end] = siteClock('America/New_York').bounds(ms);
+  const events = solarEvents(ms, 0, 20, [start, end]);
+  const second = solarEvents(ms, 0, 20, [ms, end]).sunriseMs;
+  assert.equal(end - start, 25 * 3_600_000);
+  assert.ok(events.sunriseMs !== null && events.sunsetMs !== null && second !== null);
+  assert.ok(start <= events.sunriseMs && events.sunriseMs < events.sunsetMs);
+  assert.ok(events.sunsetMs < second && second < end);
+});

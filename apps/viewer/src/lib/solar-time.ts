@@ -165,6 +165,7 @@ export function advanceSolarIntervals(
   }
   if (length === 0) return ms;
   let remaining = (elapsed + step % length) % length;
+  if (remaining < 0) remaining += length;
   for (const [start, end] of intervals) {
     if (remaining < end - start) return Math.floor(start + remaining);
     remaining -= end - start;
@@ -178,7 +179,7 @@ export function advanceSolarYear(clock: StudyClock, ms: number, days: number, ti
   const yearStart = Date.parse(`${String(year).padStart(4, '0')}-01-01T00:00:00Z`);
   const yearEnd = Date.parse(`${String(year + 1).padStart(4, '0')}-01-01T00:00:00Z`);
   const yearLength = (yearEnd - yearStart) / MS_PER_DAY;
-  const dayIndex = ((wallDay - yearStart) / MS_PER_DAY + days % yearLength) % yearLength;
+  const dayIndex = ((wallDay - yearStart) / MS_PER_DAY + days % yearLength + yearLength) % yearLength;
   const target = yearStart + dayIndex * MS_PER_DAY;
   const exact = clock.compose(utcClock.date(target), time);
   if (exact !== null) return exact;

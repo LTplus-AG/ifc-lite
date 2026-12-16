@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { UNBOUNDED_INSTANCE_STRIDE, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
@@ -26,6 +26,24 @@ export function center(min: Point, max: Point): [number, number, number] {
 
 export function completeTile(result: EncodedTile): boolean {
   return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
+}
+
+/** The diagnostic mesh has one requested root. Flat pages use the product
+ * table, but mapped occurrences carry their own little-endian u32 Express ID
+ * after the transform and colour. A shared prototype cannot identify a pick. */
+function hasProductGeometry(tile: UnboundedTilePayload, id: number): boolean {
+  if (tile.flatTriangles && tile.productIds.includes(id)) return true;
+  if (!tile.instanceCount) return false;
+  let count = 0;
+  for (const { instances } of tile.instancedGroups) {
+    if (instances.byteLength % UNBOUNDED_INSTANCE_STRIDE !== 0) return false;
+    const view = new DataView(instances.buffer, instances.byteOffset, instances.byteLength);
+    for (let end = UNBOUNDED_INSTANCE_STRIDE; end <= view.byteLength; end += UNBOUNDED_INSTANCE_STRIDE) {
+      if (view.getUint32(end - Uint32Array.BYTES_PER_ELEMENT, true) !== id) return false;
+      count++;
+    }
+  }
+  return count === tile.instanceCount;
 }
 
 interface DemandOptions {
@@ -112,7 +130,7 @@ export class TileDemand {
               tileId: tile.tileId, originYup: center(tile.min, tile.max), productIds: Uint32Array.of(id),
             }, abort);
             const payload = decodeTilePayload(result.buffer);
-            if (!payload?.productIds.includes(id) || (!payload.flatTriangles && !payload.instanceCount)) {
+            if (!payload || payload.tileId !== tile.tileId || !hasProductGeometry(payload, id)) {
               throw new Error('Streaming product ' + id + ' has no mesh bounds');
             }
             resolve({ min: payload.boundsMin, max: payload.boundsMax });

@@ -21,7 +21,12 @@ function encoded(tileId: number, flatTriangles = 0) {
   });
 }
 
-function setup(tiles: UnboundedTileMeta[], read: (id: number) => Promise<ArrayBuffer | null>, missing = 0) {
+function setup(
+  tiles: UnboundedTileMeta[],
+  read: (id: number) => Promise<ArrayBuffer | null>,
+  missing = 0,
+  meshBuffer = (id: number) => encoded(id, 1),
+) {
   const visible = new Set([0]);
   const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
   const controller = new AbortController();
@@ -42,7 +47,7 @@ function setup(tiles: UnboundedTileMeta[], read: (id: number) => Promise<ArrayBu
       async mesh({ tileId, productIds }) {
         assert.equal(productIds[0], tileId + 200);
         meshed.push(tileId);
-        return { buffer: encoded(tileId, 1), missingDependencies: missing,
+        return { buffer: meshBuffer(tileId), missingDependencies: missing,
           missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
       },
     },
@@ -153,6 +158,32 @@ describe('streaming demand (#13165)', () => {
       for (const unblock of resume) unblock();
       await setImmediate();
     }
+  });
+
+  it('requires the exact mapped occurrence for the Campus late pick (#13165)', async () => {
+    const id = 107882594;
+    const tile = meta(id - 200, 0);
+    async function probe(ids: number[], count = ids.length, extraBytes = 0) {
+      const instances = new Uint8Array(ids.length * 56 + extraBytes);
+      const view = new DataView(instances.buffer);
+      ids.forEach((value, i) => view.setUint32(i * 56 + 52, value, true));
+      const s = setup([tile], async () => null, 0, tileId => encodeTilePayload({
+        tileId, originYup: [0, 0, 0], boundsMin: [1, 2, 3], boundsMax: [4, 5, 6],
+        productIds: new Uint32Array(), productColors: new Uint32Array(),
+        opaquePages: [], transparentPages: [], prototypes: [], flatTriangles: 0, instanceCount: count,
+        instancedGroups: [{ repMapId: 118, protoKey: 0, instances }],
+      }));
+      try {
+        return await s.demand.probeProductBounds(tile, id, s.controller.signal);
+      } finally {
+        s.controller.abort();
+      }
+    }
+    assert.deepEqual(await probe([id]), { min: [1, 2, 3], max: [4, 5, 6] });
+    await assert.rejects(probe([id + 1]), /no mesh bounds/);
+    await assert.rejects(probe([id, id + 1]), /no mesh bounds/);
+    await assert.rejects(probe([id], 2), /no mesh bounds/);
+    await assert.rejects(probe([id], 1, 1), /no mesh bounds/);
   });
 
   it('rejects a wrong-ID cache entry and never persists incomplete geometry', async () => {

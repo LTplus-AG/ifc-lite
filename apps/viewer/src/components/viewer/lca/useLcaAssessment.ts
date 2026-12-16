@@ -56,7 +56,7 @@ export function useLcaAssessment(read: ReadElementVolumes = readElementVolumes):
     const abort = new AbortController();
     // The dataset loads once and is cached; a failed load is retried on the next run.
     // A superseded run must not overwrite a newer one's result or error.
-    loadLcaDataset()
+    loadLcaDataset(abort.signal)
       .then((dataset) => matchMaterials(shares, dataset, { signal: abort.signal }).then(({ assignments }) => ({ dataset, assignments })))
       .then(
         ({ dataset, assignments }) => { if (!abort.signal.aborted) setMatched({ dataset, assignments }); },

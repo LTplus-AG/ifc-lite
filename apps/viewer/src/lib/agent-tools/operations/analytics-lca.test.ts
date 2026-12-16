@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { stubLcaEdition } from '@/test/lca-edition';
+import { stubLcaEdition, syntheticLcaEdition } from '@/test/lca-edition';
 import { beforeEach, describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
@@ -79,6 +79,62 @@ describe('LCA operations (#13356)', () => {
     await seed();
     const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
     context = { host, commit, commitAsync: (write) => write(), ownGeometry: (work) => work(), retain: () => {}, artifacts: operationArtifacts(host, commit) };
+  });
+
+  it('cancels an assessment while the first lcadata.ch load is pending without stalling or poisoning the shared fetch (#13682)', async () => {
+    const prevFetch = globalThis.fetch;
+    let settleFetch: ((action: { ok: Response } | { err: Error }) => void) | undefined;
+    let fetchCount = 0;
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      assert.equal(String(input), 'https://www.lcadata.ch/api/kbob/datasets/2009-1-2022-v9.0');
+      fetchCount++;
+      return new Promise<Response>((resolve, reject) => {
+        settleFetch = (action) => ('ok' in action ? resolve(action.ok) : reject(action.err));
+      });
+    }) as typeof fetch;
+    try {
+      const preAborted = new AbortController();
+      preAborted.abort();
+      context = { ...context, signal: preAborted.signal };
+      await assert.rejects(run('lca.assess'), { name: 'AbortError' });
+      assert.equal(fetchCount, 0, 'pre-aborted caller must not start the dataset fetch');
+
+      const settleCancelled = async () => {
+        const controller = new AbortController();
+        context = { ...context, signal: controller.signal };
+        const pending = run('lca.assess');
+        let outcome: 'pending' | 'resolved' | 'rejected' = 'pending';
+        let reason: unknown;
+        pending.then(
+          () => { outcome = 'resolved'; },
+          (err: unknown) => { outcome = 'rejected'; reason = err; },
+        );
+        await Promise.resolve();
+        controller.abort();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.equal(outcome, 'rejected', 'cancellation must not wait for a stalled lcadata.ch fetch');
+        assert.ok(reason instanceof Error && reason.name === 'AbortError');
+      };
+
+      // A failed shared fetch after caller abort clears the cache without an unhandled rejection.
+      await settleCancelled();
+      assert.equal(fetchCount, 1);
+      settleFetch?.({ err: new Error('network down') });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // The next attempt retries, honours abort, and lets a second caller share the in-flight request.
+      await settleCancelled();
+      assert.equal(fetchCount, 2);
+      context = { ...context, signal: undefined };
+      const second = run('lca.assess');
+      assert.equal(fetchCount, 2);
+      settleFetch?.({ ok: Response.json(syntheticLcaEdition) });
+      const out = await second;
+      assert.equal(out.dataset.source, 'kbob');
+    } finally {
+      settleFetch?.({ ok: Response.json(syntheticLcaEdition) });
+      globalThis.fetch = prevFetch;
+    }
   });
 
   it('assesses the loaded models against the pinned KBOB edition', async () => {

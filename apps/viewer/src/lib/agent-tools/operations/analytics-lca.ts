@@ -36,7 +36,7 @@ async function match(c: ViewerOperationContext) {
   const inputs = lcaModelInputs(before);
   if (!inputs.length) throw unavailable('No model is loaded to assess.');
   const shares = collectShares(inputs, before.mutationVersion);
-  const dataset = await loadLcaDataset();
+  const dataset = await loadLcaDataset(c.signal);
   const { assignments } = await matchMaterials(shares, dataset, { signal: c.signal });
   const matched = { dataset, shares, assignments, inputs: inputsOf(before, inputs) };
   checkpoint(c);

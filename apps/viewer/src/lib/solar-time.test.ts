@@ -119,3 +119,13 @@ test('#13845 rollback through midnight keeps each playback interval on its own d
   }
   assert.deepEqual(clock.bounds(instant('03:30')), [instant('03:01'), instant('04:00')]);
 });
+
+test('#13845 reverse playback crosses the missing Apia date without stalling', () => {
+  const clock = studyClock({ ...siteState, solarTimeZone: 'Pacific/Apia' });
+  const start = clock.compose('2011-12-31', '12:00')!;
+  const previous = advanceSolarYear(clock, start, -1, '12:00');
+  assert.equal(clock.date(previous), '2011-12-29');
+  assert.equal(clock.time(previous), '23:59');
+  assert.equal(advanceSolarYear(clock, previous, -1, '12:00'), clock.compose('2011-12-28', '12:00'));
+  assert.equal(advanceSolarYear(clock, previous, 1, '12:00'), clock.compose('2011-12-31', '00:00'));
+});

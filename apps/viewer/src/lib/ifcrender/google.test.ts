@@ -228,3 +228,32 @@ it('honours HTTP-date retry hints without retrying or accepting arbitrary dates 
   }
   assert.equal(attempts, cases.length);
 });
+
+it('shows the same multi-day wait for all Google retry hint formats (#13861)', async t => {
+  const now = Date.UTC(2037, 0, 1);
+  t.mock.method(Date, 'now', () => now);
+  const cases: [string, string | undefined, number | undefined][] = [
+    ['86400', undefined, 86400],
+    ['86401', undefined, 86401],
+    ['', '86401s', 86401],
+    [new Date(now + 86401_000).toUTCString(), undefined, 86401],
+    ['172800', '86401s', 172800],
+    ['86401', '172800.000000001s', 172801],
+    ['', '172800.000s', 172800],
+    ['9007199254740992', '9007199254740991.1s', undefined],
+  ];
+  let calls = 0;
+  for (const [header, retryDelay, seconds] of cases) {
+    globalThis.fetch = async () => {
+      calls++;
+      const details = retryDelay ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay }] : [];
+      return Response.json({ error: { details } }, { status: 429, headers: { 'Retry-After': header } });
+    };
+    await assert.rejects(generateImage(key, input, signal), (error: Error) => {
+      assert.match(error.message, /quota/);
+      assert.equal(Reflect.get(error, 'seconds'), seconds);
+      return true;
+    });
+  }
+  assert.equal(calls, cases.length);
+});

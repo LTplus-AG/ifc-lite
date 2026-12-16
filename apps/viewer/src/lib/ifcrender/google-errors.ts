@@ -32,9 +32,12 @@ function delay(value: unknown, duration = false) {
     const date = new Date(value);
     if (date.toUTCString() === value) return Math.max(0, Math.ceil((date.getTime() - Date.now()) / 1000));
   }
-  const match = (duration ? /^(\d{1,5}(?:\.\d{1,9})?)s$/ : /^(\d{1,5})$/).exec(value);
-  const seconds = Math.ceil(Number(match?.[1]));
-  return seconds > 0 && seconds <= 86400 ? seconds : 0;
+  // Display the hint only. Never schedule a retry. Parse the fraction
+  // separately so even a nanosecond rounds up on long protobuf durations.
+  const match = (duration ? /^(\d+)(?:\.(\d{1,9}))?s$/ : /^(\d+)$/).exec(value);
+  if (!match) return 0;
+  const seconds = Number(match[1]) + (/[1-9]/.test(match[2] ?? '') ? 1 : 0);
+  return Number.isSafeInteger(seconds) ? seconds : 0;
 }
 
 // Never parse message, description, links, subject, or arbitrary metadata.

@@ -132,14 +132,22 @@ describe('sample material names (#13669, #13691)', () => {
       `Granitplatte ${thickness} mm 2 Stück`,
       `Granitplatte Dicke ${thickness} x 600 x 600 mm`,
       `Granitplatte Dicke ${thickness} × 600 × 600 mm`,
+      `Granitplatte Dicke ${thickness} mm x 600 cm x 600 mm`,
       `Granitplatte Breite 600 mm Dicke ${thickness} x 600 x 600 mm`,
     ];
     expect(await assigned(names(30))).toEqual(all(names(30), null));
     expect(await assigned(names(15))).toEqual(all(names(15), '11.015'));
-    // Neither the unlabeled chain nor the mixed-unit chain with a unitless Dicke value establishes
-    // a usable thickness, so both intentionally retain the generic slab assignment.
-    const ambiguous = ['Granitplatte 30 x 600 x 600 mm', 'Granitplatte Dicke 30 x 600 cm x 600 mm'];
-    expect(await assigned(ambiguous)).toEqual(all(ambiguous, '11.015'));
+    // An unlabelled chain does not identify the thickness axis, so it retains the generic slab assignment.
+    const unlabelled = ['Granitplatte 30 x 600 x 600 mm'];
+    expect(await assigned(unlabelled)).toEqual(all(unlabelled, '11.015'));
+    // A labelled thickness in a mixed-unit or unitless chain has an unknown unit and stays for review.
+    const unitlessChain = [
+      'Granitplatte Dicke 30 x 600 cm x 600 mm',
+      'Granitplatte Dicke 15 x 600 cm x 600 mm',
+      'Granitplatte Dicke 30 x 600 x 600',
+      'Granite slab 600 x 600 x 150 thick',
+    ];
+    expect(await assigned(unitlessChain)).toEqual(all(unitlessChain, null));
     const steel = ['Granitplatte 15 mm 2 St 37', 'Granitplatte 30 mm 2 St 37'];
     expect(await assigned(steel)).toEqual(all(steel, null));
   });
@@ -225,11 +233,19 @@ describe('sample material names (#13669, #13691)', () => {
   });
 
   it('keeps an explicit slab range beside independent dimensions (#13751)', async () => {
-    const conflicts = ['Granitplatte Dicke 20-30 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 20-30 mm',
-      'Granitplatte Dicke 10-14 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm Breite 600 mm, Dicke >15 mm'];
-    const compatible = ['Granitplatte Dicke 10-20 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 10-20 mm',
+    const conflicts = [
+      'Granitplatte Dicke 20-30 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 20-30 mm',
+      'Granitplatte Dicke 10-14 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm Breite 600 mm, Dicke >15 mm',
+      'Granitplatte Dicke 10-20 mm, >15 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm, ≤14 mm Breite 600',
+      'Granitplatte Dicke 10-20 mm, >15',
+    ];
+    const compatible = [
+      'Granitplatte Dicke 10-20 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 10-20 mm',
       'Granitplatte Dicke 1 cm - 15 mm, Länge 600 mm', 'Granitplatte Dicke 10-20 mm Höhe 600',
-      'Granitplatte 20-30 mm Breite 600 mm', 'Granitplatte 20 x 600 x 600 mm'];
+      'Granitplatte Dicke 10-20 mm, <=15 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm, >15 mm wide',
+      'Granitplatte Dicke 10-20 mm, >15 mm breit', 'Granitplatte Dicke 10-20 mm, Breite >15 mm',
+      'Granitplatte 20-30 mm Breite 600 mm', 'Granitplatte 20 x 600 x 600 mm',
+    ];
     expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
   });
 

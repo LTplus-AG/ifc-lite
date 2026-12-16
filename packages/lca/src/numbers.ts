@@ -158,6 +158,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const range = slabRange(read, found, i);
     if (range) {
       bounds.push(...range);
+      lastBound = found[i + 1];
       i++;
       continue;
     }
@@ -197,9 +198,8 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
       explicit.push(mm);
       continue;
     }
-    // A chain without a usable shared unit remains ambiguous. A standalone labelled value needs a unit.
-    const inChain = (previous && CHAIN_SEPARATOR.test(before)) || (next && CHAIN_SEPARATOR.test(gap));
-    if (!m[3] && !inChain) unitless = true;
+    // A labelled thickness without a usable unit cannot be compared.
+    if (!m[3]) unitless = true;
   }
   const only = bounds.length === 0 ? loneSlabLength(read, found) : undefined;
   const inferred: string[] = [];

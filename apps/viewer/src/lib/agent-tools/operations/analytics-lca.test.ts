@@ -81,15 +81,16 @@ describe('LCA operations (#13356)', () => {
     context = { host, commit, commitAsync: (write) => write(), ownGeometry: (work) => work(), retain: () => {}, artifacts: operationArtifacts(host, commit) };
   });
 
-  it('cancels an assessment while the first lcadata.ch load is pending without stalling or poisoning the shared fetch (#13682)', async () => {
+  it('cancels an assessment while the first lcadata.ch load is pending and recovers on retry (#13682)', async () => {
     const prevFetch = globalThis.fetch;
-    let settleFetch: ((action: { ok: Response } | { err: Error }) => void) | undefined;
-    let fetchCount = 0;
-    globalThis.fetch = ((input: RequestInfo | URL) => {
+    const fetches: { signal: AbortSignal | null | undefined; settle: (action: { ok: Response } | { err: Error }) => void }[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       assert.equal(String(input), 'https://www.lcadata.ch/api/kbob/datasets/2009-1-2022-v9.0');
-      fetchCount++;
       return new Promise<Response>((resolve, reject) => {
-        settleFetch = (action) => ('ok' in action ? resolve(action.ok) : reject(action.err));
+        fetches.push({
+          signal: init?.signal,
+          settle: (action) => ('ok' in action ? resolve(action.ok) : reject(action.err)),
+        });
       });
     }) as typeof fetch;
     try {
@@ -97,42 +98,64 @@ describe('LCA operations (#13356)', () => {
       preAborted.abort();
       context = { ...context, signal: preAborted.signal };
       await assert.rejects(run('lca.assess'), { name: 'AbortError' });
-      assert.equal(fetchCount, 0, 'pre-aborted caller must not start the dataset fetch');
+      assert.equal(fetches.length, 0, 'pre-aborted caller must not start the dataset fetch');
 
-      const settleCancelled = async () => {
-        const controller = new AbortController();
-        context = { ...context, signal: controller.signal };
-        const pending = run('lca.assess');
-        let outcome: 'pending' | 'resolved' | 'rejected' = 'pending';
-        let reason: unknown;
-        pending.then(
-          () => { outcome = 'resolved'; },
-          (err: unknown) => { outcome = 'rejected'; reason = err; },
-        );
-        await Promise.resolve();
-        controller.abort();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        assert.equal(outcome, 'rejected', 'cancellation must not wait for a stalled lcadata.ch fetch');
-        assert.ok(reason instanceof Error && reason.name === 'AbortError');
-      };
-
-      // A failed shared fetch after caller abort clears the cache without an unhandled rejection.
-      await settleCancelled();
-      assert.equal(fetchCount, 1);
-      settleFetch?.({ err: new Error('network down') });
+      // Cancelling the sole waiter aborts the stalled fetch and drops it so a retry starts fresh.
+      const sole = new AbortController();
+      context = { ...context, signal: sole.signal };
+      const stalled = run('lca.assess');
+      let outcome: 'pending' | 'resolved' | 'rejected' = 'pending';
+      let reason: unknown;
+      stalled.then(
+        () => { outcome = 'resolved'; },
+        (err: unknown) => { outcome = 'rejected'; reason = err; },
+      );
+      await Promise.resolve();
+      assert.equal(fetches.length, 1);
+      sole.abort();
       await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(outcome, 'rejected', 'cancellation must not wait for a stalled lcadata.ch fetch');
+      assert.ok(reason instanceof Error && reason.name === 'AbortError');
+      assert.equal(fetches[0].signal?.aborted, true, 'sole-waiter abort must cancel the stalled request');
 
-      // The next attempt retries, honours abort, and lets a second caller share the in-flight request.
-      await settleCancelled();
-      assert.equal(fetchCount, 2);
+      // A failed retry clears in-flight state so a subsequent call can try again; a late settlement
+      // of the cancelled first request neither populates the cache nor clobbers the newer retry.
       context = { ...context, signal: undefined };
-      const second = run('lca.assess');
-      assert.equal(fetchCount, 2);
-      settleFetch?.({ ok: Response.json(syntheticLcaEdition) });
-      const out = await second;
+      const failed = run('lca.assess');
+      await Promise.resolve();
+      assert.equal(fetches.length, 2, 'retry after sole-waiter abort must start a fresh request');
+      fetches[0].settle({ ok: Response.json(syntheticLcaEdition) });
+      await Promise.resolve();
+      fetches[1].settle({ err: new Error('network down') });
+      await assert.rejects(failed, /could not reach/);
+
+      // A synchronous abort-then-resubscribe (React effect cleanup -> next effect) reuses the
+      // in-flight fetch without restarting it, and cancelling one of two concurrent callers keeps
+      // the shared request alive for the other.
+      const rerun = new AbortController();
+      context = { ...context, signal: rerun.signal };
+      const superseded = run('lca.assess');
+      await Promise.resolve();
+      assert.equal(fetches.length, 3);
+      rerun.abort();
+      const first = new AbortController();
+      context = { ...context, signal: first.signal };
+      const cancelled = run('lca.assess');
+      await assert.rejects(superseded, { name: 'AbortError' });
+      assert.equal(fetches.length, 3, 'synchronous re-subscription must reuse the in-flight request');
+      assert.equal(fetches[2].signal?.aborted, false, 'synchronous re-subscription must not abort the shared request');
+
+      context = { ...context, signal: undefined };
+      const shared = run('lca.assess');
+      assert.equal(fetches.length, 3);
+      first.abort();
+      await assert.rejects(cancelled, { name: 'AbortError' });
+      assert.equal(fetches[2].signal?.aborted, false, 'shared request stays active while another caller waits');
+      fetches[2].settle({ ok: Response.json(syntheticLcaEdition) });
+      const out = await shared;
       assert.equal(out.dataset.source, 'kbob');
     } finally {
-      settleFetch?.({ ok: Response.json(syntheticLcaEdition) });
+      for (const f of fetches) f.settle({ err: new Error('cleanup') });
       globalThis.fetch = prevFetch;
     }
   });

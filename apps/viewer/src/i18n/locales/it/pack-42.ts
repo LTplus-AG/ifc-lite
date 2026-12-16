@@ -271,6 +271,7 @@ export const pack42It = {
   "settings.general.updateEditedQuantitiesHint": "Dopo aver modificato la forma di un muro, solaio, tetto, pilastro o trave caricati, ricalcola le quantità di base dalla nuova geometria. Disattivato: restano quelle presenti nel file.",
   "settings.description": "Salvate in questo browser.",
   "settings.sections.general": "Generale",
+  "settings.sections.api-keys": "Chiavi API",
   "settings.sections.display": "Visualizzazione",
   "settings.sections.performance": "Prestazioni",
   "settings.sections.privacy": "Privacy",

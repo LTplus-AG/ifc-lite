@@ -7,6 +7,7 @@ import type { Catalogue } from '../../registry';
 export const pack41Ru = {
   "settings.description": "Сохранено в этом браузере.",
   "settings.sections.general": "Общие",
+  "settings.sections.api-keys": "Ключи API",
   "settings.sections.display": "Отображение",
   "settings.sections.performance": "Производительность",
   "settings.sections.privacy": "Конфиденциальность",

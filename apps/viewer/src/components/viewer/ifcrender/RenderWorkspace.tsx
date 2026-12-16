@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { GenerationNotice } from './GenerationNotice';
 import { createStore } from 'zustand/vanilla';
@@ -21,7 +21,10 @@ import { renderBatch, type Request } from '@/lib/ifcrender/job';
 import { afterRemoval, type RenderRecord } from '@/lib/ifcrender/library';
 import { GoogleError } from '@/lib/ifcrender/google-errors';
 import { ManualHandoff } from './ManualHandoff';
-import { Choice, KeyField, Review } from './Controls';
+import { openApiKeys } from '@/lib/settings/open-settings';
+import { getGeminiCredential, subscribeGeminiCredential } from '@/services/api-keys';
+import { useChanged } from '@/hooks/useChanged';
+import { Choice, Review } from './Controls';
 import { Compose, type Options } from './Compose';
 import { Gallery } from './Gallery';
 
@@ -33,31 +36,30 @@ type Parent = { id: string; image: PreparedImage };
 type Task = 'prepare' | 'send';
 
 // Closing the panel must not lose a paid result. Only completed records
-// survive the panel, never its key, reference photo or in-flight request.
+// survive the panel, never its reference photo or in-flight request.
 const gallery = createStore<{ results: RenderRecord[] }>(() => ({ results: [] }));
 function setResults(update: (old: RenderRecord[]) => RenderRecord[]) {
   gallery.setState(({ results }) => ({ results: update(results) }));
 }
 
 function createRenderSession() {
-  const store = createStore<{ key: string; task?: { kind: Task; controller: AbortController } }>(() => ({ key: '' }));
+  const store = createStore<{ task?: { kind: Task; controller: AbortController } }>(() => ({}));
   const cancel = () => store.getState().task?.controller.abort();
-  const leavePage = () => {
-    cancel();
-    store.setState({ key: '' });
-  };
   return {
     getSnapshot: store.getState,
     subscribe(notify: () => void) {
       const unsubscribe = store.subscribe(notify);
-      window.addEventListener('pagehide', leavePage);
+      const unsubscribeKey = subscribeGeminiCredential(() => {
+        if (store.getState().task?.kind === 'send') cancel();
+      });
+      window.addEventListener('pagehide', cancel);
       return () => {
         unsubscribe();
-        window.removeEventListener('pagehide', leavePage);
-        leavePage();
+        unsubscribeKey();
+        window.removeEventListener('pagehide', cancel);
+        cancel();
       };
     },
-    setKey: (key: string) => store.setState({ key }),
     start(kind: Task) {
       if (store.getState().task) return;
       const controller = new AbortController();
@@ -91,16 +93,21 @@ function Session({ tab, select }: WorkspaceProps) {
   const [parent, setParent] = useState<Parent>();
   const [brief, setBrief] = useState(initialBrief);
   const [session] = useState(createRenderSession);
-  const { key, task } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { task } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const busy = task?.kind;
   const [model, setModel] = useState<Request['input']['model']>('flash');
   const [resolution, setResolution] = useState<Request['input']['resolution']>('1K');
   const [count, setCount] = useState('1');
   const [save, setSave] = useState(false);
   const [consent, setConsent] = useState(false);
-  const [manual, setManual] = useState(true);
+  const [manual, setManual] = useState(false);
   const [notice, setNotice] = useState<string | GoogleError>('');
-  const keyInput = useRef<HTMLInputElement>(null);
+  const credential = useSyncExternalStore(subscribeGeminiCredential, getGeminiCredential);
+  const { key } = credential;
+  if (useChanged([credential])) {
+    setConsent(false);
+    setNotice('');
+  }
   const [saveFailed, setSaveFailed] = useState(false);
   const [state, setState] = useState<ReturnType<typeof shotStatus>>('ready');
   const [keep, setKeep] = useState(false);
@@ -164,9 +171,14 @@ function Session({ tab, select }: WorkspaceProps) {
       select('results');
     });
   }
+  function manageKey() {
+    setConsent(false);
+    openApiKeys('gemini');
+  }
+
   function generate() {
-    const credential = session.getSnapshot().key;
-    if (!prepared || !source || manual || !consent || !credential.trim()) return;
+    if (credential !== getGeminiCredential()) return;
+    if (!prepared || !source || manual || !consent || !key) return;
     setConsent(false);
     const current = shotStatus(source.shot);
     if (current === 'blocked' || (current === 'changed' && !keep)) {
@@ -178,7 +190,7 @@ function Session({ tab, select }: WorkspaceProps) {
       setCount('1');
       await renderBatch({
         count: Number(count), allowChanged: keep, input: { ...prepared, model, resolution }, shot: source.shot, parentId: parent?.id, save,
-      }, credential, controller, (result, storageFailed) => {
+      }, key, controller, (result, storageFailed) => {
         if (storageFailed) setSaveFailed(true);
         setResults(old => [result, ...old]);
         select('results');
@@ -215,12 +227,7 @@ function Session({ tab, select }: WorkspaceProps) {
       {tab === 'results' && <p className="leading-relaxed text-muted-foreground">{t('ifcrender.aiConceptImagesCanChange')}</p>}
       {(notice || saveFailed) && <div role="alert" className="sticky top-0 z-10 max-h-[50%] space-y-2 overflow-y-auto rounded-md border border-destructive/40 bg-background p-3 shadow-sm">
         {saveFailed && <p className="text-destructive">{t('ifcrender.localSaveFailedDownloadThe')}</p>}
-        {notice instanceof GoogleError ? <GenerationNotice notice={notice} changeKey={canChangeKey ? () => {
-          setConsent(false);
-          setNotice('');
-          keyInput.current?.focus();
-          keyInput.current?.select();
-        } : undefined} /> : notice && <p className="font-medium text-destructive">{notice}</p>}
+        {notice instanceof GoogleError ? <GenerationNotice notice={notice} changeKey={canChangeKey ? manageKey : undefined} /> : notice && <p className="font-medium text-destructive">{notice}</p>}
       </div>}
       {busy && <output className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-background py-2">{status}
         <Button size="sm" variant="outline" onClick={session.cancel}>{t('ifcrender.cancel')}</Button>
@@ -257,7 +264,7 @@ function Session({ tab, select }: WorkspaceProps) {
             </Button>
             <SegmentedControl<'app' | 'api'> label={t('ifcrender.generationMethod')} size="sm"
               className="w-full flex-wrap [&_label]:flex-1 [&_label]:text-center" value={manual ? 'app' : 'api'}
-              options={[{ value: 'app', label: t('ifcrender.geminiAppManual') }, { value: 'api', label: 'Gemini API' }]}
+              options={[{ value: 'api', label: 'Gemini API' }, { value: 'app', label: t('ifcrender.geminiAppManual') }]}
               onValueChange={v => { setConsent(false); setNotice(''); setManual(v === 'app'); }} />
           </div>
           {state === 'blocked' && <p role="alert">{source?.guide ? t('ifcrender.theSelectionOrViewChanged') : t('ifcrender.retakeRequired')}</p>}
@@ -269,7 +276,12 @@ function Session({ tab, select }: WorkspaceProps) {
           {manual && !containsKey && <ManualHandoff images={prepared.images} prompt={prepared.prompt} instructions={brief.instructions} onImport={importResult} />}
           {!manual && <>
             <div className="grid gap-3">
-              <KeyField inputRef={keyInput} value={key} change={v => { setConsent(false); setNotice(''); session.setKey(v); }} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {key && <span className="text-muted-foreground">{t('assistant.providerKeySaved', { provider: 'Gemini' })}</span>}
+                <Button size="sm" variant="outline" onClick={manageKey} className={key ? undefined : 'w-full'}>
+                  {key ? t('chat.panel.manageKeysLabel') : t('assistant.addProviderKey', { provider: 'Gemini' })}
+                </Button>
+              </div>
               <div className="space-y-3">
                 <div className="grid grid-cols-3 gap-2">
                   <Choice label={t('ifcrender.model')} value={model} choices={[['flash','Flash'],['pro','Pro']]} change={v => { setConsent(false); setModel(v); }} />
@@ -281,8 +293,8 @@ function Session({ tab, select }: WorkspaceProps) {
             </div>
             <div className="space-y-3 rounded-md border p-3">
               <p className="max-w-lg text-xs">{t('ifcrender.sendTheImagesAndBrief')}</p>
-              <Checkbox checked={consent} onCheckedChange={setConsent} label={t('ifcrender.consent')} />
-              <Button className="h-auto w-full whitespace-normal py-2" size="sm" disabled={!key.trim() || !consent} onClick={generate}>
+              <Checkbox disabled={!key} checked={consent} onCheckedChange={setConsent} label={t('ifcrender.consent')} />
+              <Button className="h-auto w-full whitespace-normal py-2" size="sm" disabled={!key || !consent} onClick={generate}>
                 {t('ifcrender.generate')} · {count} {count === '1' ? t('ifcrender.paidRequest') : t('ifcrender.paidRequests')}
               </Button>
             </div>

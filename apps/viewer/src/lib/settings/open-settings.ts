@@ -12,12 +12,21 @@
  */
 
 /** Settings sections, in display order. */
-export const SETTINGS_SECTIONS = ['general', 'display', 'performance', 'collaboration', 'privacy', 'feature-flags'] as const;
+export const SETTINGS_SECTIONS = ['general', 'display', 'performance', 'collaboration', 'api-keys', 'privacy', 'feature-flags'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const EVENT_OPEN_SETTINGS = 'ifc-lite:open-settings';
 
+export type KeyProvider = 'gemini' | 'anthropic' | 'openai';
+
+export function openApiKeys(provider: KeyProvider) {
+  window.dispatchEvent(new CustomEvent<OpenSettingsDetail>(EVENT_OPEN_SETTINGS, {
+    detail: { section: 'api-keys', provider },
+  }));
+}
+
 export interface OpenSettingsDetail {
+  provider?: KeyProvider;
   section?: SettingsSection;
 }
 

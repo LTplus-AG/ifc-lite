@@ -152,6 +152,7 @@ export const pack12It = {
   "commandPalette.paths.retainedReport": "Indicatore geometria conservata → rapporto → prodotti rifiutati dettagli del motore ricarica con il kernel esatto",
   "commandPalette.availability.retainedReport": "Carica un modello con un rapporto sulla geometria conservata in una versione compatibile.",
   "commandPalette.paths.settings.general": "Impostazioni Generali → tema, suggerimenti al passaggio, federazione IFC, georeferenziazione LandXML",
+  "commandPalette.paths.settings.api-keys": "Impostazioni → Chiavi API · Gemini · Anthropic · OpenAI",
   "commandPalette.paths.settings.display": "Impostazioni Visualizzazione → navigazione Predefinita Navisworks Trackpad, SpaceMouse, statistiche prestazioni",
   "commandPalette.paths.settings.performance": "Impostazioni Prestazioni → parametri personalizzati dei worker, livello worker, ripristina parametri; kernel solo nelle versioni compatibili",
   "commandPalette.paths.settings.collaboration": "Impostazioni Collaborazione → nome visualizzato, salva nome",

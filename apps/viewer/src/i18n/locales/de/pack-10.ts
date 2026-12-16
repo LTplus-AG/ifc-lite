@@ -73,6 +73,7 @@ export const pack10De = {
   "commandPalette.paths.retainedReport": "Retained-Geometrie → Bericht → abgelehnte Produkte Engine-Details mit exaktem Kernel neu laden",
   "commandPalette.availability.retainedReport": "Ein Modell mit Retained-Geometriebericht in einer unterstützten Version laden.",
   "commandPalette.paths.settings.general": "Einstellungen Allgemein → Design Hover-Hilfen IFC-Föderation LandXML-Georeferenzierung",
+  "commandPalette.paths.settings.api-keys": "Einstellungen → API-Schlüssel · Gemini · Anthropic · OpenAI",
   "commandPalette.paths.settings.display": "Einstellungen Anzeige → Navigationsprofil Standard Navisworks Trackpad SpaceMouse Leistungsstatistik",
   "commandPalette.paths.settings.performance": "Einstellungen Leistung → Worker-Überschreibungen zurücksetzen Worker Anzahl Stufe Kernel nur in unterstützten Builds",
   "commandPalette.paths.settings.collaboration": "Einstellungen Zusammenarbeit → Anzeigename speichern",

@@ -235,13 +235,20 @@ Cancellation between a placement rotation and a map-conversion rotation is
 only expected when the model's original map alignment is known; it is not a
 general validity requirement.
 
+## API keys
+
+Open **Settings → API keys** to add, replace or remove a key. A check mark beside a provider means a key is saved. Saving a key does not test it or start a request. The key buttons in Render, Chat and Assistant open the corresponding provider directly.
+
+- **Gemini** is for IFCRender. Its key stays in memory in this tab until you remove it, reload or leave the page. Changing it resets consent for paid generation.
+- **Anthropic** and **OpenAI** keys stay in this browser's local storage. You can also manage an Anthropic workspace ID here.
+
 ## IFCRender
 
 1. Open **Render** and use **Local** to set up lighting, materials and the camera. Switching tabs keeps the local renderer mounted.
 2. In **AI Generate**, choose **Capture view** for the viewport. When tracing is active, choose **Use local Render** for a traced still or **Use viewport** for the model view. Remove external imagery and site layers first. For a selection guide, select visible objects and use the viewport.
 3. Check the framing. Move the camera and retake the shot if needed. Describe the scene, adjust lighting or finishes, and optionally add a reference photo. **Review inputs** shows the numbered images and a brief preview. Choose **Show full prompt** to inspect the exact text before sharing.
-4. Select **Gemini app · manual** to show the sharing, copying and import controls. **Copy brief** copies the entire prompt even when the preview is collapsed. Choose **Share images and brief** if available and select Gemini if your device lists it. Check image order and whether the brief arrived before sending. You can also **Open Gemini**, copy and paste each numbered image in order or attach the downloads, then **Copy brief** and paste it. If clipboard access fails, select the text or use the downloaded brief. To bring the result back, focus **Import generated image** and paste, drag a single PNG or JPEG onto it, or choose a saved file.
-5. To generate directly, choose **Gemini API**, enter a restricted personal key, select a model, resolution and image count, and review the [pricing](https://ai.google.dev/gemini-api/docs/pricing). Confirm permission and costs, then click **Generate**. Each image makes one paid request, in sequence. Cancel or close the panel to stop remaining requests. Google may still bill accepted requests. Check **Results** before retrying.
+4. **Gemini API** is selected by default. Use **Add Gemini API key** to open **Settings → API keys → Gemini**. Save a restricted personal key and close Settings to return to your shot. Select a model, resolution and image count, and review the [pricing](https://ai.google.dev/gemini-api/docs/pricing). Confirm permission and costs, then click **Generate**. Each image makes one paid request, in sequence. Cancel or close the panel to stop remaining requests. Google may still bill accepted requests. Check **Results** before retrying.
+5. To use the app without an API key, select **Gemini app · manual** to show the sharing, copying and import controls. **Copy brief** copies the entire prompt even when the preview is collapsed. Choose **Share images and brief** if available and select Gemini if your device lists it. Check image order and whether the brief arrived before sending. You can also **Open Gemini**, copy and paste each numbered image in order or attach the downloads, then **Copy brief** and paste it. If clipboard access fails, select the text or use the downloaded brief. To bring the result back, focus **Import generated image** and paste, drag a single PNG or JPEG onto it, or choose a saved file.
 6. In **Results**, compare the concept with the source, download a comparison or save the image in this browser. **Refine** includes the previous image and the source. **New variation** starts from the source alone. Reusing or restoring the camera requires the original model session. AI may alter architecture and unselected surfaces, so verify details against the model.
 
 ### If Gemini API generation stops

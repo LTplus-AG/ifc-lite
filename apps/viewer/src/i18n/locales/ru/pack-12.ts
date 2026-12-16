@@ -51,6 +51,7 @@ export const pack12Ru = {
   "commandPalette.paths.retainedReport": "Индикатор сохранённой геометрии → отчёт → отклонённые элементы сведения о движке перезагрузка с точным ядром",
   "commandPalette.availability.retainedReport": "Загрузите модель с отчётом сохранённой геометрии в поддерживаемой сборке.",
   "commandPalette.paths.settings.general": "Настройки Общие → тема подсказки помощники федерация IFC геопривязка LandXML",
+  "commandPalette.paths.settings.api-keys": "Настройки → Ключи API · Gemini · Anthropic · OpenAI",
   "commandPalette.paths.settings.display": "Настройки Отображение → профиль навигации Default Navisworks Trackpad SpaceMouse статистика производительности",
   "commandPalette.paths.settings.performance": "Настройки Производительность → переопределения рабочих потоков количество уровень сброс; ядро только в поддерживаемых сборках",
   "commandPalette.paths.settings.collaboration": "Настройки Совместная работа → отображаемое имя сохранить имя",

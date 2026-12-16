@@ -79,24 +79,54 @@ function userTransparency(
  * clashes: lower washes the two colours out, higher dims the solid behind a face.
  */
 export const CLASH_SOLID_PAIR_ALPHA = 0.35;
-let solidPair: { base: Map<number, number> | null; ids: ReadonlySet<number>; result: Map<number, number> } | null = null;
+let solidPair: {
+  base: Map<number, number> | null; ids: ReadonlySet<number>; user: ReadonlyMap<number, number>; result: Map<number, number>;
+} | null = null;
 
 /**
  * Fade the clashing pair, and only the pair, so the overlap solid inside them
  * reads in every focus mode (#13864). A user's own lower opacity on a pair
- * member wins. Memoized by reference so orbit frames allocate nothing.
+ * member wins: it is read from `user` (the raw `elementOpacity`), because
+ * `base` has already dropped clash-coloured ids and is null under X-Ray.
+ * Memoized by reference so orbit frames allocate nothing.
  */
 export function withClashSolidSeeThrough(
   base: Map<number, number> | null, ids: ReadonlySet<number> | null | undefined,
+  user: ReadonlyMap<number, number>,
 ): Map<number, number> | null {
   if (!ids?.size) {
     solidPair = null;
     return base;
   }
-  if (solidPair?.base === base && solidPair.ids === ids) return solidPair.result;
+  if (solidPair?.base === base && solidPair.ids === ids && solidPair.user === user) return solidPair.result;
   const result = new Map(base ?? []);
-  for (const id of ids) result.set(id, Math.min(result.get(id) ?? 1, CLASH_SOLID_PAIR_ALPHA));
-  solidPair = { base, ids, result };
+  for (const id of ids) result.set(id, Math.min(user.get(id) ?? 1, CLASH_SOLID_PAIR_ALPHA));
+  solidPair = { base, ids, user, result };
+  return result;
+}
+
+type FrameSelection = { selectedId: number | null; selectedIds: Set<number> };
+let solidPairSelection: { base: FrameSelection; ids: ReadonlySet<number>; result: FrameSelection } | null = null;
+
+/**
+ * Take the clashing pair out of the FRAME's selection while its overlap solid
+ * shows (#13864). The renderer draws selected elements opaque and last, exempt
+ * from every fade, so a selected pair would cover the solid. The clash paint
+ * usually does this already (`preserveClashPaintInSelection`), but only while
+ * the applied colours match, which a lens switched off afterwards breaks. The
+ * store's selection, and with it the Inspector, is left alone.
+ */
+export function withoutClashSolidPair(base: FrameSelection, ids: ReadonlySet<number> | null | undefined): FrameSelection {
+  if (!ids?.size) {
+    solidPairSelection = null;
+    return base;
+  }
+  if (solidPairSelection?.base === base && solidPairSelection.ids === ids) return solidPairSelection.result;
+  const result = {
+    selectedId: base.selectedId != null && ids.has(base.selectedId) ? null : base.selectedId,
+    selectedIds: new Set([...base.selectedIds].filter((id) => !ids.has(id))),
+  };
+  solidPairSelection = { base, ids, result };
   return result;
 }
 
@@ -113,7 +143,7 @@ export function viewportRenderOptions(
   );
   const held = isGeometryHeld(state);
   const solidPairIds = state.clashSolidStatus === 'solid' ? state.clashSolidSeeThrough : null;
-  const visibleSelection = viewportSelection(state, selection.selectedId, selection.selectedIds);
+  const visibleSelection = withoutClashSolidPair(viewportSelection(state, selection.selectedId, selection.selectedIds), solidPairIds);
   const clash = p.clashHighlightColorsRef.current;
   return {
     hiddenIds: p.hiddenEntitiesRef.current,
@@ -124,6 +154,7 @@ export function viewportRenderOptions(
       // In every mode: under Ghost the pair keeps its clash tint, which a ghost
       // alone would draw opaque, so it needs the alpha too.
       solidPairIds,
+      state.elementOpacity,
     ),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
     emphasizeOverrides: (clash?.size ?? 0) > 0,

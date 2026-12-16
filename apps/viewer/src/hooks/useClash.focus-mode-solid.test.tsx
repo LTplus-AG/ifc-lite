@@ -39,7 +39,7 @@ import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
-import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
+import { CLASH_SOLID_PAIR_ALPHA, viewportRenderOptions } from '@/components/viewer/viewport-render-options';
 import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
 import { useClash } from './useClash.js';
 
@@ -145,7 +145,7 @@ async function focus(clash: Clash, mode: ClashFocusMode) {
 }
 
 /** The options the viewport would hand the renderer for this state. */
-function frameOptions() {
+function frameOptions(applied: ReadonlyMap<number, readonly number[]> | null = null) {
   const s = useViewerStore.getState();
   const refs: Record<string, { current: unknown }> = {
     isolatedEntitiesRef: { current: s.isolatedEntities },
@@ -157,7 +157,8 @@ function frameOptions() {
     sectionPlaneRef: { current: s.sectionPlane },
   };
   const p = new Proxy(refs, { get: (target, key: string) => target[key] ?? { current: undefined } }) as unknown as UseAnimationLoopParams;
-  const renderer = { getScene: () => ({ getColorOverrides: () => null }) } as unknown as Renderer;
+  // The colours the scene really has applied; null means "as pending", the usual flushed state.
+  const renderer = { getScene: () => ({ getColorOverrides: () => applied }) } as unknown as Renderer;
   return viewportRenderOptions(renderer, p, false);
 }
 const frameTransparency = () => frameOptions().transparencyOverrides;
@@ -237,6 +238,34 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     assertPairOutOfFrameSelection(clash);
     assertPairKeepsItsColours(clash);
   });
+
+  it('keeps the pair out of the frame selection after a lens is switched off', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    await focus(clash, 'highlight');
+    // Switching a lens off repaints the scene without the clash paint, so the
+    // applied colours no longer match it and the paint stops hiding the selection.
+    useViewerStore.setState({ pendingColorUpdates: new Map() });
+    const { selectedId, selectedIds } = frameOptions(new Map());
+    for (const id of pairOf(clash)) {
+      assert.notEqual(selectedId, id, `pair member ${id} is not the frame's primary selection`);
+      assert.equal(selectedIds?.has(id) ?? false, false, `pair member ${id} is still not drawn as selected`);
+    }
+    assert.deepEqual(sorted(useViewerStore.getState().selectedEntityIds), pairOf(clash), 'the store keeps the selection');
+  });
+
+  for (const mode of ['highlight', 'ghost'] as const) {
+    it(`keeps a pair member's own lower opacity under the cap in ${mode}`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed();
+      const [a, b] = pairOf(clash);
+      useViewerStore.setState({ elementOpacity: new Map([[a, 0.1]]) });
+      await focus(clash, mode);
+      const alpha = frameTransparency();
+      assert.equal(alpha?.get(a), 0.1, 'the 10% the user set wins over the cap');
+      assert.equal(alpha?.get(b), CLASH_SOLID_PAIR_ALPHA, 'the other member gets the cap');
+    });
+  }
 
   it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {
     if (!ensureWasm(t)) return;

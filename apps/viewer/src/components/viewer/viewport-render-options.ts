@@ -73,6 +73,29 @@ function userTransparency(
   return solidClash.kept;
 }
 
+/** How see-through the clashing pair is drawn while its overlap solid shows. */
+export const CLASH_SOLID_PAIR_ALPHA = 0.2;
+let solidPair: { base: Map<number, number> | null; ids: ReadonlySet<number>; result: Map<number, number> } | null = null;
+
+/**
+ * Fade the clashing pair, and only the pair, so the overlap solid inside them
+ * reads in Isolate and Highlight (#13864). A user's own lower opacity on a pair
+ * member wins. Memoized by reference so orbit frames allocate nothing.
+ */
+export function withClashSolidSeeThrough(
+  base: Map<number, number> | null, ids: ReadonlySet<number> | null | undefined,
+): Map<number, number> | null {
+  if (!ids?.size) {
+    solidPair = null;
+    return base;
+  }
+  if (solidPair?.base === base && solidPair.ids === ids) return solidPair.result;
+  const result = new Map(base ?? []);
+  for (const id of ids) result.set(id, Math.min(result.get(id) ?? 1, CLASH_SOLID_PAIR_ALPHA));
+  solidPair = { base, ids, result };
+  return result;
+}
+
 /** One option builder for ordinary frames and owned captures (#6709). */
 export function viewportRenderOptions(
   renderer: Renderer, p: UseAnimationLoopParams, continuous: boolean,
@@ -91,7 +114,11 @@ export function viewportRenderOptions(
     hiddenIds: p.hiddenEntitiesRef.current,
     isolatedIds: p.isolatedEntitiesRef.current,
     ghostExceptIds: p.ghostExceptEntitiesRef.current,
-    transparencyOverrides: userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, clash),
+    transparencyOverrides: withClashSolidSeeThrough(
+      userTransparency(state.elementOpacity, p.ghostExceptEntitiesRef.current, clash),
+      // Under a ghost the renderer ignores transparency overrides; the ghost already fades the pair.
+      p.ghostExceptEntitiesRef.current == null && state.clashSolidStatus === 'solid' ? state.clashSolidSeeThrough : null,
+    ),
     selectedId: visibleSelection.selectedId, selectedIds: visibleSelection.selectedIds,
     emphasizeOverrides: (clash?.size ?? 0) > 0,
     selectedModelIndex: p.selectedModelIndexRef.current,

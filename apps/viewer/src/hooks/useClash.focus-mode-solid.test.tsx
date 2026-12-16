@@ -1,0 +1,219 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #13864: the clash "On select" mode must survive the overlap solid.
+ *
+ * `focusClash` applies the chosen mode at once, then computes the true overlap
+ * volume. When that volume is solid it used to ghost the whole scene whatever
+ * the mode, so Isolate and Highlight ended looking like Ghost. Each mode is
+ * checked before the solid arrives (what a clash with no solid overlap keeps)
+ * and after it:
+ *
+ *  - Isolate: only the pair stays visible;
+ *  - Highlight: the model stays as it was, a tree isolation and hidden
+ *    elements included;
+ *  - Ghost: the whole scene ghosted, as before;
+ *  - Isolate and Highlight draw only the pair see-through, so the solid inside
+ *    it reads.
+ *
+ * The solid comes from the real wasm kernel, loaded from disk as
+ * `lib/clash/intersection-solid.test.ts` does; the cases skip when it is not built.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { initSync } from '@ifc-lite/wasm';
+import { IfcParser } from '@ifc-lite/parser';
+import type { Clash, ClashRule } from '@ifc-lite/clash';
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import type { Renderer } from '@ifc-lite/renderer';
+import { useViewerStore, type FederatedModel } from '@/store';
+import type { ClashFocusMode } from '@/store/slices/clashSlice';
+import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
+import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
+import { useClash } from './useClash.js';
+
+const wasmPath = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..', '..', '..', '..', 'packages', 'wasm', 'pkg', 'ifc-lite_bg.wasm',
+);
+let wasmReady = false;
+function ensureWasm(t: { skip: (msg: string) => void }): boolean {
+  if (wasmReady) return true;
+  if (!existsSync(wasmPath)) {
+    t.skip('wasm bundle not built — run `bash scripts/build-wasm.sh` first');
+    return false;
+  }
+  initSync({ module: readFileSync(wasmPath) });
+  wasmReady = true;
+  return true;
+}
+
+const BODY = [
+  "#1=IFCWALL('0aaaTW4LLX4xv5uCqZZG05',$,'Wall A',$,$,$,$,$,.STANDARD.);",
+  "#2=IFCWALL('0bbbTW4LLX4xv5uCqZZG05',$,'Wall B',$,$,$,$,$,.STANDARD.);",
+  "#3=IFCWALL('0cccTW4LLX4xv5uCqZZG05',$,'Wall C',$,$,$,$,$,.STANDARD.);",
+].join('\n');
+
+function ifc4(body: string): string {
+  return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('','',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', body, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
+}
+
+/** A unit box spanning `[dx, dx + 1]` on x and `[0, 1]` on y and z. */
+function boxMesh(expressId: number, dx: number): MeshData {
+  const positions = new Float32Array([
+    dx, 0, 0, dx + 1, 0, 0, dx + 1, 1, 0, dx, 1, 0,
+    dx, 0, 1, dx + 1, 0, 1, dx + 1, 1, 1, dx, 1, 1,
+  ]);
+  const indices = new Uint32Array([
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
+    1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0,
+  ]);
+  return { expressId, ifcType: 'IfcWall', positions, normals: new Float32Array(positions.length), indices, color: [0.5, 0.5, 0.5, 1] };
+}
+
+const ALL_RULE: ClashRule = { id: 'all-clashes', name: 'All elements', a: '*', mode: 'hard' };
+/** Wall C, clear of the clashing pair: the rest of the model. */
+const WALL_C = 3;
+
+let api: ReturnType<typeof useClash> | null = null;
+let root: Root | null = null;
+function Probe(): null {
+  api = useClash();
+  return null;
+}
+
+/** Walls A and B overlap by half a metre (a solid overlap); wall C is clear of both. */
+async function seed(): Promise<Clash> {
+  useViewerStore.getState().clearAllModels();
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ifc4(BODY)).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const offset = useViewerStore.getState().registerModelOffset('A', 99);
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 4, y: 1, z: 1 } };
+  const coordinateInfo: CoordinateInfo = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+  const meshes = [boxMesh(1, 0), boxMesh(2, 0.5), boxMesh(WALL_C, 3)];
+  const model = {
+    id: 'A', name: 'A.ifc', ifcDataStore: store,
+    geometryResult: { meshes, totalTriangles: 12 * meshes.length, totalVertices: 8 * meshes.length, coordinateInfo },
+    visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 0, idOffset: offset, maxExpressId: 99,
+  } as FederatedModel;
+  useViewerStore.setState({
+    models: new Map([['A', model]]), activeModelId: 'A', clashResult: null, clashRawResult: null,
+    clashSelectedId: null, isolatedEntities: null, ghostExceptEntities: null, hiddenEntities: new Set<number>(),
+  });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Probe />); });
+  await act(async () => { await api!.run([ALL_RULE]); });
+  const clash = useViewerStore.getState().clashResult?.clashes.find((c) => new Set([c.a.ref, c.b.ref]).size === 2);
+  assert.ok(clash, 'setup: walls A and B clash');
+  return clash!;
+}
+
+afterEach(async () => {
+  const current = root;
+  root = null;
+  if (current) await act(async () => current.unmount());
+  useViewerStore.getState().clearAllModels();
+});
+
+/** Focus the clash, return the state before the solid and after it. */
+async function focus(clash: Clash, mode: ClashFocusMode) {
+  let before!: ReturnType<typeof useViewerStore.getState>;
+  await act(async () => {
+    api!.focusClash(clash, mode);
+    before = useViewerStore.getState(); // synchronously: the state a clash without a solid keeps
+    assert.equal(before.clashSolidStatus, 'computing');
+  });
+  for (let i = 0; i < 200 && useViewerStore.getState().clashSolidStatus === 'computing'; i++) {
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  }
+  const after = useViewerStore.getState();
+  assert.equal(after.clashSolidStatus, 'solid', 'setup: the half-metre overlap is a solid');
+  return { before, after };
+}
+
+/** The transparency the viewport would hand the renderer for this state. */
+function frameTransparency(): Map<number, number> | null | undefined {
+  const s = useViewerStore.getState();
+  const refs: Record<string, { current: unknown }> = {
+    isolatedEntitiesRef: { current: s.isolatedEntities },
+    ghostExceptEntitiesRef: { current: s.ghostExceptEntities },
+    hiddenEntitiesRef: { current: s.hiddenEntities },
+    clashHighlightColorsRef: { current: s.clashHighlightColors },
+    selectedEntityIdRef: { current: s.selectedEntityId },
+    selectedEntityIdsRef: { current: s.selectedEntityIds },
+    sectionPlaneRef: { current: s.sectionPlane },
+  };
+  const p = new Proxy(refs, { get: (target, key: string) => target[key] ?? { current: undefined } }) as unknown as UseAnimationLoopParams;
+  const renderer = { getScene: () => ({ getColorOverrides: () => null }) } as unknown as Renderer;
+  return viewportRenderOptions(renderer, p, false).transparencyOverrides;
+}
+
+const pairOf = (clash: Clash) => [clash.a.ref, clash.b.ref].sort((x, y) => x - y);
+const sorted = (ids: Iterable<number> | null | undefined) => (ids ? [...ids].sort((x, y) => x - y) : null);
+
+describe('clash focus keeps the chosen mode when the overlap solid arrives (#13864)', () => {
+  it('Isolate: only the pair stays visible, and only the pair is see-through', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    const { before, after } = await focus(clash, 'isolate');
+    assert.deepEqual(sorted(before.isolatedEntities), pairOf(clash), 'no solid yet: the pair is isolated');
+    assert.deepEqual(sorted(after.isolatedEntities), pairOf(clash), 'with the solid: still isolated, not ghosted');
+    assert.equal(after.ghostExceptEntities, null);
+    const alpha = frameTransparency();
+    for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through`);
+    assert.equal(alpha?.has(WALL_C) ?? false, false, 'nothing else is faded');
+  });
+
+  it('Highlight: the model stays as it was, a tree isolation and hidden elements included', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    const treeIsolation = new Set([...pairOf(clash), WALL_C]);
+    const hidden = new Set([99]);
+    useViewerStore.setState({ isolatedEntities: treeIsolation, hiddenEntities: hidden });
+    const { before, after } = await focus(clash, 'highlight');
+    assert.deepEqual(sorted(before.isolatedEntities), sorted(treeIsolation), 'no solid yet: the tree isolation stands');
+    assert.deepEqual(sorted(after.isolatedEntities), sorted(treeIsolation), 'with the solid: the tree isolation stands');
+    assert.deepEqual(sorted(after.hiddenEntities), [99], 'hidden elements stay hidden');
+    assert.equal(after.ghostExceptEntities, null, 'nothing is ghosted');
+    const alpha = frameTransparency();
+    for (const id of pairOf(clash)) assert.ok((alpha?.get(id) ?? 1) < 1, `pair member ${id} is see-through`);
+    assert.equal(alpha?.has(WALL_C) ?? false, false, 'the rest of the model is drawn as before');
+  });
+
+  it('Highlight from a clean state leaves everything visible', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    const { after } = await focus(clash, 'highlight');
+    assert.equal(after.isolatedEntities, null);
+    assert.equal(after.ghostExceptEntities, null);
+  });
+
+  it('Ghost: the whole scene ghosts as before, with no extra transparency', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    const { before, after } = await focus(clash, 'ghost');
+    assert.deepEqual(sorted(before.ghostExceptEntities), pairOf(clash), 'no solid yet: everything but the pair is ghosted');
+    assert.deepEqual(sorted(after.ghostExceptEntities), [], 'with the solid: the pair ghosts too, so the solid reads');
+    assert.equal(after.clashSolidSeeThrough, null);
+    assert.equal(frameTransparency() ?? null, null);
+  });
+
+  it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {
+    if (!ensureWasm(t)) return;
+    const clash = await seed();
+    await focus(clash, 'isolate');
+    const { after } = await focus(clash, 'highlight');
+    assert.equal(after.isolatedEntities, null, 'clash\'s own isolation is released');
+  });
+});

@@ -55,10 +55,10 @@ export function createClashFocus(options: {
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
     else {
-      const state = useViewerStore.getState();
-      state.clearIsolation();
-      state.clearGhost();
-      state.setClashVisibilityOwned(null);
+      // Highlight keeps the model as it is: release only an isolation or ghost
+      // clash itself installed, never a tree isolation or X-ray someone else
+      // owns (#13864).
+      releaseOwnedClashVisibility(useViewerStore.getState());
     }
   };
   /** `signal`: a capture that owns this focus; its cancellation drops the pending framing. */
@@ -125,9 +125,17 @@ export function createClashFocus(options: {
           if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
           const s = useViewerStore.getState();
           if (result.isSolid) {
-            s.setClashSolid({ positions: result.positions, indices: result.indices }, result.volumeM3);
-            const ghostExceptEntities = new Set<number>();
-            installClashGhost(ghostExceptEntities);
+            // The solid sits inside the pair, so the pair must be see-through
+            // for it to read. Keep the chosen mode for everything else (#13864):
+            // Ghost ghosts the whole scene, pair included, as before; Isolate
+            // and Highlight leave their visibility alone and fade only the pair.
+            const ghostAll = mode === 'ghost';
+            s.setClashSolid(
+              { positions: result.positions, indices: result.indices }, result.volumeM3,
+              ghostAll ? null : new Set(globalIds),
+            );
+            const ghostExceptEntities = ghostAll ? new Set<number>() : null;
+            if (ghostExceptEntities) installClashGhost(ghostExceptEntities);
             s.setClashHighlightColors(null);
             s.setPendingColorUpdates(restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities));
             s.setClashContactLines(null);

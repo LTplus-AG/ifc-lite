@@ -98,9 +98,11 @@ function gitTree(testFiles, allowlistText) {
 // constant compiled into the script, not a value it reads from the tree it
 // scans, so a case that varies the ceiling has to run the mutated COPY.
 // `--root` still points scanning (SEARCH_DIRS, ALLOWLIST_PATH) at `dir`.
-function run(dir) {
+function run(dir, { env = {} } = {}) {
   const gateCopy = join(dir, 'scripts', 'check-source-text-assertions.mjs');
-  const res = spawnSync(process.execPath, [gateCopy, '--root', dir], { encoding: 'utf8' });
+  const childEnv = { ...process.env, ...env };
+  if (!Object.hasOwn(env, 'CI')) delete childEnv.CI;
+  const res = spawnSync(process.execPath, [gateCopy, '--root', dir], { encoding: 'utf8', env: childEnv });
   return { code: res.status, out: `${res.stdout}${res.stderr}` };
 }
 
@@ -183,8 +185,8 @@ test('an untouched allowlist and tree passes with no identity failure', () => {
   // from the fallback ref. The shared derivation (lib/module-size-git.mjs,
   // #4536) reports that as `fellBack` rather than printing; the gate must
   // still turn it into its own warning, and still run the check.
-  assert.match(out, /WARNING -- no merge base with origin\/main; fell back to local 'main'/);
-  assert.match(out, /identity-checked vs main \([0-9a-f]{9}\)/);
+  assert.match(out, /WARNING -- no merge base with refs\/remotes\/origin\/main; fell back to local 'refs\/heads\/main'/);
+  assert.match(out, /identity-checked vs refs\/heads\/main \([0-9a-f]{9}\)/);
 });
 
 test('a genuinely new violation with no allowlist row still fails as before', () => {
@@ -254,4 +256,20 @@ test('no origin/main and no local main: identity check degrades with a warning, 
   assert.equal(code, 0, out);
   assert.match(out, /WARNING -- could not resolve a merge base/);
   assert.doesNotMatch(out, /New allowlist entries/);
+});
+
+test('under CI, missing refs/remotes/origin/main fails closed even when local main exists', () => {
+  const { dir, git } = gitTree(
+    { [A_TEST]: violatingTest(A_TEST) },
+    `${A_TEST}  # cannot convert yet\n`,
+  );
+  setCeiling(dir, 1);
+  git('add', '-A');
+  git('commit', '-qm', 'set ceiling to 1');
+  git('checkout', '-q', '-b', 'feature');
+
+  const { code, out } = run(dir, { env: { CI: 'true' } });
+  assert.equal(code, 1, out);
+  assert.match(out, /could not resolve a merge base \(no merge base with refs\/remotes\/origin\/main\)/);
+  assert.match(out, /CI is set, so the allowlist identity check cannot be skipped/);
 });

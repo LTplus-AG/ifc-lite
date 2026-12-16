@@ -61,25 +61,28 @@ export function worktreeTop(root) {
 
 /**
  * This worktree's merge base with main: `{ ref, sha, fellBack }` or
- * `{ error }`. Tries the canonical remote's main (`origin/main` unless another
- * remote points at LTplus-AG/ifc-lite; see canonical-remote.mjs) then a local
- * `main`, or ONLY `ref` when one is given (`--base`), so a clone that names its
- * upstream differently can still say which ref it means. A fallback result also
- * carries `wanted`, the ref that had no merge base, so a warning can name it.
+ * `{ error }`. The default is the canonical remote's main, fully qualified
+ * (`refs/remotes/origin/main` unless another remote points at
+ * LTplus-AG/ifc-lite; see canonical-remote.mjs), so a tag or local branch
+ * named `origin/main` cannot shadow the remote-tracking ref. Under CI
+ * (`underCi(env)`) there is no fallback: a missing remote base fails closed
+ * instead of silently judging against a local branch. Locally, it falls back
+ * to `refs/heads/main` and sets `fellBack: true` + `wanted` so the caller
+ * warns. An explicit `ref` (`--base`) is used as given with no fallback.
  *
  * `main` can be arbitrarily far behind `origin/main` (measured: 147 commits,
  * widening `--update`'s scope from 0 files to 381, 49 of them allowlisted),
- * which is the annexation the scoping exists to prevent. The fallback is
- * still the right behaviour -- not every clone names its upstream `origin`
- * -- but it must not be a routine log line, so the caller is told it
- * happened and warns.
+ * which is the annexation the scoping exists to prevent. The local fallback is
+ * still the right behaviour -- not every clone names its upstream `origin` --
+ * but it must not happen under CI and must not be a routine log line locally.
  */
-export function resolveBase(root, { ref = null } = {}) {
-  // The default names the canonical remote's main (`origin/main` unless
-  // another remote points at LTplus-AG/ifc-lite), so a fork-origin clone is
-  // not judged against its stale fork main. An explicit `ref` is untouched.
-  const defaultMain = ref === null ? canonicalMainRefIn(root) : null;
-  const candidates = ref === null ? [defaultMain, 'main'] : [ref];
+export function resolveBase(root, { ref = null, env = process.env } = {}) {
+  // The default names the canonical remote's main (`refs/remotes/origin/main`
+  // unless another remote points at LTplus-AG/ifc-lite), so a fork-origin
+  // clone is not judged against its stale fork main and a tag/branch of the
+  // same short name cannot shadow it. An explicit `ref` is untouched.
+  const defaultMain = ref === null ? `refs/remotes/${canonicalMainRefIn(root)}` : null;
+  const candidates = ref !== null ? [ref] : underCi(env) ? [defaultMain] : [defaultMain, 'refs/heads/main'];
   for (const candidate of candidates) {
     const merged = git(root, 'merge-base', candidate, 'HEAD');
     const sha = merged.stdout.trim();
@@ -110,10 +113,10 @@ export function readBlobAt(root, sha, rel) {
  * with extra steps. The same set is what check mode uses (#4388) to tell a
  * shrink this change made from one that landed elsewhere.
  */
-export function changedFiles(root, { baseRef = null } = {}) {
+export function changedFiles(root, { baseRef = null, env = process.env } = {}) {
   const top = worktreeTop(root);
   if (top.error !== undefined) return top;
-  const base = resolveBase(root, { ref: baseRef });
+  const base = resolveBase(root, { ref: baseRef, env });
   if (base.error !== undefined) return base;
   const nulSeparated = (res) => (res.status === 0 ? res.stdout.split('\0').filter(Boolean) : null);
   // `--no-renames` so a renamed module reports BOTH paths. Rename detection
@@ -127,25 +130,26 @@ export function changedFiles(root, { baseRef = null } = {}) {
   return { changed: new Set([...diffed, ...untracked]), base, top: top.top };
 }
 
-/** `origin/main (abc123456)` — how the CLI names a base in its output. */
+/** `refs/remotes/origin/main (abc123456)` — how the CLI names a base in its output. */
 export function describeBase(base) {
   return `${base.ref} (${base.sha.slice(0, 9)})`;
 }
 
 /**
  * `changedFiles()` with the fallback warning both of the CLI's modes must
- * print the same way. A stale local `main` widens the scope, so the warning
- * is the only thing between a contributor and the annexation #3398 was
+ * print the same way. A stale local `refs/heads/main` widens the scope, so the
+ * warning is the only thing between a contributor and the annexation #3398 was
  * about -- and it must not be a routine log line.
  */
-export function changedFilesWarned(root, baseRef, warn = console.warn) {
-  const derived = changedFiles(root, { baseRef });
+export function changedFilesWarned(root, baseRef, warn = console.warn, env = process.env) {
+  const derived = changedFiles(root, { baseRef, env });
   if (derived.error === undefined && derived.base.fellBack) {
+    const remote = derived.base.wanted.replace(/^refs\/remotes\//, '').replace(/\/main$/, '');
     warn(
       `check-module-size: WARNING -- no merge base with ${derived.base.wanted}; fell back to ` +
         `local '${derived.base.ref}' (${derived.base.sha.slice(0, 9)}). If that ref is stale, the scope ` +
         `is WIDER than your change: a regenerate may annex rows you did not touch, and the ` +
-        `merge-base audit may judge rows you did not write. Fetch ${derived.base.wanted} and re-run.`,
+        `merge-base audit may judge rows you did not write. Run \`git fetch ${remote} main\` and re-run.`,
     );
   }
   return derived;

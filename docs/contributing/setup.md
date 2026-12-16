@@ -371,7 +371,7 @@ What each situation resolves to (`scripts/lib/canonical-remote.mjs`):
 | `origin` is a fork and another remote is `LTplus-AG/ifc-lite` | `<that remote>/main` |
 | You pass a base (`--base <ref>`) | exactly that ref; the remotes are not consulted |
 | No remote is `LTplus-AG/ifc-lite` (a fork's own CI, a mirror) | `origin/main` |
-| The canonical remote exists but its `main` was never fetched | each script's own behaviour for a missing base, naming the ref to fetch: `check-module-size` and `check-source-text-assertions` fall back to a local `main` and warn; `check-raw-entity-enumeration` fails; `ab.sh` falls back to `HEAD~1`; the base-freshness sweep falls back to `HEAD` and refuses unless that is the `main` GitHub reports |
+| The canonical remote exists but its `main` was never fetched | each script's own behaviour for a missing base, naming the ref to fetch: locally, `check-module-size` and `check-source-text-assertions` fall back to `refs/heads/main` and warn, while under CI there is no fallback and both fail closed; `check-raw-entity-enumeration` fails; `ab.sh` falls back to `HEAD~1`; the base-freshness sweep falls back to `HEAD` and refuses unless that is the `main` GitHub reports |
 
 `scripts/perf/ab.sh <fixture> --print-base` prints the base it would build,
 without building anything.

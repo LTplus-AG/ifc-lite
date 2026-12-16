@@ -22,7 +22,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import * as preHandoff from './pre-handoff.mjs';
@@ -90,7 +90,7 @@ function staleClone(t) {
 }
 
 /** main() with a recording `commands`; console output and the results table are captured. */
-function runMain(root, gitRunner) {
+function runMain(root, gitRunner, argv = []) {
   const calls = [];
   const lines = [];
   let rows = [];
@@ -98,7 +98,7 @@ function runMain(root, gitRunner) {
   console.log = console.warn = (...args) => lines.push(args.join(' '));
   console.table = (table) => { rows = table; };
   try {
-    const code = main([], root, (base, tip) => {
+    const code = main(argv, root, (base, tip) => {
       calls.push({ base, tip });
       return [];
     }, gitRunner);
@@ -230,4 +230,66 @@ test('git runs without askpass helpers; ssh gets BatchMode only when nobody conf
   assert.deepEqual([wrapped.GIT_SSH, wrapped.GIT_SSH_COMMAND], ['/opt/wrapper', undefined], 'a GIT_SSH wrapper is left alone');
   git(clone, 'config', 'core.sshCommand', 'ssh -F cfg');
   assert.equal(env({}).GIT_SSH_COMMAND, undefined, 'core.sshCommand is left to git');
+});
+
+test('fetch disables auto-maintenance and submodule recursion, and explicit --base origin/main also fetches', (t) => {
+  const { clone, stale, mergeBase, tip } = staleClone(t);
+  const real = preHandoff.nonInteractiveGit(clone);
+  const fetchCalls = [];
+  const spy = (args) => {
+    if (args.includes('fetch')) fetchCalls.push(args);
+    return real(args);
+  };
+
+  const explicit = runMain(clone, spy, ['--base', 'origin/main']);
+  assert.equal(explicit.code, 0, JSON.stringify(explicit.rows));
+  assert.deepEqual(explicit.calls, [{ base: mergeBase, tip }]);
+  assert.equal(fetchCalls.length, 1);
+  assert.ok(fetchCalls[0].includes('--no-auto-maintenance'), `expected --no-auto-maintenance in ${fetchCalls[0].join(' ')}`);
+  assert.ok(fetchCalls[0].includes('--no-recurse-submodules'), `expected --no-recurse-submodules in ${fetchCalls[0].join(' ')}`);
+
+  // Passing the qualified remote-tracking ref bypasses the fetch and reads it locally.
+  const qualified = runMain(clone, spy, ['--base', 'refs/remotes/origin/main']);
+  assert.equal(qualified.code, 0, JSON.stringify(qualified.rows));
+  assert.deepEqual(qualified.calls, [{ base: stale, tip: stale }]);
+  assert.equal(fetchCalls.length, 1, 'non-origin/main --base must not fetch');
+});
+
+test('startup sweeps dead-PID leftover refs and .lock files while keeping live-PID entries intact', (t) => {
+  const { dir, up, clone, stale, mergeBase, tip, head } = staleClone(t);
+  // Obtain a guaranteed-dead PID from an already-exited child process.
+  const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+  assert.ok(Number.isSafeInteger(deadPid) && deadPid > 0);
+
+  // Exercise both a standard clone and a linked worktree (different --git-path layouts).
+  const mirror = join(dir, 'mirror.git');
+  const work = join(dir, 'work');
+  git(dir, 'clone', '-q', '--mirror', up, mirror);
+  git(mirror, 'worktree', 'add', '-q', '--detach', work, head);
+
+  for (const repo of [clone, work]) {
+    const refDir = resolve(repo, git(repo, 'rev-parse', '--git-path', 'refs/worktree/pre-handoff'));
+    const deadRef = `refs/worktree/pre-handoff/${deadPid}-deadbeef`;
+    const liveRef = `refs/worktree/pre-handoff/${process.pid}-11111111`;
+    git(repo, 'update-ref', deadRef, stale);
+    git(repo, 'update-ref', liveRef, stale);
+    const deadLocked = join(refDir, `${deadPid}-deadbeef.lock`);
+    const deadOrphanLock = join(refDir, `${deadPid}-cafe0000.lock`);
+    const liveLock = join(refDir, `${process.pid}-11111111.lock`);
+    writeFileSync(deadLocked, '');
+    writeFileSync(deadOrphanLock, '');
+    writeFileSync(liveLock, '');
+
+    const { code, calls, rows } = runMain(repo);
+    assert.equal(code, 0, JSON.stringify(rows));
+    assert.deepEqual(calls, [{ base: mergeBase, tip }]);
+    assert.equal(existsSync(deadLocked), false, `${repo}: dead-PID .lock next to ref should be swept`);
+    assert.equal(existsSync(deadOrphanLock), false, `${repo}: dead-PID orphaned .lock should be swept`);
+    assert.equal(existsSync(liveLock), true, `${repo}: live-PID .lock must be preserved`);
+    assert.deepEqual(
+      leftovers(repo).split('\n').filter(Boolean),
+      [liveRef],
+      `${repo}: dead-PID ref must be swept while live-PID ref stays`,
+    );
+  }
 });

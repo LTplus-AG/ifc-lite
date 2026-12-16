@@ -88,6 +88,25 @@ interface ThicknessBound {
   mm: number;
 }
 
+function sharedUnitRange(read: string, found: readonly RegExpExecArray[]): ThicknessBound[] {
+  if (found.length !== 2) return [];
+  const [first, last] = found;
+  const unit = last[2];
+  if (first[2] || first[3] || !unit) return [];
+
+  const before = read.slice(0, first.index);
+  const between = read.slice(first.index + first[0].length, last.index);
+  const after = read.slice(last.index + last[0].length);
+  // Interpret only a separate, unsigned pair. Other dimensions and multiplication retain their own roles.
+  if (!/^\s*[-–−]\s*$/u.test(between) || /(?:[\p{L}\p{N}.,]|[+–−-]\s*)$/u.test(before) ||
+    COMPARISON_SUFFIX.test(before) || OTHER_DIMENSION_LABEL.test(before) || TRAILING_OTHER_DIMENSION.test(after)) return [];
+
+  return [
+    { operator: '>=', mm: Number(nameNumber(first, unit).mm) },
+    { operator: '<=', mm: Number(nameNumber(last).mm) },
+  ];
+}
+
 function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[]; bounds: ThicknessBound[]; unitless: boolean } {
   // Negations are scoped to their clauses, but a colon can also attach a dimension label to its value.
   const text = parts.map((part) => {
@@ -103,8 +122,9 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const unit = nominalUnit ?? toleranceUnit;
     return unit ? `${nominal} ${unit}` : measurement;
   }));
+  const bounds = sharedUnitRange(read, found);
+  if (bounds.length > 0) return { explicit: [], inferred: [], bounds, unitless: false };
   const explicit: string[] = [];
-  const bounds: ThicknessBound[] = [];
   let lastBound: RegExpExecArray | undefined;
   let unitless = false;
   for (const [i, m] of found.entries()) {

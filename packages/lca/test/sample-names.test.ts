@@ -194,6 +194,19 @@ describe('sample material names (#13669, #13691)', () => {
     });
   });
 
+  it('compares an isolated slab range with a shared trailing unit (#13751)', async () => {
+    const conflicts = ['Granitplatte 2− 3 cm', 'Granitplatte 2-3 cm', 'Granitplatte 2 – 3 cm', 'Granitplatte 1–1,4 cm'];
+    const compatible = ['Granitplatte 1–2 cm', 'Granitplatte 1,5–2 cm', 'Granitplatte Dicke 1–2 cm'];
+    const other = [
+      'Granitplatte -2–3 cm', 'Granitplatte 2− −3 cm', 'Granitplatte -15 mm',
+      'Granitplatte 2 x 3 cm', 'Granitplatte Breite 2–3 cm', 'Granitplatte 2–3 cm wide',
+    ];
+    expect(await assigned([...conflicts, ...compatible, ...other])).toEqual({
+      ...all(conflicts, null), ...all([...compatible, ...other], '11.015'),
+    });
+    expect(await assigned(['Beton C30-37', 'MDF Platte 2-3 cm'])).toEqual({ 'Beton C30-37': '01.002', 'MDF Platte 2-3 cm': '07.012' });
+  });
+
   it('treats a comparator-prefixed lone length as a bound only when it can be thickness (#13751)', async () => {
     const conflicts = ['Granite slab >15 mm', 'Granite slab ≤14 mm', 'Granite slab >15 mm thick'];
     const compatible = ['Granite slab >=15 mm', 'Granite slab >14 mm', 'Granite slab <20 mm', 'Granite slab <20 mm thick'];
@@ -237,6 +250,7 @@ describe('sample material names (#13669, #13691)', () => {
       { de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15' },
       { de: 'Natursteinplatte Dicke ≥ 15 mm', fr: 'Dalle en pierre naturelle épaisseur ≥ 15 mm' },
       { de: 'Natursteinplatte >15 mm', fr: 'Dalle en pierre naturelle >15 mm' },
+      { de: 'Natursteinplatte 1–2 cm', fr: 'Dalle en pierre naturelle 1–2 cm' },
       { de: 'Natursteinplatte', fr: 'Dalle en pierre naturelle' },
     ]) {
       const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
@@ -657,7 +671,7 @@ describe('sample material names (#13669, #13691)', () => {
       // Opus and Astra on a28d8566f1: Revit `Category:Type:id` wrappers, a dimension before a symbol or fire class, `ep` before a number.
       'Casework:MDF board:123456': '07.012', 'Furniture:MDF:123456': '07.012', 'Basic Wall:MDF Partition:123456': '07.012', 'Möbel: MDF': '07.012',
       'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=15 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
-      'Granitplatte ep 1,5 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
+      'Granitplatte ep 1,5 cm': '11.015', 'Granitplatte 1\u2212 2 cm': '11.015',
       // Opus and Astra on 715ad158c7: trademark signs, spelled-out levels, Revit categories and families, IFC layers, type marks, MDF
       // treatments and uses, Italian boards, engineering units.
       'MDF™ Platte 19 mm': '07.012', 'Erdgeschoss:MDF Platte': '07.012', '1. Obergeschoss:MDF Platte': '07.012', 'Rez-de-chaussée:Panneau MDF': '07.012',

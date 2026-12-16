@@ -71,6 +71,7 @@ export function captureUiSnapshot(store: ViewerStoreApi): UiSnapshot {
     activeLensId: s.activeLensId,
     ribbonTab: s.ribbonTab,
     ribbonCollapsed: s.ribbonCollapsed,
+    clashListOnly: s.clashListOnly,
     camera: s.cameraCallbacks.getViewpoint?.() ?? null,
     modelIdsAtStart: [...s.models.keys()],
   };
@@ -242,6 +243,11 @@ export function restoreUiSnapshot(
   // someone who keeps it collapsed.
   if (!keep.has('ribbonCollapsed') && store.getState().ribbonCollapsed !== snapshot.ribbonCollapsed) {
     store.setState({ ribbonCollapsed: snapshot.ribbonCollapsed });
+  }
+  // Clash tour steps leave list-only without saving it; put the live value back
+  // so the panel opens as the user left it for the rest of the session.
+  if (!keep.has('clashListOnly') && store.getState().clashListOnly !== snapshot.clashListOnly) {
+    s.setClashListOnly(snapshot.clashListOnly, { persist: false });
   }
 
   // Sidebar mode + collapse flags LAST, after showWorkspacePanel and the

@@ -19,6 +19,7 @@ import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
 import { CLASH_TOUR } from '@/lib/tours/tours/clash';
 import { createClashSlice } from '@/store/slices/clashSlice';
+import { captureUiSnapshot, restoreUiSnapshot } from '@/lib/tours/snapshot';
 import { ClashPanel } from './ClashPanel.js';
 
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 800, configurable: true });
@@ -217,6 +218,21 @@ describe('Clash panel list-only mode', () => {
     assert.match(text(ui.querySelector('[data-clash-list-only]')!), /1 excluded/);
   });
 
+  it('keeps the excluded count out of the part of the line a narrow panel truncates', async () => {
+    const ui = await mount({
+      clashExclusions: [typeAnyExclusion('IfcWall')], clashSuppressedCount: 1,
+      clashHideTouching: true, clashStatusFilter: new Set(['open']),
+    });
+    click(listOnlyButton(ui)!);
+    const bar = ui.querySelector('[data-clash-list-only]')!;
+    const truncating = [...bar.querySelectorAll('.truncate')];
+    assert.ok(truncating.length > 0, 'the counts and filters still truncate');
+    assert.ok(truncating.every((el) => !/excluded/.test(el.textContent ?? '')), 'the count is not in a truncating span');
+    const own = bar.querySelector('[data-clash-list-only-excluded]');
+    assert.match(own?.textContent ?? '', /1 excluded/);
+    assert.match(own?.className ?? '', /shrink-0/, 'and it does not shrink');
+  });
+
   it('reads the saved choice when the store is created, as on a reload', () => {
     const fresh = () => createClashSlice(() => {}, () => ({}) as never, {} as never).clashListOnly;
     globalThis.localStorage.setItem('ifc-lite:clash:list-only', '1');
@@ -251,6 +267,17 @@ describe('Clash tour reaches controls the panel folds', () => {
     await step('focus-mode')?.prepare?.(useViewerStore);
     assert.equal(useViewerStore.getState().clashListOnly, false, 'the tour still reveals the controls');
     assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1', 'the next visit opens list-only again');
+  });
+
+  it('puts list-only back when the tour ends', async () => {
+    globalThis.localStorage.setItem('ifc-lite:clash:list-only', '1');
+    useViewerStore.setState({ clashResult: RESULT, clashListOnly: true, clashOpenSection: null });
+    const snapshot = captureUiSnapshot(useViewerStore);
+    await step('read-summary')?.prepare?.(useViewerStore);
+    assert.equal(useViewerStore.getState().clashListOnly, false);
+    restoreUiSnapshot(useViewerStore, snapshot);
+    assert.equal(useViewerStore.getState().clashListOnly, true, 'reopening the panel this session shows list-only again');
+    assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1');
   });
 
   it('leaves list-only for the summary step, and opens Detection for a re-run', async () => {

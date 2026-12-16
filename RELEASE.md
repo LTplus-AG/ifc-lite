@@ -123,7 +123,8 @@ approvals and reconcile any outstanding releases before landing this change.
    package), in that order. The metadata check complements independent
    attestation verification. Repeat steps 2–4 with phase `continue` and
    fresh approvals covering the remaining 40 approved archives, ten crates,
-   package tags on H and root and server releases on V. Require npm, semver,
+   all 47 package tags on H (including the seven prerequisites), and root
+   and server releases on V. Require npm, semver,
    crates and scaffold verification. Recheck the server binaries and checksums
    separately after the sidecar builds.
 

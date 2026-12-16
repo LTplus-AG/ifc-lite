@@ -296,11 +296,13 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   assert.deepEqual(writes, []);
   releaseTags(b, () => {}, resolve, invoke, readRef);
   assert.equal(writes.length, 3);
-  const args = writes[0][1];
-  assert.equal(args.at(-43), 'origin');
-  const refs = args.slice(-42);
-  assert.deepEqual(refs.slice(0, -2), remaining.map(row => head + ':refs/tags/' + row.name + '@' + row.version));
-  assert.deepEqual(refs.slice(-2), ['v17.1.0', 'server-v4.2.4'].map(tag => train.versionCommit + ':refs/tags/' + tag));
+  const packages = train.npm.map(row => 'refs/tags/' + row.name + '@' + row.version);
+  const releases = ['refs/tags/v17.1.0', 'refs/tags/server-v4.2.4'];
+  assert.equal(packages.length, 47);
+  assert.deepEqual(writes[0], ['git', ['push', '--atomic',
+    ...[...packages, ...releases].map(ref => '--force-with-lease=' + ref + ':'),
+    'origin', ...packages.map(ref => head + ':' + ref),
+    ...releases.map(ref => train.versionCommit + ':' + ref)]]);
   assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0', 'server-v4.2.4']);
 });
 

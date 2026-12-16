@@ -1361,13 +1361,13 @@ jobs:
         run: pnpm changeset publish --from-pack-dir "${RUNNER_TEMP}/nightly/packs" --no-git-tag
 
   report-nightly-failure:
-    needs: [nightly]
-    if: always() && github.event_name == 'schedule' && (needs.nightly.result == 'failure' || needs.nightly.result == 'cancelled')
+    needs: [route, nightly]
+    if: always() && github.event_name == 'schedule' && (needs.route.result != 'success' || needs.nightly.result != 'success')
     uses: ./.github/workflows/report-scheduled-failure.yml
     with:
       workflow_name: Release (nightly)
-      jobs: nightly
-      result: ${{ needs.nightly.result }}
+      jobs: route, nightly
+      result: route=${{ needs.route.result }}, nightly=${{ needs.nightly.result }}
     permissions:
       actions: read
       contents: read

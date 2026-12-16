@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { authorize, classify, command, digest, dispatch, source, train } from './lib/recovery-authority.mjs';
 import { archiveIntegrities, inspectPlan, metadata, noTags, openReceipt, publishBatches,
-  remaining, reviewPacks } from './lib/recovery-artifacts.mjs';
+  reviewPacks } from './lib/recovery-artifacts.mjs';
 import { resolveVersionCommit } from './release-tag-commit.mjs';
 import { parseTokenMintedAtMs, publishAllCrates } from './release-crates.mjs';
 
@@ -65,7 +65,8 @@ export function releaseTags(binding, guard, resolve = resolveVersionCommit, publ
   assert.equal(binding.phase, 'continue');
   const root = 'v' + train.root;
   const server = 'server-v' + train.serverBin;
-  const tags = new Map(remaining.map(row => [row.name + '@' + row.version, binding.head]));
+  // Bootstrap and the manual first publish leave all seven prerequisite tags for this step.
+  const tags = new Map(train.npm.map(row => [row.name + '@' + row.version, binding.head]));
   tags.set(root, resolve(process.cwd(), 'package.json', train.root));
   tags.set(server, resolve(process.cwd(), 'packages/server-bin/package.json', train.serverBin));
   for (const tag of [root, server]) assert.equal(tags.get(tag), train.versionCommit, 'wrong version commit');

@@ -519,6 +519,17 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   for (const job of ['verify-npm-publish', 'verify-crates-publish']) assert.match(release.jobs[job].if, /github\.event_name == 'push'/, job);
 });
 
+test('#13830: scheduled failures are reported even when routing skips the nightly job', () => {
+  const report = release.jobs['report-nightly-failure'];
+  assert.equal(nightlyJob.needs, 'route');
+  assert.deepEqual(report.needs, ['route', 'nightly']);
+  assert.equal(report.uses, './.github/workflows/report-scheduled-failure.yml');
+  assert.equal(report.if, "always() && github.event_name == 'schedule' && (needs.route.result != 'success' || needs.nightly.result != 'success')");
+  assert.equal(report.with.jobs, 'route, nightly');
+  // oxlint-disable-next-line no-template-curly-in-string -- GitHub Actions expressions
+  assert.equal(report.with.result, 'route=${{ needs.route.result }}, nightly=${{ needs.nightly.result }}');
+});
+
 test('WIRING: the nightly publishes the vetted pack to nightly, with provenance, and never pushes or tags', () => {
   const runs = nightlyJob.steps.map((s) => s.run ?? '').join('\n');
   const vet = step('Version, plan and vet the snapshot').run;

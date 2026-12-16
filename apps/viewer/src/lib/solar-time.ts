@@ -209,13 +209,16 @@ export function advanceSolarYear(clock: StudyClock, ms: number, days: number, ti
   const exact = clock.compose(utcClock.date(target), time);
   if (exact !== null) return exact;
 
-  // Find the next valid wall-clock minute. Check hours first so a skipped
+  // Search in playback order so a skipped date cannot send reverse playback
+  // back to its starting instant. Check hours first so a skipped
   // calendar date does not require composing all 1,440 missing minutes.
+  const tick = days < 0 ? -MS_PER_MIN : MS_PER_MIN;
   const wallTime = Date.parse(`${utcClock.date(target)}T${time}:00Z`);
   for (let hours = 1; hours <= 48; hours++) {
-    const probe = wallTime + hours * 60 * MS_PER_MIN;
+    const probe = wallTime + hours * 60 * tick;
     if (clock.compose(utcClock.date(probe), utcClock.time(probe)) === null) continue;
-    for (let minute = probe - 59 * MS_PER_MIN; minute <= probe; minute += MS_PER_MIN) {
+    for (let offset = 59; offset >= 0; offset--) {
+      const minute = probe - offset * tick;
       const resolved = clock.compose(utcClock.date(minute), utcClock.time(minute));
       if (resolved !== null) return resolved;
     }

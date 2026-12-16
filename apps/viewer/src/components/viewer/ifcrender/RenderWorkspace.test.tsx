@@ -183,16 +183,28 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     assert.match(ui.textContent ?? '', /Warm timber/);
     assert.equal(ui.querySelector('input[type=password]'), null);
     const imported = new File([Uint8Array.from(Buffer.from(png, 'base64'))], 'private-result.png', { type: 'image/png' });
-    for (const kind of ['paste', 'drop']) {
+    // #13861: a drop can omit MIME metadata. Only real PNG/JPEG bytes should reach Results.
+    const untyped = new File([Uint8Array.from(Buffer.from(png, 'base64'))], 'untyped.png');
+    assert.equal(untyped.type, '');
+    for (const [kind, file, valid] of [
+      ['paste', imported, true],
+      ['drop', new File(['invalid'], 'broken.png'), false],
+      ['drop', untyped, true],
+    ] as const) {
       const zone = [...ui.querySelectorAll('button')].find(node => node.textContent?.startsWith('Import generated image'));
       assert.ok(zone);
       const event = new window.Event(kind, { bubbles: true, cancelable: true });
-      Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files: [imported] } });
+      Object.defineProperty(event, kind === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files: [file] } });
       await act(async () => {
         zone.dispatchEvent(event);
         await setImmediate();
       });
       assert.ok(event.defaultPrevented);
+      if (!valid) {
+        assert.equal(button(ui, 'AI Generate').getAttribute('aria-selected'), 'true');
+        assert.match(ui.querySelector('[role=alert]')?.textContent ?? '', /valid PNG or JPEG/);
+        continue;
+      }
       assert.equal(button(ui, 'Results').getAttribute('aria-selected'), 'true');
       mouseDown(button(ui, 'AI Generate'));
     }

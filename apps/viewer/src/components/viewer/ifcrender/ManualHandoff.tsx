@@ -69,7 +69,8 @@ export function ManualHandoff({ prompt, images, instructions, onImport }: {
   function receive(incoming: FileList) {
     setCopied(undefined);
     setStatus('');
-    if (incoming.length === 1 && ['image/jpeg', 'image/png'].includes(incoming[0].type)) onImport(incoming[0]);
+    // File.type can be empty on drop. Use the picker's byte and size checks.
+    if (incoming.length === 1) onImport(incoming[0]);
     else setStatus(t('ifcrender.oneImage'));
   }
   return <section className="space-y-3">

@@ -48,7 +48,7 @@ describe('review topics route', () => {
   let reviewId = '';
 
   beforeAll(async () => {
-    handle = await startCollabServer({ port: 0, layerRegistry: { store: new FsLayerRegistry(dir) } });
+    handle = await startCollabServer({ port: 0, layerRegistry: { store: new FsLayerRegistry(dir) }, authorizeRegistry: null });
     const port = (handle.httpServer.address() as { port: number }).port;
     api = `http://127.0.0.1:${port}/api/v1`;
 
@@ -136,6 +136,7 @@ describe('review topics reviewer gate', () => {
     const handle = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       // Identity = the bearer token itself, so tests can act as different
       // principals without a real auth provider.
       authenticate: (token) => (token ? { userId: token, role: 'editor' } : null),

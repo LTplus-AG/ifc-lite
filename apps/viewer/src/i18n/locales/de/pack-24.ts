@@ -7,6 +7,7 @@ import type { Catalogue } from '../../registry';
 export const pack24De = {
   'layersPanel.checkEvidence.loading': 'Nachweise werden abgerufen …',
   'layersPanel.checkEvidence.offline': 'Einen Collab-Server verbinden, um Nachweise abzurufen.',
+  'layersPanel.registryUnavailable': 'Die Layer-Registry ist nicht verfügbar.',
   'layersPanel.checkEvidence.missing': 'Nachweise nicht in der Registry (der Digest bleibt überprüfbar).',
   'layersPanel.checkEvidence.summary': {
     one: '{failed}/{total} Spezifikationen nicht bestanden, {count} Entitätsfehler',

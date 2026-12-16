@@ -18,7 +18,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { Download } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { LayerRegistryClient } from '@/lib/layers/registry-client';
+import { LayerRegistryClient, RegistryError } from '@/lib/layers/registry-client';
 import { downloadBlob } from '@/lib/export/download';
 
 interface ReportEntity {
@@ -55,6 +55,7 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
   const [state, setState] = useState<
     | { kind: 'loading' }
     | { kind: 'offline' }
+    | { kind: 'registry-unavailable' }
     | { kind: 'missing' }
     | { kind: 'error'; message: string }
     | { kind: 'loaded'; raw: string; parsed: IdsReportJson | null }
@@ -81,7 +82,12 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
         setState({ kind: 'loaded', raw, parsed });
       })
       .catch((err: unknown) => {
-        if (!cancelled) setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+        if (cancelled) return;
+        if (err instanceof RegistryError && err.status === 401) {
+          setState({ kind: 'registry-unavailable' });
+        } else {
+          setState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+        }
       });
     return () => {
       cancelled = true;
@@ -109,6 +115,9 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
   }
   if (state.kind === 'offline') {
     return <p className="text-2xs text-muted-foreground">{t('layersPanel.checkEvidence.offline')}</p>;
+  }
+  if (state.kind === 'registry-unavailable') {
+    return <p className="text-2xs text-muted-foreground">{t('layersPanel.registryUnavailable')}</p>;
   }
   if (state.kind === 'missing') {
     return <p className="text-2xs text-muted-foreground">{t('layersPanel.checkEvidence.missing')}</p>;

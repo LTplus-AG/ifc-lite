@@ -2,12 +2,24 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Blob and layer-registry authorizers derived from the websocket `authenticate` hook. */
+/** HTTP credential policies for blob and registry requests. */
+
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 import { canWrite, type AuthenticateFn, type Principal } from './auth.js';
 import { BLOB_AUTH_ROOM, REGISTRY_AUTH_ROOM } from './room-token.js';
 import type { BlobAuthorizeFn } from './blob-route.js';
 import type { RegistryAuthorizeFn } from './layer-registry-route.js';
+
+/** Authorize the standalone registry with a dedicated operator credential. */
+export function makeRegistryOperatorAuthorizer(secret: string): RegistryAuthorizeFn {
+  const expected = createHash('sha256').update(secret).digest();
+  return (token) => {
+    if (!token) return null;
+    const presented = createHash('sha256').update(token).digest();
+    return timingSafeEqual(expected, presented) ? { userId: 'registry-operator', role: 'admin' } : null;
+  };
+}
 
 /**
  * Derive a registry authorizer from the websocket `authenticate` hook —

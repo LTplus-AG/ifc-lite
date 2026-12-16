@@ -319,3 +319,45 @@ describe('LayerMergeSection: a late merge preview', () => {
     assert.equal(errorToasts(), 0, 'stale preview error toast must not fire after pair change');
   });
 });
+
+it('retains the current registry target when an older token is refused (#13705)', async () => {
+  const store = await getBrowserLayerStore();
+  const candidate = layer('late registry refusal');
+  store.storeLayer(candidate);
+  const staleRefs = deferred<Response>();
+  const freshRefs = deferred<Response>();
+  const requests: string[] = [];
+  const previews: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/refs')) {
+      const token = new Headers(init?.headers).get('authorization');
+      requests.push(token ?? '');
+      return token === 'Bearer old' ? staleRefs.promise : freshRefs.promise;
+    }
+    if (url.endsWith('/merge')) previews.push(url);
+    return jsonResponse({ status: 'preview', layers: [] });
+  };
+
+  useViewerStore.setState({ collabSelfToken: 'old' });
+  const ui = render(<LayerMergeSection />);
+  await settle();
+  act(() => useViewerStore.setState({ collabSelfToken: 'new' }));
+  await settle();
+  assert.deepEqual(requests, ['Bearer old', 'Bearer new']);
+  freshRefs.resolve(jsonResponse({ refs: { main: { layers: [] } } }));
+  await settle();
+  act(() => useLayerAutomationReview.setState({ candidate: review(`r${reviewSeq++}`, candidate.header.id, 'main') }));
+  await settle();
+  staleRefs.resolve(new Response('Unauthorized', { status: 401 }));
+  await settle();
+
+  const preview = [...ui.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === resolve('layersPanel.merge.previewButton').trim(),
+  );
+  assert.ok(preview);
+  act(() => preview.click());
+  await settle();
+  assert.deepEqual(previews, ['http://registry.test/api/v1/refs/main/merge']);
+  assert.equal(ui.textContent?.includes(resolve('layersPanel.registryUnavailable')), false);
+});

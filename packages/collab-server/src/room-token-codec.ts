@@ -4,8 +4,8 @@
 
 /**
  * The HS256 room-token codec: claims, signing and verification. Split out of
- * `room-token.ts`, which keeps the websocket authenticator, the reserved
- * auth rooms and the HTTP mint route, and re-exports the public codec API.
+ * `room-token.ts`, which keeps the websocket authenticator and HTTP mint
+ * route, and re-exports the public codec API.
  */
 
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -21,6 +21,27 @@ export const VALID_ROLES: ReadonlySet<string> = new Set([
 
 export const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 export const DEFAULT_CLOCK_TOLERANCE_SEC = 30; // sec; reused by principal-expiry.ts
+
+/**
+ * Pseudo-room scope handed to `authenticate` for blob requests. Blobs are
+ * content-addressed and not room-scoped, but reusing the WS `authenticate`
+ * hook keeps the credential scheme identical. Custom authenticators that
+ * key off roomId see this sentinel and can grant/deny blob access
+ * explicitly.
+ */
+export const BLOB_AUTH_ROOM = '__blobs__';
+
+/** Room key used by the opt-in derived registry authorizer. */
+export const REGISTRY_AUTH_ROOM = '__layer_registry__';
+
+/**
+ * Whether `roomId` is one of the pseudo-rooms above. A room token for one of
+ * these names could be confused with an HTTP credential, so room tokens
+ * are never minted or accepted for them.
+ */
+export function isReservedAuthRoom(roomId: string): boolean {
+  return roomId === BLOB_AUTH_ROOM || roomId === REGISTRY_AUTH_ROOM;
+}
 
 export interface RoomTokenClaims {
   /** Room id this token grants access to. */
@@ -80,6 +101,7 @@ export function signRoomToken(opts: SignRoomTokenOptions): string {
     throw new Error(`signRoomToken: invalid role "${opts.role}"`);
   }
   if (!opts.roomId) throw new Error('signRoomToken: roomId is required');
+  if (isReservedAuthRoom(opts.roomId)) throw new Error('signRoomToken: roomId is reserved');
   if (!opts.secret) throw new Error('signRoomToken: secret is required');
 
   const nowSec = Math.floor((opts.now ? opts.now() : Date.now()) / 1000);
@@ -147,7 +169,7 @@ export function verifyRoomToken(token: string, opts: VerifyRoomTokenOptions): Ro
   }
 
   // Structural + role validation.
-  if (!hasRequiredClaims(claims)) return null;
+  if (!hasRequiredClaims(claims) || isReservedAuthRoom(claims.room)) return null;
 
   const nowSec = Math.floor((opts.now ? opts.now() : Date.now()) / 1000);
   const tolerance = opts.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC;

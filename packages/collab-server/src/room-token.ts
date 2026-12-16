@@ -24,6 +24,7 @@ import type * as http from 'node:http';
 import type { AuthenticateFn, Principal, Role } from './auth.js';
 import {
   DEFAULT_TTL_SECONDS,
+  isReservedAuthRoom,
   signRoomToken,
   VALID_ROLES,
   verifyRoomToken,
@@ -33,7 +34,10 @@ import {
 
 // The HS256 codec lives in room-token-codec.ts; re-exported so this stays the one import path.
 export {
+  BLOB_AUTH_ROOM,
+  REGISTRY_AUTH_ROOM,
   DEFAULT_CLOCK_TOLERANCE_SEC,
+  isReservedAuthRoom,
   signRoomToken,
   verifyRoomToken,
   type RoomTokenClaims,
@@ -54,27 +58,6 @@ export interface RoomTokenAuthenticatorOptions {
    * token's role, expiry, and `{ jti, room }` audit metadata.
    */
   principalFor?: (claims: RoomTokenClaims) => Principal;
-}
-
-/**
- * Pseudo-room scope handed to `authenticate` for blob requests. Blobs are
- * content-addressed and not room-scoped, but reusing the WS `authenticate`
- * hook keeps the credential scheme identical. Custom authenticators that
- * key off roomId see this sentinel and can grant/deny blob access
- * explicitly.
- */
-export const BLOB_AUTH_ROOM = '__blobs__';
-
-/** Room key the default registry authorizer authenticates against. */
-export const REGISTRY_AUTH_ROOM = '__layer_registry__';
-
-/**
- * Whether `roomId` is one of the pseudo-rooms above. A room token for one of
- * these names would double as a blob or registry credential under the default
- * authorizers, so room tokens are never minted or accepted for them.
- */
-export function isReservedAuthRoom(roomId: string): boolean {
-  return roomId === BLOB_AUTH_ROOM || roomId === REGISTRY_AUTH_ROOM;
 }
 
 /**

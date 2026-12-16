@@ -8,6 +8,7 @@ export const pack34En = {
   // LayerCheckEvidence
   'layersPanel.checkEvidence.loading': 'Fetching evidence…',
   'layersPanel.checkEvidence.offline': 'Connect a collab server to fetch evidence.',
+  'layersPanel.registryUnavailable': 'Layer registry is unavailable.',
   'layersPanel.checkEvidence.missing': 'Evidence not on the registry (digest stays verifiable).',
   'layersPanel.checkEvidence.summary': {
     one: '{failed}/{total} specs failing, {count} entity failure',

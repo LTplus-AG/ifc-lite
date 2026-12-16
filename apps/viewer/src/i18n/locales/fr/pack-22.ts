@@ -8,6 +8,7 @@ export const pack22Fr = {
   // LayerCheckEvidence
   'layersPanel.checkEvidence.loading': 'Récupération des preuves…',
   'layersPanel.checkEvidence.offline': 'Connectez un serveur collaboratif pour récupérer les preuves.',
+  'layersPanel.registryUnavailable': 'Le registre de couches est indisponible.',
   'layersPanel.checkEvidence.missing': 'Preuves absentes du registre (l’empreinte reste vérifiable).',
   'layersPanel.checkEvidence.summary': {
     one: '{failed}/{total} spécifications non conformes, {count} non-conformité d’entité',

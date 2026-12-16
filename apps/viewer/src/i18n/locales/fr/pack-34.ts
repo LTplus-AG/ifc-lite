@@ -256,6 +256,7 @@ export const pack34Fr = {
   "semantic.dictionaryRetention": "Les relations de dictionnaire non prises en charge restent dans l'entrée source. Exportez cette entrée pour les conserver ; les profils générés contiennent le sous-ensemble pris en charge.",
   "settings.description": "Enregistrés dans ce navigateur.",
   "settings.sections.general": "Général",
+  "settings.sections.api-keys": "Clés API",
   "settings.sections.display": "Affichage",
   "settings.sections.performance": "Performances",
   "settings.sections.privacy": "Confidentialité",

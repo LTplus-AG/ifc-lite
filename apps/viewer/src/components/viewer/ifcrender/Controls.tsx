@@ -2,13 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useId, useState, type Ref } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, Download } from 'lucide-react';
-import { DISCLOSURE_GROUP, DisclosureSummary } from '@/components/ui/disclosure';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { downloadBlob } from '@/lib/export/download';
 import type { PreparedImage } from '@/lib/ifcrender/images';
@@ -92,29 +90,4 @@ export function ProjectLimits() {
   return <a href="https://aistudio.google.com/rate-limit" className="underline underline-offset-2" target="_blank" rel="noreferrer">
     {t('ifcrender.projectLimits')} ↗
   </a>;
-}
-
-export function KeyField({ value, change, inputRef }: {
-  value: string; change: (value: string) => void; inputRef: Ref<HTMLInputElement>;
-}) {
-  const { t } = useTranslation();
-  return <div className="space-y-2 text-xs">
-    <div className="flex items-end gap-2">
-      <Field label={t('ifcrender.geminiApiKeyThisTab')} className="min-w-0 flex-1" labelClassName="text-xs">
-        <Input ref={inputRef} className="ph-no-capture scroll-mt-16" type="password" autoComplete="off" spellCheck={false}
-          value={value} onChange={e => change(e.target.value)} />
-      </Field>
-      <Button variant="outline" size="sm" onClick={() => change('')} disabled={!value}>{t('ifcrender.clear')}</Button>
-    </div>
-    <div className="flex flex-wrap gap-3">
-      <a href="https://aistudio.google.com/api-keys" className="underline" target="_blank" rel="noreferrer">{t('ifcrender.getAKey')} ↗</a>
-      <ProjectLimits />
-      <a href="https://ai.google.dev/gemini-api/docs/pricing" className="underline" target="_blank" rel="noreferrer">{t('ifcrender.googlePricing')} ↗</a>
-    </div>
-    <details className={DISCLOSURE_GROUP}>
-      <DisclosureSummary className="text-muted-foreground">{t('ifcrender.keyHelp')}</DisclosureSummary>
-      <p className="pt-1 leading-relaxed text-muted-foreground">{t('ifcrender.useARestrictedKeyOn')}
-        <a href="https://developers.google.com/profile/help/benefits" className="underline" target="_blank" rel="noreferrer">{t('ifcrender.developerCredits')} ↗</a>.</p>
-    </details>
-  </div>;
 }

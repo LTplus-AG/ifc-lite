@@ -1,6 +1,6 @@
 # Contextual viewer assistant
 
-For models that require your own credentials, open the chat key settings and
+For models that require your own credentials, open **Settings → API keys**, select the provider and
 paste a key from the provider's API console. Anthropic keys are recognized by
 the `sk-ant-` prefix; the viewer does not require a particular key version.
 Personal and service-account keys scoped to one workspace need only the key.

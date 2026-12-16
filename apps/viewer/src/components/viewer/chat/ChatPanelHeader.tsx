@@ -20,7 +20,6 @@ interface ChatPanelHeaderProps {
   autoExecute: boolean;
   needsByokKey: boolean;
   needsAnthropicKey: boolean;
-  byokModalOpen: boolean;
   showClearConfirm: boolean;
   onClearClick: () => void;
   onConfirmClear: () => void;
@@ -39,7 +38,6 @@ export function ChatPanelHeader({
   autoExecute,
   needsByokKey,
   needsAnthropicKey,
-  byokModalOpen,
   showClearConfirm,
   onClearClick,
   onConfirmClear,
@@ -105,7 +103,7 @@ export function ChatPanelHeader({
         )}
       </div>
 
-      {needsByokKey && !byokModalOpen && (
+      {needsByokKey && (
         <Button
           type="button"
           variant="ghost"

@@ -73,6 +73,7 @@ export const commandPaletteEn = {
   "commandPalette.availability.retainedReport": "Load a model with a retained geometry report in a supported build.",
 
   "commandPalette.paths.settings.general": "Settings General → theme, hover helpers, IFC federation, LandXML georeferencing",
+  "commandPalette.paths.settings.api-keys": "Settings → API keys · Gemini · Anthropic · OpenAI",
   "commandPalette.paths.settings.display": "Settings Display → navigation preset Default Navisworks Trackpad, SpaceMouse, performance statistics",
   "commandPalette.paths.settings.performance": "Settings Performance → worker overrides, workers tier, reset overrides; kernel only in supported builds",
   "commandPalette.paths.settings.collaboration": "Settings Collaboration → display name, save name",

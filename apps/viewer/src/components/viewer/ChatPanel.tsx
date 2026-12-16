@@ -15,7 +15,6 @@ import { PromoteToolDialog } from '@/components/extensions/PromoteToolDialog';
 import { useTranslation } from '@/i18n';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { isFeatureEnabled } from '@/lib/features';
-import type { BYOKProvider } from '@/lib/llm/clipboard-detect';
 import { getModelById } from '@/lib/llm/models';
 import { LLM_PROXY_URL } from '@/lib/llm/request-service';
 import { currentScriptTask } from '@/lib/llm/script-task';
@@ -23,7 +22,7 @@ import type { UsageInfo } from '@/lib/llm/stream-client';
 import { fetchUsageSnapshot } from '@/lib/llm/usage-quota';
 import { hasAnthropicKey, hasOpenaiKey, subscribeApiKeys } from '@/services/api-keys';
 import { useViewerStore } from '@/store';
-import { ByokKeyModal } from './chat/ByokKeyModal';
+import { openApiKeys as openByokModal } from '@/lib/settings/open-settings';
 import { ChatComposer } from './chat/ChatComposer';
 import { ChatMessageStream } from './chat/ChatMessageStream';
 import { ChatPanelHeader } from './chat/ChatPanelHeader';
@@ -75,9 +74,6 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
     return subscribeApiKeys(refresh);
   }, [setChatHasByokKey]);
 
-  const [byokModal, setByokModal] = useState<{ open: boolean; provider: BYOKProvider }>({ open: false, provider: 'anthropic' });
-  const openByokModal = useCallback((provider: BYOKProvider) => setByokModal({ open: true, provider }), []);
-  const closeByokModal = useCallback(() => setByokModal((s) => ({ ...s, open: false })), []);
 
   const [inputText, setInputText] = useState('');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -229,7 +225,7 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
   useEffect(() => {
     if (needsByokKey && !prevNeedsByokRef.current) openByokModal(needsAnthropicKey ? 'anthropic' : 'openai');
     prevNeedsByokRef.current = needsByokKey;
-  }, [needsByokKey, needsAnthropicKey, openByokModal]);
+  }, [needsByokKey, needsAnthropicKey]);
 
   const handleInstallToolReady = useCallback(() => {
     if (!chatToolReady) return;
@@ -268,7 +264,6 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
         autoExecute={autoExecute}
         needsByokKey={needsByokKey}
         needsAnthropicKey={needsAnthropicKey}
-        byokModalOpen={byokModal.open}
         showClearConfirm={showClearConfirm}
         onClearClick={handleClearClick}
         onConfirmClear={confirmClear}
@@ -323,12 +318,6 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
         onContinue={handleContinue}
         onStop={handleStop}
         onSend={handleSend}
-      />
-
-      <ByokKeyModal
-        open={byokModal.open}
-        onOpenChange={(open) => (open ? openByokModal(byokModal.provider) : closeByokModal())}
-        initialProvider={byokModal.provider}
       />
     </div>
   );

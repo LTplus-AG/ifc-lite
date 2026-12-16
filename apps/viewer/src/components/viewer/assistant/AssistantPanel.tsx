@@ -15,7 +15,7 @@ import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { usePanelControls } from '@/hooks/usePanelControls';
 import { ModelSelector } from '../chat/ModelSelector';
-import { ByokKeyModal } from '../chat/ByokKeyModal';
+import { openApiKeys } from '@/lib/settings/open-settings';
 import { getModelById } from '@/lib/llm/models';
 import { hasAnthropicKey, hasOpenaiKey, subscribeApiKeys } from '@/services/api-keys';
 import { useAssistant, cancelAssistant, replaceEvidence } from '@/lib/assistant/conversation';
@@ -74,7 +74,6 @@ export function AssistantPanel() {
     const draft = useAssistantDraft.getState();
     if (draft.intent && draft.intent.evidenceId !== state.snapshot?.id) useAssistantDraft.setState({ intent: null });
   }, [state.snapshot?.id]);
-  const [keysOpen, setKeysOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [attachments, setAttachments] = useState(NO_ATTACHMENTS);
@@ -157,7 +156,7 @@ export function AssistantPanel() {
           onClick={() => setRecipesOpen(open => !open)}><ListChecks className="h-4 w-4" /></IconButton>
         <IconButton label={t('assistantReuse.prefsTitle')} className="h-7 w-7" aria-pressed={prefsOpen}
           onClick={() => setPrefsOpen(open => !open)}><SlidersHorizontal className="h-4 w-4" /></IconButton>
-        <IconButton label={t('assistant.keys')} className="h-7 w-7" onClick={() => setKeysOpen(true)}><Key className="h-4 w-4" /></IconButton>
+        <IconButton label={t('assistant.keys')} className="h-7 w-7" onClick={() => openApiKeys(provider ?? 'anthropic')}><Key className="h-4 w-4" /></IconButton>
       </div>
     </div>
     {/* Short hosts scroll the whole panel; reserve readable space for evidence above the composer. */}
@@ -219,7 +218,7 @@ export function AssistantPanel() {
         {needsModel && t('assistant.modelHint')}
         {selected && provider && (needsKey
           ? <Button type="button" variant="outline" size="sm" className="min-h-7 h-auto w-full whitespace-normal text-xs text-foreground"
-              onClick={() => setKeysOpen(true)}>
+              onClick={() => openApiKeys(provider ?? 'anthropic')}>
               <Key className="h-3 w-3" aria-hidden="true" />{t('assistant.addProviderKey', { provider: selected.provider })}
             </Button>
           : t('assistant.providerKeySaved', { provider: selected.provider }))}
@@ -227,6 +226,5 @@ export function AssistantPanel() {
       <FreeQuotaNote model={model} proxyUrl={ASSISTANT_PROXY_URL} />
     </form>
     <AssistantAnnouncer />
-    <ByokKeyModal open={keysOpen} onOpenChange={setKeysOpen} initialProvider={provider} />
   </section>;
 }

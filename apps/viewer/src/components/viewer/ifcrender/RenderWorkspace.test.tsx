@@ -13,9 +13,11 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { resetFeaturesForTest } from '@/lib/features';
 import { publishLiveStatus, readLiveStatus } from '@/lib/photoreal/photoreal-state';
 import { useViewerStore } from '@/store';
+import { SettingsDialogHost } from '../settings/SettingsDialog';
+import { openSettings } from '@/lib/settings/open-settings';
 import { RenderPanel } from '../RenderPanel';
 
-afterEach(() => { cleanup(); resetFeaturesForTest(); });
+afterEach(() => { cleanup(); window.dispatchEvent(new window.Event('pagehide')); resetFeaturesForTest(); });
 
 function button(ui: HTMLElement, name: string) {
   const match = [...ui.querySelectorAll('button')].find(node => node.textContent === name);
@@ -144,7 +146,7 @@ it('reviews a real viewport capture locally and sends once only after explicit p
   });
   try {
     act(() => useViewerStore.setState(fixtureModels(fixtureModel('private-model'))));
-    const ui = render(<RenderPanel />);
+    const ui = render(<><RenderPanel /><SettingsDialogHost /></>);
     h.step();
     mouseDown(button(ui, 'AI Generate'));
     click(button(ui, 'Capture view'));
@@ -159,6 +161,13 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     assert.equal(shared.length, 0);
     assert.equal(copied.length, 0);
     assert.equal(images.length, 0);
+    // Direct generation is first and selected even before setup. Manual needs no key.
+    const methods = [...ui.querySelectorAll<HTMLInputElement>('[aria-label="Generation method"] input[type=radio]')];
+    assert.deepEqual(methods.map(input => input.value), ['api', 'app']);
+    assert.deepEqual(methods.map(input => input.checked), [true, false]);
+    assert.equal(ui.querySelector('input[type=password]'), null);
+    assert.ok(button(ui, 'Add Gemini API key'));
+    click(methods[1]);
     const promptToggle = button(ui, 'Show full prompt');
     const fullPrompt = document.getElementById(promptToggle.getAttribute('aria-controls')!);
     assert.ok(fullPrompt?.hidden);
@@ -222,13 +231,36 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     const api = [...ui.querySelectorAll('label')].find(label => label.textContent === 'Gemini API');
     assert.ok(api);
     click(api.querySelector('input')!);
-    type(ui.querySelector('input[type=password]')!, 'fake-test-key');
+    const saveKey = (value: string) => {
+      const dialog = document.querySelector<HTMLElement>('[data-settings-dialog]');
+      assert.ok(dialog);
+      assert.deepEqual([...dialog.querySelectorAll('[role=tab][aria-selected=true]')].map(tab => tab.textContent), ['API keys', 'Gemini']);
+      const input = dialog.querySelector<HTMLInputElement>('input[type=password]');
+      assert.ok(input);
+      assert.equal(input.value, '');
+      type(input, value);
+      click(button(dialog, 'Save'));
+      assert.equal(input.value, '');
+      assert.match(dialog.textContent ?? '', /Gemini API key saved/);
+      assert.doesNotMatch(localStorage.getItem('ifc-lite:api-keys:v1') ?? '', /fixture-key|fake-test-key/);
+      click(button(dialog, 'Close'));
+    };
+    click(button(ui, 'Add Gemini API key'));
+    saveKey('fake-test-key');
     const generate = button(ui, 'Generate · 1 paid request');
     assert.ok(generate.disabled);
     const consent = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('I agree'));
     assert.ok(consent);
     click(consent.querySelector('input')!);
     assert.equal(generate.disabled, false);
+    // A credential change through Settings cannot inherit approval for another project.
+    act(() => openSettings('api-keys'));
+    saveKey('rotated-fixture-key');
+    assert.equal(generate.disabled, true);
+    act(() => openSettings('api-keys'));
+    saveKey('fake-test-key');
+    assert.equal(generate.disabled, true);
+    click(consent.querySelector('input')!);
     assert.equal(sent.length, 0);
     click(generate);
     await act(async () => { await setImmediate(); });
@@ -245,10 +277,8 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     assert.ok(details && !details.open);
     assert.equal(alert.querySelector('a')?.href, 'https://aistudio.google.com/rate-limit');
     click(button(ui, 'Change key'));
-    const newKey = ui.querySelector<HTMLInputElement>('input[type=password]');
-    assert.ok(newKey && document.activeElement === newKey);
+    saveKey('another-fixture-key');
     assert.equal(ui.querySelector('[role=alert]'), null);
-    type(newKey, 'another-fixture-key');
     assert.ok(generate.disabled);
     assert.equal(sent.length, 1);
     const app = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('Gemini app'));
@@ -278,6 +308,11 @@ it('reviews a real viewport capture locally and sends once only after explicit p
     act(() => useViewerStore.setState(fixtureModels(fixtureModel('other-model'))));
     assert.equal(ui.querySelector('input[type=password]'), null);
     assert.equal(ui.querySelector('textarea')?.value, '');
+    act(() => openSettings('api-keys'));
+    const settings = document.querySelector('[data-settings-dialog]');
+    assert.match(settings?.textContent ?? '', /Gemini API key saved/);
+    act(() => window.dispatchEvent(new window.Event('pagehide')));
+    assert.doesNotMatch(settings?.textContent ?? '', /Gemini API key saved/);
   } finally {
     cleanup();
     restore();

@@ -5,6 +5,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { stubLcaEdition } from '@/test/lca-edition';
 import { act } from 'react';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { parseLocaleNumber } from '@/i18n/intlFormat';
@@ -43,6 +44,7 @@ function mount(entities = [{ expressId: 10, type: 'IfcWall' }, { expressId: 11, 
 }
 
 describe('LcaPanel with volumes (#13356)', () => {
+  stubLcaEdition();
   beforeEach(() => {
     federationRegistry.clear();
     useViewerStore.setState({ mutationVersion: 0, lcaOverrides: EMPTY_HISTORY, lcaColoursShown: false, lcaIndicator: 'gwp', geometryStreamingActive: false });

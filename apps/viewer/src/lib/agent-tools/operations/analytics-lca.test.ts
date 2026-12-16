@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { stubLcaEdition } from '@/test/lca-edition';
 import { beforeEach, describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
@@ -73,13 +74,14 @@ async function run<T = Summary>(id: string, input: unknown = {}): Promise<T> {
 const layer = () => useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID);
 
 describe('LCA operations (#13356)', () => {
+  stubLcaEdition();
   beforeEach(async () => {
     await seed();
     const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
     context = { host, commit, commitAsync: (write) => write(), ownGeometry: (work) => work(), retain: () => {}, artifacts: operationArtifacts(host, commit) };
   });
 
-  it('assesses the loaded models against the bundled KBOB edition', async () => {
+  it('assesses the loaded models against the pinned KBOB edition', async () => {
     const out = await run('lca.assess');
     assert.equal(out.dataset.source, 'kbob');
     assert.equal(out.indicator, 'gwp');
@@ -129,7 +131,7 @@ describe('LCA operations (#13356)', () => {
     await run('lca.setIndicator', { indicator: 'pe' });
     assert.deepEqual(colours(), [low, high]);
     // The wall priced as glulam: 2 m³ against the slab's 0.5 m³.
-    await run('lca.setOverride', { materialName: 'Beton', code: '07.002', quantityFactor: 1 });
+    await run('lca.setOverride', { materialName: 'Beton', code: '07.003', quantityFactor: 1 });
     assert.deepEqual(colours(), [high, low]);
     await run('lca.setColours', { shown: false });
     assert.equal(layer(), undefined);
@@ -186,15 +188,15 @@ describe('LCA operations (#13356)', () => {
     beforeCommit(() => Object.assign(indicator, { indicator: 'bogus' }));
     assert.equal((await run('lca.setIndicator', indicator)).indicator, 'pe');
     // Edited while the match awaits the dataset, before the code and name checks.
-    const override = { materialName: ' Beton ', code: '07.002', quantityFactor: 2 };
+    const override = { materialName: ' Beton ', code: '07.003', quantityFactor: 2 };
     const written = run('lca.setOverride', override);
     Object.assign(override, { materialName: 'Stahl', code: '99.999', quantityFactor: -1 });
     await written;
-    assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.002', quantityFactor: 2 }]);
+    assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.003', quantityFactor: 2 }]);
   });
 
   it('refuses an undo whose step was undone after the check (/code-review on 86f7123891)', async () => {
-    useViewerStore.getState().setLcaOverride({ materialName: 'Beton', code: '07.002' });
+    useViewerStore.getState().setLcaOverride({ materialName: 'Beton', code: '07.003' });
     beforeCommit(() => useViewerStore.getState().undoLcaOverride());
     await assert.rejects(run('lca.history', { action: 'undo' }), /nothing to undo/);
     assert.deepEqual(useViewerStore.getState().lcaOverrides.future.length, 1);

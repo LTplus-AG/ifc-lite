@@ -72,6 +72,7 @@ export function captureUiSnapshot(store: ViewerStoreApi): UiSnapshot {
     ribbonTab: s.ribbonTab,
     ribbonCollapsed: s.ribbonCollapsed,
     clashListOnly: s.clashListOnly,
+    clashOpenSection: s.clashOpenSection,
     camera: s.cameraCallbacks.getViewpoint?.() ?? null,
     modelIdsAtStart: [...s.models.keys()],
   };
@@ -248,6 +249,9 @@ export function restoreUiSnapshot(
   // so the panel opens as the user left it for the rest of the session.
   if (!keep.has('clashListOnly') && store.getState().clashListOnly !== snapshot.clashListOnly) {
     s.setClashListOnly(snapshot.clashListOnly, { persist: false });
+  }
+  if (!keep.has('clashOpenSection') && store.getState().clashOpenSection !== snapshot.clashOpenSection) {
+    s.setClashOpenSection(snapshot.clashOpenSection);
   }
 
   // Sidebar mode + collapse flags LAST, after showWorkspacePanel and the

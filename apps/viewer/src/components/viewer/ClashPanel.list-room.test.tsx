@@ -305,6 +305,15 @@ describe('Clash tour reaches controls the panel folds', () => {
     assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1');
   });
 
+  it('puts the open section back when the tour ends', async () => {
+    useViewerStore.setState({ clashResult: RESULT, clashListOnly: false, clashOpenSection: null });
+    const snapshot = captureUiSnapshot(useViewerStore);
+    await step('focus-mode')?.prepare?.(useViewerStore);
+    assert.notEqual(useViewerStore.getState().clashOpenSection, null, 'the step opens the section its anchor is in');
+    restoreUiSnapshot(useViewerStore, snapshot);
+    assert.equal(useViewerStore.getState().clashOpenSection, null, 'the list gets its height back');
+  });
+
   it('leaves list-only for the summary step, and opens Detection for a re-run', async () => {
     useViewerStore.setState({ clashResult: RESULT, clashListOnly: true, clashOpenSection: null });
     await step('read-summary')?.prepare?.(useViewerStore);

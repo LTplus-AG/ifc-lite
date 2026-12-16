@@ -10,9 +10,13 @@ of wrapping them. These checks do not raise the browser engine's capacity.
 
 ## Opening large IFC files in the web viewer
 
-Open a local STEP `.ifc` file on its own in the web viewer. At **2 GiB
-(2,147,483,648 bytes) or larger**, the viewer automatically streams it with
-the exact geometry engine. A preview can appear while the viewer indexes
+With the default **exact geometry engine**, the web viewer automatically
+streams a standalone local STEP `.ifc` file at **2 GiB (2,147,483,648 bytes)
+or larger**. If you selected the experimental retained engine, it refuses
+files at this size before reading them. Choose **Retry** to reopen the file
+with the exact engine.
+
+A preview can appear while the viewer indexes
 the rest of the file. Reopening uses a cached index while the viewer checks
 the file for changes. If it detects a change, it rebuilds the index.
 
@@ -35,7 +39,8 @@ merges do not use this route.
 Smaller files keep their normal loading behavior. To try streaming a
 smaller standalone IFC, add `?perf.unbounded=1` to the viewer URL before
 opening it. The `perf-unbounded` rollout flag also enables this option.
-Neither flag can disable automatic routing at the threshold.
+Neither flag changes the selected engine or disables automatic streaming
+at the threshold for the exact engine.
 
 ## Overview
 

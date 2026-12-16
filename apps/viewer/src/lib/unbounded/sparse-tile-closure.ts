@@ -45,10 +45,19 @@ export function scoutLookup(columns: SideData): LookupSides {
   };
 }
 
+// sparseExpand already returns ascending IDs. Preserve that buffer on the
+// normal path and sort a private copy only if a caller supplied an inversion.
+function orderedIds(ids: Uint32Array): Uint32Array {
+  for (let i = 1; i < ids.length; i++) {
+    if (ids[i]! < ids[i - 1]!) return ids.slice().sort();
+  }
+  return ids;
+}
+
 /** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
 export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
   const unique = new Map<number, EntityBlockSpan>();
-  for (const block of index.findSpansForSortedIds(ids, budget.probes)) {
+  for (const block of index.findSpansForSortedIds(orderedIds(ids), budget.probes)) {
     if (block.byteLength > MAX_INSTALL) throw new RangeError('IFC record span exceeds 4 MiB');
     if (unique.has(block.start)) continue;
     budget.bytes -= block.byteLength;

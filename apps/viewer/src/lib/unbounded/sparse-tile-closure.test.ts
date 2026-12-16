@@ -45,6 +45,19 @@ describe('sparse tile reads (#13165)', () => {
     assert.throws(() => sparseReads(index, Uint32Array.of(1), budget), /read budget/);
   });
 
+  it('keeps overlapping hits for unordered IDs without changing the input (#13165)', () => {
+    const index = blocks([[1, 2, base, 12], [2, 3, base + MiB, 20]]);
+    for (const batch of [[10, 1], [4, 1], [1, 10, 2, 2]]) {
+      const ids = Uint32Array.from(batch);
+      const expected = [{ start: base, byteLength: 12 }];
+      if (batch.includes(2)) expected.push({ start: base + MiB, byteLength: 20 });
+      const budget = { bytes: batch.includes(2) ? 32 : 12, probes: { remaining: 3 } };
+      assert.deepEqual(sparseReads(index, ids, budget), expected);
+      assert.deepEqual([...ids], batch);
+      assert.equal(budget.bytes, 0);
+    }
+  });
+
   it('visits overlapping blocks once for a batch of high express IDs (#13165)', () => {
     // The Holter fixture has wide ranges followed by thousands of narrower
     // ranges. A prefix scan for each requested ID exhausts the lookup budget.

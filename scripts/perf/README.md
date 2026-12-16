@@ -10,8 +10,9 @@ bundles left the tree in #9054.
 
 ## Local STEP streaming (#13165)
 
-The viewer streams standalone local STEP files at the whole-source WASM
-limit and above. Only smaller files need `?perf.unbounded=1` or the
+The exact engine streams standalone local STEP files at the whole-source
+WASM limit and above. The retained engine refuses oversized sources before
+loading and offers a retry with the exact engine. Only smaller files need `?perf.unbounded=1` or the
 `perf-unbounded` ramp. Keep the OPFS and WebGPU checks ahead of scene
 replacement and leave the File with the streaming session so subscribers
 cannot accidentally materialize it.

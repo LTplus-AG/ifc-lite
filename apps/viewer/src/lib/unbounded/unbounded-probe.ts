@@ -52,6 +52,7 @@ export function attachStreamingProbe(
   },
   layer: Pick<UnboundedTileLayer, 'getTileBounds'> & { getStats(): object },
   opfs: Pick<OpfsStorageClient, 'findTileForProduct' | 'flushManifest'>,
+  verified?: () => boolean,
 ) {
   if (signal.aborted || !('__hgProbe' in globalThis)) return;
   let tiles: readonly UnboundedTileMeta[] = [];
@@ -60,9 +61,11 @@ export function attachStreamingProbe(
   const host: typeof globalThis & { __ifc_lite_unbounded__?: object } = globalThis;
   // Publication finishes the load root before the benchmark observes a visible frame.
   const trace = activeLoadTrace();
+  const isPreviewValidated = () => !signal.aborted && (!warmHit || verified?.() === true);
   const handle = {
+    isPreviewValidated,
     recordFirstVisible(modelId: string, at: number) {
-      if (!signal.aborted && trace.enabled && trace.loadId === modelId && at >= trace.start) {
+      if (isPreviewValidated() && trace.enabled && trace.loadId === modelId && at >= trace.start) {
         trace.milestone('streaming.firstVisible', at - trace.start);
       }
     },

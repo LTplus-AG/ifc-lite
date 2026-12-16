@@ -85,7 +85,8 @@ export class UnboundedSessionCoordinator {
         signal.throwIfAborted();
         const store = this.dataStore = new UnboundedDataStore(file, new EntityBlockIndex(64), opfs, schema, frame.lengthScale);
         const hasPreview = preview ? this.uploadPreview(layer, preview) : false;
-        this.attach(layer, store, opfs, true);
+        let verified = false;
+        this.attach(layer, store, opfs, true, () => verified);
         const { boundsMinYup, boundsMaxYup } = result;
         callbacks.onReady({ warmHit: true, dataStore: store, hasPreview, boundsMinYup, boundsMaxYup,
           rtcZup: frame.rtcZup, needsShift: frame.needsShift });
@@ -101,7 +102,7 @@ export class UnboundedSessionCoordinator {
           this.demand = new AbortController();
           const replacement = this.layer = new UnboundedTileLayer(active);
           await this.coldStart(callbacks, fingerprint, opfs, replacement, performance.now());
-        }), callbacks);
+        }, () => { verified = true; }), callbacks);
         return store;
       }
       if (warm.hit) await opfs.invalidate(fingerprint);
@@ -149,10 +150,11 @@ export class UnboundedSessionCoordinator {
     }
   }
 
-  private attach(layer: UnboundedTileLayer, store: UnboundedDataStore, opfs: OpfsStorageClient, warm: boolean) {
+  private attach(layer: UnboundedTileLayer, store: UnboundedDataStore, opfs: OpfsStorageClient, warm: boolean,
+    verified?: () => boolean) {
     if (this.renderer.getExternalTileLayer()) throw new Error('Another streaming session is active');
     this.renderer.setExternalTileLayer(layer);
-    this.indexProbe = attachStreamingProbe(this.demand.signal, warm, store, this.renderer, layer, opfs);
+    this.indexProbe = attachStreamingProbe(this.demand.signal, warm, store, this.renderer, layer, opfs, verified);
   }
 
   private track(task: Promise<void>, callbacks: SessionCallbacks): void {

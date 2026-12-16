@@ -14,7 +14,8 @@ function streamingTrace() {
   const tracer = createLoadTracer({ enabled: true, sink: null, counters: null });
   const load = tracer.startLoad('file');
   load.finish({ loadPath: 'wasm' }); // The loader finishes at publication, before the visible frame.
-  const session = visible => ({
+  const session = (visible, isPreviewValidated = () => true) => ({
+    isPreviewValidated,
     getStats: () => ({ renderer: { visibleTriangles: visible() } }),
     recordFirstVisible(modelId, at) {
       assert.equal(modelId, load.loadId);
@@ -114,7 +115,7 @@ test('streaming clock survives a warm-index rebuild and stops on unsubscribe (#1
 test('streaming metrics require the current model trace and use the change event as origin (#13165)', t => {
   const tracer = createLoadTracer({ enabled: true, sink: null, counters: null });
   const state = { models: new Map([['picked', { isUnboundedStreaming: true, interactiveReady: true }]]) };
-  const session = {};
+  const session = { isPreviewValidated: () => true };
   const globals = {
     __benchT0: 100, __benchSettle: { change: 120, at: 210, streamPaint: 199, streamSession: session, streamModelId: 'picked' },
     __ifc_lite_viewer_store__: { getState: () => state }, __ifc_lite_unbounded__: session,
@@ -157,18 +158,35 @@ function previewClock(t, initialModels = []) {
     trace,
     notify: () => update(state),
     tick: () => { for (const cb of frames.splice(0)) cb(); },
-    publish(visible) {
-      globalThis.__ifc_lite_unbounded__ = trace.session(visible);
+    publish(visible, validated) {
+      globalThis.__ifc_lite_unbounded__ = trace.session(visible, validated);
       state.models = new Map([['file', { ifcDataStore: {}, isUnboundedStreaming: true, interactiveReady: true }]]);
       update(state);
     },
   };
 }
 
+test('a poll during revalidation keeps the original frame time if the preview survives (#13884)', t => {
+  const clock = previewClock(t);
+  let verified = false;
+  clock.publish(() => 25, () => verified);
+  clock.tick();
+  const observed = globalThis.__benchSettle.streamPaint;
+  assert.equal(interactiveProbe(1), null);
+  assert.equal(clock.trace.loads()[0].spans.length, 0);
+  verified = true;
+  clock.tick();
+  const result = interactiveProbe(1);
+  assert.equal(result.firstFrameMs, observed - result.originAbs);
+  assert.equal(clock.trace.loads()[0].spans.length, 1);
+});
+
 test('a discarded visible preview cannot supply the replacement first frame (#13884)', t => {
   const clock = previewClock(t);
-  clock.publish(() => 25);
+  clock.publish(() => 25, () => false);
   clock.tick();
+  assert.equal(interactiveProbe(1), null);
+  assert.equal(clock.trace.loads()[0].spans.length, 0);
   const stale = globalThis.__benchSettle.streamPaint;
   assert.ok(Number.isFinite(stale));
   let triangles = 0;

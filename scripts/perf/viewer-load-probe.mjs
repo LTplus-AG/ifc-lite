@@ -176,8 +176,9 @@ export function interactiveProbe(count) {
     const modelId = s.models.keys().next().value;
     const session = globalThis.__ifc_lite_unbounded__;
     if (!session || session !== st.streamSession || modelId !== st.streamModelId) return null;
-    // Milestones are write-once per load. Only commit the observed timestamp
-    // after checking the hook again, including swaps between animation frames.
+    // A visible warm preview can still be discarded. Keep its original rAF
+    // time provisional until the same session confirms the stripe hashes.
+    if (!session.isPreviewValidated?.()) return null;
     session.recordFirstVisible?.(modelId, st.streamPaint);
     const load = trace?.loads().findLast(l => l.loadId === modelId && l.start >= t0 - 50);
     const paint = load?.spans.find(sp => sp.name === 'streaming.firstVisible' && sp.milestone)?.end;

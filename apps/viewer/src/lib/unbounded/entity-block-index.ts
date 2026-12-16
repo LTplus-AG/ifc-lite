@@ -168,10 +168,7 @@ export class EntityBlockIndex {
     };
   }
 
-  /** Return all 64-bit byte spans that can contain `expressId` (typically 1 span). */
-  findSpansForId(expressId: number, probes?: { remaining: number }): EntityBlockSpan[] {
-    if (this.len === 0) return [];
-    const uid = expressId >>> 0;
+  private lastStartingBeforeOrAt(uid: number): number {
     // Upper bound: last block with minIds[i] <= uid.
     let lo = 0, hi = this.len - 1, right = -1;
     while (lo <= hi) {
@@ -179,8 +176,16 @@ export class EntityBlockIndex {
       if (this.minIds[mid]! <= uid) { right = mid; lo = mid + 1; }
       else hi = mid - 1;
     }
-    if (right < 0) return [];
+    return right;
+  }
+
+  /** Return all 64-bit byte spans that can contain `expressId` (typically 1 span). */
+  findSpansForId(expressId: number, probes?: { remaining: number }): EntityBlockSpan[] {
+    if (this.len === 0) return [];
+    const uid = expressId >>> 0;
     if (this.disjoint) {
+      const right = this.lastStartingBeforeOrAt(uid);
+      if (right < 0) return [];
       if (uid <= this.maxIds[right]!) {
         return [{ start: this.startLo[right]! + this.startHi[right]! * TWO32, byteLength: this.byteLens[right]! }];
       }
@@ -217,10 +222,40 @@ export class EntityBlockIndex {
 
   private *overlappingSpans(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<EntityBlockSpan> {
     if (!sortedIds.length || !this.len || this.prefixMaxIds[this.len - 1]! < sortedIds[0]!) return;
-    const { groupCount, maxIds } = this.lookupTree ??= this.buildLookupTree();
     const charge = () => {
       if (probes && --probes.remaining < 0) throw new RangeError('IFC block lookup budget exceeded');
     };
+    // A single overlap makes the whole index non-disjoint. When each prefix
+    // walk fits in one group's worth of blocks, use the original candidate
+    // windows, without charging for tree traversal or unrelated neighbours.
+    // Plan before yielding so a broad window can switch the entire batch to
+    // the tree. The first ID reaching a block is the only one we need to test.
+    const ends = new Int32Array(sortedIds.length);
+    let narrow = true;
+    for (let j = 0; j < sortedIds.length; j++) {
+      const id = sortedIds[j]!;
+      const right = this.lastStartingBeforeOrAt(id);
+      ends[j] = right;
+      if (right >= BLOCKS_PER_LOOKUP_GROUP && this.prefixMaxIds[right - BLOCKS_PER_LOOKUP_GROUP]! >= id) {
+        narrow = false;
+        break;
+      }
+    }
+    if (narrow) {
+      let previous = -1;
+      for (let j = 0; j < sortedIds.length; j++) {
+        const id = sortedIds[j]!;
+        for (let i = ends[j]!; i > previous && this.prefixMaxIds[i]! >= id; i--) {
+          charge();
+          if (this.maxIds[i]! >= id) {
+            yield { start: this.startLo[i]! + this.startHi[i]! * TWO32, byteLength: this.byteLens[i]! };
+          }
+        }
+        previous = ends[j]!;
+      }
+      return;
+    }
+    const { groupCount, maxIds } = this.lookupTree ??= this.buildLookupTree();
     const lowerBound = (id: number, start: number, end: number) => {
       while (start < end) {
         const mid = (start + end) >>> 1;
@@ -244,9 +279,12 @@ export class EntityBlockIndex {
         continue;
       }
       for (let i = Math.min(this.len, first + count) - 1; i >= first; i--) {
-        charge();
+        // The leaf visit already paid for up to eight range checks. Only
+        // probe blocks inside a requested prefix window, including misses.
         const hit = lowerBound(this.minIds[i]!, lower, sortedIds.length);
-        if (hit < sortedIds.length && sortedIds[hit]! <= this.maxIds[i]!) {
+        if (hit === sortedIds.length || sortedIds[hit]! > this.prefixMaxIds[i]!) continue;
+        charge();
+        if (sortedIds[hit]! <= this.maxIds[i]!) {
           yield { start: this.startLo[i]! + this.startHi[i]! * TWO32, byteLength: this.byteLens[i]! };
         }
       }

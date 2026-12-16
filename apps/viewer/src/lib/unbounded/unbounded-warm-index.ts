@@ -97,8 +97,10 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
 
 export async function revalidateWarmIndex(
   file: File, hashes: string[], signal: AbortSignal, rebuild: () => Promise<void>,
+  onVerified?: () => void,
 ): Promise<void> {
   const result = await verifyFileStripeHashes(file, hashes, () => signal.aborted);
-  if (signal.aborted || result.ok || result.reason === 'cancelled') return;
-  await rebuild();
+  if (signal.aborted) return;
+  if (result.ok) onVerified?.();
+  else if (result.reason !== 'cancelled') await rebuild();
 }

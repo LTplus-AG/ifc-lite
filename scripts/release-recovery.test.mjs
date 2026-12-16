@@ -1,0 +1,332 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// #13830. No launch of gh, pnpm, cargo, npm, or a network client.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import { batches, cohort } from './release-param-runtime.mjs';
+import { checkArtifact, checkProjection, checkProtection, digest, dispatch, pushRoute,
+  repo, source, train, trainHash, verifyWindow, windowGuard, workflow } from './lib/recovery-authority.mjs';
+import { openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
+import { crates, recover, releaseTags, verifyPublished } from './release-recovery.mjs';
+
+const head = 'a'.repeat(40);
+const tree = 'b'.repeat(40);
+const phase = 'bootstrap';
+const binding = { head, tree, train: trainHash, versionCommit: train.versionCommit, phase };
+const env = { GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
+  GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '42', GITHUB_SHA: head, GITHUB_WORKFLOW_SHA: head,
+  GITHUB_WORKFLOW_REF: repo + '/' + workflow + '@refs/heads/main', GITHUB_REF_PROTECTED: 'true',
+  RECOVERY_TARGET: [head, tree, trainHash].join(':'), RUNNER_TEMP: '/unused' };
+const review = { operation: 'review', phase, target: head, dry_run: 'false' };
+const inputs = { ...review, operation: 'execute', review_run: '41', artifact_id: '33', receipt: 'c'.repeat(64) };
+const plan = { version: 1, plan: [...batches, [cohort.at(-1)], remaining] };
+const rest = { version: 1, plan: [remaining.slice(0, 15), remaining.slice(15)] };
+const read = file => JSON.parse(readFileSync(file, 'utf8'));
+const write = (file, data) => writeFileSync(file, JSON.stringify(data));
+const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
+
+test('#13830 1–3: isolated landing only, zero changesets cannot reach a writer', () => {
+  const landing = { parents: [train.versionCommit], baseTree: train.versionTree, paths: [workflow, 'scripts/release-recovery.mjs'],
+    pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder };
+  checkProjection(landing);
+  for (const delta of [{ parents: [head] }, { parents: [train.versionCommit, head] }, { paths: [workflow] },
+    { paths: [...landing.paths, 'pnpm-lock.yaml'] }, { pending: ['late.md'] }, { root: '17.2.0' },
+    { baseTree: tree }, { dirty: 'M package.json' }, { cargo: '35.0.0' }, { crates: [] }]) {
+    assert.throws(() => checkProjection({ ...landing, ...delta }));
+  }
+  assert.equal(pushRoute(train.root, [], true), 'inert');
+  assert.equal(pushRoute(train.root, ['change.md'], true), 'refresh');
+  assert.throws(() => pushRoute(undefined, [], true));
+  assert.throws(() => pushRoute('17.2.0', [], true));
+  assert.deepEqual(jobs.route.permissions, { contents: 'read' });
+  assert.equal(jobs.release.needs, 'route');
+  for (const id of ['verify-npm-publish', 'verify-crates-publish']) {
+    const clauses = jobs[id].if.split(' && ');
+    assert.equal(clauses[2], "needs.release.result != 'skipped'");
+  }
+});
+
+test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree and train', () => {
+  assert.equal(on.workflow_dispatch.inputs.operation.default, 'nightly');
+  assert.equal(dispatch({ ...env, GITHUB_EVENT_NAME: 'schedule' }, {}), 'nightly');
+  assert.equal(dispatch(env, { operation: 'nightly', dry_run: true }), 'nightly');
+  assert.equal(dispatch(env, review), 'review');
+  assert.equal(dispatch(env, inputs), 'execute');
+  for (const bad of [{ operation: 'nightly' }, { operation: 'other' }, { dry_run: true }, { operation: 'review' },
+    { target: train.versionCommit }, { phase: '' }, { review_run: '42' }, { artifact_id: '' }, { receipt: '' }]) {
+    assert.throws(() => dispatch(env, { ...inputs, ...bad }));
+  }
+  const check = (delta, rev = head, gate = { tip: head, sha: head }) =>
+    source({ ...env, ...delta }, inputs, (_, ref) => ref === 'HEAD' ? rev : tree, () => {}, () => gate);
+  assert.deepEqual(check({}), binding);
+  for (const bad of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REF: 'refs/heads/topic' }, { GITHUB_REF_PROTECTED: 'false' },
+    { GITHUB_WORKFLOW_REF: 'other' }, { GITHUB_WORKFLOW_SHA: tree }, { GITHUB_REPOSITORY: 'fork/name' },
+    { GITHUB_SHA: tree }, { GITHUB_EVENT_NAME: 'push' }, { RECOVERY_TARGET: [head, head, trainHash].join(':') },
+    { RECOVERY_TARGET: [head, tree, inputs.receipt].join(':') }]) assert.throws(() => check(bad));
+  assert.throws(() => check({}, tree));
+  assert.throws(() => check({}, head, { tip: tree, sha: head }));
+  assert.throws(() => check({}, head, { tip: head, sha: null }));
+});
+
+test('#13830 6: stale approval cannot turn a review into a publisher', async () => {
+  const job = jobs['recovery-review'];
+  assert.equal(job.if, "needs.route.outputs.mode == 'review'");
+  assert.equal(job.environment, undefined);
+  assert.deepEqual(job.permissions, { actions: 'read', checks: 'read', contents: 'read' });
+  assert.equal(job.steps[0].with['persist-credentials'], false);
+  assert.doesNotMatch(JSON.stringify(job), /secrets\.|changesets\/action/);
+  const writes = [];
+  const checksum = await recover('review', { ...env, RECOVERY_APPROVAL: 'stale' }, review, {
+    check: () => binding, inspect: () => ({ plan }), prepare: () => inputs.receipt,
+    permit: () => assert.fail(), writer: () => writes.push('npm'),
+  });
+  assert.equal(checksum, inputs.receipt);
+  assert.deepEqual(writes, []);
+  let reads = 0;
+  assert.deepEqual(await registryEvidence(phase, [], () => { reads++; return null; }), []);
+  assert.equal(reads, 57);
+  await assert.rejects(registryEvidence(phase, [], () => ({})));
+});
+
+test('#13830 7: completed review, immutable artifact and independent protection required', () => {
+  const repository = { full_name: repo };
+  const run = { id: 41, path: workflow, repository, head_repository: repository, head_branch: 'main',
+    event: 'workflow_dispatch', head_sha: head, run_attempt: 1, status: 'completed', conclusion: 'success' };
+  const artifact = { id: 33, name: 'review-41-bootstrap', expired: false, workflow_run: run };
+  checkArtifact(binding, inputs, run, artifact);
+  for (const delta of [{ run_attempt: 2 }, { conclusion: 'cancelled' }, { head_sha: tree }, { path: 'other' }]) {
+    assert.throws(() => checkArtifact(binding, inputs, { ...run, ...delta }, artifact));
+  }
+  for (const delta of [{ id: 34 }, { expired: true }, { name: 'review-41-continue' }, { workflow_run: { id: 42 } }]) {
+    assert.throws(() => checkArtifact(binding, inputs, run, { ...artifact, ...delta }));
+  }
+  const policy = { custom_branch_policies: true, protected_branches: false };
+  const rule = { type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User' }] };
+  const live = { id: 4, name: 'release-publish', deployment_branch_policy: policy,
+    protection_rules: [{ type: 'branch_policy' }] };
+  const protection = { ...live, protection_rules: [...live.protection_rules, rule] };
+  const main = { name: 'main', type: 'branch', id: 22 };
+  const policies = { total_count: 1, branch_policies: [main] };
+  const approvals = [{ state: 'approved', environments: [{ id: 4 }] }];
+  checkProtection(protection, policies, approvals);
+  assert.throws(() => checkProtection(live, policies, approvals));
+  assert.throws(() => checkProtection(protection, policies, []));
+  assert.throws(() => checkProtection(protection, policies, [{ ...approvals[0], state: 'rejected' }]));
+  assert.throws(() => checkProtection(protection, policies, [{ ...approvals[0], environments: [{ id: 2 }] }]));
+  for (const change of [{ prevent_self_review: false }, { reviewers: [] }]) {
+    assert.throws(() => checkProtection({ ...live, protection_rules: [{ ...rule, ...change }] }, policies, approvals));
+  }
+  for (const value of [null, { ...policy, protected_branches: true }, { ...policy, custom_branch_policies: false }]) {
+    assert.throws(() => checkProtection({ ...protection, deployment_branch_policy: value }, policies, approvals));
+  }
+  for (const change of [{ total_count: 2 }, { branch_policies: [] }, { branch_policies: [main, main] },
+    { branch_policies: [{ ...main, type: 'tag' }] }, { branch_policies: [{ ...main, name: 'main*' }] }]) {
+    assert.throws(() => checkProtection(protection, { ...policies, ...change }, approvals));
+  }
+  assert.throws(() => checkProtection(protection, undefined, approvals));
+});
+
+// Exercise actual archive validation, copying and argument construction. Package
+// contents are synthetic fixtures, not evidence about the built release.
+function packs(t, mode) {
+  const dir = mkdtempSync(join(tmpdir(), 'offline-recovery-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'approved-packs');
+  const b = { ...binding, phase: mode };
+  const state = { plan: mode === phase ? plan : rest, seven: [] };
+  state.selected = selectPlan(mode, state.plan);
+  const hash = reviewPacks(path, b, '41', state, (tool, args) => {
+    assert.equal(tool, 'pnpm');
+    assert.deepEqual(args.slice(0, 4), ['exec', 'changeset', 'pack', '--from-publish-plan']);
+    const expected = read(args[4]);
+    const out = args[6];
+    mkdirSync(join(out, 'packages'), { recursive: true });
+    for (const row of expected.plan.flat()) {
+      const tmp = join(dir, row.name);
+      const folder = join(tmp, 'package');
+      mkdirSync(folder, { recursive: true });
+      const manifest = cohort.some(r => r.name === row.name) ? read('packages/' + row.name.split('/')[1] + '/package.json') :
+        { name: row.name, version: row.version, publishConfig: { access: 'public' } };
+      for (const [name, range] of Object.entries(manifest.dependencies ?? {})) {
+        if (range === 'workspace:^') manifest.dependencies[name] = '^' + read('packages/' + name.split('/')[1] + '/package.json').version;
+      }
+      write(join(folder, 'package.json'), manifest);
+      const add = target => {
+        if (typeof target === 'string') {
+          const f = join(folder, target);
+          mkdirSync(join(f, '..'), { recursive: true });
+          if (f !== join(folder, 'package.json')) write(f, 'fixture');
+        } else if (target && typeof target === 'object') Object.values(target).forEach(add);
+      };
+      add([manifest.main, manifest.types, manifest.exports, manifest.bin, 'pkg-core/ifc-lite.js', 'pkg-core/ifc-lite_bg.wasm']);
+      const file = 'packages/' + row.name.replace('@ifc-lite/', 'ifc-lite-') + '-' + row.version + '.tgz';
+      const archive = join(out, file);
+      execFileSync('tar', ['-czf', archive, '-C', tmp, 'package']);
+      row.tarball = { path: file, integrity: 'sha256-' + createHash('sha256').update(readFileSync(archive)).digest('base64') };
+    }
+    write(join(out, 'publish-plan.json'), expected);
+  });
+  const request = { ...inputs, phase: mode, receipt: hash };
+  const receipt = openReceipt(path, b, request);
+  const writes = [];
+  const publish = args => {
+    assert.deepEqual(args.slice(0, 4), ['exec', 'changeset', 'publish', '--from-pack-dir']);
+    assert.equal(args.at(-1), '--no-git-tag');
+    const { plan: [batch] } = read(join(args[4], 'publish-plan.json'));
+    writes.push(batch.map(r => r.name));
+  };
+  return { path, request, receipt, writes, publish, state };
+}
+
+test('#13830 8 + 13: exactly 3/2/1, stop on corruption, partial failure and a lost hold', t => {
+  const { path, request, receipt, writes, publish } = packs(t, phase);
+  assert.equal(receipt.manifests.length, 6);
+  assert.throws(() => openReceipt(path, binding, inputs));
+  assert.throws(() => openReceipt(path, binding, { ...request, review_run: '45' }));
+  let valid = false;
+  const guard = windowGuard(() => assert.ok(valid));
+  assert.throws(() => publishBatches(path, receipt, guard, publish));
+  valid = true;
+  assert.throws(guard);
+  assert.deepEqual(writes, []);
+  publishBatches(path, receipt, () => {}, publish);
+  assert.deepEqual(writes, batches.map(batch => batch.map(r => r.name)));
+  writes.length = 0;
+  const live = windowGuard(() => assert.ok(valid));
+  assert.throws(() => publishBatches(path, receipt, live, args => { publish(args); valid = false; }));
+  valid = true;
+  assert.throws(live);
+  assert.equal(writes.length, 1);
+  assert.throws(() => publishBatches(path, receipt, () => {}, args => { publish(args); throw Error('partial'); }));
+  assert.equal(writes.length, 2);
+  write(join(path, 'packs', receipt.evidence.plan[0][0].tarball.path), 'different');
+  assert.throws(() => openReceipt(path, binding, request));
+});
+
+test('#13830 9: require all seven exact registry identities and six provenance records', async () => {
+  const integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
+  const installed = cohort.map(r => [r.name, r.version, integrity]);
+  const record = url => {
+    const row = cohort.find(r => decodeURIComponent(url) === 'https://registry.npmjs.org/' + r.name + '/' + r.version);
+    return row ? { ...row, dist: { integrity, attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } } : null;
+  };
+  const seven = await registryEvidence('continue', installed, record);
+  assert.equal(seven.length, 7);
+  for (const pkg of ['param-runtime', 'wasm-lifecycle']) {
+    await assert.rejects(registryEvidence('continue', installed, url => url.includes(pkg) ? null : record(url)));
+  }
+  await assert.rejects(registryEvidence('continue', installed.slice(1), record));
+  await assert.rejects(registryEvidence('continue', installed, url => url.includes('ifcx/') ? { ...record(url), dist: { integrity } } : record(url)));
+  const receipt = { seven, evidence: { plan: [] } };
+  await verifyPublished(receipt, '', record);
+  await assert.rejects(verifyPublished(receipt, '', url => ({ ...record(url), dist: { integrity: 'other' } })));
+});
+
+test('#13830 10: no expansion after approval, including withdrawn protected/manual rows', async t => {
+  const { path, request, receipt, writes, publish, state } = packs(t, 'continue');
+  const opts = { ...env, RECOVERY_SEVEN: digest(JSON.stringify(receipt.seven)) };
+  let current = state;
+  const services = { check: () => receipt.binding, permit: () => () => {}, open: () => receipt,
+    inspect: () => current, invoke: (tool, args) => { assert.equal(tool, 'pnpm'); publish(args); } };
+  for (const row of [cohort[0], cohort.at(-1), { ...remaining[0], tag: 'nightly' }]) {
+    current = { ...state, plan: { version: 1, plan: [...rest.plan, [row]] } };
+    await assert.rejects(recover('npm', opts, request, services));
+    assert.throws(() => selectPlan('continue', current.plan));
+  }
+  assert.throws(() => selectPlan('continue', { version: 1, plan: rest.plan.slice(1) }));
+  for (const stage of ['crates', 'tags', 'review']) await assert.rejects(recover(stage, env, inputs, { check: () => binding, permit: () => assert.fail() }));
+  current = state;
+  await assert.rejects(recover('npm', opts, request, { ...services, permit: () => { throw Error('unauthorized'); } }));
+  await assert.rejects(recover('npm', opts, request, { ...services, open: () => openReceipt('/absent', receipt.binding, request) }));
+  assert.deepEqual(writes, []);
+  await recover('npm', { ...opts, RUNNER_TEMP: join(path, '..') }, request, { ...services, invoke(tool, args) {
+    current = { ...state, plan };
+    services.invoke(tool, args);
+  } });
+  assert.deepEqual(writes.flat(), remaining.map(row => row.name));
+  assert.equal(writes.flat().length, 40);
+});
+
+test('#13830 11: fail-closed crate precheck, expiry and exact crate order', async () => {
+  const writes = [];
+  const token = { CARGO_REGISTRY_TOKEN: 'fixture', CRATES_TOKEN_MINTED_AT_MS: String(Date.now()) };
+  const publish = (tool, args) => { assert.equal(tool, 'cargo'); writes.push(args[2]); };
+  const guard = () => {};
+  const offline = async options => {
+    const { publishAllCrates } = await import('./release-crates.mjs');
+    return publishAllCrates({ ...options, indexCheckFn: () => true });
+  };
+  await assert.rejects(crates({ ...token, CRATES_TOKEN_MINTED_AT_MS: '1' }, guard, () => null, publish, offline));
+  await assert.rejects(crates(token, guard, () => { throw Error('unreadable'); }, publish, offline));
+  await assert.rejects(crates(token, guard, () => ({}), publish, offline));
+  assert.deepEqual(writes, []);
+  await crates(token, guard, () => null, publish, offline);
+  assert.deepEqual(writes, train.cratesInOrder);
+});
+
+test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', () => {
+  const job = jobs['recovery-execute'];
+  assert.equal(job.environment, 'release-publish');
+  assert.equal(job.if, "needs.route.outputs.mode == 'execute'");
+  const steps = job.steps.slice(job.steps.findIndex(s => s.run === 'node scripts/release-recovery.mjs npm') + 1);
+  assert.ok(steps.length);
+  for (const step of steps) assert.equal(step.if, "inputs.phase == 'continue'");
+  assert.deepEqual(steps.filter(s => s.run && s.id !== 'minted').map(s => s.run.split(' --')[0]),
+    ['node scripts/verify-npm-publish.js', 'pnpm check:rust-semver', 'node scripts/release-recovery.mjs crates',
+      'node scripts/verify-crates-publish.js']);
+  assert.equal(jobs['recovery-scaffolds'].uses, './.github/workflows/test-templates.yml');
+  assert.deepEqual(jobs['recovery-tags'].needs, ['recovery-execute', 'recovery-scaffolds']);
+  assert.equal(jobs['recovery-tags'].environment, 'release-publish');
+  const b = { ...binding, phase: 'continue' };
+  const writes = [];
+  const invoke = (...args) => writes.push(args);
+  const resolve = () => train.versionCommit;
+  const readRef = (_, args) => args.length === 4 ? train.versionCommit + '\t' + args.at(-1) : '';
+  assert.throws(() => releaseTags(b, () => {}, resolve, invoke, () => 'tag already exists'));
+  assert.throws(() => releaseTags(b, () => {}, () => head, invoke, readRef));
+  assert.throws(() => releaseTags(b, () => { throw Error('hold lost'); }, resolve, invoke, readRef));
+  assert.deepEqual(writes, []);
+  releaseTags(b, () => {}, resolve, invoke, readRef);
+  assert.equal(writes.length, 3);
+  const args = writes[0][1];
+  assert.equal(args.at(-43), 'origin');
+  const refs = args.slice(-42);
+  assert.deepEqual(refs.slice(0, -2), remaining.map(row => head + ':refs/tags/' + row.name + '@' + row.version));
+  assert.deepEqual(refs.slice(-2), ['v17.1.0', 'server-v4.2.4'].map(tag => train.versionCommit + ':refs/tags/' + tag));
+  assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0', 'server-v4.2.4']);
+});
+
+test('#13830 7,12–13: one approved run, live manual hold, no active landings through completion', () => {
+  const unit = { ...binding, run: '42', review: '41', artifact: '33', receipt: inputs.receipt, expires: 400000 };
+  const a = { ...unit, scope: 'six-only' };
+  const h = { ...unit, mainHeld: true, since: 50 };
+  const manual = { kind: 'manual', source: 'command', since: 50, reason: 'hold main' };
+  const safety = { kind: 'safety', cause: 'base-moved', since: 51, reason: 'main moved' };
+  const q = { repo, configured: true, baseSha: head, lastTick: { ok: true, at: 200000 },
+    pause: { manual, safety: null }, batches: [] };
+  const check = (approval = a, hold = h, queue = q, tip = head) => verifyWindow(binding, inputs, '42', approval, hold, queue, tip, 200010);
+  check();
+  for (const delta of [{ head: tree }, { run: '43' }, { phase: 'continue' }, { receipt: 'other' }, { expires: 100 }]) {
+    assert.throws(() => check({ ...a, ...delta }));
+    assert.throws(() => check(a, { ...h, ...delta }));
+  }
+  for (const pause of [null, manual, { manual }, { manual: null, safety: null }, { manual: null, safety },
+    { manual, safety }, { manual: { ...manual, source: 'grok' }, safety: null },
+    { manual: { ...manual, since: 51 }, safety: null }]) {
+    assert.throws(() => check(a, h, { ...q, pause }));
+  }
+  for (const delta of [{ batches: [{ state: 'landing' }] }, { batches: [{ state: 'testing' }] },
+    { lastTick: { ok: true, at: 50 } }, { lastTick: { ok: false, at: 200000 } }, { baseSha: tree }]) {
+    assert.throws(() => check(a, h, { ...q, ...delta }));
+  }
+  assert.throws(() => check(a, { ...h, mainHeld: false }));
+  assert.throws(() => check(a, h, q, tree));
+});

@@ -60,6 +60,79 @@ Add support for IFC4X3 entities
    - GitHub Release is created with the root `v<version>` tag
    - When `@ifc-lite/server-bin` was published, a separate `server-v<server-bin version>` release is created; `.github/workflows/server-binaries.yml` cross-compiles the server for 6 platforms (Linux x64/ARM64/musl, macOS x64/ARM64, Windows x64) and attaches the archives to that release, not to the root `v*` one
 
+### Protected recovery of 17.1.0 (#13830)
+
+This temporary exception overrides the automatic stable flow above. Never rerun
+the original version push. It still uses the old workflow. Clear obsolete
+approvals and reconcile any outstanding releases before landing this change.
+
+1. **Land without publishing.** Central admits one independently reviewed
+   commit with sole parent `e948ac6af24641e5466746d0f0eb865e8c458dd8` (V).
+   Check the complete proposed tree T, the workflow approval on the final head,
+   green CI and the actual landing SHA H. Confirm that the push skipped all
+   writers and verifiers. Zero pending changesets leave this train inert.
+   Pending changesets may refresh a PR only. A version change fails closed
+   until a reviewed change retires the fence. Nightly keeps its separate route.
+2. **Pin and review.** Independently set repository variable `RECOVERY_TARGET`
+   to `H:T:trainHash` using full lowercase Git IDs and the SHA-256 of
+   [the exact train](scripts/lib/param-recovery-train.json). On main, the first
+   separately authorized Release dispatch uses operation `review`, phase
+   `bootstrap`, target H, dry_run false, other fields empty. It builds,
+   verifies and packs six archives without writer credentials. Record the
+   successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
+   Verify the receipt, ordered plan, registry observations, manifests and
+   tarball hashes against the approved source. The artifact is internal.
+3. **Authorize one attempt.** After a separate decision, request `execute`
+   on the same target and phase with `review_run`, `artifact_id` and `receipt`
+   from step 2. Keep the protected job waiting. Require a single custom
+   branch policy for exactly `main`, required reviewers and prevention of
+   self-review on `release-publish`. Keep the main ref itself protected.
+   Verify that the runner can read environment restrictions and approvals.
+   If any proof is unavailable, stop. Never grant approval from dispatch inputs.
+4. **Hold main through termination.** Central must prevent all advances,
+   explicitly including bypasses and pending landings, and confirm the live
+   manual command pause with no safety pause or active batches. The workflow only reads this
+   state. The Actions concurrency group alone cannot guarantee it. Supply two
+   JSON records as protected environment secrets before approving the job.
+   Both contain these exact keys and values, with IDs encoded as strings.
+
+   | Key | Value |
+   | --- | --- |
+   | head, tree, train, versionCommit | H, T, trainHash, V respectively |
+   | phase, run | bootstrap or continue, execution run ID |
+   | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
+   | expires | expiry in integer Unix milliseconds |
+
+   `RECOVERY_APPROVAL` adds only `scope`, either `six-only` or
+   `remaining-npm+crates+tags+releases` for the corresponding phase.
+   `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
+   exact Unix millisecond timestamp). Each record requires separate owner
+   confirmation. Only attempt 1 is eligible. Keep the hold until the sole
+   executor reports terminal writers, final tip and inventory to Central.
+5. **Stop after three batches.** Bootstrap publishes data, wasm and
+   wasm-lifecycle, then mutations and pointcloud, then ifcx. No batch four,
+   tags, crates or releases. Verify all six public integrity and provenance
+   records. Clean-install the exact param-runtime 0.2.0 archive against them.
+   Louis alone handles its first publication under a separate artifact-specific
+   decision and Central hold. No automatic route performs that publication.
+6. **Review the remainder from scratch.** Verify all seven public artifacts,
+   provenance, manual publisher and a clean install. Independently pin
+   `RECOVERY_SEVEN` to the SHA-256 of compact JSON in train order for those
+   seven rows. Each object has keys `name`, `version`, `integrity` (SHA-512
+   SRI), `provenance` (SLSA predicate type, or null if absent on the manual
+   package), in that order. The metadata check complements independent
+   attestation verification. Repeat steps 2–4 with phase `continue` and
+   fresh approvals covering the remaining 40 approved archives, ten crates,
+   package tags on H and root and server releases on V. Require npm, semver,
+   crates and scaffold verification. Recheck the server binaries and checksums
+   separately after the sidecar builds.
+
+On movement, lost hold, drift, partial failure or ambiguous result, stop.
+Requests already sent may finish. Retain the hold, inventory registry writes,
+provenance, tags and releases, then reconcile before a fresh review. Never
+retry the run or reuse approval, even if main returns to H. Clear the protected
+records at termination. Central alone decides when to release the hold.
+
 ### Nightly releases
 
 The `nightly` job in `.github/workflows/release.yml` publishes [Changesets snapshot](https://github.com/changesets/changesets/blob/main/docs/snapshot-releases.md) versions of every package that has a pending changeset, to the npm `nightly` dist-tag. A nightly version is the next stable version plus the build time and commit, e.g. `@ifc-lite/geo@0.2.1-nightly-20261214135630.g1d07f14` (`snapshot` in `.changeset/config.json`). Internal dependencies point at the nightly versions built with them.

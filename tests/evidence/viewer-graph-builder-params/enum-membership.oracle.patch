@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/actions/graph-builder-params.ts
++++ b/apps/viewer/src/lib/actions/graph-builder-params.ts
+@@ -23,7 +23,7 @@
+   throw new Error(`${key} '${typeof value === 'string' ? value : JSON.stringify(value)}' ${detail}`);
+ };
+ const oneOf = <T extends string>(vocabulary: Vocabulary<T>) => (value: unknown, key: string): T | undefined => {
+-  const member = (item: unknown): item is T => typeof item === 'string';
++  const member = (item: unknown): item is T => typeof item === 'string' && Object.hasOwn(vocabulary, item);
+   return value === undefined || member(value) ? value : fail(key, value, `is not one of ${Object.keys(vocabulary).join(', ')}`);
+ };
+ const text = (value: unknown, key: string): string | undefined => value === undefined || typeof value === 'string' ? value : fail(key, value, 'is not native text');

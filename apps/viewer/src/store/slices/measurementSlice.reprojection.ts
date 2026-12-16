@@ -166,7 +166,7 @@ export function computeReprojectedMeasurementState(
   if (!hasChanges && !liveEnded) return null; // nothing changed
 
   // Typed as an EXHAUSTIVE map over the shared field registry, which is the
-  // same registry `hasPendingMeasurementState` (utils/viewportUtils.ts)
+  // same registry `hasPendingMeasurementState` (utils/pendingMeasurementState.ts)
   // derives the gate deciding whether this pass runs at all. A registered
   // field with no arm above is a missing-property error here; an arm for a
   // field nobody registered is an excess-property error. Either way the

@@ -110,41 +110,8 @@ fn is_edge_typed(rep: &DecodedEntity) -> bool {
     }
 }
 
-/// The string that should drive body-representation filtering for an
-/// `IfcShapeRepresentation`: `RepresentationType` (attribute 2) when present
-/// and non-blank, else the `RepresentationIdentifier` (attribute 1).
-///
-/// CATIA exports write `IFCSHAPEREPRESENTATION(#ctx,'Body','',(items))` —
-/// the TYPE is an empty string while the IDENTIFIER carries 'Body'. Filtering
-/// on the raw type alone vetoes the whole representation and the element
-/// meshes to zero triangles (issue #1661: both reported walls). A `$` (null)
-/// type never reached the filter, so only the empty-string spelling was
-/// affected.
-pub(crate) fn effective_rep_type(shape_rep: &DecodedEntity) -> Option<&str> {
-    let non_blank = |index| shape_rep.get_string(index).filter(|value| !value.trim().is_empty());
-    non_blank(2).or_else(|| {
-        let identifier = non_blank(1)?;
-        let trimmed = identifier.trim();
-        if trimmed.eq_ignore_ascii_case("Body") || trimmed.eq_ignore_ascii_case("Body-FallBack") {
-            Some("Body")
-        } else if trimmed.eq_ignore_ascii_case("Surface") {
-            Some("Surface")
-        } else {
-            Some(identifier)
-        }
-    })
-}
-
-/// Opening Reference geometry describes an existing hole. Callers that
-/// classify Reference-only openings need the identifier even when the
-/// representation also declares a geometric type (#4433).
-pub(crate) fn effective_element_rep_type<'a>(element: &DecodedEntity, shape_rep: &'a DecodedEntity) -> Option<&'a str> {
-    if element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
-        && shape_rep.get_string(1).is_some_and(|id| id.trim().eq_ignore_ascii_case("Reference")) {
-        return Some("Reference");
-    }
-    effective_rep_type(shape_rep)
-}
+mod effective_type;
+pub(crate) use effective_type::{effective_element_rep_type, effective_rep_type};
 
 /// Which of a product's representations a caller means. The variants are the
 /// distinct questions the router asks of one `Representations` list; each is a

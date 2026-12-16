@@ -9,6 +9,10 @@
  * The panel's name on the rail is eager (`ribbon.view.render`).
  */
 export const renderPanelEn = {
+  'renderPanel.live': 'Live',
+  'renderPanel.trace': 'Trace',
+  'renderPanel.liveReady': 'Live daylight · WebGPU',
+  'renderPanel.liveQuality': 'Draft reduces shadow cost. High smooths edges over time. Final adds screen-space reflections.',
   'renderPanel.start': 'Render',
   'renderPanel.stop': 'Stop',
   'renderPanel.close': 'Close the Render panel',

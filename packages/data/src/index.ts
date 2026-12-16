@@ -38,6 +38,7 @@ export type {
 export { edgeSurvives, flattenRelationshipEdges, binarySearchU32 } from './relationship-graph-helpers.js';
 export type { FlattenedRelationshipEdge } from './relationship-graph-helpers.js';
 export { RelationshipType, relationshipTypeName } from './relationship-type.js';
+export { parseCsvText } from './csv-read.js';
 export * from './types.js';
 // Explicitly export const enums for runtime use
 export { IfcTypeEnum, PropertyValueType, QuantityType, EntityFlags } from './types.js';

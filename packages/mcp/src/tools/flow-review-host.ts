@@ -4,20 +4,20 @@
 
 /** #7070: a durable native checkpoint is the only authority for one MCP continuation. */
 import { randomUUID, createHash } from 'node:crypto';
-import { stat, access } from 'node:fs/promises';
+import { lstat, access } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createRootBudget, restoreRootBudget, type RootBudget } from '@ifc-lite/ai';
 import { flowAiConfig } from '@ifc-lite/ai/chat-completions';
 import type { FlowDocument, RunResult } from '@ifc-lite/flow';
 import { approveCheckpoint, claimCheckpoint, createCheckpoint, finishCheckpoint, graphDigest,
   resumeOutputs, updateCheckpoint, recoverCheckpoint, type FlowCheckpoint } from '@ifc-lite/flow/checkpoint';
-import { FileCheckpointStore } from '@ifc-lite/flow/checkpoint-file';
 import { FLOW_AI_BUDGET } from '@ifc-lite/flow-nodes/ai';
 import { redactDeep, buildRedactionMap, type createStandardRegistry } from '@ifc-lite/flow-nodes';
 import { StepExporter } from '@ifc-lite/export';
 import type { ToolContext, LoadedModel } from '../context.js';
 import { scopeAllows, modelAllowed } from '../auth/scope.js';
 import { resolveSafePath } from '../safe-path.js';
+import { SafeCheckpointStore } from '../safe-write.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { mcpFlowAi } from './flow-ai.js';
 
@@ -40,7 +40,8 @@ async function unusedDestination(value: unknown, ctx: ToolContext): Promise<stri
   if (typeof value !== 'string' || !value.trim()) throw refusal('A new checkpoint_path is required before a review-capable run');
   const path = await resolveSafePath(value, ctx, 'write');
   await access(dirname(path));
-  const existing = await stat(path).catch((error: unknown) => {
+  // lstat: a dangling link at the destination is an existing entry too.
+  const existing = await lstat(path).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   });
@@ -53,7 +54,7 @@ export async function restoredMcpNodes(input: Record<string, unknown>, ctx: Tool
   if (!resuming) return new Set();
   if (typeof input.checkpoint_path !== 'string') throw refusal('Supply the pending checkpoint_path');
   const file = await resolveSafePath(input.checkpoint_path, ctx, 'read');
-  return new Set(Object.keys((await new FileCheckpointStore(file).load()).checkpoint.outputs));
+  return new Set(Object.keys((await new SafeCheckpointStore(file, ctx).load()).checkpoint.outputs));
 }
 
 export async function prepareMcpFlowReview(input: Record<string, unknown>, ctx: ToolContext, model: LoadedModel,
@@ -62,12 +63,12 @@ export async function prepareMcpFlowReview(input: Record<string, unknown>, ctx: 
   if (!scopeAllows(ctx.scope, requiredScope)) throw new ToolExecutionError({ code: ToolErrorCode.PERMISSION_DENIED, message: `Flow execution requires the current ${requiredScope} scope` });
   let budget: RootBudget = createRootBudget(FLOW_AI_BUDGET);
   let receipts: unknown[] = [];
-  let store: FileCheckpointStore | undefined;
+  let store: SafeCheckpointStore | undefined;
   let checkpoint: FlowCheckpoint | undefined;
   const owner = `mcp:${process.pid}:${randomUUID()}`;
   if (resuming) {
     if (typeof input.checkpoint_path !== 'string') throw refusal('Supply the pending checkpoint_path');
-    store = new FileCheckpointStore(await resolveSafePath(input.checkpoint_path, ctx, 'write'));
+    store = new SafeCheckpointStore(await resolveSafePath(input.checkpoint_path, ctx, 'write'), ctx);
     checkpoint = (await store.load()).checkpoint;
     if (typeof input.approved_digest !== 'string' || input.approved_digest !== checkpoint.proposalDigest) throw refusal('Supply the exact reviewed proposal digest');
     const original = restoreRootBudget(checkpoint.budget);
@@ -81,6 +82,8 @@ export async function prepareMcpFlowReview(input: Record<string, unknown>, ctx: 
   const restored = new Set(Object.keys(checkpoint?.outputs ?? {}));
   const reviewAhead = doc.nodes.some(node => !restored.has(node.id) && registry.get(node.type)?.review === 'required');
   const destination = reviewAhead ? await unusedDestination(resuming ? input.next_checkpoint_path : input.checkpoint_path, ctx) : undefined;
+  // Built now so its allowed roots are the ones that approved the destination.
+  const destinationStore = destination ? new SafeCheckpointStore(destination, ctx) : undefined;
   // Claiming is deferred until the caller has checked wiring, capabilities, secrets and availability.
   let claimed: FlowCheckpoint | undefined;
   return {
@@ -107,14 +110,14 @@ export async function prepareMcpFlowReview(input: Record<string, unknown>, ctx: 
       let next: FlowCheckpoint | undefined;
       try {
         if (result.ok && result.review.length) {
-          if (!destination) throw refusal('No prepared destination exists for the pending artifact');
+          if (!destinationStore) throw refusal('No prepared destination exists for the pending artifact');
           const active = ctx.registry.get(activeModelId);
           if (!active || !modelAllowed(ctx.scope, active.id)) throw refusal('The active checkpoint model is no longer accessible');
           next = createCheckpoint({ doc, registry, result, inputs: player, sourceDigest: sourceDigest(ctx, active), budget: { ...budget, usageReceipts: receipts } });
           const config = flowAiConfig(process.env);
           const credentials = buildRedactionMap(new Map(config ? [['AI_API_KEY', config.apiKey]] : []));
           if (JSON.stringify(next) !== JSON.stringify(redactDeep(redactDeep(next, redaction), credentials))) throw refusal('The paused record contains a secret; no checkpoint can be persisted');
-          if (!await new FileCheckpointStore(destination).write(next, null)) throw refusal('The pending checkpoint destination was claimed by another process');
+          if (!await destinationStore.write(next, null)) throw refusal('The pending checkpoint destination was claimed by another process');
         }
         if (store && claimed) await updateCheckpoint(store, claimed.id, current => finishCheckpoint(current, owner, { ok: result.ok }));
       } catch (error) {

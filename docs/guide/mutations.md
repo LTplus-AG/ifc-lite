@@ -44,6 +44,24 @@ const value = view.getPropertyValue(entityId, 'Pset_WallCommon', 'FireRating');
 // Returns 'REI 120'
 ```
 
+### Renaming sets and moving properties
+
+`MutablePropertyView.renameProperty(entityIds, from, to)` takes two `PropertyPath` objects. Omit `propName` from both to rename a set. Include it on both to rename a property or move it to a different set. Each call is one operation for `undoRecordedMutationOperations`, even across multiple owners.
+
+```typescript
+import { MutablePropertyView } from '@ifc-lite/mutations';
+
+const view = new MutablePropertyView(propertyTable, 'my-model');
+view.renameProperty([42, 43], { psetName: 'Specs' }, { psetName: 'Safety' });
+view.renameProperty([42, 43],
+  { psetName: 'Safety', propName: 'Rating' },
+  { psetName: 'Compliance', propName: 'FireRating' });
+```
+
+Use `view.propertyPathStatus(entityId, from)` to filter owners before a rename. It returns `present`, `missing-property-set`, or `missing-property` and throws if the path is ambiguous. Empty sets and properties with null values count as present.
+
+The operation reads effective values, including earlier edits. It creates a missing destination set and removes an emptied source. A missing or ambiguous source or an occupied destination aborts the whole selection. STEP export separates selected owners from others sharing the set. For type properties, supply the type object's express ID and an extractor that reads its directly owned sets.
+
 ### Changing a property's declared IFC type
 
 The fifth argument is the property's `PropertyValueType`. Most of its members
@@ -270,6 +288,10 @@ const asyncStats = await connector.importAsync(csvString, mapping, (progress) =>
 });
 ```
 
+`parse` reads RFC 4180 CSV: a quoted cell may hold the delimiter, a doubled quote or a line break, and a quote that never closes throws. A repeated header becomes `Name_2`, and a cell past the header width is kept as `col<N>`.
+
+A `targetPset` may hold a `{Class}` token, resolved per element: `Pset_{Class}Common` writes `Pset_WallCommon` on a wall (or wall type) and `Pset_DoorCommon` on a door. `connector.autoDetectMappings(headers)` maps common columns such as `Fire Rating` this way. An element with no known class is skipped with a warning.
+
 The importer writes straight to the view. `stats.mutations` lists every write that landed, including those applied before an error ended the import (`stats.errors`), so a host with undo history can revert them. `onApplied` lets it record that history batch by batch as the import goes.
 
 ## Viewer Integration
@@ -417,6 +439,8 @@ Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. The
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).
 
 To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
+
+With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `const referencing = sourceReferencers(store)` once, then `referencing(id)` for each entity. Each call returns a fresh array of IDs that reference the entity in the original STEP file. Use `effectiveReferencers(store, view)` to include pending edits, creations and deletions.
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 

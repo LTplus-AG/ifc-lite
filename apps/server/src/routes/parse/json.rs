@@ -6,6 +6,7 @@
 
 use super::cache_keys::json_response_cache_key;
 use super::cache_read::resident_body;
+use super::cancellation::{refuse_cancelled, CancelBlockingParseOnDrop};
 use crate::routes::cache::DECODE_COPIES;
 use super::{
     admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
@@ -33,6 +34,7 @@ use ifc_lite_processing::element::TypeGeometryMode;
 use ifc_lite_processing::scan::ScanClass;
 use ifc_lite_processing::{process, ProcessingRequest};
 use std::convert::Infallible;
+use std::sync::Arc;
 
 /// POST /api/v1/parse - Full synchronous parse.
 pub async fn parse_full(
@@ -104,6 +106,8 @@ pub async fn parse_full(
     let content = data;
     let opening_filter = query.opening_filter;
     let response_key = cache_key.clone();
+    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
+    let cancel = cancel_on_drop.token();
 
     // Process on blocking thread pool (CPU-intensive). Bundle the 3D
     // geometry with the 2D symbolic-data extraction (issue #843) so
@@ -113,25 +117,26 @@ pub async fn parse_full(
     // resumes this handler (#4696), and one encoded body serves both the
     // client and the cache.
     // The guard moves INTO the blocking task and comes back with the result:
-    // if the TimeoutLayer (or a disconnect) cancels this handler future, the
-    // detached blocking work keeps running - and keeps its admission slot -
-    // until it actually exits, so a replacement cannot be admitted on top.
+    // if the TimeoutLayer (or a disconnect) cancels this handler future,
+    // `cancel_on_drop` stops the native work, and the slot stays held until
+    // that work actually exits, so a replacement cannot be admitted on top.
     let (body, symbolic_data, admission) = tokio::task::spawn_blocking(move || {
         // #5984: each mesh's IFC-authored finish, joined by the pass itself.
         let mut finishes = CollectedFinishes::default();
         let result = process(
             &content,
-            &with_finishes(ProcessingRequest::full_pass().opening_filter(opening_filter).quality(tessellation_quality).layer_slicing(query.layer_slicing)),
+            &with_finishes(ProcessingRequest::full_pass().opening_filter(opening_filter).quality(tessellation_quality).layer_slicing(query.layer_slicing).cancel(Arc::clone(&cancel))),
             &mut finishes,
         );
+        refuse_cancelled(&cancel)?;
         // In the frame the meshes above were baked in, not one this re-derives
         // for itself: the two travel in one response, so a site-local model's
         // symbols have to lose the same site translation and rotation its
         // meshes did (#4706).
-        let symbolic = ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(
-            &content,
-            result.frame,
-        )?;
+        let symbolic = ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(&cancel)), || {
+            ifc_lite_processing::extract_symbolic_data_with_provenance_in_frame(&content, result.frame)
+        })?;
+        refuse_cancelled(&cancel)?;
         let mut meshes = finishes.attach(result.meshes);
         drop(content);
 
@@ -154,6 +159,7 @@ pub async fn parse_full(
         Ok::<_, ApiError>((body, response.symbolic_data, admission_guard))
     })
     .await??;
+    cancel_on_drop.disarm();
 
     // Cache result (background). Also mirror the symbolic stream into the
     // dedicated `{cache_key}-symbolic-v5` entry so it's reachable through

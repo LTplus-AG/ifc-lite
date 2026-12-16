@@ -50,6 +50,21 @@ afterEach(() => {
 });
 
 describe('BCFPanel — topic and project lifecycle', () => {
+  it('uses an h3 for Set Author under the empty BCF panel title (#13381)', () => {
+    resetBcfState();
+    const ui = render(<BCFPanel onClose={() => {}} />);
+    assert.equal(ui.querySelector('h2')?.textContent, resolve('bcf.panel.title'));
+    const overflow = ui.querySelector('[data-panel-overflow]');
+    assert.ok(overflow, 'the empty panel has a More actions menu');
+    act(() => overflow.dispatchEvent(new window.PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, button: 0, pointerType: 'mouse',
+    })));
+    const setAuthor = document.querySelector('[data-panel-action="bcf-author"]');
+    assert.ok(setAuthor, 'Set Author is in the panel actions');
+    click(setAuthor);
+    assert.equal(ui.querySelector('h3')?.textContent, resolve('bcf.panel.setAuthorHeading'));
+  });
+
   it('creates a topic and derives the project name from the first loaded model stem', async () => {
     clearGlobalRefs();
     useViewerStore.setState({

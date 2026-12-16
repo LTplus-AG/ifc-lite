@@ -1,0 +1,11 @@
+--- a/packages/create/src/in-store/auto-space-faces.ts
++++ b/packages/create/src/in-store/auto-space-faces.ts
+@@ -170,7 +170,7 @@ export function extractEnclosedFaces(
+       stats.outerFacesDropped++;
+       continue;
+     }
+-    if (f.area < 0) {
++    if (f.area < minArea) {
+       stats.belowMinAreaDropped++;
+       log(`face #${f.idx}: dropped (area=${f.area.toFixed(3)} < minArea=${minArea})`);
+       continue;

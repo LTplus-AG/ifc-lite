@@ -24,6 +24,7 @@ export type ReadinessRule =
   | 'workflow-change'
   | 'hold'
   | 'label-provenance'
+  | 'read-incomplete'
   | 'changes-requested'
   | 'required-check'
   | 'review-posted'
@@ -44,6 +45,11 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+  // A partial read may hide a block (a red check, a hold label), so it holds the PR pending (#13700). A block
+  // it did read, a hold label or requested changes, still shows; its batch is frozen either way (plan-batches.ts).
+  if (pr.readIncomplete) {
+    return knownBlock(pr, policy) ?? blocked('read-incomplete', 'GitHub returned part of this PR unread; waiting for a full read', true);
+  }
   const r = signalReadiness(pr, policy);
   // An unverified queue label (#13196) is pending, so an active batch holds the entry's merge instead of ejecting
   // it, and it never masks a real (non-pending) block such as changes requested. The GitHub layer retries next tick.
@@ -51,6 +57,12 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
     return blocked('label-provenance', 'queue label provenance not verified yet', true);
   }
   return r;
+}
+
+function knownBlock(pr: PrState, policy: QueuePolicy): Readiness | null {
+  if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+  if (pr.changesRequested) return blocked('changes-requested', 'changes requested by a reviewer with write access');
+  return null;
 }
 
 /** Readiness from the PR's own signals, without the queue-label provenance hold. */
@@ -67,11 +79,8 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
-  if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
-
-  if (pr.changesRequested) {
-    return blocked('changes-requested', 'changes requested by a reviewer with write access');
-  }
+  const known = knownBlock(pr, policy);
+  if (known) return known;
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
@@ -109,18 +118,29 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
   return { ready: true };
 }
 
+/** True when the PR's workflow approval decides its admission: it changes workflow files the policy holds. */
+export function approvalMatters(pr: PrState, policy: QueuePolicy): boolean {
+  return policy.readiness.workflowChanges !== 'allow' && pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS));
+}
+
 /**
  * True while a PR changes workflow files and has no valid confirmation: a
  * `/queue approve-workflows` by a listed maintainer, without the hidden
  * `grok-bot-run` marker, made at the current head or verified to cover its workflow content.
  */
 export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean {
-  if (policy.readiness.workflowChanges === 'allow') return false;
-  if (!pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS))) return false;
+  if (!approvalMatters(pr, policy)) return false;
   const a = pr.workflowApproval;
   if (!a || a.grokRun !== null || (a.atHeadSha !== pr.headSha && a.verifiedHeadSha !== pr.headSha)) return true;
   const by = a.by.toLowerCase();
   return !policy.maintainers.some((m) => m.toLowerCase() === by);
+}
+
+/** The check of a member of a frozen batch: it waits for every member to read in full; a known block still shows (#13704 review). */
+export function frozenDisplay(r: Readiness, ref: string): { status: 'held' | 'waiting'; title: string } {
+  const known = r.ready || r.pending ? '' : ` (${r.reason})`;
+  const held = !r.ready && (r.rule === 'hold' || r.rule === 'workflow-change'); // as for a waiting PR (plan.ts `candidate`)
+  return { status: held ? 'held' : 'waiting', title: `Waiting: ${ref} waits for every member to read in full${known}` };
 }
 
 /** `Queue` check title for a PR that is not ready. The workflow hold names its own command. */

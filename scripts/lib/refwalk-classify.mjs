@@ -233,7 +233,7 @@ export function classifyFile(text) {
  *
  *  - `processors/boolean/mod.rs` threads an `OperandPath` and writes
  *    `visited.insert(...)`; matching only the bare word `visited` sufficed.
- *  - `processors/surface.rs` threads a `CurveWalk` and writes
+ *  - `processors/surface/profile_curve.rs` threads a `CurveWalk` and writes
  *    `walk.seen.insert(curve_id)`, so the receiver is a FIELD path, not a
  *    plain identifier.
  *  - `rust/processing/src/processor/color_layer.rs`'s

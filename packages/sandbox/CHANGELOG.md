@@ -1,5 +1,31 @@
 # @ifc-lite/sandbox
 
+## 4.2.0
+
+### Minor Changes
+
+- [#12932](https://github.com/LTplus-AG/ifc-lite/pull/12932) [`ccb8d60`](https://github.com/LTplus-AG/ifc-lite/commit/ccb8d60dc8fd5cd85a5823a2a11aea9bbb099ceb) Thanks [@louistrue](https://github.com/louistrue)! - Add bounded, fuel-metered, memory-capped RDF/SPARQL/SHACL rule evaluation for extensions (`semantic.evaluate` capability, `bim.semantic.evaluate()` sandbox bridge, `@ifc-lite/wasm/semantic` metered Oxigraph WebAssembly payload, bounded SHACL-to-SPARQL compiler and runner in `@ifc-lite/semantic`, and a disposable Web Worker runner in `@ifc-lite/viewer`).
+
+### Patch Changes
+
+- [#13231](https://github.com/LTplus-AG/ifc-lite/pull/13231) [`eb1485a`](https://github.com/LTplus-AG/ifc-lite/commit/eb1485a01f3a50116f3a3710d5d80dbe344bc89f) Thanks [@louistrue](https://github.com/louistrue)! - Replace untyped `any` parameters and `as unknown as` casts in sandbox bridge translators (`bridge-create`, `bridge-schedule`, `bridge-structural`) with structural input types and `Reflect`-based dispatch, and remove an unused `EntityRef` import in `bridge-query`.
+
+- [#13437](https://github.com/LTplus-AG/ifc-lite/pull/13437) [`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers and types that nothing outside their module uses, and delete the helpers that have no callers. The public API surface is unchanged.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#13503](https://github.com/LTplus-AG/ifc-lite/pull/13503) [`129a296`](https://github.com/LTplus-AG/ifc-lite/commit/129a296fb19fc5aa707f9611a71bbe177876f248) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `bridge-create.ts` and `bridge-query.ts` below the 400-line module budget and remove `as unknown as` casts across sandbox bridge helpers with no public API or behavior change.
+
+- [#13590](https://github.com/LTplus-AG/ifc-lite/pull/13590) [`e9b889a`](https://github.com/LTplus-AG/ifc-lite/commit/e9b889a5e861d06418a4ec406f12a53168848273) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `sandbox.ts` below the 400-line ceiling by extracting error classes and constants into `sandbox-errors.ts` and evaluation/handle cleanup helpers into `sandbox-eval.ts`, while keeping all `@ifc-lite/sandbox` exports unchanged.
+- Updated dependencies [[`f15d032`](https://github.com/LTplus-AG/ifc-lite/commit/f15d032ac96f06992497f6b361284d901415804b), [`1d9dc10`](https://github.com/LTplus-AG/ifc-lite/commit/1d9dc10fef74039f2b496a920b94f45868e4799f), [`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca), [`29297f0`](https://github.com/LTplus-AG/ifc-lite/commit/29297f05a72ecf6c078119a65ac92c0007f12196), [`ef5d9a9`](https://github.com/LTplus-AG/ifc-lite/commit/ef5d9a9dc3be07abe5d0c5fcbc3f4d6eebf6bde4), [`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1), [`6b45973`](https://github.com/LTplus-AG/ifc-lite/commit/6b45973e9cd74bfc4ed77430ef04cd966bd9fde5), [`866718b`](https://github.com/LTplus-AG/ifc-lite/commit/866718b5b81de1764cd165f2f0913641cb96d7fa), [`3a012c8`](https://github.com/LTplus-AG/ifc-lite/commit/3a012c88221ae6c47c01845aaa51bd0cfd60f432), [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7), [`faf9c47`](https://github.com/LTplus-AG/ifc-lite/commit/faf9c477d435685bb12c06e6cb83bf0cdbd520d6), [`9eb8a85`](https://github.com/LTplus-AG/ifc-lite/commit/9eb8a850a76cd4971ec2e207693941abaa61934d), [`6c4592c`](https://github.com/LTplus-AG/ifc-lite/commit/6c4592c09228bb4832037577b2704905a53a2b33), [`0b6243f`](https://github.com/LTplus-AG/ifc-lite/commit/0b6243fdeaae63e5ede1f5497e795422045b0b50), [`ccb8d60`](https://github.com/LTplus-AG/ifc-lite/commit/ccb8d60dc8fd5cd85a5823a2a11aea9bbb099ceb), [`d436691`](https://github.com/LTplus-AG/ifc-lite/commit/d436691397c5dd86fcd8bf0d820da07ab6fdfea1)]:
+  - @ifc-lite/extensions@0.14.0
+  - @ifc-lite/sdk@12.0.0
+
 ## 4.1.0
 
 ### Minor Changes

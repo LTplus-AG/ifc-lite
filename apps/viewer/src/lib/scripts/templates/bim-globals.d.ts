@@ -741,6 +741,7 @@ declare namespace BimCreate {
 //
 // Extracted by the generator from the sources below — these declarations are
 // the engine's own text, not a copy maintained in the generator:
+//   packages/ids/src/document-types.ts
 //   packages/ids/src/types.ts
 //   packages/ids/src/report-types.ts
 //   packages/ids/src/constraint-types.ts

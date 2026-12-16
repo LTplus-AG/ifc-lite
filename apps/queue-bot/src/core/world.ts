@@ -45,17 +45,16 @@ export interface PrState {
   mergeable: Mergeable;
   /** Check name to state, for the PR head. A check never reported is `missing`. */
   checks: Record<string, CheckState>;
-  /** The GitHub layer could not read every check context on the head: an unread one may be red. Optional for fixtures. */
-  checksIncomplete?: boolean;
+  checksIncomplete?: boolean; // The GitHub layer could not read every check context on the head: an unread one may be red.
+  approvalUnread?: boolean; // A comment after the latest approve-workflows read as null, or an approval without an id: a newer one may block (#13724, #13768).
   unresolvedThreads: number;
   reviewThreadsIncomplete?: boolean; // Missing pages hold the batch without reporting an open thread.
   /** True when GitHub's `reviewDecision` is `CHANGES_REQUESTED` (branch protection refuses merge with 405). */
   changesRequested?: boolean;
   reviewPostedAtHead: boolean;
-  /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
-  changesFiles: string[];
-  /** Latest unmarked maintainer `/queue approve-workflows` and any verified successor head, or null. */
-  workflowApproval: WorkflowApproval | null;
+  changesFiles: string[]; // Changed paths, for singleton (ceilings), workflow-change and release rules.
+  workflowApproval: WorkflowApproval | null; // Latest unmarked maintainer `/queue approve-workflows` and any verified successor head.
+  readIncomplete?: boolean; // A connection read as null: nothing acts on the PR, its batch or its commands this tick (#13700).
   /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
 }
@@ -105,7 +104,7 @@ export interface RunState {
   attempt: number;
   status: RunStatus;
   jobs: JobState[];
-  /** Its job list could not be read in full: `jobs` is empty and stands for nothing (`hasUnreadableRun`). */
+  /** Its job list (or, with `runId` 0, its tip's run listing) could not be read in full: `jobs` is empty and stands for nothing (`hasUnreadableRun`). */
   unreadable?: true;
 }
 
@@ -120,6 +119,7 @@ export interface Command {
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
   createdAt: Millis;
+  updatedAt?: Millis; // last edit; a decision answer counts when this is before the deadline (#13724)
   /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
    * the approval binds to that head. Null or missing for the control issue or when unknown. */
   prHeadSha?: string | null;
@@ -366,8 +366,9 @@ export interface World {
   policy: QueuePolicy;
   /** `grokKill: 'unknown'` fails closed and is treated as `on`. */
   switches: { queueEnabled: boolean; grokKill: 'on' | 'off' | 'unknown' };
-  /** Open PRs with a queue label, plus any PR still referenced by a batch. */
-  prs: PrState[];
+  prs: PrState[]; // open PRs with a queue label, plus any PR still referenced by a batch
+  prsIncomplete?: boolean; // a PR node came back null: a queue entry missing from `prs` may still be open (#13700)
+  closedPrs?: number[]; // batch PRs read as closed or merged: known gone even under `prsIncomplete` (#13704 review)
   queueRefs: { name: string; sha: string }[];
   runs: RunState[];
   commands: Command[];

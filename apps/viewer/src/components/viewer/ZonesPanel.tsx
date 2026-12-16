@@ -120,7 +120,7 @@ function ZoneRow({
 }) {
   const { t } = useTranslation();
   return (
-    <div className={`rounded-md border p-2 text-xs space-y-1.5 ${editing ? 'border-amber-500 bg-amber-500/5' : 'border-border/60'}`}>
+    <div className={`rounded-md border p-2 text-xs space-y-1.5 ${editing ? 'border-active-border bg-active-surface' : 'border-border/60'}`}>
       <div className="flex items-center gap-1.5">
         <Input aria-label={t('zonesPanel.zoneRow.nameAriaLabel')}
           value={zone.name}

@@ -12,7 +12,8 @@ import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import { ghostShaderSource } from './shaders/ghost.wgsl.js';
-import { INSTANCED_VERTEX_BUFFERS, MESH_VERTEX_BUFFERS, QUANTIZED_VERTEX_BUFFERS, TEXTURED_HIGHLIGHT_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
+import { TEXTURED_HIGHLIGHT_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
+import { rasterDescriptors, texturedDescriptor, type RasterTargets } from './raster-pipeline-descriptors.js';
 import { OpaqueDrawVariants, type OpaqueDrawKind, type OpaqueDrawMode } from './opaque-draw-variants.js';
 import { opaqueFastShaderSource } from './shaders/main-opaque-fast.wgsl.js';
 import { texturedShaderSource } from './shaders/textured.wgsl.js';
@@ -92,7 +93,7 @@ export class RenderPipeline {
             ],
         });
 
-        this.environment = new PipelineEnvironment(this.device);
+        this.environment = new PipelineEnvironment(this.device, this.colorFormat === 'rgba16float');
         this.selectionColorUniform = this.environment.selectionColorUniform;
         sectionExclusions(this.device).retain();
 
@@ -104,139 +105,31 @@ export class RenderPipeline {
             bindGroupLayouts: withSectionExclusions(this.device, [this.bindGroupLayout, this.environment.getBindGroupLayout()]),
         });
 
-        // Create render pipeline descriptor
-        const pipelineDescriptor: GPURenderPipelineDescriptor = {
-            layout: pipelineLayout,
-            vertex: {
-                module: shaderModule,
-                entryPoint: 'vs_main',
-                buffers: MESH_VERTEX_BUFFERS, // position, normal, expressId (28 bytes)
-            },
-            fragment: {
-                module: shaderModule,
-                entryPoint: 'fs_main',
-                targets: [{ format: this.colorFormat }, { format: 'rgba8unorm' }],
-            },
-            primitive: {
-                topology: 'triangle-list',
-                cullMode: 'none', // Disable culling to debug - IFC winding order varies
-            },
-            depthStencil: {
-                format: this.depthFormat,
-                depthWriteEnabled: true,
-                depthCompare: 'greater',  // Reverse-Z: greater instead of less
-                // The old stencil-based cap needed a "below-plane geometry
-                // was drawn here" marker in bit 1; the 2D-polygon-driven cap
-                // uses exact silhouettes from SectionCutter instead, so no
-                // stencil state is required on the main pipeline.
-            },
-            // MSAA configuration - must match render pass attachment sample count
-            multisample: {
-                count: this.sampleCount,
-            },
-        } as GPURenderPipelineDescriptor;
+        const targets: RasterTargets = {
+            colorFormat: this.colorFormat,
+            depthFormat: this.depthFormat,
+            objectIdFormat: this.objectIdFormat,
+            sampleCount: this.sampleCount,
+        };
+        const {
+            opaque: pipelineDescriptor,
+            selection: selectionPipelineDescriptor,
+            transparent: transparentPipelineDescriptor,
+            overlay: overlayPipelineDescriptor,
+            instancedVertex,
+            quantizedVertex,
+        } = rasterDescriptors(shaderModule, pipelineLayout, targets);
 
         this.pipeline = this.visibility.create(pipelineDescriptor);
         this.streamBaseDescriptor = pipelineDescriptor;
 
         // GPU-instancing pipeline: same fragment/targets/depth/MSAA as the opaque
-        // pipeline, but vs_instanced + a SECOND vertex buffer (slot 1, stepMode
-        // 'instance') carrying the per-occurrence record. The layout is shared
-        // with the selection mask (instanced-vertex-layout.ts, #5745).
-        // Shared vertex stage for both instanced pipelines (opaque + transparent).
-        const instancedVertex: GPUVertexState = {
-            module: shaderModule,
-            entryPoint: 'vs_instanced',
-            buffers: INSTANCED_VERTEX_BUFFERS,
-        };
-
-        this.instancedPipeline = this.visibility.create({
-            ...pipelineDescriptor,
-            vertex: instancedVertex,
-        } as GPURenderPipelineDescriptor);
-        // Stash the instanced vertex stage so the transparent instanced pipeline
-        // (built after transparentPipelineDescriptor below) reuses it verbatim.
-        const instancedVertexStage = instancedVertex;
-
-        // Create selection pipeline descriptor
-        const selectionPipelineDescriptor: GPURenderPipelineDescriptor = {
-            layout: pipelineLayout,
-            vertex: {
-                module: shaderModule,
-                entryPoint: 'vs_main',
-                buffers: MESH_VERTEX_BUFFERS,
-            },
-            fragment: {
-                module: shaderModule,
-                entryPoint: 'fs_main',
-                targets: [{ format: this.colorFormat }, { format: 'rgba8unorm' }],
-            },
-            primitive: {
-                topology: 'triangle-list',
-                cullMode: 'none',
-            },
-            depthStencil: {
-                format: this.depthFormat,
-                depthWriteEnabled: false,  // Don't overwrite depth - selected objects render on top of existing depth
-                depthCompare: 'greater-equal',  // Allow rendering at same depth, but still respect objects in front
-                // No extra highlight bias. Its canonical upload matches the base.
-                // Same shared origin and f32 reconstruction as its base, so
-                // it sits exactly coincident and 'greater-equal' draws it on top
-                // without a bias. A bias here would x-ray the highlight through
-                // neighbouring geometry and spike at grazing angles.
-                depthBias: 0,
-                depthBiasSlopeScale: 0,
-            },
-            // MSAA configuration - must match render pass attachment sample count
-            multisample: {
-                count: this.sampleCount,
-            },
-        } as GPURenderPipelineDescriptor;
+        // pipeline, but the instanced vertex stage.
+        this.instancedPipeline = this.visibility.create({ ...pipelineDescriptor, vertex: instancedVertex });
 
         this.makeSelectionPipeline = () => this.visibility.create(selectionPipelineDescriptor);
         this.makeTexturedSelectionPipeline = () => this.visibility.create({ ...selectionPipelineDescriptor,
             vertex: { ...selectionPipelineDescriptor.vertex, buffers: TEXTURED_HIGHLIGHT_VERTEX_BUFFERS } });
-
-        // Create transparent pipeline descriptor (same shader, but with alpha blending)
-        const transparentPipelineDescriptor: GPURenderPipelineDescriptor = {
-            layout: pipelineLayout,
-            vertex: {
-                module: shaderModule,
-                entryPoint: 'vs_main',
-                buffers: MESH_VERTEX_BUFFERS,
-            },
-            fragment: {
-                module: shaderModule,
-                entryPoint: 'fs_main',
-                targets: [{
-                    format: this.colorFormat,
-                    blend: {
-                        color: {
-                            srcFactor: 'src-alpha',
-                            dstFactor: 'one-minus-src-alpha',
-                        },
-                        alpha: {
-                            srcFactor: 'one',
-                            dstFactor: 'one-minus-src-alpha',
-                        },
-                    },
-                }, { format: this.objectIdFormat }],
-            },
-            primitive: {
-                topology: 'triangle-list',
-                cullMode: 'none',
-            },
-            depthStencil: {
-                format: this.depthFormat,
-                depthWriteEnabled: false,  // Don't write depth for transparent objects
-                depthCompare: 'greater',   // Still test depth to respect opaque objects
-            },
-            // MSAA configuration - must match render pass attachment sample count
-            multisample: {
-                count: this.sampleCount,
-            },
-        } as GPURenderPipelineDescriptor;
-
         this.makeTransparentPipeline = () => this.visibility.create(transparentPipelineDescriptor);
 
         // Transparent instanced pipeline: the transparent descriptor (src-alpha blend,
@@ -252,48 +145,10 @@ export class RenderPipeline {
         // real WebGPU builds it on demand when an overlay first needs it. A creation
         // failure leaves it null and the renderer skips the transparent instanced pass.
         this.makeInstancedTransparentPipeline = () =>
-            this.visibility.create({
-                ...transparentPipelineDescriptor,
-                vertex: instancedVertexStage,
-            } as GPURenderPipelineDescriptor);
+            this.visibility.create({ ...transparentPipelineDescriptor, vertex: instancedVertex });
 
-        // Equal-depth overlay pipeline: unused since colour overrides shade in the base pass
-        // (#6076); built only on request, for the deprecated public getOverlayPipeline().
-        const overlayPipelineDescriptor: GPURenderPipelineDescriptor = {
-            layout: pipelineLayout,
-            vertex: {
-                module: shaderModule,
-                entryPoint: 'vs_main',
-                buffers: MESH_VERTEX_BUFFERS,
-            },
-            fragment: {
-                module: shaderModule,
-                entryPoint: 'fs_main',
-                targets: [
-                    {
-                        format: this.colorFormat,
-                        blend: {
-                            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
-                            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-                        },
-                    },
-                    { format: 'rgba8unorm' },
-                ],
-            },
-            primitive: {
-                topology: 'triangle-list',
-                cullMode: 'none',
-            },
-            depthStencil: {
-                format: this.depthFormat,
-                depthWriteEnabled: false,
-                depthCompare: 'equal',  // Only draw where depth matches exactly (same geometry)
-            },
-            multisample: {
-                count: this.sampleCount,
-            },
-        } as GPURenderPipelineDescriptor;
-
+        // Equal-depth overlay: unused since colour overrides shade in the base pass (#6076);
+        // built only on request, for the deprecated public getOverlayPipeline().
         this.makeOverlayPipeline = () => this.visibility.create(overlayPipelineDescriptor);
 
         // ── Quantized-vertex pipeline variants (issue #1682 phase 6) ──
@@ -302,7 +157,6 @@ export class RenderPipeline {
         // Created LAZILY on first use for the same SwiftShader-init
         // fragility reason as the instanced-transparent pipeline above —
         // a knob-off load never builds them.
-        const quantizedVertex: GPUVertexState = { module: shaderModule, entryPoint: 'vs_main_quantized', buffers: QUANTIZED_VERTEX_BUFFERS };
         this.opaqueVariants = new OpaqueDrawVariants(this.device, rasterSceneShader(opaqueFastShaderSource, this.colorFormat), {
             flat: pipelineDescriptor,
             quantized: { ...pipelineDescriptor, vertex: quantizedVertex },
@@ -342,26 +196,8 @@ export class RenderPipeline {
         });
         this.makeTexturedPipeline = () => {
             const texturedModule = this.device.createShaderModule({ label: 'textured-shader', code: rasterSceneShader(texturedShaderSource, this.colorFormat) });
-            return this.visibility.create({
-                label: 'textured-pipeline',
-                layout: this.device.createPipelineLayout({ bindGroupLayouts: withSectionExclusions(this.device, [this.texturedBindGroupLayout, this.environment.getBindGroupLayout()]) }),
-                vertex: {
-                    module: texturedModule, entryPoint: 'vs_main',
-                    buffers: [{
-                        arrayStride: 36,
-                        attributes: [
-                            { shaderLocation: 0, offset: 0, format: 'float32x3' },
-                            { shaderLocation: 1, offset: 12, format: 'float32x3' },
-                            { shaderLocation: 2, offset: 24, format: 'uint32' },
-                            { shaderLocation: 12, offset: 28, format: 'float32x2' },
-                        ],
-                    }],
-                },
-                fragment: { module: texturedModule, entryPoint: 'fs_main', targets: [{ format: this.colorFormat }, { format: this.objectIdFormat }] },
-                primitive: { topology: 'triangle-list', cullMode: 'none' },
-                depthStencil: { format: this.depthFormat, depthWriteEnabled: true, depthCompare: 'greater' },
-                multisample: { count: this.sampleCount },
-            } as GPURenderPipelineDescriptor, rasterSceneShader(texturedShaderSource, this.colorFormat));
+            const texturedLayout = this.device.createPipelineLayout({ bindGroupLayouts: withSectionExclusions(this.device, [this.texturedBindGroupLayout, this.environment.getBindGroupLayout()]) });
+            return this.visibility.create(texturedDescriptor(texturedModule, texturedLayout, targets), rasterSceneShader(texturedShaderSource, this.colorFormat));
         };
         // Create bind group using the explicit bind group layout
         this.bindGroup = this.device.createBindGroup({
@@ -485,8 +321,8 @@ export class RenderPipeline {
      * Write the global lighting environment uniform buffer. Cheap (224 bytes);
      * called once per frame with the resolved `RenderOptions.environment`.
      */
-    updateEnvironment(env?: LightingEnvironment): void {
-        this.environment.updateEnvironment(env);
+    updateEnvironment(env?: LightingEnvironment, eye?: readonly number[]): void {
+        this.environment.updateEnvironment(env, eye);
     }
 
     /** Base opaque descriptor + group(1) layout for the draw-stream pipelines (draw-stream.ts). */

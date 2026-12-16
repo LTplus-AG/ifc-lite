@@ -22,8 +22,9 @@ import { buildInput, isExcluded, MAX_PATCH_BYTES } from './build-review-input.mj
 import { fitFilesToPrompt } from './lib/prompt-fit.mjs';
 import { OMITTED_FOR_PROMPT_REASON } from './lib/unreviewable-rows.mjs';
 import { addedLineRanges, newFileLines } from './lib/patch-lines.mjs';
-import { buildPack, MAX_PROMPT_BYTES } from './build-context-pack.mjs';
-import { buildPrompt } from './run-reviewer.mjs';
+import { buildPack } from './build-context-pack.mjs';
+import { MAX_PROMPT_BYTES } from './lib/prompt-budget.mjs';
+import { buildPrompt } from './review-prompt.mjs';
 import { excludedSection, EXCLUDED_SECTION_MAX_BYTES } from './prompt-paths.mjs';
 import { pageAll as pageFiles } from '../lib/review-posted-github.mjs';
 

@@ -3,36 +3,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::math::geom2d::{perp_distance, segments_intersect};
-use crate::math::v2::{bbox, shoelace2_by};
 use crate::profile::Profile2D;
 use crate::Point2;
 use crate::math::tol;
 
-/// Issue #635 — when an `IfcArbitraryClosedProfileDef` is actually a smooth
-/// curve approximated by a many-vertex polyline (e.g. a 127-vertex circle
-/// stand-in for a round window), the resulting prism had too many side
-/// triangles for the (since-deleted) BSP CSG polygon budget and the void cut
-/// fell back to an axis-aligned box, turning round windows into squares.
-/// The downsample is kept: it still makes curved void cuts dramatically
-/// cheaper on the exact kernel.
-///
-/// Detect over-tessellated curves by comparing average vertex spacing to
-/// the polygon's bounding-box diagonal — anything denser than this ratio
-/// is treated as a curve approximation and downsampled with
-/// Ramer-Douglas-Peucker so it tessellates into far fewer triangles while
-/// remaining visually circular.
-const SMOOTH_CURVE_SPACING_RATIO: f64 = 1.0 / 16.0;
-/// Max single-edge length as a fraction of the bounding-box diagonal for a
-/// polyline to qualify as an over-tessellated smooth curve. A uniformly
-/// sampled curve has every edge much shorter than the profile diagonal; a
-/// mixed-geometry profile (e.g. Revit I-beam authored as polyline+fillet-arc
-/// composite) has a few flange-top edges that are a large fraction of the
-/// diagonal alongside many short arc-sampling edges, which makes
-/// `mean_edge/diag` alone read as "smooth" while the polygon is anything but.
-/// Reject simplification whenever a single edge exceeds this ratio so RDP
-/// never gets a chance to slice through a sharp polyline corner adjacent to a
-/// fillet arc — that pattern is what produced the +4.31% W410x60 area bug.
-const SMOOTH_CURVE_LONGEST_EDGE_RATIO: f64 = 0.10;
+mod eligibility;
+// Tests reach the moved helper through `super::*`, as they did before the move.
+#[cfg(test)]
+use eligibility::loop_doubles_back;
+
 /// RDP epsilon as fraction of bounding-box diagonal. Larger ⇒ coarser
 /// approximation. For a unit-diameter circle, an N-segment polygon's
 /// max sagitta is `r * (1 - cos(π/N))`; targeting N≈16 (recognizable
@@ -51,34 +30,6 @@ const RDP_EPSILON_MIN: f64 = 5.0e-3;
 /// IfcOpenShell). 10 mm keeps window-scale behaviour unchanged (their ratio
 /// epsilon is ≤ ~12 mm anyway) while bounding large-profile deviation.
 const RDP_EPSILON_MAX_M: f64 = 1.0e-2;
-/// Minimum ratio of a profile's half-thickness (`area / perimeter`, its
-/// hydraulic radius) to its bounding-box diagonal for simplification to be
-/// attempted. Below this the profile is a *thin* curved sliver — e.g. a
-/// trimmed-circle wall whose inner and outer arcs sit only a wall-thickness
-/// apart (issue #820) — and RDP's diagonal-scaled epsilon would distort or fold
-/// its feature size; such profiles are left untouched. A round window sits far
-/// above this (half-thickness ≈ r/2 against a bbox diagonal of 2·r·√2 gives
-/// ≈ 0.18, ~3.5× the gate) and still simplifies. Thinness alone is *not*
-/// sufficient to skip — an elongated filled ellipse is thin by this measure too
-/// yet simplifies fine — so it is paired with [`DOUBLE_BACK_REFLEX_ARC_FRACTION`].
-const THIN_FEATURE_RATIO: f64 = 0.05;
-/// Fraction of a loop's *perimeter length* that must run along reflex vertices
-/// (turning against the loop's overall winding) for it to count as *doubling
-/// back* on itself rather than enclosing a convex-ish blob. A convex shape
-/// (filled ellipse, disk) has zero reflex boundary at any aspect ratio; an
-/// annular sector's entire inner arc is reflex, so ~half its perimeter is
-/// (≈0.5). 0.15 sits clear of both, and measuring by arc *length* rather than
-/// vertex *count* makes it independent of how densely each boundary is sampled
-/// — a thin wall whose inner arc carries far fewer points than its outer arc
-/// still reads as ~0.5 (Codex review). It is likewise insensitive to a
-/// *localized* spike: one inward notch or a sub-mm closing-seam jog spans
-/// negligible arc length, so such convex thin openings keep simplifying (else
-/// they regress to the issue #635 AABB cut).
-const DOUBLE_BACK_REFLEX_ARC_FRACTION: f64 = 0.15;
-/// Per-vertex turning (as |sin| of the deflection angle) below which a vertex
-/// is treated as straight, not reflex — guards the reflex test against f64
-/// noise at near-collinear samples on a convex curve.
-const REFLEX_TURN_SIN_TOL: f64 = 1.0e-6;
 /// Only attempt simplification when the polyline has at least this many
 /// vertices. Below this the polyline is already cheap enough.
 const SMOOTH_CURVE_MIN_VERTICES: usize = 24;
@@ -196,69 +147,12 @@ fn closed_loop_self_intersects(loop_: &[Point2<f64>]) -> bool {
     false
 }
 
-/// Whether the closed polygon (open form) `loop_` *doubles back* on itself —
-/// the share of its perimeter that runs along reflex vertices (turning against
-/// its winding) exceeds `DOUBLE_BACK_REFLEX_ARC_FRACTION`.
-///
-/// A convex shape (filled ellipse, disk) has no reflex boundary at any aspect
-/// ratio. A loop that runs out along one boundary and back along another (an
-/// annular sector / thin curved wall) makes its entire return arc reflex, so
-/// ~half its perimeter is. Two properties matter:
-///   * Measuring reflex *arc length* (not vertex *count*) makes the test
-///     independent of per-boundary sampling density — a thin wall whose inner
-///     arc carries far fewer points than its outer arc still reads as ~0.5,
-///     whereas a count fraction would be skewed below the threshold.
-///   * It stays insensitive to a *localized* feature — one inward notch, or the
-///     sub-mm out-and-back jog where a composite curve closes — because that
-///     spans negligible arc length, whereas a total-turning measure
-///     double-counts such a spike and would wrongly flag the loop.
-///
-/// Winding is taken from the signed area; a vertex is reflex when its turn
-/// opposes that winding by more than `REFLEX_TURN_SIN_TOL` (normalised so the
-/// tolerance is a true angle, not a length-scaled cross product). Each reflex
-/// vertex contributes its outgoing edge length, so the reflex arc length and
-/// the perimeter are summed over the same edges.
-fn loop_doubles_back(loop_: &[Point2<f64>]) -> bool {
-    let n = loop_.len();
-    if n < 4 {
-        return false;
-    }
-    let signed_area2 = shoelace2_by(n, |i| [loop_[i].x, loop_[i].y]);
-    if signed_area2 == 0.0 {
-        return false;
-    }
-    let winding = signed_area2.signum();
-
-    let mut perimeter = 0.0;
-    let mut reflex_len = 0.0;
-    for i in 0..n {
-        let prev = loop_[(i + n - 1) % n];
-        let cur = loop_[i];
-        let next = loop_[(i + 1) % n];
-        let (ex_in, ey_in) = (cur.x - prev.x, cur.y - prev.y);
-        let (ex_out, ey_out) = (next.x - cur.x, next.y - cur.y);
-        let out_len = (ex_out * ex_out + ey_out * ey_out).sqrt();
-        perimeter += out_len;
-        let in_len = (ex_in * ex_in + ey_in * ey_in).sqrt();
-        let denom = in_len * out_len;
-        if denom <= 0.0 {
-            continue; // zero-length edge (duplicate vertex) — no turn
-        }
-        // sin(turn) = cross / (|e_in||e_out|); reflex when it opposes winding.
-        let sin_turn = (ex_in * ey_out - ey_in * ex_out) / denom;
-        if sin_turn * winding < -REFLEX_TURN_SIN_TOL {
-            reflex_len += out_len;
-        }
-    }
-    perimeter > 0.0 && reflex_len / perimeter > DOUBLE_BACK_REFLEX_ARC_FRACTION
-}
-
 /// Best-effort downsampling of a polyline that might approximate a smooth
 /// curve. Closed-loop aware (last == first is preserved). Returns the
 /// original polyline unchanged when it doesn't look over-tessellated or
 /// when simplification would drop it below `SIMPLIFIED_MIN_VERTICES`.
 ///
-/// See `SMOOTH_CURVE_SPACING_RATIO` for the detection criterion.
+/// See [`eligibility::smooth_curve_diagonal`] for the detection criteria.
 /// `length_unit_scale` converts profile units to metres (the decoder's
 /// `length_unit_scale()`); pass `1.0` for metre-authored / unit-less input.
 pub(super) fn simplify_smooth_curve_polyline(
@@ -286,86 +180,9 @@ pub(super) fn simplify_smooth_curve_polyline(
         return points.to_vec();
     }
 
-    // Bounding box + diagonal (proxy for "size of profile").
-    let [min_x, min_y, max_x, max_y] = bbox(core.iter().map(|p| [p.x, p.y]));
-    let dx = max_x - min_x;
-    let dy = max_y - min_y;
-    let diag = (dx * dx + dy * dy).sqrt();
-    if !diag.is_finite() || diag < f64::EPSILON {
+    let Some(diag) = eligibility::smooth_curve_diagonal(core) else {
         return points.to_vec();
-    }
-
-    // Edge-length statistics. A smooth-curve approximation has every edge
-    // short relative to the diagonal AND uniformly sized; mixed-geometry
-    // profiles (e.g. I-beam authored as polyline + fillet arcs) have a few
-    // long straight edges alongside many short arc-sampling edges and must
-    // not be simplified — RDP would drop the polyline corner vertices that
-    // define the silhouette and slice across the fillet region instead.
-    let mut perimeter = 0.0;
-    let mut longest_edge: f64 = 0.0;
-    let mut area2 = 0.0; // 2× signed shoelace area
-    for i in 0..n {
-        let a = core[i];
-        let b = core[(i + 1) % n];
-        let ex = b.x - a.x;
-        let ey = b.y - a.y;
-        let len = (ex * ex + ey * ey).sqrt();
-        perimeter += len;
-        if len > longest_edge {
-            longest_edge = len;
-        }
-        area2 += a.x * b.y - b.x * a.y;
-    }
-    let mean_edge = perimeter / n as f64;
-    if mean_edge / diag > SMOOTH_CURVE_SPACING_RATIO {
-        // Doesn't look like a smooth curve approximation — leave alone.
-        return points.to_vec();
-    }
-    if longest_edge / diag > SMOOTH_CURVE_LONGEST_EDGE_RATIO {
-        // Mixed-geometry profile: at least one edge is too long to belong to
-        // a uniformly-tessellated smooth curve. Leave the polyline alone.
-        return points.to_vec();
-    }
-
-    // Thin doubling-back gate (issue #820). RDP's epsilon is scaled to the
-    // bounding diagonal, which is right for a "fat" smooth shape — a round
-    // window is ~uniformly thick in every direction — but wrong for a *thin*
-    // one that folds back on itself. A curved annular-sector wall is only a
-    // wall thickness deep yet metres across, so a diagonal-scaled chord budget
-    // is a large fraction of (or exceeds) the thickness; RDP then slides chords
-    // across the thin dimension, letting the inner and outer arcs drift
-    // independently: the footprint either folds into a self-intersecting flap
-    // (the visible #820 bug) or silently gains/loses double-digit-percent area
-    // while staying topologically simple (the same distortion class as the
-    // +4.31% W410 fillet bug). No epsilon you can still call "simplification"
-    // preserves such a shape, so don't try — keep the faithful original.
-    //
-    // Both conditions are required, because *thinness alone* is ambiguous:
-    //  * `area / perimeter` (the hydraulic radius, ≈ half the mean thickness)
-    //    over the diagonal is tiny both for a thin-walled ring (≈0.0015 for the
-    //    100 mm × 24 m #820 wall) AND for an elongated *filled* ellipse — an
-    //    8:1 opening sits at ≈0.048, below any thinness cutoff — yet the convex
-    //    ellipse simplifies perfectly and *must* keep simplifying to keep its
-    //    void cut cheap (issue #635 history: overflowing the deleted BSP
-    //    polygon budget turned round openings into AABB boxes).
-    //  * What actually breaks RDP is the boundary *doubling back* on itself.
-    //    A convex loop has no reflex boundary at any aspect ratio; an annular
-    //    sector's inner arc is entirely reflex, so ~half its perimeter is.
-    //    `loop_doubles_back` measures that reflex arc-length fraction, which
-    //    distinguishes a thin ring from a thin ellipse, is independent of how
-    //    densely each boundary is sampled, and — unlike a total-turning measure
-    //    — ignores a lone notch or closing-seam jog. Requiring thinness too
-    //    leaves *fat* curved walls (thickness ≫ epsilon, no fold) free to
-    //    simplify.
-    let half_thickness = if perimeter > f64::EPSILON {
-        area2.abs() / (2.0 * perimeter)
-    } else {
-        0.0
     };
-    let is_thin = half_thickness / diag < THIN_FEATURE_RATIO;
-    if is_thin && loop_doubles_back(core) {
-        return points.to_vec();
-    }
 
     // Diagonal-relative epsilon, floored (tiny profiles) and capped at the
     // ABSOLUTE `RDP_EPSILON_MAX_M` budget in profile units, so a large
@@ -380,10 +197,8 @@ pub(super) fn simplify_smooth_curve_polyline(
     };
     let epsilon = (diag * RDP_EPSILON_RATIO).max(RDP_EPSILON_MIN).min(eps_cap_units);
 
-    // RDP needs distinct endpoints; rotate-then-simplify by treating the
-    // closed loop as an open polyline whose first/last vertex are pinned.
-    // This anchors the cut artificially but for symmetric near-circular
-    // profiles the result is still ~uniformly spaced.
+    // Pin the seam at the first authored vertex, even for an implicitly
+    // closed input. Strip that extra endpoint before testing the reduction.
     let mut working: Vec<Point2<f64>> = core.to_vec();
     working.push(core[0]); // pin the loop closed for RDP
     let simplified = rdp_simplify_open(&working, epsilon);
@@ -407,7 +222,7 @@ pub(super) fn simplify_smooth_curve_polyline(
     }
 
     // Backstop: a valid simplification of a simple polygon stays simple. The
-    // thickness-capped epsilon above prevents RDP from crossing a thin seam in
+    // thin-profile check prevents RDP from crossing a thin seam in
     // the common case, but pin placement and non-uniform sampling can still
     // produce a self-intersecting loop, so reject any result we can't confirm
     // is simple and keep the faithful original. Loops too large to scan within

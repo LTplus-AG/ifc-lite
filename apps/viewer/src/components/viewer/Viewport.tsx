@@ -20,6 +20,8 @@ import { rotateAboutVertical } from '@/lib/viewpoint-rotate-vertical';
 import { isGeometryLoadStreaming } from '@/lib/pick-gating';
 import { isTextEntryElement } from '@/lib/keyboard-event';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
+import { useDaylight } from './useDaylight.js';
+import { useLiveRendering, useRasterLighting } from './useRasterLighting.js';
 import { composeLightingEnvironment } from '@/lib/compose-environment';
 import { sunDirectionForTimeOfDay } from '@/lib/sun-time-of-day';
 import {
@@ -301,21 +303,22 @@ export function Viewport({
   // Theme-aware clear color ref (updated when theme changes); starts on the
   // dark canvas shell token until the theme effect runs.
   const clearColorRef = useRef<[number, number, number, number]>(getThemeClearColor('dark'));
+  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile || !!pointClouds?.some(asset => asset.chunk.pointCount > 0), gpuRecoveryEpoch);
   const visualEnhancement = useMemo<VisualEnhancementOptions>(() => ({
-    enabled: isMobile ? false : visualEnhancementsEnabled,
+    enabled: !isMobile && (realTime || visualEnhancementsEnabled),
     contactShading: {
-      quality: isMobile ? 'off' : contactShadingQuality,
+      quality: isMobile ? 'off' : realTime ? (draft ? 'low' : 'high') : contactShadingQuality,
       intensity: contactShadingIntensity,
       radius: contactShadingRadius,
     },
     separationLines: {
-      enabled: isMobile ? false : separationLinesEnabled,
+      enabled: !isMobile && !realTime && separationLinesEnabled,
       quality: isMobile ? 'low' : separationLinesQuality,
       intensity: isMobile ? Math.min(0.4, separationLinesIntensity) : separationLinesIntensity,
       radius: isMobile ? 1.0 : separationLinesRadius,
     },
   }), [
-    visualEnhancementsEnabled,
+    realTime, draft, visualEnhancementsEnabled,
     isMobile,
     contactShadingQuality,
     contactShadingIntensity,
@@ -353,8 +356,13 @@ export function Viewport({
   const sunTimeEnabled = useViewerStore((s) => s.envSunTimeEnabled);
   const sunTime = useViewerStore((s) => s.envSunTime);
 
-  const environment = useMemo<LightingEnvironment>(() => {
-    const preset = LIGHTING_PRESETS[envPreset].environment;
+  const baseEnvironment = useMemo<LightingEnvironment>(() => {
+    const preset: LightingEnvironment = realTime && envPreset === 'default' ? {
+      skyEnabled: true, sunDirection: [-0.65, 0.58, 0.49], sunColor: [1, 0.89, 0.73],
+      sunIntensity: 1.65, skyColor: [0.48, 0.68, 1], groundColor: [0.44, 0.37, 0.28],
+      ambientIntensity: 0.38, fillIntensity: 0, rimIntensity: 0, sunSoftness: 0,
+      sky: { zenith: [0.15, 0.42, 0.9], horizon: [1.45, 1.65, 1.9], ground: [0.65, 0.68, 0.71] },
+    } : LIGHTING_PRESETS[envPreset].environment;
     // Sun override precedence: a real georeferenced solar study wins; else the
     // manual "time of day" arc (#2670) for models without a site; else the
     // preset's own fixed sun.
@@ -374,7 +382,7 @@ export function Viewport({
       { cesiumActive: !!cesiumActive, solar },
     );
   }, [
-    envPreset,
+    realTime, envPreset,
     envExposure,
     envHardness,
     envSoftness,
@@ -385,6 +393,10 @@ export function Viewport({
     sunTimeEnabled,
     sunTime,
   ]);
+  const lighting = useRasterLighting(rendererRef, realTime, baseEnvironment, gpuRecoveryEpoch);
+  const volume = useDaylight(rendererRef, realTime && isInitialized && !cesiumActive && !sectionPlane.enabled,
+    hiddenEntities, isolatedEntities);
+  const environment = useMemo(() => volume ? { ...lighting, daylightVolume: volume } : lighting, [lighting, volume]);
   const environmentRef = useLatestRef(environment);
   useEffect(() => { rendererRef.current?.requestRender(); }, [environment]);
 
@@ -395,9 +407,9 @@ export function Viewport({
   const shadowSunAngle = useViewerStore((s) => s.envSunAngle);
   const shadowResolution = useViewerStore((s) => s.envShadowResolution);
   const sunShadows = useMemo<SunShadowSettings | null>(() => {
-    if (cesiumActive || !shadowsEnabled) return null;
-    return { enabled: true, resolution: shadowResolution, sunAngleDeg: shadowSunAngle };
-  }, [cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
+    if (cesiumActive || (!realTime && !shadowsEnabled)) return null;
+    return { enabled: true, resolution: realTime && !shadowResolution ? (draft ? 1024 : 2048) : shadowResolution, sunAngleDeg: shadowSunAngle };
+  }, [realTime, draft, cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
   const sunShadowsRef = useLatestRef(sunShadows);
   useEffect(() => { rendererRef.current?.requestRender(); }, [sunShadows]);
 
@@ -596,6 +608,12 @@ export function Viewport({
     return () => onRendererHealthChange?.(status);
   });
   const reportRendererReady = useEffectEvent(() => onRendererHealthChange?.('ready'));
+
+  const retirePrewarm = useEffectEvent(() => {
+    if (!prewarming || !onRendererHealthChange) return false;
+    onRendererHealthChange('prewarm-failed');
+    return true;
+  });
 
   // ===== Renderer initialization =====
   useEffect(() => {
@@ -1082,16 +1100,13 @@ export function Viewport({
         applyViewpoint,
       });
 
-      // Device loss (#2229) and persistent render degradation (#2417). The
-      // renderer contains both on its own — every later frame and pick becomes
-      // a quiet no-op — so without a subscriber they reach the user as a viewer
-      // that silently stopped, and reach us not at all. This is the subscriber:
-      // one toast, one tagged capture, per failure.
+      // Without this subscriber, device loss (#2229) and render degradation
+      // (#2417) leave a viewer that silently stopped drawing.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
         if (aborted) return;
         reportRendererReady();
         setGpuRecoveryEpoch((epoch) => epoch + 1);
-      }, () => aborted ? undefined : captureRendererFailure());
+      }, () => aborted ? undefined : captureRendererFailure(), () => !aborted && retirePrewarm());
 
       // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, lastCameraStateRef, () => {

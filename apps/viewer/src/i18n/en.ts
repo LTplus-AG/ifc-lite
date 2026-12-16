@@ -10,7 +10,7 @@ import type { landXmlGeorefAssumptionsEn } from './catalogues/landxml-georef-ass
 import type { ifcFederationAssumptionsEn } from './catalogues/ifc-federation-assumptions.en';
 import type { renderPanelEn } from './catalogues/render-panel.en';
 import { productEditorEn } from './catalogues/product-editor.en';
-import { ifcrenderEn } from './catalogues/ifcrender.en';
+import type { ifcrenderEn } from './catalogues/ifcrender.en';
 import { pack01En } from './catalogues/pack-01.en';
 import { pack02En } from './catalogues/pack-02.en';
 import { pack03En } from './catalogues/pack-03.en';
@@ -32,6 +32,7 @@ import { pack13En } from './catalogues/pack-13.en';
 import { pack14En } from './catalogues/pack-14.en';
 import { pack15En } from './catalogues/pack-15.en';
 import { storeyManagerEn } from './catalogues/storey-manager.en';
+import { lcaPanelEn } from './catalogues/lca-panel.en';
 import { pack16En } from './catalogues/pack-16.en';
 import { pack17En } from './catalogues/pack-17.en';
 import { pack18En } from './catalogues/pack-18.en';
@@ -74,7 +75,6 @@ import { unboundedStreamingEn } from './catalogues/unbounded-streaming.en';
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
   ...productEditorEn,
-  ...ifcrenderEn,
   ...pack01En,
   ...pack02En,
   'reviewWorkspace.title': 'Review',
@@ -97,6 +97,7 @@ export const en = {
   ...pack14En,
   ...pack15En,
   ...storeyManagerEn,
+  ...lcaPanelEn,
   ...pack16En,
   ...pack17En,
   ...pack18En,
@@ -138,7 +139,7 @@ export const en = {
 } as const;
 
 /** Strings that load with the panels that use them (see `registerEnglish`); their keys are typed here, their text is not in the eager bundle. */
-type LazyEnglish = typeof semanticAssistEn & typeof landXmlGeorefAssumptionsEn & typeof ifcFederationAssumptionsEn & typeof renderPanelEn;
+type LazyEnglish = typeof semanticAssistEn & typeof landXmlGeorefAssumptionsEn & typeof ifcFederationAssumptionsEn & typeof renderPanelEn & typeof ifcrenderEn;
 export type TranslationKey = keyof typeof en | keyof LazyEnglish | LazyTranslationKey | keyof typeof reviewWorkspaceEn;
 /** The live English catalogue: `en` plus whatever lazy catalogues have registered. */
 export const englishCatalogue: Partial<Record<TranslationKey, TranslationValue>> = en;

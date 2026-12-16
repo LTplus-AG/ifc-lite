@@ -1,0 +1,11 @@
+--- a/packages/ids/src/parser/parse-facet.ts
++++ b/packages/ids/src/parser/parse-facet.ts
+@@ -70,7 +70,7 @@
+ 
+   return {
+     type: 'entity',
+-    name: { type: 'simpleValue', value: '' },
++    name: parseConstraintElement(nameEl),
+     predefinedType: predefinedTypeEl
+       ? parseConstraintElement(predefinedTypeEl)
+       : undefined,

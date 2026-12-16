@@ -110,6 +110,20 @@ export function reportDeviceLost(
   const reportContext = { errorCode: 'gpu_device_lost' };
   offerErrorReport(reportContext);
 
+  captureDeviceLoss(info, context, reportContext);
+  notifyDeviceHealth('error',
+    'The graphics device was lost, so the 3D view has stopped drawing. ' +
+    (recoveryAvailable
+      ? 'Automatic recovery is starting; reload the page if it does not return.'
+      : 'Reload the page to restore rendering.'),
+  );
+}
+
+function captureDeviceLoss(
+  info: { message: string; reason: string },
+  context?: DeviceLossContext,
+  reportContext?: { errorCode: string },
+): void {
   console.warn('[Viewport] GPU device lost:', info.reason, info.message);
 
   try {
@@ -160,18 +174,11 @@ export function reportDeviceLost(
       },
     );
     const correlation = reportCorrelation(captured);
-    if (correlation) attachContextCorrelation(reportContext, correlation);
+    if (reportContext && correlation) attachContextCorrelation(reportContext, correlation);
   } catch (err) {
     // Telemetry must never be the thing that breaks the loss path.
     console.warn('[Viewport] device-loss capture failed:', err);
   }
-
-  notifyDeviceHealth('error',
-    'The graphics device was lost, so the 3D view has stopped drawing. ' +
-    (recoveryAvailable
-      ? 'Automatic recovery is starting; reload the page if it does not return.'
-      : 'Reload the page to restore rendering.'),
-  );
 }
 
 /**
@@ -276,17 +283,9 @@ export interface ViewportHealthSource extends DeviceLossContextSource {
 }
 
 /**
- * Run the context builder without letting it take down the base report.
- *
- * `buildDeviceLossContext` is designed never to throw (every field read is
- * individually contained), and no known input makes it throw today. This
- * wrapper is the SECOND line of that defence, at the call site: if a future
- * edit ever breaks the builder's own guarantee (a read added outside `put`,
- * or the warn path itself throwing), the loss must still be reported WITHOUT
- * context - the renderer's per-listener catch would otherwise swallow the
- * whole report, base fields included, which is the exact #2229 invisibility
- * this module exists to end. Logged, never silent: a builder that throws is a
- * defect of ours and must leave a breadcrumb.
+ * Always send the base report even if a future context builder throws (#2229).
+ * Logged, never silent: a builder that throws is a defect and must leave a
+ * breadcrumb.
  */
 function buildContextSafely(
   build: (source: DeviceLossContextSource) => DeviceLossContext,
@@ -318,19 +317,30 @@ export function subscribeViewportHealth(
   buildContext: (source: DeviceLossContextSource) => DeviceLossContext = buildDeviceLossContext,
   onRecovered?: () => void,
   captureRecoveryFailure?: () => (() => void) | undefined,
+  retirePrewarm?: () => boolean,
 ): () => void {
   let recovery: ReturnType<typeof startDeviceLossRecovery> | null = null;
   let refusalCaptured = false;
+  let retired = false;
   const unsubscribes = [
     // The context is built AT LOSS TIME, inside the listener, not at subscribe
     // time: `ms_since_last_frame`, `gpu_resident_mb` and the last-load fields
     // must describe the moment the device died, not the Viewport mount.
     renderer.onDeviceLost((info) => {
+      if (retired) return;
       // A failed recovery reports the GPU that was lost, not whatever the
       // replacement attempt left behind (often no adapter at all).
       const lossContext = buildContextSafely(buildContext, renderer);
       const store = useViewerStore.getState();
       const cancelStream = store.activeStreamCanceller;
+      // A destroyed speculative device can fail again immediately. Keep the
+      // original report and save every recovery attempt for a real model.
+      const idle = !recovery && !store.loading && !cancelStream && !store.activeLoadCanceller;
+      if (info.reason === 'destroyed' && idle && retirePrewarm?.()) {
+        retired = true;
+        if (!reported) captureDeviceLoss(info, lossContext);
+        return;
+      }
       if (cancelStream) {
         // A streamed scan does not publish its model handle until `done`.
         // Cancel before recovery tears down the old point-cloud renderer so

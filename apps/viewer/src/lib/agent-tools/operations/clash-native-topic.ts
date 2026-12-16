@@ -6,13 +6,14 @@ import { viewerOperation } from './contract';
 import { assertToolActive } from '../cancellation';
 import { clashFocusRefusal, clashRuntime, currentClashes } from './clash-native';
 import { internal, invalidInput, stale, unavailable } from './refusals';
+import { CLASH_FOCUS_MODES, type ClashFocusMode } from '@/store/slices/clashSlice.types';
 export const clashTopicOperations = [
   viewerOperation<{
     kind: 'pair' | 'report' | 'group';
     clash_ids: string[];
     run_seq: number;
     group_name: string;
-    mode: 'highlight' | 'isolate' | 'ghost';
+    mode: ClashFocusMode;
   }>(
     {
       id: 'clash.topic.create',
@@ -41,7 +42,7 @@ export const clashTopicOperations = [
         },
         run_seq: { type: 'integer', minimum: 0 },
         group_name: { type: 'string', maxLength: 100 },
-        mode: { type: 'string', enum: ['highlight', 'isolate', 'ghost'] },
+        mode: { type: 'string', enum: [...CLASH_FOCUS_MODES] },
       },
       required: ['kind', 'clash_ids', 'run_seq', 'group_name', 'mode'],
       additionalProperties: false,

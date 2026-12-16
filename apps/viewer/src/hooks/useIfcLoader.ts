@@ -16,7 +16,7 @@ import { type FederatedModel, useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { enqueueGpuParametricBlobs, gpuParametricGeneration, gpuParametricModelGeneration, resetGpuParametricForPrimaryLoad } from '@/store/gpuParametricQueue';
-import { isGpuTessellationEnabled } from '../utils/gpuTessellationConfig.js';
+import { getGpuTessellationAdmission } from '../utils/gpuTessellationConfig.js';
 import { resolveLoadTessellationTier, isMeshOnlyCacheEnabled } from '../store/constants.js';
 import { createModelLoadActivity, handOffToRetry, installModelLoadCanceller, LOAD_COMPLETE, settleOwnedLoadUi, watchLoadSupersession } from './modelLoadCanceller.js';
 import type { ModelLoadOptions } from './modelLoadOptions.js';
@@ -1313,7 +1313,7 @@ export function useIfcLoader() {
         // express-id offset, so the shards this produces have somewhere to
         // go.
         enableInstancing: true, deferMainThreadInit: true,
-        gpuParametric: isGpuTessellationEnabled() && getGlobalRenderer()?.isGpuTessellationEnabled() !== false,
+        gpuParametricClassMask: getGlobalRenderer()?.isGpuTessellationEnabled() === false ? undefined : getGpuTessellationAdmission() || undefined,
       }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it

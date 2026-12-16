@@ -15,10 +15,7 @@ import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import { loadDemoClashModel } from '../demo-kit';
 import type { TourDefinition } from '../types';
-
-/** Union values of `clashFocusMode` (clashSlice), encoded as indexes so the
- *  focus-mode step can baseline "changed since entry" with a number. */
-const FOCUS_MODES = ['highlight', 'isolate', 'ghost'] as const;
+import { CLASH_FOCUS_MODES } from '@/store/slices/clashSlice.types';
 
 /**
  * Whether a detection result already existed when the TOUR began (0/1).
@@ -130,14 +127,13 @@ export const CLASH_TOUR: TourDefinition = {
       placement: 'left',
       title: 'See it in context',
       body: 'On select starts on Ghost, which fades the rest to translucent context. Switch it to Isolate to hide everything else, or Highlight to keep the full model opaque.',
-      // Encode the entry mode as an index (numeric baseline); an unknown
-      // value degrades to 0 rather than breaking the comparison.
+      // Encode the entry mode as an index (numeric baseline). An unknown mode
+      // keeps -1, so switching from it to Highlight (index 0) still counts.
       arm: (state, ctx) => {
-        ctx.baseline.focusModeIdx = Math.max(0, FOCUS_MODES.indexOf(state.clashFocusMode));
+        ctx.baseline.focusModeIdx = CLASH_FOCUS_MODES.indexOf(state.clashFocusMode);
       },
       gate: {
-        predicate: (s, ctx) =>
-          Math.max(0, FOCUS_MODES.indexOf(s.clashFocusMode)) !== ctx.baseline.focusModeIdx,
+        predicate: (s, ctx) => CLASH_FOCUS_MODES.indexOf(s.clashFocusMode) !== ctx.baseline.focusModeIdx,
       },
     },
     {

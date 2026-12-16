@@ -1,5 +1,79 @@
 # @ifc-lite/data
 
+## 7.3.0
+
+### Minor Changes
+
+- [#13797](https://github.com/LTplus-AG/ifc-lite/pull/13797) [`9a692a9`](https://github.com/LTplus-AG/ifc-lite/commit/9a692a91503697bed8e25f31df784bd29c6db480) Thanks [@louistrue](https://github.com/louistrue)! - Fix seven CSV import defects ([#13761](https://github.com/LTplus-AG/ifc-lite/issues/13761)). `CsvConnector` now reads CSV through one shared RFC 4180 reader, `parseCsvText` in `@ifc-lite/data` (moved from `@ifc-lite/flow-nodes`, which now imports it). The viewer's Data Connector reads the file through the same reader before a model is chosen, via the newly exported `parseCsv`:
+  
+  - A quoted cell keeps its line breaks instead of splitting the row. A quote that never closes is now an error in `CsvConnector` instead of reading the rest of the file into one cell.
+  - A quote inside an unquoted cell is a literal and no longer merges columns.
+  - A tab-delimited row with an empty first cell keeps its column positions.
+  - Blank lines before the header are skipped. A header of empty cells (`,`) is still a header.
+  - A repeated header gets a `_2`, `_3` … suffix no other header has, and an empty header cell or a cell past the header width is kept as `col<N>` (suffixed if a header already has that name). Only a record that has such an extra cell carries its key, so one wide record no longer widens every row. A `__proto__` header is an ordinary column. With `skipEmpty: false`, empty records are kept, a blank last line included.
+  - Auto-detected custom property names are never empty (`Column_<N>`) and never shared (`_2` suffix).
+  - FireRating, LoadBearing, IsExternal, AcousticRating and ThermalTransmittance now auto-map to `Pset_{Class}Common`. It resolves per element to its own common set (`Pset_DoorCommon` on a door, `Pset_WallCommon` on a wall type) through the new `resolveTargetPset` and the now-exported `effectiveClass`, in both `CsvConnector` and the viewer's review-as-changes path.
+  
+  Reader behaviour changes for other callers:
+  
+  - `@ifc-lite/data` `parseCsvText(text, options)` takes `delimiter`, `strict`, `unclosedQuote` (`'lenient'` by default, as before, or `'error'`; strict mode always throws), `skipLeadingBlankLines` and `keepBlankLastLine`. Its defaults read as the flow-nodes reader did, apart from the changes below.
+  - `@ifc-lite/flow-nodes` `table.readCsv` now fails on a quote that never closes (it opts into `'error'`) instead of reading the rest of the file into one cell.
+  - In non-strict mode (`table.readCsv`, `CsvConnector`), a quote after spaces now opens a quoted cell: `W1, "a,b"` reads as `W1` and `a,b`, where `table.readCsv` used to read three cells, ` "a` and `b"` among them.
+  - The Influx reader reads in strict mode, which still rejects an unclosed quote and a quote after spaces as before.
+  - In every mode, the Influx reader included, a quoted empty last record (`""`) is now kept instead of being dropped as a trailing blank line.
+
+## 7.2.1
+
+### Patch Changes
+
+- [#13437](https://github.com/LTplus-AG/ifc-lite/pull/13437) [`e302532`](https://github.com/LTplus-AG/ifc-lite/commit/e302532b2eeeecb87988eafcc8a24d33724ce6ca) Thanks [@louistrue](https://github.com/louistrue)! - Stop exporting internal helpers and types that nothing outside their module uses, and delete the helpers that have no callers. The public API surface is unchanged.
+
+- [#12518](https://github.com/LTplus-AG/ifc-lite/pull/12518) [`da541c6`](https://github.com/LTplus-AG/ifc-lite/commit/da541c688eab844da905585e256757ba95fd0df4) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A door or window type's `IfcDoorLiningProperties`, `IfcDoorPanelProperties`,
+  `IfcWindowLiningProperties` and `IfcWindowPanelProperties` now read as property
+  sets in the property readers (`extractTypePropertiesOnDemand`,
+  `extractTypeEntityOwnProperties`), named by their `Name`, as the IDS bridge
+  already read them. The new `readPredefinedPropertySet` export is the one reader
+  both use. Such a set carries `predefined: true` and is read-only: the viewer
+  shows it without an editor, and `MutablePropertyView` (so the SDK's
+  `mutate.setProperty` / `deleteProperty` too) refuses an edit, delete or
+  re-creation of it with an error, because the export would otherwise write the
+  edit as a second `IfcPropertySet` of the same name beside the unchanged record.
+  Only sets on types are read; an occurrence's own lining set, assigned through
+  `IfcRelDefinesByProperties`, is not.
+  
+  A named predefined record whose every attribute is unset reads as no set, like
+  an empty `IfcPropertySet`, yet it is refused the same way: the new
+  `extractPredefinedPropertySetNames` in `@ifc-lite/parser` names it for
+  `MutablePropertyView.setPredefinedSetNames`, which the SDK and the viewer wire
+  up.
+  
+  Breaking (`@ifc-lite/mutations`, `@ifc-lite/sdk`): `setProperty`,
+  `deleteProperty`, `deletePropertySet` and `createPropertySet` (and the SDK's
+  `mutate.setProperty` / `deleteProperty`) now throw on predefined lining and
+  panel sets where they used to record an edit that exported as a second,
+  same-named `IfcPropertySet`.
+
+- [#12974](https://github.com/LTplus-AG/ifc-lite/pull/12974) [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1) Thanks [@louistrue](https://github.com/louistrue)! - Enable package tree-shaking metadata and lazy loaders:
+  - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
+  - Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
+  - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
+  - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
+  - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.
+
+- [#12999](https://github.com/LTplus-AG/ifc-lite/pull/12999) [`717dd96`](https://github.com/LTplus-AG/ifc-lite/commit/717dd968dec141894f2ff9872ebd21114e34f1d7) Thanks [@louistrue](https://github.com/louistrue)! - Add an opt-in `lazyIndexes` parse option (default false; `WorkerParser` and `parseColumnar`). Without it every load keeps plain `Map`s exactly as before. With it, pre-pass column parses back `byType` with a lazy columnar `LazyByTypeMap`, borrow SharedArrayBuffer pre-pass columns instead of copying them, and `WorkerParser` requests the `columns-by-type-v1` worker transport, whose on-demand relationship maps arrive as CSR-packed `LazyPackedIdListMap`s. A `keys()` + `get(type)` walk over a `LazyByTypeMap` costs O(entities), not types x entities. Also forward optional pre-interned `typeIndices`/`typeStrings` on `WorkerParser.setEntityIndex`, and avoid eager `byType` bucket materialization in data, SDK, create, and viewer readers.
+
+- [#12975](https://github.com/LTplus-AG/ifc-lite/pull/12975) [`a44716c`](https://github.com/LTplus-AG/ifc-lite/commit/a44716c3ec0aed90b2dec4f60728578a865add10) Thanks [@louistrue](https://github.com/louistrue)! - Prepare data, parser, and renderer foundations for zero-copy instant model re-open:
+  
+  - `@ifc-lite/data`: build `EntityTable` lookup indexes lazily and binary-search sorted `expressId` columns on cache/OPFS rehydration.
+  - `@ifc-lite/parser`: add opt-in `directLazyLookup: true` on `attachDataStoreAccessors` to resolve single-entity `getProperties`/`getQuantities` via `RelationshipType.DefinesByProperties` when on-demand maps are lazy and unmaterialized (O(degree) for single-set entities; multi-set ordering lazily caches `byType` ranks once per store).
+  - `@ifc-lite/renderer`: extend finished-scene snapshots (revision 6) with optional compact GPU pages + LOD1 buffers, zero-copy `Uint8Array` subview decoding, `sceneSnapshotPolicyCompatible` (`f32` snapshot adoption on quantized renderers), `Picker.waitLanesReady()` for immediate lane picking after snapshot adoption, pristine-capture preservation across `requantizeEarlyBatches`, and `queue.writeTexture` upload for `SymbolicTextAtlas`.
+
+- [#13552](https://github.com/LTplus-AG/ifc-lite/pull/13552) [`dfee76a`](https://github.com/LTplus-AG/ifc-lite/commit/dfee76a6d44f81b6c69bbc6c6a568e6c8d798393) Thanks [@louistrue](https://github.com/louistrue)! - Decompose `property-table.ts`, `step-serializers.ts`, and `types.ts` below the 400-line ceiling (`property-table-value.ts`, `step-value-parser.ts`, `ifc-type-enum.ts`) and replace the redundant `as unknown as StepValue` cast in `parseStepValue`, with no public API or behavior change.
+
+- [#13620](https://github.com/LTplus-AG/ifc-lite/pull/13620) [`b762f15`](https://github.com/LTplus-AG/ifc-lite/commit/b762f15a12192ee176a7fcee62e02400ba04da3c) Thanks [@louistrue](https://github.com/louistrue)! - Extract C# marker/tokenising helpers and schema emitters from `generate-ifc-schema` (1/2).
+- Updated dependencies [[`bff0800`](https://github.com/LTplus-AG/ifc-lite/commit/bff0800b95581ee5845a7a75d2659cecfdf72969), [`93a1eca`](https://github.com/LTplus-AG/ifc-lite/commit/93a1ecaf4d2a8d115299dda99694d161168cc9c1)]:
+  - @ifc-lite/encoding@2.5.1
+
 ## 7.2.0
 
 ### Minor Changes

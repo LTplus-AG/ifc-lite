@@ -54,6 +54,7 @@ import { ClashResultSummary, type ClashResultView } from '@/components/viewer/Cl
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
 import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
 import { SEVERITY, SEVERITY_ORDER } from '@/components/viewer/clash/severity';
+import { FOCUS_MODE_BUTTONS } from '@/components/viewer/clash/focus-mode';
 import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
@@ -821,11 +822,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
       <div className="inline-flex items-center gap-1" title={t('clashPanel.focusModeTooltip')} {...tourAnchor(TOUR_ANCHORS.clashFocusMode)}>
         <span>{t('clashPanel.onSelectLabel')}</span>
         <div className="inline-flex rounded-md border border-border overflow-hidden">
-          {([
-            ['highlight', 'clashPanel.focusMode.highlightLabel', 'clashPanel.focusMode.highlightTooltip'],
-            ['isolate', 'common.isolate', 'clashPanel.focusMode.isolateTooltip'],
-            ['ghost', 'clashPanel.focusMode.ghostLabel', 'clashPanel.focusMode.ghostTooltip'],
-          ] as [ClashFocusMode, TranslationKey, TranslationKey][]).map(([m, labelKey, tipKey]) => (
+          {FOCUS_MODE_BUTTONS.map(({ mode: m, labelKey, tipKey }) => (
             <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}
               onClick={() => changeFocusMode(m)} className="h-auto rounded-none px-1.5 py-0.5 text-xs font-normal">
               {t(labelKey)}

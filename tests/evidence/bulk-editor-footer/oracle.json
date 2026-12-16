@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the actionReady gate from the Review as changes button in BulkEditorFooter so Review is enabled before a target property is named, failing BulkPropertyEditor.footer.test.tsx (BulkPropertyEditor decomposition, #13380).",
+  "key": "apps/viewer/src/components/viewer/BulkEditorFooter.tsx",
+  "mutation": "tests/evidence/bulk-editor-footer/review-ignores-action-ready.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/BulkPropertyEditor.footer.test.tsx"
+}

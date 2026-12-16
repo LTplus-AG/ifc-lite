@@ -9,6 +9,7 @@
  */
 
 import { asSourceBytes, type IfcDataStore, type EntityRef, type IfcSourceBytes } from '@ifc-lite/parser';
+import { stepArgumentListOpenInBytes } from '@ifc-lite/export';
 
 /** One `#N` reference whose target expressId does not exist in the file. */
 export interface DanglingReference {
@@ -59,10 +60,10 @@ function scanRecordForDanglingRefs(
   out: DanglingReference[],
 ): void {
   const end = source.length;
-  // References only occur inside the attribute list; skip the "#id = TYPE" prefix.
-  let i = 0;
-  while (i < end && source[i] !== CH_LPAREN) i++;
-  if (i >= end) return; // malformed record, nothing to scan
+  // References only occur inside the attribute list; skip the "#id = TYPE"
+  // prefix, whose comments may hold a `(` (#13707).
+  let i = stepArgumentListOpenInBytes(source);
+  if (i === -1) return; // malformed record, nothing to scan
 
   let depth = 1; // we are inside the outermost '(' now
   let attrIndex = 0;

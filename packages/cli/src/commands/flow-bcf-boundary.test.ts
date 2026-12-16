@@ -17,6 +17,7 @@ const preload = resolve(here, '../test/bcf-publication-preload.mjs');
 const ownerFixture = resolve(here, '../test/bcf-clean-owner-preload.mjs');
 const executable = resolve(here, '../../dist/index.js');
 const model = resolve(here, '../../../../apps/viewer/public/samples/hello-wall.ifc');
+const FLOW_GRANTS = ['--grant', 'network.fetch:bcf-peer.test', '--grant', 'secret.read:BCF_TOKEN'];
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
 
@@ -50,7 +51,7 @@ async function setup(options: Parameters<typeof startLocalBcfServer>[0] = {}) {
   });
   const write = async (type: string, params: Record<string, string>) => {
     await writeFile(graph, JSON.stringify(document(type, params)));
-    return run(['run', graph, model, '--no-tracking', '--json']);
+    return run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json']);
   };
   return { peer, directory, graph, document, run, write };
 }
@@ -66,7 +67,7 @@ it.each(['literal', 'Player'] as const)('direct %s bearer refuses a credential-b
     inputs: source === 'Player' ? [{ nodeId: 'write', param: 'token', label: 'BCF token', kind: 'scalar' }] : [],
     outputs: [{ nodeId: 'write', port: 'created', label: 'Comment' }] };
   await writeFile(graph, JSON.stringify(doc));
-  const result = await run(['run', graph, model, '--no-tracking', '--json',
+  const result = await run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json',
     ...(source === 'Player' ? ['--input', `write.token=${token}`] : [])]);
   expect(peer.state.acceptedWrites).toBe(2);
   expect(peer.state.receivedWriteAttempts).toBe(2);
@@ -95,7 +96,7 @@ it.each([['bcf.createTopic', 'literal'], ['bcf.createTopic', 'Player'],
       inputs: source === 'Player' ? [{ nodeId: 'write', param: 'token', label: 'BCF token', kind: 'scalar' }] : [],
       outputs: [{ nodeId: 'write', port: type === 'bcf.createTopic' ? 'topics' : 'created', label: 'Published object' }] };
     await writeFile(graph, JSON.stringify(doc));
-    const result = await run(['run', graph, model, '--no-tracking', '--json',
+    const result = await run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json',
       ...(source === 'Player' ? ['--input', `write.token=${token}`] : [])]);
     expect(peer.state.acceptedWrites).toBe(type === 'bcf.createTopic' ? 1 : 2);
     expect(peer.state.receivedWrites).toBe(type === 'bcf.createTopic' ? 1 : 2);
@@ -126,7 +127,7 @@ it.each([['literal', true, 'beef'], ['Player', true, 'beef'], ['literal', false,
         { nodeId: 'comment', port: 'created', label: 'Comment' }],
     };
     await writeFile(graph, JSON.stringify(doc));
-    const result = await run(['run', graph, model, '--no-tracking', '--json',
+    const result = await run(['run', graph, model, ...FLOW_GRANTS, '--no-tracking', '--json',
       ...(source === 'Player' ? ['--input', `write.token=${token}`] : [])]);
     const expectedWrites = credentialGuid ? 1 : 2;
     expect(peer.state.acceptedWrites).toBe(expectedWrites);

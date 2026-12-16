@@ -35,7 +35,8 @@
  */
 
 import { readRefId, skipCommas } from './columnar-parser-attributes.js';
-import { isKeywordLeadByte, isSpaceByte, opensComment, skipGap as skipTrivia, skipStringLiteral } from './step-lexing.js';
+import { findArgumentListOpen } from './step-record-boundary.js';
+import { isKeywordByte, isSpaceByte, opensComment, skipGap as skipTrivia, skipStringLiteral } from './step-lexing.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type { EntityRef } from './types.js';
 
@@ -51,10 +52,6 @@ const NULL = -2;
 interface Typed { definitionSet: boolean; args: Value[] }
 /** An entity id (>= 0), `OTHER`, `NULL`, a list, or a typed value. */
 type Value = number | Value[] | Typed;
-
-function isKeywordByte(b: number): boolean {
-    return (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b === 0x5f;
-}
 
 function isDefinitionSetName(buffer: Uint8Array, start: number, stop: number): boolean {
     if (stop - start !== KEYWORD.length) return false;
@@ -240,32 +237,10 @@ export function propertyDefinitionRefsOfValue(
     return ids;
 }
 
-function findAttributeListStart(rec: Uint8Array): number {
-    const len = rec.byteLength;
-    let pos = skipTrivia(rec, 0, len);
-    if (pos < 0 || pos >= len || rec[pos] !== 0x23) return -1;
-    pos++;
-    const digitStart = pos;
-    while (pos < len && rec[pos] >= 0x30 && rec[pos] <= 0x39) pos++;
-    if (pos === digitStart) return -1;
-    pos = skipTrivia(rec, pos, len);
-    if (pos < 0 || pos >= len || rec[pos] !== 0x3d) return -1;
-    pos = skipTrivia(rec, pos + 1, len);
-    if (pos < 0 || pos >= len || !isKeywordLeadByte(rec[pos])) return -1;
-    pos++;
-    while (pos < len) {
-        const b = rec[pos];
-        if ((b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || (b >= 0x30 && b <= 0x39) || b === 0x5f) pos++;
-        else break;
-    }
-    pos = skipTrivia(rec, pos, len);
-    return pos >= 0 && pos < len && rec[pos] === 0x28 ? pos : -1;
-}
-
 /** Read raw `RelatingPropertyDefinition` references from one source `IfcRelDefinesByProperties` record. */
 export function readSourcePropertyDefinitionValue(source: IfcSourceBytes | Uint8Array, ref: EntityRef) {
     const rec = source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
-    const open = findAttributeListStart(rec);
+    const open = findArgumentListOpen(rec, 0, rec.byteLength);
     if (open < 0) return null;
     const pos = skipCommas(rec, open + 1, rec.byteLength, 5);
     return readPropertyDefinitionValue(rec, pos, rec.byteLength);

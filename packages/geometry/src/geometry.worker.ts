@@ -2,14 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { applySkipVoids } from './skip-voids.js';
 import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per stream per batch
+import { postWorkerMessage } from './worker-post.js';
 import { stageMeshCollection } from './wasm-mesh-reader.js';
 import { encodeSessionCompact, setCompactCellSize, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
-import { applyWorkerGpuParametric, collectSessionGpuParametric, hasSessionGpuParametric, setWorkerGpuParametricFlag, takeSessionGpuParametric } from './worker-gpu-parametric.js';
+import { collectSessionGpuParametric, hasSessionGpuParametric, setWorkerGpuParametricFlag, takeSessionGpuParametric } from './worker-gpu-parametric.js';
 import { publishPrepassFingerprint, runPrepassWithFingerprint } from './prepass-source-fingerprint.js';
 import { canReuseWorkerSource, type BytePrepassApi, type SourcePrepassApi, type FinalizeStyleArgs } from './worker-prepass-source.js';
-import { applyStyleFinishes, forgetAppliedFinishes } from './style-finishes.js';
+import { applyStyleFinishes } from './style-finishes.js';
 import init, { initSync, IfcAPI } from '@ifc-lite/wasm';
 import * as wasmBindings from '@ifc-lite/wasm';
 import { createInCallHeartbeat, installInCallHeartbeat, postWorkerHeartbeat } from './in-call-heartbeat.js';
@@ -17,7 +17,7 @@ import { initWasmWithRetry } from './wasm-init-retry.js';
 import { largeFilePrepassError } from './huge-file-error.js';
 import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
-import type { TessellationQuality } from './types.js';
+import type { MeshData } from './types.js';
 import {
   mergeGeometryDiagnostics,
   buildGeometryWorkerCompleteMessage,
@@ -39,7 +39,8 @@ import { takeWasmPanicStash } from './wasm-panic-forward.js';
 import { traceGeometryWorkerMessage, meterTypedArrayArgs, countCopy, postPrepassEvent } from './worker-trace.js'; // #6956 spans, #6957 counters
 import { isColumnLengthRefusal } from './wasm-column-refusal.js';
 import { annotatePrepassComplete } from './omitted-type-records.js'; // F2 #8341
-import { WorkerGlobalPlan, type IfcAPIWithPrepassColumns } from './global-instance-plan.js';
+import type { IfcAPIWithPrepassColumns } from './global-instance-plan.js';
+import { WorkerApiReplay } from './worker-api-replay.js';
 import { handlePrefixScout, runInlineWarmup } from './worker-prefix-scout.js';
 import { scanShardWindowedOn, type GeometryWorkerShardRefusedMessage, type ShardScanApi, type ShardScanColumns } from './shard-window-scan.js';
 import type { FileShardScanResult } from './shard-file-scan.js'; // out-of-core-only modules load lazily
@@ -50,7 +51,6 @@ import type {
   GeometryWorkerMemoryMessage,
   GeometryWorkerProgressMessage,
   GeometryWorkerRequest,
-  GeometryWorkerSetPrepassColumnsMessage,
   GeometryWorkerShardResultMessage,
   GeometryWorkerSliceDoneMessage,
   GeometryWorkerStylesShardResultMessage,
@@ -83,11 +83,6 @@ export type {
   GeometryWorkerStreamStartMessage,
   GeometryWorkerStylesShardResultMessage,
 } from './geometry-worker-protocol.js';
-
-/** Post a message from this worker realm without scattering `self as unknown as Worker` casts. */
-function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
-  Reflect.apply(self.postMessage, self, transfer ? [message, transfer] : [message]);
-}
 
 let api: IfcAPI | null = null;
 let wasmInstantiated = false;
@@ -127,35 +122,15 @@ function installFreshApi(): IfcAPI {
   // A prewarmed worker (#7036) is sent `init` again by the load that leases it: free the previous handle rather than leak it in the wasm heap.
   freeWasmInstanceQuietly(api);
   api = meterTypedArrayArgs(new IfcAPI(), 'wasm'); // #6957: bytes copied into wasm (identity unless traced)
-  mergeLayersApplied = false;
-  applyMergeLayersToApi(); applyWorkerGpuParametric(api);
-  geometryHashApplied = false;
-  applyComputeGeometryHashesToApi();
-  tessellationQualityApplied = false;
-  applyTessellationQualityToApi();
-  skipSmallCutsApplied = false;
-  applySkipSmallCutsToApi();
-  applySkipVoids(api, skipVoids);
-  entityIndexApplied = false;
-  applyEntityIndexToApi();
-  sparseSession?.applyTo(api); // out-of-core: before the columns (a sparse session is a content install and clears them)
-  prepassColumnsApplied = false;
-  applyPrepassColumnsToApi();
+  apiReplay.applyTo(api, sparseSession);
   // Recover the whole-file *FromSource path. Sparse batches already have their arena.
   sourceBytesApplied = false;
   if (!sparseSession) applySourceBytesToApi();
   return api;
 }
 
-/**
- * Cached merge-layers flag for this worker. The host may post
- * `set-merge-layers` BEFORE `init` (the controller pattern) so we
- * remember the latest value and re-apply once the IfcAPI is built.
- * The Rust agent's contract is: state lives on the IfcAPI instance,
- * so we only need to push it once per API construction.
- */
-let mergeLayersFlag: boolean = false;
-let mergeLayersApplied: boolean = false;
+/** Engine switches and content caches replayed onto every fresh IfcAPI. */
+const apiReplay = new WorkerApiReplay();
 
 /**
  * GPU-instancing partition toggle (default on). The host disables it for FEDERATED
@@ -166,149 +141,8 @@ let mergeLayersApplied: boolean = false;
  */
 let instancingEnabled: boolean = true;
 
-/** Narrow typed wrapper for the optional `setMergeLayers` extension. */
-type IfcAPIWithMerge = IfcAPI & {
-  setMergeLayers?: (enabled: boolean) => void;
-  setComputeGeometryHashes?: (tolerance?: number | null) => void;
-  setTessellationQuality?: (level?: string | null) => void;
-  setSkipSmallCuts?: (on: boolean) => void;
-  /** Cold-load lever 1c: store the source file ONCE per load (see
-   *  `applySourceBytesToApi`). Absent on wasm builds predating the setter. */
-  setSourceBytes?: (data: Uint8Array) => void;
-};
-
-
-/**
- * Push the cached `mergeLayersFlag` onto the IfcAPI. Idempotent — only
- * fires once per API instance unless `markMergeLayersDirty` is called
- * (used when the host updates the flag mid-session).
- */
-function applyMergeLayersToApi(): void {
-  if (!api || mergeLayersApplied) return;
-  const merging = api as IfcAPIWithMerge;
-  if (typeof merging.setMergeLayers === 'function') {
-    merging.setMergeLayers(mergeLayersFlag);
-  }
-  mergeLayersApplied = true;
-}
-
-/**
- * Cached geometry-hash tolerance for this worker (issue #924), mirroring
- * the merge-layers replay contract: the host may post the toggle before
- * `init`, so we remember it and re-apply once the IfcAPI exists.
- */
-let geometryHashTolerance: number | null = null;
-let geometryHashApplied: boolean = false;
-
-/** Push the cached geometry-hash tolerance onto the IfcAPI (once per API). */
-function applyComputeGeometryHashesToApi(): void {
-  if (!api || geometryHashApplied) return;
-  const hashing = api as IfcAPIWithMerge;
-  if (typeof hashing.setComputeGeometryHashes === 'function') {
-    hashing.setComputeGeometryHashes(geometryHashTolerance);
-  }
-  geometryHashApplied = true;
-}
-
-/**
- * Cached tessellation-quality level for this worker (issue #976), mirroring
- * the merge-layers replay contract: the host may post the toggle before
- * `init`, so we remember it and re-apply once the IfcAPI exists. `null`
- * keeps the Rust default (Medium — historical densities).
- */
-let tessellationQuality: TessellationQuality | null = null;
-let tessellationQualityApplied: boolean = false;
-
-/** Push the cached tessellation quality onto the IfcAPI (once per API). */
-function applyTessellationQualityToApi(): void {
-  if (!api || tessellationQualityApplied) return;
-  const quality = api as IfcAPIWithMerge;
-  if (typeof quality.setTessellationQuality === 'function') {
-    quality.setTessellationQuality(tessellationQuality);
-  }
-  tessellationQualityApplied = true;
-}
-
-/**
- * Cached tier-independent small-cut skip for this worker (issue #1286), mirroring
- * the merge-layers replay contract: the host posts the toggle before `init`, so
- * remember it and re-apply once the IfcAPI exists. `false` (the default) keeps
- * every cut. Always re-sent per run, so a worker reused by a later export resets
- * to `false` and that export keeps full-fidelity geometry.
- */
-let skipVoids = false;
-let skipSmallCuts: boolean = false;
-let skipSmallCutsApplied: boolean = false;
-
-/** Push the cached small-cut skip onto the IfcAPI (once per API). */
-function applySkipSmallCutsToApi(): void {
-  if (!api || skipSmallCutsApplied) return;
-  const cutting = api as IfcAPIWithMerge;
-  if (typeof cutting.setSkipSmallCuts === 'function') {
-    cutting.setSkipSmallCuts(skipSmallCuts);
-  }
-  skipSmallCutsApplied = true;
-}
-
-/** Retain immutable index columns for recovery re-init so a failed geometry
- * batch does not rescan the source. Cleared at stream-end and replaced per load. */
-let cachedEntityIndex: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array } | null = null;
-let entityIndexApplied: boolean = false;
-
-/** Push the cached entity index onto the IfcAPI (once per API). */
-function applyEntityIndexToApi(): void {
-  const ifcApi = api;
-  if (!ifcApi || entityIndexApplied || !cachedEntityIndex) return;
-  forgetAppliedFinishes(ifcApi); // Rust clears finishes even when the index is rejected.
-  ifcApi.setEntityIndex(cachedEntityIndex.ids, cachedEntityIndex.starts, cachedEntityIndex.lengths);
-  entityIndexApplied = true;
-}
-
-/**
- * Cached pre-pass columns (issue #957 / #563). Same replay contract as
- * {@link cachedEntityIndex}: `setEntityIndex` CLEARS these three per-content
- * caches on the IfcAPI (content-swap semantics), so they must be re-installed
- * AFTER every entity-index apply — including the binary-split recovery re-init
- * that rebuilds the IfcAPI. Without replay a recovery would drop the injected
- * columns and the next batch would pay the O(file) rebuild the hoist removed.
- */
-let cachedPrepassColumns: GeometryWorkerSetPrepassColumnsMessage | null = null;
-let prepassColumnsApplied: boolean = false;
-const workerGlobalPlan = new WorkerGlobalPlan(); // global instance plan: replayed with the columns
-
-/**
- * Push the cached pre-pass columns onto the IfcAPI (once per API). MUST run
- * AFTER {@link applyEntityIndexToApi} — `setEntityIndex` clears these caches,
- * so applying columns first would have them wiped by a later index apply.
- */
-function applyPrepassColumnsToApi(): void {
-  const ifcApi = api as IfcAPIWithPrepassColumns | null;
-  if (!ifcApi || prepassColumnsApplied || !cachedPrepassColumns) return;
-  const c = cachedPrepassColumns;
-  if (typeof ifcApi.setReferencedRepmaps === 'function') {
-    ifcApi.setReferencedRepmaps(c.referencedRepmaps);
-  }
-  if (typeof ifcApi.setInstantiatedTypeIds === 'function') {
-    ifcApi.setInstantiatedTypeIds(c.instantiatedTypeIds);
-  }
-  // #1623 Phase 3: install the don't-bake plan so the partitioned batch can arm batch-local instancing. Empty/absent ⇒ the setter no-ops (nothing repeated).
-  if (typeof ifcApi.setMappedInstancePlan === 'function' && c.mappedInstancePlan) {
-    ifcApi.setMappedInstancePlan(c.mappedInstancePlan);
-  }
-  if (typeof ifcApi.setMaterialLayerIndex === 'function') {
-    ifcApi.setMaterialLayerIndex(
-      c.mliElementIds,
-      c.mliAxis,
-      c.mliLayerCounts,
-      c.mliDirectionSense,
-      c.mliOffset,
-      c.mliLayerMaterialIds,
-      c.mliLayerThicknesses,
-    );
-  }
-  workerGlobalPlan.apply(ifcApi, c);
-  prepassColumnsApplied = true;
-}
+/** `setSourceBytes` is optional: absent on wasm builds predating the setter. */
+type SourceBytesApi = Partial<Pick<IfcAPI, 'setSourceBytes'>>;
 
 /** Out-of-core ingest (`?perf.ooc`): when set, batches mesh from a sparse arena fed by range reads and this worker never installs the source or the index. */
 let sparseSession: WorkerSparseSession | null = null;
@@ -324,7 +158,7 @@ let installedSourceSessionId: string | undefined;
 
 /** Install once per API; a SAB rejection is retried by the caller with owned JS bytes. */
 function applySourceBytesToApi(): void {
-  const ifcApi = api as IfcAPIWithMerge | null;
+  const ifcApi: SourceBytesApi | null = api;
   if (!ifcApi || sourceBytesApplied || !cachedSourceBytes) return;
   if (typeof ifcApi.setSourceBytes !== 'function') return;
   const sourceSpan = traceGeometryWorkerMessage.begin('worker.sourceInstall');
@@ -417,7 +251,7 @@ interface ProcessingSession {
   materialElementIds: Uint32Array | undefined;
   materialColorCounts: Uint32Array | undefined;
   materialColors: Uint8Array | undefined;
-  pendingMeshes: GeometryWorkerBatchMessage['meshes'];
+  pendingMeshes: MeshData[];
   pendingTransfers: ArrayBuffer[];
   /** GPU-instancing: per-batch IFNS shard bytes, flushed with the batch message. */
   pendingInstancedShards: ArrayBuffer[];
@@ -571,7 +405,7 @@ function flushPending(session: ProcessingSession): void {
       ...(instancedGeometryHashValues ? { instancedGeometryHashValues } : {}),
       ...(instancedGeometryAabbValues ? { instancedGeometryAabbValues } : {}),
       ...(instancedGeometryVolumeValues ? { instancedGeometryVolumeValues } : {}),
-    } as GeometryWorkerBatchMessage,
+    } satisfies GeometryWorkerBatchMessage,
     [...transfers, ...instancedShards],
   );
   } finally { traceGeometryWorkerMessage.end(postSpan); }
@@ -1204,18 +1038,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'set-entity-index') {
       // Install the pre-pass worker's index so processGeometryBatch never
       // re-scans the whole file (the dominant time-to-first-geometry cost).
-      const ifcApi = await ensureInit();
-      // Install, then cache: a recovery re-init (api = null in processBatch)
-      // replays the cache instead of re-scanning (#1097), and a rejected index
-      // (unequal columns throw, #4614) must never be replayed. The call clears
-      // the IfcAPI's pre-pass columns either way.
-      cachedEntityIndex = null;
-      cachedPrepassColumns = null;
-      prepassColumnsApplied = false; workerGlobalPlan.clear();
-      forgetAppliedFinishes(ifcApi); // Rust clears finishes even when the index is rejected.
-      ifcApi.setEntityIndex(e.data.ids, e.data.starts, e.data.lengths);
-      cachedEntityIndex = { ids: e.data.ids, starts: e.data.starts, lengths: e.data.lengths };
-      entityIndexApplied = true;
+      apiReplay.installEntityIndex(e.data, await ensureInit());
       return;
     }
 
@@ -1223,31 +1046,22 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       const ifcApi = await ensureInit();
       const backing = e.data.sharedBuffer;
       sparseSession = new WorkerSparseSession(e.data, isBlockedSourceTransfer(backing) ? (await import('./blocked-source.js')).byteSourceFromBacking(backing) : undefined);
-      sparseSession.applyTo(ifcApi);
-      // The session is a content install: nothing from an earlier load survives it.
-      cachedEntityIndex = cachedPrepassColumns = null;
-      entityIndexApplied = prepassColumnsApplied = false;
-      forgetAppliedFinishes(ifcApi);
+      apiReplay.installSparseContent(sparseSession, ifcApi);
       return;
     }
 
     if (e.data.type === 'set-prepass-columns') {
-      await ensureInit();
-      cachedPrepassColumns = e.data;
-      prepassColumnsApplied = false;
-      applyPrepassColumnsToApi();
+      apiReplay.setPrepassColumns(e.data, await ensureInit());
       return;
     }
 
     if (e.data.type === 'add-key-plan') { // global instance plan: planned jobs of the next chunk
-      workerGlobalPlan.record(api as IfcAPIWithPrepassColumns | null, e.data);
+      apiReplay.recordKeyPlan(e.data, api);
       return;
     }
 
     if (e.data.type === 'set-merge-layers') {
-      mergeLayersFlag = e.data.enabled === true;
-      mergeLayersApplied = false;
-      applyMergeLayersToApi(); applyWorkerGpuParametric(api);
+      apiReplay.setMergeLayers(e.data.enabled === true, api);
       return;
     }
     if (e.data.type === 'set-compact-geometry') { setCompactCellSize(e.data.cellSize); return; }
@@ -1258,26 +1072,17 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     }
 
     if (e.data.type === 'set-compute-geometry-hashes') {
-      const tol = e.data.tolerance;
-      geometryHashTolerance = tol != null && tol > 0 ? tol : null;
-      geometryHashApplied = false;
-      applyComputeGeometryHashesToApi();
+      apiReplay.setGeometryHashTolerance(e.data.tolerance, api);
       return;
     }
 
     if (e.data.type === 'set-tessellation-quality') {
-      tessellationQuality = e.data.level ?? null;
-      tessellationQualityApplied = false;
-      applyTessellationQualityToApi();
+      apiReplay.setTessellationQuality(e.data.level ?? null, api);
       return;
     }
 
     if (e.data.type === 'set-skip-small-cuts') {
-      skipSmallCuts = e.data.enabled === true;
-      skipVoids = e.data.skipVoids === true;
-      if (api) applySkipVoids(api, skipVoids);
-      skipSmallCutsApplied = false;
-      applySkipSmallCutsToApi();
+      apiReplay.setSkipCuts(e.data.enabled === true, e.data.skipVoids === true, api);
       return;
     }
 
@@ -1291,9 +1096,9 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       activeSession = null;
       if (sparseSession) { api?.sparseEnd(); sparseSession = null; }
       pendingFallbackSourceBuffer = null;
-      cachedEntityIndex = cachedPrepassColumns = cachedSourceBytes = null;
-      entityIndexApplied = prepassColumnsApplied = sourceBytesApplied = sourcePreparedForStream = false;
-      workerGlobalPlan.clear();
+      apiReplay.endLoad();
+      cachedSourceBytes = null;
+      sourceBytesApplied = sourcePreparedForStream = false;
       installedSourceSessionId = undefined;
       return;
     }

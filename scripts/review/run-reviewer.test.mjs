@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 import assert from 'node:assert/strict';
-import { classify, checkToken, fenceUntrusted, buildPrompt, runReviewer, runReviewerWithFailover, resolveTokens, DISALLOWED_TOOLS } from './run-reviewer.mjs';
+import { classify, checkToken, fenceUntrusted, runReviewer, runReviewerWithFailover, resolveTokens, DISALLOWED_TOOLS } from './run-reviewer.mjs';
+import { buildPrompt } from './review-prompt.mjs';
 import { RETRYABLE_VALIDATION_REASONS } from './retry-prompt.mjs';
 import { applicableClassesFromRaw } from './lib/class-applicability.mjs';
 import { DEFECT_CLASSES } from './lib/defect-classes.mjs';

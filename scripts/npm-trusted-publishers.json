@@ -41,6 +41,7 @@
     "@ifc-lite/ids-agent",
     "@ifc-lite/ids-authoring",
     "@ifc-lite/ifcx",
+    "@ifc-lite/lca",
     "@ifc-lite/lens",
     "@ifc-lite/lists",
     "@ifc-lite/load-trace",

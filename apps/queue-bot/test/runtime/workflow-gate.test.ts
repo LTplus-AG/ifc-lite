@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { WORKFLOW_HOLD_REASON } from '../../src/core/readiness.js';
-import type { Command, DoMemory, World } from '../../src/core/world.js';
+import type { Command, DoMemory, PrState, World } from '../../src/core/world.js';
 import type { ReadWorldOptions, ReadWorldResult } from '../../src/github/read-world.js';
 import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
 import { API, REPO, harness, sha, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
@@ -65,10 +65,11 @@ function rig() {
   scriptGit(h.gh);
   const reports: TickReport[] = [];
   let commands: Command[] = [];
+  let approval: PrState['workflowApproval'] = null;
   let n = 0;
   const read = async (o: ReadWorldOptions): Promise<ReadWorldResult> => ({
     // Kill switch on: admission takes its default (admit) at once, so a ready PR builds in the same tick.
-    world: world({ prs: [WF], commands, memory: o.memory, now: o.now, switches: { queueEnabled: true, grokKill: 'on' } } as Partial<World>),
+    world: world({ prs: [{ ...WF, workflowApproval: approval }], commands, memory: o.memory, now: o.now, switches: { queueEnabled: true, grokKill: 'on' } } as Partial<World>),
     meta: new Map([[7, { title: 'ci: change the test workflow', body: '', author: 'dev' }]]),
     grokCommits: [],
     requests: 0,
@@ -78,8 +79,11 @@ function rig() {
     gh: h.gh,
     storage,
     reports,
+    // The reader binds the PR's approval from its latest approval comment, the command's own here (read-world-query.ts).
     tick: async (cmds: Command[] = []) => {
       commands = cmds;
+      const c = cmds.at(-1);
+      approval = c ? { by: c.author, atHeadSha: c.prHeadSha ?? '', grokRun: c.grokRun, commentId: c.commentId } : null;
       return (await runTick(deps)).report;
     },
   };

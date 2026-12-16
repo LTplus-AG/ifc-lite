@@ -168,6 +168,7 @@ export class GeometryProcessor {
   private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
   globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; gpuParametric?: boolean;
+  private readonly gpuParametricClassMask?: number;
 
   constructor(options: GeometryProcessorOptions = {}) {
     this.bufferBuilder = new BufferBuilder();
@@ -178,7 +179,8 @@ export class GeometryProcessor {
     this.tessellationQuality = options.tessellationQuality ?? null;
     this.skipSmallCuts = options.skipSmallCuts === true;
     this.skipVoids = options.skipVoids === true;
-    this.gpuParametric = options.gpuParametric === true;
+    this.gpuParametric = options.gpuParametric ?? Boolean(options.gpuParametricClassMask);
+    this.gpuParametricClassMask = options.gpuParametricClassMask;
     this.deferMainThreadInit = options.deferMainThreadInit === true;
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
@@ -340,7 +342,7 @@ export class GeometryProcessor {
     yield* processStreamingBytes(
       this.bridge,
       this.coordinateHandler,
-      this.gpuParametric,
+      this.gpuParametric ? this.gpuParametricClassMask ?? true : false,
       buffer,
       batchConfig,
       sharedRtcOffset,
@@ -664,7 +666,8 @@ export class GeometryProcessor {
       skipSmallCuts: this.skipSmallCuts,
       skipVoids: this.skipVoids,
       geometryHashTolerance: this.bridge?.getComputeGeometryHashes() ?? null,
-      gpuParametric: this.gpuParametric === true,
+      gpuParametric: this.gpuParametric,
+      ...(this.gpuParametric && this.gpuParametricClassMask !== undefined ? { gpuParametricClassMask: this.gpuParametricClassMask } : {}),
     };
   }
 

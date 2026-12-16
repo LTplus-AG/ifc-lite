@@ -55,8 +55,9 @@ export interface ProcessParallelOptions {
    * all geometry on the flat path or its opaque repeated occurrences are dropped.
    */
   enableInstancing?: boolean;
-  /** Emit compact `IFGP` binary GPU parametric descriptors for standalone extrusions & sweeps (off by default). */
+  /** Emit IFGP descriptors for all classes (`true`) or the selected IFGP kind bits. Default is false. */
   gpuParametric?: boolean;
+  gpuParametricClassMask?: number;
   /**
    * Encode eligible flat meshes as compact GPU records in the workers, at this
    * cell size in metres (`COMPACT_CELL_METRES`; see compact-geometry.ts). Such a

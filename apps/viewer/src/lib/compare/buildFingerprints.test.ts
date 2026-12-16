@@ -1065,6 +1065,20 @@ it('#12980 matches resident multi-piece and instanced fingerprints after an OPFS
     { modelId: 'm', localId: 1, globalId: 1_000_001, meshed: true });
 });
 
+it('compares a GPU-rendered product by the same CPU evidence as a flat mesh (#13182)', async () => {
+  const store = await storeFromStep("#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);");
+  const model = { modelId: 'm', store, idOffset: 1_000_000 };
+  const geometryAabb: EntityWorldAabb = { min: [0, 0, 0], max: [1, 1, 1] };
+  const cpu = await buildEntityFingerprints({
+    ...model, meshes: [{ ...meshes(1_000_001, 17n)[0]!, geometryAabb, geometryVolume: 1 }],
+  });
+  const gpu = await buildEntityFingerprints({
+    ...model, meshes: [], gpuFlatGeometry: [{ expressId: 1, geometryHash: 17n, geometryAabb, geometryVolume: 1 }],
+  });
+  assert.deepEqual(gpu, cpu);
+  assert.equal(gpu[0]?.ref.meshed, true);
+});
+
 it('#12980 retains resident bounds and volume without a hash when OPFS evidence exists', async () => {
   const store = await storeFromStep("#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);");
   const liveBounds: EntityWorldAabb = { min: [20, 0, 0], max: [21, 1, 1] };

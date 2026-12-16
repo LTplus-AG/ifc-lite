@@ -139,8 +139,56 @@ describe('priority / retry / decide', () => {
 
   it('a late answer is logged and ignored', () => {
     const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold')] }));
-    expect(after.decisions[0].answer).toBeNull();
+    expect(after.decisions[0].answer).toBe('admit'); // the default, recorded
     expect(replies(actions)[0]).toMatch(/late answer/);
+  });
+
+  // #13724: a tick stopped past a deadline must not judge an answer written in time as late. The plan records the
+  // default when it takes it, so an answer first read after that is settled.
+  it('accepts an answer written before the deadline but first read after it, when no tick took the default', () => {
+    const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold', { updatedAt: T0 - 500 })] }));
+    expect(after.decisions[0].answer).toBe('hold');
+    expect(of(actions, 'buildBatch')).toEqual([]);
+  });
+
+  it('records the default once the plan takes it, so an in-time answer read later is settled', () => {
+    const taken = step(world({ prs: [pr(1)], memory: pending(T0 - 1) }));
+    expect(taken.memory.decisions[0].answer).toBe('admit');
+    const later = step(world({ prs: [pr(1)], memory: taken.memory, commands: [cmd('/queue decide d-0001 hold', { updatedAt: T0 - 500 })] }));
+    expect(later.memory.decisions[0].answer).toBe('admit');
+    expect(replies(later.actions)[0]).toMatch(/already settled/);
+  });
+
+  it('judges an answer edited at or after the deadline as late', () => {
+    const { actions, memory: after } = step(world({ prs: [pr(1)], memory: pending(T0 - 1), commands: [cmd('/queue decide d-0001 hold', { updatedAt: T0 - 1 })] }));
+    expect(after.decisions[0].answer).toBe('admit');
+    expect(replies(actions)[0]).toMatch(/late answer/);
+  });
+
+  // A null deadline means no deadline, never one at time 0: no default applies and every answer is in time.
+  it('a decision with no deadline takes no default and accepts any answer', () => {
+    const open = step(world({ prs: [pr(1)], memory: pending(null) }));
+    expect(open.memory.entries['1'].admitted).toBe(false);
+    expect(of(open.actions, 'buildBatch')).toEqual([]);
+    expect(step(world({ prs: [pr(1)], memory: pending(null), commands: [cmd('/queue decide d-0001 hold')] })).memory.decisions[0].answer).toBe('hold');
+  });
+
+  // #13704 review: a PR read in part may hide its hold label, so `/queue release` must not answer "not on hold".
+  // Its commands wait, unapplied and unseen, and apply in order once it reads in full.
+  it('defers every command on a PR read in part, and applies them in order once it reads in full', () => {
+    const release = cmd('/queue release');
+    const hold = cmd('/queue hold', { createdAt: T0 });
+    const partial = step(world({ prs: [pr(1, { readIncomplete: true }), pr(2)], commands: [release, hold, cmd('/queue hold', { target: 2 })] }));
+    expect(partial.deferred).toEqual([release.commentId, hold.commentId]);
+    expect(replies(partial.actions).join('\n')).not.toMatch(/#1/);
+    expect(of(partial.actions, 'label')).toEqual([expect.objectContaining({ pr: 2, add: ['queue:hold'] })]);
+    // `decide` reads only memory, so it applies at once and in time (Opus on #13704).
+    const decided = step(world({ prs: [pr(1, { readIncomplete: true })], memory: pending(T0 + 60_000), commands: [cmd('/queue decide d-0001 hold')] }));
+    expect(decided.deferred).toEqual([]);
+    expect(decided.memory.decisions[0].answer).toBe('hold');
+    const full = step(world({ prs: [pr(1, { labels: ['queue', 'queue:hold'] })], commands: [release, hold] }));
+    expect(full.deferred).toEqual([]);
+    expect(of(full.actions, 'label').map((a) => a.add)).toEqual([[], ['queue:hold']]);
   });
 
   it('a verdict the hook does not take is refused', () => {
@@ -242,11 +290,31 @@ describe('approve-workflows feeds workflowApproval', () => {
     expect(of(actions, 'buildBatch')).toEqual([]);
   });
 
-  it('an unmarked maintainer approval at the current head lets it into this tick\'s batch', () => {
-    const p = WF_PR();
-    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [approve()] }));
+  const bound = (c: Command, by = c.author) => ({ by, atHeadSha: sha('h1'), grokRun: null, commentId: c.commentId });
+
+  it('an unmarked maintainer approval at the current head, the PR\'s latest, lets it into this tick\'s batch', () => {
+    const c = approve();
+    const p = WF_PR({ workflowApproval: bound(c) });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [c] }));
     expect(of(actions, 'buildBatch').map((a) => a.prs)).toEqual([[1]]);
     expect(replies(actions)[0]).toMatch(/approved at h100000/);
+  });
+
+  // #13768 review: the latest approval comment decides; an older maintainer command must not replace a newer one.
+  it('an approval command older than the PR\'s latest approval comment approves nothing', () => {
+    const c = approve();
+    const p = WF_PR({ workflowApproval: { ...bound(c, 'someone'), commentId: c.commentId + 1 } });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [c] }));
+    expect(of(actions, 'buildBatch')).toEqual([]);
+    expect(replies(actions)[0]).toMatch(/Not approved: a newer `\/queue approve-workflows` comment on this PR decides/);
+  });
+
+  // #13768 review: a null comment after the approval may be a newer one that blocks; the command must not approve.
+  it('is refused while a later comment on the PR is unread', () => {
+    const p = WF_PR({ approvalUnread: true });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [approve()] }));
+    expect(of(actions, 'buildBatch')).toEqual([]);
+    expect(replies(actions)[0]).toMatch(/Not approved: a later comment on this PR could not be read/);
   });
 
   it('an approval made at an older head is refused', () => {
@@ -349,6 +417,25 @@ describe('budgets through step (G-5)', () => {
     const { actions } = step(heldWorld({ labels: ['queue'] }));
     expect(of(actions, 'label')).toEqual([{ kind: 'label', pr: 1, add: ['queue:hold'], remove: [] }]);
     expect(replies(actions)).toEqual([]);
+  });
+
+  // #13704 review (Astra): with the hold label unread, an expired breach must not clear the recorded hold, or a
+  // deferred marked release would lift it on the next full read.
+  it('keeps a budget hold past its breach while the labels are read in part', () => {
+    const w = heldWorld({ labels: ['queue'], grokCommits: [], readIncomplete: true }, [cmd(`/queue release ${MARK}`)]);
+    const partial = step(w);
+    expect(partial.memory.grok?.budgetHolds['1']).toBeDefined();
+    const full = step(world({ prs: [pr(1, { labels: ['queue', 'queue:hold'] })], memory: partial.memory, commands: [cmd(`/queue release ${MARK}`)] }));
+    expect(full.memory.grok?.budgetHolds['1']).toBeDefined();
+    expect(replies(full.actions)[0]).toMatch(/budget hold/);
+    expect(of(full.actions, 'buildBatch')).toEqual([]);
+  });
+
+  it('keeps Grok memory for a PR read in part that shows no queue label', () => {
+    const m = memory();
+    m.grok = { budgetHolds: { '1': { reason: 'r', since: T0 - 1 } }, budgetAcks: { '1': T0 - 1 }, retries: { '1': { headSha: sha('h1'), count: 1 } } };
+    const out = step(world({ prs: [pr(1, { labels: [], readIncomplete: true })], memory: m }));
+    expect(out.memory.grok).toMatchObject({ budgetHolds: { '1': {} }, budgetAcks: { '1': T0 - 1 }, retries: { '1': {} } });
   });
 
   it('a marked /queue release cannot lift a budget hold', () => {

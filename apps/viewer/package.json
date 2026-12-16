@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/viewer",
-  "version": "7.7.0",
+  "version": "7.8.1",
   "description": "IFC-Lite viewer application",
   "private": true,
   "type": "module",
@@ -60,6 +60,7 @@
     "@ifc-lite/ids-agent": "workspace:^",
     "@ifc-lite/ids-authoring": "workspace:^",
     "@ifc-lite/ifcx": "workspace:^",
+    "@ifc-lite/lca": "workspace:^",
     "@ifc-lite/lens": "workspace:^",
     "@ifc-lite/lists": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",

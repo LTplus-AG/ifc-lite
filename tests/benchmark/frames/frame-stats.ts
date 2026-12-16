@@ -11,7 +11,7 @@
  * `fixture/scenario/metric` without knowing either rig.
  */
 
-import type { FrameRecord } from './frame-probe.js';
+import type { FrameRecord, UploadBreakdown } from './frame-probe.js';
 
 /** 120 Hz: the frame budget both rigs judge against. */
 export const FRAME_BUDGET_MS = 1000 / 120;
@@ -29,6 +29,17 @@ export const DETERMINISTIC_FRAME_METRICS = [
   'main_thread_ms_p50', 'main_thread_ms_p95', 'main_thread_ms_max',
   'script_ms_total', 'raf_js_ms_total', 'raf_js_ms_p95',
   'gpu_submits', 'gpu_draws', 'gpu_write_kib',
+] as const;
+
+/**
+ * #13694: split of the upload volume, to explain a move in `gpu_write_kib`.
+ * Optional in admission, so artifacts from before it still admit, and never
+ * gated (`diagnostic` in scripts/perf/frame-ratchet-evidence.mjs).
+ */
+export const UPLOAD_BREAKDOWN_METRICS = [
+  'gpu_write_vertex_kib', 'gpu_write_index_kib', 'gpu_write_uniform_kib',
+  'gpu_write_storage_kib', 'gpu_write_other_kib', 'gpu_texture_write_kib',
+  'gpu_write_calls', 'gpu_write_largest_kib',
 ] as const;
 
 /** Nearest-rank percentile (p in [0, 100]); NaN for an empty input. */
@@ -62,7 +73,9 @@ export function drivenFrameRows(fixture: string, scenario: string, frames: reado
   const main = frames.map((frame) => frame.mainThreadMs);
   const raf = frames.map((frame) => frame.page?.cbMs ?? 0);
   const rendered = frames.filter((frame) => (frame.page?.presents ?? 0) > 0);
-  const metrics: Record<typeof DETERMINISTIC_FRAME_METRICS[number], number> = {
+  const uploads = frames.flatMap((frame) => (frame.page?.uploads ? [frame.page.uploads] : []));
+  const uploadKib = (kind: keyof UploadBreakdown) => round(sum(uploads.map((u) => u[kind])) / 1024, 1);
+  const metrics: Record<typeof DETERMINISTIC_FRAME_METRICS[number] | typeof UPLOAD_BREAKDOWN_METRICS[number], number> = {
     frames: frames.length,
     rendered_frames: rendered.length,
     idle_frames: frames.length - rendered.length,
@@ -79,6 +92,14 @@ export function drivenFrameRows(fixture: string, scenario: string, frames: reado
     gpu_submits: sum(frames.map((frame) => (frame.page?.submits ?? 0) + (frame.page?.outsideSubmits ?? 0))),
     gpu_draws: sum(frames.map((frame) => frame.page?.draws ?? 0)),
     gpu_write_kib: round(sum(frames.map((frame) => (frame.page?.writeBytes ?? 0) + (frame.page?.outsideWriteBytes ?? 0))) / 1024, 1),
+    gpu_write_vertex_kib: uploadKib('vertex'),
+    gpu_write_index_kib: uploadKib('index'),
+    gpu_write_uniform_kib: uploadKib('uniform'),
+    gpu_write_storage_kib: uploadKib('storage'),
+    gpu_write_other_kib: uploadKib('other'),
+    gpu_texture_write_kib: uploadKib('texture'),
+    gpu_write_calls: sum(uploads.map((u) => u.writes)),
+    gpu_write_largest_kib: round(Math.max(0, ...uploads.map((u) => u.largest)) / 1024, 1),
   };
   return Object.entries(metrics).map(([metric, value]) => ({ fixture, scenario, metric, value }));
 }

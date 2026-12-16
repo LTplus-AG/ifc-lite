@@ -30,6 +30,10 @@ export const analyticsControlInventory = [
     { control: 'Saved Rules/auto-color configurations, import/update/delete and effective rule counts/colors/hidden IDs', operations: ['lens.state', 'lens.import', 'lens.delete'] },
     { control: 'Await native evaluation and apply/clear owned color/hide/isolation output without mounted panel', operations: ['lens.apply', 'lens.clear', 'lens.ruleMembers', 'lens.discover'] },
   ], notes: [], presentationOnly: ['Rule/card expansion, local draft editing before save. Native import/upsert is the persisted configuration workflow.'] },
+  { panel: 'lca', controls: [
+    { control: 'Assessment against the bundled KBOB edition: edition, totals, per-material impacts, uncalculated shares by reason', operations: ['lca.assess'] },
+    { control: 'Indicator, what-if overrides with undo/redo/clear, and colour by impact without mounted panel', operations: ['lca.setIndicator', 'lca.setOverride', 'lca.history', 'lca.setColours'] },
+  ], notes: [], presentationOnly: ['What-if editor open state and its draft entry and factor before Apply; row selection uses the shared selection operations.'] },
   { panel: 'appearance', controls: [
     { control: 'Registered source/draft/committed recipe inspection and source removal', operations: ['appearance.state', 'appearance.removeSource'] },
     { control: 'Existing-UV/planar/box settings on explicit products; native Rust preview, revision-bound apply and discard', operations: ['appearance.preview', 'appearance.applyPreview', 'appearance.cancelPreview', 'appearance.configureDraft'] },

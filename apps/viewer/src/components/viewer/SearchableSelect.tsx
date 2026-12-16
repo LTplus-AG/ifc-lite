@@ -89,7 +89,7 @@ export function SearchableSelect({
           type="button"
           className={cn(
             'w-full flex items-center justify-between gap-1 text-left',
-            'text-xs px-1.5 py-1 bg-card border border-zinc-300 dark:border-zinc-600 text-foreground rounded-sm',
+            'text-xs px-1.5 py-1 bg-card border border-input text-foreground rounded-sm',
             !value && 'text-muted-foreground',
             className,
           )}
@@ -124,7 +124,7 @@ export function SearchableSelect({
             width: 'var(--radix-popper-anchor-width)',
             maxHeight: `min(${SEARCHABLE_SELECT_POPUP_MAX_HEIGHT}px, var(--radix-popper-available-height))`,
           }}
-          className="z-[120] p-0 bg-popover border border-zinc-300 dark:border-zinc-600 rounded-sm shadow-lg flex flex-col"
+          className="z-[120] p-0 flex flex-col"
         >
           {options.length > 8 && (
             <div className="flex items-center gap-1 px-1.5 py-1 border-b border-border">
@@ -150,7 +150,7 @@ export function SearchableSelect({
                 key={opt}
                 type="button"
                 className={cn(
-                  'w-full text-left px-2 py-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-700 truncate',
+                  'w-full text-left px-2 py-1 text-xs hover:bg-muted truncate',
                   opt === value && 'bg-primary/10 text-primary font-medium',
                 )}
                 onClick={() => {

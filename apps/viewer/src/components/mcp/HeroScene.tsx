@@ -38,12 +38,6 @@ import { useTranslation } from '@/i18n';
 import { useThreeScene } from './useThreeScene';
 import { createScene, type SceneHandle } from './hero-scene';
 
-/** McpLanding's `PAPER_DIM` as CSS, for the no-WebGL caption (#2401). The
- *  three.js palette lives in `hero-scene-building.ts` as hex numbers and
- *  cannot be handed to CSS; this is kept in sync by eye, same as
- *  ChunkErrorBoundary's `night` tone. */
-const CAPTION_DIM_CSS = '#9c9486';
-
 /** Step descriptor — `verb` carries the story-arc headline (1-2 words),
  *  `line` is the technical tool call shown beneath it. Overlays are kept
  *  intentionally sparse: each one shows the smallest piece of evidence
@@ -129,14 +123,14 @@ export function HeroScene({ step, className, onPinFrame }: HeroSceneProps) {
   return (
     <div
       ref={containerRef}
-      className={className ?? 'relative aspect-[4/5] w-full overflow-hidden rounded-lg'}
-      style={{ background: '#0a0a0c' }}
+      className={className ?? 'relative aspect-4/5 w-full overflow-hidden rounded-lg'}
+      style={{ background: 'var(--stage-night)' }}
     >
       {unavailable && (
         <div className="flex h-full w-full items-center justify-center px-6 text-center">
           <span
-            className="text-2xs uppercase tracking-[0.22em]"
-            style={{ color: CAPTION_DIM_CSS, fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}
+            className="text-2xs uppercase tracking-stage-caps-22"
+            style={{ color: 'var(--stage-paper-dim)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}
           >
             {t('mcp.heroScene.webglUnavailable')}
           </span>

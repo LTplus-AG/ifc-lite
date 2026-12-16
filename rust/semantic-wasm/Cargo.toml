@@ -19,12 +19,12 @@ default = []
 meter-cli = ["dep:wasm-encoder", "dep:wasmparser"]
 
 [dependencies]
-oxigraph = { version = "=0.5.13", default-features = false }
+oxigraph = { version = "=0.5.14", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-oxigraph = { version = "=0.5.13", default-features = false, features = ["js"] }
+oxigraph = { version = "=0.5.14", default-features = false, features = ["js"] }
 wasm-bindgen = "=0.2.130"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

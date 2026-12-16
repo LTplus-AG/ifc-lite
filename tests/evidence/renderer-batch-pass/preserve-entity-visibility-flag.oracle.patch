@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/renderer-batch-pass.ts
++++ b/packages/renderer/src/renderer-batch-pass.ts
+@@ -294,7 +294,7 @@
+   tpl[29] = o ? o[1] : 0;
+   tpl[30] = o ? o[2] : 0;
+   if (!relativeToEyeFrame.tryPackDrawableOrigin(o ?? DEFAULT_BATCH_ORIGIN, tpl, MESH_UNIFORM_OFFSET.drawableDelta)) return;
+-  tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY | (filtered.has(batch) ? 0 : 0);
++  tplFlags[0] = (tplFlags[0] | MESH_FLAG_RTE_DRAWABLE) & ~MESH_FLAG_ENTITY_VISIBILITY | (filtered.has(batch) ? MESH_FLAG_ENTITY_VISIBILITY : 0);
+ 
+   const qz = batch.quantized;
+   tpl[56] = qz ? qz.min[0] : 0;

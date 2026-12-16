@@ -2,27 +2,35 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { generateKeyPairSync } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { isQueueLabelled } from '../../src/core/order.js';
 import { evaluateRuns } from '../../src/core/plan-batches.js';
+import { step } from '../../src/core/plan.js';
 import { readiness } from '../../src/core/readiness.js';
 import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES, readRuns } from '../../src/github/read-runs.js';
+import { QUEUE_ACTION_REQUEST_RESERVE } from '../../src/github/workflow-approval.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
 import { POLICY, POLICY_TEXT } from '../helpers.js';
-import { API, REPO, harness, sha, type FakeGitHub, type RecordedRequest } from '../github/fake-github.js';
-import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
+import { API, REPO, harness, sha, type FakeGitHub, type FakeResponse, type RecordedRequest } from '../github/fake-github.js';
+import { MAIN_SHA, MAIN_TREE_SHA, buildingBatch, headCommit, rawPr, scriptRepo } from './github-fixture.js';
 
+let appKeyPem: string | undefined;
+/** An App private key for the tests that need App auth, generated on first use (keygen takes about a second). */
+const testAppKeyPem = (): string =>
+  (appKeyPem ??= generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const CURSOR = { since: NOW - 3_600_000, seen: [] };
 
 /** Page one has no `Review posted`; the follow-up page has to supply it. */
 function armNextPage(pr: RawPr, cursor: string): void {
-  const contexts = pr.head.nodes[0]?.commit.statusCheckRollup?.contexts;
+  const contexts = headCommit(pr).statusCheckRollup?.contexts;
   if (!contexts) throw new Error('fixture');
   contexts.pageInfo = { hasNextPage: true, endCursor: cursor };
   contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' }];
@@ -371,6 +379,7 @@ describe('readWorld', () => {
       files: approved.files,
       comments: { nodes: Array.from({ length: 30 }, (_, i) => comment(i + 4, 'Review follow-up', 'dev', '2026-12-01T11:45:00Z')) },
     });
+    gh.on('GET', `${API}/issues/5/comments`, { status: 200, body: [] }); // a full window is read past by REST (#13724)
     const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
     expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject({ ready: false, rule: 'workflow-change' });
     expect(afterPush.heads?.['5'].workflowApproval).toBeUndefined();
@@ -525,7 +534,7 @@ describe('readWorld', () => {
     // ifc-lite heads carry 120-180 check contexts (live, 2026-12-01).
     const { gh, client } = harness();
     const pr = rawPr(5);
-    const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+    const contexts = headCommit(pr).statusCheckRollup?.contexts;
     if (!contexts) throw new Error('fixture');
     contexts.pageInfo = { hasNextPage: true, endCursor: 'c1' };
     contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' }];
@@ -556,7 +565,7 @@ describe('readWorld', () => {
   it('a head whose contexts cannot be paged keeps unread checks missing (fail closed)', async () => {
     const { gh, client } = harness();
     const pr = rawPr(5);
-    const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+    const contexts = headCommit(pr).statusCheckRollup?.contexts;
     if (!contexts) throw new Error('fixture');
     contexts.pageInfo = { hasNextPage: true, endCursor: 'gone' };
     contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' }];
@@ -578,7 +587,7 @@ describe('readWorld', () => {
     it(`blocks the PR when ${name}, though every required check read so far is green`, async () => {
       const { gh, client } = harness();
       const pr = rawPr(5);
-      const contexts = pr.head.nodes[0].commit.statusCheckRollup?.contexts;
+      const contexts = headCommit(pr).statusCheckRollup?.contexts;
       if (!contexts) throw new Error('fixture');
       contexts.pageInfo = { hasNextPage: true, endCursor: 'c1' };
       // Page one: every required PR check green. The red duplicate CLA is on a page never read.
@@ -731,12 +740,60 @@ describe('readWorld', () => {
       });
     const serveJobs = (gh: FakeGitHub, all: unknown[], total: number | null = all.length, path: string | RegExp = JOBS) =>
       servePaged(gh, () => all, () => total, path);
+    /** One completed run per testing batch tip: run 30 + n on `tip<n>`. */
+    const serveStackedRuns = (gh: FakeGitHub, memory: ReturnType<typeof testingBatch>) =>
+      gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
+        const i = memory.batches.findIndex((b) => b.refSha === new URL(req.url).searchParams.get('head_sha')) + 1;
+        return { status: 200, body: { workflow_runs: [{ id: 30 + i, head_sha: sha(`tip${i}`), head_branch: `queue/main/b-000${i}`, run_attempt: 1, status: 'completed' }] } };
+      });
     const setup = () => {
       const h = harness();
       scriptRepo(h.gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
       h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: sha('tip1'), head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' }] } });
       return h;
     };
+
+    // #13701: GitHub can 502 on every retry; the run then reads as unreadable, and the tick still plans.
+    it.each([
+      ['fails', { status: 502, body: { message: 'Bad Gateway' } }],
+      ['gets no answer', new TypeError('fetch failed')],
+    ] as const)('reads a run as unreadable when its job page %s on every retry', async (_, response) => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, response);
+      const r = await readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR });
+      expect(r.world.runs).toEqual([expect.objectContaining({ runId: 31, status: 'in_progress', jobs: [], unreadable: true })]);
+    });
+
+    /** Two testing tips; tip1's run listing answers `failure`, tip2's lists one green run. */
+    const failTip1Listing = (failure: FakeResponse) => {
+      const h = harness();
+      const memory = testingBatch(2);
+      scriptRepo(h.gh, { queueRefs: memory.batches.map((b) => ({ name: b.ref, sha: b.refSha ?? '' })) });
+      h.gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) =>
+        new URL(req.url).searchParams.get('head_sha') === sha('tip1')
+          ? failure
+          : { status: 200, body: { workflow_runs: [{ id: 32, head_sha: sha('tip2'), head_branch: 'queue/main/b-0002', run_attempt: 1, status: 'completed' }] } });
+      serveJobs(h.gh, greens(2), 2, `${API}/actions/runs/32/attempts/1/jobs`);
+      return { ...h, read: () => readWorld({ client: h.client, repo: REPO, memory, now: NOW, cursor: CURSOR }) };
+    };
+
+    it.each([500, 502])('marks a tip unreadable when its run listing answers %i on every retry, and still reads the next tip (#13701)', async (status) => {
+      const r = await failTip1Listing({ status, body: { message: 'Server Error' } }).read();
+      expect(r.world.runs.map((run) => [run.runId, run.headSha, run.unreadable === true])).toEqual([[0, sha('tip1'), true], [32, sha('tip2'), false]]);
+      expect(evaluateRuns(sha('tip1'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+    });
+
+    it('still aborts on a 403 or a rate limit on the run listing (#13701)', async () => {
+      await expect(failTip1Listing({ status: 403, body: { message: 'Resource not accessible by integration' } }).read()).rejects.toBeInstanceOf(GitHubApiError);
+      const limited = failTip1Listing({ status: 429, headers: { 'retry-after': '3600' }, body: { message: 'slow down' } });
+      await expect(limited.read()).rejects.toBeInstanceOf(RateLimitError);
+    });
+
+    it('still aborts on an error that is not GitHub being unavailable (#13701)', async () => {
+      const { gh, client } = setup();
+      gh.on('GET', JOBS, { status: 403, body: { message: 'Resource not accessible by integration' } });
+      await expect(readWorld({ client, repo: REPO, memory: testingBatch(), now: NOW, cursor: CURSOR })).rejects.toThrow(/403|not accessible/);
+    });
 
     // Production batch b-0948 (run 49275032567, attempt 2): GitHub answered 502 at per_page=100 and 200 at 30.
     it('reads every page of an 88-job attempt, so a red required job on the last page fails the batch', async () => {
@@ -783,14 +840,91 @@ describe('readWorld', () => {
     it('four stacked 88-job batches cost 16 requests a tick: one run listing and three job pages each', async () => {
       const { gh, client } = harness();
       const memory = testingBatch(4);
-      gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
-        const i = memory.batches.findIndex((b) => b.refSha === new URL(req.url).searchParams.get('head_sha')) + 1;
-        return { status: 200, body: { workflow_runs: [{ id: 30 + i, head_sha: sha(`tip${i}`), head_branch: `queue/main/b-000${i}`, run_attempt: 1, status: 'completed' }] } };
-      });
+      serveStackedRuns(gh, memory);
       serveJobs(gh, greens(88), undefined, /\/actions\/runs\/3\d\/attempts\/1\/jobs$/);
       const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
       expect(runs.map((r) => r.jobs.length)).toEqual([88, 88, 88, 88]);
       expect(gh.apiRequests).toHaveLength(16);
+    });
+
+    it('a tick that runs short of request budget while reading jobs goes pending instead of throwing (#13654)', async () => {
+      const FULL = JOB_PAGE_SIZE * MAX_JOB_PAGES;
+      const { gh, client } = harness({ requestBudget: 60 });
+      const memory = testingBatch(4);
+      scriptRepo(gh, { queueRefs: memory.batches.map((b, i) => ({ name: b.ref, sha: sha(`tip${i + 1}`) })) });
+      serveStackedRuns(gh, memory);
+      // Every run fills all 17 pages; run 31 holds a red job whose log would cost another request.
+      const red = { id: 931, name: 'Docs 1', status: 'completed', conclusion: 'failure' };
+      serveJobs(gh, [red, ...greens(FULL - 1)], undefined, `${API}/actions/runs/31/attempts/1/jobs`);
+      serveJobs(gh, greens(FULL), undefined, /\/actions\/runs\/3[234]\/attempts\/1\/jobs$/);
+      gh.on('GET', `${API}/actions/jobs/931/logs`, { status: 200, body: 'boom' });
+      const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+      // Run 31 is read in full, and its red job's log still fits: upper tips' pages stop short of the log reads.
+      // Run 32 is cut short (unreadable, pending) and the tips past it are not listed: unreadable too (#13708 review).
+      expect(r.world.runs.map((run) => [run.runId, run.unreadable === true, run.jobs.length])).toEqual([
+        [31, false, FULL],
+        [32, true, 0],
+        [0, true, 0],
+        [0, true, 0],
+      ]);
+      expect(evaluateRuns(sha('tip3'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+      expect(r.world.runs[0].jobs[0].logExcerpt).toBe('boom');
+      expect(evaluateRuns(sha('tip2'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+      // The switches are still read, and the action reserve is left.
+      expect(gh.calls('GET', `${API}/actions/variables/QUEUE_ENABLED`)).toHaveLength(1);
+      expect(client.remainingBudget).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
+    });
+
+    it('a tick short of budget still plans, so a tip held pending past batch_timeout_min is rebuilt (#13654)', async () => {
+      const FULL = JOB_PAGE_SIZE * MAX_JOB_PAGES;
+      const { gh, client } = harness({ requestBudget: 40 });
+      const memory = testingBatch(1);
+      const b = memory.batches[0];
+      b.testingSince = NOW - (POLICY.queueRef.batchTimeoutMin + 1) * 60_000;
+      scriptRepo(gh, {
+        prs: [rawPr(5, { headRefOid: b.entries[0].headSha })],
+        queueRefs: [{ name: b.ref, sha: sha('tip1') }],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+      });
+      // Two runs on the tip, every job page full: more than the budget can read.
+      const runOn = (id: number) => ({ id, head_sha: sha('tip1'), head_branch: b.ref, run_attempt: 1, status: 'completed' });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [runOn(31), runOn(41)] } });
+      serveJobs(gh, greens(FULL), undefined, /\/actions\/runs\/[34]1\/attempts\/1\/jobs$/);
+      // Guards #13670's reader fix: without it readWorld threw BudgetExceededError here.
+      const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+      expect(r.world.runs.some((run) => run.unreadable === true)).toBe(true);
+      expect(evaluateRuns(sha('tip1'), r.world.runs, POLICY.queueRef.requiredChecks)).toEqual({ state: 'pending' });
+      const actions = step(r.world).actions;
+      expect(actions).toContainEqual(expect.objectContaining({ kind: 'alert', text: expect.stringContaining(`${b.ref} timed out`) }));
+      expect(actions.map((a) => a.kind)).toContain('deleteRef');
+    });
+
+    // #13654: `failed` failed jobs on one run, whose only page is sent maxSendsPerGet (`retries + 2`) times.
+    const failedAfterResends = async (budget: number, retries: number, failed: number) => {
+      const auth = { kind: 'app' as const, appId: '42', privateKeyPem: testAppKeyPem(), installationId: 77 };
+      const { gh, client } = harness({ requestBudget: budget, maxRetries: retries, auth });
+      const token = { status: 201, body: { token: 'tok', expires_at: '2026-12-01T13:00:00Z' } };
+      gh.on('POST', '/app/installations/77/access_tokens', token, token);
+      const memory = testingBatch(1);
+      serveStackedRuns(gh, memory);
+      const reds = Array.from({ length: failed }, (_, i) => ({ id: 931 + i, name: `Build ${i}`, status: 'completed', conclusion: 'failure' }));
+      const page = { total_count: failed + 1, jobs: [green(0), ...reds] };
+      const bad = { status: 502, body: { message: 'Bad Gateway' } };
+      // The client's worst case for one GET: every retry on a 502, then a 401 and a resend with a fresh token.
+      const rejected = { status: 401, body: { message: 'Bad credentials' } };
+      gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, ...Array(retries).fill(bad), rejected, { status: 200, body: page });
+      gh.on('GET', /\/actions\/jobs\/93\d\/logs$/, { status: 200, body: 'boom' });
+      const runs = await readRuns(client, API, memory, POLICY.queueRef.requiredChecks);
+      return { runs, logReads: gh.calls('GET', /\/actions\/jobs\/93\d\/logs$/).length, remaining: client.remainingBudget };
+    };
+
+    it.each([3, 7])('a page that spends all %i retries never leaves too few requests for the failed jobs logs (#13654)', async (retries) => {
+      for (let budget = 12; budget <= 40; budget++) {
+        const { runs, logReads, remaining } = await failedAfterResends(budget, retries, 3);
+        const settled = runs.length === 0 || runs[0].unreadable === true || logReads === 3;
+        expect({ budget, settled }).toEqual({ budget, settled: true });
+        expect(remaining).toBeGreaterThanOrEqual(QUEUE_ACTION_REQUEST_RESERVE);
+      }
     });
 
     it('a short page while total_count says jobs remain is not complete: in progress, no jobs', async () => {
@@ -1152,5 +1286,84 @@ describe('readWorld', () => {
     const run32 = r.world.runs.find((x) => x.runId === 32);
     expect(run32?.jobs.find((j) => j.name === 'Perf ratchet ceilings')?.logExcerpt).toBe('log 905');
     expect(run31?.jobs.find((j) => j.name === reqNames[2])?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+});
+
+describe('readWorld with a null connection node (#13700)', () => {
+  const read = (client: Parameters<typeof readWorld>[0]['client']) =>
+    readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+
+  it('skips a null PR node and marks the read incomplete', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [null, rawPr(1)] });
+    const r = await read(client);
+    expect(r.world.prs.map((p) => p.number)).toEqual([1]);
+    expect(r.world.prsIncomplete).toBe(true);
+    // The unread PR keeps its cursor record (its caches), but not its head: it may have moved and come back unseen.
+    const kept = { sha: sha('h5'), at: NOW - 60_000 };
+    const { gh: gh3, client: client3 } = harness();
+    scriptRepo(gh3, { prs: [null, rawPr(1)] });
+    const r3 = await readWorld({ client: client3, repo: REPO, memory: emptyMemory(), now: NOW, cursor: { ...CURSOR, heads: { '5': kept } } });
+    expect(r3.heads?.['5']).toEqual({ ...kept, sha: '' });
+    // Read again at the same head: its head time restarts, so no comment from the unseen gap binds to it.
+    const { gh: gh4, client: client4 } = harness();
+    scriptRepo(gh4, { prs: [rawPr(5)] });
+    const later = NOW + 600_000;
+    const r4 = await readWorld({ client: client4, repo: REPO, memory: emptyMemory(), now: later, cursor: { ...CURSOR, heads: r3.heads } });
+    expect(r4.heads?.['5']).toMatchObject({ sha: rawPr(5).headRefOid, at: later });
+    const { gh: gh2, client: client2 } = harness();
+    scriptRepo(gh2, { prs: [rawPr(1)] });
+    expect((await read(client2)).world.prsIncomplete).toBeUndefined();
+  });
+
+  it('holds a PR with a null file node, keeping the readable paths: no REST list replaces them', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: false }, nodes: [null, { path: '.github/workflows/x.yml' }] } })] });
+    const pr = (await read(client)).world.prs[0];
+    expect(pr.changesFiles).toEqual(['.github/workflows/x.yml']);
+    expect(gh.calls('GET', `${API}/pulls/1/files`)).toHaveLength(0);
+    expect(readiness(pr, POLICY)).toMatchObject({ ready: false, rule: 'read-incomplete', pending: true });
+  });
+
+  it('reads a PR with a null label node without failing, and holds it (#13700)', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(1, { labels: { nodes: [null, { name: 'queue' }] } })] });
+    const pr = (await read(client)).world.prs[0];
+    expect(pr.readIncomplete).toBe(true);
+  });
+
+  // Astra on #13704: a PR read twice (the list and a batch alias) must be checked in every copy.
+  // A null comment in the alias is read by REST instead (comment-read.test.ts).
+  const aliasCases: [string, Partial<RawPr>][] = [
+    ['a null label', { labels: { nodes: [null, { name: 'queue' }] } }],
+    ['a null file', { files: { pageInfo: { hasNextPage: false }, nodes: [null] } }],
+  ];
+  it.each(aliasCases)('counts %s in the batch alias of a PR the list read in full', async (_, partial) => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(9)], extras: { 9: rawPr(9, partial) } });
+    const memory = buildingBatch(9, NOW);
+    const r = readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    expect((await r).world.prs.find((p) => p.number === 9)?.readIncomplete).toBe(true);
+  });
+
+  it('records a batch PR its alias read as closed, so a partial PR list does not hold its batch (Opus on #13704)', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [null, rawPr(5)], extras: { 9: rawPr(9, { state: 'MERGED' }) } });
+    const memory = buildingBatch(9, NOW);
+    expect((await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR })).world).toMatchObject({ prsIncomplete: true, closedPrs: [9] });
+  });
+
+  it('counts a batch alias returned as null as a partial PR list', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(5)], extras: { 9: null as unknown as RawPr } });
+    const memory = buildingBatch(9, NOW);
+    expect((await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR })).world.prsIncomplete).toBe(true);
+  });
+
+  it('adds a REST file list to the GraphQL paths, never replacing them (#13704 review)', async () => {
+    const { gh, client } = harness();
+    scriptRepo(gh, { prs: [rawPr(1, { files: { pageInfo: { hasNextPage: true }, nodes: [{ path: '.github/workflows/x.yml' }] } })] });
+    gh.on('GET', `${API}/pulls/1/files`, { status: 200, body: [{ filename: 'src/a.ts' }] });
+    expect((await read(client)).world.prs[0].changesFiles).toEqual(['.github/workflows/x.yml', 'src/a.ts']);
   });
 });

@@ -6957,7 +6957,8 @@ impl IfcImageTexture {
     pub const TEXTURE_TRANSFORM: Slot<Ref> = Slot::new(3, ids::IFCIMAGETEXTURE);
     pub const PARAMETER: SchemaSlot<List> =
         SchemaSlot::with_declared_mask([ABSENT, 4, 4, 4, 4], 31, ids::IFCIMAGETEXTURE);
-    pub const URL_REFERENCE: Slot<Text> = Slot::new(5, ids::IFCIMAGETEXTURE);
+    pub const URL_REFERENCE: SchemaSlot<Text> =
+        SchemaSlot::with_declared_mask([4, 5, 5, 5, 5], 31, ids::IFCIMAGETEXTURE);
 }
 
 /// `IfcImpactProtectionDevice` attribute slots.

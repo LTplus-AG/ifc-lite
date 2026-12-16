@@ -15,7 +15,7 @@
 mod validate;
 
 pub(crate) use validate::{
-    far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
+    eval_placed_f32, far_world_exceeds_f32_tolerance, is_affine_invertible_f32, is_f32_finite, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32,
     mat4_to_affine3x4, rebase_affine_translation_2d, transform_aabb_finite, validate_profile_2d,
     GPU_DISK_MAX_VERTS, GPU_F32_POS_EPS, GPU_MAX_POLY_VERTS, GPU_SWEEP_MAX_PTS, GPU_SWEEP_MAX_SEGS,
@@ -55,6 +55,9 @@ pub(crate) const IFGP_KIND_ARBITRARY_EXTRUSION: u32 = 1;
 pub(crate) const IFGP_KIND_SWEPT_DISK: u32 = 2;
 pub(crate) const IFGP_KIND_REVOLVED: u32 = 3;
 pub(crate) const IFGP_KIND_SURFACE_SWEEP: u32 = 4;
+// An extended record carries two f32 finish lanes before its geometry payload.
+// Older readers see an unknown kind and recover the product through CPU remesh.
+const IFGP_HAS_FINISH: u32 = 1 << 31;
 
 /// Parametric profile kinds matching `ParametricProfileKind` in TS (ZShape=12 excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,15 +77,32 @@ pub(crate) enum GpuParametricKind {
 }
 
 /// Accumulates compact `IFGP` v1 binary records for one batch.
-#[derive(Default)]
 pub struct GpuParametricWriter {
     buf: Vec<u8>,
     item_count: u32,
+    finish: Option<[f32; 2]>,
+    class_mask: u32,
+}
+
+impl Default for GpuParametricWriter {
+    fn default() -> Self {
+        Self::with_class_mask(Self::ALL_CLASSES)
+    }
 }
 
 impl GpuParametricWriter {
+    pub const ALL_CLASSES: u32 = (1 << (IFGP_KIND_SURFACE_SWEEP + 1)) - 1;
+
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_class_mask(class_mask: u32) -> Self {
+        Self { buf: Vec::new(), item_count: 0, finish: None, class_mask }
+    }
+
+    pub(crate) fn allows(&self, kind: u32) -> bool {
+        self.class_mask & (1 << kind) != 0
     }
 
     #[inline]
@@ -102,6 +122,10 @@ impl GpuParametricWriter {
     pub(crate) fn rollback(&mut self, cp: (usize, u32)) {
         self.buf.truncate(cp.0);
         self.item_count = cp.1;
+    }
+
+    pub(crate) fn set_finish(&mut self, finish: Option<[f32; 2]>) {
+        self.finish = finish;
     }
 
     /// Finalize header and return the binary `IFGP` blob (empty `Vec` when 0 items).
@@ -183,10 +207,18 @@ impl GpuParametricWriter {
         if self.buf.is_empty() {
             self.write_u32s(&[IFGP_MAGIC, IFGP_VERSION, 0]);
         }
+        let finish = self.finish;
+        let (kind, payload_bytes) = match finish {
+            Some(_) => (kind | IFGP_HAS_FINISH, payload_bytes + 8),
+            None => (kind, payload_bytes),
+        };
         self.write_u32s(&[kind, entity_id]);
         self.write_f32s(&color);
         self.write_f64s(transform);
         self.write_u32s(&[payload_bytes]);
+        if let Some(finish) = finish {
+            self.write_f32s(&finish);
+        }
         self.item_count += 1;
     }
 

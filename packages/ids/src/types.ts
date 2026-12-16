@@ -5,206 +5,35 @@
 /** IDS (Information Delivery Specification) types, per buildingSMART IDS 1.0. */
 
 import type { IDSConstraint } from './constraint-types.js';
-import type { IDS11FacetInstructions, IDS11FacetUri, IDSPreviewFlags } from './preview/types.js';
+import type { IDSPreviewFlags } from './preview/types.js';
+import type {
+  IDSDocument,
+  IDSSpecification,
+  IDSRequirement,
+  RequirementOptionality,
+  IDSFacet,
+  FacetType,
+  PartOfRelation,
+} from './document-types.js';
 
-// ============================================================================
-// IDS Document Structure
-// ============================================================================
-
-/** IDS Document - root container for the specification */
-export interface IDSDocument {
-  /** Document metadata */
-  info: IDSInfo;
-  /** List of specifications */
-  specifications: IDSSpecification[];
-  /**
-   * Raw `xsi:schemaLocation` attribute on the root element, if present.
-   * The audit module checks that this points at an IDS XSD URL —
-   * upstream IDS-Audit-tool flags references to other XSDs (Report 107).
-   */
-  schemaLocation?: string;
-}
-
-/** IDS Document metadata */
-export interface IDSInfo {
-  /** Document title */
-  title: string;
-  /** Copyright notice */
-  copyright?: string;
-  /** Version string */
-  version?: string;
-  /** Author name */
-  author?: string;
-  /** Creation/modification date */
-  date?: string;
-  /** Purpose description */
-  purpose?: string;
-  /** Milestone (e.g., "Design", "Construction", "Handover") */
-  milestone?: string;
-  /** Description */
-  description?: string;
-}
-
-/** Single specification within an IDS document */
-export interface IDSSpecification {
-  /** Unique identifier for this specification */
-  id: string;
-  /** Human-readable name */
-  name: string;
-  /** Optional description */
-  description?: string;
-  /** Instructions for compliance */
-  instructions?: string;
-  /** IFC schema versions this applies to */
-  ifcVersions: IFCVersion[];
-  /**
-   * The raw `@ifcVersion` attribute string, before tokenisation and
-   * normalisation. The audit module uses this to flag tokens that were
-   * silently dropped because they didn't map to a recognised version.
-   */
-  ifcVersionRaw?: string;
-  /** Identifier (optional external reference) */
-  identifier?: string;
-  /** Applicability - which entities this specification applies to */
-  applicability: IDSApplicability;
-  /** Requirements - what applicable entities must satisfy */
-  requirements: IDSRequirement[];
-  /** Minimum occurrences (default: 0 = no minimum) */
-  minOccurs?: number;
-  /** Maximum occurrences ("unbounded" or number, default: unbounded) */
-  maxOccurs?: number | 'unbounded';
-}
-
-export type IFCVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3_ADD2' | 'IFC4X3';
-
-/** Applicability definition - all facets must match (AND logic) */
-export interface IDSApplicability {
-  /** All facets must match for entity to be applicable */
-  facets: IDSFacet[];
-  /**
-   * Raw `@cardinality` attribute string from the XML. The IDS 1.0 spec
-   * does not allow `cardinality` on `<applicability>` (it is meaningless
-   * there); upstream IDS-Audit-tool flags it as an authoring mistake.
-   * Preserved here so the auditor can do the same check.
-   */
-  cardinality?: string;
-}
-
-/** Requirement definition */
-export interface IDSRequirement {
-  /** Unique identifier */
-  id: string;
-  /** The facet that defines what must be satisfied */
-  facet: IDSFacet;
-  /** Optionality of this requirement */
-  optionality: RequirementOptionality;
-  /**
-   * The raw `@cardinality` attribute string from the XML, when present
-   * but not equal to one of the canonical XSD enum values
-   * (`required` / `optional` / `prohibited`). Preserved so the auditor
-   * can flag values like `"Required"` or `"Invalid"` that the parser
-   * silently mapped to the default. `undefined` when the attribute was
-   * absent or already canonical.
-   */
-  cardinalityRaw?: string;
-  /** Human-readable description */
-  description?: string;
-  /** Instructions for achieving compliance */
-  instructions?: string;
-}
-
-export type RequirementOptionality = 'required' | 'optional' | 'prohibited';
-
-// ============================================================================
-// Facet Types
-// ============================================================================
-
-/** Union of all facet types */
-export type IDSFacet =
-  | IDSEntityFacet
-  | IDSAttributeFacet
-  | IDSPropertyFacet
-  | IDSClassificationFacet
-  | IDSMaterialFacet
-  | IDSPartOfFacet;
-
-export type FacetType = IDSFacet['type'];
-
-/** Entity facet - match by IFC entity type */
-export interface IDSEntityFacet extends IDS11FacetInstructions {
-  type: 'entity';
-  /** Entity type name constraint (e.g., "IFCWALL") */
-  name: IDSConstraint;
-  /** Optional predefined type constraint */
-  predefinedType?: IDSConstraint;
-}
-
-/** Attribute facet - match by IFC attribute value */
-export interface IDSAttributeFacet extends IDS11FacetInstructions {
-  type: 'attribute';
-  /** Attribute name constraint (e.g., "Name", "Description") */
-  name: IDSConstraint;
-  /** Optional value constraint */
-  value?: IDSConstraint;
-}
-
-/** Property facet - match by property set and property value */
-export interface IDSPropertyFacet extends IDS11FacetInstructions, IDS11FacetUri {
-  type: 'property';
-  /** Property set name constraint */
-  propertySet: IDSConstraint;
-  /** Property name constraint */
-  baseName: IDSConstraint;
-  /** Optional data type constraint (e.g., "IFCLABEL", "IFCREAL") */
-  dataType?: IDSConstraint;
-  /** Optional value constraint */
-  value?: IDSConstraint;
-}
-
-/** Classification facet - match by classification reference */
-export interface IDSClassificationFacet extends IDS11FacetInstructions, IDS11FacetUri {
-  type: 'classification';
-  /** Optional classification system name constraint */
-  system?: IDSConstraint;
-  /** Optional classification value/code constraint */
-  value?: IDSConstraint;
-}
-
-/** Material facet - match by material assignment */
-export interface IDSMaterialFacet extends IDS11FacetInstructions, IDS11FacetUri {
-  type: 'material';
-  /** Optional material value/name constraint */
-  value?: IDSConstraint;
-}
-
-/** PartOf facet - match by spatial/compositional relationship */
-export interface IDSPartOfFacet extends IDS11FacetInstructions {
-  type: 'partOf';
-  /** Relationship type (normalised; defaults to `IfcRelContainedInSpatialStructure` when unrecognised). */
-  relation: PartOfRelation;
-  /** The XML relation string when it is not a recognised {@link PartOfRelation}; the auditor flags it. */
-  rawRelation?: string;
-  /** No `relation` in the XML: any part-of relation counts, recursively (IDS 1.0, #7401); `relation` then holds the containment default. */
-  anyRelation?: boolean;
-  /** Optional entity constraint for the related parent */
-  entity?: IDSEntityFacet;
-  /** IDS 1.1 PREVIEW (#379, draft PR #380): further facets the related parent must satisfy. */
-  facets?: Array<IDSAttributeFacet | IDSPropertyFacet | IDSClassificationFacet | IDSMaterialFacet>;
-}
-
-export type PartOfRelation =
-  | 'IfcRelAggregates'
-  | 'IfcRelAssignsToGroup'
-  | 'IfcRelContainedInSpatialStructure'
-  | 'IfcRelNests'
-  | 'IfcRelVoidsElement'
-  | 'IfcRelFillsElement'
-  // The IDS XSD enumerates voids+fills as a SINGLE space-separated token
-  // (`IFCRELVOIDSELEMENT IFCRELFILLSELEMENT`). It models the chained
-  // relationship that links an element to its host building element
-  // *through an opening* — e.g. a window fills an opening that voids a
-  // wall. See https://github.com/buildingSMART/IDS/issues/278.
-  | 'IfcRelVoidsElement IfcRelFillsElement';
+export type {
+  IDSDocument,
+  IDSInfo,
+  IDSSpecification,
+  IFCVersion,
+  IDSApplicability,
+  IDSRequirement,
+  RequirementOptionality,
+  IDSFacet,
+  FacetType,
+  IDSEntityFacet,
+  IDSAttributeFacet,
+  IDSPropertyFacet,
+  IDSClassificationFacet,
+  IDSMaterialFacet,
+  IDSPartOfFacet,
+  PartOfRelation,
+} from './document-types.js';
 
 // ============================================================================
 // Constraint Types
@@ -383,175 +212,14 @@ export type FailureType =
   | 'PROHIBITED_CLASSIFICATION_EXISTS'
   | 'PROHIBITED_MATERIAL_EXISTS';
 
-// ============================================================================
-// IFC Data Access Interface
-// ============================================================================
-
-/** Interface for accessing IFC data during validation */
-export interface IFCDataAccessor {
-  /** Get entity type name by express ID */
-  getEntityType(expressId: number): string | undefined;
-  /** Get entity name by express ID */
-  getEntityName(expressId: number): string | undefined;
-  /** Get entity GlobalId by express ID */
-  getGlobalId(expressId: number): string | undefined;
-  /** Get entity description by express ID */
-  getDescription(expressId: number): string | undefined;
-  /**
-   * The entity's predefined type as the IDS entity facet reads it - NOT the
-   * IFC `ObjectType` attribute (the attribute facet uses `getAttribute`).
-   * Per IDS 1.0 a `USERDEFINED` PredefinedType shifts the comparison to the
-   * user-defined name in `ObjectType` / `ElementType`; implementations MAY
-   * substitute that name here but MUST surface the raw enum via
-   * `getPredefinedTypeRaw`. Returns `undefined` when there is no predefined
-   * type: an unset or `NOTDEFINED` PredefinedType never falls back to `ObjectType`.
-   */
-  getObjectType(expressId: number): string | undefined;
-  /**
-   * Get the raw `PredefinedType` enum token (e.g. `USERDEFINED`,
-   * `NOTDEFINED`, `BEAM`) without substitution to the user-defined
-   * name. Returns `undefined` when the entity has no predefined type.
-   */
-  getPredefinedTypeRaw?(expressId: number): string | undefined;
-  /**
-   * Get the names of every attribute defined on the entity (its IFC
-   * schema-defined attribute names, including inherited ones). Used by
-   * the attribute-facet checker when the IDS uses a pattern or
-   * enumeration on `<name>` so the check can iterate every matching
-   * candidate, not just the small list of standard attribute names.
-   */
-  getAttributeNames?(expressId: number): string[];
-  /** Whether the attribute is declared as a reference to an IFC entity. */
-  isEntityReferenceAttribute?(expressId: number, attrName: string): boolean;
-  /**
-   * Get the XSD primitive types (`xs:integer`, `xs:double`, `xs:string`,
-   * `xs:boolean`, `xs:date`, `xs:dateTime`, `xs:duration`) that the IFC
-   * schema declares for the named attribute on the entity. The IDS
-   * validator uses this to enforce strict-cast semantics — an
-   * `xs:integer`-only slot rejects literals like `42.0`, `xs:double`
-   * accepts both `42` and `42.0`, etc. Returns `undefined` when the
-   * type is unknown so callers fall back to permissive comparison.
-   */
-  getAttributeXsdTypes?(expressId: number, attrName: string): readonly string[] | undefined;
-  /**
-   * The model's raw IFC schema version string (e.g. `IFC2X3`, `IFC4`),
-   * when the accessor's backing store carries one. Used only for
-   * schema-scoped facet semantics — currently the IFC2X3
-   * occurrence/type mapping table (`facets/ifc2x3-type-mapping.ts`).
-   */
-  getSchemaVersion?(): string | undefined;
-  /**
-   * The IFC entity class of the type object (`IfcXxxType`) this
-   * instance is related to via `IfcRelDefinesByType`, if any. Distinct
-   * from `getPredefinedTypeRaw`, which reads the type's
-   * `PredefinedType` *value*, not the type object's own entity class
-   * name — needed to resolve the IFC2X3 occurrence/type mapping table,
-   * where the alias is picked out by the TYPE's class, not its value.
-   */
-  getTypeEntityType?(expressId: number): string | undefined;
-  /** Get all entity IDs of a specific type */
-  getEntitiesByType(typeName: string): number[];
-  /** Get all entity IDs */
-  getAllEntityIds(): number[];
-  /** Get property value */
-  getPropertyValue(
-    expressId: number,
-    propertySetName: string,
-    propertyName: string
-  ): PropertyValueResult | undefined;
-  /** Get all property sets for an entity */
-  getPropertySets(expressId: number): PropertySetInfo[];
-  /** Get classifications for an entity */
-  getClassifications(expressId: number): ClassificationInfo[];
-  /** Get materials for an entity */
-  getMaterials(expressId: number): MaterialInfo[];
-  /** Get parent via relationship */
-  getParent(
-    expressId: number,
-    relationType: PartOfRelation
-  ): ParentInfo | undefined;
-  /**
-   * Walk every ancestor reachable via `relationType` (the IDS spec
-   * treats partOf as transitive — a wall in a storey in a building
-   * IS partOf the building). Optional: when not provided, the
-   * partOf facet falls back to single-step `getParent` traversal.
-   */
-  getAncestors?(
-    expressId: number,
-    relationType: PartOfRelation
-  ): ParentInfo[];
-  /** Get attribute value by name */
-  getAttribute(expressId: number, attributeName: string): string | number | boolean | undefined;
-}
-
-/** Property value result */
-export interface PropertyValueResult {
-  /** The value */
-  value: string | number | boolean | null;
-  /** The data type (e.g., "IFCLABEL", "IFCREAL"); `undefined` when unknown (#5224) */
-  dataType: string | undefined;
-  /** The property set name */
-  propertySetName: string;
-  /** The property name */
-  propertyName: string;
-}
-
-/** Property set information */
-export interface PropertySetInfo {
-  /** Property set name */
-  name: string;
-  /** Properties in this set */
-  properties: Array<{
-    name: string;
-    value: string | number | boolean | null;
-    /** IFC dataType (e.g. `"IFCLABEL"`); `undefined` is UNKNOWN and fails a dataType facet (#5224). */
-    dataType: string | undefined;
-    /** `IfcPropertyTableValue`: columns differ in type by design; a dataType check defers to the value (#5224). */
-    dataTypeMixed?: true;
-    /**
-     * Optional list of individual values for multi-valued IFC properties
-     * (`IfcPropertyEnumeratedValue`, `IfcPropertyListValue`). When set,
-     * the IDS validator iterates each candidate and passes the constraint
-     * check if any one matches — mirroring upstream ifctester semantics.
-     */
-    values?: Array<string | number | boolean>;
-  }>;
-}
-
-/** Classification information */
-export interface ClassificationInfo {
-  system: string; // Classification system name
-  value: string; // Classification value/code
-  name?: string; // Optional classification name
-  unresolved?: boolean; // classified, but system/value/name ('') unreadable (#3948)
-  presenceUnknown?: boolean; // unlike `unresolved`, does NOT prove presence (#3954); paired with `unresolved: true`
-}
-
-/** Material information */
-export interface MaterialInfo {
-  /** Material name ('' on an `unresolved` entry, like ClassificationInfo) */
-  name: string;
-  /** Material category (if available) */
-  category?: string;
-  /** A proven material association this data source cannot read (#5227). */
-  unresolved?: boolean;
-}
-
-/** Parent entity information */
-export interface ParentInfo {
-  /** Parent express ID */
-  expressId: number;
-  /** Parent entity type */
-  entityType: string;
-  /** Parent's raw `PredefinedType` token (`BEAM`, `USERDEFINED`, …); mirrors `getPredefinedTypeRaw`. */
-  predefinedType?: string;
-  /**
-   * Parent's user-defined name (`ObjectType`/`ElementType`/`ProcessType`), the
-   * USERDEFINED fallback; mirrors `IFCDataAccessor.getObjectType`. Kept apart
-   * from `predefinedType` for the raw-token-first match `entity-facet.ts` uses.
-   */
-  objectType?: string;
-}
+export type {
+  IFCDataAccessor,
+  PropertyValueResult,
+  PropertySetInfo,
+  ClassificationInfo,
+  MaterialInfo,
+  ParentInfo,
+} from './accessor-types.js';
 
 // ============================================================================
 // Validator Options

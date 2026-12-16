@@ -160,23 +160,32 @@ jobs:
 
       # `browser-frames` family (#6975): the rig needs chrome-headless-shell
       # and runs in browser-frames.yml, so this job consumes that lane's
-      # artifact instead of re-running it. Only the LATEST completed run on
-      # main, and only if it succeeded (admission and its ceiling check
-      # passed); the measurer re-admits the raw artifact and stamps the sha
-      # that run measured. A failed, cancelled or absent latest run lowers
-      # nothing in this family, so no stale measurement moves a ceiling.
+      # artifact instead of re-running it. Only the LATEST completed
+      # measurement run on main, and only if it succeeded (admission and its
+      # ceiling check passed); the measurer re-admits the raw artifact and
+      # stamps the sha that run measured. A failed, cancelled or absent latest
+      # run lowers nothing in this family, so no stale measurement moves a
+      # ceiling. A measurement run is a scheduled run or a dispatch in
+      # `frames` mode, which browser-frames.yml's run-name states; qualification,
+      # diagnostic and instance dispatches are skipped (#13694).
       - name: Measure perf-ratchet browser-frames family (latest admitted main run)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          latest=$(gh run list --repo "$REPO" --workflow browser-frames.yml --branch main --status completed --limit 1 \
-            --json databaseId,conclusion,headSha --jq '.[0] // empty | select(.conclusion == "success") | "\(.databaseId) \(.headSha)"')
-          if [ -z "$latest" ]; then
-            echo "::notice::The latest completed browser-frames run on main did not succeed (or none exists); the browser-frames family is not lowered today."
+          runs=$(gh run list --repo "$REPO" --workflow browser-frames.yml --branch main --status completed --limit 100 \
+            --json databaseId,conclusion,headSha,event,displayTitle)
+          sel=$(jq -r '[.[] | select(.event == "schedule" or .displayTitle == "Browser frames (mode frames)")][0]
+            // empty | "\(.databaseId) \(.conclusion) \(.headSha)"' <<< "$runs")
+          read -r run conclusion sha <<< "$sel"
+          if [ -z "$run" ]; then
+            echo "::notice::No browser-frames measurement run on main among the last 100 completed runs; the browser-frames family is not lowered today."
             exit 0
           fi
-          read -r run sha <<< "$latest"
+          if [ "$conclusion" != success ]; then
+            echo "::notice::The latest browser-frames measurement run on main ($run) ended $conclusion; the browser-frames family is not lowered today."
+            exit 0
+          fi
           gh run download "$run" --repo "$REPO" -n browser-frames -D "$RUNNER_TEMP/browser-frames-$run"
           node scripts/perf-ratchet/measure-browser-frames.mjs \
             --frames "$RUNNER_TEMP/browser-frames-$run/browser-frames.json" \

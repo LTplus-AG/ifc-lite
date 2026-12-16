@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { matchesAny } from '../core/glob.js';
-import { WORKFLOW_PATHS } from '../core/readiness.js';
+import { approvalMatters, WORKFLOW_PATHS } from '../core/readiness.js';
 import type { PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 
@@ -16,7 +16,7 @@ export interface WorkflowApprovalAnchor {
 type CompareWorkflows = (approved: string, head: string) => Promise<boolean | undefined>;
 
 const MAX_WORKFLOW_COMPARES_PER_TICK = 8;
-/** Requests left untouched by optional reads (workflow compares, REST label provenance) for the tick's queue actions. */
+/** Requests left untouched by optional reads (workflow compares, REST label provenance) and run reads for the tick's queue actions. */
 export const QUEUE_ACTION_REQUEST_RESERVE = 10;
 
 /** Called after required reads so optional comparisons leave room for queue actions. */
@@ -43,7 +43,7 @@ export async function carryWorkflowApproval(
     return { commentId: approval.commentId, atHeadSha: pr.headSha };
   }
   if (prior?.commentId !== approval.commentId) return undefined;
-  if (policy.readiness.workflowChanges === 'allow' || !pr.changesFiles.some(isWorkflowPath)) return prior;
+  if (!approvalMatters(pr, policy)) return prior;
 
   if (prior.atHeadSha === pr.headSha) {
     pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha };

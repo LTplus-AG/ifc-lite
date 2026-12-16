@@ -4,6 +4,7 @@
 
 /** Raw GitHub fixtures and a scripted repository for the read and apply tests. */
 
+import { emptyMemory, type DoMemory } from '../../src/core/world.js';
 import type { RawComment, RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { API, sha, type FakeGitHub, type FakeResponse } from '../github/fake-github.js';
 import { POLICY_TEXT } from '../helpers.js';
@@ -58,14 +59,22 @@ export function rawPr(number: number, over: Partial<RawPr> = {}): RawPr {
   };
 }
 
+/** The fixture's head commit; the type allows a null node, which `rawPr` never builds. */
+export function headCommit(pr: RawPr) {
+  const commit = pr.head.nodes[0]?.commit;
+  if (!commit) throw new Error('fixture has no head commit');
+  return commit;
+}
+
 export interface RepoScript {
   main?: string;
   tree?: string;
   policy?: FakeResponse;
-  prs?: RawPr[];
+  prs?: Array<RawPr | null>;
   /** Aliased batch PRs returned on the first page (`pr<N>`). */
   extras?: Record<number, RawPr | null>;
-  control?: RawComment[];
+  control?: Array<RawComment | null> | null; // null: the issue reads as null
+  writers?: string[]; // logins that hold write; default the policy maintainer
   queueRefs?: Array<{ name: string; sha: string }>;
   stagingRefs?: Array<{ name: string; sha: string }>;
   queueEnabled?: FakeResponse;
@@ -76,6 +85,13 @@ export interface RepoScript {
 }
 
 export const MAIN_SHA = sha('main');
+
+/** A memory with one building batch holding `pr` at its fixture head, created at `at`. */
+export function buildingBatch(pr: number, at: number): DoMemory {
+  const memory = emptyMemory();
+  memory.batches.push({ id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building', entries: [{ pr, headSha: rawPr(pr).headRefOid, tree: null, merged: false }], refSha: null, createdAt: at, testingSince: null, singleton: false, conflict: null });
+  return memory;
+}
 export const MAIN_TREE_SHA = sha('maintree');
 
 /** Registers every read `readWorld` makes against `gh`. */
@@ -104,9 +120,10 @@ export function scriptRepo(gh: FakeGitHub, s: RepoScript = {}): void {
       pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: s.prs ?? [] },
     };
     for (const [n, pr] of Object.entries(s.extras ?? {})) if (query.includes(`pr${n}:`)) repository[`pr${n}`] = pr;
-    if (query.includes('control:')) repository.control = { comments: { nodes: s.control ?? [] } };
+    if (query.includes('control:')) repository.control = s.control === null ? null : { comments: { nodes: s.control ?? [] } };
     return { status: 200, body: { data: { rateLimit: { cost: 1, remaining: 4999 }, repository } } };
   });
+  for (const login of s.writers ?? ['louistrue']) gh.on('GET', `${API}/collaborators/${login}/permission`, { status: 200, body: { permission: 'write' } });
   gh.on('GET', `${API}/git/matching-refs/heads/queue/main/`, {
     status: 200,
     body: (s.queueRefs ?? []).map((r) => ({ ref: `refs/heads/${r.name}`, object: { sha: r.sha } })),

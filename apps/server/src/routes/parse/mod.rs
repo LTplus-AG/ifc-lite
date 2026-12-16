@@ -7,6 +7,7 @@
 pub(crate) mod cache_keys;
 pub(crate) mod cache_read;
 mod cached_replay;
+mod cancellation;
 mod stream_batch;
 mod stream_data_model;
 mod stream_event;
@@ -162,6 +163,12 @@ mod parquet_optimized_tests;
 
 #[cfg(test)]
 mod json_tests;
+
+#[cfg(test)]
+mod json_cache_version_tests;
+
+#[cfg(test)]
+mod cancellation_tests;
 
 #[cfg(test)]
 mod geometry_count_8341_tests;

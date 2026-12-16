@@ -100,6 +100,35 @@ describe('CsvConnector.parse (parseCsvLine)', () => {
 
     expect(rows).toEqual([{ A: '1,2', B: '3,4' }]);
   });
+
+  it('names columns col1..colN without a header, honours the delimiter, and skips blank lines', () => {
+    const { connector } = makeConnector([]);
+
+    const rows = connector.parse('a;b\r\n\r\nc;"d;e"', { delimiter: ';', hasHeader: false });
+
+    expect(rows).toEqual([{ col1: 'a', col2: 'b' }, { col1: 'c', col2: 'd;e' }]);
+  });
+
+  it('keeps blank lines as empty rows when skipEmpty is false', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('A\n\nx', { skipEmpty: false })).toEqual([{ A: '' }, { A: 'x' }]);
+  });
+});
+
+describe('CsvConnector.autoDetectMappings', () => {
+  it('maps known headers, skips id columns, and sends the rest to Pset_Custom', () => {
+    const { connector } = makeConnector([]);
+
+    const mappings = connector.autoDetectMappings(['GlobalId', 'Fire Rating', 'loadbearing', 'Manufacturer', ' Cost (CHF) ', 'id']);
+
+    expect(mappings).toEqual([
+      { sourceColumn: 'Fire Rating', targetPset: 'Pset_{Class}Common', targetProperty: 'FireRating', valueType: PropertyValueType.String },
+      { sourceColumn: 'loadbearing', targetPset: 'Pset_{Class}Common', targetProperty: 'LoadBearing', valueType: PropertyValueType.Boolean },
+      { sourceColumn: 'Manufacturer', targetPset: 'Pset_ManufacturerTypeInformation', targetProperty: 'Manufacturer', valueType: PropertyValueType.String },
+      { sourceColumn: ' Cost (CHF) ', targetPset: 'Pset_Custom', targetProperty: 'Cost_CHF', valueType: PropertyValueType.String },
+    ]);
+  });
 });
 
 describe('CsvConnector.match (matchRow)', () => {
@@ -814,6 +843,182 @@ describe('CsvConnector.generateMutations: boolean columns', () => {
     // IFC LOGICAL's UNKNOWN has no boolean to land on; `false` would be a
     // fact the sheet did not state (#5427).
     expect(importCell('UNKNOWN', PropertyValueType.Logical)).toBeUndefined();
+  });
+});
+
+describe('CsvConnector: CSV text and auto-mapping defects (#13761)', () => {
+  it('1: keeps a quoted line break inside its cell instead of splitting the row', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId,Description\nG1,"Line one\nLine two"\nG2,x')).toEqual([
+      { GlobalId: 'G1', Description: 'Line one\nLine two' },
+      { GlobalId: 'G2', Description: 'x' },
+    ]);
+  });
+
+  it('2: reads a stray quote inside an unquoted cell as a literal, without merging columns', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('A,B,C\nabc,Pipe 2" steel,EI60')).toEqual([{ A: 'abc', B: 'Pipe 2" steel', C: 'EI60' }]);
+  });
+
+  it('3: keeps an empty first cell in place with a tab delimiter', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('A\tB\n\tx', { delimiter: '\t' })).toEqual([{ A: '', B: 'x' }]);
+  });
+
+  it('4: skips blank lines before the header', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('\n\nGlobalId,FireRating\nabc,EI60')).toEqual([{ GlobalId: 'abc', FireRating: 'EI60' }]);
+  });
+
+  it('5: keeps cells under a repeated header and past the header width', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId,Note,Note\nabc,first,second,extra')).toEqual([
+      { GlobalId: 'abc', Note: 'first', Note_2: 'second', col4: 'extra' },
+    ]);
+  });
+
+  it('1b: opens a quoted cell after spaces, as hand-written CSV puts them', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId, Description\nG1, "Wall, external"')).toEqual([{ GlobalId: 'G1', Description: 'Wall, external' }]);
+  });
+
+  it('1c: refuses a quote that never closes instead of reading the rest of the file into one cell', () => {
+    const { connector } = makeConnector([]);
+
+    expect(() => connector.parse('GlobalId,Note\nG1,"oops\nG2,ok\nG3,ok')).toThrow(/quote/i);
+  });
+
+  it('5b: an overflow cell never overwrites a header already named col<N>', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('GlobalId,col3\nG1,EI60,extra')).toEqual([{ GlobalId: 'G1', col3: 'EI60', col3_2: 'extra' }]);
+  });
+
+  it('5c: names an empty header cell col<N>, and never lets a suffix take a real header', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse(',GlobalId,Note,Note,Note_2\n0,abc,a,b,c')).toEqual([
+      { col1: '0', GlobalId: 'abc', Note: 'a', Note_3: 'b', Note_2: 'c' },
+    ]);
+    expect(connector.parse(',col1\n0,lit')).toEqual([{ col1_2: '0', col1: 'lit' }]);
+  });
+
+  it('5d: keeps every empty record when skipEmpty is off', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse('H\nx\n""', { skipEmpty: false })).toEqual([{ H: 'x' }, { H: '' }]);
+    expect(connector.parse('H\nx\n\n', { skipEmpty: false })).toEqual([{ H: 'x' }, { H: '' }]);
+    expect(connector.parse('H\nx\n', { skipEmpty: false })).toEqual([{ H: 'x' }]);
+    expect(connector.parse('\nA,B', { hasHeader: false, skipEmpty: false })).toEqual([{ col1: '' }, { col1: 'A', col2: 'B' }]);
+    expect(connector.parse(',\nA,B\nC,D', { hasHeader: false, skipEmpty: false })).toEqual([
+      { col1: '', col2: '' },
+      { col1: 'A', col2: 'B' },
+      { col1: 'C', col2: 'D' },
+    ]);
+  });
+
+  it('5e: one wide record adds keys to that record only', () => {
+    const { connector } = makeConnector([]);
+
+    const rows = connector.parse(`A,B\n${Array.from({ length: 1000 }, (_, i) => i).join(',')}\na,b\nc,d`);
+
+    expect(Object.keys(rows[0])).toHaveLength(1000);
+    expect(rows.slice(1)).toEqual([{ A: 'a', B: 'b' }, { A: 'c', B: 'd' }]);
+    // Headerless, a skipped blank record of delimiters adds no columns either.
+    expect(connector.parse('A,B\nC,D\n,,,,,\n', { hasHeader: false })).toEqual([
+      { col1: 'A', col2: 'B' },
+      { col1: 'C', col2: 'D' },
+    ]);
+    expect(connector.parse(',,,,\nA,B', { hasHeader: false })).toEqual([{ col1: 'A', col2: 'B' }]);
+  });
+
+  it('5f: reads a header record of empty cells as a header, not as a blank line', () => {
+    const { connector } = makeConnector([]);
+
+    expect(connector.parse(', \nx,y\nz,w')).toEqual([{ col1: 'x', col2: 'y' }, { col1: 'z', col2: 'w' }]);
+    expect(connector.parse('\n  \nA\nx')).toEqual([{ A: 'x' }]);
+  });
+
+  it('5g: names thousands of repeated headers in linear work', () => {
+    const { connector } = makeConnector([]);
+    const has = vi.spyOn(Set.prototype, 'has');
+    try {
+      const rows = connector.parse(`${Array(4000).fill('Note').join(',')}\n${Array(4000).fill('v').join(',')}`);
+
+      expect(Object.keys(rows[0])).toHaveLength(4000);
+      expect(rows[0].Note_4000).toBe('v');
+      expect(has.mock.calls.length).toBeLessThan(40_000);
+    } finally {
+      has.mockRestore();
+    }
+  });
+
+  it('5h: keeps a __proto__ header as a plain column', () => {
+    const { connector } = makeConnector([]);
+
+    const [row] = connector.parse('__proto__,B\nv,w');
+
+    expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('v');
+    expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+    expect(row.B).toBe('w');
+  });
+
+  it('6: never auto-maps to an empty or shared property name', () => {
+    const { connector } = makeConnector([]);
+
+    const names = connector.autoDetectMappings(['(%)', 'Cost (CHF)', 'Cost CHF']).map((m) => m.targetProperty);
+
+    expect(names).toEqual(['Column_1', 'Cost_CHF', 'Cost_CHF_2']);
+  });
+
+  it('7: writes an auto-mapped common property to each element\'s own Pset_<Class>Common', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 1, globalId: 'guid-wall', name: 'Wall' },
+      { expressId: 2, globalId: 'guid-door', name: 'Door' },
+      { expressId: 3, globalId: 'guid-wsc', name: 'Wall standard case' },
+      { expressId: 4, globalId: 'guid-wtype', name: 'Wall type' },
+    ]);
+    const classes: Record<number, string> = { 1: 'IfcWall', 2: 'IfcDoor', 3: 'IfcWallStandardCase', 4: 'IfcWallType' };
+    entities.getTypeName = (id: number) => classes[id] ?? 'Unknown';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings);
+    const content = 'GlobalId,Fire Rating\nguid-wall,EI30\nguid-door,EI60\nguid-wsc,EI90\nguid-wtype,EI120';
+    const [header] = connector.parse(content).map((row) => Object.keys(row));
+
+    const stats = connector['import'](content, {
+      matchStrategy: { type: 'globalId', column: 'GlobalId' },
+      propertyMappings: connector.autoDetectMappings(header),
+    });
+
+    expect(stats.errors).toEqual([]);
+    expect(view.getPropertyValue(1, 'Pset_WallCommon', 'FireRating')).toBe('EI30');
+    expect(view.getPropertyValue(2, 'Pset_DoorCommon', 'FireRating')).toBe('EI60');
+    expect(view.getPropertyValue(2, 'Pset_WallCommon', 'FireRating')).toBeNull();
+    expect(view.getPropertyValue(3, 'Pset_WallCommon', 'FireRating')).toBe('EI90');
+    expect(view.getPropertyValue(4, 'Pset_WallCommon', 'FireRating')).toBe('EI120');
+  });
+
+  it('7b: names the resolved set, not the template, when a cell cannot be parsed', () => {
+    const { entities, strings } = makeEntities([{ expressId: 2, globalId: 'guid-door', name: 'Door' }]);
+    entities.getTypeName = () => 'IfcDoor';
+    const view = new MutablePropertyView(null, 'model-1');
+    view.setOnDemandExtractor(() => []);
+    const connector = new CsvConnector(entities, view, strings);
+    const content = 'GlobalId,Load Bearing\nguid-door,maybe';
+
+    const stats = connector['import'](content, {
+      matchStrategy: { type: 'globalId', column: 'GlobalId' },
+      propertyMappings: connector.autoDetectMappings(['GlobalId', 'Load Bearing']),
+    });
+
+    expect(stats.warnings?.join('\n')).toContain('Pset_DoorCommon.LoadBearing');
   });
 });
 

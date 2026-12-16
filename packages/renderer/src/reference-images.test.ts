@@ -15,7 +15,7 @@ function input(id = 'drawing', z = 0): ReferenceImageInput {
   return { id, bitmap: { width: 2, height: 2 } as ImageBitmap,
     corners: [[0,1,z],[1,1,z],[1,0,z],[0,0,z]], visible: true, locked: false, opacity: 1 };
 }
-function fixture() {
+function fixture(onInstalled?: () => void) {
   const resources: { destroyed: number; destroy(): void }[] = [];
   const validations: ((error: GPUError | null) => void)[] = [];
   const failures = { copy: false };
@@ -29,12 +29,25 @@ function fixture() {
     queue: { writeBuffer() {}, copyExternalImageToTexture() { if (failures.copy) throw new Error('copy failed'); } },
   } as unknown as GPUDevice;
   let occluder = Infinity;
-  const manager = new ReferenceImageManager({ requestRender() {}, ray: () => ray, sceneDistance: async () => { scenePicks++; return occluder; } });
+  const manager = new ReferenceImageManager({ onInstalled, requestRender() {}, ray: () => ray, sceneDistance: async () => { scenePicks++; return occluder; } });
   manager.init(gpu, 'bgra8unorm', 4);
   const set = async (image: ReferenceImageInput) => { const promise = manager.set(image); validations.shift()!(null); await promise; };
   return { manager, resources, validations, failures, set, pipelineCount: () => pipelineCount, scenePicks: () => scenePicks,
     occlude: (distance: number) => { occluder = distance; } };
 }
+
+test('only an installed reference image displaces Live (#13687)', async () => {
+  let installed = 0;
+  const f = fixture(() => { installed++; });
+  const pending = f.manager.set(input());
+  assert.equal(installed, 0);
+  f.manager.remove('drawing');
+  f.validations.shift()!(null);
+  await pending;
+  assert.equal(installed, 0);
+  await f.set(input());
+  assert.equal(installed, 1);
+});
 
 test('reference selection is nearest, depth bounded, double sided and separate from IFC identity (#4308)', async () => {
   const f = fixture();

@@ -101,14 +101,14 @@ fn grid_intersection_point(
 fn grid_offsets(intersection: &DecodedEntity) -> Option<[f64; 3]> {
     let offsets = match intersection.attr(slot::IfcVirtualGridIntersection::OFFSET_DISTANCES) {
         None | Some(AttributeValue::Null | AttributeValue::Derived) => return Some([0.0; 3]),
-        Some(AttributeValue::List(items)) if (2..=3).contains(&items.len()) => items,
+        Some(AttributeValue::List(items)) => items,
         Some(_) => return None,
     };
-    let values = [
-        offsets.first()?.as_float()?,
-        offsets.get(1)?.as_float()?,
-        offsets.get(2).map(|v| v.as_float()).unwrap_or(Some(0.0))?,
-    ];
+    let values = match offsets.as_slice() {
+        [x, y] => [x.as_float()?, y.as_float()?, 0.0],
+        [x, y, z] => [x.as_float()?, y.as_float()?, z.as_float()?],
+        _ => return None,
+    };
     values.iter().all(|v| v.is_finite()).then_some(values)
 }
 

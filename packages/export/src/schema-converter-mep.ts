@@ -6,6 +6,12 @@
 // Explicit scope: never apply an ancestor fallback to arbitrary unknown types.
 import mep from './schema-converter-mep.json' with { type: 'json' };
 
-export const MEP_IFC2X3_TYPES: ReadonlyMap<string, string> = new Map(
-  Object.entries(mep.types).flatMap(([target, sources]) => sources.map((source): [string, string] => [source, target])),
-);
+// #13814: the playground can load this module before the shared chunk
+// that initializes the JSON. Wait until a conversion actually needs it.
+let types: ReadonlyMap<string, string> | undefined;
+
+export function mepIfc2x3Types(): ReadonlyMap<string, string> {
+  return types ??= new Map(
+    Object.entries(mep.types).flatMap(([target, sources]) => sources.map((source): [string, string] => [source, target])),
+  );
+}

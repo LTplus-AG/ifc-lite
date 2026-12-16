@@ -26,6 +26,7 @@ import type { GitHubClient } from '../github/client.js';
 import type { RepoRef } from '../github/commit-message.js';
 import { readWorld as defaultReadWorld, type ReadWorldResult } from '../github/read-world.js';
 import type { DoStorage } from './cf.js';
+import { trackStop } from './stop-alert.js';
 import {
   advanceCursor,
   hasPendingWork,
@@ -50,6 +51,8 @@ export interface TickReport {
   baseSha: string | null;
   /** The policy's hold label, kept in the status snapshot for `/control hold`. */
   holdLabel: string | null;
+  /** The policy's control issue, kept in the status snapshot for stop pages. */
+  controlIssue?: number;
   actions: Array<{ key: string | null; kind: Action['kind']; status: string; detail: string; pr: number | null; batchId: string | null }>;
   facts: OutcomeFact[];
   runs: RunState[];
@@ -129,6 +132,8 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     report.error = error instanceof Error ? error.message : String(error);
   }
 
+  const controlIssue = report.controlIssue ?? state.status?.controlIssue ?? 0;
+  const stop = await trackStop({ client: deps.client, repo: deps.repo, controlIssue }, state.status, { ok: report.ok, error: report.error, at: startedAt }, state.memory);
   report.requests = deps.client.stats.sent - sentBefore;
   report.durationMs = deps.now() - startedAt;
   const shadowed = report.actions.filter((a) => a.kind === 'shadow').length;
@@ -140,6 +145,8 @@ export async function runTick(deps: TickDeps): Promise<TickResult> {
     actions: report.actions.length,
     shadowed,
     holdLabel: report.holdLabel ?? state.status?.holdLabel ?? null,
+    controlIssue,
+    ...stop,
   });
   await deps.storage.put({ status });
   if (deps.telemetry) {
@@ -158,6 +165,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
     memory: state.memory,
     now: deps.now(),
     cursor: state.cursor,
+    onPolicy: (policy) => void (report.controlIssue = policy.controlIssue),
   });
   const world = read.world;
   if (!deps.grokManagerEnabled) world.switches = { ...world.switches, grokKill: 'on' };
@@ -165,11 +173,12 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
   report.grokKill = world.switches.grokKill;
   report.baseSha = world.base.sha;
   report.holdLabel = world.policy.labels.hold;
+  report.controlIssue = world.policy.controlIssue;
   report.runs = world.runs;
-  report.commands = world.commands;
   report.grokCommits = read.grokCommits;
 
-  const { actions, memory } = step(world);
+  const { actions, memory, deferred } = step(world);
+  report.commands = world.commands.filter((c) => !deferred.includes(c.commentId)); // a deferred command is reported once it applies
   const prepared = prepareActions(actions, world, read.meta, memory);
   const journal: Journal = {
     tickId,
@@ -182,7 +191,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
       return { prepared: p, state: 'pending' };
     }),
   };
-  state.cursor = { ...advanceCursor(state.cursor, world.commands.map((c) => c.commentId)), heads: read.heads ?? state.cursor.heads };
+  state.cursor = { ...advanceCursor(state.cursor, [...world.commands, ...(read.held ?? [])], [...deferred, ...(read.held ?? []).map((c) => c.commentId)]), heads: read.heads ?? state.cursor.heads, readAt: read.readAt ?? state.cursor.readAt, ...(read.floors && Object.keys(read.floors).length > 0 ? { floors: read.floors } : {}) };
   state.journal = journal;
   await deps.storage.put({ journal, cursor: state.cursor });
   await finishJournal(state, journal, deps, report);

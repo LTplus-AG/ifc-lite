@@ -9,6 +9,7 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import type { ManualReportBlock } from '@/lib/document/manual-report-types';
@@ -86,11 +87,11 @@ export function ManualReportPresentation({ block, onChange }: { block: ManualRep
         </select>
       </label>
       <label className="inline-flex items-center gap-1 text-muted-foreground">
-        <input type="checkbox" checked={block.benchmarks !== false} onChange={(event) => onChange({ ...block, benchmarks: event.target.checked })} />
+        <Checkbox checked={block.benchmarks !== false} onCheckedChange={(checked) => onChange({ ...block, benchmarks: checked })} />
         {t('manualValidation.report.benchmarks')}
       </label>
       <label className="inline-flex items-center gap-1 text-muted-foreground">
-        <input type="checkbox" checked={block.showStamp !== false} onChange={(event) => onChange({ ...block, showStamp: event.target.checked })} />
+        <Checkbox checked={block.showStamp !== false} onCheckedChange={(checked) => onChange({ ...block, showStamp: checked })} />
         {t('manualValidation.report.showStamp')}
       </label>
   </>;

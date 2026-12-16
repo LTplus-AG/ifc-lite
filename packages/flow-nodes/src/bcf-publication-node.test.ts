@@ -56,6 +56,30 @@ function run(gateway: FlowHost['bcfWrites'], transport: FetchTransport, title = 
   return runFlow(doc, { host: { bim: createFakeBim().bim, networkGrants: allowed, networkTransport: transport, bcfWrites: gateway },
     registry: createStandardRegistry(), features: headlessFeatures() });
 }
+/**
+ * Hold the first two fetches until both have arrived. A failed fetch counts
+ * as an arrival and opens the barrier at once, so a network error fails the
+ * test's assertions instead of leaving a host waiting until the timeout.
+ */
+function barrierTransport(transport: FetchTransport) {
+  let arrivals = 0;
+  let release!: () => void;
+  const barrier = new Promise<void>(resolve => { release = resolve; });
+  const held: FetchTransport = async (url, init) => {
+    try {
+      const response = await transport(url, init);
+      if (++arrivals === 2) release();
+      await barrier;
+      return response;
+    } catch (error) {
+      arrivals += 1;
+      release();
+      throw error;
+    }
+  };
+  return { held, arrivals: () => arrivals };
+}
+
 async function namespaceDir(dir: string) { return join(dir, (await readdir(dir))[0], 'v2'); }
 async function entryDir(dir: string, id: string) { return join(await namespaceDir(dir), id.slice(0, 2), id.slice(0, 64)); }
 async function disk(dir: string): Promise<string> {
@@ -582,18 +606,11 @@ describe('native durable BCF publication (#7374)', () => {
     } finally { fault.mockRestore(); }
     const restored = createNativeBcfWriteGateway({ directory: dir });
     const competing = createNativeBcfWriteGateway({ directory: dir });
-    let arrivals = 0;
-    let release!: () => void;
-    const barrier = new Promise<void>(resolve => { release = resolve; });
-    const simultaneous: FetchTransport = async (url, init) => {
-      const response = await transport(url, init);
-      if (++arrivals === 2) release();
-      await barrier; return response;
-    };
+    const simultaneous = barrierTransport(transport);
     const results = await Promise.allSettled([restored, competing].map(host => host.check(entry.id, {
-      token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous,
+      token: LOCAL_BCF_TOKEN, networkGrants: grants, networkTransport: simultaneous.held,
     })));
-    expect(arrivals).toBe(4); // Two resumers each complete the populated and empty next page.
+    expect(simultaneous.arrivals()).toBe(4); // Two resumers each fetch the populated and empty next page.
     expect(results.filter(result => result.status === 'fulfilled').length).toBe(1);
     expect(results.filter(result => result.status === 'rejected').length).toBe(1);
     const guid = [...peer.state.topics.keys()][0];
@@ -603,6 +620,22 @@ describe('native durable BCF publication (#7374)', () => {
     const first = join(await entryDir(dir, entry.id), `${entry.id}.epochs`, '1');
     expect(await readdir(first)).toContain(`${entry.id}.checked-16.json`);
     expect(await readdir(first)).not.toContain(`${entry.id}.check-17.json`);
+  }, 30000); // #9165: 16 durable recovery checks plus two fresh hosts, like its neighbours.
+
+  it('releases the two-host barrier when one fetch fails (#9165 check16 timeout)', async () => {
+    let calls = 0;
+    const flaky: FetchTransport = async () => {
+      if (++calls === 1) throw new TypeError('fetch failed');
+      return new Response('ok');
+    };
+    const { held } = barrierTransport(flaky);
+    const url = new URL('http://127.0.0.1/');
+    const [failed, passed] = await Promise.allSettled([held(url, {}), held(url, {})]);
+    expect(failed).toMatchObject({ status: 'rejected', reason: new TypeError('fetch failed') });
+    expect(passed.status === 'fulfilled' && await passed.value.text()).toBe('ok');
+    // A failure with no second host in sight must not wait for one.
+    const alone = barrierTransport(async () => { throw new TypeError('fetch failed'); });
+    await expect(alone.held(url, {})).rejects.toThrow('fetch failed');
   });
 
   it('refuses generation257 before sending while all256 real-effect receipts remain readable (#7374)', async () => {

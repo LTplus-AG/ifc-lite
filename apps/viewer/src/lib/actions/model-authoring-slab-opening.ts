@@ -8,7 +8,7 @@ import { axis3d, refId } from '../../../../../packages/create/src/in-store/host-
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { ElementTarget, ModelAuthoringBatch, AuthoringUnits } from './model-authoring';
 import { parseLength, record } from './model-authoring-fields';
-import { parseSplitSnapshot } from './model-authoring-split-params';
+import { parseSplitSnapshot, type SplitSnapshotPin } from './model-authoring-pins';
 import { readSplitSnapshot, sameSplitSnapshot, type SplitSnapshot } from './model-authoring-split-state';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
@@ -19,7 +19,7 @@ import { uniqueSplitGuid } from './model-authoring-split';
 export interface SlabOpeningCreate {
   op: 'hosted.create'; kind: 'opening'; host: ElementTarget; ref?: string; name?: string;
   params: { Position: [number, number]; Width: number; Depth: number; CutDepth?: number };
-  expected?: SplitSnapshot;
+  expected?: SplitSnapshotPin;
 }
 export function parseSlabOpeningFields(value: Record<string, unknown>, host: ElementTarget, units: AuthoringUnits, at: string): Pick<SlabOpeningCreate, 'params' | 'expected'> {
   if (value.kind !== 'opening') throw new Error(`${at}: slab hosts support bare openings only, not doors or windows`);

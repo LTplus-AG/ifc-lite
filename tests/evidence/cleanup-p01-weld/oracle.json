@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Truncation merges a six-micrometre gap across the half-cell boundary and flips a face of an open mesh (#13373).",
+  "key": "rust/geometry/src/mesh_orient/weld.rs",
+  "mutation": "tests/evidence/cleanup-p01-weld/weld-grid.oracle.patch",
+  "test": "rust/geometry/src/mesh_orient_tests.rs"
+}

@@ -5,8 +5,9 @@ import type { Renderer } from './index.js';
 import { ReferenceImageManager } from './reference-images.js';
 
 /** Reuse the renderer camera and scene raycast, including occurrence placement. */
-export function createReferenceImageManager(renderer: Renderer): ReferenceImageManager {
+export function createReferenceImageManager(renderer: Renderer, onInstalled: () => void): ReferenceImageManager {
   return new ReferenceImageManager({
+    onInstalled,
     requestRender: () => renderer.requestRender(),
     ray: (x, y) => {
       if (renderer.isDeviceLost()) return null;

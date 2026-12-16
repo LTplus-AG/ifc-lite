@@ -96,9 +96,9 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
   `require_maintainer_confirm` with no maintainer fails the strict parser.
 - **Rule.** Readiness rule `workflow-change` runs after `draft` and `fork-workflows` and before `hold`. It blocks, with status `held`, when the PR changes `.github/workflows/**` and `PrState.workflowApproval` is not valid.
   The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
-- **Valid confirmation.** The latest `/queue approve-workflows` comment must come from a listed maintainer, carry no Grok marker, and initially bind to the PR head observed when it was posted.
+- **Valid confirmation.** The latest comment whose first `/queue` line is `/queue approve-workflows` decides. It must come from a listed maintainer who still holds write on the repo (when GitHub does not say, it approves nothing and its stored anchor is kept), carry no Grok marker, and initially bind to the PR head observed when it was posted. An older approval command never replaces a newer approval comment, even one that is not valid.
 - **Later pushes.** The reader remembers that comment and its approved SHA. Approval carries forward to a descendant head when GitHub returns a complete comparison with no changes to `.github/workflows/**`, including renames into or out of that directory. Workflow edits, rewritten history, and unavailable, malformed or potentially truncated comparisons require a fresh approval to proceed. The reader reuses the comparison result while the approval comment and head stay the same. It compares up to eight heads per tick after required GitHub reads, reserving request capacity for queue actions. Heads deferred by that limit or the remaining request budget stay held and can be compared on a later tick.
-- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again.
+- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again. Commands are read past the window (see [Reading comments](#reading-comments-13724)); approvals are not.
 - **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
 
 ### Review signal
@@ -127,7 +127,7 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 
 When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
 
-**A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
+**A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts or its request budget ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 
 For a whole batch, the strongest class across its failed jobs wins, in this order: `pr`, then `unknown`, then `flake-suspect`, then `infra`. A batch is therefore `infra` only when every failure is infra.
 The failure policy that acts on these classes is C-5, below.
@@ -252,6 +252,19 @@ whose history cannot be verified, does not admit the PR. A maintainer can
 remove and reapply the queue label to authorize it. Holds and the normal
 readiness gates still apply.
 
+The changesets version PR is the one exception. Release automation applies
+`queue` to it as `github-actions`. A PR from this repo's
+`changeset-release/<base>` branch into the base, opened by
+`ifc-lite-release-bot` (the `RELEASE_PAT` account in `release.yml`), whose
+head commit is among the commits read and whose every commit is authored by
+that account and signed by GitHub (the release action commits through
+the API), is admitted on any applied queue label, whoever applied it:
+anyone who can label PRs can queue it. Its label history is not read: it
+runs to hundreds of label events, beyond what REST can page back through.
+A commit by another author, or made locally with the release account's
+email, ends the exception; a writer who pushes an existing signed
+release-account commit keeps it.
+
 The world query reads the label events with `timelineItems(last: 100)`, but
 GitHub can return fewer nodes than the connection's `filteredCount` (label
 events only; `totalCount` counts every timeline item) with both page flags
@@ -358,6 +371,16 @@ The Worker entry point and environment-specific bindings are in [wrangler.toml](
 
 Each `/queue` comment reaches `World.commands` once, through a cursor in DO storage. The first boot starts the cursor at that moment, so older comments are never replayed.
 
+### Reading comments (#13724)
+
+The world query reads the 30 newest comments per PR and the 50 newest on the control issue. `CommandCursor.readAt` is the last read whose commands were handed over, less 5 minutes for clock skew. A window is trusted when it reaches back past `readAt` with no null node in that span. Otherwise the reader lists the target's comments by REST from the start of `readAt`'s hour, so a repeated read can be a 304 (`src/github/comment-read.ts`). A null GraphQL node (#13700) or a window that newer comments overran therefore costs one REST read, not a stopped tick or a lost command. REST leaves out comments GitHub hides, such as a suspended author's, which nobody can see either, so a null only GraphQL returns cannot hold a command. REST filters on the last edit, so older comments it returns because they were edited are dropped. Comments made after the tick began, whose head may postdate the GraphQL read, are left out of both reads; the next tick reads them. The floor reaches back at most an hour, however long ticks failed: commands older than that and past the window are lost, as before. `readAt` stays put while a PR node or the control issue reads as null, since their comments were not read. The REST read stops after 10 pages. If more remain, a PR counts as read in part (its commands wait and its batch freezes) and keeps its own floor (`CommandCursor.floors`) while the rest of the repo moves on, so the skipped comments are read again; a floor is kept too on a tick that does not read its PR, while the read is incomplete or the floor is within the hour horizon. The control issue stops the tick.
+
+A command on a PR read in part waits (see `PlanContext.readInPart`). It is kept in `CommandCursor.pending`, so newer comments cannot push it out of the window, and nothing is asked for it while it waits. Once its PR reads in full it is read again before it applies: its current body, edit time and its author's write permission (asked once per author per tick). An edit that leaves no command, or a deleted comment, drops it. A comment the read no longer lists, where a window or the REST read reaches back past it, was deleted; otherwise it is fetched by id: a 404 or 410 drops it, and any other error keeps it pending, unapplied, for the next tick.
+
+Workflow approvals read only the window. A null after the latest approval may be a newer approval that blocks, so it binds nothing; a null before it cannot be, so a fresh approval clears it. A pending command's head is taken again from the read that applies it. `PrState.approvalUnread` marks a null after the latest approval that the REST read does not account for: the stored approval is kept but approves nothing, and `/queue approve-workflows` is refused with a reply. REST accounts for a run of nulls only when it lists at least as many comments the window lacks between the run's neighbours, each for one null; another window's copy of a comment never counts. Comments are ordered by creation time, then by id, since GitHub dates them only to the second, and a REST row listed twice counts once. A window GitHub lists out of that order, with a null, binds no approval, since a null's place no longer dates it; a null REST leaves out (hidden, or made after the tick began) stays unread, so the maintainer approves again after it.
+
+`/queue decide` is judged by when its comment was last edited (`Command.updatedAt`), not when the tick reads it. When the plan takes a decision's default it records it as the answer, so an answer written in time but first read after that is still late. When GitHub gives no edit time it is unknown, and the answer is judged at read time.
+
 `Command.prHeadSha` and `WorkflowApproval.atHeadSha` bind a comment to a head only if the comment is newer than both of these:
 
 - the earliest check suite on that commit, which GitHub creates and the author cannot backdate (commit dates can be backdated, so they are not used);
@@ -375,6 +398,10 @@ A tick writes a journal to DO storage before its first side effect and after eac
   - A build deletes its half-built refs and runs again.
   - A rerun request is not repeated.
 - A ledger of finished keys, kept for 7 days, stops a later tick from repeating a mutating action.
+
+Recovery runs before the read, so it also runs on a tick whose read then fails: the journal's actions, planned on an earlier full read, finish, and nothing new is planned. It stays first because the read and the plan start from the recovered memory.
+
+When every tick has failed for 30 minutes, the bot pages the control issue once (`src/runtime/stop-alert.ts`). The control issue comes from the last policy read, even one whose world read then failed. The page says when the stretch began and how many decisions passed their deadline meanwhile. Nothing settles while ticks fail; once they resume, an answer written before the deadline still counts, and otherwise the default applies. `/status` shows when the stretch began. The page has its own 3 requests, so a tick that failed on its budget can still send it. A refused page is tried again on the next failing tick.
 
 ### Routes
 

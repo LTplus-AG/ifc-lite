@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/worker-api-replay.ts",
+  "mutation": "tests/evidence/geometry-worker-api-replay/cross-wire-small-cuts.oracle.patch",
+  "test": "packages/geometry/src/geometry-worker-api-replay.test.ts",
+  "why": "the geometry worker's IfcAPI state replay (engine switches, entity index and pre-pass columns pushed onto every fresh handle) moves out of geometry.worker.ts into worker-api-replay.ts; the mutation pushes the skip-voids value into the small-cut switch, so a worker would keep or drop small cuts according to the wrong setting."
+}

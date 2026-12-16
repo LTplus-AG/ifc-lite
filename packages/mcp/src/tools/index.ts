@@ -32,33 +32,10 @@ import { scriptTools } from './script-run.js';
 import { transformTools } from './transform.js';
 
 /** Agent draft-layer family (06-agents.md): draft lifecycle + review loop. */
-export const layerTools = [...draftLayerTools, ...layerReviewTools];
+const layerTools = [...draftLayerTools, ...layerReviewTools];
 
 export { ToolRegistry } from './types.js';
 export type { Tool } from './types.js';
-
-export {
-  discoveryTools,
-  queryTools,
-  geometryTools,
-  clashTools,
-  validationTools,
-  checkRulesTools,
-  mutationTools,
-  bcfTools,
-  bsddTools,
-  diffTools,
-  exportTools,
-  modelHealthTools,
-  viewerTools,
-  costTools,
-  structuralTools,
-  flowTools,
-  idsAuthoringTools,
-  idsAuthoringModelTools,
-  idsSchemaTools,
-};
-export { resetLayerWorkspace, getLayerWorkspace, disposeLayerWorkspace } from './layer-store.js';
 
 /**
  * Build a ToolRegistry pre-loaded with every tool ifc-lite-mcp ships in v0.1.

@@ -4,7 +4,7 @@
 
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use std::collections::HashMap;
 
 use super::color::resolve_color_via_styles;
@@ -28,7 +28,7 @@ pub(super) fn extract_text_literal(
     styled_items: &HashMap<u32, Vec<u32>>,
     out: &mut SymbolicAccumulator,
 ) {
-    let content = match item.get(0).and_then(|a| a.as_string()) {
+    let content = match item.get(slot::IfcTextLiteral::LITERAL.index()).and_then(|a| a.as_string()) {
         Some(s) => s.to_string(),
         None => return,
     };
@@ -37,7 +37,7 @@ pub(super) fn extract_text_literal(
     // OPTIONAL like IfcProduct.ObjectPlacement (see transform.rs). A dangling
     // ref or an absent/null attribute here is malformed data, not a
     // legitimate zero, so both are genuine failures (#2256).
-    let placement_transform = match item.get_ref(1) {
+    let placement_transform = match item.get_ref(slot::IfcTextLiteral::PLACEMENT.index()) {
         Some(p_ref) => match decoder.decode_by_id(p_ref) {
             Ok(p) => parse_axis2_placement_2d(&p, decoder, unit_scale),
             Err(e) => Transform2D::undecodable(&e), // refused (#7678), or dangling (#2256)
@@ -49,9 +49,9 @@ pub(super) fn extract_text_literal(
     const CAP_TO_BOX_RATIO: f64 = 0.7;
     const FALLBACK_CAP_HEIGHT_M: f64 = 0.18;
     let height_model_units = if item.ifc_type == IfcType::IfcTextLiteralWithExtent {
-        item.get_ref(3)
+        item.ref_at(slot::IfcTextLiteralWithExtent::EXTENT)
             .and_then(|extent_ref| decoder.decode_by_id(extent_ref).ok())
-            .and_then(|extent| extent.get(1).and_then(|a| a.as_float()))
+            .and_then(|extent| extent.get(slot::IfcPlanarExtent::SIZE_IN_Y.index()).and_then(|a| a.as_float()))
             .map(|h| h * CAP_TO_BOX_RATIO)
             .unwrap_or(FALLBACK_CAP_HEIGHT_M / unit_scale.max(1e-6))
     } else {
@@ -59,7 +59,7 @@ pub(super) fn extract_text_literal(
     };
 
     let alignment = if item.ifc_type == IfcType::IfcTextLiteralWithExtent {
-        item.get(4)
+        item.attr(slot::IfcTextLiteralWithExtent::BOX_ALIGNMENT)
             .and_then(|a| a.as_string())
             .unwrap_or("")
             .to_string()

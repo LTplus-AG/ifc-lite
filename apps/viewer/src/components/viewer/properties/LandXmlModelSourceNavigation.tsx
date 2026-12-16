@@ -227,7 +227,7 @@ export function LandXmlModelSourceNavigation({ modelId, document, selected, onSe
 
 function NavigationSection({ title, children }: { title: string; children: ReactNode }) {
   return <div className="border-b border-border">
-    <div className="p-3 bg-muted"><h4 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{title}</h4></div>
+    <div className="p-3 bg-muted"><h3 className="font-bold text-xs uppercase tracking-wide text-muted-foreground">{title}</h3></div>
     <div className="divide-y divide-border">{children}</div>
   </div>;
 }

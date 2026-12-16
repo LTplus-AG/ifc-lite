@@ -2,12 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { createCostBackend, createCostStoreBackend, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
-import type { CostScheduleParams, CostItemParams, CostValueParams, CostQuantityParams } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { costRef, type CostOperation, type CostProposal, type CostRef } from './cost-graph-proposal';
 import type { CostSnapshot } from './cost-graph-evidence';
+import { costItemParams, costQuantityParams, costScheduleParams, costValueParams } from './graph-builder-params';
 import { uniqueSplitGuid } from './model-authoring-split';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { effectiveMetadataRecord } from '@ifc-lite/parser';
@@ -49,11 +49,11 @@ export function writeCostOperations(state: Pick<ViewerState, 'models' | 'mutatio
     if (!approved.has(index)) return [];
     let expressId: number | null = null;
     switch (operation.op) {
-      // Parsing bounds and validates JSON types; the canonical builders alone validate native enums, IFC SELECTs and ownership.
-      case 'cost.schedule.create': expressId = write.addCostSchedule(modelId, params(operation) as unknown as CostScheduleParams).expressId; break;
-      case 'cost.item.create': expressId = write.addCostItem(modelId, params(operation) as unknown as CostItemParams).expressId; break;
-      case 'cost.value.create': expressId = write.addCostValue(modelId, params(operation) as unknown as CostValueParams).expressId; break;
-      case 'cost.quantity.create': expressId = write.addCostQuantity(modelId, params(operation) as unknown as CostQuantityParams).expressId; break;
+      // Parsing bounds JSON types and the builder params narrow closed vocabularies; the canonical builders validate schema rules, IFC SELECTs and ownership.
+      case 'cost.schedule.create': expressId = write.addCostSchedule(modelId, costScheduleParams(params(operation))).expressId; break;
+      case 'cost.item.create': expressId = write.addCostItem(modelId, costItemParams(params(operation))).expressId; break;
+      case 'cost.value.create': expressId = write.addCostValue(modelId, costValueParams(params(operation))).expressId; break;
+      case 'cost.quantity.create': expressId = write.addCostQuantity(modelId, costQuantityParams(params(operation))).expressId; break;
       case 'cost.items.nest': expressId = write.nestCostItems(modelId, resolved(operation.target!), operation.related!.map(resolved)).expressId; break;
       case 'cost.schedule.assign': expressId = write.assignCostItemsToSchedule(modelId, resolved(operation.target!), operation.related!.map(resolved)).expressId; break;
       case 'cost.item.assign': expressId = write.assignToCostItem(modelId, resolved(operation.target!), operation.related!.map(resolved)).expressId; break;

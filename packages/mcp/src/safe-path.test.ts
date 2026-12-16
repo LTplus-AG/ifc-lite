@@ -2,11 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { chmod, unlink, mkdir, mkdtemp, link, readFile, realpath, symlink, writeFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { renameSync, symlinkSync } from 'node:fs';
+import { chmod, unlink, lstat, mkdir, mkdtemp, link, readFile, realpath, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveSafePath } from './safe-path.js';
+import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from './context.js';
+import { fullScope } from './auth/scope.js';
+import { writeTransformOutput } from './tools/transform-schema.js';
+import { SafeCheckpointStore } from './safe-write.js';
 import { ToolExecutionError } from './errors.js';
 
 interface Stub {
@@ -20,6 +26,20 @@ function makeCtx(allowedPaths?: string[], modelFiles: string[] = []): Stub {
     registry: { list: () => modelFiles.map((f) => ({ filePath: f })) },
   };
 }
+
+/** A real tool context for the shared output writer, rooted at `root`. */
+function toolCtx(root: string): ToolContext {
+  return {
+    registry: new InMemoryModelRegistry(),
+    scope: fullScope(),
+    progress: NOOP_PROGRESS,
+    log: SILENT_LOGGER,
+    signal: new AbortController().signal,
+    config: { ...DEFAULT_CONFIG, allowedPaths: [root] },
+  };
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe('resolveSafePath', () => {
   let scratch: string;
@@ -74,6 +94,13 @@ describe('resolveSafePath', () => {
       await expect(
         resolveSafePath(resolve(scratch, '..'), makeCtx([scratch]), 'read'),
       ).rejects.toThrow(/outside allowed roots/i);
+    });
+
+    it('accepts paths below a filesystem root passed as --allow / (#13674)', async () => {
+      // A root that already ends in the separator must not get a second one,
+      // or the check becomes startsWith('//') and nothing below it matches.
+      const target = join(scratch, 'out.ifc');
+      await expect(resolveSafePath(target, makeCtx(['/']), 'write')).resolves.toBe(resolve(target));
     });
 
     it('rejects a sibling whose prefix matches by string but not by path boundary', async () => {
@@ -148,6 +175,165 @@ describe('resolveSafePath', () => {
       await symlink(real, link);
       const out = await resolveSafePath(link, makeCtx([scratch]), 'read');
       expect(out).toBe(resolve(real));
+    });
+
+    it('refuses a parent swapped outside the root before the write plan is built (#13605 filesystem-authorization.safe-path-toctou)', async () => {
+      const approved = join(scratch, 'approved');
+      const retained = join(scratch, 'retained');
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-race-outside-')));
+      await mkdir(approved);
+      const ctx = toolCtx(scratch);
+      const output = await resolveSafePath(join(approved, 'out.ifc'), ctx, 'write');
+      let swapped = false;
+      // Runs after the writer validated the destination: swap its parent for a link out of the root.
+      const swapParent = () => {
+        if (swapped) return;
+        swapped = true;
+        renameSync(approved, retained);
+        symlinkSync(outside, approved);
+      };
+      try {
+        await expect(writeTransformOutput(ctx, [], output, bytes('blocked'), undefined, swapParent))
+          .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+        expect(swapped).toBe(true);
+        await expect(readFile(join(outside, 'out.ifc'))).rejects.toMatchObject({ code: 'ENOENT' });
+        await expect(readFile(join(retained, 'out.ifc'))).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('replaces an in-root hard link without changing its outside alias (#13605 filesystem-authorization.safe-path-toctou)', async () => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-hardlink-outside-')));
+      const victim = join(outside, 'victim.ifc');
+      const alias = join(scratch, 'output.ifc');
+      await writeFile(victim, 'outside content');
+      await link(victim, alias);
+      const ctx = toolCtx(scratch);
+      const output = await resolveSafePath(alias, ctx, 'write');
+      try {
+        await writeTransformOutput(ctx, [], output, bytes('new export'));
+        expect(await readFile(alias, 'utf-8')).toBe('new export');
+        expect(await readFile(victim, 'utf-8')).toBe('outside content');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it.skipIf(process.platform === 'win32')('keeps a replaced file\'s exact mode and creates parents with the default mode (#13605)', async () => {
+      const existing = join(scratch, 'shared.ifc');
+      await writeFile(existing, 'old');
+      await chmod(existing, 0o666);
+      const ctx = toolCtx(scratch);
+      await writeTransformOutput(ctx, [], await resolveSafePath(existing, ctx, 'write'), bytes('new'));
+      expect((await stat(existing)).mode & 0o777).toBe(0o666);
+      const nested = join(scratch, 'made', 'out.ifc');
+      await writeTransformOutput(ctx, [], await resolveSafePath(nested, ctx, 'write'), bytes('new'));
+      expect((await stat(join(scratch, 'made'))).mode & 0o777).toBe(0o777 & ~process.umask());
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps refusing a read-only destination (#13605)', async () => {
+      const locked = join(scratch, 'locked.ifc');
+      await writeFile(locked, 'protected');
+      await chmod(locked, 0o444);
+      const ctx = toolCtx(scratch);
+      await expect(writeTransformOutput(ctx, [], await resolveSafePath(locked, ctx, 'write'), bytes('new')))
+        .rejects.toThrow();
+      expect(await readFile(locked, 'utf-8')).toBe('protected');
+    });
+
+    it('writes a long but legal filename (#13605)', async () => {
+      const long = join(scratch, `${'m'.repeat(240)}.ifc`);
+      const ctx = toolCtx(scratch);
+      await writeTransformOutput(ctx, [], await resolveSafePath(long, ctx, 'write'), bytes('long'));
+      expect(await readFile(long, 'utf-8')).toBe('long');
+    });
+
+    it.skipIf(process.platform === 'win32')('writes a POSIX filename that contains a backslash (#13605)', async () => {
+      const named = join(scratch, 'phase\\2.ifc');
+      const ctx = toolCtx(scratch);
+      await writeTransformOutput(ctx, [], await resolveSafePath(named, ctx, 'write'), bytes('ok'));
+      expect(await readFile(named, 'utf-8')).toBe('ok');
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a FIFO checkpoint without blocking (#13605)', async () => {
+      const fifo = join(scratch, 'review.json');
+      execFileSync('mkfifo', [fifo]);
+      const store = new SafeCheckpointStore(await resolveSafePath(fifo, toolCtx(scratch), 'read'), toolCtx(scratch));
+      await expect(store.load()).rejects.toThrow(/not a regular file/);
+    }, 10_000);
+
+    it.skipIf(process.platform === 'win32')('refuses to replace a FIFO with a regular file (#13605)', async () => {
+      const fifo = join(scratch, 'pipe.ifc');
+      execFileSync('mkfifo', [fifo]);
+      const ctx = toolCtx(scratch);
+      await expect(writeTransformOutput(ctx, [], await resolveSafePath(fifo, ctx, 'write'), bytes('x')))
+        .rejects.toThrow(/not a regular file/);
+      expect((await lstat(fifo)).isFIFO()).toBe(true);
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps the GUID map when the output folder is not writable (#13605)', async () => {
+      const folder = join(scratch, 'locked-dir');
+      await mkdir(folder);
+      const ifc = join(folder, 'out.ifc');
+      const map = join(scratch, 'map.json'); // writable folder; only the IFC's folder is locked
+      await writeFile(ifc, 'old ifc');
+      await writeFile(map, 'old map');
+      await chmod(folder, 0o555);
+      const ctx = toolCtx(scratch);
+      try {
+        const output = await resolveSafePath(ifc, ctx, 'write');
+        const sidecar = { path: await resolveSafePath(map, ctx, 'write'), argument: 'guid_map_path', data: 'new map' };
+        await expect(writeTransformOutput(ctx, [], output, bytes('new ifc'), sidecar)).rejects.toThrow();
+        expect(await readFile(map, 'utf-8')).toBe('old map');
+        expect(await readFile(ifc, 'utf-8')).toBe('old ifc');
+      } finally {
+        await chmod(folder, 0o755);
+      }
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps the GUID map when the primary cannot be replaced (#13605)', async () => {
+      const ctx = toolCtx(scratch);
+      const map = join(scratch, 'map.json');
+      const fifo = join(scratch, 'fifo.ifc');
+      const locked = join(scratch, 'readonly.ifc');
+      execFileSync('mkfifo', [fifo]);
+      await writeFile(locked, 'old ifc');
+      await chmod(locked, 0o444);
+      for (const primary of [fifo, locked]) {
+        await writeFile(map, 'old map');
+        const sidecar = { path: await resolveSafePath(map, ctx, 'write'), argument: 'guid_map_path', data: 'new map' };
+        await expect(writeTransformOutput(ctx, [], await resolveSafePath(primary, ctx, 'write'), bytes('new'), sidecar))
+          .rejects.toThrow();
+        expect(await readFile(map, 'utf-8')).toBe('old map');
+      }
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a FIFO as the GUID map destination (#13605)', async () => {
+      const ctx = toolCtx(scratch);
+      const fifo = join(scratch, 'map.fifo');
+      execFileSync('mkfifo', [fifo]);
+      const sidecar = { path: await resolveSafePath(fifo, ctx, 'write'), argument: 'guid_map_path', data: 'new map' };
+      await expect(writeTransformOutput(ctx, [], await resolveSafePath(join(scratch, 'o.ifc'), ctx, 'write'), bytes('new'), sidecar))
+        .rejects.toThrow(/not a regular file/);
+      expect((await lstat(fifo)).isFIFO()).toBe(true);
+    });
+
+    it('refuses a dangling leaf link that points outside the root (#13605 filesystem-authorization.safe-path-toctou)', async () => {
+      const outside = await realpath(await mkdtemp(join(tmpdir(), 'mcp-dangling-outside-')));
+      const escaped = join(outside, 'escaped.ifc');
+      const dangling = join(scratch, 'dangling.ifc');
+      await symlink(escaped, dangling);
+      const ctx = toolCtx(scratch);
+      try {
+        // Validation canonicalises a dangling link to its in-root name, so only the write can refuse it.
+        const output = await resolveSafePath(dangling, ctx, 'write');
+        await expect(writeTransformOutput(ctx, [], output, bytes('escaped')))
+          .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+        await expect(readFile(escaped)).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
     });
   });
 

@@ -186,7 +186,7 @@ export function LandXmlAssumptionsNotice({ model }: { model: FederatedModel }) {
         <span className="rounded border border-warn-border px-1.5 py-0.5 text-2xs font-bold uppercase tracking-wide">
           {t('landXmlGeorefAssumptions.badge')}
         </span>
-        <h4 className="font-semibold">{t('landXmlGeorefAssumptions.assumed')}</h4>
+        <h3 className="font-semibold">{t('landXmlGeorefAssumptions.assumed')}</h3>
       </div>
       <ul className="mt-1.5 list-disc space-y-1 pl-6">
         {ORDER.filter((assumption) => applied.includes(assumption)).map((assumption) => (

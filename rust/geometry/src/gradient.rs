@@ -28,7 +28,7 @@
 //! past the last segment it continues on its end grade. A final circular
 //! segment is evaluated through its authored radius and arc length.
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Shape {
@@ -67,7 +67,7 @@ impl GradientProfile {
             return None;
         }
         let mut segments = Vec::new();
-        for seg_id in curve.get_refs(0)? {
+        for seg_id in curve.ref_list_at(slot::IfcGradientCurve::SEGMENTS)? {
             let Ok(seg) = decoder.decode_by_id(seg_id) else { continue };
             segments.push(parse_segment(&seg, decoder)?);
         }
@@ -133,18 +133,23 @@ fn parse_segment(seg: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Seg
     if seg.ifc_type != IfcType::IfcCurveSegment {
         return None;
     }
-    // IfcCurveSegment: 0 Transition, 1 Placement, 2 SegmentStart,
-    //                  3 SegmentLength, 4 ParentCurve.
-    let placement = decoder.decode_by_id(seg.get_ref(1)?).ok()?;
+    let placement = decoder
+        .decode_by_id(seg.ref_at(slot::IfcCurveSegment::PLACEMENT)?)
+        .ok()?;
     // This profile lives in the station/elevation plane. Slot 1 is RefDirection
     // only for Axis2Placement2D; on Axis2Placement3D it is Axis.
     if placement.ifc_type != IfcType::IfcAxis2Placement2D {
         return None;
     }
-    let [start, height, _] = decoder.point3_at(&placement, 0).ok()??;
+    let [start, height, _] = decoder
+        .point3_at(&placement, slot::IfcAxis2Placement2D::LOCATION.index())
+        .ok()??;
 
     // Only an absent RefDirection defaults to +X; malformed authored data refuses.
-    let grade = match decoder.direction3_at(&placement, 1).ok()? {
+    let grade = match decoder
+        .direction3_at(&placement, slot::IfcAxis2Placement2D::REF_DIRECTION.index())
+        .ok()?
+    {
         Some([dx, dz, _]) => {
             if dx.abs() < 1e-12 {
                 return None; // vertical tangent: not a valid grade
@@ -154,14 +159,14 @@ fn parse_segment(seg: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Seg
         None => 0.0,
     };
 
-    let parent = decoder.decode_by_id(seg.get_ref(4)?).ok()?;
+    let parent = decoder.decode_by_id(seg.ref_at(slot::IfcCurveSegment::PARENT_CURVE)?).ok()?;
     let (shape, radius) = match parent.ifc_type {
         IfcType::IfcLine => (Shape::Line, None),
-        IfcType::IfcCircle => (Shape::Circular, Some(parent.get_float(1)?)),
+        IfcType::IfcCircle => (Shape::Circular, Some(parent.real_at(slot::IfcCircle::RADIUS)?)),
         IfcType::IfcPolynomialCurve if is_vertical_parabola(&parent) => (Shape::Parabolic, None),
         _ => return None,
     };
-    let length = seg.get_float(3)?;
+    let length = seg.real_at(slot::IfcCurveSegment::SEGMENT_LENGTH)?;
     Some(Segment { start, height, grade, shape, length, radius })
 }
 
@@ -169,8 +174,8 @@ fn parse_segment(seg: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Seg
 /// curve parameter and Y is at most quadratic. Higher-order polynomial
 /// parents need their own evaluator.
 fn is_vertical_parabola(parent: &DecodedEntity) -> bool {
-    let Some(x) = parent.get_list(1) else { return false };
-    let Some(y) = parent.get_list(2) else { return false };
+    let Some(x) = parent.list_at(slot::IfcPolynomialCurve::COEFFICIENTS_X) else { return false };
+    let Some(y) = parent.list_at(slot::IfcPolynomialCurve::COEFFICIENTS_Y) else { return false };
     x.len() == 2 && x.iter().all(|v| v.as_float().is_some())
         && x[1].as_float().is_some_and(|v| v.abs() > 1e-12)
         && (2..=3).contains(&y.len()) && y.iter().all(|v| v.as_float().is_some())

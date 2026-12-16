@@ -129,7 +129,7 @@ export const NOOP_PROGRESS: ProgressReporter = {
   report(): void { /* no progress token attached */ },
 };
 
-export type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical';
+type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical';
 
 export interface Logger {
   log(level: LogLevel, message: string, data?: Record<string, unknown>): void;
@@ -179,6 +179,18 @@ export interface ServerConfig {
   ociHosts?: string[];
   /** Sampling capability is opt-in per spec §10. */
   samplingEnabled: boolean;
+  /**
+   * Independent grants for Flow external capabilities, keyed by the exact
+   * `graphDigest` of the document and Player inputs. Document capabilities
+   * are requests and never populate this host-controlled map.
+   */
+  flowGrants?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * Exact `secret.read:<NAME>` grants for `bcf_publication_check`'s
+   * `token_env`. The caller's capability list only requests a secret; the
+   * environment is read only when this host-controlled list grants it.
+   */
+  bcfPublicationGrants?: readonly string[];
   /** When true, the MCP CLI auto-opens the viewer at startup. */
   autoOpenViewer?: boolean;
   /** Preferred viewer port (0 = auto). */

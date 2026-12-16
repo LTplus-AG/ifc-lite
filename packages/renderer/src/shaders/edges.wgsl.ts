@@ -291,8 +291,8 @@ export function edgeShaderSource(multisampled: boolean): string {
  *
  * Coverage is a ring around the mask boundary: the distance to the nearest
  * mask pixel that differs from this one, searched within
- * `OUTLINE_SEARCH_RADIUS`, mapped through `outlineCoverage`
- * (`outline-params.ts`): full within `OUTLINE_WIDTH_PX` of the boundary on
+ * `OUTLINE_SEARCH_RADIUS`, mapped to `clamp(OUTLINE_WIDTH_PX + 0.5 - d, 0, 1)`
+ * (constants in `outline-params.ts`): full within `OUTLINE_WIDTH_PX` of the boundary on
  * either side, fading over the next pixel. (Averaging 4 neighbour taps
  * instead gives a straight edge only 1/4 coverage, a 1 px line too faint to
  * see.) No depth/normal reconstruction needed: a mask boundary is
@@ -335,8 +335,8 @@ export function outlineFragmentSource(): string {
         const OUTLINE_SEARCH_RADIUS: i32 = ${OUTLINE_SEARCH_RADIUS};
         const OUTLINE_WIDTH_PX: f32 = ${OUTLINE_WIDTH_PX.toFixed(3)};
 
-        // Ring coverage astride the mask boundary (outline-params.ts's
-        // outlineCoverage): distance to the nearest pixel whose channel
+        // Ring coverage astride the mask boundary (constants from
+        // outline-params.ts): distance to the nearest pixel whose channel
         // differs from this one, full within OUTLINE_WIDTH_PX, 0 one pixel on.
         fn boundaryCoverage(tex: texture_2d<f32>, channel: u32, p: vec2<i32>, dims: vec2<i32>) -> f32 {
           let center = loadClamped(tex, p, dims)[channel] > 0.5;

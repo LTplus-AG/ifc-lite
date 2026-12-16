@@ -271,7 +271,7 @@ export function buildMeshesFromOptimizedTables(tables: OptimizedTables): MeshDat
  * Compute flat normals for a mesh from positions and indices.
  * Each triangle face gets a uniform normal.
  */
-export function computeFlatNormals(
+function computeFlatNormals(
   positions: Float32Array,
   indices: number[] | Uint32Array
 ): Float32Array {

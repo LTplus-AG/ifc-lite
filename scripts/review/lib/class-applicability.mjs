@@ -37,7 +37,7 @@
  */
 
 import { newFileLines } from './patch-lines.mjs';
-import { applicabilityRow } from '../run-reviewer.mjs';
+import { applicabilityRow } from '../review-prompt.mjs';
 
 /** Every added line of a patch, with its new-file line number. */
 function addedLines(patch) {

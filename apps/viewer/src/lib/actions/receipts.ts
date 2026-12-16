@@ -27,7 +27,7 @@ const scalar = (value: unknown) => value === null || ['string', 'number', 'boole
 const OPS = new Set<string>(['property.set', 'property.delete', 'quantity.set', 'attribute.set', 'room.command', 'zones.emit', ...AUTHORING_OPS, ...COST_OPS, ...STRUCTURAL_OPS, ...GROUP_OPS]);
 
 function applied(value: unknown): value is AppliedChange {
-  return record(value) && Number.isInteger(value.index) && OPS.has(String(value.op)) && typeof value.globalId === 'string'
+  return record(value) && Number.isInteger(value.index) && typeof value.op === 'string' && OPS.has(value.op) && typeof value.globalId === 'string'
     && (value.expressId === undefined || Number.isSafeInteger(value.expressId) && (value.expressId as number) > 0)
     && (!COST_OPS.includes(value.op as typeof COST_OPS[number]) || Number.isSafeInteger(value.expressId))
     && (!STRUCTURAL_OPS.includes(value.op as typeof STRUCTURAL_OPS[number]) || Number.isSafeInteger(value.expressId))
@@ -48,24 +48,34 @@ function validation(value: unknown): value is ReceiptValidation {
     && (value.after === undefined || verdicts(value.after)) && (value.rerunAt === undefined || typeof value.rerunAt === 'string');
 }
 
-export function decodeModelChangeReceipt(value: unknown): ModelChangeReceipt | null {
+type SkipStatus = ModelChangeReceipt['skipped'][number]['status'];
+/** Every status a reviewed producer has written; the union only ever grew, so no stored receipt names another. */
+const SKIP_STATUSES: Readonly<Record<SkipStatus, true>> = { ready: true, unchanged: true, conflict: true, 'missing-target': true,
+  'ambiguous-target': true, denied: true, unsupported: true, invalid: true, blocked: true, 'not-approved': true };
+const skipStatus = (status: unknown): status is SkipStatus => typeof status === 'string' && Object.hasOwn(SKIP_STATUSES, status);
+
+function isModelChangeReceipt(value: unknown): value is ModelChangeReceipt {
   if (!record(value) || value.version !== 1 || typeof value.id !== 'string' || !value.id || typeof value.title !== 'string'
     || typeof value.digest !== 'string' || typeof value.createdAt !== 'string' || typeof value.origin !== 'string'
     || (value.status !== 'applied' && value.status !== 'undone')
     || !Array.isArray(value.batches) || !Array.isArray(value.applied) || !Array.isArray(value.skipped)
-    || value.applied.length > 1000 || value.skipped.length > 1000) return null;
-  if (!value.batches.every((batch) => record(batch) && typeof batch.modelId === 'string' && typeof batch.batchId === 'string')) return null;
-  if (!value.applied.every(applied)) return null;
-  if (value.applied.some(row => COST_OPS.includes(row.op as typeof COST_OPS[number])) && value.kind !== 'cost.graph') return null;
-  if (!value.skipped.every((skip) => record(skip) && Number.isInteger(skip.index) && typeof skip.status === 'string')) return null;
-  if (value.undoneAt !== undefined && typeof value.undoneAt !== 'string') return null;
-  if (value.kind !== undefined && value.kind !== 'model.authoring' && value.kind !== 'room.command' && value.kind !== 'structural.graph' && value.kind !== 'cost.graph' && value.kind !== 'zones.emit' && value.kind !== 'group.lifecycle') return null;
-  if (value.applied.some(item => record(item) && STRUCTURAL_OPS.includes(item.op as typeof STRUCTURAL_OPS[number])) && value.kind !== 'structural.graph') return null;
-  if (value.applied.some(item => record(item) && item.op === 'zones.emit') && value.kind !== 'zones.emit') return null;
-  if (value.applied.some(item => record(item) && GROUP_OPS.includes(item.op as typeof GROUP_OPS[number])) && value.kind !== 'group.lifecycle') return null;
-  if (value.kind === 'group.lifecycle' && value.applied.some(item => !record(item) || !GROUP_OPS.includes(item.op as typeof GROUP_OPS[number]))) return null;
-  if (value.validation !== undefined && !validation(value.validation)) return null;
-  return structuredClone(value) as unknown as ModelChangeReceipt;
+    || value.applied.length > 1000 || value.skipped.length > 1000) return false;
+  if (!value.batches.every((batch) => record(batch) && typeof batch.modelId === 'string' && typeof batch.batchId === 'string')) return false;
+  if (!value.applied.every(applied)) return false;
+  if (value.applied.some(row => COST_OPS.includes(row.op as typeof COST_OPS[number])) && value.kind !== 'cost.graph') return false;
+  if (!value.skipped.every((skip) => record(skip) && Number.isInteger(skip.index) && skipStatus(skip.status))) return false;
+  if (value.undoneAt !== undefined && typeof value.undoneAt !== 'string') return false;
+  if (value.kind !== undefined && value.kind !== 'model.authoring' && value.kind !== 'room.command' && value.kind !== 'structural.graph' && value.kind !== 'cost.graph' && value.kind !== 'zones.emit' && value.kind !== 'group.lifecycle') return false;
+  if (value.applied.some(item => record(item) && STRUCTURAL_OPS.includes(item.op as typeof STRUCTURAL_OPS[number])) && value.kind !== 'structural.graph') return false;
+  if (value.applied.some(item => record(item) && item.op === 'zones.emit') && value.kind !== 'zones.emit') return false;
+  if (value.applied.some(item => record(item) && GROUP_OPS.includes(item.op as typeof GROUP_OPS[number])) && value.kind !== 'group.lifecycle') return false;
+  if (value.kind === 'group.lifecycle' && value.applied.some(item => !record(item) || !GROUP_OPS.includes(item.op as typeof GROUP_OPS[number]))) return false;
+  if (value.validation !== undefined && !validation(value.validation)) return false;
+  return true;
+}
+
+export function decodeModelChangeReceipt(value: unknown): ModelChangeReceipt | null {
+  return isModelChangeReceipt(value) ? structuredClone(value) : null;
 }
 
 export const modelChangeContent: ContentDefinition<ModelChangeReceipt> = {

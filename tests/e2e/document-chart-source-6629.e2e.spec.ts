@@ -51,10 +51,9 @@ test('#6629 the chart source picker keeps a usable width in a narrow editor card
     if (!(await state.upsertDocument({ version: 1, id: 'chart-6629', name: 'Report', page: { size: 'A4', orientation: 'portrait' }, blocks: [] }))) throw new Error('Canonical document setup was not committed');
     state.setActiveDocumentId('chart-6629');
     state.showWorkspacePanel('document');
-    state.setSidebarActivePanel('document');
   });
-  const panel = page.locator('[data-document-panel]').first();
-  await expect(panel).toBeVisible();
+  const panel = page.locator('#bottom-strip-panel-document');
+  // Playwright waits for the lazy panel's action to become visible and enabled.
   await panel.getByRole('button', { name: 'Add block', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Chart', exact: true }).click();
   const editor = panel.locator('[data-block-editor][data-block-kind="chart"]');

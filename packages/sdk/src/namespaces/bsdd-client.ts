@@ -146,7 +146,7 @@ export class BsddHttpError extends Error {
 }
 
 /** Parse numeric seconds or HTTP-date `Retry-After` values into non-negative seconds. */
-export function parseRetryAfter(headerValue: string | null): number | undefined {
+function parseRetryAfter(headerValue: string | null): number | undefined {
   if (!headerValue) return undefined;
   const seconds = Number(headerValue);
   // Clamp to a non-negative whole-second value. Malformed headers can

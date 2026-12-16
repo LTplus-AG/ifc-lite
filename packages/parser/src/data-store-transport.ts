@@ -9,11 +9,6 @@
  */
 
 import {
-  type EntityTable,
-  type PropertyTable,
-  type QuantityTable,
-  type RelationshipGraph,
-  type SpatialHierarchy,
   type StringTable as DataStringTable,
   StringTable,
   entityTableFromColumns,
@@ -28,17 +23,14 @@ import {
 
 import { CompactEntityIndex } from './compact-entity-index.js';
 import {
-  type CompactEntityIndexColumns,
   compactEntityIndexFromColumns,
   compactEntityIndexToColumns,
 } from './compact-entity-index-transport.js';
-import type { EntityRef } from './types.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore, EntityByIdIndex } from './columnar-parser.js';
 import { attachDataStoreAccessors } from './data-store-accessors.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import {
-  type SpatialHierarchyColumns,
   spatialHierarchyToColumns,
   spatialHierarchyFromColumns,
 } from './spatial-hierarchy-transport.js';
@@ -49,8 +41,6 @@ import type {
 } from './data-store-transport-types.js';
 
 export type {
-  CompactEntityIndexColumns,
-  SpatialHierarchyColumns,
   ParserMemorySnapshot,
   DataStoreTransport,
   DataStoreTransportEnvelope,
@@ -320,10 +310,3 @@ export function fromTransport(
 export function transportByteSize(payload: DataStoreTransport): number {
   return sumBytes(payload);
 }
-
-// Internal type re-exports for tests and adjacent worker code.
-export type { EntityTable, PropertyTable, QuantityTable, RelationshipGraph, SpatialHierarchy };
-
-// Helper used by the worker init handshake: the worker needs to know
-// what an EntityRef looks like when it builds intermediate results.
-export type { EntityRef };

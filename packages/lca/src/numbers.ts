@@ -86,7 +86,10 @@ const BARE_DIMENSION = new RegExp(String.raw`^(\s*(?:${COMPARISON})?\s*)\d+(?:[.
 interface ThicknessBound {
   operator: string;
   mm: number;
+  labelled: boolean;
 }
+
+const ATTACHED_NUMBER_PREFIX = /(?:[\p{L}\p{N}.,]|[+–−-]\s*)$/u;
 
 function sharedUnitRange(read: string, found: readonly RegExpExecArray[]): ThicknessBound[] {
   if (found.length !== 2) return [];
@@ -98,13 +101,27 @@ function sharedUnitRange(read: string, found: readonly RegExpExecArray[]): Thick
   const between = read.slice(first.index + first[0].length, last.index);
   const after = read.slice(last.index + last[0].length);
   // Interpret only a separate, unsigned pair. Other dimensions and multiplication retain their own roles.
-  if (!/^\s*[-–−]\s*$/u.test(between) || /(?:[\p{L}\p{N}.,]|[+–−-]\s*)$/u.test(before) ||
+  if (!/^\s*[-–−]\s*$/u.test(between) || ATTACHED_NUMBER_PREFIX.test(before) ||
     COMPARISON_SUFFIX.test(before) || OTHER_DIMENSION_LABEL.test(before) || TRAILING_OTHER_DIMENSION.test(after)) return [];
 
+  const labelled = THICKNESS_LABEL.test(before) || TRAILING_THICKNESS_LABEL.test(after);
   return [
-    { operator: '>=', mm: Number(nameNumber(first, unit).mm) },
-    { operator: '<=', mm: Number(nameNumber(last).mm) },
+    { operator: '>=', mm: Number(nameNumber(first, unit).mm), labelled },
+    { operator: '<=', mm: Number(nameNumber(last).mm), labelled },
   ];
+}
+
+function loneSlabLength(read: string, found: readonly RegExpExecArray[]): RegExpExecArray | undefined {
+  const [first, second] = found;
+  if (found.length === 1) return first[2] ? first : undefined;
+  if (found.length !== 2 || first[3] || second[3]) return undefined;
+
+  // One detached bare value can accompany the length. A dimension or grade separator still ties the numbers together.
+  const gap = read.slice(first.index + first[0].length, second.index);
+  if (!/^(?:\s+|\s*[,;:]\s*)$/u.test(gap)) return undefined;
+  if (first[2]) return second[2] ? undefined : first;
+  const prefix = read.slice(0, first.index);
+  return second[2] && !ATTACHED_NUMBER_PREFIX.test(prefix) && !COMPARISON_SUFFIX.test(prefix) ? second : undefined;
 }
 
 function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; inferred: string[]; bounds: ThicknessBound[]; unitless: boolean } {
@@ -137,9 +154,14 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const next = found[i + 1];
     const gap = read.slice(end, next?.index);
     // An immediately following comma and comparator can continue the same thickness interval.
-    if (!bound && previous && previous === lastBound &&
-      !TRAILING_OTHER_DIMENSION.test(gap) && !(next && CHAIN_SEPARATOR.test(gap))) {
-      bound = CONTINUED_BOUND.exec(before)?.[1];
+    if (!bound && previous && previous === lastBound && !(next && CHAIN_SEPARATOR.test(gap))) {
+      const continuation = CONTINUED_BOUND.exec(before)?.[1];
+      if (continuation) {
+        const trailing = TRAILING_OTHER_DIMENSION.exec(gap);
+        // In `≤14 mm Breite 600 mm`, Breite belongs to the next measurement.
+        const nextPrefix = trailing && next && (next[2] || sharedChainUnit(read, next)) && OTHER_DIMENSION_LABEL.exec(gap);
+        if (!trailing || (nextPrefix && nextPrefix.index < trailing[0].length)) bound = continuation;
+      }
     }
     if (!prefix && !bound) {
       const trailing = TRAILING_THICKNESS_LABEL.exec(gap);
@@ -156,7 +178,7 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     if (bound) {
       lastBound = m;
       if (mm === undefined) unitless = true;
-      else bounds.push({ operator: bound, mm: Number(mm) });
+      else bounds.push({ operator: bound, mm: Number(mm), labelled: true });
       continue;
     }
     if (mm !== undefined) {
@@ -167,16 +189,16 @@ function readSlabThicknesses(parts: readonly string[]): { explicit: string[]; in
     const inChain = (previous && CHAIN_SEPARATOR.test(before)) || (next && CHAIN_SEPARATOR.test(gap));
     if (!m[3] && !inChain) unitless = true;
   }
-  const [only] = found;
-  const mm = found.length === 1 && bounds.length === 0 ? nameNumber(only).mm : undefined;
+  const only = bounds.length === 0 ? loneSlabLength(read, found) : undefined;
   const inferred: string[] = [];
-  if (mm !== undefined) {
+  if (only) {
+    const { mm } = nameNumber(only);
     const before = read.slice(0, only.index);
     const after = read.slice(only.index + only[0].length);
-    if (!OTHER_DIMENSION_LABEL.test(before) && !TRAILING_OTHER_DIMENSION.test(after)) {
+    if (mm !== undefined && !OTHER_DIMENSION_LABEL.test(before) && !TRAILING_OTHER_DIMENSION.test(after)) {
       const operator = COMPARISON_SUFFIX.exec(before)?.[1];
       if (!operator) inferred.push(mm);
-      else bounds.push({ operator, mm: Number(mm) });
+      else bounds.push({ operator, mm: Number(mm), labelled: false });
     }
   }
   return { explicit, inferred, bounds, unitless };
@@ -203,8 +225,9 @@ export function matchesSlabThickness(parts: readonly string[], metadata: readonl
 
   const reference = slabThicknesses(...labels.map((label) => label.split(':')));
   // Every comparable reference must satisfy the exact measurements and bounds.
-  return reference.length > 0 && reference.every((mm) =>
-    requested.every((value) => value === mm) && bounds.every((bound) => withinThicknessBound(Number(mm), bound)));
+  return reference.values.length > 0 && reference.values.every((mm) =>
+    requested.every((value) => value === mm) && bounds.every((bound) => withinThicknessBound(Number(mm), bound)) &&
+    reference.bounds.every((bound) => withinThicknessBound(Number(mm), bound)));
 }
 
 function withinThicknessBound(mm: number, bound: ThicknessBound): boolean {
@@ -219,11 +242,14 @@ function withinThicknessBound(mm: number, bound: ThicknessBound): boolean {
   }
 }
 
-/** Explicit thickness takes precedence across translations. A lone unlabelled length can also be the slab thickness. */
-function slabThicknesses(...names: (readonly string[])[]): string[] {
+/** Prefer labelled measurements, and keep the bounds that can describe those same thicknesses. */
+function slabThicknesses(...names: (readonly string[])[]): { values: string[]; bounds: ThicknessBound[] } {
   const measurements = names.map(readSlabThicknesses);
   const explicit = measurements.flatMap((m) => m.explicit);
-  return explicit.length ? explicit : measurements.flatMap((m) => m.inferred);
+  return {
+    values: explicit.length ? explicit : measurements.flatMap((m) => m.inferred),
+    bounds: measurements.flatMap((m) => m.bounds).filter((bound) => !explicit.length || bound.labelled),
+  };
 }
 
 /** A grade opens on a concrete class (`C30`, `LC 25`, `C-30`, SIA `B 35/25`); `EPS200`, `18mm 60` and `2x60` open none. */

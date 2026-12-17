@@ -31,6 +31,7 @@ impl Writes<'_> {
 /// One model's planned pass, as each of its written lines reads it.
 pub(super) struct ModelPass<'p, 'c> {
     pub(super) i: usize,
+    pub(super) offset: u32,
     pub(super) is_first: bool,
     pub(super) compatible: bool,
     pub(super) effective_scale: f64,
@@ -58,7 +59,7 @@ impl<'r> MergeRun<'r> {
         out: &mut super::super::output::Body<'r>,
         stats: &mut MergedStats,
     ) -> Result<(), UnrepresentedEntityError> {
-        let (schema, offset, index) = (setup.schema, self.offset, pass.index);
+        let (schema, offset, index) = (setup.schema, pass.offset, pass.index);
         let Some(bytes) = index.line_bytes(id) else { return Ok(()) };
         let source = bytes;
         let source_text = pass.preserve_latin1.then(|| crate::schema_typed_properties::source_text(bytes, true));
@@ -144,7 +145,7 @@ impl<'r> MergeRun<'r> {
         ty: &str,
         mut final_text: String,
     ) -> String {
-        let offset = self.offset;
+        let offset = pass.offset;
         let has_guid_slot = pass.plan.local_guids.contains_key(&id) || (pass.converting && is_rooted_entity_type(ty));
         let Some(mut emitted) = has_guid_slot.then(|| read_leading_guid(&final_text)).flatten() else { return final_text };
         // A schema-conversion placeholder (an alignment/linear entity

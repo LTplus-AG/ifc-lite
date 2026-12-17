@@ -28,9 +28,9 @@ use crate::step_text::ref_spans;
 /// How many elements the warning names.
 const NAMED_ELEMENTS: usize = 3;
 
-/// The label of the model whose id range holds `final_id`: the last one starting below it, or `?`.
+/// The label of the model whose id range holds `final_id`: the last one starting at or below it, or `?`.
 fn model_label(models: &[(u32, String)], final_id: u32) -> &str {
-    models.iter().rfind(|&&(offset, _)| offset < final_id).map_or("?", |(_, label)| label.as_str())
+    models.iter().rfind(|&&(first_id, _)| first_id <= final_id).map_or("?", |(_, label)| label.as_str())
 }
 
 /// One warning: `count`, `head` and the first entries in sort order, or none without entries.
@@ -43,7 +43,7 @@ fn summary(count: usize, head: &str, entries: &BTreeSet<String>) -> Option<Strin
 /// element carrying property sets of one name from different models where one is such a copy, and every
 /// occurrence such a copy now types in place of an earlier model's type. `retyped` holds each such
 /// occurrence with the copy and the rel that types it, by final id; the model named is the rel's, as a
-/// third model's rel can name the second's copy. `models` is each model's id offset and label, in merge order.
+/// third model's rel can name the second's copy. `models` is each non-empty model's first final id and label, in merge order.
 pub(super) fn kept_apart_warnings(
     chunks: impl IntoIterator<Item = impl AsRef<str>>,
     kept_apart_by_id: &HashMap<u32, String>,
@@ -148,9 +148,9 @@ pub(in crate::merged) struct KeptApart {
 }
 
 impl KeptApart {
-    /// The next model, in merge order, starts past `offset`.
-    pub(in crate::merged) fn begin_model(&mut self, offset: u32, label: &str) {
-        self.models.push((offset, label.to_owned()));
+    /// The next non-empty model, in merge order, starts at `first_id`.
+    pub(in crate::merged) fn begin_model(&mut self, first_id: u32, label: &str) {
+        self.models.push((first_id, label.to_owned()));
     }
 
     /// A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `final_id`.

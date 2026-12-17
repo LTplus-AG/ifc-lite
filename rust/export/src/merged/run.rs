@@ -83,7 +83,10 @@ pub(super) struct MergeRun<'r> {
     kept_apart: KeptApart, // #12648
     applications: application::WrittenApplications, // UR1/UR2: one per identifier, name, version
     dropped_shapes: HashSet<u32>, // #12738
+    /// Highest final EXPRESS id occupied so far (0 before any model claims an id).
     offset: u32,
+    /// True once any model claimed an id (distinguishing `#0` from empty).
+    placed_any: bool,
     slot_fill: Ifc2x3SlotFill,
     checks: ConversionChecks,
     parents: single_parents::ParentClaims, // one rel per single-valued inverse (#5727, #5802, #5774, #5923)
@@ -109,6 +112,7 @@ impl<'r> MergeRun<'r> {
             applications: application::WrittenApplications::new(),
             dropped_shapes: HashSet::new(),
             offset: 0,
+            placed_any: false,
             slot_fill: Ifc2x3SlotFill::new(None),
             checks,
             parents: single_parents::ParentClaims::for_schema(schema),
@@ -132,13 +136,14 @@ impl<'r> MergeRun<'r> {
         let included = plan::resolve_included(&index, &model.included, Some(&mut self.refused_refs_total));
         // Placing this model would push the merged EXPRESS-id space past u32::MAX,
         // so stop here instead: the file emitted so far is valid, and the unmerged
-        // tail is reported for the caller to gate. `plan::next_offset` is the single
+        // tail is reported for the caller to gate. `plan::place_model` is the single
         // home for that bound — the drop pre-pass stops at the same model.
-        let Some(next) = plan::next_offset(self.offset, &included) else {
+        let high_water = self.placed_any.then_some(self.offset);
+        let Some(placement) = plan::place_model(high_water, &included) else {
             warnings::unmerged_tail(stats, i, models.len());
             return Ok(false);
         };
-        let offset = self.offset;
+        let offset = placement.base;
         // A repeated id writes only its last record (EXPORT-MERGE-18, #7683).
         stats.warnings.extend(index.duplicates.iter().map(|&id| format!("Model {i}: {}", crate::step_index::RecordIndex::duplicate_warning(id))));
 
@@ -156,7 +161,9 @@ impl<'r> MergeRun<'r> {
             setup.drop_plan.as_ref().and_then(|p| p.per_model.get(i)).filter(|d| !d.is_empty());
 
         let salt = model_salt(model, i);
-        self.kept_apart.begin_model(offset, &salt);
+        if let Some(first_id) = placement.first_id {
+            self.kept_apart.begin_model(first_id, &salt);
+        }
         let source_schema = detect_schema(model.content);
         let mut plan = build_plan(&index, is_first, compatible, PlanCtx {
             canonical_project: setup.canonical_project,
@@ -193,6 +200,7 @@ impl<'r> MergeRun<'r> {
         let writes = Writes { included: &included, plan: &plan };
         let mut pass = ModelPass {
             i,
+            offset,
             is_first,
             compatible,
             effective_scale,
@@ -217,7 +225,8 @@ impl<'r> MergeRun<'r> {
         self.checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
         out.end(plan.shared_remap);
         if i + 1 < models.len() && !self.upgrade.omitted.is_empty() { warnings::forget_omitted_guids(out.last_model(), schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
-        self.offset = next;
+        self.offset = placement.next.unwrap_or(0);
+        self.placed_any = placement.next.is_some();
         Ok(true)
     }
 

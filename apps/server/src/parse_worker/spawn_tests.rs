@@ -709,7 +709,7 @@ impl Drop for CreditProbeSource {
     }
 }
 
-impl crate::services::streaming::FrameSource for CreditProbeSource {
+impl crate::services::streaming_pump::FrameSource for CreditProbeSource {
     async fn next_frame(&mut self) -> Result<Option<(Frame, FrameCredit)>, ApiError> {
         let Some(frame) = self.frames.pop_front() else {
             return Ok(None);
@@ -733,7 +733,7 @@ struct DuplexPipeSource {
     delivered: Arc<AtomicBool>,
 }
 
-impl crate::services::streaming::FrameSource for DuplexPipeSource {
+impl crate::services::streaming_pump::FrameSource for DuplexPipeSource {
     async fn next_frame(&mut self) -> Result<Option<(Frame, FrameCredit)>, ApiError> {
         let next = self.frames.recv().await.transpose()?;
         if next.is_some() {
@@ -769,7 +769,7 @@ fn sample_complete() -> crate::types::StreamEvent {
 /// consume a trailing byte.
 #[tokio::test]
 async fn abort_at_reserve_closes_worker_before_releasing_credit() {
-    use crate::services::streaming::pump_frames;
+    use crate::services::streaming_pump::pump_frames;
     use crate::types::StreamEvent;
     use tokio::io::AsyncWriteExt as _;
 
@@ -883,7 +883,7 @@ async fn abort_at_reserve_closes_worker_before_releasing_credit() {
 /// delivery when owed.
 #[tokio::test]
 async fn receiver_drop_at_reserve_closes_input_before_releasing_credit() {
-    use crate::services::streaming::pump_frames;
+    use crate::services::streaming_pump::pump_frames;
     use crate::types::StreamEvent;
 
     let progress = StreamEvent::Progress {
@@ -975,7 +975,7 @@ async fn receiver_drop_at_reserve_closes_input_before_releasing_credit() {
 /// release credit only after `tx.reserve()` completes and still cache the model.
 #[tokio::test]
 async fn terminal_and_idle_exit_drop_worker_before_credit() {
-    use crate::services::streaming::pump_frames;
+    use crate::services::streaming_pump::pump_frames;
     use crate::types::StreamEvent;
 
     let symbolic_error = StreamEvent::Error {

@@ -82,7 +82,7 @@ export interface RecordPlan {
   input?: (i: number) => readonly CdpInput[];
   until?: Promise<unknown>;
   settleIdleFrames?: number;
-  /** A quiet gap before deferred work completes cannot end the recording. */
+  /** Start counting idle frames only after deferred work completes. */
   settleReady?: () => Promise<boolean>;
   maxFrames?: number;
 }
@@ -240,18 +240,22 @@ export class BeginFrameDriver {
       while (!settled) await step();
       await until; // surface a rejected end condition
       for (let i = 0; i < frames; i++) await step(input(i));
-      let ready = !plan.settleReady;
+      // A quiet gap before scene finalization is not part of the idle
+      // window. Keep pumping and recording until readiness is observed.
+      let idleStart = 0;
+      if (settleIdleFrames > 0 && plan.settleReady) {
+        while (!await plan.settleReady()) {
+          for (let i = 0; i < 10; i++) await step();
+          await collect();
+        }
+        idleStart = cdpFrames.length;
+      }
       while (settleIdleFrames > 0) {
         for (let i = 0; i < 10; i++) await step();
         await collect();
         const presented = cdpFrames.map((frame) => (bySlot.get(frame.slot)?.presents ?? 0) > 0);
         const last = presented.lastIndexOf(true);
-        if (last === -1) continue;
-        const idle = presented.length - 1 - last;
-        if (ready && idle >= settleIdleFrames) break;
-        // Check only near the idle boundary. Always collect another batch
-        // after readiness so writes between callbacks reach a recorded frame.
-        if (!ready && plan.settleReady && idle + 10 >= settleIdleFrames) ready = await plan.settleReady();
+        if (last !== -1 && presented.length - Math.max(idleStart, last + 1) >= settleIdleFrames) break;
       }
       await this.frame(); // closes the last recorded frame's page record
     } finally {

@@ -100,7 +100,7 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     const streamed = page.waitForEvent('console', { predicate: (m) => m.text().includes('Stream complete for'), timeout: 240_000 });
     const loading = Promise.all([page.locator('input[type="file"]').first().setInputFiles(file), streamed]);
     // Both modes must include deferred uploads even if the stream goes idle
-    // first. Check the trace near idle, outside the busy streaming path.
+    // first. Check the trace after streaming, before counting idle frames.
     const load = await driver.record({
       until: loading,
       settleIdleFrames: IDLE_FRAMES,

@@ -256,6 +256,18 @@ test('#13694 an idle gap before scene finalization cannot hide a deferred presen
   assert.equal(frames.length, 80);
 });
 
+test('#13694 only idle frames after finalization count, and a late presentation restarts the window', async (t) => {
+  let issued = 0;
+  const driver = await clockRig(t, [1], i => {
+    issued = i + 1;
+    return i === 0 || i === 65;
+  });
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 50, maxFrames: 100 });
+  assert.equal(frames.length, 100);
+  assert.equal(frames[65].page.presents, 1);
+});
+
 test('#13694 a never-finalized load cannot pass on idle frames alone', async (t) => {
   const driver = await clockRig(t, [1], i => i === 0);
   await driver.calibrate();

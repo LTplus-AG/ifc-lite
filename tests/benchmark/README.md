@@ -183,9 +183,8 @@ running `pnpm test:benchmark:frames`. Each streaming load writes a separate
 count and index into `sites`. Compare the site totals by usage, buffer label
 and caller on the same viewer build, alongside the renderer's `finalize`
 counters for assembled and rebuilt batches. Both normal and diagnostic
-recordings require `scene.finalize` before the idle window can end. The rig
-collects another batch after observing completion to include late uploads.
-Only writes from joined frames count,
+recordings start the 30-frame idle window after observing `scene.finalize`.
+Each subsequent presentation restarts the window. Only writes from joined frames count,
 including between-frame writes attributed to the next frame. Stack capture
 changes the workload, so these runs are ineligible for the ratchet.
 

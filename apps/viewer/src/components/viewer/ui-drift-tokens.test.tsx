@@ -86,6 +86,11 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       const root = document.documentElement;
       root.classList.toggle('dark', theme === 'dark');
       root.setAttribute('data-theme', theme);
+      // Registration prevents inheritance without overriding markers in lower-priority layers.
+      values.forEach((_, index) => {
+        CSS.registerProperty({ name: `--editor-declaration-${index}`, syntax: '*', inherits: false, initialValue: '0' });
+      });
+      CSS.registerProperty({ name: '--editor-probe', syntax: '*', inherits: false });
       const editor = document.createElement('div');
       editor.className = className;
       const scroller = document.createElement('div');
@@ -105,7 +110,9 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
         <div class="cm-content"><div class="cm-line cm-activeLine"></div></div>
         <div class="cm-cursorLayer"><div class="cm-cursor"></div></div>
       `);
-      editor.insertAdjacentHTML('beforeend', '<div class="cm-tooltip cm-tooltip-autocomplete"></div>');
+      editor.insertAdjacentHTML('beforeend', `
+        <div class="cm-tooltip cm-tooltip-autocomplete"><ul><li aria-selected="true"></li></ul></div>
+      `);
       const probe = document.createElement('div');
       const token = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
       const color = getComputedStyle(root).getPropertyValue(token).trim();
@@ -117,20 +124,32 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       column.style.setProperty('color', expected === 'rgb(1, 2, 3)' ? 'rgb(4, 5, 6)' : 'rgb(1, 2, 3)', 'important');
       const foreground = getComputedStyle(gutter).color;
 
-      // Each marker is unique, so the browser determines selector, nesting and
-      // conditional applicability without losing overridden shorthand values.
-      const targets = [editor, ...editor.querySelectorAll('*')].map((el) => getComputedStyle(el));
-      const declarations: string[] = [];
-      const invalid: [string, string][] = [];
-      values.forEach(([prop, value], index) => {
-        const marker = `--editor-declaration-${index}`;
-        if (!targets.some((target) => target.getPropertyValue(marker))) return;
-        declarations.push(value);
-        root.style.removeProperty('--editor-probe');
-        root.style.setProperty('--editor-probe', value);
-        const resolved = getComputedStyle(root).getPropertyValue('--editor-probe').trim();
-        if (!resolved || !CSS.supports(prop, resolved)) invalid.push([prop, value]);
-      });
+      const targets = [editor, ...editor.querySelectorAll<HTMLElement>('*')];
+      const matched = new Set<number>();
+      const failed = new Set<number>();
+      for (const focused of [false, true]) {
+        if (focused) {
+          editor.classList.add('cm-focused');
+          const content = editor.querySelector<HTMLElement>('.cm-content');
+          if (!content) throw new Error('Missing editor content');
+          content.tabIndex = 0;
+          content.focus();
+          if (!content.matches(':focus')) throw new Error('Editor content did not receive focus');
+        }
+        for (const target of targets) {
+          const computed = getComputedStyle(target);
+          values.forEach(([prop, value], index) => {
+            if (computed.getPropertyValue(`--editor-declaration-${index}`).trim() !== '1') return;
+            matched.add(index);
+            target.style.setProperty('--editor-probe', value);
+            const resolved = computed.getPropertyValue('--editor-probe').trim();
+            target.style.removeProperty('--editor-probe');
+            if (!resolved || !CSS.supports(prop, resolved)) failed.add(index);
+          });
+        }
+      }
+      const declarations = values.filter((_, index) => matched.has(index)).map(([, value]) => value);
+      const invalid = values.filter((_, index) => failed.has(index));
       return { expected, foreground, declarations, invalid };
     }, { className, theme, values });
   } finally {
@@ -141,6 +160,27 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
 // Synthetic references belong to the isolated document, outside the viewer token catalogue.
 const cssVar = (name: string, fallback?: string) =>
   fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
+
+it('resolves declarations on their own elements in idle and focused editors (#13934)', browserOptions, async () => {
+  const css = ':root { --color-foreground: blue; --color-popover: white; }';
+  const styles = `
+    .ͼ1 {
+      --color-popover: ${cssVar('--missing')};
+      background-color: var(--color-popover);
+      color: var(--color-foreground);
+    }
+    .ͼ1.cm-focused { --color-popover: green; }
+    .ͼ1 .cm-content { --color-foreground: ${cssVar('--missing-child')}; }
+    .ͼ1 .cm-content:focus { color: ${cssVar('--missing-focus')}; }
+    .ͼ1.cm-focused .cm-tooltip-autocomplete li[aria-selected=true] { color: ${cssVar('--missing-item')}; }
+  `;
+  const result = await inspectEditor(css, styles, 'cm-editor ͼ1', 'dark');
+  assert.deepEqual(result.invalid, [
+    ['background-color', 'var(--color-popover)'],
+    ['color', cssVar('--missing-focus')],
+    ['color', cssVar('--missing-item')],
+  ]);
+});
 
 it('checks active conditions and the rendered gutter foreground (#13934)', browserOptions, async () => {
   const css = ':root { --color-foreground: blue; }';

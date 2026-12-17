@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
+import { stubLcaEdition, syntheticLcaEdition } from '@/test/lca-edition';
 import { beforeEach, describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
@@ -73,13 +74,93 @@ async function run<T = Summary>(id: string, input: unknown = {}): Promise<T> {
 const layer = () => useViewerStore.getState().overlayLayers.get(LCA_OVERLAY_LAYER_ID);
 
 describe('LCA operations (#13356)', () => {
+  stubLcaEdition();
   beforeEach(async () => {
     await seed();
     const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
     context = { host, commit, commitAsync: (write) => write(), ownGeometry: (work) => work(), retain: () => {}, artifacts: operationArtifacts(host, commit) };
   });
 
-  it('assesses the loaded models against the bundled KBOB edition', async () => {
+  it('cancels an assessment while the first lcadata.ch load is pending and recovers on retry (#13682)', async () => {
+    const prevFetch = globalThis.fetch;
+    const fetches: { signal: AbortSignal | null | undefined; settle: (action: { ok: Response } | { err: Error }) => void }[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      assert.equal(String(input), 'https://www.lcadata.ch/api/kbob/datasets/2009-1-2022-v9.0');
+      return new Promise<Response>((resolve, reject) => {
+        fetches.push({
+          signal: init?.signal,
+          settle: (action) => ('ok' in action ? resolve(action.ok) : reject(action.err)),
+        });
+      });
+    }) as typeof fetch;
+    try {
+      const preAborted = new AbortController();
+      preAborted.abort();
+      context = { ...context, signal: preAborted.signal };
+      await assert.rejects(run('lca.assess'), { name: 'AbortError' });
+      assert.equal(fetches.length, 0, 'pre-aborted caller must not start the dataset fetch');
+
+      // Cancelling the sole waiter aborts the stalled fetch and drops it so a retry starts fresh.
+      const sole = new AbortController();
+      context = { ...context, signal: sole.signal };
+      const stalled = run('lca.assess');
+      let outcome: 'pending' | 'resolved' | 'rejected' = 'pending';
+      let reason: unknown;
+      stalled.then(
+        () => { outcome = 'resolved'; },
+        (err: unknown) => { outcome = 'rejected'; reason = err; },
+      );
+      await Promise.resolve();
+      assert.equal(fetches.length, 1);
+      sole.abort();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(outcome, 'rejected', 'cancellation must not wait for a stalled lcadata.ch fetch');
+      assert.ok(reason instanceof Error && reason.name === 'AbortError');
+      assert.equal(fetches[0].signal?.aborted, true, 'sole-waiter abort must cancel the stalled request');
+
+      // A failed retry clears in-flight state so a subsequent call can try again; a late settlement
+      // of the cancelled first request neither populates the cache nor clobbers the newer retry.
+      context = { ...context, signal: undefined };
+      const failed = run('lca.assess');
+      await Promise.resolve();
+      assert.equal(fetches.length, 2, 'retry after sole-waiter abort must start a fresh request');
+      fetches[0].settle({ ok: Response.json(syntheticLcaEdition) });
+      await Promise.resolve();
+      fetches[1].settle({ err: new Error('network down') });
+      await assert.rejects(failed, /could not reach/);
+
+      // A synchronous abort-then-resubscribe (React effect cleanup -> next effect) reuses the
+      // in-flight fetch without restarting it, and cancelling one of two concurrent callers keeps
+      // the shared request alive for the other.
+      const rerun = new AbortController();
+      context = { ...context, signal: rerun.signal };
+      const superseded = run('lca.assess');
+      await Promise.resolve();
+      assert.equal(fetches.length, 3);
+      rerun.abort();
+      const first = new AbortController();
+      context = { ...context, signal: first.signal };
+      const cancelled = run('lca.assess');
+      await assert.rejects(superseded, { name: 'AbortError' });
+      assert.equal(fetches.length, 3, 'synchronous re-subscription must reuse the in-flight request');
+      assert.equal(fetches[2].signal?.aborted, false, 'synchronous re-subscription must not abort the shared request');
+
+      context = { ...context, signal: undefined };
+      const shared = run('lca.assess');
+      assert.equal(fetches.length, 3);
+      first.abort();
+      await assert.rejects(cancelled, { name: 'AbortError' });
+      assert.equal(fetches[2].signal?.aborted, false, 'shared request stays active while another caller waits');
+      fetches[2].settle({ ok: Response.json(syntheticLcaEdition) });
+      const out = await shared;
+      assert.equal(out.dataset.source, 'kbob');
+    } finally {
+      for (const f of fetches) f.settle({ err: new Error('cleanup') });
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it('assesses the loaded models against the pinned KBOB edition', async () => {
     const out = await run('lca.assess');
     assert.equal(out.dataset.source, 'kbob');
     assert.equal(out.indicator, 'gwp');
@@ -129,7 +210,7 @@ describe('LCA operations (#13356)', () => {
     await run('lca.setIndicator', { indicator: 'pe' });
     assert.deepEqual(colours(), [low, high]);
     // The wall priced as glulam: 2 m³ against the slab's 0.5 m³.
-    await run('lca.setOverride', { materialName: 'Beton', code: '07.002', quantityFactor: 1 });
+    await run('lca.setOverride', { materialName: 'Beton', code: '07.003', quantityFactor: 1 });
     assert.deepEqual(colours(), [high, low]);
     await run('lca.setColours', { shown: false });
     assert.equal(layer(), undefined);
@@ -186,15 +267,15 @@ describe('LCA operations (#13356)', () => {
     beforeCommit(() => Object.assign(indicator, { indicator: 'bogus' }));
     assert.equal((await run('lca.setIndicator', indicator)).indicator, 'pe');
     // Edited while the match awaits the dataset, before the code and name checks.
-    const override = { materialName: ' Beton ', code: '07.002', quantityFactor: 2 };
+    const override = { materialName: ' Beton ', code: '07.003', quantityFactor: 2 };
     const written = run('lca.setOverride', override);
     Object.assign(override, { materialName: 'Stahl', code: '99.999', quantityFactor: -1 });
     await written;
-    assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.002', quantityFactor: 2 }]);
+    assert.deepEqual(useViewerStore.getState().lcaOverrides.present, [{ materialName: 'Beton', code: '07.003', quantityFactor: 2 }]);
   });
 
   it('refuses an undo whose step was undone after the check (/code-review on 86f7123891)', async () => {
-    useViewerStore.getState().setLcaOverride({ materialName: 'Beton', code: '07.002' });
+    useViewerStore.getState().setLcaOverride({ materialName: 'Beton', code: '07.003' });
     beforeCommit(() => useViewerStore.getState().undoLcaOverride());
     await assert.rejects(run('lca.history', { action: 'undo' }), /nothing to undo/);
     assert.deepEqual(useViewerStore.getState().lcaOverrides.future.length, 1);

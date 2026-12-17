@@ -45,20 +45,29 @@ const whatIf = calculate(shares, dataset, applyOverrides(assignments, [
 - **Overrides** (`applyOverrides`): swap a material's factor and scale its
   quantity. Undo and redo belong to the caller's state.
 
-## KBOB data in this repository
+## Obtaining an edition
 
-`datasets/kbob-2009-1-2022-v9.0.json` (KBOB/ecobau-Liste 2022, Version 9.0)
-is kept in the repository for tests and the matcher benchmark only. It is not
-part of the npm package. To regenerate it, download the workbook from the URL
-pinned in `scripts/kbob-to-dataset.mjs`, then run, from the repository root,
-`pnpm --filter @ifc-lite/lca dataset:kbob <workbook.xlsx> 2009-1-2022-v9.0 datasets/kbob-2009-1-2022-v9.0.json`.
-Paths are relative to `packages/lca`. It refuses a workbook whose SHA-256
-differs from the pinned one.
+The repository uses synthetic data for tests. For an assessment, load
+the KBOB edition from lcadata.ch or supply an edition file through the
+CLI's `--dataset` option.
+
+To convert a workbook obtained separately, run the converter from the
+repository root. Use a destination outside the checkout.
+
+```sh
+pnpm --filter @ifc-lite/lca dataset:kbob /path/to/workbook.xlsx 2009-1-2022-v9.0 /path/to/edition.json
+```
+
+The converter verifies the workbook SHA-256 pinned in
+`scripts/kbob-to-dataset.mjs`.
 
 ## Matching accuracy
 
 `test/fixtures/match-benchmark.json` holds authored names from IFC-Bench
 models and one Swiss Revit model, labelled with acceptable KBOB 9.0 codes.
+CI scores the same cases offline against a synthetic catalogue. To score
+against the pinned lcadata.ch edition after building the workspace, run
+`node packages/lca/scripts/bench-matcher.mjs` from the repository root.
 The lexical matcher was tuned on its 56 `cases` (top-1 56/56). It scored
 11/20 top-1 on the 20 `holdout` names, which were labelled before it first
 ran on them, 13/20 after later review fixes and 14/20 with the final
@@ -93,7 +102,7 @@ const matcher = modelMatcher({
 const { assignments } = await matchMaterials(shares, dataset, { matcher, concurrency: 2 });
 ```
 
-`node scripts/bench-matcher.mjs --model` scores it on the benchmark with the
+`node packages/lca/scripts/bench-matcher.mjs --model` scores it on the benchmark with the
 CLI's `IFC_LITE_AI_*` variables. Measured on 2026-12-13 through OpenRouter,
 `openai/gpt-6.2-sol` and `openai/gpt-6-luna` both score 56/56 on `cases` and
 15/20 top-1 on `holdout`, against a lexical shortlist that then scored 11/20.

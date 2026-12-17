@@ -3,23 +3,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
-import { afterEach, before, describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { LcaDataset, Override } from '@ifc-lite/lca';
+import type { Override } from '@ifc-lite/lca';
 import { registerLocale, setLocale } from '@/i18n';
 import { lcaPanelDe } from '@/i18n/locales/de/lca-panel';
-import { loadBundledDataset } from '@/lib/lca/dataset';
+import { syntheticLcaEdition } from '@/test/lca-edition';
 import { render, cleanup, click, type } from '@/test/render.js';
 import { LcaWhatIfEditor } from './LcaWhatIfEditor.js';
-
-let dataset: LcaDataset;
 
 function mount(props: { current?: Override; initialCode?: string | null }) {
   const calls = { applied: [] as Override[], removed: [] as string[], done: 0 };
   const container = render(
     <LcaWhatIfEditor
       materialName="Beton"
-      dataset={dataset}
+      dataset={syntheticLcaEdition}
       current={props.current}
       initialCode={props.initialCode ?? null}
       onApply={(o) => calls.applied.push(o)}
@@ -34,7 +32,6 @@ function mount(props: { current?: Override; initialCode?: string | null }) {
 }
 
 describe('LcaWhatIfEditor (#13356)', () => {
-  before(async () => { dataset = await loadBundledDataset(); });
   afterEach(() => { cleanup(); setLocale('en'); });
 
   it('applies the chosen entry with its factor', () => {

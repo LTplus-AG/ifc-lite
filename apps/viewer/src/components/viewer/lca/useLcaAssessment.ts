@@ -4,7 +4,7 @@
 
 /**
  * The LCA panel's assessment (#13356): shares from every loaded model, the
- * bundled KBOB edition, lexical matches, and the calculation with the
+ * pinned KBOB edition, lexical matches, and the calculation with the
  * current what-if overrides layered on. Re-reads on any model edit.
  */
 
@@ -13,7 +13,7 @@ import { applyOverrides, calculate, matchMaterials, type Assignment, type LcaDat
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
-import { loadBundledDataset } from '@/lib/lca/dataset';
+import { loadLcaDataset } from '@/lib/lca/dataset';
 import { readElementVolumes, type ReadElementVolumes } from '@/lib/lca/volumes-reader';
 
 interface Matched {
@@ -56,7 +56,7 @@ export function useLcaAssessment(read: ReadElementVolumes = readElementVolumes):
     const abort = new AbortController();
     // The dataset loads once and is cached; a failed load is retried on the next run.
     // A superseded run must not overwrite a newer one's result or error.
-    loadBundledDataset()
+    loadLcaDataset(abort.signal)
       .then((dataset) => matchMaterials(shares, dataset, { signal: abort.signal }).then(({ assignments }) => ({ dataset, assignments })))
       .then(
         ({ dataset, assignments }) => { if (!abort.signal.aborted) setMatched({ dataset, assignments }); },

@@ -5,6 +5,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { stubLcaEdition } from '@/test/lca-edition';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { render, cleanup, click, waitFor } from '@/test/render.js';
 import { useViewerStore } from '@/store';
@@ -27,6 +28,7 @@ async function renderWithColours(): Promise<HTMLElement> {
 }
 
 describe('LcaPanel (#13356)', () => {
+  stubLcaEdition();
   beforeEach(() => {
     federationRegistry.clear();
     federationRegistry.registerModel('a', 100);
@@ -51,6 +53,8 @@ describe('LcaPanel (#13356)', () => {
   it('shows the dataset edition and lists unquantified shares instead of pricing them at zero', async () => {
     const container = render(<LcaPanel />);
     await waitFor(() => container.textContent?.includes('Dataset: KBOB 2009-1-2022-v9.0') ?? false, 'the dataset edition');
+    const edition = container.querySelector('[title^="Synthetic test data"]');
+    assert.ok(edition, 'the displayed edition came from the synthetic response');
     const gaps = container.querySelector('[data-testid="lca-gaps"]');
     assert.match(gaps?.textContent ?? '', /No material volumes\s*4/);
     assert.match(container.textContent ?? '', /4 shares were not calculated, so the total is partial\./);

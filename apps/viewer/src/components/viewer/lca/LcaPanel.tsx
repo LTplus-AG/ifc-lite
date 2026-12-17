@@ -4,7 +4,7 @@
 
 /**
  * The LCA panel (#13356): impacts of every loaded model's materials from the
- * bundled KBOB edition, with the edition shown, what-if overrides with undo
+ * pinned KBOB edition, with the edition shown, what-if overrides with undo
  * and redo, colour by impact, and every share that could not be calculated
  * listed by reason, so a partial total never reads as complete.
  */

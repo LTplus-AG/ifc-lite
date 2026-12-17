@@ -342,6 +342,25 @@ Timings were not compared.
 Bounded surface items dispatch on their own type, so ordinary faces skip the
 trim sampling. A face whose surface is bounded is meshed from its own loops.
 
+## Flat mapped source tessellation (#13915)
+
+Cache the clean, unplaced leaf mesh. Each occurrence still resolves its own
+placement, appearance and openings. A single lock and continual eviction for
+one-off pipes made the native MEP run slower. Splitting the same budget across
+locks and requiring a repeat before displacing a resident removed that penalty.
+
+The native worker-pool comparison showed the clearest gain on `advanced_model`.
+The generated MEP result was close to the measured spread, as was the single
+Node WASM worker result. FZK-Haus was noisy. Treat the timing evidence as
+workload-dependent. Ordered mesh fingerprints matched on all five inputs,
+including ISSUE_129 and schependomlaan. Flat WASM mesh and diagnostic hashes
+also matched, with a modest increase in linear memory.
+
+Run `node scripts/perf/gen-mapped-mep.mjs > mapped-mep.ifc` to reproduce the
+pipe workload. It matches the reported map and occurrence counts with an
+assumed mix of common fittings and unique runs. The original model was
+unavailable, so these results cannot predict its load time.
+
 ## Swept-disk miter joints
 
 | Change | Models | Measured | Result |

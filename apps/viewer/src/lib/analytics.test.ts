@@ -1024,6 +1024,36 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Importing a module script failed.',
     currentUrl: 'http://local\u200bhost:8123/',
   },
+  // `new URL()` folds an invisible mark or a full-width or percent-encoded
+  // letter into a plain `localhost`, so only an ASCII host may count.
+  ...([
+    ['a combining grapheme joiner', 'http://local\u034fhost'],
+    ['full-width letters', 'http://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54'],
+    ['a percent-encoded letter', 'http://local%68ost'],
+    ['a long s, which case-folds to s', 'http://localho\u017ft'],
+  ] as const).flatMap(([what, origin]) => [
+    {
+      label: `vite css preload of a host with ${what} (#13983 review)`,
+      type: 'Error',
+      value: `Unable to preload CSS for ${origin}/app.css`,
+    },
+    {
+      label: `dynamic import failure from a host with ${what} (#13983 review)`,
+      type: 'TypeError',
+      value: `Failed to fetch dynamically imported module: ${origin}/assets/BLweBx53.js`,
+    },
+    {
+      label: `webkit module script failure on a page host with ${what} (#13983 review)`,
+      type: 'TypeError',
+      value: 'Importing a module script failed.',
+      currentUrl: `${origin}:8123/`,
+    },
+  ]),
+  {
+    label: 'ChunkLoadError whose id holds a combining grapheme joiner (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7\u034f failed.\n(error: http://localhost/7.js)',
+  },
   {
     label: 'ChunkLoadError whose id holds a zero-width space (#13983 review)',
     type: 'ChunkLoadError',
@@ -1109,6 +1139,15 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
       ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
     },
   });
+  /** An AggregateError or `cause` chain: several entries in one event, on a loopback page. */
+  const chain = (...entries: Array<{ type: string; value: string }>): CaptureEvent => ({
+    event: '$exception',
+    properties: {
+      $exception_list: entries.map((entry) => ({ ...entry, mechanism: { handled: false } })),
+      $current_url: 'http://localhost:8123/',
+    },
+  });
+  const localCss = { type: 'Error', value: 'Unable to preload CSS for http://localhost/app.css' };
 
   it('drops every genuine noise sample (the control for the test below)', () => {
     // Runs first on purpose: without it, the quoted-in-context test could pass
@@ -1156,21 +1195,12 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
   });
 
   it('keeps an event whose exception list mixes loopback chunk noise with anything else (#13763 review)', () => {
-    // An AggregateError or `cause` chain becomes several entries in one event.
     // Dropping on ANY loopback entry deleted the production failure or our own
     // outer error riding alongside it.
-    const chain = (...entries: Array<{ type: string; value: string }>): CaptureEvent => ({
-      event: '$exception',
-      properties: {
-        $exception_list: entries.map((entry) => ({ ...entry, mechanism: { handled: false } })),
-        $current_url: 'http://localhost:8123/',
-      },
-    });
-    const local = { type: 'Error', value: 'Unable to preload CSS for http://localhost/app.css' };
-    assert.notEqual(scrubEvent(chain(local, { type: 'Error', value: 'Unable to preload CSS for https://www.ifclite.com/app.css' })), null);
-    assert.notEqual(scrubEvent(chain({ type: 'Error', value: 'Saving the model failed' }, local)), null);
+    assert.notEqual(scrubEvent(chain(localCss, { type: 'Error', value: 'Unable to preload CSS for https://www.ifclite.com/app.css' })), null);
+    assert.notEqual(scrubEvent(chain({ type: 'Error', value: 'Saving the model failed' }, localCss)), null);
     assert.notEqual(scrubEvent(chain({ type: 'TypeError', value: 'Importing a module script failed.' }, { type: 'Error', value: 'Saving the model failed' })), null);
-    assert.equal(scrubEvent(chain(local, { type: 'TypeError', value: 'Importing a module script failed.' })), null);
+    assert.equal(scrubEvent(chain(localCss, { type: 'TypeError', value: 'Importing a module script failed.' })), null);
   });
 
   it('carries a prefixed identity on an entry with no type at all, and not on an application type (#13983 review)', () => {
@@ -1186,23 +1216,18 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
   });
 
   it('drops an exception list only when every entry is noise, whichever arm matches it (#13983 review)', () => {
-    const chain = (...entries: Array<{ type: string; value: string }>): CaptureEvent => ({
-      event: '$exception',
-      properties: { $exception_list: entries.map((entry) => ({ ...entry, mechanism: { handled: false } })) },
-    });
-    const local = { type: 'Error', value: 'Unable to preload CSS for http://localhost/app.css' };
     const scriptError = { type: 'Error', value: 'Script error.' };
     const resizeLoop = { type: 'Error', value: 'ResizeObserver loop completed with undelivered notifications.' };
     const production = { type: 'ChunkLoadError', value: 'Loading chunk 7 failed.\n(error: https://www.ifclite.com/7.js)' };
     const ours = { type: 'Error', value: 'Saving the model failed' };
     // A noise arm used to drop the whole event on ANY entry it matched, taking
     // the production failure or our own error beside it along.
-    assert.notEqual(scrubEvent(chain(local, scriptError, ours)), null);
-    assert.notEqual(scrubEvent(chain(local, production, scriptError)), null);
+    assert.notEqual(scrubEvent(chain(localCss, scriptError, ours)), null);
+    assert.notEqual(scrubEvent(chain(localCss, production, scriptError)), null);
     assert.notEqual(scrubEvent(chain(scriptError, ours)), null);
     assert.notEqual(scrubEvent(chain(ours, resizeLoop)), null);
     // All noise, from any mix of arms, still drops.
-    assert.equal(scrubEvent(chain(local, scriptError)), null);
+    assert.equal(scrubEvent(chain(localCss, scriptError)), null);
     assert.equal(scrubEvent(chain(scriptError, resizeLoop)), null);
   });
 

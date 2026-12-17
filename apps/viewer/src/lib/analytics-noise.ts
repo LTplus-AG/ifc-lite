@@ -227,11 +227,12 @@ interface LoopbackChunkArm {
 }
 
 const CHUNK_URL = '(\\S{1,2048})';
-// Whitespace and the `Other` categories (control, format such as a zero-width
-// space, private use, unassigned), which `new URL()` strips, skips or maps
-// away: a URL or chunk id carrying one is not what the loader wrote. The
-// patterns built from it are Unicode-aware (`u`).
-const INVISIBLE = '\\s\\p{C}';
+// Whitespace, the `Other` categories (control, format such as a zero-width
+// space, private use, unassigned) and default-ignorable code points (a
+// combining grapheme joiner, variation selectors), which `new URL()` strips,
+// skips or maps away: a URL or chunk id carrying one is not what the loader
+// wrote. The patterns built from it are Unicode-aware (`u`).
+const INVISIBLE = '\\s\\p{C}\\p{Default_Ignorable_Code_Point}';
 // A webpack chunk id is a number or a chunk NAME, and names may contain
 // spaces or colons (`admin:reports`). So it may not swallow a line, a URL or
 // an earlier failure ahead of the one webpack wrote, its characters are
@@ -289,9 +290,16 @@ const hasBalancedParentheses = (text: string): boolean => {
 };
 
 // An explicit `http(s)://` authority: `https:localhost/app.css` parses alone
-// with a loopback host, but a browser resolves it against the page. Visible
-// characters only, for the page URL too: `new URL()` would drop the rest.
-const HTTP_AUTHORITY = new RegExp(`^https?://(?![/\\\\])[^${INVISIBLE}]+$`, 'iu');
+// with a loopback host, but a browser resolves it against the page. The host is
+// plain ASCII (a name or a bracketed IPv6 literal, then an optional port), as
+// every loopback host is: `new URL()` folds a full-width, percent-encoded or
+// invisible-marked host into `localhost`. The rest is visible characters only,
+// for the page URL too. No `i` flag: with `u` it folds `ſ` and the Kelvin sign
+// into `[a-z]`, and `new URL()` folds them the same way.
+const HTTP_AUTHORITY = new RegExp(
+  `^[Hh][Tt][Tt][Pp][Ss]?://(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?(?:[/?#][^${INVISIBLE}]*)?$`,
+  'u',
+);
 
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
   if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;

@@ -142,15 +142,15 @@ export function prepareRendererAuthoredOwner<TPipeline = RenderPipeline, TDevice
     };
 }
 
-/** Validate textured owner requirements and stage through `prepareRendererAuthoredOwner`. */
-export function prepareRendererTexturedOwner<TPipeline = RenderPipeline, TDevice = GPUDevice>(
-    host: RendererOwnerHost<TPipeline, TDevice>,
+/** Validate textured owner requirements and stage through the provided `prepareAuthored` delegate. */
+export function prepareRendererTexturedOwner(
+    prepareAuthored: (parts: readonly MeshData[]) => { commit: () => void; dispose: () => void },
     mesh: MeshData,
 ): { commit: () => void; dispose: () => void } {
     if (!mesh.uvs || !(mesh.texture || (mesh.textureRef && mesh.textureBitmap))) {
         throw new Error('A new textured owner requires an image and UVs.');
     }
-    return prepareRendererAuthoredOwner(host, [mesh]);
+    return prepareAuthored([mesh]);
 }
 
 /** Apply overlay theme updates and repaint any installed clash-pair color overrides (#5490). */

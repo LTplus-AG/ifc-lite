@@ -2722,7 +2722,7 @@ export class Renderer {
         return prepareRendererAuthoredOwner(this.ownerHost(), parts);
     }
     prepareTexturedOwner(mesh: MeshData) {
-        return prepareRendererTexturedOwner(this.ownerHost(), mesh);
+        return prepareRendererTexturedOwner((parts) => this.prepareAuthoredOwner(parts), mesh);
     }
     private ownerHost() {
         return {

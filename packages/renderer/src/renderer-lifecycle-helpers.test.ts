@@ -16,6 +16,7 @@ import {
     type RendererThemeHost,
     type RendererTileLayerHost,
 } from './renderer-lifecycle-helpers.js';
+import { Renderer } from './renderer.js';
 import { DEFAULT_OVERLAY_THEME, type OverlayTheme } from './overlay-theme.js';
 
 function fakeMeshData(extra: Partial<MeshData> = {}): MeshData {
@@ -246,9 +247,32 @@ describe('renderer-lifecycle-helpers', () => {
         };
 
         assert.throws(
-            () => prepareRendererTexturedOwner(host, fakeMeshData()),
+            () => prepareRendererTexturedOwner((parts) => prepareRendererAuthoredOwner(host, parts), fakeMeshData()),
             /requires an image and UVs/,
         );
+
+        // Polymorphic subclass override on Renderer.prepareAuthoredOwner must still be invoked by prepareTexturedOwner.
+        let overrideCalls = 0;
+        let receivedParts: readonly MeshData[] | null = null;
+        const customHandle = { commit: () => {}, dispose: () => {} };
+        class CustomRenderer extends Renderer {
+            override prepareAuthoredOwner(parts: readonly MeshData[]) {
+                overrideCalls++;
+                receivedParts = parts;
+                return customHandle;
+            }
+        }
+        const subclass: CustomRenderer = Object.create(CustomRenderer.prototype);
+        assert.throws(() => subclass.prepareTexturedOwner(fakeMeshData()), /requires an image and UVs/);
+        assert.equal(overrideCalls, 0, 'invalid textured mesh must throw before invoking subclass override');
+
+        const texturedMesh = fakeMeshData({
+            uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+            texture: { rgba: new Uint8Array([255, 255, 255, 255]), width: 1, height: 1, repeatS: true, repeatT: true },
+        });
+        assert.equal(subclass.prepareTexturedOwner(texturedMesh), customHandle);
+        assert.equal(overrideCalls, 1, 'prepareTexturedOwner must dispatch polymorphically through prepareAuthoredOwner');
+        assert.deepEqual(receivedParts, [texturedMesh]);
 
         const staged = prepareRendererAuthoredOwner(host, [fakeMeshData()]);
         staged.commit();

@@ -987,3 +987,26 @@ fn issue_6940_rectangular_merge_preserves_small_gaps_and_steps() {
 
 #[path = "opening_merge_fixture_tests.rs"]
 mod opening_merge_fixture_tests;
+
+
+/// #13373. The depth axis has mixed signs. Projecting only the two
+/// diagonal corners misses both extrema, and the off-centre opening
+/// needs different distances to reach the wall's opposite faces.
+#[test]
+fn oblique_opening_reaches_both_projected_faces_in_either_direction_13373() {
+    let router = GeometryRouter::new();
+    let dir = Vector3::new(0.6, -0.8, 0.);
+    for direction in [dir, -dir] {
+        let (lo, hi) = router.extend_opening_along_direction(
+            Point3::new(-0.025, -0.125, -1.25),
+            Point3::new(0.225, 0.125, 1.25),
+            Point3::new(-1., -0.5, -1.5),
+            Point3::new(1., 0.5, 1.5),
+            direction,
+        );
+        // Wall projects to [-1, 1], opening to [-0.115, 0.235].
+        // The two shifts include the 20 micrometre coplanarity pad.
+        assert!((lo - Point3::new(-0.556012, -0.737016, -1.25)).norm() < 1e-12, "{lo:?}");
+        assert!((hi - Point3::new(0.684012, 0.833016, 1.25)).norm() < 1e-12, "{hi:?}");
+    }
+}

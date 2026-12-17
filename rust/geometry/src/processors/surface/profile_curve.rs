@@ -30,7 +30,7 @@ impl SurfaceOfLinearExtrusionProcessor {
 
         // Only arbitrary profiles store a curve at slot 2. For parametric
         // profiles it is the local placement, applied by ProfileProcessor.
-        let kind = profile.ifc_type;
+        let kind = &profile.ifc_type;
         let curve_slot = if kind.is_subtype_of(IfcType::IfcArbitraryOpenProfileDef) {
             slot::IfcArbitraryOpenProfileDef::CURVE
         } else if kind.is_subtype_of(IfcType::IfcArbitraryClosedProfileDef) {

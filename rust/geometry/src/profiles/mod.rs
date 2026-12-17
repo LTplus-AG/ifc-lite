@@ -2,8 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Profile Processors - Handle all IFC profile types
-//!
 //! Dynamic profile processing for parametric, arbitrary, and composite profiles.
 
 use crate::profile::Profile2D;

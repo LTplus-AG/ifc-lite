@@ -38,6 +38,14 @@ function ext(id: string, version = '1.0.0', caps: string[] = ['model.read']): Fl
 }
 
 describe('validateFlavor', () => {
+  it('fills omitted collections without overwriting saved settings (#13375)', () => {
+    const { schemaVersion, id, name, createdAt, updatedAt, extensions } = baseFlavor();
+    const wire = { schemaVersion, id, name, createdAt, updatedAt, extensions };
+    expect(validateFlavor(wire)).toEqual({ ok: true, value: baseFlavor() });
+    const settings = { theme: 'dark' };
+    expect(validateFlavor({ ...wire, settings })).toEqual({ ok: true, value: { ...baseFlavor(), settings } });
+  });
+
   it('accepts a minimal valid flavor', () => {
     const r = validateFlavor(baseFlavor());
     expect(r.ok).toBe(true);

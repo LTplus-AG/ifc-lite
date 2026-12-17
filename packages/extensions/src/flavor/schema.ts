@@ -9,6 +9,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §1.
  */
 
+import { withFlavorDefaults, type WireFlavor } from './wire-flavor.js';
 import type { Flavor, FlavorExtension } from './types.js';
 import type { ValidationError, ValidationResult } from '../types.js';
 
@@ -25,22 +26,8 @@ export function validateFlavor(input: unknown): ValidationResult<Flavor> {
     return fail('', 'type_mismatch', 'Flavor must be a JSON object.');
   }
   if (!flavorFields(input, errors)) return { ok: false, errors };
-  // The wire format permits omissions. Downstream consumers require these collections.
-  return {
-    ok: true,
-    value: {
-      ...input,
-      lenses: input.lenses ?? [],
-      savedQueries: input.savedQueries ?? [],
-      keybindings: input.keybindings ?? [],
-      layout: input.layout ?? { state: {} },
-      settings: input.settings ?? {},
-    },
-  };
+  return { ok: true, value: withFlavorDefaults(input) };
 }
-
-type Defaulted = 'lenses' | 'savedQueries' | 'keybindings' | 'layout' | 'settings';
-type WireFlavor = Omit<Flavor, Defaulted> & Partial<Pick<Flavor, Defaulted>>;
 
 function flavorFields(obj: Record<string, unknown>, errors: ValidationError[]): obj is Record<string, unknown> & WireFlavor {
   if (obj.schemaVersion !== 1) {

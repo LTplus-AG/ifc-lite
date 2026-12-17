@@ -15,123 +15,22 @@ import { RendererGpuTessellation } from './renderer-gpu-tessellation.js';
  * the Renderer constructs are reached through `point-cloud-support.ts`.
  */
 
-export { WebGPUDevice, ADAPTER_REQUEST_TIMEOUT_MS, prewarmAdapterWithTimeout, requestAdapterWithTimeout } from './device.js';
-export type { AdapterInfoSnapshot } from './device.js';
-export { RenderPipeline } from './pipeline.js';
-export { Camera } from './camera.js';
-// The MEASURED surface `getScene()` publishes — see its docs.
-export type { SceneContents, SceneInstancedPiece } from './scene-contents.js';
-export { decodeSceneSnapshot, sceneSnapshotPolicyCompatible, type CompactSnapshotSource, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot, type SceneSnapshotCompactPage } from './scene-snapshot.js'; export { encodeSceneSnapshot, encodeSceneSnapshotInSlices } from './scene-snapshot-encode.js';
-export { reorderSnapshotPieces } from './scene-snapshot-batches.js';
-export { appearanceSourceTriangle, expandAppearanceCorners, equivalentAppearanceGeometry } from './appearance-uvs.js';
-export { sameCompanionParts } from './appearance-companions.js';
-export { invertAppearancePartition, validateAppearancePartition, type AppearancePreview, type AppearanceOwner, type AppearanceToken, type AppearanceChange, type AppearancePartition, type AppearancePartitionPart } from './appearance-preview.js';
+export * from './renderer-exports.js';
 import { deferOpaqueVisibilityFrame, setFrameLeadCommands } from './opaque-visibility-pass.js';
 import type { AppearancePreview } from './appearance-preview.js';
 import { createReferenceImageManager } from './reference-image-host.js';
-export type { ReferenceImages, ReferenceImageInput, ReferenceImageHit, ReferenceCorners } from './reference-image-types.js';
 import { CanvasCssSize, MAX_DRAWING_BUFFER_PIXEL_RATIO, measureDrawingBuffer, resizeRendererViewport } from './renderer-viewport.js';
 import { flushMeshUniforms } from './mesh-uniform-arena.js';
-export type { ProjectionMode } from './camera-state.js';
-export type { InteractionMode } from './camera-controls.js';
-export { pickFitPolicy } from './camera-fit-policy.js';
-export type { FitPolicy, FitPolicyKind, Bounds3, PickFitPolicyOptions } from './camera-fit-policy.js';
-// `Scene` is NOT exported: an exported class republishes every method `SceneContents` above just froze.
-export { Picker } from './picker.js';
-export { MathUtils } from './math.js';
-// The orthonormal camera basis `MathUtils.lookAt` renders through, exposed so
-// that a consumer which has to reconstruct the on-screen frame outside the
-// renderer derives it from the same substitution the picture used, instead of
-// recomputing `cross(forward, up)` and inventing its own answer for a
-// degenerate `up` (#2467 made this call inside the package; the Cesium overlay
-// is the same situation from outside it).
-export { viewBasis } from './math.js';
-export { SectionPlaneRenderer } from './section-plane.js';
-// `Section2DOverlayRenderer` is NOT exported: `Renderer.setLineOverlay` and the section cap drive it from inside. Its types below stay published.
-
-// IfcAnnotation overlay pipelines (3D world-space). Self-contained — caller
-// passes a GPUDevice + presentation format and invokes `.render(pass, viewProj)`
-// from inside an RGBA-blended pass. See packages/renderer/src/symbolic-overlay-pipelines.ts.
-export {
-  SymbolicFillPipeline,
-  SymbolicTextPipeline,
-  type SymbolicFillInput,
-  type SymbolicTextInput,
-} from './symbolic-overlay-pipelines.js';
-export { SymbolicTextAtlas } from './symbolic-text-atlas.js';
-
-// Section cap styling (hatch pattern ids + default colours). The cap itself
-// is now rendered by Section2DOverlayRenderer's fill pass; this module just
-// holds the styling primitives shared with the store and UI.
-export * from './renderer-exports.js';
-export * from './types.js';
-export type { OverlayTheme, Rgba as OverlayThemeRgba } from './overlay-theme.js';
-export { DEFAULT_OVERLAY_THEME } from './overlay-theme.js';
 import { DEFAULT_OVERLAY_THEME, type OverlayTheme } from './overlay-theme.js';
-export type { Ray, Vec3, Intersection } from './raycaster.js';
-export type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from './snap-detector.js';
-export type { ScreenCornerSnapOptions, ScreenCornerCandidate } from './snap-screen-corners.js';
-export type { ScreenCornerMarkers } from './screen-corner-markers.js';
-export type { SourceCurveIdentity, SourceSnapCurve } from './source-curve-snap.js';
-
-// Extracted manager classes. `PickingManager` is NOT exported: its constructor
-// takes the now-internal `Scene`, so nobody outside could build one anyway.
-export type { PointPickProvider } from './picking-manager.js';
-export { resolveContributionThresholdPx, projectedAabbRadiusPx } from './contribution-cull.js';
-export type { ContributionCullOptions, CullCameraState } from './contribution-cull.js';
-export { chunkCellKey, bucketBaseKeyFor, DEFAULT_CHUNK_CELL_SIZE } from './chunk-grid.js';
-export type { SpatialChunkingConfig, ChunkAnchorSource } from './chunk-grid.js';
-export { resolveDrawStreamConfig, DEFAULT_DRAW_STREAM_CONFIG, DRAW_STREAM_CONFIG_KEYS, type DrawStreamConfig, type DrawStreamOverrides } from './draw-stream-config.js';
-export { selectEvictions, MIN_EVICTION_AGE_FRAMES } from './residency.js';
-export type { ResidencyShell, ColdGeometryProvider } from './residency.js';
-export { simplifyIndicesByClustering, lodCellSizeForBounds, LOD_MIN_TRIANGLES, LOD_CELL_FRACTION } from './lod-simplify.js';
-export { quantizeInterleaved, octEncode, octDecode, QUANT_STEP, MAX_QUANT_EXTENT, QUANT_BYTES_PER_VERTEX } from './quantize.js';
-export type { QuantizedVertexData } from './quantize.js';
-export { sumResidentGpuBytes } from './render-stats.js'; export type { RendererColorFrame } from './renderer-color-readback.js';
-
-// The hide/isolate rule and its change detection, shared with consumers that
-// render the model outside this package's pipeline (the Cesium world view,
-// #2578) and so must reach the same verdict the viewport does.
-export { isEntityVisible } from './entity-visibility.js';
-// Alpha constants the Cesium world view must match, since it renders the model
-// through its own glTF pipeline rather than this one (#2591).
-export { DEFAULT_GHOST_ALPHA, OPAQUE_ALPHA_CUTOFF } from './overlay-routing.js';
-export { DEFAULT_MIN_CAST_ALPHA } from './shadow-occluders.js';
-export { VisibilityEpochTracker } from './visibility-epoch.js';
-export type { FrameStats, ResidentGpuBytes } from './render-stats.js'; export type { RenderTargetBytes } from './render-target-bytes.js'; // GPU timing is opt-in (#6975).
-export { decideTimingMode, passDurationsMs, frameTotalMs, aggregateFrameTimings } from './frame-timing.js';
-export type { TimingMode, TimingModeRequest, PassTimingSample, FrameTimingReport } from './frame-timing.js';
-export { computeDurationStats, nsToMs, isNegativeDelta } from './frame-timing-stats.js';
-export type { DurationStats } from './frame-timing-stats.js';
-export { GpuFrameTimingRecorder, hasTimestampQueryFeature } from './frame-timing-gpu.js';
-export { createCpuFrameTicker } from './frame-timing-cpu.js';
-export type { CpuFrameTicker } from './frame-timing-cpu.js';
-export { RaycastEngine } from './raycast-engine.js';
-export type { RenderDegradationInfo } from './render-degradation.js';
-export { PointPicker, decodePickSample } from './point-picker.js';
-export type { PointPickNode, DecodedPickSample } from './point-picker.js';
-export type { PointPickSizing } from './picker.js';
-
-// Point cloud rendering (Phase 0: IFCx inline; Phase 1+: streaming LAS/LAZ).
-// The `PointCloudRenderer` / `PointRenderPipeline` classes are exported by the
-// root entry only (index.ts); the types stay here for the Renderer's methods.
-export * from './gaussian/gaussian-public.js';
 import { GaussianSplatLayer, type GaussianSplatApi } from './gaussian/gaussian-splat-layer.js';
 import { unionBounds } from './gaussian/gaussian-frame.js';
-export type {
-    PointCloudAssetHandle,
-    PointCloudRenderOptions,
-    PointColorMode,
-    PointSizeMode,
-    ResolvedSectionPlane as PointResolvedSectionPlane,
-} from './pointcloud/point-cloud-renderer.js';
-export type {
-    PointCloudChunkInput,
-    PointCloudNode,
-    PointCloudNodeMeta,
-} from './pointcloud/point-cloud-node.js';
-export type { GpuUploadOutcome } from './gpu-upload-guard.js';
-export type { DeviceRecoveryFailureReason, DeviceRecoveryOmission, DeviceRecoveryResult } from './device-recovery.js';
+import {
+    applyRendererOverlayTheme,
+    prepareRendererAuthoredOwner,
+    prepareRendererTexturedOwner,
+    replaceRendererExternalTileLayer,
+    teardownRendererResources,
+} from './renderer-lifecycle-helpers.js';
 import { modelPlacementBounds, sceneMeshBounds } from './model-placement-bounds.js';
 import { configureRendererGpuTiming, readRendererGpuTiming, releaseRendererGpuTiming, beginRendererGpuTiming, renderPassTimestampWrites, submitRendererGpuTiming } from './renderer-frame-timing.js';
 import { WebGPUDevice, type AdapterInfoSnapshot } from './device.js';
@@ -139,7 +38,6 @@ import { RenderPipeline } from './pipeline.js';
 import { ensureMeshUniform } from './mesh-uniform-resources.js';
 import { Camera } from './camera.js';
 import { Scene } from './scene.js';
-import { remapOverrideColors } from './scene-derived-batches.js';
 import type { SceneContents } from './scene-contents.js';
 import { Picker } from './picker.js';
 import { FrameDepthProbe } from './frame-depth-probe.js';
@@ -2821,11 +2719,19 @@ export class Renderer {
 
     /** Stage one new owner; borrowed mesh buffers must remain immutable until disposal. */
     prepareAuthoredOwner(parts: readonly MeshData[]) {
-        if (this.deviceLost || !this.device.isInitialized() || !this.pipeline) throw this.deviceLost ? rendererDeviceLostError() : new Error('Renderer is not initialized.');
-        const prepared = this.scene.prepareAuthoredOwner(parts, this.device.getDevice(), this.pipeline);
-        return { commit: () => { prepared.commit(); this.refreshPlacementBounds(); this.invalidateBVHCache(); this.requestRender(); }, dispose: prepared.dispose };
+        return prepareRendererAuthoredOwner(this.ownerHost(), parts);
     }
-    prepareTexturedOwner(mesh: MeshData) { if (!mesh.uvs || !(mesh.texture || (mesh.textureRef && mesh.textureBitmap))) throw new Error('A new textured owner requires an image and UVs.'); return this.prepareAuthoredOwner([mesh]); }
+    prepareTexturedOwner(mesh: MeshData) {
+        return prepareRendererTexturedOwner((parts) => this.prepareAuthoredOwner(parts), mesh);
+    }
+    private ownerHost() {
+        return {
+            deviceLost: this.deviceLost, device: this.device, pipeline: this.pipeline, scene: this.scene,
+            refreshPlacementBounds: () => this.refreshPlacementBounds(),
+            invalidateBVHCache: () => this.invalidateBVHCache(),
+            requestRender: () => this.requestRender(),
+        };
+    }
 
     getAppearancePreview(): AppearancePreview {
         if (!this.pipeline) throw new Error('Renderer must be initialized before previewing appearance');
@@ -2848,7 +2754,14 @@ export class Renderer {
      * which rebuilds on the next settled frame.
      */
     setDrawStreamConfig(config: Readonly<DrawStreamConfig>): void { this.drawStream.configure(config); this.scene.setDrawStreamArena(config.arena); this.requestRender(); }
-    setExternalTileLayer(layer: ExternalTileLayer | null): void { if (layer && this.parkedPipeline) void this.setLiveRendering(false); if (this.externalTileLayer && this.externalTileLayer !== layer) this.externalTileLayer.destroy(); this.externalTileLayer = layer; this.scene.setExternalGpuBytesProvider(layer ? () => layer.getResidentGpuBytes() : null); this.requestRender(); }
+    setExternalTileLayer(layer: ExternalTileLayer | null): void {
+        replaceRendererExternalTileLayer({
+            getCurrent: () => this.externalTileLayer, setCurrent: (next) => { this.externalTileLayer = next; },
+            getParkedPipeline: () => this.parkedPipeline, scene: this.scene,
+            setLiveRendering: (enabled) => this.setLiveRendering(enabled),
+            requestRender: () => this.requestRender(),
+        }, layer);
+    }
     getExternalTileLayer(): ExternalTileLayer | null { return this.externalTileLayer; }
 
     /**
@@ -2935,17 +2848,10 @@ export class Renderer {
     setOverlayTheme(theme: OverlayTheme): void {
         const previous = this.overlayTheme;
         this.overlayTheme = theme;
-        this.pipeline?.selectionColorUniform.update(theme.selection);
-        this.overlays.setTheme(theme);
-        // Clash-pair tints already uploaded to the entity colour table must
-        // follow a theme change as the other clash overlays do (#5490).
-        const installed = this.scene.getColorOverrides();
-        const repainted = installed && remapOverrideColors(installed, [[previous.clashA, theme.clashA], [previous.clashB, theme.clashB]]);
-        const device = this.getGPUDevice();
-        if (repainted && device && this.pipeline) {
-            this.scene.setColorOverrides(repainted, device, this.pipeline);
-            this.requestRender();
-        }
+        applyRendererOverlayTheme({
+            previous, theme, getPipeline: () => this.pipeline, overlays: this.overlays, scene: this.scene,
+            getGPUDevice: () => this.getGPUDevice(), requestRender: () => this.requestRender(),
+        });
     }
 
     /**
@@ -3161,71 +3067,36 @@ export class Renderer {
      * and `initOnce()`, tearing down the previous init before building its own.
      */
     private teardown(clearScene: boolean = true): void {
-        // Nothing below survives this call, so `whenReady()` / `isReady()` must
-        // go back to waiting. Set first: every release below is synchronous, but
-        // the flag is what a caller holding a live reference actually reads.
         this.ready = false; cancelRendererColorFrame(this);
-
-        // Scene mesh GPU buffers
-        if (clearScene) {
-            this.scene.clear();
-            // Re-arm the section-bounds diagnostic log for the next model.
-            this._loggedSectionBounds = false;
-        }
-
-        releaseRendererGpuTiming(this);
-        this._selectionHighlight.clear(); // borrowed uniform slots, never source geometry
-        this.liveTicket++; this.parkedPipeline?.destroy(); this.parkedPipeline = null;
-        this.notifyLiveExit();
-        this.pipeline?.destroy();
-        this.pipeline = null; this.gpuTessellation.reset();
-        cancelDeferredQuantizedProbe(this.recoveryHost());
-        this.scene.setQuantizedBatches(false);
-
-        // Picker GPU resources. The manager holds its own reference, so clear
-        // that too — otherwise its `if (!this.picker) return null` guard keeps
-        // pointing at a destroyed picker and a stray click still drives dead
-        // GPU resources (#1901).
-        this.picker?.destroy(); this.picker = null; this.pickerReady = false; this.pickingManager.setPicker(null);
-        this.depthProbe?.destroy(); this.depthProbe = null;
-
-        this.postPasses?.destroy();
-        this.postPasses = null;
-        this.rasterResolve?.destroy();
-        this.rasterResolve = null;
-        this.hoverMeshes.release(); this.hoverBatches.clear();
-        this.skyPass?.destroy();
-        this.skyPass = null;
-        this.shadowPass?.destroy();
-        this.shadowPass = null;
-        this.drawStream.destroy(); this.externalTileLayer?.destroy(); this.externalTileLayer = null; this.scene.setExternalGpuBytesProvider(null); // its records, arenas, bundles and proxies belong to the old device
-
-        // Section-plane gizmo, 2D section overlay and the symbolic annotation
-        // pipelines — see RendererOverlays.destroy().
-        this.overlays.destroy();
-        this.referenceImages.destroy();
-
-        // Point cloud GPU resources
-        this.pointCloudNextHandleId = this.pointCloudRenderer?.handleIds?.current() ?? this.pointCloudNextHandleId;
-        this.pointCloudStreamEpoch++; this.pointCloudStreamEpochs.clear(); this.pointCloudRenderer?.clear(); this.pickSources.noteEmbeddedChanged([]);
-        this.pointCloudRenderer = null;
-
-        // BIM ↔ scan deviation pipeline + cached BVH GPU buffers.
-        // Done before queue.destroy() so the GPU calls inside
-        // `destroy()` still have a valid device.
-        this.deviationComputer?.destroy();
-        this.gaussianLayer.release(clearScene, this.destroyed); // upstream allocations only; never the device destroyed below
-
-        // Snap detector geometry cache
-        this.raycastEngine.clearCaches();
-
-        // Finally, release the GPU device itself. Every buffer/pipeline/texture
-        // above was created from it and has already been destroyed, so nothing
-        // will touch the device after this. Without it, an app that spins up a
-        // renderer per model keeps N live devices (and their VRAM) alive. The
-        // lost-handler excludes this retired lifetime so this is not reported
-        // as a fault. render() early-returns while the device is uninitialised.
-        this.device.destroy();
+        if (clearScene) { this.scene.clear(); this._loggedSectionBounds = false; }
+        teardownRendererResources({
+            clearScene, isDestroyed: () => this.destroyed, scene: this.scene,
+            selectionHighlight: this._selectionHighlight,
+            bumpLiveTicket: () => { this.liveTicket++; },
+            getParkedPipeline: () => this.parkedPipeline, clearParkedPipeline: () => { this.parkedPipeline = null; },
+            getPipeline: () => this.pipeline, clearPipeline: () => { this.pipeline = null; },
+            gpuTessellation: this.gpuTessellation,
+            getPicker: () => this.picker, clearPicker: () => { this.picker = null; this.pickerReady = false; },
+            pickingManager: this.pickingManager,
+            getDepthProbe: () => this.depthProbe, clearDepthProbe: () => { this.depthProbe = null; },
+            getPostPasses: () => this.postPasses, clearPostPasses: () => { this.postPasses = null; },
+            getRasterResolve: () => this.rasterResolve, clearRasterResolve: () => { this.rasterResolve = null; },
+            hoverMeshes: this.hoverMeshes, hoverBatches: this.hoverBatches,
+            getSkyPass: () => this.skyPass, clearSkyPass: () => { this.skyPass = null; },
+            getShadowPass: () => this.shadowPass, clearShadowPass: () => { this.shadowPass = null; },
+            drawStream: this.drawStream,
+            getExternalTileLayer: () => this.externalTileLayer, clearExternalTileLayer: () => { this.externalTileLayer = null; },
+            overlays: this.overlays, referenceImages: this.referenceImages,
+            getPointCloudNextHandleId: () => this.pointCloudNextHandleId,
+            setPointCloudNextHandleId: (next) => { this.pointCloudNextHandleId = next; },
+            bumpPointCloudStreamEpoch: () => { this.pointCloudStreamEpoch++; this.pointCloudStreamEpochs.clear(); },
+            getPointCloudRenderer: () => this.pointCloudRenderer, clearPointCloudRenderer: () => { this.pointCloudRenderer = null; },
+            pickSources: this.pickSources, getDeviationComputer: () => this.deviationComputer,
+            gaussianLayer: this.gaussianLayer, raycastEngine: this.raycastEngine, device: this.device,
+            releaseGpuTiming: () => releaseRendererGpuTiming(this),
+            notifyLiveExit: () => this.notifyLiveExit(),
+            cancelQuantizedProbe: () => cancelDeferredQuantizedProbe(this.recoveryHost()),
+        });
     }
 
     /**

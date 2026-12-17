@@ -1,0 +1,9 @@
+--- a/packages/renderer/src/renderer-lifecycle-helpers.ts
++++ b/packages/renderer/src/renderer-lifecycle-helpers.ts
+@@ -212,5 +212,6 @@
+     // Clear PickingManager's reference too so stray clicks cannot drive a destroyed picker (#1901).
+     host.getPicker()?.destroy();
+     host.clearPicker();
++    host.pickingManager.setPicker(null);
+     host.getDepthProbe()?.destroy();
+     host.clearDepthProbe();

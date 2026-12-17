@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the models.size === 1 guard in resolveActiveDataStore so ambiguous multi-model calls return the first map entry instead of null and fail generate-schedule.helpers.test.ts.",
+  "key": "apps/viewer/src/components/viewer/schedule/generate-schedule-helpers.ts",
+  "mutation": "tests/evidence/cleanup-p08-generate-schedule-helpers/resolve-active-store-ambiguity.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/schedule/generate-schedule.helpers.test.ts"
+}

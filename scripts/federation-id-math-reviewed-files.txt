@@ -19,7 +19,7 @@
 # Inverse or forward over ids the model's own ingest offset produced: the owner
 # is known, so the subtraction is the exact inverse of federationOffset.ts.
 5 apps/viewer/src/lib/compare/buildFingerprints.ts  # the model's own meshes and instanced maps, and its fingerprint refs; pure, handed idOffset
-1 apps/viewer/src/components/viewer/schedule/generate-schedule.ts  # the model's own meshes to local ids; pure, handed idOffset
+1 apps/viewer/src/components/viewer/schedule/z-slice-schedule-containers.ts  # the model's own meshes to local ids; pure, handed idOffset
 1 apps/viewer/src/lib/compare/saved-analysis-run-binding.ts  # a clash ref's renderer id to the express id of its named model
 2 apps/viewer/src/lib/loadReport.ts  # forward map of the model's own diagnostics product ids; toGlobalIdFromModels is map-keyed and only the model is in hand
 1 packages/export/src/ifc5-exporter.ts  # the exported model's own meshes to local ids; caller-supplied offset, no viewer store here

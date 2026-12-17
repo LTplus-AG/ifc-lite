@@ -161,6 +161,16 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     }
   });
 
+  it('uses the destination filesystem’s Unicode normalization rules for pending sidecars', () => {
+    const first = join(dir, 'é.json');
+    const second = join(dir, 'e\u0301.json');
+    const before = readdirSync(dir);
+    const same = isSameFile(first, second);
+    expect(readdirSync(dir)).toEqual(before);
+    writeFileSync(first, 'first sidecar');
+    expect(same).toBe(existsSync(second));
+  });
+
   it('honours the actual filesystem case rules for two pending outputs without leaving files', () => {
     const before = readdirSync(dir);
     expect(isSameFile(join(dir, 'Out.obj'), join(dir, 'out.obj'))).toBe(existsSync(join(dir, 'MODEL.IFC')));

@@ -292,7 +292,8 @@ export async function flowCommand(args: string[]): Promise<void> {
   }
   // FileTrackingStore resolves its path lexically before following links.
   const destinations = {
-    '--checkpoint': checkpointPath, '--next-checkpoint': sub === 'resume' ? nextCheckpoint : undefined,
+    '--checkpoint': sub === 'resume' || reviewsAhead ? checkpointPath : undefined,
+    '--next-checkpoint': sub === 'resume' && reviewsAhead ? nextCheckpoint : undefined,
     '--out': out, '--tracking': hasFlag(args, '--no-tracking') ? undefined : resolve(trackingPath),
   };
   guardOutputs([graphPath, modelPath], destinations);

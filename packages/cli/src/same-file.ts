@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdtempSync, readlinkSync, realpathSync, rmdirSync, statSync, type BigIntStats } from 'node:fs';
+import { mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmdirSync, statSync, type BigIntStats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fatal, getFlag } from './output.js';
 
@@ -22,33 +22,50 @@ export function isSameFile(a: string, b: string): boolean {
   const left = realPath(a);
   const right = realPath(b);
   if (left === right) return true;
-  if (basename(left).toLowerCase() !== basename(right).toLowerCase()) return false;
+  const firstName = basename(left);
+  const secondName = basename(right);
+  // Cheap rejection only for ASCII. Filesystems may fold Unicode case or
+  // canonical equivalents differently from JavaScript (#13789).
+  if (/^\p{ASCII}*$/u.test(firstName + secondName) && firstName.toLowerCase() !== secondName.toLowerCase()) return false;
   const parent = dirname(left);
   if (parent !== dirname(right)) {
     const first = identity(parent);
     const second = identity(dirname(right));
     if (!first || !second || !first.ino || first.dev !== second.dev || first.ino !== second.ino) return false;
   }
-  if (basename(left) === basename(right)) return true;
+  if (firstName === secondName) return true;
   // On a case-insensitive directory both spellings of an existing leaf
   // would have resolved. Avoid probing (or needing write access) here.
   if (Boolean(x) !== Boolean(y)) return false;
-  return ignoresCase(parent);
+  return equivalentNames(parent, firstName, secondName);
 }
 
-/** Only needed for two prospective names differing by case. Probe the
- * destination directory itself: different volumes can have different rules.
- * Never touch either proposed output, even temporarily. */
-function ignoresCase(parent: string): boolean {
+/**
+ * Test the actual spellings in a private directory on the destination volume.
+ * No proposed output is opened. If we cannot prove them distinct, refuse.
+ */
+function equivalentNames(parent: string, first: string, second: string): boolean {
   let probe: string;
   try {
-    probe = mkdtempSync(join(parent, '.ifc-lite-A-'));
+    probe = mkdtempSync(join(parent, '.ifc-lite-'));
   } catch {
-    // swallow-ok: unable to establish that the two outputs are distinct
+    // swallow-ok: cannot probe a read-only directory
     return true;
   }
+  const leaf = join(probe, first);
   try {
-    return identity(join(parent, basename(probe).replace('-A-', '-a-'))) !== undefined;
+    try { mkdirSync(leaf); } catch {
+      // swallow-ok: an unsupported name cannot establish distinct outputs
+      return true;
+    }
+    try {
+      return statSync(join(probe, second), { throwIfNoEntry: false }) !== undefined;
+    } catch {
+      // swallow-ok: only a missing second name proves distinctness
+      return true;
+    } finally {
+      rmdirSync(leaf);
+    }
   } finally {
     rmdirSync(probe);
   }

@@ -32,6 +32,18 @@ pub(crate) fn fixed<K>(entity: &'static str, attribute: &'static str, slot: Slot
     Row { entity, attribute, kind: kind_name::<K>(), shape: Shape::Fixed(slot.index()) }
 }
 
+/// Some stable positions were published as SchemaSlots before their spellings
+/// were joined. Verify every resolution before treating them as fixed (#13806).
+pub(crate) fn published_fixed<K>(entity: &'static str, attribute: &'static str, slot: SchemaSlot<K>) -> Row {
+    let fixed_slot = ALL_SCHEMAS.into_iter().find_map(|s| slot.at(s)).expect("a declared position");
+    for schema in ALL_SCHEMAS {
+        let declared = names_in(schema, entity).is_some();
+        assert_eq!(slot.entity_declared_in(schema), declared);
+        assert_eq!(slot.at(schema).map(|s| s.index()), declared.then_some(fixed_slot.index()));
+    }
+    fixed(entity, attribute, fixed_slot)
+}
+
 pub(crate) fn moving<K>(entity: &'static str, attribute: &'static str, slot: SchemaSlot<K>) -> Row {
     let declared_in = ALL_SCHEMAS.map(|schema| slot.entity_declared_in(schema));
     Row { entity, attribute, kind: kind_name::<K>(), shape: Shape::Moving(slot.by_schema, declared_in) }
@@ -65,11 +77,11 @@ fn renames() -> Renames {
 
 impl Renames {
     /// Every spelling of `attribute` on `entity`: itself plus applicable aliases.
-    fn spellings(&self, entity: &str, attribute: &str) -> Vec<String> {
+    fn spellings(&self, schema: SchemaVersion, entity: &str, attribute: &str) -> Vec<String> {
         let mut out = vec![attribute.to_string()];
         for (name, aliases, entities) in &self.rows {
             let applies = entities.iter().any(|root| {
-                entity == root || ALL_SCHEMAS.iter().any(|schema| schema.is_subtype_of(entity, root))
+                entity == root || schema.is_subtype_of(entity, root)
             });
             if applies && name == attribute {
                 out.extend(aliases.iter().cloned());
@@ -92,10 +104,10 @@ fn every_slot_matches_every_schemas_attribute_names() {
     let renames = renames();
     let mut moving_rows = 0usize;
     for Row { entity, attribute, kind: _, shape } in table() {
-        let spellings = renames.spellings(entity, attribute);
-        let matches = |name: &str| spellings.iter().any(|s| s == name);
         let mut claimed: Vec<Option<usize>> = Vec::new();
         for (ordinal, schema) in ALL_SCHEMAS.into_iter().enumerate() {
+            let spellings = renames.spellings(schema, entity, attribute);
+            let matches = |name: &str| spellings.iter().any(|s| s == name);
             let names = names_in(schema, entity);
             let claim = match &shape {
                 Shape::Fixed(index) => Some(*index),
@@ -180,7 +192,7 @@ fn every_declared_attribute_has_a_slot_at_its_position() {
                             Shape::Fixed(i) => Some(i),
                             Shape::Moving(by, _) => (by[ordinal] != ABSENT).then_some(by[ordinal] as usize),
                         };
-                        at == Some(index) && renames.spellings(express, row.attribute).iter().any(|s| s == name)
+                        at == Some(index) && renames.spellings(schema, express, row.attribute).iter().any(|s| s == name)
                     })
                     .count();
                 assert_eq!(covering, 1, "{entity}.{name} at {index} in {schema:?}");
@@ -295,15 +307,21 @@ fn image_texture_url_reference_reads_per_schema() {
 /// before that position. Approval fields instead moved within the record.
 #[test]
 fn renamed_slots_read_the_older_step_values() {
-    let axis = table()
-        .into_iter()
-        .find(|row| (row.entity, row.attribute) == ("IfcStructuralCurveConnection", "AxisDirection"))
-        .expect("a canonical axis slot");
-    let Shape::Fixed(index) = axis.shape else { panic!("AxisDirection must be stable") };
     let connection = entity("#1=IFCSTRUCTURALCURVECONNECTION('g',$,$,$,$,$,$,#7,#8);", 1);
-    assert_eq!(connection.ref_at(index), Some(8));
     let older = entity("#1=IFCSTRUCTURALCURVECONNECTION('g',$,$,$,$,$,$,#7);", 1);
-    assert_eq!(older.ref_at(index), None);
+    for axis in [slot::IfcStructuralCurveConnection::AXIS_DIRECTION, slot::IfcStructuralCurveConnection::AXIS] {
+        for schema in ALL_SCHEMAS {
+            let direction = axis.at(schema).expect("axis position");
+            if schema == SchemaVersion::Ifc2x3 {
+                assert_eq!(older.ref_at(direction), None);
+            } else {
+                assert_eq!(connection.ref_at(direction), Some(8));
+            }
+        }
+    }
+    assert_eq!(slot::IfcActionRequest::IDENTIFICATION.at(SchemaVersion::Ifc2x3).unwrap().index(), 5);
+    assert_eq!(slot::IfcActionRequest::REQUEST_ID.at(SchemaVersion::Ifc4).unwrap().index(), 5);
+    assert_eq!(slot::IfcExternallyDefinedSymbol::IDENTIFICATION.index(), 1);
 
     let approval = entity("#1=IFCAPPROVAL('desc',#9,'approved','final','qualified','name','id');", 1);
     for (field, expected) in [

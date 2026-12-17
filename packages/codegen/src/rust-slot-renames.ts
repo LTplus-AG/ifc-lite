@@ -16,6 +16,8 @@ export interface AttributeRenameRow {
   readonly aliases: readonly string[];
   /** The entities (and all their subtypes) the row applies to. */
   readonly entities: readonly string[];
+  /** Both spellings already shipped as SchemaSlot constants. */
+  readonly publishedSchemaSlots?: boolean;
 }
 
 export interface RenameTable {
@@ -40,9 +42,10 @@ export function parseRenames(json: unknown): RenameTable {
 function parseRows(section: string, rows: unknown): AttributeRenameRow[] {
   if (!Array.isArray(rows)) throw new Error(`attribute-renames.json: "${section}" must be an array`);
   return rows.map((row, i) => {
-    const { name, aliases, entities } = row as Partial<AttributeRenameRow>;
+    const { name, aliases, entities, publishedSchemaSlots } = row as Partial<AttributeRenameRow>;
     if (
       typeof name !== 'string' ||
+      (publishedSchemaSlots !== undefined && typeof publishedSchemaSlots !== 'boolean') ||
       !Array.isArray(aliases) ||
       aliases.length === 0 ||
       !Array.isArray(entities) ||
@@ -51,7 +54,7 @@ function parseRows(section: string, rows: unknown): AttributeRenameRow[] {
     ) {
       throw new Error(`attribute-renames.json: ${section} row ${i} needs name, aliases[] and entities[]`);
     }
-    return { name, aliases, entities };
+    return { name, aliases, entities, publishedSchemaSlots };
   });
 }
 
@@ -86,7 +89,7 @@ interface Layout {
  * its own names when it never declared the canonical spelling. */
 export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
   const key = (schema: Layout, entity: string) => `${schema.version}:${entity}`;
-  const result = new Map<string, Map<string, string>>();
+  const result = new Map<string, Map<string, AttributeRenameRow>>();
   const scopes = [
     ...table.renames.map((row) => ({ row, moves: false, scope: renameScope(row, schemas) })),
     ...table.moves.map((row) => ({ row, moves: true, scope: renameScope(row, schemas) })),
@@ -125,6 +128,12 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
           }
           continue;
         }
+        // The slot union is keyed by entity and name. A reparented subtype
+        // using that canonical name independently cannot share this slot.
+        const outside = schemas.find((s) => !releases.includes(s) && s.names.get(entity)?.includes(row.name));
+        if (outside) {
+          throw new Error(`${what}: ${entity} also declares ${row.name} outside the rename scope in ${outside.version}`);
+        }
         const different = positions.find(({ at }) => at !== canonicalAt);
         if (!moves && different) {
           throw new Error(
@@ -135,8 +144,8 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
         moved ||= different !== undefined;
         for (const { schema } of positions) {
           const id = key(schema, entity);
-          const names = result.get(id) ?? new Map<string, string>();
-          names.set(alias, row.name);
+          const names = result.get(id) ?? new Map<string, AttributeRenameRow>();
+          names.set(alias, row);
           result.set(id, names);
         }
       }

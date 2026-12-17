@@ -231,6 +231,13 @@ describe('classifySlots (synthetic)', () => {
     expect(attr(child, 'Id')?.bySchema).toEqual([ABSENT, ABSENT, ABSENT, ABSENT, 1]);
   });
 
+  it('rejects an unrelated canonical name on a reparented subtype (#13806)', () => {
+    const latest = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Identification : IfcLabel;');
+    expect(() => classifySlots(input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] }], moves: [],
+    }, () => true)).toThrow(/IfcThing also declares Identification outside the rename scope/);
+  });
+
   it('the entity filter keeps entities outside the IfcType universe out', () => {
     const only = classifySlots(input('Ifc4x3', NEW), [], NO_RENAMES, (n) => n === 'IfcNewer');
     expect(only.map((e) => e.name)).toEqual(['IfcNewer']);
@@ -295,7 +302,7 @@ describe('committed schemas', () => {
   });
 
   it('stable positions are what the geometry readers index today', () => {
-    expect(attr(entities.get('IfcProject'), 'UnitsInContext')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref' });
+    expect(attr(entities.get('IfcProject'), 'UnitsInContext')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref', publishedAliases: ['AXIS'] });
     expect(attr(entities.get('IfcWallStandardCase'), 'ObjectPlacement')).toMatchObject({ index: 5, bySchema: null });
     expect(attr(entities.get('IfcProductDefinitionShape'), 'Representations')).toMatchObject({
       index: 2,
@@ -313,7 +320,7 @@ describe('committed schemas', () => {
 
   it('resolves the structural axis, IFC2X3 approvals and renamed fields (#13806)', () => {
     const axis = entities.get('IfcStructuralCurveConnection');
-    expect(attr(axis, 'AxisDirection')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref' });
+    expect(attr(axis, 'AxisDirection')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref', publishedAliases: ['AXIS'] });
     expect(attr(axis, 'Axis')).toBeUndefined();
     const approval = entities.get('IfcApproval');
     expect(attr(approval, 'Status')?.bySchema).toEqual([2, 4, 4, 4, 4]);

@@ -51,7 +51,10 @@ Subtypes that never declared the canonical name
 retain their own spelling, such as `IfcExternallyDefinedSymbol.ITEM_REFERENCE`.
 Use `renames` when all spellings have the same position. Use `moves` when at least one older
 spelling has a different position at each named root. `scripts/check-codegen-sync.mjs`
-regenerates the committed file:
+regenerates the committed file. When both Rust spellings have already shipped as
+`SchemaSlot`, set `publishedSchemaSlots` on the row to preserve their names and types.
+The older constant refers to the canonical one. Both resolve the same positions and
+only one logical slot appears in the generated test index.
 
 ```bash
 node dist/cli.js schemas/IFC4X3.exp --rust \

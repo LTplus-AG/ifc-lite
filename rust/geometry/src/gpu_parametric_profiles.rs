@@ -149,6 +149,7 @@ fn extract_basic_profile(
 #[inline]
 fn extract_i_profile(
     profile: &DecodedEntity,
+    decoder: &mut EntityDecoder,
     quality: TessellationQuality,
     seg_arc: f64,
     p: &mut [f64; 8],
@@ -180,10 +181,17 @@ fn extract_i_profile(
         }
         IfcType::IfcAsymmetricIShapeProfileDef => {
             use slot::IfcAsymmetricIShapeProfileDef as Shape;
-            let bw = f32_val(profile.real_at(Shape::BOTTOM_FLANGE_WIDTH)?);
+            // IFC2X3 inherited these two dimensions from IfcIShapeProfileDef.
+            let width = decoder
+                .slot(Shape::BOTTOM_FLANGE_WIDTH)
+                .or_else(|| decoder.slot(Shape::OVERALL_WIDTH))?;
+            let thickness = decoder
+                .slot(Shape::BOTTOM_FLANGE_THICKNESS)
+                .or_else(|| decoder.slot(Shape::FLANGE_THICKNESS))?;
+            let bw = f32_val(profile.real_at(width)?);
             let d = f32_val(profile.real_at(Shape::OVERALL_DEPTH)?);
             let tw = f32_val(profile.real_at(Shape::WEB_THICKNESS)?);
-            let bft = f32_val(profile.real_at(Shape::BOTTOM_FLANGE_THICKNESS)?);
+            let bft = f32_val(profile.real_at(thickness)?);
             let top_w = f32_val(profile.real_at(Shape::TOP_FLANGE_WIDTH)?);
             let tft = f32_val(profile.real_at(Shape::TOP_FLANGE_THICKNESS).unwrap_or(bft));
             if !all_f32_pos(&[bw, d, tw, bft, top_w, tft])
@@ -345,7 +353,7 @@ pub(super) fn extract_parametric_spec(
     let seg_arc = quality.profile_arc_segments(6, 2) as f64;
     let mut p = [0.0f64; 8];
     let kind = extract_basic_profile(profile, seg_circle, seg_arc, &mut p)
-        .or_else(|| extract_i_profile(profile, quality, seg_arc, &mut p))
+        .or_else(|| extract_i_profile(profile, decoder, quality, seg_arc, &mut p))
         .or_else(|| extract_other_steel_profile(profile, quality, seg_arc, &mut p))?;
     let pos_2d = read_profile_pos_2d(profile, decoder)?;
     let params = p.map(|v| v as f32);

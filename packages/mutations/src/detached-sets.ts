@@ -16,26 +16,26 @@ export function attached<T extends { name: string; globalId?: string; predefined
 ): T[] {
   const rows = masks.get(id);
   if (!rows) return sets;
-  const selected = new Set([...rows.values()].filter(row => row.kind === kind).map(row => row.globalId));
-  let original: Set<string> | undefined;
-  return sets.filter(({ name, globalId, predefined }) => {
-    if (predefined || !globalId) return true;
-    if (rows.has(detachKey({ kind, name, globalId }))) return false;
-    // A live extractor can report a native rename after the detach. Like STEP,
-    // require the original pair to match before hiding a different name.
-    if (!selected.has(globalId)) return true;
-    if (!original) {
-      original = new Set<string>();
-      const seen = new Set<string>();
-      for (const set of readOriginal()) {
-        if (!set.globalId) continue;
-        // Duplicate GlobalIds cannot establish which record was renamed.
-        if (seen.has(set.globalId)) original.delete(set.globalId);
-        else if (!set.predefined && rows.has(detachKey({ kind, name: set.name, globalId: set.globalId }))) original.add(set.globalId);
-        seen.add(set.globalId);
-      }
-    }
-    return !original.has(globalId);
+  if (![...rows.values()].some(row => row.kind === kind)) return sets;
+  const sourceIds = new Set<number>();
+  const sourceGuids = new Set<string>();
+  const seen = new Set<string>();
+  // The parser preserves the native record id even if both editable fields
+  // change. Extractors without ids can only follow an unambiguous GlobalId.
+  for (const set of readOriginal()) {
+    if (!set.globalId) continue;
+    const match = !set.predefined && rows.has(detachKey({ kind, name: set.name, globalId: set.globalId }));
+    if (match && 'expressId' in set && typeof set.expressId === 'number') sourceIds.add(set.expressId);
+    if (seen.has(set.globalId)) sourceGuids.delete(set.globalId);
+    else if (match) sourceGuids.add(set.globalId);
+    seen.add(set.globalId);
+  }
+  return sets.filter(set => {
+    if (set.predefined) return true;
+    const { name, globalId } = set;
+    if (globalId && rows.has(detachKey({ kind, name, globalId }))) return false;
+    if ('expressId' in set && typeof set.expressId === 'number') return !sourceIds.has(set.expressId);
+    return !globalId || !sourceGuids.has(globalId);
   });
 }
 
@@ -80,6 +80,8 @@ export function liveJournal(rows: Mutation[], masks: DetachedSets): Mutation[] {
 }
 
 export interface DetachContext {
+  newPsets: ReadonlyMap<number, ReadonlyMap<string, { globalId?: string }>>;
+  newQsets: ReadonlyMap<number, ReadonlyMap<string, { globalId?: string }>>;
   refusePredefinedSet(id: number, name: string, action: string): void;
   sourcePropertySets(id: number): { name: string; globalId?: string; predefined?: boolean }[];
   modelId: string;
@@ -93,6 +95,10 @@ export interface DetachContext {
  * A replay can precede installation of the base extractor. */
 export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string | undefined): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
+  const created = kind === 'property' ? ctx.newPsets : ctx.newQsets;
+  if (created.get(entityId)?.get(name)?.globalId === globalId) {
+    throw new TypeError('Only source sets can be detached by GlobalId.');
+  }
   if (kind === 'property') {
     // A repeated selector must still identify a masked ordinary namesake during replay.
     const matches = ctx.sourcePropertySets(entityId).filter(set => set.name === name && set.globalId === globalId);

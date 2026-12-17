@@ -79,7 +79,9 @@ sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.
 
 Selective deletions use separate `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET`
-journal records. Upgrade readers before exchanging these journals. Older readers
+journal records. Add both cases to exhaustive `MutationType` handlers when upgrading
+to mutations 6. Selectors apply only to source sets. Selecting a locally created
+property set by its generated identifier throws before recording an edit. Upgrade readers before exchanging these journals. Older readers
 cannot replay the operation, but cannot mistake it for a name-wide deletion.
 Undo removes the selector from the replayable mutations while retaining its undo
 history. Predefined property sets remain read-only.

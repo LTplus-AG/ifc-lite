@@ -3,36 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Builds one tick's `World` from GitHub (build plan D-2).
- *
- * Request plan for a quiet repo (about 9 requests, most of them conditional
- * GETs that answer 304 between ticks):
- *   1. `main` ref, then its commit (tree), then `.github/queue-bot.yml` at
- *      that exact sha. The policy names the queue labels the query needs.
- *   2. One GraphQL query per page of labelled open PRs: head, fork flag,
- *      draft, labels, mergeability, check contexts, review threads, files,
- *      recent commits (for `Grok-Bot-Run:` trailers) and recent comments.
- *      Page one also fetches batch PRs by number and the control issue.
- *      Context pages past the first 100 are one `QueueContextsBatch` per 10
- *      heads (one head keeps `QueueContexts`). Draft and held PRs outside an
- *      active batch are not paged: readiness stops before it reads checks.
- *   3. REST: queue refs, Actions runs and jobs for each batch under test.
- *   4. Switches: `QUEUE_ENABLED`, `GROK_BOT_KILL_SWITCH`, any open `grok-bot:halt` item.
- * Rare extras: write-permission checks for new `/queue` authors, run approval for fork PRs, REST files when GraphQL
- * truncated them, and (after 1-4, capped) REST label events for a truncated label history (`label-provenance.ts`).
- *
- * Switches fail safe: an unset (404) `QUEUE_ENABLED` is report-only, while a
- * transient read error throws so the tick fails cleanly instead of flapping
- * into shadow mode; an unreadable kill switch or halt listing stays `unknown`
- * (the core treats that as on). A missing or invalid policy throws: no tick
- * runs without policy.
+ * Builds one tick's `World` from GitHub (build plan D-2): main ref + policy, paginated GraphQL PRs/contexts/control,
+ * REST refs/runs/switches (fail-safe), and rare extras (permissions, fork approvals, REST files/label events).
  */
 
 import { stagingPrefix } from '../core/plan.js';
 import { readInPart } from '../core/plan-context.js';
 import { parsePolicy } from '../core/policy.js';
-import { approvalMatters } from '../core/readiness.js';
-import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
+import type { DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
@@ -49,10 +27,11 @@ import {
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
 import { addPrNode } from './null-nodes.js';
-import { collectCommands, commentFloor, READ_HORIZON_MS, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow } from './comment-read.js';
+import { boundFloors, collectCommands, commentFloor, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow, type ExpiredCommand, type PendingCommand } from './comment-read.js';
+import { PrCopyTracker, type HoldLabelInfo } from './hold-continuity.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
-import { carryWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
+import { carryWorkflowApproval, resolveApprovalBarriers, resolveWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -70,6 +49,8 @@ export interface ReadWorldOptions {
   memory: DoMemory;
   now: Millis;
   cursor: CommandCursor;
+  /** Configured queue-bot App login (with or without `[bot]`), required to confirm bot-originated hold events (#13786). */
+  botLogin?: string;
   /** Told the policy as soon as it is read, so a read that fails later still names the control issue (#13724 review). */
   onPolicy?: (policy: QueuePolicy) => void;
   pageSize?: number;
@@ -86,12 +67,22 @@ export interface ReadWorldResult {
   requests: number;
   /** `CommandCursor.heads` for the next read (test doubles may omit it). */
   heads?: CommandCursor['heads'];
+  /** `CommandCursor.since` anchored to GitHub's HTTP Date on first boot (test doubles may omit it). */
+  since?: Millis;
   /** `CommandCursor.readAt` once this read's commands are handed over (test doubles may omit it). */
   readAt?: Millis;
   /** `CommandCursor.floors` for the next read. */
   floors?: Record<string, Millis>;
-  /** Pending commands whose comment could not be read: not applied, kept pending (#13768 review). */
-  held?: Command[];
+  /** Pending commands whose comment or author permission could not be read: not applied, kept pending (#13768, #13786). */
+  held?: PendingCommand[];
+  /** Held commands older than `READ_HORIZON_MS` (or unproven-hold refusals): marked seen and answered once (#13786). */
+  expired?: ExpiredCommand[];
+  /** Stored pending command ids confirmed deleted or edited to a non-command: retired in `seen` so re-edits cannot replay (#13786). */
+  retired?: number[];
+  /** PR numbers whose `labels` connection read without null or truncation (falls back to `!pr.readIncomplete` when omitted). */
+  labelsComplete?: ReadonlySet<number>;
+  /** Hold-label continuity snapshot per PR from GraphQL label history (#13786). */
+  holdInfo?: ReadonlyMap<number, HoldLabelInfo>;
 }
 
 export class PolicyUnavailableError extends Error {
@@ -116,17 +107,26 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  const floorOf = (t: number | 'control') => commentFloor(opts.cursor, now, t);
-  const read = await readComments(client, api, raws.windows, floorOf, policy.controlIssue, now);
+  // Earliest GraphQL Date bounds the comment cut fail-closed; on first boot anchor `since` to serverNow so same-second comments read next tick (#13786).
+  const commentNow = raws.serverNow ?? now;
+  const effectiveSince = opts.cursor.boot && raws.serverNow !== null ? raws.serverNow : opts.cursor.since;
+  const cursor: CommandCursor = effectiveSince === opts.cursor.since ? opts.cursor : { ...opts.cursor, since: effectiveSince };
+  const floorOf = (t: number | 'control') => commentFloor(cursor, commentNow, t);
   const ask = writeAccess(client, api);
+  const barrierMaintainers = await resolveApprovalBarriers(raws.windows, new Set(policy.maintainers.map((m) => m.toLowerCase())), ask);
+  const read = await readComments(client, api, raws.windows, floorOf, policy.controlIssue, commentNow, barrierMaintainers);
   const keepAnchor = new Set<number>();
   // A PR read as null keeps its record, but not its head time: its head may have moved and come back unseen (#13700).
   const heads: ReadWorldResult['heads'] = raws.incomplete ? Object.fromEntries(Object.entries(opts.cursor.heads ?? {}).map(([k, v]) => [k, { ...v, sha: '' }])) : {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
-    heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
+    if (raws.headConflict.has(raw.number)) {
+      heads[String(raw.number)] = { sha: '', at: now };
+    } else {
+      heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : (raws.observedAt.get(raw.number) ?? now) };
+    }
   }
-  const seenAt = (pr: RawPr): Millis => heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY;
+  const seenAt = (pr: RawPr): Millis => (raws.headConflict.has(pr.number) ? Number.POSITIVE_INFINITY : (heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY));
   const meta = new Map<number, PrMeta>();
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
@@ -138,24 +138,41 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const raw of raws.prs) {
     raw.comments = { nodes: [...read.fill(raw.number, raw.comments.nodes)] }; // a null the REST read accounts for blocks no approval (#13768 review)
     const state = toPrState(raw, seenAt(raw));
-    if (read.capped.has(raw.number)) state.readIncomplete = true; // too many comments to read: its commands wait (#13724 review)
+    if (read.capped.has(raw.number) || raws.headConflict.has(raw.number) || raws.holdLabelConflict.has(raw.number)) state.readIncomplete = true;
     provenance.admit(raw, state); // GraphQL or cached verdict; a truncated history waits for `resolve` below
     // REST adds to the GraphQL paths and never replaces them: a truncated REST list must not drop a workflow path GraphQL read (#13704 review).
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = [...new Set([...state.changesFiles, ...(await listFiles(client, api, raw.number))])];
-    // The approval comment is an approve command: it stands only while its maintainer author holds write. Unknown
-    // write keeps the anchor, as an unread null does (#13768 review).
-    const by = state.workflowApproval?.by;
-    const writes = by && approvalMatters(state, policy) && policy.maintainers.some((m) => m.toLowerCase() === by.toLowerCase()) ? await ask(by) : true;
-    if (writes !== true) state.workflowApproval = null;
-    if (writes === 'unread') keepAnchor.add(raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
   }
   const waits = (n: number) => readInPart(prs.find((x) => x.number === n), n, { prsIncomplete: raws.incomplete, closedPrs: raws.closed });
-  const held: Command[] = [];
-  const commands = await collectCommands(client, api, read, opts.cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits, held, ask);
+  const held: PendingCommand[] = [];
+  const expired: ExpiredCommand[] = [];
+  const retired: number[] = [];
+  const unverifiedAuthors = new Map<number, Set<string>>();
+  // HTTP Date truncates sub-seconds down (true GitHub time <= serverNow + 1s), so lower-bounding skew keeps safeguard checks fail-closed (#13786).
+  const skewMs = raws.serverNow !== null ? now - (raws.serverNow + 1_000) : 0;
+  const commands = await collectCommands(
+    client, api, read, cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits, held, ask, commentNow, expired,
+    memory, new Map(prs.map((p) => [p.number, p])), policy.labels.hold, skewMs, policy.controlIssue, retired, unverifiedAuthors, raws.holdInfo,
+  );
+  // Resolve workflow approvals after `collectCommands` so expiring/unverified/conflicted approvals cannot authorize (#13786).
+  const expiredThisTick = new Set(expired.map((c) => c.commentId));
+  const unverified = new Set([...unverifiedAuthors.keys(), ...read.conflictedIds]);
+  const identityAuthors = new Map<number, ReadonlySet<string>>(read.approvalConflictAuthors);
+  for (const [id, authors] of unverifiedAuthors) identityAuthors.set(id, new Set([...(identityAuthors.get(id) ?? []), ...authors]));
+  const identityUnverified = new Set(identityAuthors.keys());
+  for (let i = 0; i < raws.prs.length; i++) {
+    const raw = raws.prs[i];
+    if (raws.headConflict.has(raw.number)) {
+      prs[i].workflowApproval = null; prs[i].approvalUnread = true; keepAnchor.add(raw.number); continue;
+    }
+    if (await resolveWorkflowApproval(raw, prs[i], policy, seenAt(raw), ask, {
+      ranges: opts.cursor.evictedIds, floor: opts.cursor.discardedFloor, thisTick: expiredThisTick, unverified, identityUnverified, identityAuthors, approvalUnverified: read.approvalConflictedIds,
+    })) keepAnchor.add(raw.number);
+  }
   const staging = stagingPrefix(policy.queueRef.prefix);
   const queueRefs = [...(await listQueueRefs(client, api, policy.queueRef.prefix)), ...(staging ? await listQueueRefs(client, api, staging) : [])];
   const switches = await readSwitches(client, api, policy); // before the runs, whose reads stop at a floor that leaves the action reserve
@@ -172,13 +189,10 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   }
   await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
-  // A PR or the control issue read as null holds `readAt`; a PR with comments REST did not reach holds its own floor, as
-  // does one with a floor that was not read this tick (#13724 review). Only that PR waits, not the repo.
   const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
-  // A PR gone from a full read for an hour is out of the queue, and its floor is past the horizon: it is dropped.
-  const notRead = Object.entries(opts.cursor.floors ?? {}).filter(([k, at]) => !read.comments.has(Number(k)) && (raws.incomplete || at > now - READ_HORIZON_MS)).map(([k]) => Number(k));
-  const floors = Object.fromEntries([...notRead, ...read.capped].map((n) => [String(n), floorOf(n)]));
-  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, floors, readAt: unreadTarget ? opts.cursor.readAt : Math.max(opts.cursor.readAt ?? opts.cursor.since, now - READ_SKEW_MS) };
+  const floors = boundFloors(cursor.floors, read, floorOf, raws.incomplete, commentNow);
+  const labelsComplete = new Set(raws.prs.filter((p) => !raws.labelsIncomplete.has(p.number)).map((p) => p.number));
+  return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads, held, expired, retired, floors, labelsComplete, holdInfo: raws.holdInfo, since: effectiveSince, readAt: unreadTarget ? cursor.readAt : Math.max(cursor.readAt ?? cursor.since, commentNow - READ_SKEW_MS) };
 }
 
 async function readBase(client: GitHubClient, api: string): Promise<{ sha: string; tree: string }> {
@@ -210,22 +224,29 @@ interface QueriedPrs {
   incomplete: boolean; // a PR node came back null
   closed: number[]; // batch PRs whose alias read as closed or merged
   windows: CommentWindow[]; // the comment windows read, a PR's once per copy
+  serverNow: Millis | null; // earliest GitHub HTTP Date across GraphQL pages
+  observedAt: Map<number, Millis>; // conservative head-observation time per PR (page Date + 1s)
+  labelsIncomplete: Set<number>; // PRs whose labels connection had a null or hit the 50-label page cap
+  holdInfo: Map<number, HoldLabelInfo>; // merged hold-label continuity across every PR copy
+  headConflict: Set<number>; // PRs whose duplicate copies disagreed on headRefOid
+  holdLabelConflict: Set<number>; // PRs whose duplicate copies disagreed on hold-label presence
 }
 
 async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy, batchPrs: number[], opts: ReadWorldOptions): Promise<QueriedPrs> {
-  // Each PR includes check contexts, review threads, files and comments.
-  // Keep each request small enough for GitHub to resolve on an active repo.
   const pageSize = opts.pageSize ?? 5;
   const maxPages = opts.maxPages ?? Math.ceil(200 / pageSize);
   const byNumber = new Map<number, RawPr>();
+  const tracker = new PrCopyTracker();
   const windows: CommentWindow[] = [];
   let after: string | null = null;
   let incomplete = false;
+  let serverNow: Millis | null = null;
   const closed: number[] = [];
   for (let page = 0; page < maxPages; page++) {
     const query = buildWorldQuery({ labels: policy.labels.queue, extraPrs: page === 0 ? batchPrs : [], controlIssue: policy.controlIssue, firstPage: page === 0, pageSize });
-    const data: RawWorldPage = await client.graphql<RawWorldPage>(query, { owner: repo.owner, name: repo.repo, after });
-    const r = data.repository;
+    const pageRes: { data: RawWorldPage; date: number | null } = await client.graphqlWithDate<RawWorldPage>(query, { owner: repo.owner, name: repo.repo, after });
+    if (pageRes.date !== null) serverNow = serverNow === null ? pageRes.date : Math.min(serverNow, pageRes.date);
+    const r = pageRes.data.repository;
     if (!r) throw new Error(`repository ${repo.owner}/${repo.repo} not visible to the queue bot`);
     const found = r.pullRequests.nodes.filter((pr): pr is RawPr => pr !== null);
     if (found.length < r.pullRequests.nodes.length) incomplete = true;
@@ -238,12 +259,14 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
     }
     for (const pr of found) {
       addPrNode(byNumber, pr);
+      tracker.record(pr, policy.labels.hold, opts.botLogin, pageRes.date);
       windows.push({ target: pr.number, nodes: pr.comments.nodes });
     }
     if (!r.pullRequests.pageInfo.hasNextPage) break;
     after = r.pullRequests.pageInfo.endCursor;
   }
-  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, windows };
+  const { observedAt, labelsIncomplete, holdInfo, headConflict, holdLabelConflict } = tracker;
+  return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, windows, serverNow, observedAt, labelsIncomplete, holdInfo, headConflict, holdLabelConflict };
 }
 
 /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */
@@ -258,13 +281,7 @@ interface PendingContexts {
   contexts: RawContexts;
 }
 
-/**
- * Appends check contexts past the first 100, several heads per GraphQL call,
- * so `Review posted`, `PR review signal` or a failing duplicate past the first
- * page is not missed. Stops after `MAX_CONTEXT_PAGES`. A page that is missing
- * for one head leaves that head's `hasNextPage` set, which readiness treats
- * as not reported (fail closed); the other heads in the round still advance.
- */
+/** Appends check contexts past 100 in batched GraphQL calls (up to `MAX_CONTEXT_PAGES`; missing pages fail closed). */
 async function completeAllContexts(client: GitHubClient, repo: RepoRef, prs: readonly RawPr[]): Promise<void> {
   let active = pendingContexts(prs);
   for (let page = 0; page < MAX_CONTEXT_PAGES && active.length > 0; page++) {

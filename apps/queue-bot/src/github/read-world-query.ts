@@ -18,7 +18,7 @@
  *   verifies the remaining pages at the same head. A truncated file list is completed by REST in the reader.
  */
 
-import { commandVerb } from '../core/commands.js';
+import { commandLines, commandVerb } from '../core/commands.js';
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
 import { foldContexts, type RawContext } from './check-run-fold.js';
@@ -30,16 +30,14 @@ export type { RawContext } from './check-run-fold.js';
 /** The `Review posted` check: the reviewer's verdict reached the current head. */
 export const REVIEW_POSTED_CHECK = 'Review posted';
 
-/** `<!-- grok-bot-run: <id> -->` in a comment body. */
-const GROK_MARKER = /<!--\s*grok-bot-run:\s*([A-Za-z0-9._:-]{1,128})\s*-->/;
+/** `<!-- grok-bot-run: <id> -->` in a comment body (case-insensitive, matching `commands.ts`). */
+const GROK_MARKER = /<!--\s*grok-bot-run:\s*([A-Za-z0-9._:-]{1,128})\s*-->/i;
 /** `Grok-Bot-Run: <id>` trailer line in a commit message. */
 const GROK_TRAILER = /^Grok-Bot-Run:\s*([A-Za-z0-9._:-]{1,128})\s*$/im;
 /** Optional `Grok-Bot-Finding: <what it fixes>` trailer. */
 const GROK_FINDING = /^Grok-Bot-Finding:\s*(\S.{0,199})$/im;
-/** A comment that runs as `/queue approve-workflows`: its first `/queue` line, as `parseCommand` reads it (#13768 review). */
-const isApproval = (c: RawComment): boolean => !isBotComment(c) && commandVerb(c.body) === 'approve-workflows';
-/** A `/queue` command on a line of its own. */
-const QUEUE_COMMAND = /^\s*\/queue\b/m;
+/** A comment that runs as `/queue approve-workflows`: its first `/queue` line, unedited (#13768, #13786). */
+const isApproval = (c: RawComment): boolean => !isBotComment(c) && !isEditedComment(c) && commandVerb(c.body) === 'approve-workflows';
 
 export const PR_COMMENT_WINDOW = 30, CONTROL_COMMENT_WINDOW = 50; // comment-read.ts reads past them by REST (#13724)
 const PR_FIELDS = `
@@ -63,7 +61,7 @@ fragment QueuePr on PullRequest {
     pageInfo { hasPreviousPage hasNextPage }
     nodes {
       __typename
-      ... on LabeledEvent { label { name } actor { login } }
+      ... on LabeledEvent { id createdAt label { name } actor { login __typename } }
       ... on UnlabeledEvent { label { name } }
     }
   }
@@ -87,6 +85,7 @@ fragment QueueComment on IssueComment {
   body
   createdAt
   updatedAt
+  lastEditedAt
   author { login __typename }
 }`;
 
@@ -131,6 +130,9 @@ export interface RawComment {
   body: string;
   createdAt: string;
   updatedAt?: string;
+  lastEditedAt?: string | null;
+  /** True for REST-only comment rows that lack GraphQL `lastEditedAt` verification (#13786). */
+  restOnly?: true;
   author: { login: string; __typename?: string } | null;
 }
 
@@ -141,8 +143,9 @@ export interface RawContexts {
 
 export interface RawLabelEvent {
   __typename: 'LabeledEvent' | 'UnlabeledEvent';
+  id?: string; createdAt?: string;
   label: { name: string } | null;
-  actor?: { login: string } | null;
+  actor?: { login: string; __typename?: string } | null;
 }
 
 export interface RawPr {
@@ -331,7 +334,7 @@ export function grokTrailer(message: string): string | null {
 }
 
 export function isQueueCommand(body: string): boolean {
-  return QUEUE_COMMAND.test(body);
+  return commandLines(body).length > 0;
 }
 
 /**
@@ -356,11 +359,15 @@ export function isBotComment(c: RawComment): boolean {
   return c.author?.__typename === 'Bot' || c.body.includes(BOT_COMMENT_MARKER);
 }
 
-/**
- * When the current head reached GitHub: the earliest check suite on it.
- * Check suites are created by GitHub on push, so unlike commit dates this
- * cannot be set by the author. Null when no suite exists yet.
- */
+/** True when a comment was edited (including same-second via `lastEditedAt`) or has unparseable edit timestamps (#13786). */
+export function isEditedComment(c: RawComment): boolean {
+  if (c.lastEditedAt !== undefined && c.lastEditedAt !== null) return true;
+  if (c.updatedAt === undefined) return false;
+  const created = Date.parse(c.createdAt), updated = Date.parse(c.updatedAt);
+  return !Number.isFinite(created) || !Number.isFinite(updated) || updated > created;
+}
+
+/** Earliest check suite on the current head (created by GitHub on push, so unbackdateable); null when none exists yet. */
 export function headPushedAt(pr: RawPr): Millis | null {
   const commit = pr.head.nodes[0]?.commit;
   if (!commit || commit.oid !== pr.headRefOid) return null;
@@ -370,17 +377,8 @@ export function headPushedAt(pr: RawPr): Millis | null {
 }
 
 /**
- * The head a comment was made on: the current head if the comment is newer
- * than both its earliest check suite and `headSeenAt`, otherwise null (an
- * older head, or unknown). Fail-closed: a maintainer approval only binds to
- * a head that existed when they wrote it.
- *
- * Suite creation alone is not enough: it dates the commit, not the moment it
- * became this PR's head. A commit pushed elsewhere earlier (or a force-push
- * back to an older head) carries old suites, and an approval of the head in
- * between would bind to it. `headSeenAt` is when the reader first saw the PR
- * at this head (persisted across ticks); the head became the PR's head no
- * later than that, so a comment after it was made on this head.
+ * The head a comment was made on: current head iff newer than both its earliest check suite and `headSeenAt` (fail-closed:
+ * suite creation alone could belong to a prior push/force-push, while `headSeenAt` bounds when this PR reached the head).
  */
 export function headAtComment(pr: RawPr, createdAt: Millis, headSeenAt: Millis): string | null {
   const pushed = headPushedAt(pr);

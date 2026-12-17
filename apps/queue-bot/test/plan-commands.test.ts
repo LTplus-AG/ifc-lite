@@ -330,6 +330,13 @@ describe('approve-workflows feeds workflowApproval', () => {
     expect(of(actions, 'buildBatch')).toEqual([]);
   });
 
+  it('refuses an edited approve-workflows comment and asks for a fresh one (#13786)', () => {
+    const c = approve({ updatedAt: T0 + 60_000 });
+    const p = WF_PR({ workflowApproval: bound(c) });
+    const { actions } = step(world({ prs: [p], memory: admitted(memory(), p), commands: [c] }));
+    expect(replies(actions)[0]).toMatch(/Not approved: edited comments cannot approve workflow changes\. Post a fresh/);
+  });
+
   it('a marked approval, or one from a non-maintainer, is refused', () => {
     const p = WF_PR();
     for (const c of [approve({ body: `/queue approve-workflows ${MARK}` }), approve({ author: 'someone' })]) {

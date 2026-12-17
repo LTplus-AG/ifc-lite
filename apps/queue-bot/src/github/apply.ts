@@ -22,11 +22,11 @@
  * - The `Queue` check is always `neutral`: it informs, never blocks.
  */
 
-import type { Action, DoMemory, SafetyCause, World } from '../core/world.js';
+import type { Action, DoMemory, Millis, SafetyCause, World } from '../core/world.js';
 import { BOT_COMMENT_MARKER, keyOf, type ApplyOutcome, type PreparedAction } from './apply-types.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
-import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, isTokenAcquisitionError, RateLimitError } from './errors.js';
 import { mergeEntry } from './merge.js';
 import type { PrMeta } from './read-world.js';
 import { buildBatch, deleteBranchRef, publishBatch, TreeBuildError, type BuildBatchResult } from './tree-builder.js';
@@ -41,6 +41,15 @@ export interface ExecuteContext {
   controlIssue: number;
   /** Staging prefix for the tree builder; default `queue-build/main/`. */
   stagingPrefix?: string;
+  journalStartedAt?: Millis; // tick start time from active journal, for reply recovery (#13786)
+  botLogin?: string; // configured queue-bot App login, validated during reply recovery (#13786)
+  holdLabel?: string; // policy hold label, checked when recovering and on mergeEntry's final PR read (#13786)
+  deferMultiPrMerge?: boolean; // true when a recovering `started` merge belongs to a multi-PR batch (#13786)
+  siblingPrs?: ReadonlyArray<{ pr: number; headSha: string }>; // unmerged batch siblings revalidated before merge PUT (#13786)
+  recoveryResumeUrl?: string; // persisted `prev` page URL for resuming a capped reply-recovery scan (#13786)
+  recoveryMatchedIds?: readonly number[]; // distinct comment IDs already matched across interrupted legacy reply pages (#13786)
+  beforeReplyPost?: () => Promise<void>; // durably clears recovery cursor before recovery POSTs a confirmed-absent reply (#13786)
+  priorSameReplyCount?: number; // earlier `done` identical untagged replies in the same legacy journal (#13786)
 }
 
 /** Resolves inputs and keys. Uses the memory before the step for batch membership. */
@@ -151,15 +160,17 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
 
 async function applyLabels(ctx: ExecuteContext, api: string, a: Extract<Action, { kind: 'label' }>): Promise<ApplyOutcome> {
   if (a.add.length > 0) await ctx.client.post(`${api}/issues/${a.pr}/labels`, { labels: a.add });
+  const absent: string[] = [];
   for (const name of a.remove) {
     try {
       await ctx.client.delete(`${api}/issues/${a.pr}/labels/${encodeURIComponent(name)}`);
     } catch (error) {
-      // Already gone: removing is done.
-      if (!(error instanceof GitHubApiError && error.status === 404)) throw error;
+      // Already gone: removing is done. Never treat a token-mint 404 as label-absent (#13786).
+      if (!(error instanceof GitHubApiError && error.status === 404 && !isTokenAcquisitionError(error))) throw error;
+      absent.push(name);
     }
   }
-  return { status: 'done', detail: `#${a.pr}: +[${a.add.join(', ')}] -[${a.remove.join(', ')}]` };
+  return { status: 'done', detail: `#${a.pr}: +[${a.add.join(', ')}] -[${a.remove.join(', ')}]`, ...(absent.length > 0 ? { absentRemovals: absent } : {}) };
 }
 
 function bug(kind: string): ApplyOutcome {
@@ -255,7 +266,7 @@ async function build(
 type MergeAction = Extract<Action, { kind: 'mergeEntry' }>;
 
 async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: string, ref: string): Promise<ApplyOutcome> {
-  const r = await mergeEntry(ctx.client, { repo: ctx.repo, pr: a.pr, headSha: a.headSha, expectTree: a.expectTree, expectedBaseSha });
+  const r = await mergeEntry(ctx.client, { repo: ctx.repo, pr: a.pr, headSha: a.headSha, expectTree: a.expectTree, expectedBaseSha, deferOnHoldOrDraft: { holdLabel: ctx.holdLabel }, ...(ctx.siblingPrs?.length ? { siblingPrs: ctx.siblingPrs } : {}) });
   const fact = (outcome: string, detail: string, mergeSha: string | null) =>
     ({ kind: 'merge', pr: a.pr, headSha: a.headSha, batchId: a.batchId, mergeSha, outcome, detail }) as const;
   switch (r.kind) {
@@ -289,6 +300,8 @@ async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: strin
       const detail = `#${a.pr} changed since testing (${r.reason}: ${r.detail}); not merged`;
       return { status: 'failed', detail, retryable: true, effects: [{ kind: 'mergeRefused', batchId: a.batchId, pr: a.pr, detail }], facts: [fact('prChanged', r.detail, null)] };
     }
+    case 'deferred':
+      return { status: 'skipped', retryable: true, haltMerges: true, detail: r.detail };
     case 'rejected': {
       const detail = `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`;
       return {
@@ -340,12 +353,8 @@ interface RawRunForCancel {
 }
 
 /**
- * Cancels the runs a discarded batch left going: every run whose head is the
- * batch tip AND whose branch is the batch's own ref (the planner only names
- * refs under the queue prefix), so a run on `main` or a PR branch is never
- * touched. Needs the App's `actions: write`, which `rerun-failed-jobs` needs
- * too. Best-effort: never throws, never retried across ticks (the batch is
- * already gone from memory); a refusal is logged and reported as `failed`.
+ * Best-effort cancellation of runs a discarded batch left going (head == batch tip and
+ * branch == batch ref or null once deleted). Never throws or retries; refusals log and fail.
  */
 async function cancelRuns(ctx: ExecuteContext, api: string, a: Extract<Action, { kind: 'cancelRuns' }>): Promise<ApplyOutcome> {
   const fail = (detail: string): ApplyOutcome => {

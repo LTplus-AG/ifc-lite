@@ -2,10 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import type { Action } from '../../src/core/world.js';
 import { BOT_COMMENT_MARKER, executeAction, prepareActions, type ExecuteContext } from '../../src/github/apply.js';
+import { GitHubClient } from '../../src/github/client.js';
+import { GitHubApiError, isTokenAcquisitionError } from '../../src/github/errors.js';
 import { recoverAction } from '../../src/github/apply-recover.js';
 import type { PreparedAction } from '../../src/github/apply-types.js';
 import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
@@ -411,5 +414,234 @@ describe('mergeEntry', () => {
     expect(out).toMatchObject({ status: 'failed' });
     expect(out.haltMerges).toBeUndefined();
     expect(writes(h.gh).map((r) => r.method)).toEqual(['PUT']);
+  });
+});
+
+describe('recoverAction reply comments', () => {
+  const T = Date.parse('2026-06-01T12:00:00Z');
+  const tagged = 'No action was taken: expired.\n<!-- queue-bot:reply-to=77 -->';
+  const prep = (body: string): PreparedAction => ({
+    key: '-|5|77|comment',
+    action: { kind: 'comment', target: 5, inReplyTo: 77, body },
+  });
+
+  it('sends an in-flight reply when GitHub comments confirm it never landed', async () => {
+    const h = harness();
+    h.gh.on('GET', `${API}/issues/5/comments`, { status: 200, body: [] });
+    h.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const out = await recoverAction(prep(tagged), { ...ctx(h), journalStartedAt: T });
+    expect(out.status).toBe('done');
+    expect(h.gh.calls('POST', `${API}/issues/5/comments`)).toHaveLength(1);
+  });
+
+  it('does not duplicate a reply already posted before restart and ignores spoofed non-bot or wrong-bot copies', async () => {
+    const h = harness();
+    h.gh.on('GET', `${API}/issues/5/comments`, {
+      status: 200,
+      body: [{ body: `${BOT_COMMENT_MARKER}\n${tagged}`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    h.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const out = await recoverAction(prep(tagged), { ...ctx(h), journalStartedAt: T, botLogin: 'queue-bot' });
+    expect(out.status).toBe('done');
+    expect(h.gh.calls('POST', `${API}/issues/5/comments`)).toHaveLength(0);
+
+    for (const fakeUser of [{ login: 'mallory', type: 'User' }, { login: 'other-bot[bot]', type: 'Bot' }] as const) {
+      const hSpoof = harness();
+      hSpoof.gh.on('GET', `${API}/issues/5/comments`, {
+        status: 200,
+        body: [{ body: `${BOT_COMMENT_MARKER}\n${tagged}`, created_at: new Date(T).toISOString(), user: fakeUser }],
+      });
+      hSpoof.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+      const outSpoof = await recoverAction(prep(tagged), { ...ctx(hSpoof), journalStartedAt: T, botLogin: 'queue-bot' });
+      expect([outSpoof.status, hSpoof.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+    }
+  });
+
+  it('stops tagged reply recovery at the time floor on deep threads and persists pagination progress when capped', async () => {
+    const baseUrl = 'https://api.github.com';
+    // 11-page thread where oldest comment on page 11 predates journalStartedAt - 15m -> stops in 2 GETs and sends reply.
+    const hDeep = harness();
+    hDeep.gh.on('GET', `${API}/issues/5/comments`, (req) => {
+      const page = new URL(req.url).searchParams.get('page');
+      if (!page) {
+        return { status: 200, body: [], headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=11>; rel="last"` } };
+      }
+      return {
+        status: 200,
+        body: [{ body: 'old comment', created_at: new Date(T - 30 * 60_000).toISOString(), user: { login: 'dev', type: 'User' } }],
+        headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=10>; rel="prev"` },
+      };
+    });
+    hDeep.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const outDeep = await recoverAction(prep(tagged), { ...ctx(hDeep), journalStartedAt: T, botLogin: 'queue-bot' });
+    expect([outDeep.status, hDeep.gh.calls('GET', `${API}/issues/5/comments`).length, hDeep.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 2, 1]);
+
+    // 12-page burst within 1m of T -> caps at 10 pages with recoveryResumeUrl=page 2, then resumes on next attempt and sends reply.
+    const hBurst = harness();
+    hBurst.gh.on('GET', `${API}/issues/5/comments`, (req) => {
+      const sp = new URL(req.url).searchParams;
+      if (!sp.has('page')) {
+        return { status: 200, body: [], headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=12>; rel="last"` } };
+      }
+      const p = Number(sp.get('page'));
+      const links: string[] = [];
+      if (p > 1) links.push(`<${baseUrl}${API}/issues/5/comments?per_page=100&page=${p - 1}>; rel="prev"`);
+      if (p < 12) links.push(`<${baseUrl}${API}/issues/5/comments?per_page=100&page=${p + 1}>; rel="next"`);
+      const headers: Record<string, string> = links.length ? { link: links.join(', ') } : {};
+      return {
+        status: 200,
+        body: [{ body: `burst-${p}`, created_at: new Date(T - 30_000).toISOString(), user: { login: 'dev', type: 'User' } }],
+        headers,
+      };
+    });
+    hBurst.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const pass1 = await recoverAction(prep(tagged), { ...ctx(hBurst), journalStartedAt: T, botLogin: 'queue-bot' });
+    expect(pass1).toMatchObject({ status: 'failed', retryable: true, recoveryResumeUrl: `${baseUrl}${API}/issues/5/comments?per_page=100&page=2` });
+    expect(hBurst.gh.calls('POST', `${API}/issues/5/comments`)).toHaveLength(0);
+
+    let clearedBeforePost = false;
+    const pass2 = await recoverAction(prep(tagged), {
+      ...ctx(hBurst),
+      journalStartedAt: T,
+      botLogin: 'queue-bot',
+      recoveryResumeUrl: pass1.recoveryResumeUrl,
+      beforeReplyPost: async () => {
+        expect(hBurst.gh.calls('POST', `${API}/issues/5/comments`)).toHaveLength(0);
+        clearedBeforePost = true;
+      },
+    });
+    expect([pass2.status, clearedBeforePost, hBurst.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', true, 1]);
+
+    // Token acquisition 404 on label DELETE must throw (never falsely report 'done'), and token 404 on recovery GET must stay retryable.
+    const hTokLbl = harness();
+    hTokLbl.client.delete = async () => {
+      throw new GitHubApiError({ status: 404, method: 'POST', path: '/app/installations/42/access_tokens', githubMessage: 'Not Found' });
+    };
+    await expect(
+      executeAction({ key: null, action: { kind: 'label', pr: 5, add: [], remove: ['queue:hold'] } }, ctx(hTokLbl)),
+    ).rejects.toThrow(/access_tokens/);
+
+    const hTokGet = harness();
+    hTokGet.client.get = async () => {
+      throw new GitHubApiError({ status: 404, method: 'POST', path: '/app/installations/42/access_tokens', githubMessage: 'Not Found' });
+    };
+    expect(await recoverAction(prep(tagged), { ...ctx(hTokGet), journalStartedAt: T, botLogin: 'queue-bot' })).toMatchObject({ status: 'failed', retryable: true });
+
+    // Astra R3 #1: recovered `started` mergeEntry defers (skipped + retryable, 0 PUTs) when queue:hold was added while down.
+    const hHold = harness();
+    const head42 = sha('h42');
+    hHold.gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: MAIN } } });
+    hHold.gh.on('GET', `${API}/pulls/42`, {
+      status: 200,
+      body: { number: 42, state: 'open', merged: false, merge_commit_sha: null, head: { sha: head42 }, labels: [{ name: 'queue' }, { name: 'queue:hold' }] },
+    });
+    hHold.gh.on('PUT', `${API}/pulls/42/merge`, { status: 200, body: { sha: MERGED, merged: true } });
+    const outHold = await recoverAction(mergePrepared(head42), { ...ctx(hHold), holdLabel: 'queue:hold' });
+    expect([outHold.status, outHold.retryable, hHold.gh.calls('PUT', `${API}/pulls/42/merge`).length]).toEqual(['skipped', true, 0]);
+
+    // Astra R5 #1: legacy journal lacking `holdLabel` defers an unlanded `started` merge to fresh planning (0 PUTs).
+    const outLegacy = await recoverAction(mergePrepared(head42), ctx(hHold));
+    expect([outLegacy.status, outLegacy.retryable, hHold.gh.calls('PUT', `${API}/pulls/42/merge`).length]).toEqual(['skipped', true, 0]);
+
+    // Astra R4 #1: when recovery's first GET is clean but mergeEntry's second GET sees queue:hold, draft, or 100 labels, defer before PUT.
+    const cleanPull = { number: 42, state: 'open', merged: false, merge_commit_sha: null, draft: false, title: 'T', body: null, user: { login: 'u' }, head: { sha: head42 }, base: { ref: 'main' }, labels: [{ name: 'queue' }] };
+    for (const secondPatch of [
+      { labels: [{ name: 'queue' }, { name: 'queue:hold' }] },
+      { draft: true },
+      { labels: Array.from({ length: 100 }, (_, i) => ({ name: `l-${i}` })) },
+    ]) {
+      const h2 = harness();
+      let prReads = 0;
+      h2.gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: MAIN } } });
+      h2.gh.on('GET', `${API}/pulls/42`, () => ({ status: 200, body: ++prReads === 1 ? cleanPull : { ...cleanPull, ...secondPatch } }));
+      h2.gh.on('PUT', `${API}/pulls/42/merge`, { status: 200, body: { sha: MERGED, merged: true } });
+      const out2 = await recoverAction(mergePrepared(head42), { ...ctx(h2), holdLabel: 'queue:hold' });
+      expect([prReads, out2.status, out2.retryable, h2.gh.calls('PUT', `${API}/pulls/42/merge`).length]).toEqual([2, 'skipped', true, 0]);
+    }
+
+    // Astra R3 #2: installation-token 200 whose res.text() stream throws is wrapped as GitHubTransportError and matched by isTokenAcquisitionError.
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const tokClient = new GitHubClient({
+      auth: { kind: 'app', appId: '1', installationId: 42, privateKeyPem: pem },
+      fetch: async () => Object.assign(new Response('', { status: 200 }), { text: async () => { throw new Error('stream reset'); } }),
+    });
+    tokClient.beginTick(10);
+    let caught: unknown;
+    try { await tokClient.post(`${API}/issues/5/comments`, { body: 'hi' }); } catch (e) { caught = e; }
+    expect(isTokenAcquisitionError(caught)).toBe(true);
+  });
+
+  it('ignores an older identical untagged reply and fails retryably when comments cannot be read', async () => {
+    for (const prior of [
+      { id: 50, created_at: new Date(T - 3_600_000).toISOString() },
+      { id: 50, created_at: new Date(T - 120_000).toISOString() }, // within 15 min for an earlier command (#13786)
+      { id: 80, created_at: new Date(T - 120_000).toISOString() }, // timestamp older than journalStartedAt
+      { id: 50, created_at: new Date(T).toISOString() }, // comment id <= inReplyTo (77)
+    ]) {
+      const hOld = harness();
+      hOld.gh.on('GET', `${API}/issues/5/comments`, {
+        status: 200,
+        body: [{ ...prior, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+      });
+      hOld.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+      const outOld = await recoverAction(prep('#5 is on hold.'), { ...ctx(hOld), journalStartedAt: T });
+      expect([outOld.status, hOld.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+    }
+    // Same-tick earlier identical untagged reply (priorSameReplyCount: 1) does not suppress the second reply.
+    const hSame = harness();
+    hSame.gh.on('GET', `${API}/issues/5/comments`, {
+      status: 200,
+      body: [{ id: 80, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    hSame.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const outSame = await recoverAction(prep('#5 is on hold.'), { ...ctx(hSame), journalStartedAt: T, priorSameReplyCount: 1 });
+    expect([outSame.status, hSame.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+
+    // Interrupted pagination across two pages with two landed identical legacy replies preserves matched IDs across resume (0 duplicate POSTs) and deduplicates overlapping pages.
+    const baseUrl = 'https://api.github.com';
+    const hSplit = harness();
+    let failPage1 = true;
+    hSplit.gh.on('GET', `${API}/issues/5/comments`, (req) => {
+      const p = new URL(req.url).searchParams.get('page');
+      if (!p) return { status: 200, body: [], headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=2>; rel="last"` } };
+      if (p === '2') {
+        return {
+          status: 200,
+          body: [{ id: 82, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+          headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=1>; rel="prev"` },
+        };
+      }
+      if (failPage1) { failPage1 = false; return { status: 502, body: { message: 'transient' } }; }
+      return { status: 200, body: [{ id: 80, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }] };
+    });
+    hSplit.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const split1 = await recoverAction(prep('#5 is on hold.'), { ...ctx(hSplit), journalStartedAt: T, priorSameReplyCount: 1 });
+    expect(split1).toMatchObject({ status: 'failed', retryable: true, recoveryResumeUrl: `${baseUrl}${API}/issues/5/comments?per_page=100&page=1`, recoveryMatchedIds: [82] });
+    const split2 = await recoverAction(prep('#5 is on hold.'), { ...ctx(hSplit), journalStartedAt: T, priorSameReplyCount: 1, recoveryResumeUrl: split1.recoveryResumeUrl, recoveryMatchedIds: split1.recoveryMatchedIds });
+    expect([split2.status, hSplit.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 0]);
+    // Overlapping page repeating the same id (82) does not double-count as 2 distinct replies.
+    const hOverlap = harness();
+    hOverlap.gh.on('GET', `${API}/issues/5/comments`, { status: 200, body: [{ id: 82, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }] });
+    hOverlap.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const outOverlap = await recoverAction(prep('#5 is on hold.'), { ...ctx(hOverlap), journalStartedAt: T, priorSameReplyCount: 1, recoveryResumeUrl: `${baseUrl}${API}/issues/5/comments?per_page=100&page=1`, recoveryMatchedIds: [82] });
+    expect([outOverlap.status, hOverlap.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+    // Malformed single-page response still preserves matched IDs seen before the null element on unread exit.
+    const hNull = harness();
+    hNull.gh.on('GET', `${API}/issues/5/comments`, {
+      status: 200,
+      body: [null, { id: 82, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    expect(await recoverAction(prep('#5 is on hold.'), { ...ctx(hNull), journalStartedAt: T, priorSameReplyCount: 1 })).toMatchObject({ status: 'failed', retryable: true, recoveryMatchedIds: [82] });
+
+    const hErr = harness();
+    hErr.gh.on('GET', `${API}/issues/5/comments`, { status: 502, body: { message: 'err' } });
+    expect(await recoverAction(prep(tagged), { ...ctx(hErr), journalStartedAt: T })).toMatchObject({ status: 'failed', retryable: true });
+
+    const h404 = harness();
+    h404.gh.on('GET', `${API}/issues/5/comments`, { status: 404, body: { message: 'Not Found' } });
+    const out404 = await recoverAction(prep(tagged), { ...ctx(h404), journalStartedAt: T });
+    expect(out404.status).toBe('failed');
+    expect(out404.retryable).toBeUndefined();
   });
 });

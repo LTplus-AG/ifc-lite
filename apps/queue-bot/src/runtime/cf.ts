@@ -55,6 +55,8 @@ export interface Env {
   GITHUB_REPOSITORY: string;
   GITHUB_APP_ID: string;
   GITHUB_INSTALLATION_ID: string;
+  /** GitHub App bot login (with or without `[bot]`), used to verify bot-originated hold events (#13786). */
+  GITHUB_BOT_LOGIN?: string;
   /** `"true"` lets the Worker report `grokManagerEnabled: true`; anything else halts Grok. */
   GROK_MANAGER_ENABLED?: string;
   /** Requests one tick may send (default 150). */

@@ -192,6 +192,7 @@ export class QueueDurableObject {
           now: this.deps.now,
           grokManagerEnabled: this.grokEnvEnabled() && !overrides.grokHalted,
           budget: budgetOf(this.env),
+          ...(this.env.GITHUB_BOT_LOGIN ? { botLogin: this.env.GITHUB_BOT_LOGIN } : {}),
           ...(telemetry ? { telemetry } : {}),
           ...(this.deps.readWorld ? { readWorld: this.deps.readWorld } : {}),
           ...(this.deps.newId ? { newId: this.deps.newId } : {}),

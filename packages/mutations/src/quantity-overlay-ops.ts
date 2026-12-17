@@ -19,6 +19,7 @@ import {
 
 export interface QuantityOverlayContext {
   detachedSets: DetachedSets;
+  originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
   quantityMutations: Map<string, QuantityMutation>;
   quantityKeysByEntity: Map<number, Set<string>>;
@@ -45,7 +46,8 @@ export function readQuantitiesForEntity(
   const seenQsets = new Set<string>();
 
   const baseQsets = baseProvider
-    ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)))
+    ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)),
+      () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
   const claims = computeSetClaims(baseQsets, qset => qset.quantities);
 

@@ -132,7 +132,6 @@ export class MutablePropertyView extends MutableOverlayState {
       },
     };
   }
-  // --- Extractor & allocator configuration ---
   peekNextExpressId(): number { return this.nextAllocatedId + 1; }
   setPredefinedSetNames(lookup: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | null): void {
     this.predefinedSetNames = lookup ?? undefined;
@@ -359,7 +358,6 @@ export class MutablePropertyView extends MutableOverlayState {
     const data = JSON.parse(json, decodeNonFiniteNumbers);
     if (data.mutations && Array.isArray(data.mutations)) this.applyMutations(data.mutations);
   }
-  // --- Internal context adapter ---
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
     const baseSets = this.getBasePropertiesForEntity(entityId);
     const predefinedNames = this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this);
@@ -381,6 +379,8 @@ export class MutablePropertyView extends MutableOverlayState {
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
       sourcePropertySets: id => this.sourcePropertySets(id),
+      originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
+      originalQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), new MutablePropertyView(this.baseTable, this.modelId), id) ?? [],
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),

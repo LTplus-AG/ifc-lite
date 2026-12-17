@@ -27,7 +27,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { BeginFrameDriver } from './begin-frame-driver.js';
-import { frameProbeInitScript } from './frame-probe.js';
+import { frameProbeInitScript, prepareFramePipelines } from './frame-probe.js';
 import { instanceDiagnosticsInitScript } from './instance-diagnostics.js';
 import { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, type BrowserFramesRow, type DrivenFrame } from './frame-stats.js';
 import { readGpuHealth, type GpuHealth } from '../gpu-health.js';
@@ -88,13 +88,7 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     // #13694: racing initial fragments against pipeline validation sometimes
     // forces a second upload at finalize. Prepare the empty viewport first.
     // A negative result is terminal, never a reason to try another encoding.
-    const preparation = await driver.during(page.waitForFunction(async () => {
-      const host = globalThis as { __ifc_lite_prepare_frame_pipelines__?: () => Promise<boolean> };
-      const prepare = host.__ifc_lite_prepare_frame_pipelines__;
-      if (!prepare) return null;
-      const ready = await prepare();
-      return { ready: ready && prepare === host.__ifc_lite_prepare_frame_pipelines__ };
-    }, undefined, { timeout: 60_000 }));
+    const preparation = await driver.during(page.waitForFunction(prepareFramePipelines, undefined, { timeout: 60_000 }));
     sample.quantizedReady = (await preparation.jsonValue())?.ready === true;
     expect(sample.quantizedReady, 'quantized pipelines ready before file input').toBe(true);
     await driver.settle();

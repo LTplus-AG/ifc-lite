@@ -6,7 +6,7 @@
  * In-page frame probe shared by both frame-time rigs (#6960).
  *
  * Installed with `page.addInitScript(installFrameProbe, config)` BEFORE the
- * viewer boots, so it is app-agnostic: no viewer code knows it exists. It
+ * viewer boots. The viewer exposes a pipeline preparation hook to the rig. The probe
  * wraps `requestAnimationFrame` (every rAF callback of one frame is folded
  * into one record keyed by the frame timestamp) and patches the WebGPU
  * prototypes the renderer calls, so a frame record says how much JS ran in
@@ -99,6 +99,16 @@ export interface FrameProbeHandle {
 }
 
 export const FRAME_PROBE_GLOBAL = '__ifc_lite_frame_probe__';
+
+/** Serialized by Playwright. A pending renderer must synchronously yield
+ * null so waitForFunction polls again (#13694). Once installed, run exactly
+ * one validation and report failure even if a different viewport took over. */
+export function prepareFramePipelines(): Promise<{ ready: boolean }> | null {
+  const host = globalThis as { __ifc_lite_prepare_frame_pipelines__?: () => Promise<boolean> };
+  const prepare = host.__ifc_lite_prepare_frame_pipelines__;
+  if (!prepare) return null;
+  return prepare().then(ready => ({ ready: ready && prepare === host.__ifc_lite_prepare_frame_pipelines__ }));
+}
 
 export function installFrameProbe(config: FrameProbeConfig): void {
   type Fn = (...args: unknown[]) => unknown;

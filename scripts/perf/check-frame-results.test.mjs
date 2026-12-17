@@ -15,7 +15,7 @@ import { CRITERIA } from './frame-ratchet-evidence.mjs';
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
 const { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
-const { installFrameProbe, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
+const { installFrameProbe, prepareFramePipelines, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
 
 function evidence() {
   // Stated invariant: every fixture/scenario contains the full statistics
@@ -36,6 +36,25 @@ function evidence() {
 
 test('#6975 admits complete real-reducer rows without claiming any metric repeatable', () => {
   assert.doesNotThrow(() => requireFrameEvidence(evidence()));
+});
+
+test('#13694 pipeline preparation polls until mount and rejects an unsuccessful or superseded probe', async (t) => {
+  const key = '__ifc_lite_prepare_frame_pipelines__';
+  const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, key, saved);
+    else delete globalThis[key];
+  });
+  delete globalThis[key];
+  // Playwright checks the predicate for truthiness before unwrapping promises.
+  assert.equal(prepareFramePipelines(), null);
+  globalThis[key] = async () => false;
+  assert.deepEqual(await prepareFramePipelines(), { ready: false });
+  globalThis[key] = async () => true;
+  const previous = prepareFramePipelines();
+  globalThis[key] = async () => true;
+  assert.deepEqual(await previous, { ready: false });
+  assert.deepEqual(await prepareFramePipelines(), { ready: true });
 });
 
 test('#13694 both fixtures must have validated quantized pipelines before the measured load', () => {

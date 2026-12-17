@@ -1,6 +1,6 @@
 --- a/apps/viewer/src/components/viewer/properties/useEntitySpatialAndCoords.ts
 +++ b/apps/viewer/src/components/viewer/properties/useEntitySpatialAndCoords.ts
-@@ -234,6 +234,6 @@ export function useEntitySpatialAndCoords({
+@@ -246,6 +246,6 @@ export function useEntitySpatialAndCoords({
        const elevation = hierarchy.storeyElevations.get(expressId);
        if (elevation !== undefined) {
          const displayElevation = displayStoreyElevationMeters(elevation, effectiveGeoref, dataStore, expressId);

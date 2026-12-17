@@ -27,7 +27,9 @@ const initial = useViewerStore.getState();
 afterEach(() => { cleanup(); useViewerStore.setState(initial, true); });
 
 it('renders empty state, IFC attributes overview, and multi-entity panel', async () => {
-  assert.match(render(<PropertiesPanel />).textContent ?? '', /Select an element|Properties/i);
+  const emptyText = render(<PropertiesPanel />).textContent ?? '';
+  assert.match(emptyText, /No Selection/);
+  assert.match(emptyText, /Select an element to view details/);
   cleanup();
 
   const dataStore = await parseStep(STEP);

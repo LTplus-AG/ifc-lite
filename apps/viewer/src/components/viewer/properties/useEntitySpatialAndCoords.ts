@@ -32,6 +32,18 @@ export interface SpatialContainmentStat {
   value: string | number;
 }
 
+type Point3 = { x: number; y: number; z: number };
+
+export interface EntitySpatialAndCoords {
+  spatialInfo: { storeyId: number; storeyName: string; elevation: number | undefined; height: number | undefined } | null;
+  entityCoordinates: { local: { min: Point3; max: Point3; center: Point3 }; worldYup: { center: Point3 }; worldZup: { center: Point3 }; hasLargeCoordinates: boolean } | null;
+  georef: ReturnType<typeof extractGeoreferencingOnDemand>;
+  effectiveGeoref: ReturnType<typeof getEffectiveGeoreference>;
+  lengthUnitScale: number;
+  spatialContainment: SpatialContainmentStat[] | null;
+  zoneMembership: ZoneMembershipRow[] | null;
+}
+
 /**
  * Computes spatial location, bounding coordinates, georeferencing, spatial
  * containment stats, and location-zone membership for the selected entity.
@@ -54,7 +66,7 @@ export function useEntitySpatialAndCoords({
   geometryResult: GeometryResult | null | undefined;
   models: Map<string, FederatedModel>;
   mutationVersion: number;
-}) {
+}): EntitySpatialAndCoords {
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const zoneAssignments = useViewerStore((s) => s.zoneAssignments);
   const georefMutations = useViewerStore((s) => s.georefMutations);

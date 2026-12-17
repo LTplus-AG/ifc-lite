@@ -125,9 +125,21 @@ impl ContentState {
     /// Hold `bytes` as the source file, or drop it with `None`; either way the
     /// held file gets a new identity (`sourceToken`).
     pub(super) fn swap_source_bytes(&self, bytes: Option<std::sync::Arc<Vec<u8>>>) {
+        self.swap_source_bytes_if(None, bytes);
+    }
+
+    /// Like [`Self::swap_source_bytes`], but only while the held file is still
+    /// `expected` (a `sourceToken` value). The check and the swap share the slot
+    /// lock, so no install can land between them. Returns whether it swapped.
+    pub(super) fn swap_source_bytes_if(&self, expected: Option<f64>, bytes: Option<std::sync::Arc<Vec<u8>>>) -> bool {
+        use std::sync::atomic::Ordering;
         let mut slot = self.cached_source_bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if expected.is_some_and(|token| self.source_token.load(Ordering::Acquire) as f64 != token) {
+            return false;
+        }
         *slot = bytes;
-        self.source_token.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.source_token.fetch_add(1, Ordering::AcqRel);
+        true
     }
 }
 

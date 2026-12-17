@@ -94,9 +94,7 @@ impl IfcAPI {
     /// drops the file too, together with everything else.
     #[wasm_bindgen(js_name = releaseSourceBytes)]
     pub fn release_source_bytes(&self, token: f64) {
-        if self.source_token() == token {
-            self.content.swap_source_bytes(None);
-        }
+        self.content.swap_source_bytes_if(Some(token), None);
     }
 
     /// Like [`IfcAPI::process_geometry_batch`] but reads the source bytes held by

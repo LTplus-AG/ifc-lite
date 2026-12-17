@@ -22,7 +22,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { collectMeshesViaPrePass, processStreamingBytes } from './geometry-wasm-streaming.js';
+import { HELD_SOURCE_MAX_BYTES, collectMeshesViaPrePass, processStreamingBytes } from './geometry-wasm-streaming.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { IfcLiteBridge } from './ifc-lite-bridge.js';
 import type { StreamingGeometryEvent } from './geometry-processor-events.js';
@@ -94,10 +94,10 @@ function fakeApi(options: FakeOptions = {}) {
     api.setSourceBytes = vi.fn((bytes: Uint8Array) => {
       calls.push('setSourceBytes');
       gen += 1;
-      if (failInstall) throw new Error('install failed');
       token += 1;
       held = bytes;
       diagnostics = undefined;
+      if (failInstall) throw new Error('install failed'); // after the file landed
     });
     api.processGeometryBatchFromSource = vi.fn((..._args: unknown[]) => run('processGeometryBatchFromSource', held));
   }
@@ -187,15 +187,18 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
   });
 
   it.each([
-    ['a wasm build without the source setter', { sourceHeld: false }],
-    ['a wasm build without contentGeneration', { generation: false }],
-    ['a wasm build without the source token', { releasable: false }],
-  ])('keeps the per-call copy on %s', async (_name, options: FakeOptions) => {
-    const { bridge, calls } = fakeApi(options);
+    ['a wasm build without the source setter', { sourceHeld: false }, MODEL_A],
+    ['a wasm build without contentGeneration', { generation: false }, MODEL_A],
+    ['a wasm build without the source token', { releasable: false }, MODEL_A],
+    // Too large to hold beside the pre-pass's own copy in wasm32's 4 GiB heap.
+    ['a file above HELD_SOURCE_MAX_BYTES', {}, Object.defineProperty(new Uint8Array(MODEL_A), 'byteLength', { value: HELD_SOURCE_MAX_BYTES + 1 })],
+  ])('keeps the per-call copy on %s', async (_name, options: FakeOptions, model) => {
+    const { bridge, calls, meshed } = fakeApi(options);
 
-    await drain(stream(bridge));
+    await drain(stream(bridge, model));
 
     expect(calls).toEqual(['buildPrePassOnce', ...Array(3).fill('processGeometryBatch'), 'clearPrePassCache']);
+    expect(meshed).toEqual(['A', 'A', 'A']);
   });
 
   it('keeps the pre-pass diagnostics on the event and on the IfcAPI after the load', async () => {
@@ -229,11 +232,12 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
       'setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource', 'processGeometryBatchFromSource', 'clearPrePassCache',
     ]],
   ])('drops the held source when %s', async (_name, options: FakeOptions, message, expected) => {
-    const { bridge, calls } = fakeApi(options);
+    const fake = fakeApi(options);
 
-    await expect(drain(stream(bridge))).rejects.toThrow(message);
+    await expect(drain(stream(fake.bridge))).rejects.toThrow(message);
 
-    expect(calls).toEqual(expected);
+    expect(fake.calls).toEqual(expected);
+    expect(fake.held()).toBeNull();
   });
 
   it('drops the held source when the consumer stops reading', async () => {

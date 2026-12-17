@@ -101,6 +101,15 @@ export function collectMeshesViaPrePass(
   }
 }
 
+/**
+ * Largest file the main-thread stream holds in wasm across its batches (#13914).
+ * The pre-pass still takes its own whole-file copy while the held one exists, and
+ * one copy plus pre-pass state already traps around 1.6 GB in wasm32's 4 GiB
+ * heap (see huge-file-error.ts); larger files keep the per-batch copy, which is
+ * freed between calls.
+ */
+export const HELD_SOURCE_MAX_BYTES = 512 << 20;
+
 /** Stream job batches on the main thread via the Family-A pre-pass + batch WASM entry points. */
 export async function* processStreamingBytes(
   bridge: IfcLiteBridge | null,
@@ -120,8 +129,10 @@ export async function* processStreamingBytes(
   // before the pre-pass, which keeps an installed file, so the setter's
   // diagnostics reset cannot erase the pre-pass report. A build without these
   // calls keeps the per-batch copy, and so does a stream that finds a file
-  // already held: that one is someone else's.
-  let held = typeof api.setSourceBytes === 'function'
+  // already held (that one is someone else's) or a file above
+  // HELD_SOURCE_MAX_BYTES.
+  let held = buffer.byteLength <= HELD_SOURCE_MAX_BYTES
+    && typeof api.setSourceBytes === 'function'
     && typeof api.processGeometryBatchFromSource === 'function'
     && typeof api.contentGeneration === 'function'
     && typeof api.sourceToken === 'function'

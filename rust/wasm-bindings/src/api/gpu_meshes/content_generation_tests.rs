@@ -123,6 +123,33 @@ fn source_token_tracks_the_held_file_and_release_drops_only_the_holders_own() {
 
     api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
     let held = api.source_token();
+    let generation = api.content_generation();
+    // The first step of every pre-pass (and of `setEntityIndex`): it replaces
+    // derived content but keeps the held file, so only the generation moves.
+    api.begin_content_install();
+    assert_ne!(api.content_generation(), generation, "a pre-pass install moves the generation");
+    assert_eq!(api.source_token(), held, "a pre-pass install keeps the file and its token");
+    assert!(api.has_source_bytes());
+
     api.clear_pre_pass_cache();
     assert_ne!(api.source_token(), held, "a cleared file's token moves");
+
+    api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let (held, generation) = (api.source_token(), api.content_generation());
+    api.sparse_begin(Vec::new(), 65_536);
+    assert!(!api.has_source_bytes(), "an out-of-core session drops the held file");
+    assert_ne!(api.source_token(), held, "sparseBegin moves the token");
+    assert_ne!(api.content_generation(), generation, "sparseBegin moves the generation");
+}
+
+#[test]
+fn release_source_bytes_ignores_tokens_that_never_identified_the_file() {
+    let api = IfcAPI::new();
+    api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let held = api.source_token();
+    for bogus in [f64::NAN, held + 0.5, held + 1.0, -1.0] {
+        api.release_source_bytes(bogus);
+        assert!(api.has_source_bytes(), "token {bogus} must not drop the file");
+    }
+    assert_eq!(api.source_token(), held, "an ignored release leaves the token");
 }

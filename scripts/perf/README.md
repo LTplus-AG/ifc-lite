@@ -34,7 +34,9 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
 - **A held source costs heap.** The wasm heap never shrinks. While the file is
   held, a whole-file allocation can need one more file-sized block, for
   example a parser scan on the same `IfcAPI`. Per-call copies were freed
-  between calls.
+  between calls. The pre-pass also takes its own copy beside the held one, so
+  hold only files small enough for two copies to stay far below the 4 GiB
+  wasm32 heap (`HELD_SOURCE_MAX_BYTES`); larger files keep the per-call copy.
 - **A source held across yields needs a generation check.** `getApi()` hands
   out the same `IfcAPI`, so any other load or caller can replace or clear the
   content between two batches. A JS-side owner record cannot see a direct

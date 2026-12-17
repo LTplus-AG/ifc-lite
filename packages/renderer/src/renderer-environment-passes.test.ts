@@ -250,6 +250,23 @@ describe('renderer frame environment passes and typed host adapters', () => {
     assert.equal(h.renderer['shadowPass'], null);
   });
 
+  it('reuses the sky pipeline across disabled frames without drawing while off (#13378)', () => {
+    const h = createHarness();
+    const renderSky = (skyEnabled: boolean) => {
+      h.commands.length = 0;
+      assert.equal(h.render({ environment: { skyEnabled } }), true);
+      return h.commands.filter(command => command.op === 'draw').length;
+    };
+    assert.equal(renderSky(false), 0);
+    assert.equal(h.renderer['skyPass'], null);
+    assert.equal(renderSky(true), 1);
+    const pass = h.renderer['skyPass'];
+    assert.ok(pass);
+    assert.equal(renderSky(false), 0);
+    assert.equal(renderSky(true), 1);
+    assert.equal(h.renderer['skyPass'], pass);
+  });
+
   it('draws sky pass lazily and rebinds environment group(1) afterwards', () => {
     const h = createHarness();
     assert.equal(h.renderer['skyPass'], null);

@@ -59,11 +59,6 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
   const focusMovedToggle = (panelId: WorkspacePanelId) => (el: HTMLButtonElement | null) => {
     if (el && pendingFocusPinIdRef.current === panelId) { pendingFocusPinIdRef.current = null; el.focus(); }
   };
-  // Radix consumes Escape while a tooltip is open. Keep the sidebar's
-  // keyboard command available when focus is inside the customizer.
-  const onTooltipEscapeKeyDown = (event: KeyboardEvent) => {
-    if (ref.current?.contains(event.target as Node | null)) dispatchKeyboardDown(event);
-  };
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
 
@@ -103,6 +98,8 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
         onClose();
       }
     };
+    // Radix consumes Escape even when a tooltip opens by hover with focus
+    // elsewhere. Each IconButton forwards the original event to this dispatcher.
     const removeEscape = registerKeyboardCommand('ui.closeOverlay', () => { onClose(); }, {
       layer: 'popover', allowInTextEntry: true, ignoreModifiers: true,
     });
@@ -145,7 +142,6 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
             </div>
             {pinnedList.map((id, index) => (
               <CustomizeReorderRow
-                onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
                 key={id}
                 id={id}
                 index={index}
@@ -202,7 +198,7 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
                         <Pin />
                         {t('shellChrome.customizeSidebar.pinLabel')}
                       </Button>
-                      <IconButton size="icon-xs" onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
+                      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
                         onClick={() => setShown(id, false)}
                         label={t('shellChrome.customizeSidebar.hideAriaLabel', { title })}
                         tooltip={t('shellChrome.customizeSidebar.hideFromSidebarTitle')}
@@ -220,7 +216,6 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
           /* Legacy uncurated mode: shown panels in rail order, reorderable, each with a Hide control. */
           shownIds.map((id, index) => (
             <CustomizeReorderRow
-              onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
               key={id}
               id={id}
               index={index}
@@ -295,7 +290,7 @@ export function CustomizeSidebar({ onClose, pendingFocusPinIdRef: sharedFocusPin
 
 function CustomizeReorderRow({
   id, index, total, prevId, nextId, mode, dragging, dropTarget,
-  onTooltipEscapeKeyDown, onDragStart, onDragEnd, onDragOver, onDrop, onMove, removeButtonRef, onUnpin, onRemove,
+  onDragStart, onDragEnd, onDragOver, onDrop, onMove, removeButtonRef, onUnpin, onRemove,
 }: {
   id: WorkspacePanelId;
   index: number;
@@ -305,7 +300,6 @@ function CustomizeReorderRow({
   mode: 'pinned' | 'shown';
   dragging: boolean;
   dropTarget: boolean;
-  onTooltipEscapeKeyDown: (event: KeyboardEvent) => void;
   onDragStart: (e: React.DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (e: React.DragEvent) => void;
@@ -338,7 +332,7 @@ function CustomizeReorderRow({
       <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" aria-hidden />
       <Icon className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden />
       <span className="text-xs flex-1 truncate">{title}</span>
-      <IconButton size="icon-xs" onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
+      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
         disabled={index === 0}
         onClick={() => prevId && onMove(prevId)}
         label={t('shellChrome.customizeSidebar.moveUp', { title })}
@@ -346,7 +340,7 @@ function CustomizeReorderRow({
       >
         <ChevronUp />
       </IconButton>
-      <IconButton size="icon-xs" onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
+      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
         disabled={index === total - 1}
         onClick={() => nextId && onMove(nextId)}
         label={t('shellChrome.customizeSidebar.moveDown', { title })}
@@ -355,7 +349,7 @@ function CustomizeReorderRow({
         <ChevronDown />
       </IconButton>
       {!locked && !unpin && onUnpin && (
-        <IconButton size="icon-xs" onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
+        <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
           onClick={onUnpin}
           label={t('shellChrome.customizeSidebar.unpinAriaLabel', { title })}
           tooltip={t('shellChrome.customizeSidebar.unpinTitle')}
@@ -364,7 +358,7 @@ function CustomizeReorderRow({
           <PinOff />
         </IconButton>
       )}
-      <IconButton size="icon-xs" onTooltipEscapeKeyDown={onTooltipEscapeKeyDown}
+      <IconButton size="icon-xs" onTooltipEscapeKeyDown={dispatchKeyboardDown}
         ref={removeButtonRef}
         disabled={locked}
         onClick={onRemove}

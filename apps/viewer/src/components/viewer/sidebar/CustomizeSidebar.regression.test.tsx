@@ -4,6 +4,7 @@
 
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { installLayout } from '@/test/dom-layout.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,6 +65,28 @@ describe('CustomizeSidebar & curated rail regressions (#13299, #13301)', () => {
     await act(async () => { hide.focus(); });
     assert.equal(document.querySelector('[role="tooltip"]')?.textContent, 'Hide from sidebar');
     press(hide, 'Escape');
+    assert.equal(ui.contains(hide), false);
+    assert.ok(!document.querySelector('[role="tooltip"]'));
+  });
+
+  it('closes on Escape from the activity bar while a sidebar tooltip is hovered (#13953)', async () => {
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return <TooltipProvider delayDuration={0}>
+        <div data-activity-bar=""><button type="button">Activity</button></div>
+        {open && <CustomizeSidebar onClose={() => setOpen(false)} />}
+      </TooltipProvider>;
+    }
+    const ui = render(<Host />);
+    const outside = ui.querySelector<HTMLButtonElement>('[data-activity-bar] button')!;
+    const hide = ui.querySelector<HTMLButtonElement>('button[aria-label="Hide Clash detection"]')!;
+    act(() => {
+      outside.focus();
+      hide.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await waitFor(() => document.querySelector('[role="tooltip"]')?.textContent === 'Hide from sidebar', 'hover tooltip');
+    assert.ok(document.activeElement === outside);
+    press(outside, 'Escape');
     assert.equal(ui.contains(hide), false);
     assert.ok(!document.querySelector('[role="tooltip"]'));
   });

@@ -43,3 +43,14 @@ it('renders selected entity properties and switches to quantities tab content', 
   assert.match(panel.textContent ?? '', /Qto_WallBaseQuantities/);
   assert.match(panel.textContent ?? '', /4\.5/);
 });
+
+it('keeps ModelMetadataPanel mounted when selecting the sole loaded model header', async () => {
+  seedModel('m1', 0, await parseStep(STEP), 10);
+  useViewerStore.setState({ selectedEntityId: null, selectedEntity: null, selectedModelId: null });
+  const panel = render(<PropertiesPanel />);
+  const rootBefore = panel.firstElementChild;
+  assert.ok(rootBefore);
+  act(() => { useViewerStore.getState().setSelectedModelId('m1'); });
+  assert.equal(panel.firstElementChild, rootBefore);
+  assert.equal(rootBefore.isConnected, true);
+});

@@ -15,25 +15,27 @@ import { PersistentCollapsible } from './PersistentCollapsible';
 import { PropertySearchHighlight } from './PropertySearchHighlight';
 import { AttributeEditorField } from './AttributeEditorField';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
-import type { QuantitySet } from './encodingUtils';
 import type { useInheritedTypeQuantities } from './useInheritedTypeQuantities';
 import type { useCurrentProjectUnits } from './useCurrentProjectUnits';
 import type { SpatialContainmentStat, ZoneMembershipRow } from './useEntitySpatialAndCoords';
 
-/** Fallback panel when no single entity is selected: single-model metadata or empty state. */
+/** Fallback panel when a model or no single entity is selected: model metadata or empty state. */
 export function PropertiesEmptyOrModelView({
   models,
+  selectedModelId,
   ifcDataStore,
   geometryResult,
 }: {
   models: Map<string, FederatedModel>;
+  selectedModelId?: string | null;
   ifcDataStore: IfcDataStore | null | undefined;
   geometryResult: GeometryResult | null | undefined;
 }) {
   const { t } = useTranslation();
-  if (models.size === 1) {
-    const singleModel = models.values().next().value as FederatedModel;
-    return <ModelMetadataPanel model={singleModel} />;
+  const metadataModel = (selectedModelId ? models.get(selectedModelId) : undefined)
+    ?? (models.size === 1 ? (models.values().next().value as FederatedModel) : undefined);
+  if (metadataModel) {
+    return <ModelMetadataPanel model={metadataModel} />;
   }
   if (ifcDataStore && models.size === 0 && geometryResult) {
     const legacyModel: FederatedModel = {
@@ -75,7 +77,6 @@ export function PropertiesOverviewSections({
   foundAttributes,
   foundStructure,
   foundZones,
-  quantitiesWithInheritedType,
   inheritedTypeQuantities,
   quantityUnitContext,
   projectUnits,
@@ -88,7 +89,6 @@ export function PropertiesOverviewSections({
   foundAttributes: ReadonlyArray<{ name: string; value: string | number | boolean }>;
   foundStructure: ReadonlyArray<SpatialContainmentStat> | undefined;
   foundZones: ReadonlyArray<ZoneMembershipRow> | undefined;
-  quantitiesWithInheritedType: readonly QuantitySet[];
   inheritedTypeQuantities: ReturnType<typeof useInheritedTypeQuantities>;
   quantityUnitContext: ReturnType<typeof useCurrentProjectUnits>;
   projectUnits: ProjectUnits;
@@ -152,7 +152,7 @@ export function PropertiesOverviewSections({
                     <span className="truncate" title={item.value}><PropertySearchHighlight text={item.value} query={findQuery} /></span>
                   </div>
                   {item.straddles && selectedEntityId !== null && (
-                    <ZoneVolumeBreakdown zoneSet={item.zoneSet} globalId={selectedEntityId} quantitySets={quantitiesWithInheritedType} inheritedQuantityCoverage={inheritedTypeQuantities} quantityUnitCoverage={quantityUnitContext} projectUnits={projectUnits} unitDisplayOverrides={unitDisplayOverrides} />
+                    <ZoneVolumeBreakdown zoneSet={item.zoneSet} globalId={selectedEntityId} quantitySets={inheritedTypeQuantities.quantities} inheritedQuantityCoverage={inheritedTypeQuantities} quantityUnitCoverage={quantityUnitContext} projectUnits={projectUnits} unitDisplayOverrides={unitDisplayOverrides} />
                   )}
                 </div>
               ))}

@@ -16,7 +16,6 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { IfcQuery } from '@ifc-lite/query';
-import { ModelMetadataPanel } from './properties/ModelMetadataPanel';
 import { useInspectTiming } from './properties/useInspectTiming';
 import { useLandXmlSourceInspector } from './properties/useLandXmlSourceInspector';
 import { MaterialTotalsPanel } from './properties/MaterialTotalsPanel';
@@ -257,11 +256,8 @@ export function PropertiesPanel() {
   useInspectTiming(!landXmlInspector && !selectedModelId && selectedMaterialId === null && selectedEntities.length <= 1 && selectedEntityId !== null && modelQuery && (entityNode || overlayEntity) ? selectedEntityId : null); // #6961 ifc_inspect: the single-entity view only
   if (landXmlInspector) return landXmlInspector;
 
-  if (selectedModelId) {
-    const selectedModel = models.get(selectedModelId);
-    if (selectedModel) {
-      return <ModelMetadataPanel model={selectedModel} />;
-    }
+  if (selectedModelId && models.has(selectedModelId)) {
+    return <PropertiesEmptyOrModelView models={models} selectedModelId={selectedModelId} ifcDataStore={ifcDataStore} geometryResult={geometryResult} />;
   }
 
   // Material selected from the "Materials" hierarchy tab — show the material's
@@ -365,7 +361,6 @@ export function PropertiesPanel() {
         foundAttributes={foundAttributes}
         foundStructure={foundStructure}
         foundZones={foundZones}
-        quantitiesWithInheritedType={renderedQuantitiesWithInheritedType}
         inheritedTypeQuantities={inheritedTypeQuantities}
         quantityUnitContext={quantityUnitContext}
         projectUnits={renderedProjectUnits}

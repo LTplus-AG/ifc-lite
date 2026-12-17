@@ -201,6 +201,10 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // drop too: keyed on where the chunk lives, not on whether anyone caught it,
 // both come from the same local copy.
 //
+// EVERY entry of `$exception_list` must be one of these failures, unlike the
+// other arms: an AggregateError or `cause` chain that also carries a production
+// chunk failure, or an error of ours, is not wholly local and has to survive.
+//
 // Whole value, one engine or loader sentence, then exactly one URL that must
 // parse with a loopback hostname, so `localhost.example.com` stays:
 // - Chromium / Gecko dynamic imports (two wordings in ./chunk-load-error.ts).
@@ -213,21 +217,21 @@ const LOOPBACK_CHUNK_URL_FAILURES: ReadonlyArray<RegExp> = [
 
 // webpack's `ChunkLoadError` (JS) and mini-css-extract's (CSS): `Loading chunk
 // <id> failed.` / `Loading CSS chunk <id> failed.`, a newline, then the URL in
-// parentheses, optionally led by the failure type (`missing`, `timeout`, ...).
-// Identity is the error NAME: bare wording requires `entry.type ===
-// 'ChunkLoadError'`; any other type requires the explicit `ChunkLoadError:`
-// prefix, the same split as the PostHog timeout arm above.
-const CHUNK_LOAD_ERROR_BARE =
-  /^(?:ChunkLoadError:[ \t]*)?Loading (?:CSS )?chunk [^\s()]{1,256} failed\.\n\((?:[a-z]{1,16}:[ \t]+)?(\S{1,2048})\)$/;
-const CHUNK_LOAD_ERROR_PREFIXED =
-  /^ChunkLoadError:[ \t]*Loading (?:CSS )?chunk [^\s()]{1,256} failed\.\n\((?:[a-z]{1,16}:[ \t]+)?(\S{1,2048})\)$/;
+// parentheses, optionally led by the failure type webpack writes (`missing`,
+// `error`, `timeout`). Identity is the error NAME: either `entry.type ===
+// 'ChunkLoadError'` or the explicit `ChunkLoadError:` prefix (group 1), the
+// same split as the PostHog timeout arm above.
+const CHUNK_LOAD_ERROR =
+  /^(ChunkLoadError:[ \t]*)?Loading (?:CSS )?chunk [^\s()]{1,256} failed\.\n\((?:(?:missing|error|timeout):[ \t]+)?(\S{1,2048})\)$/;
 
 // WebKit's dynamic-import failure carries no URL at all, so the page origin
 // stands in for the chunk's: the viewer serves its chunks same-origin, and a
 // page on loopback is the same local copy the URL arms key on. `$current_url`
 // is read raw, because this filter runs before `scrubProperties` strips it.
-// No page URL, or an unparseable one, keeps the event.
-const WEBKIT_MODULE_SCRIPT_FAILURE = /^(?:TypeError:[ \t]*)?Importing a module script failed\.?$/;
+// No page URL, or an unparseable one, keeps the event. Identity is WebKit's
+// `TypeError` and its exact sentence: bare on `entry.type === 'TypeError'`,
+// otherwise only with the explicit `TypeError:` prefix (group 1).
+const WEBKIT_MODULE_SCRIPT_FAILURE = /^(TypeError:[ \t]*)?Importing a module script failed\.$/;
 
 const isLoopbackUrl = (raw: string | undefined): boolean => {
   if (raw === undefined) return false;
@@ -245,9 +249,10 @@ const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown)
     if (match) return isLoopbackUrl(match[1]);
   }
   const type = (entry as { type?: unknown } | null)?.type;
-  const chunk = (type === 'ChunkLoadError' ? CHUNK_LOAD_ERROR_BARE : CHUNK_LOAD_ERROR_PREFIXED).exec(trimmed);
-  if (chunk) return isLoopbackUrl(chunk[1]);
-  return WEBKIT_MODULE_SCRIPT_FAILURE.test(trimmed)
+  const chunk = CHUNK_LOAD_ERROR.exec(trimmed);
+  if (chunk) return (chunk[1] !== undefined || type === 'ChunkLoadError') && isLoopbackUrl(chunk[2]);
+  const webkit = WEBKIT_MODULE_SCRIPT_FAILURE.exec(trimmed);
+  return webkit !== null && (webkit[1] !== undefined || type === 'TypeError')
     && isLoopbackUrl(typeof pageUrl === 'string' ? pageUrl : undefined);
 };
 
@@ -282,6 +287,11 @@ export const isUnactionableThirdPartyException = (
   if (event.event !== '$exception') return false;
   const list = event.properties?.$exception_list;
   if (!Array.isArray(list)) return false;
+  const pageUrl = event.properties?.$current_url;
+  if (list.length > 0 && list.every((entry) => {
+    const value = (entry as { value?: unknown })?.value;
+    return typeof value === 'string' && isLoopbackChunkFailure(entry, value, pageUrl);
+  })) return true;
   return list.some((entry) => {
     const value = (entry as { value?: unknown })?.value;
     if (typeof value !== 'string') return false;
@@ -292,7 +302,6 @@ export const isUnactionableThirdPartyException = (
     // this rule would blind us to the very condition it exists to de-noise.
     if (isMapWebglInitFailureMessage(value) && isUnhandled(entry)) return true;
     if (isPostHogRequestTimeout(entry, value)) return true;
-    if (isLoopbackChunkFailure(entry, value, event.properties?.$current_url)) return true;
     if (OPAQUE_CROSS_ORIGIN.test(value.trim()) && frameCount(entry) === 0) return true;
     if (RESIZE_OBSERVER_LOOP.test(value.trim()) && frameCount(entry) === 0) return true;
     return false;

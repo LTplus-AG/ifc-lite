@@ -751,6 +751,25 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Importing a module script failed.',
     currentUrl: 'not a url',
   },
+  {
+    // WebKit's sentence on an error that is not WebKit's TypeError (#13763 review).
+    label: 'module script wording on a non-TypeError on a loopback page (#13763 review)',
+    type: 'ModelError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'http://localhost:8123/',
+  },
+  {
+    label: 'module script wording without its final period on a loopback page (#13763 review)',
+    type: 'TypeError',
+    value: 'Importing a module script failed',
+    currentUrl: 'http://localhost:8123/',
+  },
+  {
+    // `https:` is not a failure type webpack writes; it must not stand in for one.
+    label: 'ChunkLoadError with an unknown failure type before a loopback URL (#13763 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\n(https: http://localhost:3000/7.js)',
+  },
 ];
 
 // THREE carriers, because one is blind. Each catches a different half-anchored
@@ -848,10 +867,27 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     assert.notEqual(scrubEvent(handled('Importing a module script failed.', 'TypeError', 'https://www.ifclite.com/')), null);
   });
 
-  it('reads the page origin raw, before the property walk strips $current_url (#13763)', () => {
-    // A loopback page whose query carries a model id: the drop decision must
-    // not depend on scrubbing having run, and a kept production event still
-    // has its $current_url stripped of query and hash afterwards.
+  it('keeps an event whose exception list mixes loopback chunk noise with anything else (#13763 review)', () => {
+    // An AggregateError or `cause` chain becomes several entries in one event.
+    // Dropping on ANY loopback entry deleted the production failure or our own
+    // outer error riding alongside it.
+    const chain = (...entries: Array<{ type: string; value: string }>): CaptureEvent => ({
+      event: '$exception',
+      properties: {
+        $exception_list: entries.map((entry) => ({ ...entry, mechanism: { handled: false } })),
+        $current_url: 'http://localhost:8123/',
+      },
+    });
+    const local = { type: 'Error', value: 'Unable to preload CSS for http://localhost/app.css' };
+    assert.notEqual(scrubEvent(chain(local, { type: 'Error', value: 'Unable to preload CSS for https://www.ifclite.com/app.css' })), null);
+    assert.notEqual(scrubEvent(chain({ type: 'Error', value: 'Saving the model failed' }, local)), null);
+    assert.notEqual(scrubEvent(chain({ type: 'TypeError', value: 'Importing a module script failed.' }, { type: 'Error', value: 'Saving the model failed' })), null);
+    assert.equal(scrubEvent(chain(local, { type: 'TypeError', value: 'Importing a module script failed.' })), null);
+  });
+
+  it('classifies the WebKit failure by page origin and still redacts a kept $current_url (#13763)', () => {
+    // A query carrying a model id must not affect the origin verdict, and a
+    // kept production event still has its $current_url stripped afterwards.
     const kept = scrubEvent({
       event: '$exception',
       properties: {

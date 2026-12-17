@@ -8,16 +8,19 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
-## Local STEP streaming opt-in (#13165)
+## Local STEP streaming (#13165)
 
-Keep the streaming path off by default. A local primary IFC load can opt in
-with `?perf.unbounded=1` or the `perf-unbounded` ramp. Check WebGPU and
-OPFS before replacing the scene. The streaming session owns the source file
-so model subscribers cannot accidentally read the entire file into memory.
+The exact engine streams standalone local STEP files at the whole-source
+WASM limit and above. The retained engine refuses oversized sources before
+loading and offers a retry with the exact engine. Only smaller files need `?perf.unbounded=1` or the
+`perf-unbounded` ramp. Keep the OPFS and WebGPU checks ahead of scene
+replacement and leave the File with the streaming session so subscribers
+cannot accidentally materialize it.
 
-Cold indexing and warm reopen both worked on FZK-Haus with the same entity
-and triangle counts. That check exercises the loader and cache. Automatic
-routing still needs large-file memory measurements and field parity checks.
+Use the gigabyte probe with a persistent Chromium profile. Test automatic
+routing without a flag above the threshold. Verify cold index readiness,
+warm cache hits and late-offset picks using the same tile scheduler as the
+viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
 
 ## Rust alignment decomposition (W1-03d)
 

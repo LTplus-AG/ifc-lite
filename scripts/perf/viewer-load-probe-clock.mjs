@@ -25,13 +25,48 @@ export function armLoadClock({ count, replaces, inputId }) {
   const isPublished = (s) => { const models = modelsOf(s); return models.length >= count && models.every((m) => m.ifcDataStore); };
   const frame = (key) => requestAnimationFrame(() => { st[key] = performance.now(); });
   const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null, before, replaces, errorAtArm: store.getState().error };
-  st.unsub = store.subscribe((s) => {
+  // A warm preview can be discarded even after it paints. Keep one observer
+  // alive until the probe consumes the current session's first visible frame.
+  const streamingId = ({ models }) => {
+    if (count !== 1 || models?.size !== 1) return;
+    const [id, model] = models.entries().next().value;
+    if (model.isUnboundedStreaming && model.ifcDataStore && (!replaces || !before.includes(id))) return id;
+  };
+  let observing = false;
+  const streamingFrame = () => {
+    if (globalThis.__benchSettle !== st || !st.unsub) return;
+    const modelId = streamingId(store.getState());
+    const session = modelId === undefined ? undefined : globalThis.__ifc_lite_unbounded__;
+    if (session !== st.streamSession || modelId !== st.streamModelId) {
+      st.streamSession = session;
+      st.streamModelId = modelId;
+      st.streamPaint = undefined;
+    }
+    if (session && st.streamPaint === undefined && session.getStats().renderer.visibleTriangles > 0) {
+      st.streamPaint = performance.now();
+    }
+    requestAnimationFrame(streamingFrame);
+  };
+  const unsubscribe = store.subscribe((s) => {
     const ok = isSettled(s);
     if (ok && !st.prev) { st.at = performance.now(); st.settlePaint = null; frame('settlePaint'); }
     if (!ok) { st.at = null; st.settlePaint = null; }
     st.prev = ok;
-    if (st.publish === null && isPublished(s)) { st.publish = performance.now(); frame('publishPaint'); }
+    if (st.publish === null && isPublished(s)) {
+      st.publish = performance.now();
+      frame('publishPaint');
+    }
+    // Preflight can publish the old, non-streaming model before replacement.
+    if (!observing && streamingId(s) !== undefined) {
+      observing = true;
+      requestAnimationFrame(streamingFrame);
+    }
   });
+  st.unsub = () => {
+    st.unsub = null;
+    st.streamSession = undefined;
+    unsubscribe?.();
+  };
   const input = document.getElementById(inputId);
   input?.addEventListener('change', () => { st.change ??= performance.now(); }, { capture: true, once: true });
   globalThis.__benchSettle = st;

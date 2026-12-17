@@ -1,6 +1,6 @@
 # Parsing IFC Files
 
-The browser geometry engine requires each IFC source to be smaller than 2 GiB
+The whole-file WebAssembly API requires each IFC source to be smaller than 2 GiB
 (2,147,483,648 bytes). Smaller sources may still exhaust available memory.
 `assertWasmSourceSize(byteLength)` throws `WasmSourceSizeError` at or above
 `WASM_SOURCE_BYTE_LIMIT`; all three are exported by `@ifc-lite/parser`.
@@ -8,8 +8,39 @@ The parser skips whole-source WASM scans at that same boundary. Compact entity
 indexes reject byte offsets or lengths outside the unsigned 32-bit range instead
 of wrapping them. These checks do not raise the browser engine's capacity.
 
+## Opening large IFC files in the web viewer
 
-Complete guide to parsing IFC files with IFClite, covering both IFC4 (STEP) and IFC5 (IFCX) formats.
+With the default **exact geometry engine**, the web viewer automatically
+streams a standalone local STEP `.ifc` file at **2 GiB (2,147,483,648 bytes)
+or larger**. If you selected the experimental retained engine, it refuses
+files at this size before reading them. Choose **Retry** to reopen the file
+with the exact engine.
+
+A preview can appear while the viewer indexes
+the rest of the file. Reopening uses a cached index while the viewer checks
+the file for changes. If it detects a change, it rebuilds the index.
+
+Use a regular browser window with WebGPU and allow persistent storage for
+the viewer site. The viewer checks the estimated quota and tests synchronous
+file access in the browser's origin private file system (OPFS) before
+replacing the current model. It also requires the browser to grant persistent
+storage for files at or above the threshold. A browser can deny this even in
+a regular window. If that happens, check site permissions or use the native
+CLI. If space is low, clear unneeded cached models and free disk space.
+Quota estimates cannot guarantee that later writes will succeed.
+
+The **read-only streaming** banner identifies this mode. You can navigate,
+pick elements, inspect properties on demand, hide or isolate elements, and
+use sections or the clip box. Editing, clash detection, model export,
+measurement snapping, and adding federated models are unavailable.
+Open an extracted STEP file directly. Archives, IFCX overlays, and layer
+merges do not use this route.
+
+Smaller files keep their normal loading behavior. To try streaming a
+smaller standalone IFC, add `?perf.unbounded=1` to the viewer URL before
+opening it. The `perf-unbounded` rollout flag also enables this option.
+Neither flag changes the selected engine or disables automatic streaming
+at the threshold for the exact engine.
 
 ## Overview
 

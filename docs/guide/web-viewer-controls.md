@@ -1,6 +1,8 @@
 # Web viewer pointer controls
 
 These controls apply to the first-party web viewer, with one model or a federation of models.
+For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
+the read-only streaming banner explains which tools are unavailable, including measurement snapping.
 
 | Gesture | Action |
 | --- | --- |

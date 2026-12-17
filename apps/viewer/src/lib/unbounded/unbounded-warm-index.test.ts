@@ -85,10 +85,20 @@ describe('streaming cache boundary (#13165)', () => {
     }
     const two = new TwoStripes([file], file.name);
     const original = [hashStripeSample(new Uint8Array(STRIPE_SAMPLE_BYTES)), changed];
-    await revalidateWarmIndex(two, original, controller.signal, invalidate);
+    // A successful rebuild must never validate the discarded preview (#13884).
+    let verified = 0;
+    const confirm = () => { verified++; };
+    const matching = [original[0]!, hashStripeSample(sample)];
+    await revalidateWarmIndex(two, matching, controller.signal, invalidate, confirm);
+    assert.equal(verified, 1);
+    assert.equal(invalidations, 0);
+    await revalidateWarmIndex(two, original, controller.signal, invalidate, confirm);
+    assert.equal(verified, 1);
     assert.equal(invalidations, 1);
     controller.abort();
-    await revalidateWarmIndex(two, original, controller.signal, invalidate);
+    await revalidateWarmIndex(two, matching, controller.signal, invalidate, confirm);
+    await revalidateWarmIndex(two, original, controller.signal, invalidate, confirm);
+    assert.equal(verified, 1);
     assert.equal(invalidations, 1);
   });
 

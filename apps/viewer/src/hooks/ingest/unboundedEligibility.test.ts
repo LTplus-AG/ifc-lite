@@ -15,3 +15,22 @@ it('opts in only eligible local STEP loads (#13165)', () => {
     assert.equal(wantsLocalStreaming({ ...input, ...patch }, true), false);
   }
 });
+
+it('automatically streams standalone local STEP at the exact whole-source limit (#13165)', () => {
+  const file = new File(['ISO-10303-21;'], 'Site.IFC');
+  const input = { file, primary: true, exact: true, merging: false, overlays: false };
+  for (const size of [2 ** 31 - 1, 2 ** 31, 2 ** 31 + 1, 100 * 2 ** 30]) {
+    Object.defineProperty(file, 'size', { configurable: true, value: size });
+    for (const off of [false, '0', 'false', null]) {
+      assert.equal(wantsLocalStreaming(input, off), size >= 2 ** 31);
+    }
+    assert.equal(wantsLocalStreaming(input, true), true);
+    for (const patch of [{ primary: false }, { exact: false }, { merging: true }, { overlays: true }]) {
+      assert.equal(wantsLocalStreaming({ ...input, ...patch }, false), false);
+    }
+  }
+  for (const name of ['site.ifcZIP', 'site.ifcx', 'site.ifc.bak']) {
+    Object.defineProperty(file, 'name', { configurable: true, value: name });
+    assert.equal(wantsLocalStreaming(input, false), false);
+  }
+});

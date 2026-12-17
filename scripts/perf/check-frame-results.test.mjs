@@ -219,7 +219,8 @@ async function clockRig(t, replyDelays, present, timestampShift = 0, keepOpen = 
     async send(method, params) {
       if (method === 'Performance.getMetrics') return { metrics: [] };
       if (method === 'HeadlessExperimental.beginFrame') {
-        records.push({ ts: params.frameTimeTicks - 900 + timestampShift, presents: Number(present(issued++)) });
+        const rendered = present(issued++);
+        if (rendered !== null) records.push({ ts: params.frameTimeTicks - 900 + timestampShift, presents: Number(rendered) });
         now += 25; // Three slots between issued frames.
       }
     },
@@ -281,6 +282,33 @@ test('#13694 a presentation on the last open frame restarts the full idle window
   assert.equal(frames.length, 70);
   assert.ok(frames.slice(40).every(frame => frame.page?.presents === 0));
   assert.equal(issued, 71, 'only the final closing frame is outside the recording');
+});
+
+for (const phase of [0, 1]) {
+  test(`#13694 alternating rAF callbacks (phase ${phase}) can close the idle window`, async (t) => {
+    let issued = 0;
+    const driver = await clockRig(t, [1], i => {
+      issued++;
+      return i % 2 === phase ? i === phase || i === 38 + phase : null;
+    }, 0, true);
+    await driver.calibrate();
+    const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 10, maxFrames: 80 });
+    assert.equal(frames[38 + phase].page?.presents, 1);
+    assert.ok(frames.length - (39 + phase) >= 30);
+    assert.equal(issued, frames.length + 1);
+    for (const [i, frame] of frames.entries()) assert.equal(frame.page === null, i % 2 !== phase);
+  });
+}
+
+test('#13694 waiting for the last callback to close respects the scenario cap', async (t) => {
+  let issued = 0;
+  const driver = await clockRig(t, [1], i => {
+    issued++;
+    return i < 40 ? i === 0 || i === 39 : null;
+  }, 0, true);
+  await driver.calibrate();
+  await assert.rejects(driver.record({ settleIdleFrames: 30, maxFrames: 45 }), /within 45 frames/);
+  assert.equal(issued, 46, 'at most one closing frame may be issued beyond the cap');
 });
 
 test('#13694 a never-finalized load cannot pass on idle frames alone', async (t) => {

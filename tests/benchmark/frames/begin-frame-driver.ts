@@ -218,7 +218,9 @@ export class BeginFrameDriver {
     const bySlot = new Map<number, FrameRecord>();
     // Join on the slot both sides share: rAF ts + offset lies on the t0 + k * 8.333 grid.
     const collect = async () => {
-      for (const record of await this.take()) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
+      const records = await this.take();
+      for (const record of records) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
+      return records.length;
     };
     let settled = until === undefined;
     let lookahead: CdpFrame | undefined;
@@ -264,12 +266,16 @@ export class BeginFrameDriver {
         for (let i = 0; i < 10; i++) await step();
         await collect();
         if (!idle()) continue;
-        // take() omits the open rAF. Close it before accepting the window.
-        // If it presented or hasn't closed, keep the lookahead as the first
-        // measured frame of the next batch, subject to the same frame cap.
+        // take() omits the open rAF. The next callback closes it even
+        // when the batch ended with several BeginFrames without rAF.
+        // Count skipped frames and advance one at a time until a record
+        // closes, so a periodic callback cannot miss every batch end.
         lookahead = await this.frame();
-        await collect();
-        if (bySlot.has(cdpFrames[cdpFrames.length - 1]!.slot) && idle()) break;
+        while (await collect() === 0) {
+          await step(); // retain the lookahead under the same frame cap
+          lookahead = await this.frame();
+        }
+        if (idle()) break;
       }
       if (!lookahead) await this.frame(); // scripted scenario without idle settling
     } finally {

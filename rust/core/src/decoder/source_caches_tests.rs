@@ -566,6 +566,50 @@ fn polyloop_fast_reader_honors_injected_point_overrides_13690() {
     assert_eq!(receiver.get_cartesian_point_fast(1), Some((1., 0., 0.)));
     assert_eq!(receiver.get_polyloop_coords_cached(2), None);
 
+    // Typed numeric wrappers (e.g. `IFCLENGTHMEASURE(1.)`) are rejected on the
+    // raw fast path (`parse_point_coordinates_end`); injected point and direction
+    // overrides must agree (`PRRT_kwDOQ3UF-87FzL4D`).
+    for typed_record in [
+        &b"DATA;#1=IFCCARTESIANPOINT((IFCLENGTHMEASURE(1.),2.,3.));#2=IFCPOLYLOOP((#1,#1,#1));"[..],
+        &b"DATA;#1=IFCCARTESIANPOINT((1.,IFCLENGTHMEASURE(2.)));#2=IFCPOLYLOOP((#1,#1,#1));"[..],
+        &b"DATA;#1=IFCDIRECTION((IFCREAL(1.),0.,0.));#2=IFCPOLYLOOP((#1,#1,#1));"[..],
+    ] {
+        let mut raw_dec = EntityDecoder::new(typed_record);
+        let raw_fast = raw_dec.get_cartesian_point_fast(1);
+        let raw_loop = raw_dec.get_polyloop_coords_cached(2);
+        assert_eq!(raw_fast, None, "raw fast path must reject typed coordinates");
+        assert_eq!(raw_loop, None, "raw polyloop path must reject typed coordinates");
+
+        let mut typed_donor = EntityDecoder::new(typed_record);
+        let mut typed_map = FxHashMap::default();
+        typed_map.insert(1, Arc::new(typed_donor.decode_by_id(1).unwrap()));
+        receiver.inject_shared_cache(&typed_map);
+        assert_eq!(
+            receiver.get_cartesian_point_fast(1),
+            raw_fast,
+            "injected fast point must match raw path on typed coordinates"
+        );
+        assert_eq!(
+            receiver.get_polyloop_coords_cached(2),
+            raw_loop,
+            "injected polyloop must match raw path on typed coordinates"
+        );
+    }
+
+    // Untyped 2D integer/float overrides still match the raw fast path.
+    let raw_2d = b"DATA;#1=IFCCARTESIANPOINT((4,5.5));#2=IFCPOLYLOOP((#1,#1,#1));";
+    let mut raw_2d_dec = EntityDecoder::new(raw_2d);
+    assert_eq!(raw_2d_dec.get_cartesian_point_fast(1), Some((4., 5.5, 0.)));
+    let mut pt2d_donor = EntityDecoder::new(raw_2d);
+    let mut pt2d_map = FxHashMap::default();
+    pt2d_map.insert(1, Arc::new(pt2d_donor.decode_by_id(1).unwrap()));
+    receiver.inject_shared_cache(&pt2d_map);
+    assert_eq!(receiver.get_cartesian_point_fast(1), Some((4., 5.5, 0.)));
+    assert_eq!(
+        receiver.get_polyloop_coords_cached(2).unwrap(),
+        vec![(4., 5.5, 0.); 3]
+    );
+
     // Injected reference list with a non-reference item must return None and leave
     // the caller's scratch buffer empty (never partial output).
     let mut bad_face_donor = EntityDecoder::new(b"DATA;#3=IFCFACE((#10,$,#12));");

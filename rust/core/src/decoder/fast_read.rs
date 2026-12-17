@@ -191,6 +191,17 @@ pub(crate) fn parse_point_coordinates_end(
     (bytes.get(i) == Some(&b')')).then_some(((x, y, z), i + 1))
 }
 
+fn untyped_finite_coord(value: &crate::AttributeValue) -> Option<f64> {
+    // Match `parse_point_coordinates_end` / `parse_step_numeric`: accept only
+    // untyped finite numeric literals (`REAL`/`INTEGER`), refusing typed
+    // wrappers such as `IFCLENGTHMEASURE(1.)`.
+    match value {
+        crate::AttributeValue::Float(v) if v.is_finite() => Some(*v),
+        crate::AttributeValue::Integer(i) => Some(*i as f64),
+        _ => None,
+    }
+}
+
 pub(super) fn extract_point_tuple_entity(
     entity: &crate::DecodedEntity,
 ) -> Option<(f64, f64, f64)> {
@@ -198,15 +209,11 @@ pub(super) fn extract_point_tuple_entity(
     // `IfcCartesianPoint.Coordinates` and `IfcDirection.DirectionRatios`).
     let coords = entity.attributes.first()?.as_list()?;
     match coords {
-        [x, y] => Some((
-            x.as_float().filter(|v| v.is_finite())?,
-            y.as_float().filter(|v| v.is_finite())?,
-            0.0,
-        )),
+        [x, y] => Some((untyped_finite_coord(x)?, untyped_finite_coord(y)?, 0.0)),
         [x, y, z] => Some((
-            x.as_float().filter(|v| v.is_finite())?,
-            y.as_float().filter(|v| v.is_finite())?,
-            z.as_float().filter(|v| v.is_finite())?,
+            untyped_finite_coord(x)?,
+            untyped_finite_coord(y)?,
+            untyped_finite_coord(z)?,
         )),
         _ => None,
     }

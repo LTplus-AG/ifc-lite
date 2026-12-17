@@ -12,11 +12,26 @@ import { inflateSync } from 'node:zlib';
  */
 export function pdfPlainText(bytes: Uint8Array): string {
   const raw = Buffer.from(bytes).toString('latin1');
-  return raw.replace(/stream\r?\n([\s\S]*?)\r?\nendstream/g, (whole, body: string) => {
+  // jsPDF writes a direct byte length. Latin1 maps each byte to one code
+  // unit, including a final checksum byte that happens to be CR (#13963).
+  const streams = /\bstream\r?\n/g;
+  let result = '';
+  let copied = 0;
+  for (let match = streams.exec(raw); match; match = streams.exec(raw)) {
+    const start = streams.lastIndex;
+    const dictStart = raw.lastIndexOf('<<', match.index);
+    const dictionary = dictStart < copied ? '' : raw.slice(dictStart, match.index);
+    const length = /\/Length\s+(\d+)(?=\s*(?:\/|>>))/.exec(dictionary);
+    const end = length ? start + Number(length[1]) : raw.indexOf('\nendstream', start);
+    if (end < start || !(raw.startsWith('\nendstream', end) || raw.startsWith('\r\nendstream', end))) continue;
+    streams.lastIndex = end;
     try {
-      return `stream\n${inflateSync(Buffer.from(body, 'latin1')).toString('latin1')}\nendstream`;
+      const text = inflateSync(bytes.subarray(start, end)).toString('latin1');
+      result += raw.slice(copied, start) + text;
+      copied = end;
     } catch {
-      return whole;
+      // swallow-ok: leave non-Flate data in the original byte range.
     }
-  });
+  }
+  return result + raw.slice(copied);
 }

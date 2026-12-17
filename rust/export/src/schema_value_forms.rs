@@ -190,9 +190,17 @@ impl ValueForms {
         self.durations.defers() || self.dates.defers()
     }
 
-    pub(crate) fn finish_temporal_values(&mut self, text: &str, dropped: &mut usize, pruned: &mut dyn FnMut(&str)) -> Option<(String, isize)> {
+    pub(crate) fn needs_date_carriers(&self) -> bool {
+        self.dates.defers() && self.dates.needs_carriers()
+    }
+
+    pub(crate) fn pending_time(&self, id: u32) -> bool {
+        self.dates.pending(id) || self.durations.pending(id)
+    }
+
+    pub(crate) fn finish_temporal_values(&mut self, text: &str, id_floor: u32, dropped: &mut usize, pruned: &mut dyn FnMut(&str)) -> Option<(String, isize)> {
         let scaled = self.durations.finish(text);
-        self.dates.finish(scaled.as_deref().unwrap_or(text), |required, loss, site| {
+        self.dates.finish(scaled.as_deref().unwrap_or(text), id_floor, |required, loss, site| {
             use calendar_dates::DateLoss;
             // A filled clock precision is reported, not a dropped value.
             if loss != DateLoss::Filled { *dropped += 1; }

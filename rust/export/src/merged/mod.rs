@@ -35,6 +35,7 @@ mod line_edit;
 pub(crate) use line_edit::arg_refs;
 mod orphan_shape;
 mod output;
+mod repairs;
 mod plan;
 mod run;
 mod single_parents;
@@ -148,8 +149,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
 /// and `unit_rescale_required` before publishing a file. Use a temporary file
 /// because an I/O error can leave a prefix in the destination.
 ///
-/// The regular path replays source spans. Whole-section schema repairs can still
-/// require a materialized DATA section. Conversion refusals return InvalidData.
+/// Replays source records and retains only the working sets of deferred schema
+/// repairs. Conversion refusals return InvalidData before writing any bytes.
 pub fn export_merged_models_to_writer<W: std::io::Write>(
     models: &[MergedModel<'_>],
     opts: &MergedOptions,
@@ -167,7 +168,7 @@ fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, out: output::Destinati
     let header = header::merged_header(opts, &schema);
     let mut stats = MergedStats::new(models.len());
     if models.is_empty() {
-        out.publish(header, Some(&output::Body::default()))?;
+        out.publish(header, &output::Body::default())?;
         return Ok(stats);
     }
 

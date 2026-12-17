@@ -32,7 +32,7 @@ struct Record<'a> {
     end: usize,
 }
 
-pub(super) fn finish(text: &str, eligible: Option<&HashSet<u32>>) -> std::io::Result<Option<EffectiveResult>> {
+pub(super) fn finish(text: &str, eligible: Option<&HashSet<u32>>, id_floor: u32) -> std::io::Result<Option<EffectiveResult>> {
     let (records, mut actions) = index(text);
     if let Some(ids) = eligible { actions.retain(|id| ids.contains(id)); }
     if actions.is_empty() {
@@ -40,7 +40,7 @@ pub(super) fn finish(text: &str, eligible: Option<&HashSet<u32>>) -> std::io::Re
     }
     actions.sort_unstable_by_key(|id| records[id].start);
     let max = records.keys().copied().max().unwrap_or_default();
-    let mut ids = IdAllocator::after(max);
+    let mut ids = IdAllocator::after(max.max(id_floor));
     let incomplete_aspects = incomplete_aspects(text, &records);
     // `text` is a DATA section: every scan reads it from its first byte.
     let mut plan = StructuralVarying::scan_ifc2x3(text.as_bytes(), 0, |id, _| !incomplete_aspects.contains(&id));

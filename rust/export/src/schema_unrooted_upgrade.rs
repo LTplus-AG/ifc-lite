@@ -205,9 +205,43 @@ fn index(text: &str, seeds: &HashSet<u32>, schema: SchemaVersion, mut scanner: E
 }
 
 /// Find omissions in one emitted model body, including references to earlier omissions.
-pub(crate) fn omitted_in_body(body: &str, known: &HashSet<u32>, to: &str) -> Option<HashSet<u32>> {
+pub(crate) fn omitted_in_body(body: impl Iterator<Item = impl AsRef<str>>, known: &HashSet<u32>, to: &str) -> Option<HashSet<u32>> {
     let schema = SchemaVersion::from_file_schema(canon(to))?;
-    Some(index(body, known, schema, crate::step_text::data_scanner(body)).1)
+    let mut dependencies = Dependencies::default();
+    for line in body {
+        let line = line.as_ref();
+        let mut scan = crate::step_text::data_scanner(line);
+        while let Some((id, name, start, end)) = scan.next_entity() {
+            if !known.contains(&id) {
+                let record = &line[start..end];
+                dependencies.record(schema, id, &name.to_ascii_uppercase(),
+                    record_frame(record).map_or(record, |frame| frame.args(record)));
+            }
+        }
+    }
+    Some(dependencies.cascade(known))
+}
+
+/// Apply an already settled cascade one emitted record at a time.
+pub(crate) fn prune_record(line: &str, seeds: &HashSet<u32>, dropped: &HashSet<u32>, to: &str, losses: &mut Vec<String>) -> Option<String> {
+    let to = canon(to);
+    let schema = SchemaVersion::from_file_schema(to)?;
+    let (id, ty, _, _) = crate::step_text::data_scanner(line).next_entity()?;
+    if dropped.contains(&id) {
+        let issue = if to == "IFC4" { 10970 } else { 10971 };
+        losses.push(omission(id, &ty.to_ascii_uppercase(), seeds, to, issue));
+        return Some(String::new());
+    }
+    rewrite(schema, line, &ty.to_ascii_uppercase(), record_frame(line)?, dropped)
+}
+
+fn omission(id: u32, ty: &str, seeds: &HashSet<u32>, to: &str, issue: u32) -> String {
+    let reason = if seeds.contains(&id) {
+        format!("the {to} schema does not declare its type")
+    } else {
+        format!("a required {to} attribute lost a reference")
+    };
+    format!("#{id} ({ty}) was omitted because {reason} (#{issue}).")
 }
 
 fn rewrite(schema: SchemaVersion, line: &str, ty: &str, frame: RecordFrame, dropped: &HashSet<u32>) -> Option<String> {
@@ -255,12 +289,7 @@ pub(crate) fn prune_with_issue(text: &str, seeds: &HashSet<u32>, to: &str, issue
         let line = &text[record.span.clone()];
         copied = record.span.end;
         if dropped.contains(&record.id) {
-            let reason = if seeds.contains(&record.id) {
-                format!("the {to} schema does not declare its type")
-            } else {
-                format!("a required {to} attribute lost a reference")
-            };
-            warnings.push(format!("#{} ({}) was omitted because {reason} (#{issue}).", record.id, record.ty));
+            warnings.push(omission(record.id, &record.ty, seeds, to, issue));
             // Each writer appends a newline immediately after its record.
             copied += usize::from(text.as_bytes().get(copied) == Some(&b'\n'));
         } else if let Some(rewritten) = record.frame.and_then(|frame| rewrite(schema, line, &record.ty, frame, &dropped)) {

@@ -88,11 +88,11 @@ impl StructuralDiagnostics {
         if !self.defers_varying() {
             return Ok(None);
         }
-        self.finish_varying(text, dropped, None)
+        self.finish_varying(text, dropped, None, 0)
     }
 
-    pub(crate) fn finish_varying(&mut self, text: &str, dropped: &mut usize, eligible: Option<&std::collections::HashSet<u32>>) -> std::io::Result<Option<(String, Vec<u32>)>> {
-        let Some(output) = varying_effective::finish(text, eligible)? else { return Ok(None) };
+    pub(crate) fn finish_varying(&mut self, text: &str, dropped: &mut usize, eligible: Option<&std::collections::HashSet<u32>>, id_floor: u32) -> std::io::Result<Option<(String, Vec<u32>)>> {
+        let Some(output) = varying_effective::finish(text, eligible, id_floor)? else { return Ok(None) };
         *dropped += output.dropped;
         output.warnings.into_iter().for_each(|warning| self.record(warning));
         Ok(Some((output.body, output.added)))

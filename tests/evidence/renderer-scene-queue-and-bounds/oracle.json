@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-queue-and-bounds.ts",
+  "mutation": "tests/evidence/renderer-scene-queue-and-bounds/scene-queue-and-bounds.oracle.patch",
+  "test": "packages/renderer/src/scene-queue-and-bounds.test.ts",
+  "why": "Witnesses getSceneBounds computing world bounds before and after CPU geometry release via Scene.getBounds."
+}

@@ -449,10 +449,6 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
     use crate::services::process_streaming;
     use crate::types::StreamEvent;
     use futures::StreamExt as _;
-    let state = crate::parity_tests::test_state("complete-then-model").await;
-    let dir = std::env::temp_dir().join(format!("ifc-lite-complete-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let frames = dir.join("frames");
     let complete = StreamEvent::Complete {
         stats: Default::default(),
         metadata: Default::default(),
@@ -461,41 +457,52 @@ async fn a_client_paused_at_complete_does_not_hold_up_the_data_model() {
         building_transform: None,
         symbolic_data: Default::default(),
     };
-    let mut bytes = Vec::new();
-    write_frame(&mut bytes, Tag::Event, &to_cbor(&complete).unwrap()).unwrap();
-    // Larger than a pipe: it is read only if the server reads on.
-    write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
-    std::fs::write(&frames, &bytes).unwrap();
-    let worker = stand_in(
-        "complete",
-        &format!(
-            "cat '{}'; exec sleep 30",
-            frames.display()
-        ),
-    );
-    let fill = crate::routes::parse::DataModelFill::begin(&state, "complete", Default::default());
-    let mut stream = process_streaming(
-        &Mode::Process(worker),
-        stream_job(JobKind::StreamWithDataModel),
-        Bytes::from_static(b"x"),
-        0,
-        None,
-        None,
-        Some(fill),
-    );
-    let first = stream.next().await.expect("Complete");
-    assert!(matches!(first, StreamEvent::Complete { .. }), "{first:?}");
-    // The client holds `Complete` and reads no further.
-    let key = crate::routes::parse::cache_keys::data_model_cache_key("complete", Default::default());
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while state.cache.lookup(&key).await.unwrap().is_none() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the data model is stuck behind a client paused at Complete"
+    let error = StreamEvent::Error { message: "symbolic extraction failed".into(), code: None };
+    for (name, ending) in [("complete", complete), ("symbolic-error", error)] {
+        let state = crate::parity_tests::test_state(name).await;
+        let frames = std::env::temp_dir().join(format!("ifc-lite-{name}-{}", std::process::id()));
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, Tag::Event, &to_cbor(&ending).unwrap()).unwrap();
+        // Larger than a pipe: it is read only if the server reads on.
+        write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
+        std::fs::write(&frames, &bytes).unwrap();
+        let worker = stand_in(
+            name,
+            &format!(
+                "cat '{}'; exec sleep 30",
+                frames.display()
+            ),
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let fill = crate::routes::parse::DataModelFill::begin(&state, name, Default::default());
+        let mut stream = process_streaming(
+            &Mode::Process(worker.clone()),
+            stream_job(JobKind::StreamWithDataModel),
+            Bytes::from_static(b"x"),
+            0,
+            None,
+            None,
+            Some(fill),
+        );
+        let first = stream.next().await.expect("terminal event");
+        assert_eq!(std::mem::discriminant(&first), std::mem::discriminant(&ending));
+        // The client holds the terminal event and reads no further.
+        let key = crate::routes::parse::cache_keys::data_model_cache_key(name, Default::default());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while state.cache.lookup(&key).await.unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the data model is stuck behind a client paused at the terminal event"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            stream.next().await.is_none(),
+            "client stream stayed open after {name}"
+        );
+        drop(stream);
+        std::fs::remove_file(frames).unwrap();
+        std::fs::remove_file(worker).unwrap();
     }
-    drop(stream);
 }
 
 /// #13710 review: the silence bound times the worker, not the client. A
@@ -616,4 +623,48 @@ fn a_budget_turns_on_the_eager_purge_in_server_and_worker() {
     };
     assert_eq!(worker(1 << 30), Some("0".into()), "a limited worker's purge delay");
     assert_eq!(worker(0), None, "an unlimited worker keeps mimalloc's default");
+}
+
+/// #13710: a broken worker must not populate the cache after a failed batch.
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_batch_aborts_the_pending_model_and_releases_admission() {
+    use crate::parity_tests::released;
+    use crate::services::process_streaming;
+    use crate::types::StreamEvent;
+    use futures::StreamExt as _;
+
+    let state = crate::parity_tests::test_state("bad-batch").await;
+    let guard = Arc::new(state.admission.acquire(0).await.unwrap());
+    let weak = Arc::downgrade(&guard);
+    let fill = crate::routes::parse::DataModelFill::begin(&state, "bad-batch", Default::default());
+    let key = crate::routes::parse::cache_keys::data_model_cache_key("bad-batch", Default::default());
+    assert!(state.data_model_in_flight.contains(&key));
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, Tag::Batch, b"bad").unwrap();
+    write_frame(&mut bytes, Tag::DataModel, &vec![0u8; 2 << 20]).unwrap();
+    let frames = std::env::temp_dir().join(format!("ifc-bad-batch-{}", std::process::id()));
+    std::fs::write(&frames, bytes).unwrap();
+    let worker = stand_in("bad-batch", &format!("cat '{}'; exec sleep 30", frames.display()));
+    let mut stream = process_streaming(
+        &Mode::Process(worker.clone()),
+        stream_job(JobKind::StreamWithDataModel),
+        Bytes::from_static(b"x"),
+        0,
+        None,
+        Some(guard),
+        Some(fill),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        (stream.next().await, stream.next().await)
+    }).await;
+    drop(stream);
+    std::fs::remove_file(frames).unwrap();
+    std::fs::remove_file(worker).unwrap();
+    let (first, next) = result.expect("client waited for the worker after an error");
+    assert!(matches!(first, Some(StreamEvent::Error { message, .. }) if message.contains("unreadable batch")));
+    assert!(next.is_none(), "unexpected event after error: {next:?}");
+    assert!(released(&weak, Duration::from_secs(5)).await);
+    assert!(!state.data_model_in_flight.contains(&key));
+    assert!(state.cache.lookup(&key).await.unwrap().is_none());
 }

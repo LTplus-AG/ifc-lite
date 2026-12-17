@@ -11,15 +11,6 @@
 //! with the frame it announces before the first batch (#5407), as frames. The
 //! server reads them back as [`StreamEvent`]s one frame at a time (see
 //! `parse_worker::FrameCredit`).
-//!
-//! This file used to host a third, bespoke geometry pipeline with its own
-//! scan, style index (SurfaceColour-only, no material chain, no indexed
-//! colour maps), no aggregate void propagation, no submeshes and no type
-//! geometry — meshes streamed from `/parse/stream` could differ from every
-//! other surface (alignment audit). Supersede means delete: it is gone, and
-//! the streaming endpoints inherit every pipeline feature (and bug fix)
-//! automatically, including `opening_filter` support which the bespoke
-//! pipeline never had.
 
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
@@ -89,6 +80,8 @@ pub fn process_streaming(
                 () = tx.closed() => return,
             }
         };
+        // On task cancellation close the worker before releasing unsent credit.
+        let mut pending_credit;
         let mut worker = match started {
             Ok(worker) => worker,
             Err(e) => {
@@ -98,7 +91,7 @@ pub fn process_streaming(
         };
         let mut data_model = data_model;
         // `None` once the response has ended: the client went away, or it has
-        // its `Complete` and only the data model is still coming.
+        // its final event and only the data model is still coming.
         let mut client = Some(tx);
         loop {
             // A client that leaves while the worker is silent is noticed now.
@@ -129,19 +122,31 @@ pub fn process_streaming(
                     return;
                 }
             };
-            if let (Some(event), Some(tx)) = (read_frame(frame, &mut data_model), &client) {
-                let complete = matches!(event, StreamEvent::Complete { .. });
-                // The data model may still follow `Complete`: no client wait.
-                let credit = if complete { FrameCredit::default() } else { credit };
-                if tx.send((event, credit)).await.is_err() {
-                    client = None;
-                    worker.close_input();
-                } else if complete {
-                    client = None;
+            let event = match read_frame(frame, &mut data_model) {
+                Ok(event) => event,
+                Err(error) => {
+                    // Corrupt frames end both the client stream and the pending fill.
+                    data_model = None;
+                    Some(StreamEvent::failed(&error))
                 }
-            }
-            if client.is_none() && data_model.is_none() {
-                // Nothing left to wait for: dropping the worker kills it.
+            };
+            if let (Some(event), Some(tx)) = (event, &client) {
+                let terminal = matches!(event, StreamEvent::Complete { .. } | StreamEvent::Error { .. });
+                if terminal && data_model.is_none() {
+                    drop(worker);
+                    drop(credit);
+                    let _ = tx.send((event, FrameCredit::default())).await;
+                    return;
+                }
+                pending_credit = if terminal { drop(credit); FrameCredit::default() } else { credit };
+                let sent = match tx.reserve().await {
+                    Ok(slot) => { slot.send((event, pending_credit)); true }
+                    Err(_) if data_model.is_none() => return,
+                    Err(_) => { drop(pending_credit); worker.close_input(); false }
+                };
+                if terminal || !sent { client = None; }
+            } else if client.is_none() && data_model.is_none() {
+                drop(worker);
                 return;
             }
         }
@@ -162,39 +167,32 @@ pub fn process_streaming(
 }
 
 /// One worker frame: an event for the client, or the data model for the cache.
-fn read_frame(frame: Frame, data_model: &mut Option<DataModelFill>) -> Option<StreamEvent> {
+fn read_frame(frame: Frame, data_model: &mut Option<DataModelFill>) -> Result<Option<StreamEvent>, ApiError> {
     let failed = |what: &str, e: &dyn std::fmt::Display| {
-        StreamEvent::failed(&ApiError::Internal(format!("parse worker sent an unreadable {what}: {e}")))
+        ApiError::Internal(format!("parse worker sent an unreadable {what}: {e}"))
     };
     match frame.tag {
-        Tag::Event => {
-            Some(from_cbor(&frame.payload).unwrap_or_else(|e| failed("event", &e)))
+        Tag::Event => from_cbor(&frame.payload).map(Some).map_err(|e| failed("event", &e)),
+        Tag::Batch => {
+            let (batch_number, baked_basis, meshes) =
+                decode_batch(&frame.payload).map_err(|e| failed("batch", &e))?;
+            Ok(Some(StreamEvent::Batch { meshes, batch_number, baked_basis }))
         }
-        Tag::Batch => Some(match decode_batch(&frame.payload) {
-            Ok((batch_number, baked_basis, meshes)) => StreamEvent::Batch {
-                meshes,
-                batch_number,
-                baked_basis,
-            },
-            Err(e) => failed("batch", &e),
-        }),
         Tag::DataModel => {
             if let Some(fill) = data_model.take() {
                 fill.store(Ok(frame.payload));
             }
-            None
+            Ok(None)
         }
         Tag::DataModelRefused => {
             let reason = String::from_utf8_lossy(&frame.payload).into_owned();
             if let Some(fill) = data_model.take() {
                 fill.store(Err(DataModelParquetError::Refused(reason)));
             }
-            None
+            Ok(None)
         }
-        Tag::Error => Some(StreamEvent::failed(&crate::parse_worker::decode_error(&frame.payload))),
-        Tag::Blob => Some(StreamEvent::failed(&ApiError::Internal(
-            "parse worker sent an unexpected blob".into(),
-        ))),
+        Tag::Error => Err(crate::parse_worker::decode_error(&frame.payload)),
+        Tag::Blob => Err(ApiError::Internal("parse worker sent an unexpected blob".into())),
     }
 }
 

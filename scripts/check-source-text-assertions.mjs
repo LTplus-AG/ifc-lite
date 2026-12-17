@@ -93,7 +93,7 @@
  *
  * The fix compares the CURRENT allowlist against the allowlist at this
  * branch's merge base with the canonical main (origin/main by default, else
- * local main), the same derivation scripts/check-module-size.mjs uses. A path in
+ * local main outside CI), the same derivation scripts/check-module-size.mjs uses. A path in
  * the current set that the base set did not have is a NEW exemption, full
  * stop -- identity is the file's path in the allowlist, the same key every
  * other check in this file already uses to correlate a row with a file.
@@ -130,7 +130,7 @@ import { analyze } from './source-text-assertion-detect.mjs';
 // The merge-base derivation is the module-size ratchet's, imported rather
 // than carried as a second copy (#4536), so the two gates degrade the same
 // way under the same shallow-clone and no-remote conditions.
-import { readBlobAt, resolveBase } from './lib/module-size-git.mjs';
+import { readBlobAt, resolveBase, underCi } from './lib/module-size-git.mjs';
 
 // --root points fixture tests at a synthetic repo; --base pins the identity audit.
 function parseArgs(argv) {
@@ -357,17 +357,17 @@ ratcheting.
 // -- any path present now that was absent there is a NEW exemption, whether
 // or not it was offset by a removal elsewhere in the same change.
 let identitySuffix = '';
-// `{ error }` when neither origin/main nor main has a merge base with HEAD
-// (no `origin` remote, or a clone too shallow to share history); `fellBack`
-// when only the local main did, which may be stale.
+// `{ error }` when no base ref has a merge base with HEAD; under CI that fails closed.
 const base = resolveBase(ROOT, { ref: args.base ?? null });
 if (base.error !== undefined) {
-  console.warn(
-    'check-source-text-assertions: WARNING -- could not resolve a merge base ' +
-      `(${base.error}); the allowlist identity check is SKIPPED this run. A same-size ` +
-      'swap (one entry removed, a different one added) would not be caught. Fetch ' +
-      'the canonical main and re-run for full coverage.'
-  );
+  if (underCi()) {
+    failed = true;
+    console.error(`check-source-text-assertions: could not resolve a merge base (${base.error}); CI is set, ` +
+      'so the allowlist identity check cannot be skipped. Fetch the canonical main or pass --base <ref>.');
+  } else {
+    console.warn(`check-source-text-assertions: WARNING -- could not resolve a merge base (${base.error}); ` +
+      'the allowlist identity check is SKIPPED this run. A same-size swap would not be caught; fetch the canonical main and re-run.');
+  }
 } else {
   if (base.fellBack) {
     console.warn(

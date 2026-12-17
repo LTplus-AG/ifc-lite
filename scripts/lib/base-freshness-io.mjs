@@ -88,12 +88,13 @@ export function resolveMainTip(repo) {
   // against the API rather than assumed. A local ref can be stale by days.
   const remote = ghJson(['api', `repos/${repo}/commits/main`], "main's tip").sha;
   if (tip === remote) return tip;
+  const remoteName = mainRef.replace(/\/main$/, '');
   console.error(
     `check-base-freshness: the local main this run would measure against is ${tip.slice(0, 9)}, ` +
       `but ${repo}'s main is at ${remote.slice(0, 9)}. Every diff here comes from the local ` +
       'object database, so measuring against the wrong tree produces a verdict that is wrong ' +
       'with full confidence -- one PR read OK, OK and STALE from three different checkouts. ' +
-      `Run \`git fetch ${mainRef.split('/')[0]} main\` and try again.`
+      `Run \`git fetch ${remoteName} +refs/heads/main:refs/remotes/${mainRef}\` and try again.`
   );
   process.exit(2);
 }

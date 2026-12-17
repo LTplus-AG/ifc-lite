@@ -137,7 +137,7 @@ const resolveRef = (ref, what) => {
 const headSha = resolveRef(opts.head, 'head');
 let baseRef = opts.base;
 if (!baseRef) {
-  let mainRef = 'origin/main';
+  let mainRef = 'refs/remotes/origin/main';
   try {
     mainRef = execFileSync('node', [join(ROOT, 'scripts/lib/canonical-main-ref.mjs')], { cwd: ROOT }).toString().trim() || mainRef;
   } catch { /* fall back to origin/main */ }

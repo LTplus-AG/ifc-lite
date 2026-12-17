@@ -512,8 +512,33 @@ export class GeometryProcessor {
     const source = options.file && buffer.length === 0
       ? new Uint8Array(await options.file.arrayBuffer())
       : buffer;
-    if (options.signal?.aborted) return;
-    yield* this.processStreaming(source, options.entityIndex, options.batchSize ?? 25, options.sharedRtcOffset);
+    const { signal } = options;
+    if (signal?.aborted) return;
+    const stream = this.processStreaming(source, options.entityIndex, options.batchSize ?? 25, options.sharedRtcOffset);
+    if (!signal) {
+      yield* stream;
+      return;
+    }
+
+    // A consumer can pause at a batch indefinitely. Close the inner stream on
+    // abort so its pre-pass cache and single-flight guard are released even
+    // if nobody pulls the outer generator again.
+    let closing: ReturnType<typeof stream.return> | undefined;
+    const onAbort = () => {
+      closing = stream.return(undefined);
+      void closing.catch(error => console.warn('[GeometryProcessor] Fallback cleanup failed', error));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      while (!signal.aborted) {
+        const next = await stream.next();
+        if (next.done || signal.aborted) return;
+        yield next.value;
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      await (closing ?? stream.return(undefined));
+    }
   }
 
   /**
@@ -600,7 +625,7 @@ export class GeometryProcessor {
        * Geometry output is unaffected by the count.
        */
       workerCountOverride?: number;
-      /** Terminates the parallel worker pool; see `ProcessParallelOptions.signal` (#4884). */
+      /** Stops worker processing or closes the fallback stream between batches. */
       signal?: AbortSignal;
       /** Opt in to hung-call recovery on the parallel path (#4884). */
       hungJobTimeoutMs?: number;

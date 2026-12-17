@@ -586,9 +586,11 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
 // Elsewhere, on cancel: controller.abort();
 ```
 
-`GeometryProcessor.processParallel` (`geometry.processParallel(...)`) takes
-positional arguments rather than an options object: pass `signal` and
-`hungJobTimeoutMs` as its last two, after `sourceFingerprint`.
+For `GeometryProcessor.processParallel`, pass `signal` and `hungJobTimeoutMs`
+immediately after `sourceFingerprint`. Both entry points also honor `signal`
+when a load falls back to main-thread streaming. Aborting closes the stream
+even if the caller pauses after a batch. An in-flight WASM call can finish,
+but the stream emits no further batches or completion event.
 
 ## Coordinate Handling
 

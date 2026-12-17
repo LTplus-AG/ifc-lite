@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { CRITERIA } from './frame-ratchet-evidence.mjs';
 
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
-const { drivenFrameRows, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
+const { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
 const { installFrameProbe, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
 
@@ -41,6 +41,7 @@ test('#6975 admits complete real-reducer rows without claiming any metric repeat
 test('#7655 diagnostic runs cannot enter the performance ratchet even with healthy complete frames', () => {
   for (const marker of [
     { performanceEligible: false },
+    { uploadTrace: true },
     { instanceDiagnostics: true },
     { performanceEligible: false, instanceDiagnostics: true },
   ]) {
@@ -265,7 +266,7 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
     document: { addEventListener() {}, visibilityState: 'visible', hasFocus: () => true },
     requestAnimationFrame: (callback) => callbacks.push(callback),
   });
-  installFrameProbe({ workDone: false });
+  installFrameProbe({ workDone: false, traceUploads: true });
   const frame = (ts) => { requestAnimationFrame(() => {}); for (const callback of callbacks.splice(0)) callback(ts); };
 
   const queue = new GPUQueue();
@@ -278,8 +279,22 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   queue.writeTexture({ texture: { format: 'bc7-rgba-unorm' } }, new Uint8Array(64), {}, [4, 4]); // unknown: bytes passed
   queue.writeTexture({ texture: { format: 'rgba8unorm' } }, new Uint8Array(16384), { bytesPerRow: 256 }, new Uint32Array([64, 64, 1])); // typed-array extent
   frame(1);
+  requestAnimationFrame(() => {
+    for (let i = 0; i < 2; i++) queue.writeBuffer({ usage: 0x80, label: 'dictionary' }, 0, new Uint16Array(8));
+  });
   frame(2);
-  const [record] = globalThis[FRAME_PROBE_GLOBAL].take();
+  frame(3);
+  const [record, next] = globalThis[FRAME_PROBE_GLOBAL].take();
+  const trace = uploadTrace([{ page: record }, { page: null }, { page: next }]);
+  assert.equal(trace.writes.length, 6); // writeTexture is outside gpu_write_kib
+  assert.deepEqual(trace.writes.map(w => w.frame), [0, 0, 0, 0, 2, 2]);
+  const site = trace.sites[trace.writes.at(-1).site];
+  assert.equal(site.kind, 'storage');
+  assert.equal(site.label, 'dictionary');
+  assert.ok(site.caller.includes('check-frame-results.test.mjs'));
+  assert.equal(site.writes, 2);
+  assert.equal(site.bytes, 32);
+  assert.throws(() => uploadTrace([{ page: { ...next, bufferWrites: [] } }]), /Incomplete upload trace/);
 
   assert.equal(record.outsideWriteBytes, 32 + 48 + 12 + 48, '#13726: the gated count is bytes, like the split');
   assert.deepEqual(record.uploads, { vertex: 0, index: 12, uniform: 48, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 8, largest: 16384 });

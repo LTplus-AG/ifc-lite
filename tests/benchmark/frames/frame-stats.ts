@@ -11,7 +11,7 @@
  * `fixture/scenario/metric` without knowing either rig.
  */
 
-import type { FrameRecord, UploadBreakdown } from './frame-probe.js';
+import type { BufferWrite, FrameRecord, UploadBreakdown } from './frame-probe.js';
 
 /** 120 Hz: the frame budget both rigs judge against. */
 export const FRAME_BUDGET_MS = 1000 / 120;
@@ -139,4 +139,31 @@ export function rowSpread(runs: readonly (readonly BrowserFramesRow[])[]): Array
     const min = Math.min(...values), max = Math.max(...values);
     return { fixture, scenario, metric, value: percentile(values, 50), min, max, ratio: min > 0 ? round(max / min) : max === 0 ? 1 : Number.POSITIVE_INFINITY };
   });
+}
+
+/** Diagnostic only (#13694). Use the same joined frames as gpu_write_kib.
+ * Keep individual writes and index their callers once per load. */
+export function uploadTrace(frames: readonly DrivenFrame[]) {
+  const sites: (Omit<BufferWrite, 'bytes'> & { writes: number; bytes: number })[] = [];
+  const bySite = new Map<string, number>();
+  const writes: { frame: number; site: number; bytes: number }[] = [];
+  frames.forEach(({ page }, frame) => {
+    if (!page) return;
+    let total = 0;
+    for (const { kind, label, caller, bytes } of page.bufferWrites ?? []) {
+      const key = JSON.stringify([kind, label, caller]);
+      let site = bySite.get(key);
+      if (site === undefined) {
+        site = sites.length;
+        sites.push({ kind, label, caller, bytes: 0, writes: 0 });
+        bySite.set(key, site);
+      }
+      sites[site].writes++;
+      sites[site].bytes += bytes;
+      writes.push({ frame, site, bytes });
+      total += bytes;
+    }
+    if (total !== page.writeBytes + page.outsideWriteBytes) throw new Error(`Incomplete upload trace in frame ${frame}`);
+  });
+  return { sites, writes };
 }

@@ -29,7 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { BeginFrameDriver } from './begin-frame-driver.js';
 import { frameProbeInitScript } from './frame-probe.js';
 import { instanceDiagnosticsInitScript } from './instance-diagnostics.js';
-import { drivenFrameRows, FRAME_BUDGET_MS, type BrowserFramesRow, type DrivenFrame } from './frame-stats.js';
+import { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, type BrowserFramesRow, type DrivenFrame } from './frame-stats.js';
 import { readGpuHealth, type GpuHealth } from '../gpu-health.js';
 import { probeMetadataRenderTrace, waitForMetadataRenderReadiness, type LoadTraceProbe } from '../metadata-render-readiness.js';
 import { FRAME_FIXTURES, MAX_ATTEMPTS } from './frame-evidence.js';
@@ -40,6 +40,7 @@ const FIXTURES = FRAME_FIXTURES;
 const OUT = resolve(ROOT, process.env.FRAME_RIG_OUT ?? 'test-results/browser-frames.json');
 // Pair with DEBUG=pw:browser for browser/GPU-process stderr (#7655).
 const INSTANCE_DIAGNOSTICS = process.env.FRAME_INSTANCE_DIAGNOSTICS === '1';
+const TRACE_UPLOADS = INSTANCE_DIAGNOSTICS || process.env.FRAME_UPLOAD_TRACE === '1';
 const ORBIT_FRAMES = 120, INERTIA_FRAMES = 90, HOVER_FRAMES = 120, TAIL_FRAMES = 30, IDLE_FRAMES = 30;
 
 const rows: BrowserFramesRow[] = [];
@@ -78,7 +79,7 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
       page.on('crash', () => diagnosticEvents.push({ wallMs: Date.now(), kind: 'page-crash', text: 'Page crashed' }));
       await context.addInitScript({ content: instanceDiagnosticsInitScript() });
     }
-    await context.addInitScript({ content: frameProbeInitScript({ workDone: false }) });
+    await context.addInitScript({ content: frameProbeInitScript({ workDone: false, traceUploads: TRACE_UPLOADS }) });
     const driver = await BeginFrameDriver.attach(context, page);
 
     await driver.during(page.goto('/?perfTrace=1'));
@@ -91,6 +92,14 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     const streamed = page.waitForEvent('console', { predicate: (m) => m.text().includes('Stream complete for'), timeout: 240_000 });
     const loading = Promise.all([page.locator('input[type="file"]').first().setInputFiles(file), streamed]);
     const load = await driver.record({ until: loading, settleIdleFrames: IDLE_FRAMES });
+
+    if (TRACE_UPLOADS) {
+      const path = `${OUT}.${fixture.name}.attempt-${attempt}.uploads.json`;
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify({
+        fixture: fixture.name, attempt, performanceEligible: false, ...uploadTrace(load),
+      }));
+    }
 
     // 2. Orbit: Home, settle, then a scripted left-drag and its inertia.
     for (const step of homeKey()) await driver.frame(step);
@@ -203,6 +212,7 @@ test.afterAll(async ({ browser }) => {
     rig: 'deterministic-begin-frame',
     schema: 2,
     ...(INSTANCE_DIAGNOSTICS ? { instanceDiagnostics: true, performanceEligible: false } : {}),
+    ...(TRACE_UPLOADS ? { uploadTrace: true, performanceEligible: false } : {}),
     frameBudgetMs: FRAME_BUDGET_MS,
     browser: `chrome-headless-shell ${browser.version()}`,
     gpuTime: 'excluded: WebGPU runs on SwiftShader (CPU rasteriser); no metric here measures GPU execution',

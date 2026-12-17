@@ -26,7 +26,7 @@ function object(value: unknown): Record<string, unknown> {
 export function requireFrameEvidence(input: unknown): void {
   const result = object(input);
   // #7655 tracing changes the workload, even when no device loss occurred.
-  if (result.performanceEligible === false || result.instanceDiagnostics === true) {
+  if (result.performanceEligible === false || result.instanceDiagnostics === true || result.uploadTrace === true) {
     throw new Error('diagnostic frame evidence is ineligible for performance comparison');
   }
   if (result.family !== 'browser-frames' || result.rig !== 'deterministic-begin-frame'

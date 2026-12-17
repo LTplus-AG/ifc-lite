@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop hasChanges reading dirtyModels so a bulk-written model reports no unsaved changes and mutationSlice.initial-state.test.ts fails (#13379 mutationSlice split, layer 4).",
+  "key": "apps/viewer/src/store/slices/mutationSlice.historyActions.ts",
+  "mutation": "tests/evidence/cleanup-p07-mutation-slice-history/has-changes.oracle.patch",
+  "test": "apps/viewer/src/store/slices/mutationSlice.initial-state.test.ts"
+}

@@ -47,6 +47,7 @@ const SLICE_MODULES = readdirSync(join(ROOT, SLICES_REL)).filter(
 const MUTATION = 'mutationSlice.ts';
 const AUTHORING = 'mutationSlice.authoringActions.ts';
 const DATA = 'mutationSlice.dataActions.ts';
+const PLACEMENT = 'mutationSlice.placementActions.ts';
 const WALL_RESIZE_REL = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_REL = 'apps/viewer/src/lib/remesh/remesh-service.ts';
 const ROTATE_REL = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts';
@@ -58,9 +59,9 @@ const realCollab = readFileSync(join(ROOT, COLLAB_REL), 'utf8');
 const realSlice = Object.fromEntries(
   SLICE_MODULES.map((name) => [name, readFileSync(join(ROOT, SLICES_REL, name), 'utf8')]),
 );
-const realMutation = realSlice[MUTATION];
 const realAuthoring = realSlice[AUTHORING];
 const realData = realSlice[DATA];
+const realPlacement = realSlice[PLACEMENT];
 const realWallResize = readFileSync(join(ROOT, WALL_RESIZE_REL), 'utf8');
 const realRemesh = readFileSync(join(ROOT, REMESH_REL), 'utf8');
 const realRotate = readFileSync(join(ROOT, ROTATE_REL), 'utf8');
@@ -172,7 +173,7 @@ test('a wrong-model call is caught in every mutation-slice module, call-free one
   // The guard used to scan a hand-kept list, which missed modules split out
   // with no call site in them yet. These hold none today; each must still be
   // scanned, like every other module of the slice.
-  for (const name of ['mutationSlice.types.ts', 'mutationSlice.geometryTypes.ts', 'mutationSlice.editor.ts', 'mutationSlice.splitActions.ts']) {
+  for (const name of ['mutationSlice.types.ts', 'mutationSlice.geometryTypes.ts', 'mutationSlice.editor.ts', 'mutationSlice.splitActions.ts', 'mutationSlice.duplicate.ts', 'mutationSlice.historyActions.ts']) {
     assert.ok(SLICE_MODULES.includes(name), `${name} is missing from ${SLICES_REL}`);
   }
   const probe = '\nexport function wrongModel(get) {\n  get().mirrorEntityRemove(get().activeModelId, 0);\n}\n';
@@ -194,32 +195,32 @@ test('a module split out of the slice later is scanned without editing the guard
 });
 
 test('a move published to the room must target the edited model (#10810)', () => {
-  const mutation = replaceOnce(realMutation, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(get(), get().activeModelId, mutation, expressId, delta)');
-  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
+  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(get(), get().activeModelId, mutation, expressId, delta)');
+  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
-  assert.match(out, /mutationSlice\.ts:\d+: `mirrorPlacementEdit` is handed `get\(\)\.activeModelId`/);
+  assert.match(out, /mutationSlice\.placementActions\.ts:\d+: `mirrorPlacementEdit` is handed `get\(\)\.activeModelId`/);
 });
 
 test('a move published from a state other than get() must target the edited model too (#10810)', () => {
-  const mutation = replaceOnce(realMutation, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(s, s.activeModelId, mutation, expressId, delta)');
-  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
+  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(s, s.activeModelId, mutation, expressId, delta)');
+  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is handed `s\.activeModelId`/);
 });
 
 test('removing one published move fails the mirrorPlacementEdit floor (#10810)', () => {
-  const mutation = replaceOnce(realMutation, 'publishMove(get(), modelId, mutation, expressId, delta)', 'void delta');
-  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
+  const placement = replaceOnce(realPlacement, 'publishMove(get(), modelId, mutation, expressId, delta)', 'void delta');
+  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
-  assert.match(out, /`mirrorPlacementEdit` is called 3× in \S*\/mutationSlice\.ts, expected at least 4/);
+  assert.match(out, /`mirrorPlacementEdit` is called 3× in \S*\/mutationSlice\.placementActions\.ts, expected at least 4/);
 });
 
 test('removing the published moves fails the mirrorPlacementEdit floor (#10810)', () => {
-  const mutation = realMutation.replaceAll('publishMove(get(), modelId,', 'void (modelId,');
-  assert.notEqual(mutation, realMutation);
-  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
+  const placement = realPlacement.replaceAll('publishMove(get(), modelId,', 'void (modelId,');
+  assert.notEqual(placement, realPlacement);
+  const { status, out } = runOn({ slice: { [PLACEMENT]: placement } });
   assert.equal(status, 1, out);
-  assert.match(out, /`mirrorPlacementEdit` is called 0× in \S*\/mutationSlice\.ts, expected at least 4/);
+  assert.match(out, /`mirrorPlacementEdit` is called 0× in \S*\/mutationSlice\.placementActions\.ts, expected at least 4/);
 });
 
 test('RED: a template literal spelling the required call, with the real call deleted, must not satisfy the guard', () => {

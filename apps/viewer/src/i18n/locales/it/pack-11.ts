@@ -19,6 +19,7 @@ export const pack11It = {
   'clashQuality.add': 'Aggiungi categoria',
   'clashQuality.remove': 'Rimuovi categoria',
   'clashQuality.save': 'Salva soglie',
+  'clashQuality.discard': 'Annulla modifiche',
   'clashQuality.saved': 'Soglie dei criteri di qualità salvate',
   'clashQuality.failed': 'Impossibile salvare le soglie dei criteri di qualità',
   'clashQuality.invalid': 'Inizia da 0 %, usa valori minimi crescenti fino al 100 % e assegna un nome a ogni categoria.',

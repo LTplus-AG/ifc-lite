@@ -30,7 +30,10 @@ import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice
 import { clearLastPublishedClashRun } from '@/lib/clash/host-run-publish';
 import { clashElementCache } from '@/lib/clash/element-cache';
 import type { ClashSlice } from './clashSlice.types';
+import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 
+/** localStorage key of the clash panel's "list only" preference, namespaced like the other `ifc-lite:` panel preferences. */
+export const CLASH_LIST_ONLY_KEY = 'ifc-lite:clash:list-only';
 export type { ClashSlice, ClashFocusMode, ClashPreset } from './clashSlice.types';
 
 /**
@@ -155,6 +158,9 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     // behind opaque elements: the "many times you won't see anything" problem
     // in #1466. The user can still switch to Highlight / Isolate in the panel.
     clashFocusMode: 'ghost',
+    clashOpenSection: null,
+    clashListOnly: safeStorageGet(CLASH_LIST_ONLY_KEY) === '1',
+    clashListOnlyChoice: null,
     clashPresets: buildInitialPresets(),
     clashHostRules: null,
     clashReviews: loadReviews(),
@@ -241,6 +247,18 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     setClashSortBy: (clashSortBy) => set({ clashSortBy }),
     setClashHideTouching: (clashHideTouching) => set({ clashHideTouching }),
     setClashFocusMode: (clashFocusMode) => set({ clashFocusMode }),
+    setClashOpenSection: (clashOpenSection) => set({ clashOpenSection }),
+    setClashListOnly: (clashListOnly, options) => {
+      if (options?.persist === false) {
+        set({ clashListOnly });
+        return;
+      }
+      safeStorageSet(CLASH_LIST_ONLY_KEY, clashListOnly ? '1' : '0');
+      set((state) => ({
+        clashListOnly,
+        clashListOnlyChoice: { value: clashListOnly, revision: (state.clashListOnlyChoice?.revision ?? 0) + 1 },
+      }));
+    },
     resetClashSettings: () => {
       const state = get();
       set({

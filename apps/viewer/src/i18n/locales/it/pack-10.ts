@@ -227,6 +227,11 @@ export const pack10It = {
   'clashPanel.help.touchingDescription':
     'sono risultati a ≈0 m: facce coincidenti, come un muro che incontra una soletta. Nascondili per concentrarti sulle sovrapposizioni reali.',
   'clashPanel.detectionSectionLabel': 'Rilevamento',
+  'clashPanel.viewSectionLabel': 'Vista ed esportazione',
+  'clashPanel.listOnly.enter': 'Solo elenco',
+  'clashPanel.listOnly.exit': 'Mostra riepilogo e filtri',
+  'clashPanel.listOnly.noStatuses': 'Nessuno stato selezionato',
+  'clashPanel.listOnly.excluded': { one: '{count} esclusa', many: '{count} escluse', other: '{count} escluse' },
   'clashPanel.rerunTooltip': 'Esegui di nuovo il rilevamento sull’intero modello',
   'clashPanel.rerunTooltipMatrix': 'Esegui di nuovo l’insieme di regole attive',
   'clashPanel.rerunTooltipPreset': 'Esegui di nuovo la regola «{name}»',

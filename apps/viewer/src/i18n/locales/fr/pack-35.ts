@@ -298,6 +298,8 @@ export const pack35Fr = {
   "shellChrome.floatingPanel.snapBottom": "Ancrer en bas (superposition)",
   "shellChrome.floatingPanel.snapRight": "Ancrer à droite (superposition)",
   "shellChrome.floatingPanel.freeFloat": "Flottant libre",
+  "shellChrome.floatingPanel.maximize": "Agrandir",
+  "shellChrome.floatingPanel.restore": "Restaurer",
   "shellChrome.floatingPanel.dockTitle": "Intégrer à la barre latérale (réserve de l'espace)",
   "shellChrome.floatingPanel.dockAriaLabel": "Intégrer à la barre latérale (réserve de l'espace à côté du modèle)",
   "shellChrome.panelWindowHost.kindPip": "Incrustation d'image",

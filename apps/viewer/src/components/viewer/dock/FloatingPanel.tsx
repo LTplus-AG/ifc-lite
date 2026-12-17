@@ -18,13 +18,15 @@
  * `snapFloatingPanel` calls.
  */
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   PanelLeft,
   PanelRight,
   PanelBottom,
   Square,
   Pin,
+  Maximize2,
+  Minimize2,
   X,
   GripVertical,
 } from 'lucide-react';
@@ -80,6 +82,23 @@ export function FloatingPanel({
   const gestureCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => gestureCleanupRef.current?.(), []);
 
+  // Maximize fills the free-floating area (the window below the toolbar). It is
+  // a render-time override: the stored rect and snap stay as they were, so the
+  // maximized size follows the current area as the window is resized, and
+  // restore only drops the override. A snap button, drag or resize ends it.
+  const [maximized, setMaximized] = useState(false);
+  const toggleMaximize = () => setMaximized((m) => !m);
+  const shown: FloatingPanelState = maximized
+    ? {
+      ...panel,
+      snap: 'free',
+      x: 0,
+      y: area?.top ?? 0,
+      w: area?.width ?? window.innerWidth,
+      h: (area?.height ?? window.innerHeight) - (area?.top ?? 0),
+    }
+    : panel;
+
   // Drag by the header: snapped windows convert to free-float at their current
   // on-screen rect first, so they don't jump.
   const onDragStart = (e: React.MouseEvent) => {
@@ -91,10 +110,14 @@ export function FloatingPanel({
 
     const rect = el.getBoundingClientRect();
     const parent = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
-    const startX = rect.left - (parent?.left ?? 0);
+    // Dragging a maximized panel ends maximize at its normal size, with the grab
+    // point kept at the same fraction of the title bar, so it moves at once.
+    const w = maximized ? panel.w : rect.width;
+    const h = maximized ? panel.h : rect.height;
+    const grabFraction = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+    const startX = maximized ? e.clientX - (parent?.left ?? 0) - grabFraction * w : rect.left - (parent?.left ?? 0);
     const startY = rect.top - (parent?.top ?? 0);
-    const w = rect.width;
-    const h = rect.height;
+    setMaximized(false);
     const maxX = Math.max(0, (el.offsetParent as HTMLElement | null ? (el.offsetParent as HTMLElement).clientWidth : window.innerWidth) - w);
     // Never above the toolbar bottom: a header dropped under the z-50 toolbar
     // could not be grabbed again (#5957).
@@ -129,20 +152,29 @@ export function FloatingPanel({
     e.stopPropagation();
     onFocus();
     const rect = el.getBoundingClientRect();
-    const startW = rect.width;
-    const startH = rect.height;
+    // A maximized panel starts from the rect it is drawn at, which then becomes
+    // its saved free rect.
+    const startW = maximized ? shown.w : rect.width;
+    const startH = maximized ? shown.h : rect.height;
     const px = e.clientX;
     const py = e.clientY;
-    const snap = panel.snap;
+    if (maximized) {
+      if (panel.snap !== 'free') onSnap('free');
+      onRect({ x: shown.x, y: shown.y, w: startW, h: startH });
+      setMaximized(false);
+    }
+    const snap = shown.snap;
     // Clamp growth so a snapped panel can't be dragged past its dock region
     // (header / inner edge becoming unreachable). Free panels clamp to the
     // window; edge-snapped panels clamp to the viewport region (#1208 / #1245).
-    const maxW = snap === 'free'
+    // A panel already larger than its limit (a maximized one is) may shrink
+    // smoothly from its size but not grow, so the first move does not jump.
+    const maxW = Math.max(startW, snap === 'free'
       ? Math.max(MIN_W, window.innerWidth - RESIZE_EDGE_MARGIN)
-      : Math.max(MIN_W, bounds?.width ?? window.innerWidth);
-    const maxH = snap === 'free'
+      : Math.max(MIN_W, bounds?.width ?? window.innerWidth));
+    const maxH = Math.max(startH, snap === 'free'
       ? Math.max(MIN_H, window.innerHeight - RESIZE_EDGE_MARGIN)
-      : Math.max(MIN_H, bounds?.height ?? window.innerHeight);
+      : Math.max(MIN_H, bounds?.height ?? window.innerHeight));
 
     const move = (ev: MouseEvent) => {
       const dx = ev.clientX - px;
@@ -172,10 +204,10 @@ export function FloatingPanel({
       type="button"
       data-no-drag
       title={label}
-      onClick={() => onSnap(zone)}
+      onClick={() => { setMaximized(false); onSnap(zone); }}
       className={cn(
         'h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors',
-        panel.snap === zone && 'bg-muted text-primary',
+        shown.snap === zone && 'bg-muted text-primary',
       )}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -187,7 +219,7 @@ export function FloatingPanel({
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       ref={ref}
-      style={{ ...computeFloatingPanelStyle(panel, bounds, area), zIndex }}
+      style={{ ...computeFloatingPanelStyle(shown, bounds, area), zIndex }}
       onMouseDown={onFocus}
       className="absolute pointer-events-auto flex flex-col border border-foreground bg-background overflow-hidden"
     >
@@ -208,6 +240,18 @@ export function FloatingPanel({
           {snapBtn('free', Square, t('shellChrome.floatingPanel.freeFloat'))}
           <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
           {/* Dock reserves space (panel + model side by side). */}
+          <button
+            type="button"
+            data-no-drag
+            data-floating-maximize
+            title={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            aria-label={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            aria-pressed={maximized}
+            onClick={toggleMaximize}
+            className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
+          >
+            {maximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
           <button
             type="button"
             data-no-drag
@@ -240,11 +284,11 @@ export function FloatingPanel({
         onMouseDown={onResizeStart}
         className={cn(
           'absolute z-10',
-          panel.snap === 'bottom'
+          shown.snap === 'bottom'
             ? 'top-0 inset-x-0 h-1.5 cursor-row-resize'
-            : panel.snap === 'left'
+            : shown.snap === 'left'
               ? 'right-0 inset-y-0 w-1.5 cursor-col-resize'
-              : panel.snap === 'right'
+              : shown.snap === 'right'
                 ? 'left-0 inset-y-0 w-1.5 cursor-col-resize'
                 : 'bottom-0 right-0 h-3 w-3 cursor-nwse-resize',
         )}

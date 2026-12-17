@@ -11,18 +11,11 @@ import { Scene } from './scene.js';
 
 (globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
 
-function makeMesh(
-  expressId: number,
-  positions: number[],
-  extra: Partial<MeshData> = {},
-): MeshData {
+function makeMesh(expressId: number, positions: number[], extra: Partial<MeshData> = {}): MeshData {
   return {
-    expressId,
-    positions: new Float32Array(positions),
+    expressId, positions: new Float32Array(positions),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
-    indices: new Uint32Array([0, 1, 2]),
-    color: [0.5, 0.5, 0.5, 1],
-    ...extra,
+    indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1], ...extra,
   };
 }
 
@@ -33,21 +26,14 @@ function makeMockDevice() {
     limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
     createBuffer: (desc: GPUBufferDescriptor) => {
       const data = new ArrayBuffer(desc.size);
-      const buffer = {
-        size: desc.size,
-        getMappedRange: () => data,
-        unmap() {},
-        destroy() { destroyed++; },
-      } as unknown as GPUBuffer;
+      const buffer = { size: desc.size, getMappedRange: () => data, unmap() {}, destroy() { destroyed++; } } as unknown as GPUBuffer;
       buffers.set(buffer, data);
       return buffer;
     },
     createBindGroup: () => ({}),
     queue: {
       writeBuffer: (buffer: GPUBuffer, offset: number, data: ArrayBufferView | ArrayBuffer) => {
-        const bytes = ArrayBuffer.isView(data)
-          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-          : new Uint8Array(data);
+        const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
         new Uint8Array(buffers.get(buffer)!, offset, bytes.byteLength).set(bytes);
       },
     },
@@ -62,22 +48,11 @@ function addInstancedFixture(scene: Scene, device: GPUDevice, modelIndex = 1) {
     templates: [{
       positions: new Float32Array([-1, 0, -1, 1, 0, -1, 0, 0, 1]),
       normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
-      indices: new Uint32Array([0, 1, 2]),
-      origin: [0, 0, 0],
+      indices: new Uint32Array([0, 1, 2]), origin: [0, 0, 0],
     }],
     instances: [
-      {
-        templateIndex: 0,
-        entityId: 41,
-        color: [0.4, 0.5, 0.6, 1],
-        transform: new Float32Array([1, 0, 0, 2, 0, 1, 0, 3, 0, 0, 1, 4, 0, 0, 0, 1]),
-      },
-      {
-        templateIndex: 0,
-        entityId: 42,
-        color: [0.2, 0.7, 0.3, 1],
-        transform: new Float32Array([1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
-      },
+      { templateIndex: 0, entityId: 41, color: [0.4, 0.5, 0.6, 1], transform: new Float32Array([1, 0, 0, 2, 0, 1, 0, 3, 0, 0, 1, 4, 0, 0, 0, 1]) },
+      { templateIndex: 0, entityId: 42, color: [0.2, 0.7, 0.3, 1], transform: new Float32Array([1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) },
     ],
   };
   scene.addInstancedShard(device, shard, modelIndex);
@@ -296,5 +271,29 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     }), 2);
     scene.rebuildPendingBatches(device, pipeline);
     assert.equal(scene.getBatchedMeshes()[0]?.bounds?.min[0], 22); // model 0 already translated +10, mesh 71 at x=2, then +10 => 22
+  });
+
+  it('preserves Scene subclass override polymorphism across bulk and single-entity dispatch', () => {
+    const { device, pipeline } = makeMockDevice();
+    const calls: string[] = [];
+    class TrackedScene extends Scene {
+      override removeMeshesForEntity(id: number): boolean { calls.push(`rm:${id}`); return super.removeMeshesForEntity(id); }
+      override evictHighlightMeshes(id: number, h = false): void { calls.push(`ev:${id}`); super.evictHighlightMeshes(id, h); }
+      override translateMeshesForEntity(id: number, d: [number, number, number], bw?: (m: MeshData) => void): boolean {
+        calls.push(`tr:${id}`); return super.translateMeshesForEntity(id, d, bw);
+      }
+      override translateInstancedEntity(id: number, d: [number, number, number]): boolean {
+        calls.push(`tri:${id}`); return super.translateInstancedEntity(id, d);
+      }
+      override rotateMeshesForEntity(id: number, a: number, p: [number, number, number], bw?: (m: MeshData) => void): boolean {
+        calls.push(`rot:${id}`); return super.rotateMeshesForEntity(id, a, p, bw);
+      }
+    }
+    const sub = new TrackedScene();
+    sub.appendToBatches([makeMesh(80, [0, 0, 0, 1, 0, 0, 0, 1, 0])], device, pipeline);
+    assert.equal(sub.translateMeshesForEntities(new Map([[80, [1, 0, 0]]])), 1);
+    assert.equal(sub.rotateMeshesForEntities(new Map([[80, { angle: Math.PI / 2, pivot: [0, 0, 0] }]])), 1);
+    assert.equal(sub.removeMeshesForEntities([80]), 1);
+    assert.deepEqual(calls, ['tr:80', 'ev:80', 'tri:80', 'rot:80', 'ev:80', 'rm:80', 'ev:80']);
   });
 });

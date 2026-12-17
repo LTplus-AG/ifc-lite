@@ -1427,6 +1427,8 @@ export class Scene {
       writeInstanceFlags: (device, id, selected, hidden) => owner.writeInstanceFlags(device, id, selected, hidden),
       bumpTemplateSelectedCount: (id, delta) => owner.bumpTemplateSelectedCount(id, delta),
       removeMeshesWhere: (remove) => owner.removeMeshesWhere(remove),
+      evictHighlightMeshes: (id, hydratedOnly) => owner.evictHighlightMeshes(id, hydratedOnly),
+      removeMeshesForEntity: (id) => owner.removeMeshesForEntity(id),
     };
   }
 
@@ -1455,6 +1457,9 @@ export class Scene {
       evictHighlightMeshes: (id, hydratedOnly) => owner.evictHighlightMeshes(id, hydratedOnly),
       dropAllPartialCaches: () => owner.dropAllPartialCaches(), refreshPoolTemplates: (slots) => owner.refreshPoolTemplates(slots),
       sealKeyedInstancing: (modelIndex) => owner.keyedInstancing.seal(owner, modelIndex),
+      translateInstancedEntity: (id, delta) => owner.translateInstancedEntity(id, delta),
+      translateMeshesForEntity: (id, delta, beforeWrite) => owner.translateMeshesForEntity(id, delta, beforeWrite),
+      rotateMeshesForEntity: (id, angle, pivot, beforeWrite) => owner.rotateMeshesForEntity(id, angle, pivot, beforeWrite),
       unionInstancedWorldAabb: (id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ) =>
         owner.unionInstancedWorldAabb(id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ),
     };

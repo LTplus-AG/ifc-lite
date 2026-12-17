@@ -1,6 +1,6 @@
 --- a/packages/renderer/src/scene-entity-transforms.ts
 +++ b/packages/renderer/src/scene-entity-transforms.ts
-@@ -272,7 +272,7 @@
+@@ -275,7 +275,7 @@
    let anyMoved = false;
    for (const meshData of meshDataList) {
      if (hasForeignEntityId(meshData, expressId)) continue;

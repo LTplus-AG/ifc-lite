@@ -50,6 +50,8 @@ export interface SceneEntityRemovalHost {
   writeInstanceFlags(device: GPUDevice, expressId: number, selected: boolean, hidden: boolean): void;
   bumpTemplateSelectedCount(expressId: number, delta: number): void;
   removeMeshesWhere(remove: (mesh: Mesh) => boolean): number;
+  evictHighlightMeshes(expressId: number, hydratedOnly?: boolean): void;
+  removeMeshesForEntity(expressId: number): boolean;
 }
 
 /** Drop standalone selection-highlight meshes (and pooled merged copies) for `expressId`. */
@@ -142,7 +144,7 @@ export function removeMeshesForEntityIn(host: SceneEntityRemovalHost, expressId:
   for (const key of affectedKeys) {
     host.pendingBatchKeys.add(key);
   }
-  evictHighlightMeshesIn(host, expressId);
+  host.evictHighlightMeshes(expressId);
   if (removeInstancedEntityIn(host, expressId)) removedDedicated = true;
   if (host.removeGpuEntity(expressId)) removedDedicated = true;
   return removedDedicated;
@@ -154,7 +156,7 @@ export function removeMeshesForEntitiesIn(host: SceneEntityRemovalHost, expressI
   host.compact?.drop(ids);
   let count = 0;
   for (const id of ids) {
-    if (removeMeshesForEntityIn(host, id)) count++;
+    if (host.removeMeshesForEntity(id)) count++;
   }
   return count;
 }

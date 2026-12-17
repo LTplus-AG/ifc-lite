@@ -73,6 +73,9 @@ export interface SceneEntityTransformHost {
   dropAllPartialCaches(): void;
   refreshPoolTemplates(slots: Iterable<number>): void;
   sealKeyedInstancing(modelIndex: number): void;
+  translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean;
+  translateMeshesForEntity(expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean;
+  rotateMeshesForEntity(expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean;
   unionInstancedWorldAabb(
     expressId: number, view: DataView, offset: number, anchors: Float64Array,
     minX: number, minY: number, minZ: number,
@@ -231,7 +234,7 @@ export function translateMeshesForEntityIn(
   host.appearanceController?.cancelFor(expressId);
   // Flat runs first (deletes cached AABB); instanced runs next and rebuilds bounds for mixed entities.
   const flatMoved = translateFlatMeshesForEntity(host, expressId, delta, beforeWrite);
-  const instancedMoved = translateInstancedEntityIn(host, expressId, delta);
+  const instancedMoved = host.translateInstancedEntity(expressId, delta);
   const gpuMoved = host.gpuBatches.translateEntity(expressId, delta, host.modelTranslations);
   if (gpuMoved && !flatMoved && !instancedMoved && (delta[0] !== 0 || delta[1] !== 0 || delta[2] !== 0)) host.bumpPickGeometryRevision();
   return flatMoved || instancedMoved || gpuMoved;
@@ -246,7 +249,7 @@ export function translateMeshesForEntitiesIn(
   host.compact?.demote({ ids: updates.keys() });
   let count = 0;
   for (const [id, delta] of updates) {
-    if (translateMeshesForEntityIn(host, id, delta, beforeWrite)) count++;
+    if (host.translateMeshesForEntity(id, delta, beforeWrite)) count++;
   }
   return count;
 }
@@ -314,7 +317,7 @@ export function rotateMeshesForEntitiesIn(
   host.compact?.demote({ ids: updates.keys() });
   let count = 0;
   for (const [id, { angle, pivot }] of updates) {
-    if (rotateMeshesForEntityIn(host, id, angle, pivot, beforeWrite)) count++;
+    if (host.rotateMeshesForEntity(id, angle, pivot, beforeWrite)) count++;
   }
   return count;
 }

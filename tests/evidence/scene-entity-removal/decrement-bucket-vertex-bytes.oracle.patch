@@ -1,6 +1,6 @@
 --- a/packages/renderer/src/scene-entity-removal.ts
 +++ b/packages/renderer/src/scene-entity-removal.ts
-@@ -115,7 +115,7 @@
+@@ -117,7 +117,7 @@
        if (idx >= 0) {
          bucket.meshData.splice(idx, 1);
          const bytes = meshData.positions.byteLength + meshData.normals.byteLength;

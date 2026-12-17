@@ -1,0 +1,87 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { readBCF } from '@ifc-lite/bcf';
+import type { RegistryReviewSummary } from './registry-client';
+import { layerReviewArtifact } from './review-artifact';
+
+function reviewWithViewpoint(viewpoint: Record<string, unknown>): RegistryReviewSummary {
+  return {
+    id: 'review-0001',
+    layerId: 'blake3:abc',
+    into: 'main',
+    reviewers: [],
+    status: 'open',
+    openedAt: '2026-01-01T00:00:00Z',
+    topics: [{
+      guid: '6a1f4a4e-5b3a-4c39-9a51-0d7f3c2b1a10',
+      title: 'Wall clash',
+      entity: 'site/wall-1',
+      createdAt: '2026-01-01T00:00:00Z',
+      author: 'alice@example.com',
+      viewpoint,
+    }],
+  };
+}
+
+describe('layerReviewArtifact viewpoint validation', () => {
+  it('round-trips a valid serialized perspective viewpoint with components and clipping planes', async () => {
+    const viewpoint = {
+      guid: '11111111-2222-4333-8444-555555555555',
+      perspectiveCamera: {
+        cameraViewPoint: { x: 1, y: 2, z: 3 },
+        cameraDirection: { x: 0, y: 0, z: -1 },
+        cameraUpVector: { x: 0, y: 1, z: 0 },
+        fieldOfView: 60,
+      },
+      clippingPlanes: [{ location: { x: 0, y: 1, z: 0 }, direction: { x: 0, y: -1, z: 0 } }],
+      lines: [{ startPoint: { x: 0, y: 0, z: 0 }, endPoint: { x: 1, y: 1, z: 1 } }],
+      components: {
+        selection: [{ ifcGuid: '2O2Fr$t4X7Zf8NOew3FNr2' }],
+        visibility: {
+          defaultVisibility: true,
+          exceptions: [{ ifcGuid: '3O2Fr$t4X7Zf8NOew3FNr3' }],
+          viewSetupHints: { spacesVisible: false, openingsVisible: true },
+        },
+        coloring: [{ color: 'FFFF0000', components: [{ ifcGuid: '2O2Fr$t4X7Zf8NOew3FNr2' }] }],
+      },
+    };
+    const { data } = await layerReviewArtifact(reviewWithViewpoint(viewpoint));
+    const project = await readBCF(data);
+    const topic = [...project.topics.values()][0];
+    assert.ok(topic);
+    assert.equal(topic.viewpoints.length, 1);
+    const decoded = topic.viewpoints[0];
+    assert.equal(decoded.guid, viewpoint.guid);
+    assert.deepEqual(decoded.perspectiveCamera, viewpoint.perspectiveCamera);
+    assert.deepEqual(decoded.clippingPlanes, viewpoint.clippingPlanes);
+    assert.deepEqual(decoded.lines, viewpoint.lines);
+    assert.equal(decoded.components?.selection?.length, 1);
+    assert.equal(decoded.components?.selection?.[0]?.ifcGuid, '2O2Fr$t4X7Zf8NOew3FNr2');
+    assert.equal(decoded.components?.visibility?.defaultVisibility, true);
+    assert.equal(decoded.components?.visibility?.exceptions?.[0]?.ifcGuid, '3O2Fr$t4X7Zf8NOew3FNr3');
+    assert.equal(decoded.components?.coloring?.[0]?.color, 'FFFF0000');
+  });
+
+  it('rejects malformed viewpoints before BCF serialization', async () => {
+    const sparseLines = Array(1);
+    const badViewpoints: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ['missing guid', { perspectiveCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, fieldOfView: 60 } }],
+      ['non-string snapshot', { guid: '11111111-2222-4333-8444-555555555555', snapshot: 42 }],
+      ['non-boolean defaultVisibility', { guid: '11111111-2222-4333-8444-555555555555', components: { visibility: { defaultVisibility: 'yes' } } }],
+      ['sparse lines array', { guid: '11111111-2222-4333-8444-555555555555', lines: sparseLines }],
+      ['invalid bitmap format', { guid: '11111111-2222-4333-8444-555555555555', bitmaps: [{ format: 'GIF', reference: 'a.gif', location: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, up: { x: 0, y: 1, z: 0 }, height: 1 }] }],
+      ['non-plain components', { guid: '11111111-2222-4333-8444-555555555555', components: new Date() }],
+    ];
+    for (const [label, viewpoint] of badViewpoints) {
+      await assert.rejects(
+        layerReviewArtifact(reviewWithViewpoint(viewpoint)),
+        /Invalid viewpoint in native layer review topic/,
+        `expected rejection for ${label}`,
+      );
+    }
+  });
+});

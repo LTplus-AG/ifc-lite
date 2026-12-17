@@ -126,8 +126,23 @@ export async function* processParallel(
   existingSab?: SharedArrayBuffer,
   options?: ProcessParallelOptions,
 ): AsyncGenerator<StreamingGeometryEvent> {
+  // The handle must not retain the source, even if startup fails before workers exist.
+  const tracker = new GateTracker();
+  const handle = options?.stallPhaseHandle;
+  if (handle) handle.getStallPhase = tracker.getStallPhase.bind(tracker);
+  try {
+    yield* runPool(buffer, coordinator, tracker, sharedRtcOffset, existingSab, options);
+  } finally {
+    if (handle) handle.getStallPhase = frozenStallPhase(tracker.getStallPhase());
+  }
+}
+
+async function* runPool(
+  buffer: Uint8Array, coordinator: CoordinateHandler, gateTracker: GateTracker,
+  sharedRtcOffset?: { x: number; y: number; z: number },
+  existingSab?: SharedArrayBuffer, options?: ProcessParallelOptions,
+): AsyncGenerator<StreamingGeometryEvent> {
   const sourceSessionId = `geometry-source-${++nextSourceSessionId}`;
-  // #6956: spans for this pool; worker spans hang under `geometry.pool`.
   const trace = options?.trace ?? NOOP_LOAD_TRACE; let poolSpan = -1, tracedWorkers = 0;
   const fileSource = options?.file && buffer.byteLength === 0 ? options.file : undefined;
   const sourceTotalBytes = fileSource ? fileSource.size : buffer.byteLength;
@@ -137,11 +152,6 @@ export async function* processParallel(
   const instancing = options?.enableInstancing !== false;
   const globalPlan = instancing && globalInstancingApplies(sourceTotalBytes, options?.globalInstancing);
   if (instancing && !globalPlan) options?.onGlobalInstancingDecision?.(false);
-  // Bind only the tracker so the handle never retains the generator's source.
-  // The outer finally covers File reads and allocations before any workers exist.
-  const gateTracker = new GateTracker();
-  if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = gateTracker.getStallPhase.bind(gateTracker);
-  try {
   if (options?.signal?.aborted) return;
   // Keep an exact snapshot for the pre-pass, process workers and replacement
   // workers. Posting without a transfer list clones it without detaching it.
@@ -166,9 +176,7 @@ export async function* processParallel(
     }
   }
 
-  // N independent WASM-instance workers, each running
-  // `geometry.worker.ts` (one `@ifc-lite/wasm` instance per worker).
-  // #6957: `accountWorkerMessages` counts each pool's messages per direction (identity when counters are off).
+  // Each dedicated worker runs its own WASM instance.
   const acquireWorker = (role: 'geometry' | 'prepass', thread: string): Worker => enableWorkerTrace(
     accountWorkerMessages(acquirePoolWorker(role, options), role), trace, thread);
   const makeGeometryWorker = () => acquireWorker('geometry', `geom-${tracedWorkers++}`);
@@ -883,11 +891,11 @@ export async function* processParallel(
   const skippedHungElements = new SkippedHungElementsCollector();
   let stopHungJobMonitor = () => {};
   try {
+  if (options?.signal?.aborted) return;
   if (shardActive) {
     shardPrepass.start(sourceTotalBytes, () =>
       dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
-  if (options?.signal?.aborted) return;
   options?.signal?.addEventListener('abort', onAbort, { once: true });
   stopHungJobMonitor = startHungJobMonitor({
     workers, ledger, makeWorker: makeGeometryWorker,
@@ -1358,7 +1366,5 @@ export async function* processParallel(
     }
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker');
   }
-  } finally {
-    if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase());
   }
 }

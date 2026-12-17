@@ -127,6 +127,22 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     expect(() => view.setProperty(1, name, 'NewProp', 1)).toThrow(/predefined/);
   });
 
+  it('replays repeated detaches of an ordinary namesake after undo', () => {
+    const view = fixture();
+    const replay = fixture();
+    for (const target of [view, replay]) {
+      target.setOnDemandExtractor(() => [{ ...base[0], predefined: true }, base[1]]);
+    }
+    const detach = () => view.deletePropertySet(1, name, { globalId: 'good' });
+    view.restoreSetOverlay(detach().setOverlay!.before);
+    detach();
+    detach();
+    replay.importMutations(view.exportMutations());
+    expect(replay.getForEntity(1).map(s => s.globalId)).toEqual(['bad']);
+    expect(() => replay.deletePropertySet(1, name, { globalId: 'bad' })).toThrow(/predefined/);
+    expect(() => replay.setProperty(1, name, 'NewProp', 1)).toThrow(/predefined/);
+  });
+
   it('never hides a predefined set when the extractor is installed after replay', () => {
     const original = fixture();
     original.deletePropertySet(1, name, { globalId: 'bad' });

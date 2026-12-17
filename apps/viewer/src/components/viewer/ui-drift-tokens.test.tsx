@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import tailwind from '@tailwindcss/postcss';
-import postcss from 'postcss';
+import postcss, { type Rule as CssRule } from 'postcss';
 import { EntityTableBuilder, StringTable } from '@ifc-lite/data';
 import { emptyFilterGroup, Rule } from '@ifc-lite/rules';
 import { cleanup, click, press, render, waitFor } from '@/test/render';
@@ -49,6 +49,69 @@ function collectClassNames(root: HTMLElement): string[] {
   }
   return classes;
 }
+
+function hasGutterColor(rule: CssRule, gutter: string): boolean {
+  return rule.selector.includes('.cm-activeLineGutter') && rule.nodes.some((node) =>
+    node.type === 'decl' && node.prop === 'color' && node.value.trim() === `var(${gutter})`,
+  );
+}
+
+// Even unused fallbacks participate in a custom property's dependency cycle.
+function dependsOnSelf(name: string, variables: ReadonlyMap<string, string>): boolean {
+  const pending = new Set([name]);
+  for (const property of pending) {
+    const value = variables.get(property) ?? '';
+    for (const [, dependency] of value.matchAll(/\bvar\(\s*(--[\w-]+)/g)) {
+      if (dependency === name) return true;
+      pending.add(dependency);
+    }
+  }
+  return false;
+}
+
+// Resolve the viewer's color expressions, including nested functions and comma-separated fallbacks.
+function resolvesColor(value: string, variables: ReadonlyMap<string, string>): boolean {
+  if (!value.trim()) return false;
+  const references = /\bvar\(\s*(--[\w-]+)\s*/g;
+  let match;
+  while ((match = references.exec(value))) {
+    const name = match[1];
+    const start = references.lastIndex;
+    if (value[start] !== ',' && value[start] !== ')') return false;
+    let end = start;
+    let depth = 1;
+    while (end < value.length && depth > 0) {
+      if (value[end] === '(') depth++;
+      if (value[end] === ')') depth--;
+      end++;
+    }
+    if (depth !== 0) return false;
+    const declaration = variables.get(name);
+    if (!declaration || dependsOnSelf(name, variables) || !resolvesColor(declaration, variables)) {
+      if (value[start] !== ',' || !resolvesColor(value.slice(start + 1, end - 1), variables)) return false;
+    }
+    references.lastIndex = end;
+  }
+  return true;
+}
+
+it('rejects background-only gutters and broken color aliases (#13934)', () => {
+  const rule = postcss.parse('.cm-activeLineGutter { background-color: var(--ink) }').first;
+  assert.ok(rule?.type === 'rule');
+  assert.equal(hasGutterColor(rule, '--ink'), false);
+  const variables = new Map([
+    ['--ink', 'var(--missing)'],
+    ['--empty', ' '],
+    ['--cycle', 'var(--loop, red)'],
+    ['--loop', 'var(--cycle)'],
+  ]);
+  assert.equal(resolvesColor('var(--ink)', variables), false);
+  assert.equal(resolvesColor('var(--empty)', variables), false);
+  assert.equal(resolvesColor('var(--cycle)', variables), false);
+  assert.equal(resolvesColor('var(--cycle, blue)', variables), true);
+  assert.equal(resolvesColor('var(--ink, var(--missing, rgb(1, 2, 3)))', variables), true);
+  assert.equal(resolvesColor('color-mix(in srgb, var(--ink, red), var(--missing))', variables), false);
+});
 
 beforeEach(() => {
   setLocale('en');
@@ -389,31 +452,35 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
           ...[...document.querySelectorAll('style')].map((style) => style.textContent ?? ''),
           ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
         ].join('\n');
-        const activeRules: string[] = [];
+        const activeRules: CssRule[] = [];
         postcss.parse(injectedStyles).walkRules((rule) => {
           const scopedClasses = [...rule.selector.matchAll(/\.(ͼ[\w]+)/g)].map((match) => match[1]);
-          if (scopedClasses.some((name) => editor.classList.contains(name))) activeRules.push(rule.toString());
+          if (scopedClasses.some((name) => editor.classList.contains(name))) activeRules.push(rule);
         });
         const css = activeRules.join('\n');
         const gutter = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
-        assert.ok(activeRules.some((rule) => rule.includes('.cm-activeLineGutter') && rule.includes(`color: var(${gutter})`)));
+        assert.ok(activeRules.some((rule) => hasGutterColor(rule, gutter)));
         assert.match(css, /var\(--color-foreground\)/);
         assert.match(css, /var\(--color-popover\)/);
         assert.match(css, /var\(--ifl-ink-3\)/);
         assert.match(css, /var\(--ifl-line-strong\)/);
 
-        const rootVariables = new Set<string>();
+        const rootVariables = new Map<string, string>();
         productionCss.walkRules((rule) => {
           if (rule.selectors.some((selector) =>
             /^(?::root|html\b|\.dark\b|\[data-theme)/.test(selector) && html.matches(selector),
           )) {
             for (const node of rule.nodes) {
-              if (node.type === 'decl' && node.prop.startsWith('--')) rootVariables.add(node.prop);
+              if (node.type === 'decl' && node.prop.startsWith('--')) rootVariables.set(node.prop, node.value);
             }
           }
         });
-        for (const [, name] of css.matchAll(/var\((--(?:color|ifl)-[\w-]+)/g)) {
-          assert.ok(rootVariables.has(name), `${name} is emitted on the ${theme} viewer root`);
+        for (const rule of activeRules) {
+          rule.walkDecls(({ value }) => {
+            if (/var\(\s*--(?:color|ifl)-/.test(value)) {
+              assert.ok(resolvesColor(value, rootVariables), `${value} resolves on the ${theme} viewer root`);
+            }
+          });
         }
         cleanup();
       }

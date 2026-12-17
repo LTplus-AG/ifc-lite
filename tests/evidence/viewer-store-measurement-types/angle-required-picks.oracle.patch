@@ -1,0 +1,10 @@
+--- a/apps/viewer/src/store/measurement-types.ts
++++ b/apps/viewer/src/store/measurement-types.ts
+@@ -92,6 +92,6 @@ export type AngleKind = 'points' | 'edges' | 'faces';
+ /** How many picks each kind needs before the measurement finishes itself. */
+ export const ANGLE_REQUIRED_PICKS: Record<AngleKind, number> = {
+-  points: 4,
++  points: 3,
+   // FOUR, not two. `SnapTarget.metadata.vertices` yields tessellation
+   // segments rather than topological edges - one straight 2.000 m slab edge
+   // reported as four collinear pieces on #2199 - so two picks cannot identify

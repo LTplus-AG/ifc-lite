@@ -50,8 +50,16 @@ export function isSameFile(a: string, b: string): boolean {
 
 function mayGenerateAlias(long: string, short: string): boolean {
   const candidate = short.replace(/[. ]+$/, '');
-  return /^[^.]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/.test(candidate)
-    && !/^[a-z0-9_-]{1,8}(?:\.[a-z0-9_-]{1,3})?$/i.test(long);
+  if (!/^[^.]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/.test(candidate)
+    || /^[a-z0-9_-]{1,8}(?:\.[a-z0-9_-]{1,3})?$/i.test(long)) return false;
+  // The numeric suffix depends on siblings, but an ordinary ASCII
+  // extension is always truncated to its first three characters.
+  const name = long.replace(/[. ]+$/, '');
+  if (name.startsWith('.')) return true;
+  const ext = name.slice(name.lastIndexOf('.') + 1);
+  if (!name.includes('.')) return !candidate.includes('.');
+  if (!/^[a-z0-9_-]+$/i.test(ext) || !/^\p{ASCII}+$/u.test(candidate)) return true;
+  return candidate.toUpperCase().endsWith('.' + ext.slice(0, 3).toUpperCase());
 }
 
 /**
@@ -63,10 +71,14 @@ function equivalentNames(parent: string, first: string, second: string): boolean
   try {
     probe = mkdtempSync(join(parent, '.ifc-lite-'));
   } catch (error) {
-    // A missing or read-only directory cannot receive either output.
-    // Leave unrelated names to the writer for the actual filesystem error.
+    // ACLs can permit new files but deny the probe directory. Never
+    // infer that DOS alias generation or trailing-name folding is off.
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'EROFS' || code === 'EACCES') {
+    if (code === 'EACCES' || code === 'EPERM') {
+      if (mayGenerateAlias(first, second) || mayGenerateAlias(second, first)
+        || /[. ]$/.test(first) || /[. ]$/.test(second)) return true;
+    }
+    if (code === 'ENOENT' || code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
       return first.normalize('NFD').toUpperCase() === second.normalize('NFD').toUpperCase();
     }
     return true;

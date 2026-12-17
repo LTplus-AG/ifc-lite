@@ -106,6 +106,8 @@ export async function extPackCommand(args: string[]): Promise<void> {
 
   const bundle = await loadOrFatal(dir);
   const outPath = resolve(out ?? `${bundle.manifest.id}-${bundle.manifest.version}.iflx`);
+  // Repacking an archive can strip its signature. Only sign edits in place.
+  guardOutputs([resolve(dir)], { '--out': outPath });
   guardBundleOutput(bundle, keyPath, outPath);
   if (existsSync(outPath) && !hasFlag(args, '--force')) {
     fatal(`Output already exists: ${outPath} (use --force to overwrite)`);

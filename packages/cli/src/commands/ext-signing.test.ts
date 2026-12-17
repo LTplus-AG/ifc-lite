@@ -143,6 +143,21 @@ describe('ifc-lite ext verify', () => {
     expect(await readFile(manifest)).toEqual(original);
   });
 
+  it('refuses to strip a signature by packing over the input archive (#13789)', async () => {
+    const src = await scaffold();
+    const key = await keypair('alice');
+    const archive = join(dir, 'signed.iflx');
+    await extPackCommand([src, '--sign', '--key', key.priv, '--out', archive]);
+    const original = await readFile(archive);
+    const linked = join(dir, 'alias.iflx');
+    await link(archive, linked);
+    for (const out of [archive, linked]) {
+      await expect(extPackCommand([archive, '--out', out, '--force'])).rejects.toThrow(ExitCalled);
+      expect(stderr).toContain('would overwrite the input file');
+      expect(await readFile(archive)).toEqual(original);
+    }
+  });
+
   it('allows explicit in-place signing of a packed bundle (#13789)', async () => {
     const src = await scaffold();
     const key = await keypair('alice');

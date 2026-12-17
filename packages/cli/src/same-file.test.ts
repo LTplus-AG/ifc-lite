@@ -30,10 +30,29 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it.each(['EACCES', 'EROFS'])('leaves unrelated Unicode names distinct when the probe fails with %s (#13789)', code => {
+it.each(['EACCES', 'EPERM', 'EROFS'])('leaves unrelated Unicode names distinct when the probe fails with %s (#13789)', code => {
   vi.mocked(mkdtempSync).mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }); });
   expect(isSameFile(join(dir, 'Gebäude.glb'), join(dir, 'Gebäude.lod1.json'))).toBe(false);
   expect(mkdtempSync).toHaveBeenCalledOnce();
+});
+
+it.each(['EACCES', 'EPERM'])('protects potential NTFS aliases when subdirectory creation fails with %s (#13789)', code => {
+  const model = join(dir, 'Longfilename.ifc');
+  const short = join(dir, 'LONGFI~1.IFC');
+  for (const [a, b] of [[model, short], [short, model]] as const) {
+    vi.mocked(mkdtempSync).mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }); });
+    expect(isSameFile(a, b)).toBe(true);
+  }
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+it('keeps distinct DOS extensions separate on a volume generating short names (#13789)', () => {
+  const model = join(dir, 'Longfilename.ifc');
+  const map = join(dir, 'REPORT~1.MAP');
+  expect(isSameFile(model, map)).toBe(false);
+  expect(isSameFile(map, model)).toBe(false);
+  expect(isSameFile(join(dir, 'Longfilename.ifcxml'), join(dir, 'LONGFI~2.IFC'))).toBe(true);
+  expect(isSameFile(join(dir, 'foo~1.glb'), join(dir, 'foo~1.lod1.json'))).toBe(false);
 });
 
 it('resolves an existing case variant without writing to its directory (#13789)', () => {

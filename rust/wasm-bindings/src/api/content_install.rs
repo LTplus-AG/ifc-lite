@@ -8,6 +8,18 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 impl IfcAPI {
+    /// A number that changes whenever this instance's installed content is
+    /// replaced or cleared: `setSourceBytes`, any pre-pass or entity-index
+    /// install, an out-of-core session start and `clearPrePassCache`. It never
+    /// changes during a batch (#13914). A caller that holds a source across
+    /// yields compares it before each `*FromSource` batch, and falls back to the
+    /// `data`-taking batch when someone else changed the content in between.
+    #[wasm_bindgen(js_name = contentGeneration)]
+    pub fn content_generation(&self) -> f64 {
+        // Exact in f64 up to 2^53 invalidations; avoids a BigInt in JS.
+        self.content.production_model.source_epoch() as f64
+    }
+
     /// Clear the cached entity index (call between loads when reusing
     /// the same `IfcAPI` instance — e.g. the parser worker keeps one
     /// `IfcAPI` alive across multiple `parse` requests).

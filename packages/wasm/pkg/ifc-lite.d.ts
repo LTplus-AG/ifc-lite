@@ -261,6 +261,15 @@ export class IfcAPI {
      */
     clearPrePassCache(): void;
     /**
+     * A number that changes whenever this instance's installed content is
+     * replaced or cleared: `setSourceBytes`, any pre-pass or entity-index
+     * install, an out-of-core session start and `clearPrePassCache`. It never
+     * changes during a batch (#13914). A caller that holds a source across
+     * yields compares it before each `*FromSource` batch, and falls back to the
+     * `data`-taking batch when someone else changed the content in between.
+     */
+    contentGeneration(): number;
+    /**
      * Extract raw profile polygons from all building elements with `IfcExtrudedAreaSolid`
      * representations.
      *
@@ -2043,6 +2052,7 @@ export interface InitOutput {
     readonly ifcapi_buildPrePassStreamingShardedWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
     readonly ifcapi_buildPrePassStreamingWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_clearPrePassCache: (a: number) => void;
+    readonly ifcapi_contentGeneration: (a: number) => number;
     readonly ifcapi_extractProfiles: (a: number, b: number, c: number, d: number) => number;
     readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;

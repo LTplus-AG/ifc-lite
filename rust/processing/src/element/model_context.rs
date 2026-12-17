@@ -118,6 +118,13 @@ impl ProductionModel {
     pub fn invalidate_source(&self) {
         self.state.source_epoch.fetch_add(1, Ordering::AcqRel);
     }
+
+    /// How many times this load's source has been invalidated so far. A
+    /// holder of installed content compares it to see whether anyone replaced
+    /// or cleared that content since; it says nothing about the content itself.
+    pub fn source_epoch(&self) -> u64 {
+        self.state.source_epoch.load(Ordering::Acquire)
+    }
 }
 
 /// Immutable model inputs a product owns from planning to publication. `Send`

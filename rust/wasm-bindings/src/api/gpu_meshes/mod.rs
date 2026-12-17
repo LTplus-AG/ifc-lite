@@ -78,3 +78,7 @@ mod global_instancing_parity_tests;
 #[cfg(test)]
 #[path = "gpu_parametric_batch_tests.rs"]
 mod gpu_parametric_batch_tests;
+
+#[cfg(test)]
+#[path = "content_generation_tests.rs"]
+mod content_generation_tests;

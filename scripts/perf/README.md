@@ -15,7 +15,8 @@ no-SharedArrayBuffer fallback. It used to pass the whole file to
 `processGeometryBatch` on every batch, and wasm-bindgen copies that argument
 into the wasm heap per call. It now installs the file once, before the
 pre-pass, with `setSourceBytes`, and meshes every batch with
-`processGeometryBatchFromSource`, as the worker pool already did.
+`processGeometryBatchFromSource`, as the worker pool already did. It does so
+only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
 
 **Verdict: shipped.**
 
@@ -32,13 +33,18 @@ pre-pass, with `setSourceBytes`, and meshes every batch with
 - **A held source costs heap.** The wasm heap never shrinks. While the file is
   held, a whole-file allocation can need one more file-sized block, for
   example a parser scan on the same `IfcAPI`. Per-call copies were freed
-  between calls. Removing this would take a scan entry point that reads the
-  held file.
-- **Ownership must survive `clearPrePassCache`.** That call also drops the
-  held file, so every main-thread load that runs it has to tell the stream.
-  Otherwise the next `FromSource` batch meshes an empty source without an
-  error. Installing before the pre-pass keeps the pre-pass diagnostics,
-  because the setter resets them.
+  between calls.
+- **A source held across yields needs a generation check.** `getApi()` hands
+  out the same `IfcAPI`, so any other load or caller can replace or clear the
+  content between two batches. A JS-side owner record cannot see a direct
+  call. A reinstall also resets the diagnostics and does not restore the
+  stream's own index.
+  - **What works:** compare `contentGeneration()`, the production model's
+    source epoch, before each batch, and on any change copy per call, exactly
+    as base did.
+- **Release before the last event.** A generator's `finally` only runs when
+  the consumer resumes it. Release the held file before yielding `complete`,
+  so a consumer that stops there does not keep it.
 
 ## Local STEP streaming (#13165)
 

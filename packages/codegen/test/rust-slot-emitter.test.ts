@@ -190,6 +190,18 @@ describe('classifySlots (synthetic)', () => {
     }, () => true)).toThrow(/Stays -> Invented matches no entity that declares both names/);
   });
 
+  it('accepts separate rows with one canonical name but never repeats an alias (#13806)', () => {
+    const latest = NEW.replace('Identification :', 'Current :');
+    const row = (...aliases: string[]) => ({ name: 'Current', aliases, entities: ['IfcRoot'] });
+    const classifyRows = (...renames: ReturnType<typeof row>[]) => classifySlots(
+      input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], { renames, moves: [] }, () => true,
+    );
+    const combined = classifyRows(row('Id', 'Identification'));
+    expect(classifyRows(row('Id'), row('Identification'))).toEqual(combined);
+    expect(classifyRows(row('Identification'), row('Id'))).toEqual(combined);
+    expect(() => classifyRows(row('Id'), row('Id'))).toThrow(/Id on IfcRoot is listed by two rows/);
+  });
+
   it('rejects chains across rename and move scopes, including inherited names (#13806)', () => {
     const newest = NEW.replace('Identification :', 'Extra : IfcLabel;\n    Current :');
     expect(() => classifySlots(input('Ifc4x3', newest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], {

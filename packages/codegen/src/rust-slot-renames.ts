@@ -96,15 +96,21 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
   ];
   // Check intersections before validating individual rows, so an intermediate
   // spelling in a chain cannot itself be used as a canonical name.
-  const claimed = new Map<string, Set<string>>();
+  const claimed = new Map<string, Map<string, 'canonical' | 'alias'>>();
   for (const { row, scope } of scopes) {
     for (const [entity, releases] of scope) {
       for (const schema of releases) {
         const id = key(schema, entity);
-        const seen = claimed.get(id) ?? new Set<string>();
-        for (const name of [row.name, ...row.aliases]) {
-          if (seen.has(name)) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
-          seen.add(name);
+        // Separate rows may contribute aliases to the same canonical name.
+        // A spelling used as an alias, however, has exactly one owner.
+        const seen = claimed.get(id) ?? new Map<string, 'canonical' | 'alias'>();
+        if (seen.get(row.name) === 'alias') {
+          throw new Error(`attribute-renames.json: ${row.name} on ${entity} is listed by two rows`);
+        }
+        seen.set(row.name, 'canonical');
+        for (const alias of row.aliases) {
+          if (seen.has(alias)) throw new Error(`attribute-renames.json: ${alias} on ${entity} is listed by two rows`);
+          seen.set(alias, 'alias');
         }
         claimed.set(id, seen);
       }

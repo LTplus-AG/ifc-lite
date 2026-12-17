@@ -45,8 +45,9 @@ every other bundled release with `--rust-slot-schema` and the rename table with
 `--rust-slot-renames`. Slots are named by the canonical attribute name, stable positions become
 `Slot<Kind>` consts and positions that move between releases become `SchemaSlot<Kind>`; every
 row of `schemas/attribute-renames.json` is validated against the raw EXPRESS declarations.
-List the older spellings directly under the canonical name. Two rows cannot share a spelling
-in overlapping entity or subtype scopes. Scope follows the hierarchy in each release.
+List the older spellings directly under the canonical name. Separate rows may share a canonical
+name. Within overlapping entity or subtype scopes, an alias must be unique and cannot
+also be a canonical name. Scope follows the hierarchy in each release.
 Subtypes that never declared the canonical name
 retain their own spelling, such as `IfcExternallyDefinedSymbol.ITEM_REFERENCE`.
 Use `renames` when all spellings have the same position. Use `moves` when at least one older

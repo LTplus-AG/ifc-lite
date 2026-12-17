@@ -265,3 +265,45 @@ fn prepass_keys_bound_shared_wrapper_scans() {
         assert!(keys.decoder.get_cached(10).is_some() && keys.decoder.get_cached(11).is_some(), "shared wrappers must be cached");
     }
 }
+
+// #13748: compare a warm planner with a cold decoded router per occurrence.
+// Share one failed representation, repeat items, and cross a wave boundary.
+#[test]
+fn prepass_keys_shared_shapes_preserve_eligibility_and_multiplicity() {
+    use super::super::global_key_plan::KEY_PLAN_NONE;
+    use std::fmt::Write;
+
+    let mut data = format!(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=IFCCARTESIANPOINT((1.,0.));\n\
+         #2=IFCSHAPEREPRESENTATION($,'Body','Curve',(#1));\n\
+         #3=IFCSHAPEREPRESENTATION(1.E400,'Body','Curve',({}#1));\n\
+         #4=IFCPRODUCTDEFINITIONSHAPE($,$,(#2,#3));\n\
+         #5=IFCPRODUCTDEFINITIONSHAPE($,$,(#2,#2));\n", " ".repeat(1200));
+    let ids: Vec<_> = (10..50).collect();
+    for &id in &ids {
+        let shape = if id % 2 == 0 { 4 } else { 5 };
+        let guid = if id == 36 { "#4294967296" } else { "'g'" };
+        writeln!(data, "#{id}=IFCPROXY({guid},$,$,$,$,$,#{shape},.PRODUCT.,$);").unwrap();
+    }
+    data.push_str("ENDSEC;\nEND-ISO-10303-21;");
+    let mut keys = prepass_keys(data.as_bytes());
+    let mut reference = EntityDecoder::new(&data).with_strict_reals();
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for &id in &ids {
+        let class = if id == 34 { IfcType::IfcSpace } else { IfcType::IfcProxy };
+        actual.push(keys.item_key(&(id, 0, 0, class)));
+        expected.push(if id == 34 { None } else { decoded_key(&GeometryRouter::new(), &mut reference, id) });
+    }
+    assert_eq!(actual, expected);
+    assert_ne!(actual[0], actual[1], "repeated representation counts twice");
+    let voided = FxHashSet::from_iter([32]);
+    for first in [20, usize::MAX] {
+        let plan = build_key_plan(&ids, &actual, &voided, GLOBAL_INSTANCE_GATE, first);
+        assert_eq!(plan, build_key_plan(&ids, &expected, &voided, GLOBAL_INSTANCE_GATE, first));
+        assert_eq!(plan.keys, 2);
+        for id in [32, 34, 36] {
+            assert_eq!(plan.job_plan[id - 10], KEY_PLAN_NONE);
+        }
+    }
+}

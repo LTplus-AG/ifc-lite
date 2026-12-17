@@ -54,11 +54,10 @@ describe('Scene.finalizeStreamingAsync — chunk failure', () => {
 
   it('rolls back batches built in earlier chunks when a later chunk throws', async () => {
     const scene = new Scene();
-    const destroyed = new Set<number>();
-    const tracked = (id: number): BatchedMesh => {
-      const buffer = { size: 0, destroy() { destroyed.add(id); } };
-      return { ...fakeBatch(id), vertexBuffer: buffer, indexBuffer: buffer } as unknown as BatchedMesh;
-    };
+    const destroyed: string[] = [];
+    const buffer = (name: string) => ({ size: 0, destroy() { destroyed.push(name); } });
+    const tracked = (id: number): BatchedMesh =>
+      ({ ...fakeBatch(id), vertexBuffer: buffer(`${id}.vertex`), indexBuffer: buffer(`${id}.index`) }) as unknown as BatchedMesh;
     const previous = new Map<string, BatchedMesh>([['keyA', tracked(2)], ['keyB', tracked(3)]]);
     for (const [key, batch] of previous) {
       const md = { color: [1, 0, 0, 1], positions: new Float32Array(0), indices: new Uint32Array(0), expressId: batch.id } as unknown as MeshData;
@@ -88,8 +87,9 @@ describe('Scene.finalizeStreamingAsync — chunk failure', () => {
     await assert.rejects(finalizing, /createBuffer failed/);
 
     assert.ok(built, 'the first chunk built a replacement batch');
-    assert.ok(destroyed.has(10), 'the batch built before the failure is freed');
-    assert.deepEqual([...destroyed], [10], 'the restored batches and fragment stay alive');
+    // Each buffer of the batch built before the failure is freed once; the
+    // restored batches and fragment stay alive.
+    assert.deepEqual(destroyed.sort(), ['10.index', '10.vertex']);
     for (const [key, batch] of previous) assert.equal(scene.buckets.get(key)?.batchedMesh, batch);
     assert.deepEqual(scene.streamingFragments, [fragment]);
     assert.deepEqual(scene.batchedMeshes, [...previous.values()]);

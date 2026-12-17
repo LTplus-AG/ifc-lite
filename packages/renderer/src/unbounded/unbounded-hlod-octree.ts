@@ -10,7 +10,9 @@
  * traversal collapses distant subtrees with zero resident or hidden descendants
  * into single coarse proxy boxes whenever their projected screen-space diagonal
  * falls at or below `targetSsePx`, eliminating O(tiles) overdraw and GPU buffer
- * churn on 10–100+ GiB campuses while never occluding resident WASM geometry.
+ * churn on 10–100+ GiB campuses while preventing collapsed boxes from overlapping
+ * resident WASM tile AABBs in 3D (distant non-overlapping proxies still collapse
+ * under the screen-space SSE bound).
  */
 
 import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
@@ -353,7 +355,8 @@ export class UnboundedHlodOctree {
       }
 
       // Never collapse during picking, and never collapse an internal node whose
-      // union AABB overlaps resident geometry in another subtree or across a gap.
+      // 3D union AABB overlaps any resident tile's 3D AABB (across subtrees or gaps;
+      // distant non-overlapping proxies remain governed by screen-space SSE).
       const canCollapse = !opts.forPick
         && validCam
         && node.leafCount > MIN_SPLIT_LEAVES

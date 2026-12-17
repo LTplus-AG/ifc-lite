@@ -2778,7 +2778,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       const nearStats = layer.getStats();
       assert.equal(nearStats.hlodDrawnBoxes, 64);
 
-      // 4. Making leaf tile #1 resident forces descent along its ancestor chain so the coarse box never occludes it.
+      // 4. Making leaf tile #1 resident forces descent along its ancestor chain so no collapsed box overlaps its 3D AABB.
       assert.equal(layer.uploadTile(makeTilePayload(1, { originYup: [5, 5, 5], productIds: [10_001] })), true);
       runEncode([35, 35, 8_000]);
       const resStats = layer.getStats();
@@ -3029,7 +3029,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       assert.equal(
         layer.getStats().hlodDrawnBoxes,
         6,
-        'resident geometry at x=16.5 must subdivide the [16..20] cluster into 5 leaves so no collapsed box occludes it, while [200..204] stays collapsed',
+        'resident geometry at x=16.5 must subdivide the [16..20] cluster into 5 leaves so no collapsed box overlaps its 3D AABB, while [200..204] stays collapsed',
       );
 
       // Also verify a resident HLOD leaf in a DIFFERENT octree subtree (centroid at x=-40, AABB reaching x=16.5) prevents [16..20] from collapsing.

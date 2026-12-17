@@ -77,12 +77,11 @@ export function isExactExternalCapability(cap: Capability): boolean {
 /**
  * The graph's external requests that `granted` does not cover. Matching is
  * exact, never pattern-based: a host grant must not widen to hosts the
- * operator did not name, and a wildcard request is never covered. The parser
- * keeps `raw` verbatim, so two exact capabilities are equal iff their `raw` is.
+ * operator did not name, and a wildcard request is never covered. Compare parsed targets so DNS case folds while secret names stay exact.
  */
 export function missingExternalGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
   return requested.filter((cap) => isExternalCapability(cap)
-    && !granted.some((grant) => isExactExternalCapability(grant) && grant.raw === cap.raw));
+    && !granted.some((grant) => isExactExternalCapability(grant) && grant.scope === cap.scope && grant.target?.raw === cap.target?.raw));
 }
 
 /** Every `secret:NAME` the graph's capabilities declare (from `secret.read:<NAME>` grants). */

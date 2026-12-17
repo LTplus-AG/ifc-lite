@@ -10,6 +10,11 @@
  * already written to the model.
  */
 
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import { openFlowSample } from '@/test/flow-sample-fixture';
+import { useViewerStore } from '@/store';
+import { NativeFlowRunner } from './native-runner.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BimContext } from '@ifc-lite/sdk';
@@ -54,5 +59,47 @@ describe('runFlowInViewer — secrets are never available in the browser', () =>
         return true;
       },
     );
+  });
+});
+
+describe('viewer Flow network approval (#13715)', () => {
+  const request = doc({
+    capabilities: ['network.fetch:api.3dbag.nl'],
+    nodes: [{ id: 'fetch', type: 'http.request', params: { url: 'https://api.3dbag.nl/data' } }],
+  });
+
+  it('refuses self-declared access before opening a mutation batch', async () => {
+    await assert.rejects(runFlowInViewer({ doc: request, bim: {} as BimContext, pin: 'p', cache: fakeCache }),
+      /Flow capability denied/);
+  });
+
+  it('requires a fresh exact host approval on every run and never prompts for wildcards', async t => {
+    const model = await openFlowSample();
+    const addModel = async () => assert.fail('no additional models');
+    useViewerStore.setState({ flowDoc: request });
+    const sent: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: URL | string) => {
+      sent.push(String(url));
+      return new Response('ok');
+    });
+    const unattended = await new NativeFlowRunner(model.bim, addModel).run();
+    assert.equal(unattended.state, 'failed');
+    assert.deepEqual(sent, []);
+    const prompts: string[] = [];
+    const runner = new NativeFlowRunner(model.bim, addModel, async host => {
+      prompts.push(host);
+      return prompts.length === 1;
+    });
+    const approved = await runner.run();
+    assert.equal(approved.state, 'completed', approved.error ?? 'expected approved run');
+    assert.deepEqual(sent, ['https://api.3dbag.nl/data']);
+    assert.equal((await runner.run()).state, 'failed');
+    assert.deepEqual(prompts, ['api.3dbag.nl', 'api.3dbag.nl']);
+    for (const capability of ['network.fetch:*', 'network.fetch:api.*', 'network.fetch:api*', 'network.fetch']) {
+      useViewerStore.setState({ flowDoc: { ...request, capabilities: [capability] } });
+      assert.equal((await runner.run()).state, 'failed');
+    }
+    assert.equal(prompts.length, 2);
+    assert.equal(sent.length, 1);
   });
 });

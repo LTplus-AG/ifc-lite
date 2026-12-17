@@ -60,6 +60,7 @@ export const pack22It = {
   "flowAssistant.preflightNative": "{message}",
   "flowAssistant.preflightStale": "Il grafo è cambiato dopo questa verifica preliminare; verificalo di nuovo.",
   "flowAssistant.openFlowToRun": "Apri Flusso per eseguire",
+  'flowPanel.approveHost': 'Consentire a questo flusso di inviare dati, inclusi quelli del modello, a {host} tramite HTTPS su qualsiasi porta solo per questa esecuzione?',
   'flowPanel.title': 'Flusso',
   'flowPanel.graphAriaLabel': 'Grafo di flusso',
   'flowPanel.noGraphs': 'Ancora nessun grafo',

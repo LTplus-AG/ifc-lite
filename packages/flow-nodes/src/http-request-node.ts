@@ -13,7 +13,7 @@
  * callers (CLI, MCP) populate it with graph requests only after independent
  * host or invocation authorization, so there a document cannot make its own
  * destination effective merely by declaring `network.fetch:<host>`. The
- * viewer uses the declared capabilities (see `FlowHost.networkGrants`).
+ * viewer requires per-run approval too (see `FlowHost.networkGrants`).
  *
  * `headers`/`body`/`url` are ordinary string/json params, so the graph
  * author can put a `{{secret:NAME}}` reference in a header value; secret

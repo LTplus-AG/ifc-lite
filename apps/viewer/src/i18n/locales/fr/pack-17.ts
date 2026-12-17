@@ -5,6 +5,7 @@
 import type { Catalogue } from '../../registry';
 
 export const pack17Fr = {
+  'flowPanel.approveHost': 'Autoriser ce Flow à envoyer des données, y compris celles du modèle, à {host} via HTTPS sur tout port pour cette exécution uniquement ?',
   'flowPanel.title': 'Flow',
   'flowPanel.graphAriaLabel': 'Graphe Flow',
   'flowPanel.noGraphs': 'Aucun graphe pour l’instant',

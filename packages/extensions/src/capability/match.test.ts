@@ -13,6 +13,15 @@ function parse(raw: string) {
 }
 
 describe('matchCapability — exact', () => {
+  it('folds DNS case and allows digit-leading DNS labels only for network.fetch (#13715)', () => {
+    const host = parse('network.fetch:API.3DBAG.NL');
+    expect(host.raw).toBe('network.fetch:API.3DBAG.NL');
+    expect(matchCapability(host, parse('network.fetch:api.3dbag.nl'))).toBe(true);
+    expect(matchCapability(host, parse('network.fetch:api.3dbag.nl.other'))).toBe(false);
+    expect(parseCapability('network.fetch:127.0.0.1').ok).toBe(false);
+    expect(parseCapability('model.read:3dbag').ok).toBe(false);
+  });
+
   it('matches identical capabilities without targets', () => {
     expect(matchCapability(parse('model.read'), parse('model.read'))).toBe(true);
   });

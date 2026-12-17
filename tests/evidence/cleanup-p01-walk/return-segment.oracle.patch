@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/profiles/curve_walk.rs b/rust/geometry/src/profiles/curve_walk.rs
+--- a/rust/geometry/src/profiles/curve_walk.rs
++++ b/rust/geometry/src/profiles/curve_walk.rs
+@@ -23,5 +23,5 @@
+         .ok_or_else(|| Error::geometry("Failed to resolve ParentCurve".to_string()))?;
+     let same_sense = segment
+-        .logical_at(slot::IfcCompositeCurveSegment::TRANSITION.index())
++        .logical_at(slot::IfcCompositeCurveSegment::SAME_SENSE.index())
+         .unwrap_or(true);
+     Ok((parent, same_sense))

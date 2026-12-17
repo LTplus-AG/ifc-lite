@@ -119,7 +119,6 @@
 # The cohort also includes the 4-line `#[cfg(test)] #[path] mod
 # curve_fanout_tests;` registration, so the number accounts for that too; the
 # tests themselves live in the sibling file and are exempt.
-     768 rust/geometry/src/profiles/mod.rs
 # +26: cap the fast-path opening count (O(N^3) DoS guard) + regression test.
      807 rust/geometry/src/rect_fast.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).

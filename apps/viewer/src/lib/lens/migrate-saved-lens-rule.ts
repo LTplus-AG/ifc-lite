@@ -8,7 +8,6 @@
 import type { LensRule } from '@ifc-lite/lens';
 import { isFilterGroup, type FilterGroup } from '@ifc-lite/rules';
 import { legacyCriteriaToFilterGroups } from './legacy-criteria-to-filter-groups.js';
-import type { PersistedV1LensCriteria } from './persisted-v1-criteria.js';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -22,9 +21,9 @@ export function migrateSavedLensRule(input: unknown): LensRule | null {
     || (input.action !== 'colorize' && input.action !== 'hide' && input.action !== 'transparent')
     || typeof input.color !== 'string') return null;
 
-  const core = {
+  const core: Pick<LensRule, 'id' | 'name' | 'enabled' | 'action' | 'color'> = {
     id: input.id, name: input.name, enabled: input.enabled,
-    action: input.action as LensRule['action'], color: input.color,
+    action: input.action, color: input.color,
   };
   if (Array.isArray(input.groups)) {
     const groups: FilterGroup[] = input.groups.every(isFilterGroup) ? input.groups : [];
@@ -40,9 +39,8 @@ export function migrateSavedLensRule(input: unknown): LensRule | null {
   }
 
   if (!record(input.criteria) || typeof input.criteria.type !== 'string') return null;
-  const criteria = input.criteria as unknown as PersistedV1LensCriteria;
-  const converted = legacyCriteriaToFilterGroups(criteria);
+  const converted = legacyCriteriaToFilterGroups(input.criteria);
   return converted.status === 'readable'
     ? { ...core, groups: converted.groups }
-    : { ...core, groups: [], unreadableLegacy: { criteria, reason: converted.reason } };
+    : { ...core, groups: [], unreadableLegacy: { criteria: input.criteria, reason: converted.reason } };
 }

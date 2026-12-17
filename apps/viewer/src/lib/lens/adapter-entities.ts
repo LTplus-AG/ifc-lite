@@ -50,30 +50,36 @@ export function computeMaxExpressId(dataStore: IfcDataStore): number {
  * Reuses a single result object to avoid per-call allocation during
  * hot-loop lens evaluation (100k+ calls).
  */
-const _resolved = { entry: null as unknown as ModelEntry, expressId: 0 };
+let _resolved: { entry: ModelEntry; expressId: number } | null = null;
+
+function setResolved(entry: ModelEntry, expressId: number): { entry: ModelEntry; expressId: number } {
+  if (_resolved === null) {
+    _resolved = { entry, expressId };
+  } else {
+    _resolved.entry = entry;
+    _resolved.expressId = expressId;
+  }
+  return _resolved;
+}
 
 export function resolveGlobalId(
   globalId: number,
   entries: ModelEntry[],
   resolveRef?: (globalId: number) => ModelRef | null,
-): typeof _resolved | null {
+): { entry: ModelEntry; expressId: number } | null {
   if (resolveRef) {
     const ref = resolveRef(globalId);
     if (!ref) return null;
     const entry = entries.find((candidate) => candidate.id === ref.modelId);
     if (!entry) return null;
-    _resolved.entry = entry;
-    _resolved.expressId = ref.expressId;
-    return _resolved;
+    return setResolved(entry, ref.expressId);
   }
   // Source-only callers may omit a resolver; live viewer callers provide the
   // modelSlice resolver so overlay-allocated ids remain addressable.
   for (const entry of entries) {
     const localId = localIdInParseRange(entry, globalId);
     if (localId !== null) {
-      _resolved.entry = entry;
-      _resolved.expressId = localId;
-      return _resolved;
+      return setResolved(entry, localId);
     }
   }
   return null;

@@ -5,7 +5,10 @@
 //! Fast STEP list decoding into caller-owned scratch (#3988). The owned-return
 //! accessors use the same fill routines; only scratch ownership differs.
 
-use super::{parse_cartesian_point_inline, EntityDecoder};
+use super::{
+    extract_cartesian_point_entity, extract_ref_list_entity, parse_cartesian_point_inline,
+    EntityDecoder,
+};
 use crate::parser::StepRecord;
 
 impl EntityDecoder<'_> {
@@ -26,8 +29,10 @@ impl EntityDecoder<'_> {
     pub fn get_entity_ref_list_fast_into(&mut self, entity_id: u32, ids: &mut Vec<u32>) -> Option<()> {
         // Pattern: IFCTYPE((#id1,#id2,...)); or IFCTYPE((#id1,#id2,...),other);
         ids.clear();
-        if self.is_injected_override(entity_id) {
-            return self.get_entity_ref_list_override_into(entity_id, ids);
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_entity_ref_list_override_into(entity_id, ids) {
+                return res;
+            }
         }
         ids.reserve(32);
         StepRecord::parse(self.get_raw_bytes(entity_id)?)?.ref_list_at(0, ids)?;
@@ -55,13 +60,25 @@ impl EntityDecoder<'_> {
         &mut self, entity_id: u32, coords: &mut Vec<(f64, f64, f64)>,
     ) -> Option<()> {
         coords.clear();
-        if self.has_injected_overrides() {
-            return self.get_polyloop_coords_with_overrides_into(entity_id, coords);
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_polyloop_coords_with_overrides_into(entity_id, coords) {
+                return res;
+            }
         }
         // Builds the index once and refuses a span outside the content (#4697).
-        let bytes = self.get_raw_bytes(entity_id)?;
-        let index = self.entity_index.as_ref()?;
+        let index = match self.entity_index.as_ref() {
+            Some(index) => index,
+            None => {
+                self.build_index();
+                self.entity_index.as_ref()?
+            }
+        };
         let bytes_full = self.content;
+        let Some((start, end)) = index.lookup(entity_id) else {
+            self.note_missing(entity_id);
+            return None;
+        };
+        let bytes = bytes_full.get(start..end)?;
 
         // IFCPOLYLOOP((#id1,#id2,#id3,...)); every item must be one reference
         // that names a point, or the whole loop is refused.
@@ -103,34 +120,46 @@ impl EntityDecoder<'_> {
 
     #[cold]
     #[inline(never)]
-    fn get_entity_ref_list_override_into(
+    fn try_entity_ref_list_override_into(
         &self,
         entity_id: u32,
         ids: &mut Vec<u32>,
-    ) -> Option<()> {
-        let entity = self.cache.get(&entity_id)?;
-        extract_ref_list_entity(entity, ids)
+    ) -> Option<Option<()>> {
+        if !self.is_injected_override_slow(entity_id) {
+            return None;
+        }
+        Some(self.cache.get(&entity_id).and_then(|e| extract_ref_list_entity(e, ids)))
     }
 
     #[cold]
     #[inline(never)]
-    fn get_polyloop_coords_with_overrides_into(
+    fn try_polyloop_coords_with_overrides_into(
         &mut self,
         entity_id: u32,
         coords: &mut Vec<(f64, f64, f64)>,
-    ) -> Option<()> {
-        let mut point_ids = Vec::with_capacity(8);
-        if self.is_injected_override(entity_id) {
-            let entity = self.cache.get(&entity_id)?;
-            if entity.ifc_type != crate::IfcType::IfcPolyLoop {
-                return None;
-            }
-            extract_ref_list_entity(entity, &mut point_ids)?;
-        } else {
-            let bytes = self.get_raw_bytes(entity_id)?;
-            StepRecord::parse(bytes)?.ref_list_at(0, &mut point_ids)?;
+    ) -> Option<Option<()>> {
+        if !self.has_injected_overrides_slow() {
+            return None;
         }
-        if point_ids.iter().any(|&pid| !self.is_injected_override(pid)) {
+        let mut point_ids = Vec::with_capacity(8);
+        if self.is_injected_override_slow(entity_id) {
+            let Some(entity) = self.cache.get(&entity_id) else {
+                return Some(None);
+            };
+            if entity.ifc_type != crate::IfcType::IfcPolyLoop
+                || extract_ref_list_entity(entity, &mut point_ids).is_none()
+            {
+                return Some(None);
+            }
+        } else {
+            let Some(bytes) = self.get_raw_bytes(entity_id) else {
+                return Some(None);
+            };
+            if StepRecord::parse(bytes).and_then(|r| r.ref_list_at(0, &mut point_ids)).is_none() {
+                return Some(None);
+            }
+        }
+        if point_ids.iter().any(|&pid| !self.is_injected_override_slow(pid)) {
             self.build_index();
         }
         coords.reserve(point_ids.len());
@@ -140,12 +169,15 @@ impl EntityDecoder<'_> {
                 coords.push(coord);
                 continue;
             }
-            let coord = if self.is_injected_override(point_id) {
+            let coord = if self.is_injected_override_slow(point_id) {
                 self.cache
                     .get(&point_id)
                     .and_then(|entity| extract_cartesian_point_entity(entity))
             } else {
-                let index = self.entity_index.as_ref()?;
+                let Some(index) = self.entity_index.as_ref() else {
+                    coords.clear();
+                    return Some(None);
+                };
                 match index
                     .lookup(point_id)
                     .and_then(|(start, end)| self.content.get(start..end))
@@ -166,60 +198,19 @@ impl EntityDecoder<'_> {
             };
             let Some(coord) = coord else {
                 coords.clear();
-                return None;
+                return Some(None);
             };
             self.point_cache_misses += 1;
             self.point_cache.insert(point_id, coord);
             coords.push(coord);
         }
         if coords.len() >= 3 {
-            Some(())
+            Some(Some(()))
         } else {
             coords.clear();
-            None
+            Some(None)
         }
     }
-}
-
-pub(super) fn extract_cartesian_point_entity(
-    entity: &crate::DecodedEntity,
-) -> Option<(f64, f64, f64)> {
-    if entity.ifc_type != crate::IfcType::IfcCartesianPoint {
-        return None;
-    }
-    let coords = entity
-        .get(crate::slot::IfcCartesianPoint::COORDINATES.index())?
-        .as_list()?;
-    let x = coords.first()?.as_float().filter(|v| v.is_finite())?;
-    let y = coords.get(1)?.as_float().filter(|v| v.is_finite())?;
-    match coords.len() {
-        2 => Some((x, y, 0.0)),
-        3 => {
-            let z = coords.get(2)?.as_float().filter(|v| v.is_finite())?;
-            Some((x, y, z))
-        }
-        _ => None,
-    }
-}
-
-pub(super) fn extract_ref_list_entity(
-    entity: &crate::DecodedEntity,
-    ids: &mut Vec<u32>,
-) -> Option<()> {
-    ids.clear();
-    let list = entity.get(0)?.as_list()?;
-    if list.is_empty() {
-        return None;
-    }
-    ids.reserve(list.len());
-    for item in list {
-        let Some(id) = item.as_entity_ref() else {
-            ids.clear();
-            return None;
-        };
-        ids.push(id);
-    }
-    Some(())
 }
 
 impl EntityDecoder<'_> {

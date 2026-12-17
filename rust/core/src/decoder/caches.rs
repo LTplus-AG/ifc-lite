@@ -67,16 +67,12 @@ impl EntityDecoder<'_> {
 
     #[inline]
     pub(crate) fn is_injected_override(&self, id: u32) -> bool {
-        self.cache_provenance
-            .as_deref()
-            .is_some_and(|prov| prov.injected_ids.contains(&id))
+        self.cache_provenance.is_some() && self.is_injected_override_slow(id)
     }
 
     #[inline]
     pub(crate) fn has_injected_overrides(&self) -> bool {
-        self.cache_provenance
-            .as_deref()
-            .is_some_and(|prov| !prov.injected_ids.is_empty())
+        self.cache_provenance.is_some() && self.has_injected_overrides_slow()
     }
 
     #[inline]

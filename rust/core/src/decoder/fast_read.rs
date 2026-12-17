@@ -20,8 +20,14 @@ impl<'a> EntityDecoder<'a> {
     /// Returns the full entity line including type and attributes
     #[inline]
     pub fn get_raw_bytes(&mut self, entity_id: u32) -> Option<&'a [u8]> {
-        self.build_index();
-        let Some((start, end)) = self.entity_index.as_ref()?.lookup(entity_id) else {
+        let index = match self.entity_index.as_ref() {
+            Some(index) => index,
+            None => {
+                self.build_index();
+                self.entity_index.as_ref()?
+            }
+        };
+        let Some((start, end)) = index.lookup(entity_id) else {
             self.note_missing(entity_id);
             return None;
         };
@@ -52,8 +58,10 @@ impl<'a> EntityDecoder<'a> {
     pub fn get_polyloop_point_ids_fast(&mut self, entity_id: u32) -> Option<Vec<u32>> {
         // IFCPOLYLOOP((#id1,#id2,#id3,...)); every item one reference, or the
         // whole loop is refused (D3).
-        if self.is_injected_override(entity_id) {
-            return self.get_polyloop_point_ids_override(entity_id);
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_polyloop_point_ids_override(entity_id) {
+                return res;
+            }
         }
         let mut point_ids = Vec::with_capacity(8); // Most faces have 3-8 vertices
         StepRecord::parse(self.get_raw_bytes(entity_id)?)?.ref_list_at(0, &mut point_ids)?;
@@ -65,8 +73,10 @@ impl<'a> EntityDecoder<'a> {
     /// Returns (x, y, z) as f64 tuple
     #[inline]
     pub fn get_cartesian_point_fast(&mut self, entity_id: u32) -> Option<(f64, f64, f64)> {
-        if self.is_injected_override(entity_id) {
-            return self.get_cartesian_point_override(entity_id);
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_cartesian_point_override(entity_id) {
+                return res;
+            }
         }
         parse_cartesian_point_inline(self.get_raw_bytes(entity_id)?)
     }
@@ -76,8 +86,10 @@ impl<'a> EntityDecoder<'a> {
     /// Bypasses full entity decoding for BREP optimization
     #[inline]
     pub fn get_face_bound_fast(&mut self, entity_id: u32) -> Option<(u32, bool, bool)> {
-        if self.is_injected_override(entity_id) {
-            return self.get_face_bound_override(entity_id);
+        if self.cache_provenance.is_some() {
+            if let Some(res) = self.try_face_bound_override(entity_id) {
+                return res;
+            }
         }
         let record = StepRecord::parse(self.get_raw_bytes(entity_id)?)?;
         // IFCFACEOUTERBOUND vs IFCFACEBOUND, under STEP's case-insensitive
@@ -95,31 +107,45 @@ impl<'a> EntityDecoder<'a> {
 
     #[cold]
     #[inline(never)]
-    fn get_polyloop_point_ids_override(&self, entity_id: u32) -> Option<Vec<u32>> {
-        let entity = self.cache.get(&entity_id)?;
-        let mut ids = Vec::new();
-        super::fast_buffers::extract_ref_list_entity(entity, &mut ids)?;
-        Some(ids)
+    fn try_polyloop_point_ids_override(&self, entity_id: u32) -> Option<Option<Vec<u32>>> {
+        if !self.is_injected_override_slow(entity_id) {
+            return None;
+        }
+        Some(self.cache.get(&entity_id).and_then(|entity| {
+            let mut ids = Vec::new();
+            extract_ref_list_entity(entity, &mut ids)?;
+            Some(ids)
+        }))
     }
 
     #[cold]
     #[inline(never)]
-    fn get_cartesian_point_override(&self, entity_id: u32) -> Option<(f64, f64, f64)> {
-        let entity = self.cache.get(&entity_id)?;
-        super::fast_buffers::extract_cartesian_point_entity(entity)
+    fn try_cartesian_point_override(&self, entity_id: u32) -> Option<Option<(f64, f64, f64)>> {
+        if !self.is_injected_override_slow(entity_id) {
+            return None;
+        }
+        Some(
+            self.cache
+                .get(&entity_id)
+                .and_then(|entity| extract_cartesian_point_entity(entity)),
+        )
     }
 
     #[cold]
     #[inline(never)]
-    fn get_face_bound_override(&self, entity_id: u32) -> Option<(u32, bool, bool)> {
-        let entity = self.cache.get(&entity_id)?;
-        let is_outer = entity.ifc_type == crate::IfcType::IfcFaceOuterBound;
-        let loop_id = entity.get_ref(0)?;
-        let orientation = match entity.get(1) {
-            Some(crate::AttributeValue::Enum(e)) => !e.eq_ignore_ascii_case("F"),
-            _ => true,
-        };
-        Some((loop_id, orientation, is_outer))
+    fn try_face_bound_override(&self, entity_id: u32) -> Option<Option<(u32, bool, bool)>> {
+        if !self.is_injected_override_slow(entity_id) {
+            return None;
+        }
+        Some(self.cache.get(&entity_id).and_then(|entity| {
+            let is_outer = entity.ifc_type == crate::IfcType::IfcFaceOuterBound;
+            let loop_id = entity.get_ref(0)?;
+            let orientation = match entity.get(1) {
+                Some(crate::AttributeValue::Enum(e)) => !e.eq_ignore_ascii_case("F"),
+                _ => true,
+            };
+            Some((loop_id, orientation, is_outer))
+        }))
     }
 }
 
@@ -163,4 +189,45 @@ pub(crate) fn parse_point_coordinates_end(
     }
     let (z, i) = value_at(i + 1)?;
     (bytes.get(i) == Some(&b')')).then_some(((x, y, z), i + 1))
+}
+
+pub(super) fn extract_cartesian_point_entity(
+    entity: &crate::DecodedEntity,
+) -> Option<(f64, f64, f64)> {
+    if entity.ifc_type != crate::IfcType::IfcCartesianPoint {
+        return None;
+    }
+    let coords = entity
+        .get(crate::slot::IfcCartesianPoint::COORDINATES.index())?
+        .as_list()?;
+    let x = coords.first()?.as_float().filter(|v| v.is_finite())?;
+    let y = coords.get(1)?.as_float().filter(|v| v.is_finite())?;
+    match coords.len() {
+        2 => Some((x, y, 0.0)),
+        3 => {
+            let z = coords.get(2)?.as_float().filter(|v| v.is_finite())?;
+            Some((x, y, z))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn extract_ref_list_entity(
+    entity: &crate::DecodedEntity,
+    ids: &mut Vec<u32>,
+) -> Option<()> {
+    ids.clear();
+    let list = entity.get(0)?.as_list()?;
+    if list.is_empty() {
+        return None;
+    }
+    ids.reserve(list.len());
+    for item in list {
+        let Some(id) = item.as_entity_ref() else {
+            ids.clear();
+            return None;
+        };
+        ids.push(id);
+    }
+    Some(())
 }

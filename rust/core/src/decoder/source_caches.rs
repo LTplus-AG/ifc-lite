@@ -181,6 +181,24 @@ impl EntityDecoder<'_> {
         self.placement_transform_cache = cache.entries;
         true
     }
+    /// Out-of-line override set checks so hot `#[inline]` decode/fast-read paths
+    /// pay only a single `cache_provenance.is_some()` null check on clean decoders.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn is_injected_override_slow(&self, id: u32) -> bool {
+        self.cache_provenance
+            .as_deref()
+            .is_some_and(|prov| prov.injected_ids.contains(&id))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn has_injected_overrides_slow(&self) -> bool {
+        self.cache_provenance
+            .as_deref()
+            .is_some_and(|prov| !prov.injected_ids.is_empty())
+    }
+
     /// Advance the derived-memo epoch so previously detached point/placement
     /// `SourceCache`s cannot be reinstalled after overrides, index selection,
     /// or unit scales change (`#13690`).

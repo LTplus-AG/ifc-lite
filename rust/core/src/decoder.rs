@@ -16,7 +16,9 @@ use std::sync::Arc;
 #[path = "decoder/fast_read.rs"]
 mod fast_read;
 pub(crate) use fast_read::parse_point_coordinates_end;
-use fast_read::parse_cartesian_point_inline;
+use fast_read::{
+    extract_cartesian_point_entity, extract_ref_list_entity, parse_cartesian_point_inline,
+};
 #[path = "decoder/caches.rs"]
 mod caches;
 #[path = "decoder/admission.rs"]
@@ -235,6 +237,7 @@ impl<'a> EntityDecoder<'a> {
 
     /// Build entity index for O(1) lookups
     /// This scans the file once and maps entity IDs to byte offsets
+    #[cold]
     pub(super) fn build_index(&mut self) {
         if self.entity_index.is_some() {
             return; // Already built

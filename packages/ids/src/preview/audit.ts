@@ -8,8 +8,17 @@
  */
 
 import type { IDSDocument } from '../types.js';
-import type { IDSAuditIssue } from '../audit/types.js';
+import { formatAuditMessage } from '../audit/messages.js';
+import type { IDSAuditIssue, IDSAuditMessageKey } from '../audit/types.js';
 import { IDS11_PREVIEW_FEATURES, findIds11Features } from './features.js';
+import type { IDS11PreviewFeature } from './types.js';
+
+const IDS11_FEATURE_MESSAGE_KEY: Readonly<Record<IDS11PreviewFeature, IDSAuditMessageKey>> = {
+  'facet-uri-in-applicability': 'ids11FeatureFacetUriInApplicability',
+  'facet-instructions-in-applicability': 'ids11FeatureFacetInstructionsInApplicability',
+  'partof-nested-facets': 'ids11FeaturePartOfNestedFacets',
+  'tolerance-418': 'ids11FeatureTolerance418',
+};
 
 /** The schema location the preview writer uses; accepted only under the preview. */
 const IDS11_PREVIEW_SCHEMA_URL = 'http://standards.buildingsmart.org/IDS/1.1/ids.xsd';
@@ -30,12 +39,17 @@ function duplicateIdentifiers(doc: IDSDocument): IDSAuditIssue[] {
       firstIndex.set(spec.identifier, i);
       return;
     }
+    const detail = {
+      key: 'ids11DuplicateIdentifier',
+      identifier: spec.identifier,
+      firstIndex: first,
+    };
     issues.push({
       severity: 'warning',
       code: 'W_IDS11_IDENTIFIER_DUPLICATE',
-      message: `specification identifier "${spec.identifier}" is also used by specifications[${first}] (IDS 1.1 preview, #339)`,
+      message: formatAuditMessage('ids11DuplicateIdentifier', detail),
       path: `specifications[${i}].identifier`,
-      detail: { identifier: spec.identifier, firstIndex: first },
+      detail,
     });
   });
   return issues;
@@ -45,12 +59,20 @@ function duplicateIdentifiers(doc: IDSDocument): IDSAuditIssue[] {
 function featureNotices(doc: IDSDocument): IDSAuditIssue[] {
   return findIds11Features(doc).map((use) => {
     const info = IDS11_PREVIEW_FEATURES[use.feature];
+    const key = IDS11_FEATURE_MESSAGE_KEY[use.feature];
+    const detail = {
+      key,
+      feature: use.feature,
+      label: info.label,
+      upstream: info.upstream.join(', '),
+      upstreamStatus: info.upstreamStatus,
+    };
     return {
       severity: 'info',
       code: 'I_IDS11_PREVIEW_FEATURE',
-      message: `IDS 1.1 preview feature: ${info.label} (${info.upstream.join(', ')}); not valid IDS 1.0`,
+      message: formatAuditMessage(key, detail),
       path: use.path,
-      detail: { feature: use.feature, upstreamStatus: info.upstreamStatus },
+      detail,
     };
   });
 }

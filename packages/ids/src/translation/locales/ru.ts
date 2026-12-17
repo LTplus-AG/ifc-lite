@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { en } from './en.js';
+import { auditRu } from './audit-ru.js';
 
 export const ru = {
   status: {
@@ -207,4 +208,5 @@ export const ru = {
     runValidation: "Запустить проверку",
     clearResults: "Очистить результаты",
   },
+  audit: auditRu,
 } satisfies typeof en;

@@ -7582,6 +7582,7 @@
     "IDSAttributeFacet: interface",
     "IDSAuditCode: type",
     "IDSAuditIssue: interface",
+    "IDSAuditMessageKey: type",
     "IDSAuditOptions: interface",
     "IDSAuditReport: interface",
     "IDSAuditSeverity: type",

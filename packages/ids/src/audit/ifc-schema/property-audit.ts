@@ -16,6 +16,7 @@ import {
   type IfcSchemaVersion,
 } from '@ifc-lite/data';
 import type { IDSEntityFacet, IDSFacet } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import { checkDataTypeMatch, checkRestrictionBase, checkSimpleValueLexical } from './datatype-check.js';
 import { resolveEntityCandidates } from './entity-audit.js';
@@ -34,13 +35,14 @@ export async function auditPropertyFacet(
     if (dt) {
       const found = await findDataType(version, dt);
       if (!found) {
+        const detail = { key: 'dataTypeUnknown', value: dt, version };
         issues.push({
           severity: 'error',
           code: 'E_IFC_DATATYPE_UNKNOWN',
-          message: `dataType "${dt}" is not a known IFC measure/type for ${version}`,
+          message: formatAuditMessage('dataTypeUnknown', detail),
           path: `${path}.dataType`,
           facetType: 'property',
-          detail: { value: dt, version },
+          detail,
         });
       } else if (facet.value) {
         // Restriction-base compatibility (upstream Report 303): when a
@@ -68,13 +70,15 @@ export async function auditPropertyFacet(
   const isReserved = RESERVED_PSET_PREFIXES.some((p) => psetName.startsWith(p));
   if (!pset) {
     if (isReserved && (await canVerifyReservedSet(version, psetName))) {
+      const key = psetName.startsWith('Qto_') ? 'qtoReservedPrefix' : 'psetReservedPrefix';
+      const detail = { key, value: psetName, version };
       issues.push({
         severity: 'warning',
         code: 'W_IFC_PSET_RESERVED_PREFIX',
-        message: `property set "${psetName}" uses a reserved buildingSMART prefix but is not a known standard ${psetName.startsWith('Qto_') ? 'quantity set' : 'pset'} for ${version}`,
+        message: formatAuditMessage(key, detail),
         path: `${path}.propertySet`,
         facetType: 'property',
-        detail: { value: psetName, version },
+        detail,
       });
     }
     return;
@@ -113,13 +117,14 @@ export async function auditPropertyFacet(
       if (!anyMatches) {
         const label =
           candidates.length === 1 ? candidates[0] : `{${candidates.join(', ')}}`;
+        const detail = { key: 'psetNotApplicable', pset: pset.name, entity: label, version };
         issues.push({
           severity: 'error',
           code: 'E_IFC_PROP_NOT_IN_PSET',
-          message: `${pset.name} is not applicable to ${label} in ${version}`,
+          message: formatAuditMessage('psetNotApplicable', detail),
           path: `${path}.propertySet`,
           facetType: 'property',
-          detail: { pset: pset.name, entity: label, version },
+          detail,
         });
       }
     }
@@ -130,13 +135,14 @@ export async function auditPropertyFacet(
     if (propName) {
       const prop = pset.properties.find((p) => p.name === propName);
       if (!prop) {
+        const detail = { key: 'propertyNotInPset', property: propName, pset: pset.name, version };
         issues.push({
           severity: 'error',
           code: 'E_IFC_PROP_NOT_IN_PSET',
-          message: `property "${propName}" is not part of ${pset.name} (${version})`,
+          message: formatAuditMessage('propertyNotInPset', detail),
           path: `${path}.baseName`,
           facetType: 'property',
-          detail: { property: propName, pset: pset.name, version },
+          detail,
         });
       } else if (
         facet.dataType &&

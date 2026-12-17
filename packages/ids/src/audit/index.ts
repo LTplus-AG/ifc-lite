@@ -24,9 +24,10 @@
  * All four are independently togglable via `IDSAuditOptions`.
  */
 
-import type { IDSDocument } from '../types.js';
+import type { IDSDocument, TranslationService } from '../types.js';
 import { runCoherenceAudit } from './coherence/index.js';
 import { runIfcSchemaAudit } from './ifc-schema/index.js';
+import { localiseAuditIssues, resolveAuditTranslator } from './messages.js';
 import { permissiveParse } from './parser-shim.js';
 import { runStructuralAudit } from './structural/index.js';
 import type {
@@ -51,10 +52,11 @@ export async function auditIDSDocument(
   xml: string | ArrayBuffer,
   options: IDSAuditOptions = {}
 ): Promise<IDSAuditReport> {
+  const translator = resolveAuditTranslator(options);
   const ids11 = options.preview?.ids11 === true;
   const { document, issues } = permissiveParse(xml, { preview: options.preview });
   if (!document) {
-    return finalise(issues);
+    return finalise(issues, undefined, translator);
   }
   // The structural shape walk needs the raw XML DOM, so it sits in the
   // top-level entry point (alongside parse), not in
@@ -63,10 +65,15 @@ export async function auditIDSDocument(
     options.xsdValidation === false
       ? []
       : await runStructuralAudit(xml, ids11);
-  const downstream = await auditIDSStructure(document, options);
+  const downstream = await auditIDSStructure(document, {
+    ...options,
+    translator: undefined,
+    locale: undefined,
+  });
   return finalise(
     [...issues, ...structuralIssues, ...downstream.issues],
-    document
+    document,
+    translator
   );
 }
 
@@ -79,6 +86,7 @@ export async function auditIDSStructure(
   doc: IDSDocument,
   options: IDSAuditOptions = {}
 ): Promise<IDSAuditReport> {
+  const translator = resolveAuditTranslator(options);
   const xsdValidation = options.xsdValidation !== false;
   const ifcSchemaChecks = options.ifcSchemaChecks !== false;
   const coherenceChecks = options.coherenceChecks !== false;
@@ -93,17 +101,23 @@ export async function auditIDSStructure(
   }
   if (options.preview?.ids11 === true) {
     // IDS 1.1 PREVIEW: accept its schema URL, label every 1.1 feature use.
-    return finalise([...acceptIds11SchemaLocation(issues), ...runIds11PreviewAudit(doc)], doc);
+    return finalise(
+      [...acceptIds11SchemaLocation(issues), ...runIds11PreviewAudit(doc)],
+      doc,
+      translator
+    );
   }
-  return finalise(issues, doc);
+  return finalise(issues, doc, translator);
 }
 
 function finalise(
   issues: IDSAuditIssue[],
-  parsedDocument?: IDSDocument
+  parsedDocument?: IDSDocument,
+  translator?: TranslationService
 ): IDSAuditReport {
+  const localised = localiseAuditIssues(issues, translator);
   let status: IDSAuditReport['status'] = 'valid';
-  for (const issue of issues) {
+  for (const issue of localised) {
     if (issue.severity === 'error') {
       status = 'error';
       break;
@@ -112,5 +126,5 @@ function finalise(
       status = 'warning';
     }
   }
-  return { status, issues, parsedDocument };
+  return { status, issues: localised, parsedDocument };
 }

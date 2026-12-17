@@ -6,6 +6,8 @@
  * English translations for IDS validation
  */
 
+import { auditEn } from './audit-en.js';
+
 export const en = {
   // ============================================================================
   // Status
@@ -264,4 +266,9 @@ export const en = {
     runValidation: 'Run validation',
     clearResults: 'Clear results',
   },
+
+  // ============================================================================
+  // IDS Document Audit
+  // ============================================================================
+  audit: auditEn,
 };

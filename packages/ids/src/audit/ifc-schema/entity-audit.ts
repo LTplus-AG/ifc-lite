@@ -13,6 +13,7 @@ import {
 } from '@ifc-lite/data';
 import { assertGuardedRegexPattern, UnsafeRegexPatternError } from '@ifc-lite/regex-guard';
 import type { IDSConstraint, IDSEntityFacet } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import { rowForAlias, rowsForOccurrence } from '../../facets/ifc2x3-type-mapping.js';
 import { auditEntityNameCase } from './entity-requirement.js';
@@ -38,13 +39,14 @@ export async function auditEntityFacet(
   const mapped = version === 'IFC2X3' ? rowForAlias(name.toUpperCase()) : undefined;
   const entity = await findEntity(version, mapped ? mapped.typeEntity : name);
   if (!entity) {
+    const detail = { key: 'entityUnknown', value: name, version };
     issues.push({
       severity: 'error',
       code: 'E_IFC_ENTITY_UNKNOWN',
-      message: `entity name "${name}" is not a known IFC entity for ${version}`,
+      message: formatAuditMessage('entityUnknown', detail),
       path: `${path}.name`,
       facetType: 'entity',
-      detail: { value: name, version },
+      detail,
     });
     return;
   }
@@ -78,13 +80,14 @@ export async function auditPredefinedType(
     return;
   }
   if (typeObject || rowsForOccurrence(entity.name.toUpperCase()).length > 0) return;
+  const detail = { key: 'predefinedTypeUnsupported', entity: entity.name, version };
   issues.push({
     severity: 'error',
     code: 'E_IFC_PREDEF_TYPE_INVALID',
-    message: `${entity.name} has no PredefinedType in ${version}, so a predefinedType constraint on it can never match`,
+    message: formatAuditMessage('predefinedTypeUnsupported', detail),
     path,
     facetType: 'entity',
-    detail: { entity: entity.name, version },
+    detail,
   });
 }
 
@@ -106,13 +109,14 @@ function checkPredefinedType(
     case 'simpleValue': {
       const v = c.value;
       if (v && !valid(v)) {
+        const detail = { key: 'predefinedTypeInvalid', value: v, entity: entity.name, version };
         issues.push({
           severity: 'error',
           code: 'E_IFC_PREDEF_TYPE_INVALID',
-          message: `predefined type "${v}" is not valid for ${entity.name} (${version})`,
+          message: formatAuditMessage('predefinedTypeInvalid', detail),
           path,
           facetType: 'entity',
-          detail: { value: v, entity: entity.name, version },
+          detail,
         });
       }
       break;
@@ -120,13 +124,14 @@ function checkPredefinedType(
     case 'enumeration': {
       for (const v of c.values) {
         if (v && !valid(v)) {
+          const detail = { key: 'predefinedTypeEnumInvalid', value: v, entity: entity.name, version };
           issues.push({
             severity: 'error',
             code: 'E_IFC_PREDEF_TYPE_INVALID',
-            message: `predefined type enumeration value "${v}" is not valid for ${entity.name} (${version})`,
+            message: formatAuditMessage('predefinedTypeEnumInvalid', detail),
             path,
             facetType: 'entity',
-            detail: { value: v, entity: entity.name, version },
+            detail,
           });
         }
       }
@@ -140,16 +145,18 @@ function checkPredefinedType(
       try {
         assertGuardedRegexPattern(c.pattern);
       } catch (err) {
+        const isUnsafe = err instanceof UnsafeRegexPatternError;
+        const key = isUnsafe ? 'predefinedTypePatternUnsafe' : 'predefinedTypePatternRejected';
+        const detail = isUnsafe
+          ? { key, pattern: c.pattern, entity: entity.name, version, reason: err.reason }
+          : { key, pattern: c.pattern, entity: entity.name, version };
         issues.push({
           severity: 'error',
           code: 'E_REGEX_UNSAFE',
-          message:
-            err instanceof UnsafeRegexPatternError
-              ? `predefined type pattern for ${entity.name} (${version}) was rejected: ${err.reason}`
-              : `predefined type pattern for ${entity.name} (${version}) was rejected by the regex guard`,
+          message: formatAuditMessage(key, detail),
           path,
           facetType: 'entity',
-          detail: { pattern: c.pattern, entity: entity.name, version },
+          detail,
         });
         break;
       }
@@ -161,13 +168,14 @@ function checkPredefinedType(
         const rx = new RegExp(`^${c.pattern}$`);
         const anyMatch = entity.predefinedTypes.some((p) => rx.test(p));
         if (!anyMatch) {
+          const detail = { key: 'predefinedTypePatternNoMatch', pattern: c.pattern, entity: entity.name, version };
           issues.push({
             severity: 'error',
             code: 'E_IFC_PREDEF_TYPE_INVALID',
-            message: `predefined type pattern "${c.pattern}" matches no value for ${entity.name} (${version})`,
+            message: formatAuditMessage('predefinedTypePatternNoMatch', detail),
             path,
             facetType: 'entity',
-            detail: { pattern: c.pattern, entity: entity.name, version },
+            detail,
           });
         }
       } catch {

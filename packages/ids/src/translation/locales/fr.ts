@@ -6,6 +6,8 @@
  * French translations for IDS validation
  */
 
+import { auditFr } from './audit-fr.js';
+
 export const fr = {
   // ============================================================================
   // Status
@@ -259,4 +261,9 @@ export const fr = {
     runValidation: 'Lancer la validation',
     clearResults: 'Effacer les résultats',
   },
+
+  // ============================================================================
+  // IDS Document Audit
+  // ============================================================================
+  audit: auditFr,
 };

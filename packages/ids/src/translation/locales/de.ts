@@ -6,6 +6,8 @@
  * German translations for IDS validation
  */
 
+import { auditDe } from './audit-de.js';
+
 export const de = {
   // ============================================================================
   // Status
@@ -259,4 +261,9 @@ export const de = {
     runValidation: 'Validierung starten',
     clearResults: 'Ergebnisse löschen',
   },
+
+  // ============================================================================
+  // IDS Document Audit
+  // ============================================================================
+  audit: auditDe,
 };

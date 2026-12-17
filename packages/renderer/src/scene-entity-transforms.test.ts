@@ -1,0 +1,255 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import { INSTANCE_FLAGS_OFFSET, INSTANCE_FLAG_HIDDEN, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
+import type { RenderPipeline } from './pipeline.js';
+import { Scene } from './scene.js';
+
+(globalThis as Record<string, unknown>).GPUBufferUsage = { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
+
+function makeMesh(
+  expressId: number,
+  positions: number[],
+  extra: Partial<MeshData> = {},
+): MeshData {
+  return {
+    expressId,
+    positions: new Float32Array(positions),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+    color: [0.5, 0.5, 0.5, 1],
+    ...extra,
+  };
+}
+
+function makeMockDevice() {
+  const buffers = new WeakMap<GPUBuffer, ArrayBuffer>();
+  let destroyed = 0;
+  const device = {
+    limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
+    createBuffer: (desc: GPUBufferDescriptor) => {
+      const data = new ArrayBuffer(desc.size);
+      const buffer = {
+        size: desc.size,
+        getMappedRange: () => data,
+        unmap() {},
+        destroy() { destroyed++; },
+      } as unknown as GPUBuffer;
+      buffers.set(buffer, data);
+      return buffer;
+    },
+    createBindGroup: () => ({}),
+    queue: {
+      writeBuffer: (buffer: GPUBuffer, offset: number, data: ArrayBufferView | ArrayBuffer) => {
+        const bytes = ArrayBuffer.isView(data)
+          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+          : new Uint8Array(data);
+        new Uint8Array(buffers.get(buffer)!, offset, bytes.byteLength).set(bytes);
+      },
+    },
+  } as unknown as GPUDevice;
+  const pipeline = { getUniformBufferSize: () => 512, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
+  return { device, pipeline, buffers, destroyedCount: () => destroyed };
+}
+
+function addInstancedFixture(scene: Scene, device: GPUDevice, modelIndex = 1) {
+  const shard: DecodedInstancedShard = {
+    carriesItemIds: false,
+    templates: [{
+      positions: new Float32Array([-1, 0, -1, 1, 0, -1, 0, 0, 1]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      origin: [0, 0, 0],
+    }],
+    instances: [
+      {
+        templateIndex: 0,
+        entityId: 41,
+        color: [0.4, 0.5, 0.6, 1],
+        transform: new Float32Array([1, 0, 0, 2, 0, 1, 0, 3, 0, 0, 1, 4, 0, 0, 0, 1]),
+      },
+      {
+        templateIndex: 0,
+        entityId: 42,
+        color: [0.2, 0.7, 0.3, 1],
+        transform: new Float32Array([1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      },
+    ],
+  };
+  scene.addInstancedShard(device, shard, modelIndex);
+}
+
+describe('Scene entity removal and transform extraction (#13378)', () => {
+  it('removes dedicated flat meshes, decrements bucket vertexBytes, evicts highlights, and skips shared merged meshes', () => {
+    const { device, pipeline } = makeMockDevice();
+    const scene = new Scene();
+    const dedicated = makeMesh(10, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const sibling = makeMesh(11, [2, 0, 0, 3, 0, 0, 2, 1, 0]);
+    const shared = makeMesh(12, [4, 0, 0, 5, 0, 0, 4, 1, 0], {
+      entityIds: new Uint32Array([12, 13, 12]),
+    });
+    scene.appendToBatches([dedicated, sibling, shared], device, pipeline);
+    const storedDedicated = scene.meshDataMap.get(10)![0]!;
+    const storedShared = scene.meshDataMap.get(12)![0]!;
+
+    const bucket = scene.meshDataBucket.get(storedDedicated);
+    assert.ok(bucket, 'dedicated mesh must belong to a bucket');
+    const bytesBefore = bucket.vertexBytes;
+    const expectedDrop = storedDedicated.positions.byteLength + storedDedicated.normals.byteLength;
+
+    let hlDestroyed = 0;
+    const makeBuf = () => ({ destroy() { hlDestroyed++; } }) as unknown as GPUBuffer;
+    scene.meshes.push({
+      expressId: 10,
+      vertexBuffer: makeBuf(),
+      indexBuffer: makeBuf(),
+      indexCount: 3,
+      color: [1, 1, 0, 1],
+      uniformBuffer: makeBuf(),
+      bindGroup: {} as unknown as GPUBindGroup,
+    });
+
+    const revBefore = scene.getPickGeometryRevision();
+    assert.equal(scene.removeMeshesForEntity(10), true);
+    assert.equal(bucket.vertexBytes, Math.max(0, bytesBefore - expectedDrop));
+    assert.equal(scene.meshDataMap.has(10), false);
+    assert.equal(scene.pendingBatchKeys.has(bucket.key), true);
+    assert.equal(scene.meshes.length, 0);
+    assert.equal(hlDestroyed, 3);
+    assert.ok(scene.getPickGeometryRevision() > revBefore);
+
+    // Shared color-merged mesh keeps its geometry in the bucket and reports false.
+    assert.equal(scene.removeMeshesForEntity(12), false);
+    assert.equal(scene.meshDataMap.has(12), false);
+    assert.equal(bucket.meshData.includes(storedShared), true);
+
+    // Bulk removal returns only the count of entities with dedicated geometry removed.
+    assert.equal(scene.removeMeshesForEntities([11, 999]), 1);
+    assert.equal(scene.meshDataMap.has(11), false);
+  });
+
+  it('tombstones GPU-instanced entities on removeMeshesForEntity and releases selectedCount', () => {
+    const { device, buffers } = makeMockDevice();
+    const scene = new Scene();
+    addInstancedFixture(scene, device, 1);
+    scene.setInstancedSelection(new Set([41]));
+    assert.equal(scene.getInstancedTemplates()[0]!.selectedCount, 1);
+
+    const revBefore = scene.getPickGeometryRevision();
+    assert.equal(scene.removeMeshesForEntity(41), true);
+    assert.equal(scene.instancedEntityMap.has(41), false);
+    assert.equal(scene.getInstancedTemplates()[0]!.selectedCount, 0);
+    assert.ok(scene.getPickGeometryRevision() > revBefore);
+
+    const gpuView = new DataView(buffers.get(scene.getInstancedTemplates()[0]!.instanceBuffer)!);
+    assert.equal(gpuView.getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_HIDDEN, INSTANCE_FLAG_HIDDEN);
+    const cpuView = new DataView(scene.instancedTemplateCpu[0]!.instanceData);
+    assert.equal(cpuView.getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_HIDDEN, INSTANCE_FLAG_HIDDEN);
+  });
+
+  it('translates dedicated flat meshes, migrates spatial-chunked buckets, and skips foreign-shared meshes', () => {
+    const { device, pipeline } = makeMockDevice();
+    const scene = new Scene();
+    scene.setSpatialChunking({ cellSize: 10 });
+    const single = makeMesh(20, [1, 0, 1, 2, 0, 1, 1, 1, 1], { entityIds: new Uint32Array([20, 20, 20]) });
+    const shared = makeMesh(21, [1, 0, 1, 2, 0, 1, 1, 1, 1], { entityIds: new Uint32Array([21, 22, 21]) });
+    scene.appendToBatches([single, shared], device, pipeline);
+    const storedSingle = scene.meshDataMap.get(20)![0]!;
+
+    const oldBucket = scene.meshDataBucket.get(storedSingle)!;
+    const oldKey = oldBucket.key;
+    let hookCalls = 0;
+
+    assert.equal(scene.translateMeshesForEntity(20, [0, 0, 0]), false);
+    assert.equal(scene.translateMeshesForEntity(21, [5, 0, 0]), false);
+    assert.equal(scene.translateMeshesForEntity(20, [25, 2, -1], () => { hookCalls++; }), true);
+    assert.equal(hookCalls, 1);
+    assert.deepEqual(Array.from(storedSingle.positions.subarray(0, 3)), [26, 2, 0]);
+
+    const newBucket = scene.meshDataBucket.get(storedSingle)!;
+    assert.notEqual(newBucket.key, oldKey, 'crossing a spatial chunk boundary must rebucket the mesh');
+    assert.equal(scene.buckets.has(oldKey), true, 'emptied bucket stays in map until rebuild destroys its GPU buffers');
+    assert.equal(scene.pendingBatchKeys.has(oldKey), true);
+    assert.equal(scene.pendingBatchKeys.has(newBucket.key), true);
+
+    assert.equal(scene.translateMeshesForEntities(new Map([[20, [1, 0, 0]], [999, [1, 0, 0]]])), 1);
+    assert.equal(storedSingle.positions[0], 27);
+  });
+
+  it('translates GPU-instanced occurrences in CPU + GPU buffers and recomputes world bounds', () => {
+    const { device, buffers } = makeMockDevice();
+    const scene = new Scene();
+    addInstancedFixture(scene, device, 1);
+
+    const gpuView = new DataView(buffers.get(scene.getInstancedTemplates()[0]!.instanceBuffer)!);
+    const tx0 = gpuView.getFloat32(48, true);
+    const ty0 = gpuView.getFloat32(52, true);
+    const tz0 = gpuView.getFloat32(56, true);
+    const beforeBounds = scene.getEntityBoundingBox(41);
+    assert.ok(beforeBounds);
+    assert.equal(scene.translateMeshesForEntity(41, [5, -2, 3]), true);
+
+    assert.equal(gpuView.getFloat32(48, true), tx0 + 5);
+    assert.equal(gpuView.getFloat32(52, true), ty0 - 2);
+    assert.equal(gpuView.getFloat32(56, true), tz0 + 3);
+
+    const afterBounds = scene.getEntityBoundingBox(41);
+    assert.ok(afterBounds);
+    assert.equal(afterBounds.min.x, beforeBounds.min.x + 5);
+    assert.equal(afterBounds.min.y, beforeBounds.min.y - 2);
+    assert.equal(afterBounds.max.z, beforeBounds.max.z + 3);
+
+    // Unrelated occurrence 42 stays untouched.
+    assert.equal(gpuView.getFloat32(INSTANCE_STRIDE_BYTES + 48, true), 10);
+  });
+
+  it('rotates flat meshes about +Y folding local origin into the pivot and rotates normals', () => {
+    const scene = new Scene();
+    // World vertex = origin (10, 0, 0) + local (2, 0, 0) = (12, 0, 0).
+    // Rotating +90 deg about world pivot (10, 0, 0) maps (12, 0, 0) -> (10, 0, -2), local (0, 0, -2).
+    const mesh = makeMesh(30, [2, 0, 0, 2, 1, 0, 3, 0, 0], {
+      origin: [10, 0, 0],
+      normals: new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0]),
+    });
+    scene.addMeshData(mesh);
+
+    assert.equal(scene.rotateMeshesForEntity(30, 0, [10, 0, 0]), false);
+    assert.equal(scene.rotateMeshesForEntity(30, Math.PI / 2, [10, 0, 0]), true);
+    assert.ok(Math.abs(mesh.positions[0] - 0) < 1e-5, `expected local x ~= 0, got ${mesh.positions[0]}`);
+    assert.ok(Math.abs(mesh.positions[2] - (-2)) < 1e-5, `expected local z ~= -2, got ${mesh.positions[2]}`);
+    assert.ok(Math.abs(mesh.normals[0] - 0) < 1e-5, `expected nx ~= 0, got ${mesh.normals[0]}`);
+    assert.ok(Math.abs(mesh.normals[2] - (-1)) < 1e-5, `expected nz ~= -1, got ${mesh.normals[2]}`);
+
+    assert.equal(scene.rotateMeshesForEntities(new Map([[30, { angle: -Math.PI / 2, pivot: [10, 0, 0] }]])), 1);
+    assert.ok(Math.abs(mesh.positions[0] - 2) < 1e-5);
+    assert.ok(Math.abs(mesh.positions[2] - 0) < 1e-5);
+  });
+
+  it('shifts bucket frameOrigin on setModelTranslation and updates model yaw on setModelRotation', () => {
+    const { device, pipeline } = makeMockDevice();
+    const scene = new Scene();
+    const m0 = makeMesh(50, [0, 0, 0, 1, 0, 0, 0, 1, 0], { modelIndex: 0 });
+    const m1 = makeMesh(51, [0, 0, 0, 1, 0, 0, 0, 1, 0], { modelIndex: 1 });
+    scene.appendToBatches([m0, m1], device, pipeline);
+    const b0 = scene.meshDataBucket.get(scene.meshDataMap.get(50)![0]!)!;
+    const b1 = scene.meshDataBucket.get(scene.meshDataMap.get(51)![0]!)!;
+    b0.frameOrigin = [1, 2, 3];
+    b1.frameOrigin = [10, 20, 30];
+
+    assert.equal(scene.setModelTranslation(1, [5, -1, 2]), true);
+    assert.deepEqual(b1.frameOrigin, [15, 19, 32]);
+    assert.deepEqual(b0.frameOrigin, [1, 2, 3]);
+    assert.equal(scene.setModelTranslation(1, [5, -1, 2]), false);
+
+    addInstancedFixture(scene, device, 1);
+    assert.equal(scene.setModelRotation(1, 0.25, [1, 0, 2]), true);
+    assert.deepEqual(scene.getModelRotation(1), { angle: 0.25, px: 1, pz: 2 });
+    assert.equal(scene.setModelRotation(1, 0.25, [1, 0, 2]), false);
+    assert.equal(scene.setModelRotation(1, 0, [1, 0, 2]), true);
+    assert.equal(scene.getModelRotation(1), null);
+  });
+});

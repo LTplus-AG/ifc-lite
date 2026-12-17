@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-entity-removal.ts",
+  "mutation": "tests/evidence/scene-entity-removal/decrement-bucket-vertex-bytes.oracle.patch",
+  "test": "packages/renderer/src/scene-entity-transforms.test.ts",
+  "why": "Entity removal extraction preserves origin/main behavior; surgical mutation drops bucket.vertexBytes decrement on dedicated mesh removal so the witness test observes the regression."
+}

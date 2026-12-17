@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/scene-entity-transforms.ts
++++ b/packages/renderer/src/scene-entity-transforms.ts
+@@ -272,7 +272,7 @@
+   let anyMoved = false;
+   for (const meshData of meshDataList) {
+     if (hasForeignEntityId(meshData, expressId)) continue;
+-    const px = pivot[0];
++    const px = pivot[0] - (meshData.origin?.[0] ?? 0);
+     const pz = pivot[2] - (meshData.origin?.[2] ?? 0);
+     beforeWrite?.(meshData);
+     const pos = meshData.positions;

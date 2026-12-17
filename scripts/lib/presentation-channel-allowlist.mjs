@@ -117,7 +117,8 @@ export const NO_MARKER_REQUIRED = new Map([
     'corrupts it; routing both is a behaviour change that needs its own test.',
   ],
   [
-    'apps/viewer/src/components/viewer/HierarchyPanel.tsx',
+    // Visibility/isolation actions moved from HierarchyPanel.tsx into useHierarchyActions.ts (#13380).
+    'apps/viewer/src/components/viewer/hierarchy/useHierarchyActions.ts',
     "isolates ids from getNodeElements()/node.globalIds, which treeDataBuilder.ts already " +
     'resolved to geometry-bearing members at tree-build time via hasAggregatedGeometry / ' +
     'collectAggregatedDescendants (issue #1133) -- a different, non-renderer-dependent path ' +

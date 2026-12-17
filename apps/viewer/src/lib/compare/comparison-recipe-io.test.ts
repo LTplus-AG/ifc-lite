@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readComparisonRecipe, serializeComparisonRecipe } from './comparison-recipe-io';
+import { readComparisonRecipe, serializeComparisonRecipe, validateComparisonRecipe } from './comparison-recipe-io';
 import type { ComparisonRecipe } from './comparison-recipe';
 
 const recipe: ComparisonRecipe = {
@@ -37,5 +37,16 @@ describe('comparison recipe boundary (#6612)', () => {
   it('bounds untrusted JSON before parsing', () => {
     assert.throws(() => readComparisonRecipe(' '.repeat(1_000_001)), /exceeds 1 MB/);
     assert.throws(() => readComparisonRecipe('{'), /not valid JSON/);
+  });
+  it('#13379 rejects non-string scope values that coerce to valid scope strings and omits absent keyProperty', () => {
+    assert.throws(() => readComparisonRecipe(JSON.stringify({ ...recipe, options: { ...recipe.options, scope: ['data'] } })), /invalid comparison options/);
+    assert.throws(() => validateComparisonRecipe({ ...recipe, options: { ...recipe.options, scope: { toString: () => 'data' } } }), /invalid comparison options/);
+    assert.throws(() => validateComparisonRecipe({ ...recipe, options: { ...recipe.options, scope: 'toString' } }), /invalid comparison options/);
+    const withoutKey = validateComparisonRecipe({
+      ...recipe,
+      options: { scope: 'both', excludedTypes: ['IfcSpace'], matchByContent: true },
+    });
+    assert.equal('keyProperty' in withoutKey.options, false);
+    assert.deepEqual(withoutKey.options, { scope: 'both', excludedTypes: ['IfcSpace'], matchByContent: true });
   });
 });

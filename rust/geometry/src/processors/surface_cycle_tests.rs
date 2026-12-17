@@ -396,8 +396,12 @@ fn malformed_segment_direction_and_unsupported_profiles_13783() {
     }
     for profile in ["IFCDERIVEDPROFILEDEF(.CURVE.,$,#2,#3,$)",
                     "IFCCOMPOSITEPROFILEDEF(.CURVE.,$,(#2,#3),$)",
+                    "IFCARBITRARYPROFILEDEFWITHVOIDS(.CURVE.,$,#22,(#22))",
+                    "IFCCENTERLINEPROFILEDEF(.CURVE.,$,#22,0.1)",
+                    "IFCRECTANGLEHOLLOWPROFILEDEF(.CURVE.,$,$,2.,1.,0.1,$,$)",
+                    "IFCCIRCLEHOLLOWPROFILEDEF(.CURVE.,$,$,1.,0.1)",
                     "IFCCIRCLEPROFILEDEF(.AREA.,$,$,1.)"] {
-        let err = try_profile_points(&format!("#1={profile};\n"), 1).unwrap_err();
+        let err = try_profile_points(&format!("{WELLFORMED}#1={profile};\n"), 1).unwrap_err();
         assert!(err.to_string().contains("SweptCurve"), "{err}");
     }
 }

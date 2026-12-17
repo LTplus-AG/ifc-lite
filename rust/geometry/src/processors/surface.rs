@@ -31,14 +31,14 @@ impl SurfaceOfLinearExtrusionProcessor {
         Self
     }
 
-    pub(crate) fn lower(
+    #[cfg(test)]
+    fn lower(
         &self,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
-        quality: TessellationQuality,
         rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<plan::LinearExtrusionSurfacePlan> {
-        plan::lower(entity, decoder, quality, rtc_file_units)
+        plan::lower(entity, decoder, TessellationQuality::Medium, rtc_file_units)
     }
 }
 
@@ -47,7 +47,7 @@ impl GeometryProcessor for SurfaceOfLinearExtrusionProcessor {
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        Some(self.lower(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::LinearExtrusionSurface(plan))))
+        Some(plan::lower(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::LinearExtrusionSurface(plan))))
     }
 
     fn process(
@@ -113,7 +113,7 @@ impl SurfaceOfLinearExtrusionProcessor {
         quality: TessellationQuality,
         rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Mesh> {
-        Ok(Self::new().lower(entity, decoder, quality, rtc_file_units)?.evaluate())
+        Ok(plan::lower(entity, decoder, quality, rtc_file_units)?.evaluate())
     }
 }
 

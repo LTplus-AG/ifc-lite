@@ -918,8 +918,11 @@ fn class_mask_gates_rectangle_that_falls_through_to_arbitrary_tier_13589() {
 
 #[test]
 fn asymmetric_root_fillets_require_cpu_13783() {
-    for radii in ["20.,150.,12.,$", "$,150.,12.,8."] {
-        let data = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+    for (schema, radii) in [
+        ("IFC4", "20.,150.,12.,$"), ("IFC4", "$,150.,12.,8."),
+        ("IFC2X3", "20.,150.,12.,$"), ("IFC2X3", "$,150.,12.,8."),
+    ] {
+        let data = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
             #1=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,8.,12.,{radii});\n\
             ENDSEC;\nEND-ISO-10303-21;");
         let mut decoder = EntityDecoder::new(&data);

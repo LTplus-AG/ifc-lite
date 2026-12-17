@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "An asymmetric I-section with a web as wide as its narrower flange must be refused before emitting a degenerate ring (#13783).",
-  "key": "rust/geometry/src/profiles/asymmetric_i.rs",
-  "mutation": "tests/evidence/asymmetric-i-profile/web-width.oracle.patch",
-  "test": "rust/geometry/src/profiles/tests.rs"
-}

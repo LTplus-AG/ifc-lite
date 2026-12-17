@@ -123,9 +123,10 @@ impl ProfileProcessor {
         if bottom == 0.0 && top == 0.0 {
             return Ok(Profile2D::new(points));
         }
-        let clear = overall_depth - (bottom_flange_thickness + top_flange_thickness);
+        // Match the edge length used by round_corner even at the last bit.
+        let clear = points[4].y - points[3].y;
         let scale = (clear / (bottom + top)).min(1.0);
-        let (bottom, top) = (bottom * scale, top * scale);
+        let (bottom, top) = ((bottom * scale).min(clear), (top * scale).min(clear));
         let radii = [(3, bottom), (4, top), (9, top), (10, bottom)];
         Ok(Profile2D::new(fillet_outline(
             &points, &radii, self.quality().profile_arc_segments(6, 2),

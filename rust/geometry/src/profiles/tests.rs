@@ -1327,6 +1327,9 @@ fn asymmetric_roots_and_invalid_dimensions_13783() {
             #10=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,'bad',$);\n\
             #11=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,-2.);\n\
             #12=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,20.);\n\
+            #13=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,60.,10.,15.,100.,150.,15.,$);\n\
+            #14=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,-1.,150.,15.,$);\n\
+            #15=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,0.,$);\n\
             ENDSEC;\nEND-ISO-10303-21;");
         let rounded = process_content(&content, 2);
         assert!(rounded.outer.len() > 12);
@@ -1339,11 +1342,18 @@ fn asymmetric_roots_and_invalid_dimensions_13783() {
         assert!(top.outer.contains(&Point2::new(5., -135.)));
         assert_eq!(process_content_at(&content, 2, TessellationQuality::Low).outer.len(), 12);
 
+        // The clear web is 30 units. An oversized bottom root must round
+        // up to the top junction without crossing it or reverting to sharp.
+        let clamped = process_content(&content, 13);
+        assert!(clamped.outer.len() > 12);
+        assert!(!clamped.outer.contains(&Point2::new(5., -15.)));
+        let radius = if schema == "IFC2X3" { "FilletRadius" } else { "BottomFlangeFilletRadius" };
         let mut decoder = EntityDecoder::new(&content);
         let processor = ProfileProcessor::new(IfcSchema::new());
         for (id, name) in [(4, width), (5, thickness), (6, "WebThickness"),
                            (7, "WebThickness"), (8, thickness), (9, "TopFlangeThickness"),
-                           (10, "TopFlangeThickness"), (11, "TopFlangeFilletRadius")] {
+                           (10, "TopFlangeThickness"), (11, "TopFlangeFilletRadius"),
+                           (14, radius), (15, "TopFlangeThickness")] {
             let profile = decoder.decode_by_id(id).unwrap();
             let err = processor.process(&profile, &mut decoder, TessellationQuality::Medium).unwrap_err();
             assert!(err.to_string().contains(name), "{schema} #{id}: {err}");

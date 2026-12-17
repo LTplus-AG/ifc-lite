@@ -15,7 +15,7 @@ const CURVE: &str = "#10=IFCCARTESIANPOINT((0.4,0.3));
 fn lower(source: &str, rtc: Option<(f64, f64, f64)>) -> crate::Result<LinearExtrusionSurfacePlan> {
     let mut decoder = EntityDecoder::new(source);
     let entity = decoder.decode_by_id(900)?;
-    SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, crate::TessellationQuality::Medium, rtc)
+    SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, rtc)
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn a_missing_extruded_direction_is_refused_and_counted() {
         let source = format!("{CURVE}\n#900=IFCSURFACEOFLINEAREXTRUSION(#13,#15,{direction},0.005);");
         let mut decoder = EntityDecoder::new(&source);
         let entity = decoder.decode_by_id(900).unwrap();
-        let result = SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, crate::TessellationQuality::Medium, None);
+        let result = SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, None);
         (result.map(|_| ()), decoder.refused_records())
     };
     let (control, refused) = run("#16");
@@ -138,5 +138,30 @@ fn swept_parametric_curves_include_the_last_segment_and_position_13783() {
                 assert!(((p[0] - 4.).hypot(p[1] - 7.) - 1.).abs() < 1e-5);
             }
         }
+    }
+}
+
+#[test]
+fn swept_circle_respects_requested_quality_13783() {
+    use crate::{router::GeometryProcessor, TessellationQuality};
+    use ifc_lite_core::IfcSchema;
+
+    let data = "#1=IFCCIRCLEPROFILEDEF(.CURVE.,$,$,1.);
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCSURFACEOFLINEAREXTRUSION(#1,$,#2,2.);";
+    let processor = SurfaceOfLinearExtrusionProcessor::new();
+    let mut decoder = EntityDecoder::new(data);
+    let entity = decoder.decode_by_id(3).unwrap();
+    for (quality, segments) in [(TessellationQuality::Low, 16), (TessellationQuality::Medium, 36)] {
+        let mesh = processor.process(&entity, &mut decoder, &IfcSchema::new(), quality).unwrap();
+        assert_eq!(mesh.indices.len(), segments * 6);
+        let owned = processor.lower_owned(&entity, &mut decoder, quality, None)
+            .unwrap().unwrap().evaluate().unwrap();
+        assert_eq!(owned.positions, mesh.positions);
+        let rebased = processor.process_in_rtc_frame(
+            &entity, &mut decoder, &IfcSchema::new(), quality, (1., 0., 0.),
+        ).unwrap().unwrap();
+        assert_eq!(rebased.indices, mesh.indices);
+        assert_eq!(rebased.positions[0], 0.);
     }
 }

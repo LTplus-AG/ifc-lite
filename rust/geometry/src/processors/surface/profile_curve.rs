@@ -31,9 +31,10 @@ impl SurfaceOfLinearExtrusionProcessor {
         // Only arbitrary profiles store a curve at slot 2. For parametric
         // profiles it is the local placement, applied by ProfileProcessor.
         let kind = &profile.ifc_type;
-        let curve_slot = if kind.is_subtype_of(IfcType::IfcArbitraryOpenProfileDef) {
+        // Subtypes add voids or a centre-line thickness that one strip cannot represent.
+        let curve_slot = if matches!(kind, IfcType::IfcArbitraryOpenProfileDef) {
             slot::IfcArbitraryOpenProfileDef::CURVE
-        } else if kind.is_subtype_of(IfcType::IfcArbitraryClosedProfileDef) {
+        } else if matches!(kind, IfcType::IfcArbitraryClosedProfileDef) {
             slot::IfcArbitraryClosedProfileDef::OUTER_CURVE
         } else {
             let unsupported = || Error::geometry(format!("Unsupported SweptCurve profile {kind}"));

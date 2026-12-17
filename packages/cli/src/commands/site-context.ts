@@ -10,7 +10,9 @@
  * summary. Network on by default (rate-limited, cached on disk).
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { localModelPath, readModelInput } from '../model-input.js';
+import { guardOutputs } from '../same-file.js';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSwissGeodata, type FetchLike } from '@ifc-lite/geodata-ch';
 import {
@@ -24,7 +26,7 @@ import {
   type SiteContextGeodata,
   type SiteContextLayerKind,
 } from '@ifc-lite/site-context';
-import { loadIfcFile } from '../loader.js';
+import { loadIfcBytes } from '../loader.js';
 import { fatal, printJson } from '../output.js';
 import { defaultCacheDir, diskCache, offlineFetch, offlineTilesFetch, tilesDiskCache } from './site-context-cache.js';
 import { modelFootprint, type ModelFootprint } from './site-context-footprint.js';
@@ -154,6 +156,7 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   if (!out) throw new SiteContextUsageError('site-context writes a GLB: pass --out context.glb');
   if (p.positionals.length > 1) throw new SiteContextUsageError('site-context takes at most one model file');
   const file = p.positionals[0];
+  guardOutputs([localModelPath(file)], { '--out': out });
   const centreArg = p.values.get('--centre');
   const egrid = p.values.get('--egrid')?.trim().toUpperCase();
   if ([file, centreArg, egrid].filter(Boolean).length !== 1) {
@@ -187,12 +190,13 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   let centreSource: 'model' | '--centre' | '--egrid';
   let footprint: ModelFootprint | null = null;
   if (file) {
-    const store = await loadIfcFile(file);
+    const input = await readModelInput(file);
+    const store = await loadIfcBytes(input.bytes, input.label);
     model = await siteCentreFromModel(store);
     centre = model.centre;
     centreSource = 'model';
     if (layers.includes('buildings')) {
-      footprint = await modelFootprint(new Uint8Array(await readFile(file)), model, store.lengthUnitScale ?? 1);
+      footprint = await modelFootprint(input.bytes, model, store.lengthUnitScale ?? 1);
       if (!footprint) model.warnings.push('the model gives no footprint (no placed element, or a corner that could not be converted) to find its own building by');
       else model.warnings.push(...footprint.warnings);
     }

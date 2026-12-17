@@ -11,6 +11,8 @@
  * matching strategy per container type.
  */
 
+import { localModelPath } from '../model-input.js';
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { loadIfcFile } from '../loader.js';
@@ -98,6 +100,7 @@ export async function mergeCommand(args: string[]): Promise<void> {
   }
 
   if (files.length < 2) fatal('At least 2 IFC files are required for merge');
+  guardOutputs(files.map(localModelPath), { '--out': outPath });
 
   process.stderr.write(`Loading ${files.length} files...\n`);
 

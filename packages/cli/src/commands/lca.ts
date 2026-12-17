@@ -7,6 +7,7 @@
  * (default edition 2009/1:2022 v9.0) or a `--dataset` file.
  */
 
+import { localModelPath } from '../model-input.js';
 import { existsSync } from 'node:fs';
 import type { CalculateOptions } from '@ifc-lite/lca';
 import { resolveCsvDelimiter } from '../csv-separator.js';
@@ -126,7 +127,7 @@ function parseLcaArgs(rawArgs: readonly string[]): ParsedLcaArgs {
 
   // An empty or repeated --out is refused by checkOutFlag in index.ts before this runs.
   const filePath = positional[0];
-  if (outPath !== undefined && isSameFile(outPath, filePath)) {
+  if (outPath !== undefined && localModelPath(filePath) && isSameFile(outPath, filePath)) {
     fatal(`--out ${outPath} is the input model; pass a different output path.`);
   }
   if (outPath !== undefined && dataset.file !== undefined && isSameFile(outPath, dataset.file)) {

@@ -16,13 +16,14 @@
  * counts always describe the whole file, filters only narrow which
  * per-product rows are shown/printed).
  */
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { readGeometryDiagnostics, filterWorstHosts } from '@ifc-lite/export';
 export { filterWorstHosts };
 import { getFlag, hasFlag, fatal, positionals } from '../output.js';
 import { logger } from '../logger.js';
 import { loadIfcBytes } from '../loader.js';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 import { formatGeometryReport, NO_DIAGNOSTICS_LINE } from '../geometry-report.js';
 
 /** True for a bare STEP express ID ("42"), false for a GlobalId ("0YvCT2..."). */
@@ -44,6 +45,7 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
   }
   const asJson = hasFlag(args, '--json');
   const outPath = getFlag(args, '--out');
+  guardOutputs([localModelPath(filePath)], { '--out': outPath });
   const productArg = getFlag(args, '--product');
   const typeArg = getFlag(args, '--type');
 

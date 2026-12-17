@@ -61,7 +61,11 @@ describe('ifc-lite flow', () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-flow-'));
     const out = join(dir, 'out.ifc');
     const c = capture();
-    await flowCommand(['run', AUDIT_FLOW, SAMPLE_IFC, '--input', 'rating.value=REI90', '--out', out, '--json']);
+    // #13789: this graph never pauses. An unused checkpoint may name the input.
+    const model = join(dir, 'input.ifc');
+    await copyFile(SAMPLE_IFC, model);
+    await flowCommand(['run', AUDIT_FLOW, model, '--checkpoint', model, '--input', 'rating.value=REI90', '--out', out, '--json']);
+    expect(await readFile(model)).toEqual(await readFile(SAMPLE_IFC));
     const summary = c.json() as { ok: boolean; nodes: Record<string, number>; outputs: Array<{ key: string; data: { value: unknown } }> };
     expect(summary.ok).toBe(true);
     expect(summary.nodes).toEqual({ ok: 8, noop: 1 });

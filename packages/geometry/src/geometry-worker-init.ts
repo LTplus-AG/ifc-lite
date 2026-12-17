@@ -127,7 +127,9 @@ export function acquirePoolWorker(role: 'geometry' | 'prepass', options?: Proces
 export function poolWasm(options?: ProcessParallelOptions): Promise<WorkerWasm | null> {
   const binary = options?.workerWasm;
   if (binary === undefined) return compileSharedWasmModule(options?.wasmUrls?.wasm);
-  if (ArrayBuffer.isView(binary)) return Promise.resolve(new Uint8Array(binary));
+  if (ArrayBuffer.isView(binary)) {
+    return Promise.resolve(new Uint8Array(binary.buffer, binary.byteOffset, binary.byteLength).slice());
+  }
   if (binary instanceof ArrayBuffer) return Promise.resolve(binary.slice(0));
   return Promise.resolve(binary);
 }

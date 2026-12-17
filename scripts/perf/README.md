@@ -2056,8 +2056,10 @@ fallbacks remain, because the worker wire carries no spans for them.
 
 Keep the shared source on isolated pages. Elsewhere a single streaming
 pre-pass can feed disjoint jobs to workers with private copies of the same
-source. Budget the copies and the pre-pass alongside the WASM heaps. Each
-worker installs its source once and reuses it for later batches.
+source. Budget the copies and the pre-pass alongside the WASM heaps. When
+even one geometry worker and the pre-pass cannot fit, select single-thread
+streaming before copying the source. Otherwise each worker installs its
+source once and reuses it for later batches.
 
 In paired Chromium loads the private pool finished ISSUE_129 sooner than
 the previous single-thread path. On FZK the first batch arrived later and

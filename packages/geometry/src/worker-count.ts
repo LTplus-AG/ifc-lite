@@ -234,6 +234,7 @@ export function pickWorkerCount(inputs: WorkerCountInputs): number {
  * memory cap keeps an over-estimate harmless and still bounds an explicit
  * `workerCountOverride`, so the A/B knob cannot OOM the tab). Shared by the
  * load and by the warm pool's prewarm (#7036) so both plan the same count.
+ * A zero count means the private copies do not fit. Stream on the main thread.
  */
 export function planLoadWorkerCount(
   fileSizeMB: number,
@@ -262,10 +263,15 @@ export function planLoadWorkerCount(
     const size = Math.max(0, fileSizeMB);
     const available = ram - Math.max(1024, ram * 0.25) - size * 2.5;
     const instance = Math.max(64, size * 1.5) + size;
-    const cap = Math.max(1, Math.floor(available / instance) - 1);
+    const cap = Math.max(0, Math.floor(available / instance) - 1);
     if (cap < result.count) return { count: cap, reason: 'memory', cores };
   }
   return { ...result, cores };
+}
+
+/** Check before allocating a private snapshot. Shared loads have their own sparse/whole-file plan. */
+export function hasWorkerMemory(byteLength: number): boolean {
+  return canShareGeometrySource() || planLoadWorkerCount(byteLength / (1024 * 1024)).count > 0;
 }
 
 /** Some non-isolated contexts expose the constructor but forbid posting shared buffers. */

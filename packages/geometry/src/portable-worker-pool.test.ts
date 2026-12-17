@@ -63,9 +63,55 @@ describe('portable worker pool (#13916)', () => {
     expect(planLoadWorkerCount(8, 8).count).toBe(8);
     expect(planLoadWorkerCount(300, 8, true)).toMatchObject({ count: 2, reason: 'memory' });
     vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 2 });
-    expect(planLoadWorkerCount(300, 8).count).toBe(1);
+    // At 136 MiB the pre-pass and one geometry worker just fit. At 137 they do not.
+    expect(planLoadWorkerCount(136, 8).count).toBe(1);
+    expect(planLoadWorkerCount(137, 8)).toMatchObject({ count: 0, reason: 'memory' });
+    expect(planLoadWorkerCount(1024, 8, true)).toMatchObject({ count: 0, reason: 'memory' });
+    vi.stubGlobal('SharedArrayBuffer', sharedConstructor);
+    vi.stubGlobal('crossOriginIsolated', true);
+    expect(planLoadWorkerCount(1024, 8, true).count).toBeGreaterThan(0);
     vi.stubGlobal('Worker', PoolWorker);
     expect(canRunWorkerPool()).toBe(true);
+  });
+
+  it('streams a 1 GiB File on a 2 GiB device before starting even a forced private pool', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 2 });
+    const processor = new GeometryProcessor({ workerFactory: factory, deferMainThreadInit: true });
+    // Exercise File-based admission without allocating a GiB in the test process.
+    const file = new File(['#1=IFCWALL();'], 'large.ifc');
+    Object.defineProperty(file, 'size', { value: 1024 ** 3 });
+    const read = vi.spyOn(file, 'arrayBuffer');
+    const index = new Map([[1, {}]]);
+    const rtc = { x: 1000, y: 2, z: 3 };
+    const stream = vi.spyOn(processor, 'processStreaming').mockImplementation(async function* (source) {
+      yield { type: 'start', totalEstimate: source.byteLength / 1000 };
+    });
+    try {
+      await drain(processor.processAdaptive(new Uint8Array(), {
+        file, workerCountOverride: 8, entityIndex: index, batchSize: 7, sharedRtcOffset: rtc,
+      }));
+      expect(stream).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode('#1=IFCWALL();'), index, 7, rtc);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(workers).toHaveLength(0);
+    } finally {
+      processor.dispose();
+    }
+  });
+
+  it('direct processParallel streams the original view when headroom leaves no private worker slot', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 1 });
+    const source = Uint8Array.of(99, 1, 2, 3, 99).subarray(1, -1);
+    const processor = new GeometryProcessor({ workerFactory: factory, deferMainThreadInit: true });
+    const stream = vi.spyOn(processor, 'processStreaming').mockImplementation(async function* (bytes) {
+      yield { type: 'start', totalEstimate: bytes.byteLength / 1000 };
+    });
+    try {
+      await drain(processor.processParallel(source));
+      expect(stream.mock.calls[0]?.[0]).toBe(source);
+      expect(workers).toHaveLength(0);
+    } finally {
+      processor.dispose();
+    }
   });
 
   it('clones the exact view, initializes all roles offline and partitions one scan without detaching the caller', async () => {

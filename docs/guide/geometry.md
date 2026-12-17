@@ -434,9 +434,13 @@ range and sends private copies to the pre-pass and geometry workers. Each
 geometry worker calls `setSourceBytes` on its first batch and reuses that
 source. The caller keeps its buffer. The pool budgets the copies against file
 size and `navigator.deviceMemory` (4 GiB when unavailable), including when
-you request a worker count. It may choose just one geometry worker.
-A `File` is read in full on this path. Sharded scanning and out-of-core reads
-require shared memory. The entity index callback receives private columns.
+you request a worker count. If the pre-pass and one geometry worker cannot
+both fit, `planLoadWorkerCount(sizeMiB).count` is zero. In that case
+`processParallel` and the large-file arm of `processAdaptive` use
+`processStreaming` on the main thread without making a pool snapshot.
+The streaming path reuses the input view or reads a `File` in full once.
+Sharded scanning and out-of-core reads require shared memory. Only pool
+loads invoke the entity index callback.
 
 For a host such as a `file://` page, bundle a worker entry containing
 `import '@ifc-lite/geometry/worker'` as a single classic script (IIFE).
@@ -468,8 +472,9 @@ async function loadOffline(ifc: Uint8Array, workerScript: string, binary: ArrayB
 `workerWasm` accepts the matching `ifc-lite_bg.wasm` bytes as an `ArrayBuffer`
 or `Uint8Array`, or a compiled `WebAssembly.Module` if the host can clone it.
 It takes priority over `wasmUrls.wasm` and defaults `deferMainThreadInit` to
-true. Use `processParallel` for worker-only loads. The small-file arm of
-`processAdaptive` and other main-thread methods still use the main engine.
+true. The streaming fallback can initialize the main engine from the
+supplied binary offline. The small-file arm of `processAdaptive` and other
+main-thread methods use the normal main engine configuration.
 Pass the factory to `canRunWorkerPool(factory)` to check adaptive eligibility
 when the host supplies workers without a global `Worker` constructor.
 

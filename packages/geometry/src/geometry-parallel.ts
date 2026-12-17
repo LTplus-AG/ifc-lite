@@ -156,6 +156,9 @@ async function* runPool(
   // Keep an exact snapshot for the pre-pass, process workers and replacement
   // workers. Posting without a transfer list clones it without detaching it.
   const shared = canShareGeometrySource();
+  const fileSizeMB = sourceTotalBytes / (1024 * 1024);
+  const privatePlan = shared ? undefined : planLoadWorkerCount(fileSizeMB, options?.workerCountOverride);
+  if (privatePlan?.count === 0) throw new RangeError('Private pool cannot fit. Use GeometryProcessor for streaming fallback.');
   const snapshot = shared ? undefined : fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
   if (options?.signal?.aborted) return;
   const wasmModulePromise = poolWasm(options);
@@ -434,12 +437,8 @@ async function* runPool(
     };
   };
 
-  // Pick worker count and pre-spawn them now. `computeWorkerCount` needs a
-  // totalJobs estimate; use file-size proxy. The memory-budget cap in
-  // `computeWorkerCount` keeps an over-estimate harmless, and still bounds an
-  // explicit `workerCountOverride` so the A/B knob can't OOM the tab.
-  const fileSizeMB = sourceTotalBytes / (1024 * 1024);
-  const { cores, ...workerCountResult } = planLoadWorkerCount(
+  // Only shared loads need to wait for the sparse arena budget to plan the pool.
+  const { cores, ...workerCountResult } = privatePlan ?? planLoadWorkerCount(
     fileSizeMB,
     options?.workerCountOverride,
     sparse !== null,

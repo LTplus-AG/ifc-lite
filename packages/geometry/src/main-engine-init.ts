@@ -9,19 +9,19 @@
  * Only the in-flight attempt is shared; a failed attempt remains retryable.
  */
 
-import init from '@ifc-lite/wasm';
+import init, { type SyncInitInput } from '@ifc-lite/wasm';
 import { initWasmWithRetry } from './wasm-init-retry.js';
 import { prepareSharedWasmInit } from './wasm-shared-module.js';
 
 let pending: Promise<void> | null = null;
 
 /** Initialize (or join the initialization of) the main-thread engine. */
-export function initMainThreadEngine(): Promise<void> {
+export function initMainThreadEngine(binary?: SyncInitInput): Promise<void> {
   if (pending) return pending;
   const attempt: Promise<void> = initWasmWithRetry(
     // A bundled fetch starts only when cold public init reads its options.
     // Acquisition remains inside the existing delayed transport retry.
-    async () => { await init(await prepareSharedWasmInit()); },
+    async () => { await init(binary ? { module_or_path: binary } : await prepareSharedWasmInit()); },
     { label: 'ifc-lite-bridge' },
   ).finally(() => {
     // Only the in-flight call is shared: once it settles, a later init runs

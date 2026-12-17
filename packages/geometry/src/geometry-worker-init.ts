@@ -124,14 +124,18 @@ export function acquirePoolWorker(role: 'geometry' | 'prepass', options?: Proces
   return spawnGeometryWorker();
 }
 
-/** Snapshot supplied bytes once for identical startup and recovery, including subarray inputs. */
 export function poolWasm(options?: ProcessParallelOptions): Promise<WorkerWasm | null> {
   const binary = options?.workerWasm;
   if (binary === undefined) return compileSharedWasmModule(options?.wasmUrls?.wasm);
+  return Promise.resolve(snapshotWorkerWasm(binary));
+}
+
+/** Own the exact supplied bytes across initialization and retries, including subarray inputs. */
+export function snapshotWorkerWasm(binary: NonNullable<ProcessParallelOptions['workerWasm']>): WorkerWasm {
   if (ArrayBuffer.isView(binary)) {
-    return Promise.resolve(new Uint8Array(binary.buffer, binary.byteOffset, binary.byteLength).slice());
+    return new Uint8Array(binary.buffer, binary.byteOffset, binary.byteLength).slice();
   }
   // An iframe's ArrayBuffer has a different constructor. Only a compiled
   // module lacks a byteLength and can safely be reused as-is.
-  return Promise.resolve('byteLength' in binary ? binary.slice(0) : binary);
+  return 'byteLength' in binary ? binary.slice(0) : binary;
 }

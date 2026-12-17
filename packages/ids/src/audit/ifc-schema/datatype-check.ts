@@ -56,7 +56,7 @@ export function checkDataTypeMatch(
   };
   issues.push({
     severity: 'error',
-    code: 'W_IFC_DATATYPE_MISMATCH',
+    code: 'E_IFC_DATATYPE_MISMATCH',
     message: formatAuditMessage('propertyDataTypeMismatch', detail),
     path: `${path}.dataType`,
     facetType: 'property',

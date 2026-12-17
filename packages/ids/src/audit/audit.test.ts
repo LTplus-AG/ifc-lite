@@ -77,7 +77,7 @@ describe('auditIDSDocument — XSD checks', () => {
     </specification>`);
     const r = await auditIDSDocument(xml);
     expect(r.status).toBe('warning');
-    expect(codes(r.issues)).toContain('E_XSD_STRUCTURE');
+    expect(codes(r.issues)).toContain('W_XSD_NO_REQUIREMENTS');
   });
 });
 
@@ -204,6 +204,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
+    expect(codes(r.issues)).not.toContain('E_IFC_PSET_NOT_APPLICABLE');
     expect(codes(r.issues)).not.toContain('E_IFC_PROP_NOT_IN_PSET');
   });
 
@@ -229,6 +230,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
+    expect(codes(r.issues)).not.toContain('E_IFC_PSET_NOT_APPLICABLE');
     expect(codes(r.issues)).not.toContain('E_IFC_PROP_NOT_IN_PSET');
   });
 
@@ -251,6 +253,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
+    expect(codes(r.issues)).not.toContain('E_IFC_PSET_NOT_APPLICABLE');
     expect(codes(r.issues)).not.toContain('E_IFC_PROP_NOT_IN_PSET');
   });
 
@@ -271,7 +274,8 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
-    expect(codes(r.issues)).toContain('E_IFC_PROP_NOT_IN_PSET');
+    expect(codes(r.issues)).toContain('E_IFC_PSET_NOT_APPLICABLE');
+    expect(codes(r.issues)).not.toContain('E_IFC_PROP_NOT_IN_PSET');
   });
 
   // #1062 — standard enumerated properties (PEnum_*) serialize as
@@ -290,7 +294,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
-    expect(codes(r.issues)).not.toContain('W_IFC_DATATYPE_MISMATCH');
+    expect(codes(r.issues)).not.toContain('E_IFC_DATATYPE_MISMATCH');
   });
 
   it('accepts IFCLABEL for Pset_Address.Purpose (enumerated)', async () => {
@@ -306,7 +310,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
-    expect(codes(r.issues)).not.toContain('W_IFC_DATATYPE_MISMATCH');
+    expect(codes(r.issues)).not.toContain('E_IFC_DATATYPE_MISMATCH');
   });
 
   it('still flags a non-label dataType on an enumerated pset property', async () => {
@@ -322,7 +326,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
       </requirements>
     </specification>`);
     const r = await auditIDSDocument(xml);
-    const issue = r.issues.find((i) => i.code === 'W_IFC_DATATYPE_MISMATCH');
+    const issue = r.issues.find((i) => i.code === 'E_IFC_DATATYPE_MISMATCH');
     expect(issue).toBeDefined();
     expect(issue?.message).toContain('IfcLabel');
   });
@@ -378,6 +382,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
     </specification>`);
     const r = await auditIDSDocument(xml);
     expect(codes(r.issues)).not.toContain('W_IFC_PSET_RESERVED_PREFIX');
+    expect(codes(r.issues)).not.toContain('E_IFC_PSET_NOT_APPLICABLE');
     expect(codes(r.issues)).not.toContain('E_IFC_PROP_NOT_IN_PSET');
   });
 
@@ -458,7 +463,7 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
     const r = await auditIDSDocument(xml);
     const noReq = r.issues.find(
       (i) =>
-        i.code === 'E_XSD_STRUCTURE' &&
+        i.code === 'W_XSD_NO_REQUIREMENTS' &&
         i.message.includes('no <requirements>')
     );
     expect(noReq).toBeUndefined();
@@ -476,10 +481,11 @@ describe('auditIDSDocument — IFC schema cross-checks', () => {
     const r = await auditIDSDocument(xml);
     const noReq = r.issues.find(
       (i) =>
-        i.code === 'E_XSD_STRUCTURE' &&
+        i.code === 'W_XSD_NO_REQUIREMENTS' &&
         i.message.includes('no <requirements>')
     );
     expect(noReq).toBeDefined();
+    expect(noReq?.severity).toBe('warning');
   });
 
   it('flags a partOf relation that is not valid for the IFC version', async () => {

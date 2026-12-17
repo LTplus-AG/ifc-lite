@@ -273,6 +273,21 @@ other things it checks:
 
 The audit checks that an IDS is valid IDS 1.0. To check that it means what you intend (abstract entities that match nothing, `^` in XSD patterns, millimetres where metres are expected, requirements that can never fail or never pass), lint it with `@ifc-lite/ids-authoring`; see [IDS lint rules](ids-lint/index.md).
 
+### Audit codes and severity
+
+Every emitted `IDSAuditIssue.code` uses a prefix that matches `issue.severity`: `E_*` for `error`, `W_*` for `warning`, and `I_*` for `info`.
+
+If you upgrade from `@ifc-lite/ids` 4.x and dispatch on `issue.code`, update these six codes:
+
+| Previous code | New code | Severity | Meaning |
+| --- | --- | --- | --- |
+| `W_IFC_DATATYPE_MISMATCH` | `E_IFC_DATATYPE_MISMATCH` | `error` | Declared `@dataType` disagrees with the standard property type (`W_IFC_DATATYPE_MISMATCH` remains in `IDSAuditCode` as a deprecated alias for type compatibility, but is no longer emitted) |
+| `E_IFC_PROP_NOT_IN_PSET` (on `*.propertySet`) | `E_IFC_PSET_NOT_APPLICABLE` | `error` | Standard property set does not apply to the target entity (`E_IFC_PROP_NOT_IN_PSET` now refers only to a missing property on `*.baseName`) |
+| `E_XSD_REQUIRED_ATTR` (on `info.title`) | `W_XSD_MISSING_TITLE` | `warning` | Document is missing a non-empty `<info><title>` |
+| `E_XSD_STRUCTURE` (on `*.requirements`) | `W_XSD_NO_REQUIREMENTS` | `warning` | Specification has no `<requirements>` |
+| `E_RESTRICTION_EMPTY` (blank entry) | `W_RESTRICTION_EMPTY_ENTRY` | `warning` | `xs:enumeration` contains a blank entry |
+| `E_RESTRICTION_RANGE` (`xs:length` conflict) | `W_RESTRICTION_LENGTH_CONFLICT` | `warning` | `xs:length` is combined with `xs:minLength` / `xs:maxLength` |
+
 ## What `.rules.json` rule sets cover that IDS 1.0 cannot
 
 IDS 1.0 has documented limitations (buildingSMART's own user manual

@@ -710,7 +710,10 @@ self.onmessage = (rawEvent: MessageEvent<GeometryWorkerRequest>) => {
   });
 };
 
+// A rejected offline binary must not let queued work fetch a different engine.
+let initFailed = false;
 async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<void> {
+  if (e.data.type === 'init') initFailed = false; else if (initFailed) return;
   try {
     if (e.data.type === 'resolve-styles-shard') {
       // Sharded pre-pass: resolve this worker's styled-item slice against the
@@ -1099,6 +1102,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       return;
     }
   } catch (caught) {
+    if (e.data.type === 'init') initFailed = true;
     const err = e.data.type === 'scan-shard' ? largeFilePrepassError(caught, e.data.sharedBuffer.byteLength) ?? caught : caught;
     // Same #2527 follow-up forward as the top-level catch above.
     const panic = takeWasmPanicStash(self);

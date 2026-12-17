@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 4 });
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('unexpected network request'); }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('portable worker pool (#13916)', () => {
   it('accounts for private sources and the pre-pass even on many cores with a forced count', () => {
@@ -117,6 +117,24 @@ describe('portable worker pool (#13916)', () => {
     }
     const scan = workers[1].received.find(m => m.type === 'prepass-streaming');
     expect(new TextDecoder().decode(scan?.sharedBuffer)).toBe(await file.text());
+    processor.dispose();
+  });
+
+  it.each(['set-entity-index', 'set-styles'])('fails before meshing if %s cannot be cloned', async type => {
+    const processor = new GeometryProcessor({ workerWasm: wasm, workerFactory(role) {
+      const worker = factory(role);
+      const send = worker.postMessage.bind(worker);
+      worker.postMessage = (message, options) => {
+        if (message.type === type) throw new DOMException('clone refused', 'DataCloneError');
+        send(message, options);
+      };
+      return worker;
+    } });
+    await expect(drain(processor.processParallel(new Uint8Array(100)))).rejects.toThrow('clone refused');
+    for (const worker of workers) {
+      expect(worker.received.some(message => message.type === 'stream-chunk')).toBe(false);
+      expect(worker.terminate).toHaveBeenCalled();
+    }
     processor.dispose();
   });
 

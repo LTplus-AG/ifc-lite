@@ -24,7 +24,7 @@ function prepass(bytes: Uint8Array, emit?: (event: object) => void): void {
 vi.mock('@ifc-lite/wasm', () => ({
   ENGINE_BINARY_URL: null,
   default: async () => undefined,
-  initSync: () => undefined,
+  initSync: () => { if (faults.mode === 'invalid-module') throw new Error('invalid module'); },
   setGeometryProgressCallback: () => undefined,
   IfcAPI: class {
     buildPrePassStreaming(bytes: Uint8Array, emit: (event: object) => void) { prepass(bytes, emit); }
@@ -68,6 +68,14 @@ async function send(type: string, extra: Record<string, unknown> = {}): Promise<
 }
 
 describe('streaming prepass trap handling (#6542)', () => {
+  it('never runs queued work against a fallback engine after offline init fails (#13916)', async () => {
+    faults.mode = 'invalid-module';
+    await send('init', { wasmModule: new Uint8Array(1) });
+    await send('prepass-streaming', { sharedBuffer: new ArrayBuffer(16) });
+    expect(posted).toMatchObject([{ type: 'error', message: 'invalid module' }]);
+    expect(faults.sources).toHaveLength(0);
+  });
+
   for (const type of ['prepass-streaming', 'prepass-streaming-sharded', 'scan-shard', 'resolve-styles-shard', 'finalize-styles']) {
     it(`${type}: stops on a WASM trap before copying/replaying the file`, async () => {
       await send(type);

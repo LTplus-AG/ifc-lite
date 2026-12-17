@@ -795,10 +795,9 @@ export async function* processParallel(
         }
       }
     } else {
-      const copyIds = ids, copyStarts = starts, copyLengths = lengths;
-      broadcastSetup(entityIndexSetup(() => ({
-        ids: copyIds.slice(), starts: copyStarts.slice(), lengths: copyLengths.slice(),
-      })));
+      // postMessage copies private columns. Keep the originals for replacements
+      // and abort the load if a worker cannot receive its index.
+      broadcastSetup((worker) => worker.postMessage({ type: 'set-entity-index', ids, starts, lengths }));
       if (options?.onEntityIndex) {
         try {
           options.onEntityIndex(
@@ -1015,6 +1014,7 @@ export async function* processParallel(
               ],
             );
           } catch (err) {
+            if (!shared) throw err;
             console.warn('[stream] set-styles dispatch failed:', err);
           }
         });

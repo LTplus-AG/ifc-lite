@@ -614,6 +614,12 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk vendors-main failed.\n(http://127.0.0.1:3000/static/css/vendors-main.css)',
   },
   {
+    // An ordinary query parameter holding a URL is still part of the one URL.
+    label: 'vite css preload of a loopback URL whose query holds a URL (#13983 review)',
+    type: 'Error',
+    value: 'Unable to preload CSS for http://localhost:3000/app.css?next=https://www.ifclite.com/',
+  },
+  {
     // A query may hold any parenthesis; only the path must balance (#13983 review).
     label: 'webpack ChunkLoadError whose loopback URL has an open parenthesis in its query (#13983 review)',
     type: 'ChunkLoadError',
@@ -1092,29 +1098,41 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     },
   ]),
   // An array of URLs stringifies comma-joined, and `new URL()` folds the
-  // second into the first one's pathname, which still ends in the asset.
-  ...(['https://www.ifclite.com', '//cdn.example.com'] as const).flatMap((second) => [
-    {
-      label: `vite css preload of a loopback URL joined to ${second} (#13983 review)`,
-      type: 'Error',
-      value: `Unable to preload CSS for http://localhost:3000/app.css,${second}/app.css`,
-    },
-    {
-      label: `ChunkLoadError of a loopback URL joined to ${second} (#13983 review)`,
-      type: 'ChunkLoadError',
-      value: `Loading chunk 7 failed.\n(error: http://localhost:3000/7.js,${second}/7.js)`,
-    },
-    {
-      label: `CSS ChunkLoadError of a loopback URL joined to ${second} (#13983 review)`,
-      type: 'ChunkLoadError',
-      value: `Loading CSS chunk 7 failed.\n(error: http://localhost:3000/7.css,${second}/7.css)`,
-    },
-    {
-      label: `dynamic import failure of a loopback URL joined to ${second} (#13983 review)`,
-      type: 'TypeError',
-      value: `Failed to fetch dynamically imported module: http://localhost:3000/a.js,${second}/a.js`,
-    },
-  ]),
+  // second into the first one's pathname, which still ends in the asset, or
+  // into its query or hash after one.
+  ...(['https://www.ifclite.com', '//cdn.example.com'] as const).flatMap((second) =>
+    (['', '?v=1', '#top'] as const).flatMap((tail) => {
+      const joined = (first: string, file: string) => `${first}${tail},${second}/${file}`;
+      const where = `joined to ${second}${tail ? ` after ${tail}` : ''}`;
+      return [
+        {
+          label: `vite css preload of a loopback URL ${where} (#13983 review)`,
+          type: 'Error',
+          value: `Unable to preload CSS for ${joined('http://localhost:3000/app.css', 'app.css')}`,
+        },
+        {
+          label: `ChunkLoadError of a loopback URL ${where} (#13983 review)`,
+          type: 'ChunkLoadError',
+          value: `Loading chunk 7 failed.\n(error: ${joined('http://localhost:3000/7.js', '7.js')})`,
+        },
+        {
+          label: `CSS ChunkLoadError of a loopback URL ${where} (#13983 review)`,
+          type: 'ChunkLoadError',
+          value: `Loading CSS chunk 7 failed.\n(error: ${joined('http://localhost:3000/7.css', '7.css')})`,
+        },
+        {
+          label: `dynamic import failure of a loopback URL ${where} (#13983 review)`,
+          type: 'TypeError',
+          value: `Failed to fetch dynamically imported module: ${joined('http://localhost:3000/a.js', 'a.js')}`,
+        },
+      ];
+    })),
+  {
+    // Any other join still lands the second URL in the path.
+    label: 'vite css preload of a loopback URL semicolon-joined to a production one (#13983 review)',
+    type: 'Error',
+    value: 'Unable to preload CSS for http://localhost:3000/app.css;https://www.ifclite.com/app.css',
+  },
   {
     label: 'ChunkLoadError whose id holds a combining grapheme joiner (#13983 review)',
     type: 'ChunkLoadError',

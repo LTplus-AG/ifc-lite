@@ -280,7 +280,9 @@ const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
 ];
 
 // A stringified error arrives with no type, or as a plain `Error` posthog-js
-// says it built from a string (`mechanism.synthetic: true`). Any other plain
+// flags synthetic (`mechanism.synthetic: true`): built from a string, or given
+// a replacement for a missing stack, which ensureCapturableStack supplies
+// first on the viewer's capture path. Any other plain
 // `Error`, a real `new Error(String(cause))` with our stack, flagged
 // `synthetic: false` or not flagged at all (a handled capture), is an
 // application wrapper, kept like `ModelError`. The loaders' own errors arrive
@@ -312,11 +314,15 @@ const HTTP_AUTHORITY = new RegExp(
 );
 
 // `new URL()` folds a second URL joined on (`a.css,https://prod/a.css`, an
-// array's `toString()`) into the first one's pathname.
+// array's `toString()`) into the first one's pathname, or its query or hash
+// after one (`a.css?v=1,https://prod/a.css`). The path may not hold the start
+// of another URL at all, the query and hash not right after a comma: an
+// ordinary `?next=https://…` parameter stays part of the one URL.
 const URL_IN_PATH = new RegExp(EMBEDDED_URL, 'u');
+const JOINED_URL = new RegExp(`,(?:${EMBEDDED_URL})`, 'u');
 
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
-  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;
+  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw) || JOINED_URL.test(raw)) return false;
   if (asset && !hasBalancedParentheses(raw.split(/[?#]/, 1)[0])) return false;
   try {
     const url = new URL(raw);

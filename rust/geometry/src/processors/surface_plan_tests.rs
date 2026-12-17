@@ -118,3 +118,25 @@ fn extrusions_preserve_segment_direction_and_distinct_depths_13373() {
     assert_eq!(params.direction, crate::Vector3::new(0., 0., 3.));
     assert!(params.position.is_none());
 }
+
+#[test]
+fn swept_parametric_curves_include_the_last_segment_and_position_13783() {
+    for (shape, dims) in [("CIRCLE", "1."), ("RECTANGLE", "2.,2.")] {
+        let data = format!("#1=IFCCARTESIANPOINT((4.,7.));\n#2=IFCAXIS2PLACEMENT2D(#1,$);\n\
+            #3=IFC{shape}PROFILEDEF(.CURVE.,$,#2,{dims});\n#4=IFCDIRECTION((0.,0.,1.));\n\
+            #900=IFCSURFACEOFLINEAREXTRUSION(#3,$,#4,2.);");
+        let mesh = lower(&data, None).unwrap().evaluate();
+        let n = mesh.positions.len() / 6;
+        assert_eq!(mesh.indices.len(), 6 * (n - 1));
+        assert_eq!(&mesh.positions[..3], &mesh.positions[3 * (n - 1)..3 * n]);
+        assert_eq!(mesh.positions[3 * n + 2], 2.);
+        if shape == "RECTANGLE" {
+            assert_eq!(n, 5);
+        } else {
+            assert!(n > 5);
+            for p in mesh.positions.chunks_exact(3) {
+                assert!(((p[0] - 4.).hypot(p[1] - 7.) - 1.).abs() < 1e-5);
+            }
+        }
+    }
+}

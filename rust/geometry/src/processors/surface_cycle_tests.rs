@@ -383,3 +383,21 @@ fn a_zero_extrusion_direction_is_refused_not_normalized_into_nan() {
     assert!(mesh.positions.iter().all(|v| v.is_finite()), "{:?}", mesh.positions);
     assert_eq!(mesh.positions[mesh.positions.len() - 1], 2.0);
 }
+
+#[test]
+fn malformed_segment_direction_and_unsupported_profiles_13783() {
+    for value in ["$", ".U.", "1"] {
+        let content = wrap(&WELLFORMED.replace(".CONTINUOUS.,.T.", &format!(".CONTINUOUS.,{value}")));
+        let mut decoder = EntityDecoder::new(&content);
+        let err = SurfaceOfLinearExtrusionProcessor::get_profile_curve_points(10, &mut decoder)
+            .unwrap_err();
+        assert!(err.to_string().contains("SameSense"), "{err}");
+        assert_eq!(decoder.refused_record_ids(), vec![21]);
+    }
+    for profile in ["IFCDERIVEDPROFILEDEF(.CURVE.,$,#2,#3,$)",
+                    "IFCCOMPOSITEPROFILEDEF(.CURVE.,$,(#2,#3),$)",
+                    "IFCCIRCLEPROFILEDEF(.AREA.,$,$,1.)"] {
+        let err = try_profile_points(&format!("#1={profile};\n"), 1).unwrap_err();
+        assert!(err.to_string().contains("SweptCurve"), "{err}");
+    }
+}

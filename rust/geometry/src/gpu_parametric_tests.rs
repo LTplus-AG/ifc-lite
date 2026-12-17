@@ -915,3 +915,17 @@ fn class_mask_gates_rectangle_that_falls_through_to_arbitrary_tier_13589() {
     assert!(!near(arbitrary).0 && !far(arbitrary).0);
 }
 
+
+#[test]
+fn asymmetric_root_fillets_require_cpu_13783() {
+    for radii in ["20.,150.,12.,$", "$,150.,12.,8."] {
+        let data = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,8.,12.,{radii});\n\
+            ENDSEC;\nEND-ISO-10303-21;");
+        let mut decoder = EntityDecoder::new(&data);
+        let profile = decoder.decode_by_id(1).unwrap();
+        assert!(super::profiles::extract_parametric_spec(
+            &profile, &mut decoder, crate::TessellationQuality::Medium,
+        ).is_none());
+    }
+}

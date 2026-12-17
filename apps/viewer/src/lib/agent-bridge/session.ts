@@ -50,12 +50,18 @@ export function mainViewerBridgeTools(): BridgeToolDescriptor[] {
   return mainViewerToolDefinitions().map((tool) => ({
     name: tool.name,
     description: tool.description,
-    inputSchema: tool.inputSchema as unknown as Record<string, unknown>,
+    inputSchema: { ...tool.inputSchema },
     readOnly: tool.readOnly,
   }));
 }
 
 const LOOPBACK_PAGE_HOST = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+function parsePermissionState(result: unknown): PermissionState | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const state: unknown = Reflect.get(result, 'state');
+  return state === 'granted' || state === 'denied' || state === 'prompt' ? state : null;
+}
 
 /**
  * The browser's permission for a public page to reach apps on this device:
@@ -74,7 +80,8 @@ export async function queryLocalNetworkPermission(pageHost: string | undefined =
   const query = async (name: string): Promise<PermissionState | null> => {
     try {
       // Not in TypeScript's PermissionName union yet; an unknown name rejects, which is handled.
-      return (await permissions.query({ name } as unknown as PermissionDescriptor)).state;
+      const status: unknown = await Reflect.apply(permissions.query, permissions, [{ name }]);
+      return parsePermissionState(status);
     } catch (err) {
       console.debug(`[agent-bridge] permission '${name}' is not known to this browser`, err);
       return null;

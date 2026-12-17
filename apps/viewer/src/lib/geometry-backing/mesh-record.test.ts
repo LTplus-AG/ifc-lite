@@ -58,19 +58,42 @@ describe('mesh-record typed scalar codec', () => {
     const pool = new SourcePool();
     const bitmaps = new TextureBitmapTable();
     const source = Uint32Array.from([0, 1, 2]);
-    // fullMesh places ifcType and modelIndex ahead of color; reversed nested keys exercise every plain-object decoder.
+    const seed = fullMesh(10, source);
+    // List top-level scalar keys in reverse of MESH_FIELDS order (plus reversed nested keys)
+    // so canonical-order iteration in copyScalarFields or decodeScalarFields fails this test.
     const original: MeshData = {
-      ...fullMesh(10, source),
-      material: { roughness: 0.75, metallic: 0.25 },
-      textureRef: { repeatT: false, repeatS: true, url: 'brick.png', textureId: 77 },
-      geometryAabb: { max: [4, 5, 6], min: [1, 2, 3] },
+      localToWorld: seed.localToWorld,
       localBounds: { max: [1, 1, 1], min: [0, 0, 0] },
+      occurrenceKey: seed.occurrenceKey,
+      origin: seed.origin,
+      geometryClass: seed.geometryClass,
+      geometryVolume: seed.geometryVolume,
+      geometryAabb: { max: [4, 5, 6], min: [1, 2, 3] },
+      geometryHash: seed.geometryHash,
+      textureRef: { repeatT: false, repeatS: true, url: 'brick.png', textureId: 77 },
+      material: { roughness: 0.75, metallic: 0.25 },
+      materialId: 271,
+      appearanceStyleId: 314,
+      geometryItemId: seed.geometryItemId,
+      shadingColor: seed.shadingColor,
+      color: seed.color,
+      modelIndex: seed.modelIndex,
+      ifcType: seed.ifcType,
+      expressId: seed.expressId,
+      positions: seed.positions,
+      normals: seed.normals,
+      indices: seed.indices,
+      appearanceSource: seed.appearanceSource,
+      entityIds: seed.entityIds,
+      uvs: seed.uvs,
+      texture: seed.texture,
     };
     const encoded = encodeMeshRecord(original, pool, bitmaps);
     const cloned = structuredClone(encoded.record);
     const sources = new Map(encoded.sources.map((entry) => [entry.id, entry.indices]));
     const decoded = decodeMeshRecord(cloned, decodeContext(sources));
 
+    assert.equal(Object.keys(describeMesh(decoded))[0], 'localToWorld');
     assert.deepEqual(Object.keys(describeMesh(decoded)), Object.keys(describeMesh(original)));
     assert.deepEqual(Object.keys(decoded.material ?? {}), ['roughness', 'metallic']);
     assert.deepEqual(Object.keys(decoded.textureRef ?? {}), ['repeatT', 'repeatS', 'url', 'textureId']);

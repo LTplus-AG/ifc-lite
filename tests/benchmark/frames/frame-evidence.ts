@@ -30,7 +30,7 @@ export function requireFrameEvidence(input: unknown): void {
     throw new Error('diagnostic frame evidence is ineligible for performance comparison');
   }
   if (result.family !== 'browser-frames' || result.rig !== 'deterministic-begin-frame'
-    || result.schema !== 2 || result.frameBudgetMs !== FRAME_BUDGET_MS
+    || (result.schema !== 2 && result.schema !== 3) || result.frameBudgetMs !== FRAME_BUDGET_MS
     || typeof result.browser !== 'string' || !result.browser.startsWith('chrome-headless-shell ')) {
     throw new Error('unsupported deterministic frame evidence');
   }
@@ -58,6 +58,10 @@ export function requireFrameEvidence(input: unknown): void {
       throw new Error(`attempt receipts do not account for ${sample.fixture} attempt ${String(attempt)}`);
     }
     refused.delete(sample.fixture);
+    // Historical schema 2 fixtures predate deterministic pipeline setup (#13694).
+    if (result.schema === 3 && sample.quantizedReady !== true) {
+      throw new Error('missing or failed pre-load quantized pipeline validation');
+    }
     if (sample.completed !== true || sample.error !== null || sample.readinessError !== null || !Array.isArray(sample.pageErrors) || sample.pageErrors.length !== 0) {
       throw new Error('incomplete or page-error-contaminated frame sample');
     }

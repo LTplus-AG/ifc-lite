@@ -52,6 +52,7 @@ interface FrameSample {
   fixture: string; attempt: number; completed: boolean; error: string | null;
   readiness: LoadTraceProbe | null; readinessError: string | null; pageErrors: string[]; gpuHealth: GpuHealth | null;
   instanceDiagnostics?: string;
+  quantizedReady?: boolean;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -84,6 +85,18 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
 
     await driver.during(page.goto('/?perfTrace=1'));
     await driver.during(page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 60_000 }));
+    // #13694: racing initial fragments against pipeline validation sometimes
+    // forces a second upload at finalize. Prepare the empty viewport first.
+    // A negative result is terminal, never a reason to try another encoding.
+    const preparation = await driver.during(page.waitForFunction(async () => {
+      const host = globalThis as { __ifc_lite_prepare_frame_pipelines__?: () => Promise<boolean> };
+      const prepare = host.__ifc_lite_prepare_frame_pipelines__;
+      if (!prepare) return null;
+      const ready = await prepare();
+      return { ready: ready && prepare === host.__ifc_lite_prepare_frame_pipelines__ };
+    }, undefined, { timeout: 60_000 }));
+    sample.quantizedReady = (await preparation.jsonValue())?.ready === true;
+    expect(sample.quantizedReady, 'quantized pipelines ready before file input').toBe(true);
     await driver.settle();
     await driver.calibrate();
 
@@ -94,10 +107,14 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     const load = await driver.record({ until: loading, settleIdleFrames: IDLE_FRAMES });
 
     if (TRACE_UPLOADS) {
+      const finalize = await page.evaluate(() => {
+        const counters: { read(): Record<string, number> } | undefined = Reflect.get(globalThis, Symbol.for('ifc-lite.perf-counters'));
+        return Object.fromEntries(Object.entries(counters?.read() ?? {}).filter(([name]) => name.startsWith('render.finalize.')));
+      });
       const path = `${OUT}.${fixture.name}.attempt-${attempt}.uploads.json`;
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, JSON.stringify({
-        fixture: fixture.name, attempt, performanceEligible: false, ...uploadTrace(load),
+        fixture: fixture.name, attempt, performanceEligible: false, finalize, ...uploadTrace(load),
       }));
     }
 
@@ -210,7 +227,7 @@ test.afterAll(async ({ browser }) => {
   writeFileSync(OUT, JSON.stringify({
     family: 'browser-frames',
     rig: 'deterministic-begin-frame',
-    schema: 2,
+    schema: 3,
     ...(INSTANCE_DIAGNOSTICS ? { instanceDiagnostics: true, performanceEligible: false } : {}),
     ...(TRACE_UPLOADS ? { uploadTrace: true, performanceEligible: false } : {}),
     frameBudgetMs: FRAME_BUDGET_MS,

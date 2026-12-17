@@ -38,6 +38,20 @@ test('#6975 admits complete real-reducer rows without claiming any metric repeat
   assert.doesNotThrow(() => requireFrameEvidence(evidence()));
 });
 
+test('#13694 both fixtures must have validated quantized pipelines before the measured load', () => {
+  const result = evidence();
+  result.schema = 3;
+  for (const sample of result.samples) sample.quantizedReady = true;
+  assert.doesNotThrow(() => requireFrameEvidence(result));
+  for (const sample of result.samples) {
+    for (const status of [false, undefined, 'true']) {
+      sample.quantizedReady = status;
+      assert.throws(() => requireFrameEvidence(result), /quantized pipeline validation/);
+    }
+    sample.quantizedReady = true;
+  }
+});
+
 test('#7655 diagnostic runs cannot enter the performance ratchet even with healthy complete frames', () => {
   for (const marker of [
     { performanceEligible: false },

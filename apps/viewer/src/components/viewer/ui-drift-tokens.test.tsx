@@ -57,18 +57,44 @@ const browserOptions = { skip: contrastSkipReason(hostBrowser, process.env) };
 let browser: Browser | undefined;
 after(async () => { await browser?.close(); });
 
+function unwrapSelectorGroup(part: string): string | undefined {
+  const prefix = part.match(/^:(?:is|where)\(/)?.[0];
+  if (!prefix) return undefined;
+  let depth = 1;
+  for (let i = prefix.length; i < part.length; i++) {
+    if (part[i] === '(') depth++;
+    if (part[i] === ')' && --depth === 0) {
+      return i === part.length - 1 ? part.slice(prefix.length, i) : undefined;
+    }
+  }
+  return undefined;
+}
+
 // style-mod attaches generated scope classes to the editor alone. Keep the
 // ancestor and editor compounds intact for Chromium, dropping the entire
 // surface suffix regardless of its depth, tag, attributes or pseudo-state.
 function editorScope(selector: string): string {
-  const group = selector.match(/^:(?:is|where)\(([^()]*)\)$/);
-  if (group) {
-    const branches = postcss.list.comma(group[1]).map(editorScope);
-    return `:is(${branches.join(', ')})`;
-  }
+  // PostCSS keeps a whole functional selector together, including after an ancestor.
   const parts = postcss.list.space(selector.replace(/>/g, ' > '));
   const scope = parts.findIndex((part) => /\.ͼ\w+/.test(part));
   assert.ok(scope >= 0, `Missing CodeMirror scope in ${selector}`);
+  const part = parts[scope];
+  const group = unwrapSelectorGroup(part);
+  if (group !== undefined) {
+    parts[scope] = `:is(${postcss.list.comma(group).map(editorScope).join(', ')})`;
+  } else {
+    // A simple negation can qualify an explicit editor class, never supply it.
+    const direct = part.replace(/:not\(\.ͼ\w+(?:\.[\w-]+)*\)/g, '');
+    let depth = 0;
+    let hasScope = false;
+    for (const [token] of direct.matchAll(/[()]|\.ͼ\w+/g)) {
+      if (token === '(') depth++;
+      else if (token === ')') depth--;
+      else if (depth > 0) assert.fail(`Unsupported scoped selector: ${selector}`);
+      else hasScope = true;
+    }
+    assert.ok(hasScope, `Unsupported scoped selector: ${selector}`);
+  }
   // Another editor-only class on a descendant requires a second editor.
   if (parts.slice(scope + 1).some((part) => /\.(?:ͼ\w+|cm-editor|cm-focused)(?![-\w])/.test(part.split(':', 1)[0]))) {
     return ':not(*)';
@@ -208,6 +234,12 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
 const cssVar = (name: string, fallback?: string) =>
   fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
 
+it('rejects unsupported functional editor scopes (#13934)', () => {
+  for (const selector of [':not(.ͼ1)', 'html.dark :has(.ͼ1 .cm-foo)', ':is(.ͼ1 .cm-foo):hover']) {
+    assert.throws(() => editorScope(selector), /Unsupported scoped selector/);
+  }
+});
+
 it('reports active editor declarations missing a fixture target (#13934)', browserOptions, async () => {
   const missing = [
     '.ͼ1 .cm-unmounted-surface',
@@ -224,6 +256,9 @@ it('reports active editor declarations missing a fixture target (#13934)', brows
     '.ͼ1:not(:has(.cm-absent)) .cm-other',
     ':is(.ͼ1 .cm-absent, .ͼ3 .cm-absent)',
     ':where(.ͼ1 .cm-absent)',
+    ':is(.ͼ1 .cm-missing:not(.disabled), .ͼ1 .cm-other)',
+    'html.dark :is(.ͼ1 .cm-missing:not(.disabled), .ͼ1 .cm-other)',
+    'html.dark :where(:is(.ͼ1 .cm-missing:not(.disabled), .ͼ3 .cm-other))',
     '.ͼ1 :is(.ͼ3, .cm-absent)',
     '.ͼ1 .cm-absent:not(.ͼ3)',
     ':is(.ͼ1.cm-focused, .ͼ3) .cm-absent',

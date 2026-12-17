@@ -80,10 +80,13 @@ impl CacheControl {
         decoder: &mut EntityDecoder) -> std::result::Result<CacheReply, ProgramError> {
         match &mut self.state {
             State::Begin => {
-                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset)));
+                let mapped_leaf = self.mapped_source && self.member.is_none();
+                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset, mapped_leaf)));
             }
-            State::Child(_, control) => {
-                return control.execute(item, router, decoder).map(CacheReply::Item);
+            State::Child(context, control) => {
+                let step = control.execute(item, router, decoder)?;
+                context.retain_mapped_if(|| step.clean_mapped_step(decoder));
+                return Ok(CacheReply::Item(step));
             }
             _ => {}
         }
@@ -108,11 +111,11 @@ impl CacheControl {
                 let control = ItemControl::new(self.offset).member(self.member);
                 State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
-            (State::Child(context, mut item), CacheReply::Item(step)) => {
+            (State::Child(mut context, mut item), CacheReply::Item(step)) => {
                 item.accept(step, router);
                 match item.take_result() {
                     None => State::Child(context, item),
-                    Some(Ok(mesh)) => match router.accept_local_item_cache(mesh) {
+                    Some(Ok(mesh)) => match router.accept_local_item_cache(mesh, &mut context) {
                         Ok(mesh) => State::Hash(context, mesh),
                         Err(error) => State::Complete(Err(error)),
                     },

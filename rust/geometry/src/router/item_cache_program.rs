@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Representation-item cache admission and publication, split around the
 //! selected item work that [`crate::program`] drives between them.
+use super::item_dedup_cache::MappedKey;
 use super::transforms::instancing_enabled;
 use super::GeometryRouter;
 use crate::{InstanceMeta, Mesh};
@@ -18,6 +19,17 @@ const DIRECT_SOLID_TAG: u128 = 1u128 << 127;
 pub(crate) struct CacheContext {
     dedup_key: Option<u128>,
     failure_mark: Option<usize>,
+    mapped: Option<(MappedKey, Option<Arc<Mesh>>)>,
+}
+
+impl CacheContext {
+    /// A mapped hit skips the processor. Only a clean owned constructor
+    /// can be shared without losing per-occurrence diagnostics.
+    pub(crate) fn retain_mapped_if(&mut self, clean: impl FnOnce() -> bool) {
+        if self.mapped.is_some() && !clean() {
+            self.mapped = None;
+        }
+    }
 }
 pub(crate) enum CacheAdmission {
     Hit(Mesh),
@@ -44,13 +56,14 @@ impl GeometryRouter {
 
     /// Look the item up in the content-dedup cache. A hit clones the cached
     /// item mesh and stamps its STORED rep_identity (no per-occurrence re-hash);
-    /// meshing is skipped entirely. `None` dedup key ⇒ dedup disabled (no hash
-    /// overhead).
+    /// meshing is skipped entirely. For a mapped leaf outside structural
+    /// dedup (e.g. swept disks), try the bounded model-local cache instead.
     pub(crate) fn admit_item_cache(
         &self,
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
         offset_meters: (f64, f64, f64),
+        mapped_leaf: bool,
     ) -> crate::Result<CacheAdmission> {
         // The shared content-dedup cache has no admission owner: bounded
         // execution refuses it before any lookup.
@@ -69,6 +82,17 @@ impl GeometryRouter {
             }
         }
 
+        let mut mapped = None;
+        if let (true, None, Some(cache)) = (mapped_leaf, dedup_key, &self.item_dedup_cache) {
+            if let Some(key) = MappedKey::new(self, item, decoder, offset_meters) {
+                let hit = cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
+                if let Some((mesh, rep)) = hit {
+                    return Ok(CacheAdmission::Hit(stamp_direct_instance((*mesh).clone(), rep)));
+                }
+                mapped = Some((key, None));
+            }
+        }
+
         // #4083 (double-count half only — see `publish_item_cache`): snapshot
         // the item's processor's own failure log BEFORE the uncached build, so
         // any record it adds during THIS item can be attributed to `dedup_key`
@@ -81,7 +105,7 @@ impl GeometryRouter {
                 .get(&item.ifc_type, self.schema)
                 .map(|p| p.bool_failure_count())
         });
-        Ok(CacheAdmission::Miss(CacheContext { dedup_key, failure_mark }))
+        Ok(CacheAdmission::Miss(CacheContext { dedup_key, failure_mark, mapped }))
     }
 
     /// Router-local content-hash dedup of a freshly meshed item: buildings with
@@ -91,14 +115,18 @@ impl GeometryRouter {
     /// included) before publication and keeps the publishing account alive with
     /// the router, so the residency outlives the request; every occurrence's
     /// returned copy is charged, hit or miss.
-    pub(crate) fn accept_local_item_cache(&self, mesh: Mesh) -> crate::Result<Mesh> {
+    pub(crate) fn accept_local_item_cache(&self, mesh: Mesh, context: &mut CacheContext) -> crate::Result<Mesh> {
         if mesh.positions.is_empty() {
             return Ok(mesh);
         }
         if crate::resource::is_active() {
             return self.accept_local_item_cache_accounted(mesh);
         }
-        Ok((*self.get_or_cache_by_hash(mesh)).clone())
+        let cached = self.get_or_cache_by_hash(mesh);
+        if let Some((_, source)) = &mut context.mapped {
+            *source = Some(Arc::clone(&cached));
+        }
+        Ok((*cached).clone())
     }
 
     /// The accounted publication of [`Self::accept_local_item_cache`], kept out
@@ -129,7 +157,12 @@ impl GeometryRouter {
         mesh: Mesh,
         rep: Option<u128>,
     ) -> Mesh {
-        let CacheContext { dedup_key, failure_mark } = context;
+        let CacheContext { dedup_key, failure_mark, mapped } = context;
+        if let (Some((key, Some(source))), Some(cache)) = (mapped, &self.item_dedup_cache) {
+            if !source.is_empty() && !crate::kernel::budget::tripped() {
+                cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).insert(key, source, rep);
+            }
+        }
         // If this item's processor recorded anything new, decide whether THIS
         // router keeps it: the item-dedup cache's `diagnostic_claimed` set
         // (shared with every router built from the same

@@ -58,6 +58,21 @@ pub(super) struct ItemResult {
     reports: ConstructionReports,
 }
 
+impl ItemStep {
+    /// Publish only the ordinary source → owned constructor → mesh path.
+    /// Extensions and booleans can have effects outside ConstructionReports.
+    /// A refused record may already have been counted by this decoder, so
+    /// checking a delta would miss a repeated refusal. Numerical steps do
+    /// not read the decoder.
+    pub(super) fn clean_mapped_step(&self, decoder: &EntityDecoder) -> bool {
+        match self {
+            Self::Ready(_) => decoder.refused_records() == 0,
+            Self::Complete(value) => value.reports == ConstructionReports::default(),
+            _ => false,
+        }
+    }
+}
+
 /// The item controller: owns only its step. The source occurrence is lent by
 /// its owner on every source step, so an owning walk can drive it in place.
 pub(super) struct ItemControl {

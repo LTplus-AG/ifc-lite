@@ -11,6 +11,13 @@ use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 impl EntityDecoder<'_> {
+    /// Already resolved (or seeded) length and plane-angle multipliers. A
+    /// geometry cache probe must not scan the project or diagnose a unit
+    /// that the selected processor would never have read.
+    pub fn cached_unit_scales(&self) -> Option<(f64, f64)> {
+        Some((self.length_unit_scale_cache?, self.plane_angle_to_radians_cache?))
+    }
+
     /// Multiplier that converts file plane-angle units to radians.
     ///
     /// Lazy-resolved on first call by locating IFCPROJECT and reading

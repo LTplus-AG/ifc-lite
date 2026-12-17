@@ -25,6 +25,7 @@ import { lodCommand } from './lod.js';
 import { mergeCommand } from './merge.js';
 import { mutateCommand } from './mutate.js';
 import { rekeyCommand } from './rekey.js';
+import { scheduleCommand } from './schedule.js';
 import { semanticCommand } from './semantic.js';
 import { simplifyCommand } from './simplify.js';
 import { siteContextCommand } from './site-context.js';
@@ -48,6 +49,23 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     rmSync(dir, { force: true, recursive: true });
+  });
+
+  it('does not replace a model with a saved schedule spec', async () => {
+    await expect(scheduleCommand([input, '--preset', 'door', '--save', linked])).rejects.toThrow('refused');
+    expect(stderr).toContain('--save');
+    expect(readFileSync(input, 'utf8')).toBe('unchanged input');
+  });
+
+  it('leaves missing or read-only parent errors to the writer for distinct Unicode names', () => {
+    for (const parent of [join(dir, 'missing'), dir]) {
+      chmodSync(dir, 0o555);
+      try {
+        expect(isSameFile(join(parent, 'Gebäude.glb'), join(parent, 'Gebäude.lod1.json'))).toBe(false);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    }
   });
 
   const commands = [

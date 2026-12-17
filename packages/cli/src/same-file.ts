@@ -48,8 +48,13 @@ function equivalentNames(parent: string, first: string, second: string): boolean
   let probe: string;
   try {
     probe = mkdtempSync(join(parent, '.ifc-lite-'));
-  } catch {
-    // swallow-ok: cannot probe a read-only directory
+  } catch (error) {
+    // A missing or read-only directory cannot receive either output.
+    // Leave unrelated names to the writer for the actual filesystem error.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'EROFS' || code === 'EACCES') {
+      return first.normalize('NFD').toUpperCase() === second.normalize('NFD').toUpperCase();
+    }
     return true;
   }
   const leaf = join(probe, first);

@@ -308,7 +308,10 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     );
     this.syncGpuVisibility(this.baseVis);
     const camEye = input.frame.getCameraWorld();
-    const camView: HlodCameraView = { eye: camEye, fovYRadians: input.fovYRadians, viewportHeight: input.height, ortho: input.ortho, orthoHalfHeight: input.orthoHalfHeight };
+    const camView: HlodCameraView = {
+      eye: camEye, fovYRadians: input.fovYRadians, viewportWidth: input.width, viewportHeight: input.height,
+      ortho: input.ortho, orthoHalfHeight: input.orthoHalfHeight, viewProj: input.frame.getViewProjection().m,
+    };
     if (stage !== 'transparent') this.onCameraFrame?.(camEye, input.fovYRadians, input.height);
 
     const { readyTiles, readyIds } = this.collectReadyTilesForCurrentVis();

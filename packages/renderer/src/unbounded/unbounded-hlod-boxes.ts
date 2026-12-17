@@ -12,6 +12,7 @@
  */
 
 import { UnboundedHlodOctree, type HlodBoundsBox, type HlodCameraView } from './unbounded-hlod-octree.js';
+import { cloneCameraView, sameCameraView, type CachedHlodCamera } from './unbounded-hlod-projection.js';
 import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
 
 const BOX_STRIDE_BYTES = 32; // min f32x3 (12) + max f32x3 (12) + rgba8 u32 (4) + sampleProductId u32 (4)
@@ -59,7 +60,7 @@ export class UnboundedHlodBoxes {
   private lastSyncedIds = new Set<number>();
   private lastHiddenIds: Set<number> | null = null;
   private lastResidentBounds: number[] = [];
-  private lastColorCam: HlodCameraView | null = null;
+  private lastColorCam: CachedHlodCamera | null = null;
   private lastColorNodes: number[] = [];
   private lastPickNodes: number[] = [];
   private dirty = false;
@@ -146,30 +147,23 @@ export class UnboundedHlodBoxes {
 
   private sameResidentBounds(next?: readonly HlodBoundsBox[]): boolean {
     const count = next?.length ?? 0;
-    if (this.lastResidentBounds.length !== count * 6) return false;
+    if (this.lastResidentBounds.length !== count * 9) return false;
     for (let i = 0; i < count; i++) {
       const b = next![i]!;
-      const o = i * 6;
+      const o = i * 9;
+      const bMin = b.hlodBoundsMin ?? b.boundsMin;
+      const bMax = b.hlodBoundsMax ?? b.boundsMax;
+      const orig = b.originYup;
       if (
-        this.lastResidentBounds[o] !== b.boundsMin[0] || this.lastResidentBounds[o + 1] !== b.boundsMin[1]
-        || this.lastResidentBounds[o + 2] !== b.boundsMin[2] || this.lastResidentBounds[o + 3] !== b.boundsMax[0]
-        || this.lastResidentBounds[o + 4] !== b.boundsMax[1] || this.lastResidentBounds[o + 5] !== b.boundsMax[2]
+        this.lastResidentBounds[o] !== bMin[0] || this.lastResidentBounds[o + 1] !== bMin[1]
+        || this.lastResidentBounds[o + 2] !== bMin[2] || this.lastResidentBounds[o + 3] !== bMax[0]
+        || this.lastResidentBounds[o + 4] !== bMax[1] || this.lastResidentBounds[o + 5] !== bMax[2]
+        || !Object.is(this.lastResidentBounds[o + 6], orig ? orig[0] : NaN)
+        || !Object.is(this.lastResidentBounds[o + 7], orig ? orig[1] : NaN)
+        || !Object.is(this.lastResidentBounds[o + 8], orig ? orig[2] : NaN)
       ) return false;
     }
     return true;
-  }
-
-  private sameCamera(next: HlodCameraView | null): boolean {
-    const prev = this.lastColorCam;
-    if (prev === next) return true;
-    if (!prev || !next) return false;
-    return prev.eye[0] === next.eye[0]
-      && prev.eye[1] === next.eye[1]
-      && prev.eye[2] === next.eye[2]
-      && prev.fovYRadians === next.fovYRadians
-      && prev.viewportHeight === next.viewportHeight
-      && Boolean(prev.ortho) === Boolean(next.ortho)
-      && (prev.orthoHalfHeight ?? 0) === (next.orthoHalfHeight ?? 0);
   }
 
   /** Rebuild the GPU instance buffer from the active multi-level octree cut. */
@@ -186,7 +180,7 @@ export class UnboundedHlodBoxes {
       && this.sameIdSet(residentTileIds, this.lastSyncedIds)
       && this.sameIdSet(effHidden, this.lastHiddenIds)
       && this.sameResidentBounds(residentBounds)
-      && this.sameCamera(camera)
+      && sameCameraView(this.lastColorCam, camera)
     ) {
       return this.drawCount;
     }
@@ -198,21 +192,17 @@ export class UnboundedHlodBoxes {
     if (residentBounds) {
       for (let i = 0; i < residentBounds.length; i++) {
         const b = residentBounds[i]!;
+        const bMin = b.hlodBoundsMin ?? b.boundsMin;
+        const bMax = b.hlodBoundsMax ?? b.boundsMax;
+        const orig = b.originYup;
         this.lastResidentBounds.push(
-          b.boundsMin[0], b.boundsMin[1], b.boundsMin[2],
-          b.boundsMax[0], b.boundsMax[1], b.boundsMax[2],
+          bMin[0], bMin[1], bMin[2],
+          bMax[0], bMax[1], bMax[2],
+          orig ? orig[0] : NaN, orig ? orig[1] : NaN, orig ? orig[2] : NaN,
         );
       }
     }
-    this.lastColorCam = camera
-      ? {
-          eye: [camera.eye[0], camera.eye[1], camera.eye[2]],
-          fovYRadians: camera.fovYRadians,
-          viewportHeight: camera.viewportHeight,
-          ortho: camera.ortho,
-          orthoHalfHeight: camera.orthoHalfHeight,
-        }
-      : null;
+    this.lastColorCam = cloneCameraView(camera);
 
     if (!this.octree || this.octree.rootIndex < 0) {
       this.lastColorNodes = [];
@@ -227,6 +217,7 @@ export class UnboundedHlodBoxes {
       forPick: false,
       maxOutputBoxes: MAX_HLOD_BOXES,
       residentBounds,
+      origin: this.originYup,
     });
     if (!wasDirty && this.sameNodeList(selected, this.lastColorNodes)) {
       return this.drawCount;

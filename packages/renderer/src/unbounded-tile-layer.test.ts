@@ -2721,13 +2721,67 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       }
       layer.setHlodBoxes(boxes, [35, 35, 35]);
 
+      const makePerspectiveRteFrame = (
+        eye: readonly [number, number, number],
+        target: readonly [number, number, number],
+        fovY = Math.PI / 4,
+        aspect = 800 / 600,
+        near = 0.1,
+      ): RelativeToEyeFrame & RelativeToEyeSnapshot => {
+        let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        fx /= fl; fy /= fl; fz /= fl;
+        const upX = 0, upY = Math.abs(fy) > 0.99 ? 0 : 1, upZ = Math.abs(fy) > 0.99 ? 1 : 0;
+        let rx = fy * upZ - fz * upY, ry = fz * upX - fx * upZ, rz = fx * upY - fy * upX;
+        const rl = Math.hypot(rx, ry, rz) || 1;
+        rx /= rl; ry /= rl; rz /= rl;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+        const f = 1 / Math.tan(fovY * 0.5);
+        // Column-major WebGPU reverse-Z infinite-far RTE view-projection: clipZ = near, clipW = -eyeZ.
+        const vp = new Float32Array([
+          (f / aspect) * rx, f * ux, 0, fx,
+          (f / aspect) * ry, f * uy, 0, fy,
+          (f / aspect) * rz, f * uz, 0, fz,
+          0, 0, near, 0,
+        ]);
+        return {
+          getCameraWorld: () => [eye[0], eye[1], eye[2]],
+          getViewProjection: () => ({ m: vp }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      };
+      const makeOrthoRteFrame = (
+        eye: readonly [number, number, number],
+        orthoHalfHeight: number,
+        aspect = 800 / 600,
+        near = 0.1,
+        far = 20_000,
+      ): RelativeToEyeFrame & RelativeToEyeSnapshot => {
+        // Looking down -Z with reverse-Z [near, far] -> [1, 0]: ndcZ = (far + eyeZ) / (far - near).
+        const invSpan = 1 / (far - near);
+        const vp = new Float32Array([
+          1 / (orthoHalfHeight * aspect), 0, 0, 0,
+          0, 1 / orthoHalfHeight, 0, 0,
+          0, 0, invSpan, 0,
+          0, 0, far * invSpan, 1,
+        ]);
+        return {
+          getCameraWorld: () => [eye[0], eye[1], eye[2]],
+          getViewProjection: () => ({ m: vp }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      };
+
       const colorTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
       const depthTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
       const runEncode = (
         eye: readonly [number, number, number],
-        opts: { hiddenIds?: ReadonlySet<number> | null; isolatedIds?: ReadonlySet<number> | null; ortho?: boolean; orthoHalfHeight?: number } = {},
-      ) =>
-        layer.encode({
+        opts: { hiddenIds?: ReadonlySet<number> | null; isolatedIds?: ReadonlySet<number> | null; ortho?: boolean; orthoHalfHeight?: number; target?: readonly [number, number, number] } = {},
+      ) => {
+        const ortho = opts.ortho ?? false;
+        const orthoHalfHeight = opts.orthoHalfHeight ?? 1;
+        const frame = ortho
+          ? makeOrthoRteFrame(eye, orthoHalfHeight)
+          : makePerspectiveRteFrame(eye, opts.target ?? [35, 35, 35]);
+        return layer.encode({
           device: fake.device,
           encoder: fake.device.createCommandEncoder(),
           colorView: colorTex.createView(),
@@ -2738,13 +2792,14 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
           width: 800,
           height: 600,
           fovYRadians: Math.PI / 4,
-          ortho: opts.ortho ?? false,
-          orthoHalfHeight: opts.orthoHalfHeight ?? 1,
+          ortho,
+          orthoHalfHeight,
           selectedExpressId: null,
-          frame: makeCameraFrame(eye),
+          frame,
           ...(opts.hiddenIds !== undefined ? { hiddenIds: opts.hiddenIds } : {}),
           ...(opts.isolatedIds !== undefined ? { isolatedIds: opts.isolatedIds } : {}),
         });
+      };
 
       // 1. Far overview camera (8 km away): all 64 boxes collapse to coarse octree proxies (<< 64).
       const farDraw = runEncode([35, 35, 8_000]);
@@ -2773,8 +2828,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         'tight orthographic zoom at far eye distance must subdivide to full leaves',
       );
 
-      // 3. Close perspective camera inside the campus: high SSE subdivides to full leaf resolution (64 boxes).
-      runEncode([35, 35, 40]);
+      // 3. Close perspective camera inside the campus: high projected screen bounds subdivide to full leaf resolution (64 boxes).
+      runEncode([35, 35, 100]);
       const nearStats = layer.getStats();
       assert.equal(nearStats.hlodDrawnBoxes, 64);
 
@@ -2833,7 +2888,10 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       ], [0, 0, 0]);
 
       // Render at high-DPI drawing-buffer height (1200 px) where a far camera collapses all 5 leaves into 1 coarse color box.
-      const farSnap = makeCameraFrame([0, 0, 2_000]);
+      const farSnap = {
+        getCameraWorld: () => [0, 0, 2_000] as [number, number, number],
+        getViewProjection: () => ({ m: new Float32Array([1.81066, 0, 0, 0, 0, 2.41421, 0, 0, 0, 0, 0, -1, 0, 0, 0.1, 0]) }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
       layer.encode({
         device: fake.device,
         encoder: fake.device.createCommandEncoder(),
@@ -2877,7 +2935,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
 
   it('blends collapsed octree RGBA8 channels in little-endian r|g<<8|b<<16|a<<24 order and keeps >131,072-leaf color/pick coverage consistent (#13627)', async () => {
     const fake = createFakeGpuDevice();
-    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 4 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 20 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
     const colorTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     const depthTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     try {
@@ -2905,7 +2963,10 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         ortho: false,
         orthoHalfHeight: 1,
         selectedExpressId: null,
-        frame: makeCameraFrame([0, 0, 2_000]),
+        frame: {
+          getCameraWorld: () => [0, 0, 2_000] as [number, number, number],
+          getViewProjection: () => ({ m: new Float32Array([1.81066, 0, 0, 0, 0, 2.41421, 0, 0, 0, 0, 0, -1, 0, 0, 0.1, 0]) }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot,
       });
       assert.equal(layer.getStats().hlodDrawnBoxes, 1, '5 mixed-color leaves must collapse to 1 coarse box');
       const hlodBuf = fake.buffers.find((b) => b.label === 'unbounded-hlod-boxes');
@@ -2954,7 +3015,33 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         { tileId: 5, min: [0.8, 0.0, 0.0], max: [1.0, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 705, modelIndex: 0 },
         { tileId: 6, min: [10_000, 0, 0], max: [10_001, 1, 1], rgba8: 0xff808080, sampleProductId: 706, modelIndex: 0 },
       ], [0, 0, 0]);
-      const encodeAt = (z: number) => layer.encode({
+      const makePerspFrame = (
+        eye: readonly [number, number, number],
+        target: readonly [number, number, number],
+        near = 0.1,
+      ): RelativeToEyeFrame & RelativeToEyeSnapshot => {
+        let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        fx /= fl; fy /= fl; fz /= fl;
+        const upX = 0, upY = Math.abs(fy) > 0.99 ? 0 : 1, upZ = Math.abs(fy) > 0.99 ? 1 : 0;
+        let rx = fy * upZ - fz * upY, ry = fz * upX - fx * upZ, rz = fx * upY - fy * upX;
+        const rl = Math.hypot(rx, ry, rz) || 1;
+        rx /= rl; ry /= rl; rz /= rl;
+        const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+        const f = 1 / Math.tan(Math.PI / 8);
+        const aspect = 800 / 600;
+        const vp = new Float32Array([
+          (f / aspect) * rx, f * ux, 0, fx,
+          (f / aspect) * ry, f * uy, 0, fy,
+          (f / aspect) * rz, f * uz, 0, fz,
+          0, 0, near, 0,
+        ]);
+        return {
+          getCameraWorld: () => [eye[0], eye[1], eye[2]],
+          getViewProjection: () => ({ m: vp }),
+        } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      };
+      const encodePersp = (eye: readonly [number, number, number], target: readonly [number, number, number], near = 0.1) => layer.encode({
         device: fake.device,
         encoder: fake.device.createCommandEncoder(),
         colorView: colorTex.createView(),
@@ -2968,8 +3055,9 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         ortho: false,
         orthoHalfHeight: 1,
         selectedExpressId: null,
-        frame: makeCameraFrame([0.5, 0.1, z]),
+        frame: makePerspFrame(eye, target, near),
       });
+      const encodeAt = (z: number) => encodePersp([0.5, 0.1, z], [0.5, 0.1, 0]);
       encodeAt(40);
       assert.equal(layer.getStats().hlodDrawnBoxes, 2, 'at 40 m, the 1 m cluster collapses to 1 box plus the 10 km outlier');
       const writesAt40 = fake.buffers.find((b) => b.label === 'unbounded-hlod-boxes')?.writes.length ?? 0;
@@ -2984,10 +3072,6 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       assert.equal(layer.getStats().hlodDrawnBoxes, 6, 'moving from 40 m to 2 m must immediately subdivide the 1 m cluster to all 5 leaves + outlier');
 
       // 4. Cross-subtree / gap overlap guard (PR #14039 review):
-      //    5 unloaded boxes at x=16..20 form a collapsible cluster spanning [16.0, 20.2] with a gap at x=16.5;
-      //    a separate cluster of 5 unloaded boxes at x=200..204 does not overlap x=16.5.
-      //    Uploading resident geometry at x=16.5 (not a descendant of the [16..20] cluster) must prevent
-      //    [16..20] from collapsing across the gap while keeping the distant [200..204] cluster collapsed.
       layer.setHlodBoxes([
         { tileId: 11, min: [16.0, 0, 0], max: [16.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 801, modelIndex: 0 },
         { tileId: 12, min: [17.0, 0, 0], max: [17.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 802, modelIndex: 0 },
@@ -3000,22 +3084,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         { tileId: 24, min: [203.0, 0, 0], max: [203.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 814, modelIndex: 0 },
         { tileId: 25, min: [204.0, 0, 0], max: [204.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 815, modelIndex: 0 },
       ], [0, 0, 0]);
-      const encodeGapOverview = () => layer.encode({
-        device: fake.device,
-        encoder: fake.device.createCommandEncoder(),
-        colorView: colorTex.createView(),
-        depthView: depthTex.createView(),
-        colorFormat: 'bgra8unorm',
-        depthFormat: 'depth32float',
-        sampleCount: 1,
-        width: 800,
-        height: 600,
-        fovYRadians: Math.PI / 4,
-        ortho: false,
-        orthoHalfHeight: 1,
-        selectedExpressId: null,
-        frame: makeCameraFrame([100, 0, 1_500]),
-      });
+      const encodeGapOverview = () => encodePersp([100, 0, 1_500], [100, 0, 0]);
       encodeGapOverview();
       assert.equal(layer.getStats().hlodDrawnBoxes, 2, 'without resident geometry, both distant clusters collapse to 1 box each');
 
@@ -3057,6 +3126,325 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         layer.getStats().hlodDrawnBoxes,
         6,
         'resident HLOD leaf #10 in another octree subtree reaching x=16.5 must subdivide [16..20] into 5 leaves while [200..204] stays collapsed',
+      );
+
+      // 5. Camera-ray projected-footprint + depth occlusion guard without 3D AABB intersection (PR #14039 CodeRabbit #1):
+      //    Camera at z=1000 looking at origin; resident geometry at x=y=z=0;
+      //    foreground cluster at z=10..11 spanning x/y=-1..1 with gap at x=y=0 (disjoint 3D AABB from resident);
+      //    background cluster at z=-20..-19 (behind resident) and side cluster at x=200 (disjoint screen footprint).
+      layer.evictTile(10);
+      layer.setHlodBoxes([
+        // Foreground cluster (z=10..11) in front of origin with a gap at (0,0)
+        { tileId: 31, min: [-1.0, -1.0, 10], max: [-0.6, -0.6, 11], rgba8: 0xff808080, sampleProductId: 931, modelIndex: 0 },
+        { tileId: 32, min: [0.6, -1.0, 10], max: [1.0, -0.6, 11], rgba8: 0xff808080, sampleProductId: 932, modelIndex: 0 },
+        { tileId: 33, min: [-1.0, 0.6, 10], max: [-0.6, 1.0, 11], rgba8: 0xff808080, sampleProductId: 933, modelIndex: 0 },
+        { tileId: 34, min: [0.6, 0.6, 10], max: [1.0, 1.0, 11], rgba8: 0xff808080, sampleProductId: 934, modelIndex: 0 },
+        { tileId: 35, min: [0.7, 0.7, 10], max: [0.95, 0.95, 11], rgba8: 0xff808080, sampleProductId: 935, modelIndex: 0 },
+        // Background cluster (z=-20..-19) behind origin
+        { tileId: 41, min: [-1.0, -1.0, -20], max: [-0.6, -0.6, -19], rgba8: 0xff808080, sampleProductId: 941, modelIndex: 0 },
+        { tileId: 42, min: [0.6, -1.0, -20], max: [1.0, -0.6, -19], rgba8: 0xff808080, sampleProductId: 942, modelIndex: 0 },
+        { tileId: 43, min: [-1.0, 0.6, -20], max: [-0.6, 1.0, -19], rgba8: 0xff808080, sampleProductId: 943, modelIndex: 0 },
+        { tileId: 44, min: [0.6, 0.6, -20], max: [1.0, 1.0, -19], rgba8: 0xff808080, sampleProductId: 944, modelIndex: 0 },
+        { tileId: 45, min: [0.7, 0.7, -20], max: [0.95, 0.95, -19], rgba8: 0xff808080, sampleProductId: 945, modelIndex: 0 },
+        // Side cluster (x=200..202, y=100..102) disjoint on screen & keeps midY=50 so foreground/background stay intact 5-leaf octants
+        { tileId: 51, min: [200.0, 100.0, 10], max: [200.4, 100.4, 11], rgba8: 0xff808080, sampleProductId: 951, modelIndex: 0 },
+        { tileId: 52, min: [201.6, 100.0, 10], max: [202.0, 100.4, 11], rgba8: 0xff808080, sampleProductId: 952, modelIndex: 0 },
+        { tileId: 53, min: [200.0, 101.6, 10], max: [200.4, 102.0, 11], rgba8: 0xff808080, sampleProductId: 953, modelIndex: 0 },
+        { tileId: 54, min: [201.6, 101.6, 10], max: [202.0, 102.0, 11], rgba8: 0xff808080, sampleProductId: 954, modelIndex: 0 },
+        { tileId: 55, min: [201.7, 101.7, 10], max: [201.95, 101.95, 11], rgba8: 0xff808080, sampleProductId: 955, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 1_000], [0, 0, 0]);
+      assert.ok((layer.getStats().hlodDrawnBoxes ?? 15) <= 3, 'without resident tile, all 3 distant clusters collapse');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(98, { originYup: [0, 0, 0], productIds: [998] }),
+        boundsMin: [-0.2, -0.2, -0.2],
+        boundsMax: [0.2, 0.2, 0.2],
+      }), true);
+      encodePersp([0, 0, 1_000], [0, 0, 0]);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        7,
+        'foreground z=10..11 cluster must descend to 5 leaves to avoid hiding resident origin through gap, while behind & side clusters stay collapsed (5+1+1=7)',
+      );
+
+      // 6. Near-plane crossing & in-place camera rotation invalidation (PR #14039 CodeRabbit #2):
+      layer.evictTile(98);
+      layer.setHlodBoxes([
+        { tileId: 61, min: [-2, -2, -20], max: [-1, -1, -18], rgba8: 0xff808080, sampleProductId: 961, modelIndex: 0 },
+        { tileId: 62, min: [1, -2, -20], max: [2, -1, -18], rgba8: 0xff808080, sampleProductId: 962, modelIndex: 0 },
+        { tileId: 63, min: [-2, 1, -20], max: [-1, 2, -18], rgba8: 0xff808080, sampleProductId: 963, modelIndex: 0 },
+        { tileId: 64, min: [1, 1, -20], max: [2, 2, -18], rgba8: 0xff808080, sampleProductId: 964, modelIndex: 0 },
+        { tileId: 65, min: [-0.2, -0.2, -0.05], max: [0.2, 0.2, 0.05], rgba8: 0xff808080, sampleProductId: 965, modelIndex: 0 },
+      ], [0, 0, -10]);
+      // Cluster spans z=-20..+0.05 across near plane z=-0.1 from eye=(0,0,0) looking down -Z -> MUST descend to all 5 leaves!
+      encodePersp([0, 0, 0], [0, 0, -10], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 5, 'cluster crossing the near plane must descend to leaves');
+
+      // In-place rotation at fixed eye=(0,0,60): looking away (+Z) collapses off-screen cluster to 1 box;
+      // rotating in place to look at the cluster (-Z) without moving eye must invalidate cache and subdivide to 5 leaves.
+      encodePersp([0, 0, 60], [0, 0, 120]);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'off-screen cluster behind rotated camera collapses to 1 box');
+      encodePersp([0, 0, 60], [0, 0, -10]);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 5, 'in-place camera rotation toward cluster must invalidate cached cut and subdivide to 5 leaves');
+
+      // 7. Reverse-Z depth32float tie under orthographic near/far -8192/+8192:
+      //    resident surface at z=-128 vs proxy front at z=-128.0001220703125 round to the same f32 GPU depth,
+      //    so the collapsed proxy must descend instead of winning the strict `greater` depth test.
+      layer.setHlodBoxes([
+        { tileId: 71, min: [-1.0, -1.0, -129], max: [-0.6, -0.6, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 971, modelIndex: 0 },
+        { tileId: 72, min: [0.6, -1.0, -129], max: [1.0, -0.6, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 972, modelIndex: 0 },
+        { tileId: 73, min: [-1.0, 0.6, -129], max: [-0.6, 1.0, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 973, modelIndex: 0 },
+        { tileId: 74, min: [0.6, 0.6, -129], max: [1.0, 1.0, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 974, modelIndex: 0 },
+        { tileId: 75, min: [0.7, 0.7, -129], max: [0.95, 0.95, -128.0001220703125], rgba8: 0xff808080, sampleProductId: 975, modelIndex: 0 },
+      ], [0, 0, -128]);
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(97, { originYup: [0, 0, -128], productIds: [997] }),
+        boundsMin: [-0.2, -0.2, -128],
+        boundsMax: [0.2, 0.2, -128],
+      }), true);
+      const orthoTieHalf = 200;
+      const orthoTieSpan = 16_384; // near=-8192, far=+8192 -> reverse-Z ndcZ = (8192 + eyeZ) / 16384
+      const orthoTieFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            1 / (orthoTieHalf * (800 / 600)), 0, 0, 0,
+            0, 1 / orthoTieHalf, 0, 0,
+            0, 0, 1 / orthoTieSpan, 0,
+            0, 0, 8192 / orthoTieSpan, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: orthoTieHalf,
+        selectedExpressId: null,
+        frame: orthoTieFrame,
+      });
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'collapsed proxy tying resident surface in depth32float must descend to 5 leaves',
+      );
+
+      // 8. Origin-relative f32 vertex packing tie (proxy side) under perspective near=0.1:
+      //    0.01 m cluster (~10.2 px diagonal << 24 px SSE) with HLOD origin Z=4096, eye Z=0, resident Z=-1, proxy front Z=-1.0001220703125.
+      //    f32(-1.0001220703125 - 4096) rounds to -4097, reconstructing Z=-1 on the GPU and tying resident depth.
+      layer.evictTile(97);
+      layer.setHlodBoxes([
+        { tileId: 81, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 981, modelIndex: 0 },
+        { tileId: 82, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 982, modelIndex: 0 },
+        { tileId: 83, min: [-0.005, 0.003, -1.01], max: [-0.003, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 983, modelIndex: 0 },
+        { tileId: 84, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 984, modelIndex: 0 },
+        { tileId: 85, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 985, modelIndex: 0 },
+      ], [0, 0, 4096]);
+      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster (~10 px diagonal) must collapse to 1 box before uploading resident tile');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(96, { originYup: [0, 0, -1], productIds: [996] }),
+        boundsMin: [-0.002, -0.002, -1],
+        boundsMax: [0.002, 0.002, -1],
+      }), true);
+      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'origin-relative f32 vertex quantization rounding proxy front onto resident Z=-1 must descend to 5 leaves',
+      );
+
+      // 9. Origin-relative f32 vertex packing tie (resident side) under perspective near=0.1:
+      //    HLOD origin Z=0, proxy front Z=-1, resident Z=-0.9998779296875 with resident tile origin Z=4096 -> f32 rounds resident back to Z=-1, tying proxy front.
+      layer.evictTile(96);
+      layer.setHlodBoxes([
+        { tileId: 86, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1], rgba8: 0xff808080, sampleProductId: 986, modelIndex: 0 },
+        { tileId: 87, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1], rgba8: 0xff808080, sampleProductId: 987, modelIndex: 0 },
+        { tileId: 88, min: [-0.005, 0.003, -1.01], max: [-0.003, 0.005, -1], rgba8: 0xff808080, sampleProductId: 988, modelIndex: 0 },
+        { tileId: 89, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1], rgba8: 0xff808080, sampleProductId: 989, modelIndex: 0 },
+        { tileId: 90, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1], rgba8: 0xff808080, sampleProductId: 990, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster must collapse to 1 box before uploading resident tile');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(95, { originYup: [0, 0, 4096], productIds: [995] }),
+        boundsMin: [-0.002, -0.002, -0.9998779296875],
+        boundsMax: [0.002, 0.002, -0.9998779296875],
+      }), true);
+      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'resident origin-relative f32 vertex quantization rounding resident Z onto proxy front Z=-1 must descend to 5 leaves',
+      );
+
+      // 10. Uncertain near-plane boundary under orthographic near/far -500/+500:
+      //     box spanning eye-space Z [500, 501] has min CPU clip Z ~ 1.00000002375 which rounds to 1.0 on GPU;
+      //     conservative near-plane tolerance must treat it as straddling and descend to 5 leaves instead of collapsing as clipped.
+      layer.evictTile(95);
+      layer.setHlodBoxes([
+        { tileId: 91, min: [-1.0, -1.0, 500], max: [-0.6, -0.6, 501], rgba8: 0xff808080, sampleProductId: 991, modelIndex: 0 },
+        { tileId: 92, min: [0.6, -1.0, 500], max: [1.0, -0.6, 501], rgba8: 0xff808080, sampleProductId: 992, modelIndex: 0 },
+        { tileId: 93, min: [-1.0, 0.6, 500], max: [-0.6, 1.0, 501], rgba8: 0xff808080, sampleProductId: 993, modelIndex: 0 },
+        { tileId: 94, min: [0.6, 0.6, 500], max: [1.0, 1.0, 501], rgba8: 0xff808080, sampleProductId: 994, modelIndex: 0 },
+        { tileId: 95, min: [0.7, 0.7, 500], max: [0.95, 0.95, 501], rgba8: 0xff808080, sampleProductId: 995, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const orthoNearFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            1 / (200 * (800 / 600)), 0, 0, 0,
+            0, 1 / 200, 0, 0,
+            0, 0, 1 / 1000, 0,
+            0, 0, 0.5, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: 200,
+        selectedExpressId: null,
+        frame: orthoNearFrame,
+      });
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'box within f32 rounding tolerance of near plane (clip Z ~ 1.00000002375) must descend to 5 leaves instead of collapsing as clipped',
+      );
+
+      // 11. GPU f32 matrix-multiply cancellation in projected XY bounds (rotated orthographic clipX = 2.5x - 2.5z):
+      //     resident at (-7000.00244140625, 0, -7000.0029296875) has CPU f64 clipX = 0.001220703125 but GPU f32 clipX = 0.001953125;
+      //     foreground cluster starting at clipX = 0.00128 (~4.8 px diagonal at width 2240) must collapse before resident upload and descend to 5 leaves after.
+      layer.setHlodBoxes([
+        { tileId: 101, min: [-99.999488, -0.002, -100.0001], max: [-99.9991, -0.001, -100], rgba8: 0xff808080, sampleProductId: 1001, modelIndex: 0 },
+        { tileId: 102, min: [-99.9989, -0.002, -100.0001], max: [-99.9985, -0.001, -100], rgba8: 0xff808080, sampleProductId: 1002, modelIndex: 0 },
+        { tileId: 103, min: [-99.999488, 0.001, -100.0001], max: [-99.9991, 0.002, -100], rgba8: 0xff808080, sampleProductId: 1003, modelIndex: 0 },
+        { tileId: 104, min: [-99.9989, 0.001, -100.0001], max: [-99.9985, 0.002, -100], rgba8: 0xff808080, sampleProductId: 1004, modelIndex: 0 },
+        { tileId: 105, min: [-99.9988, 0.0012, -100.0001], max: [-99.9986, 0.0018, -100], rgba8: 0xff808080, sampleProductId: 1005, modelIndex: 0 },
+      ], [-100, 0, -100]);
+      const rotOrthoFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            2.5, 0, 0.00005, 0,
+            0, 2.5, 0, 0,
+            -2.5, 0, 0.00005, 0,
+            0, 0, 1, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      const encodeRotOrtho = () => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 2240,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: 0.4,
+        selectedExpressId: null,
+        frame: rotOrthoFrame,
+      });
+      encodeRotOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'rotated-ortho foreground cluster must collapse to 1 box before uploading resident tile');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(94, { originYup: [-7000.00244140625, 0, -7000.0029296875], productIds: [994] }),
+        boundsMin: [-7000.00244140625, 0, -7000.0029296875],
+        boundsMax: [-7000.00244140625, 0, -7000.0029296875],
+      }), true);
+      encodeRotOrtho();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'magnitude-aware f32 matrix-multiply rounding allowance must catch resident GPU clipX=0.001953125 overlapping foreground proxy at clipX>=0.00128',
+      );
+
+      // 12. Instanced resident FMA vs separate f32 transform rounding (PR #14039 review):
+      //     a = f32(sqrt(0.5)), depth row [a, 0, a, -0.02], prototype vertex [4096, 0, -4096.00048828125].
+      //     Separate f32 rounding gives z ≈ -0.02024414 (in front of proxy front -0.02030 from eye +Z),
+      //     while GPU FMA can give z ≈ -0.02034527 (behind proxy front -0.02030). Conservative instanced bounds must catch it.
+      layer.evictTile(94);
+      layer.setHlodBoxes([
+        { tileId: 111, min: [-0.05, -0.05, -0.021], max: [-0.03, -0.03, -0.0203], rgba8: 0xff808080, sampleProductId: 1011, modelIndex: 0 },
+        { tileId: 112, min: [0.03, -0.05, -0.021], max: [0.05, -0.03, -0.0203], rgba8: 0xff808080, sampleProductId: 1012, modelIndex: 0 },
+        { tileId: 113, min: [-0.05, 0.03, -0.021], max: [-0.03, 0.05, -0.0203], rgba8: 0xff808080, sampleProductId: 1013, modelIndex: 0 },
+        { tileId: 114, min: [0.03, 0.03, -0.021], max: [0.05, 0.05, -0.0203], rgba8: 0xff808080, sampleProductId: 1014, modelIndex: 0 },
+        { tileId: 115, min: [0.035, 0.035, -0.021], max: [0.045, 0.045, -0.0203], rgba8: 0xff808080, sampleProductId: 1015, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 10], [0, 0, 0], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.1 m cluster at 10 m (~7 px) must collapse to 1 box before uploading instanced resident tile');
+      const fmaA = Math.fround(Math.SQRT1_2);
+      const sepZ = Math.fround(Math.fround(Math.fround(fmaA * 4096) + Math.fround(fmaA * -4096.00048828125)) + Math.fround(-0.02));
+      const protoVerts = new Uint8Array(16 * 3);
+      const pv = new DataView(protoVerts.buffer);
+      for (let v = 0; v < 3; v++) {
+        pv.setFloat32(v * 16, 4096, true);
+        pv.setFloat32(v * 16 + 4, 0, true);
+        pv.setFloat32(v * 16 + 8, -4096.00048828125, true);
+        pv.setUint32(v * 16 + 12, 0, true);
+      }
+      const instBytes = new Uint8Array(56);
+      const iv = new DataView(instBytes.buffer);
+      // row0 = [0,0,0,0], row1 = [0,0,0,0], row2 = [fmaA, 0, fmaA, -0.02], rgba8 = opaque white, expressId = 993
+      iv.setFloat32(32, fmaA, true);
+      iv.setFloat32(40, fmaA, true);
+      iv.setFloat32(44, -0.02, true);
+      iv.setUint32(48, 0xffffffff, true);
+      iv.setUint32(52, 993, true);
+      assert.equal(layer.uploadTile({
+        tileId: 93,
+        originYup: [0, 0, 0],
+        boundsMin: [0, 0, sepZ],
+        boundsMax: [0, 0, sepZ],
+        opaquePages: [],
+        transparentPages: [],
+        productIds: new Uint32Array(0),
+        productColors: new Uint32Array(0),
+        prototypes: [{
+          repMapId: 777,
+          hashLo: 0x77770001,
+          hashHi: 0x77770002,
+          vertices: protoVerts,
+          indices: new Uint32Array([0, 1, 2]),
+          localBounds: new Float32Array([4096, 0, -4096.00048828125, 4096, 0, -4096.00048828125]),
+        }],
+        instancedGroups: [{
+          repMapId: 777,
+          protoKey: 0,
+          hashLo: 0x77770001,
+          hashHi: 0x77770002,
+          instances: instBytes,
+        }],
+        flatTriangles: 0,
+        instanceCount: 1,
+      }), true);
+      encodePersp([0, 0, 10], [0, 0, 0], 0.1);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'conservative instanced bounds must catch GPU FMA z ≈ -0.02034527 behind proxy front -0.02030 despite separate f32 bounds z ≈ -0.02024414',
       );
     } finally {
       layer.destroy();

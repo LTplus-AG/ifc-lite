@@ -6,34 +6,27 @@
  * Multi-level spatial octree HLOD hierarchy for unbounded IFC streaming (#13627).
  *
  * Groups leaf tile AABB records into a flat, cache-friendly multi-level octree
- * (up to `MAX_OCTREE_DEPTH` levels). During rendering and picking, top-down
- * traversal collapses distant subtrees with zero resident or hidden descendants
- * into single coarse proxy boxes whenever their projected screen-space diagonal
- * falls at or below `targetSsePx`, eliminating O(tiles) overdraw and GPU buffer
- * churn on 10–100+ GiB campuses while preventing collapsed boxes from overlapping
- * resident WASM tile AABBs in 3D (distant non-overlapping proxies still collapse
- * under the screen-space SSE bound).
+ * (up to `MAX_OCTREE_DEPTH` levels). During rendering, top-down traversal
+ * collapses distant subtrees with zero resident or hidden descendants into
+ * single coarse proxy boxes whenever their conservative projected screen bounds
+ * fall at or below `targetSsePx`, eliminating O(tiles) overdraw and GPU buffer
+ * churn on 10–100+ GiB campuses while descending whenever a candidate proxy
+ * crosses the near plane or its 3D bounds or projected footprint + depth range
+ * could hide resident WASM geometry.
  */
 
+import {
+  hasValidViewProj, isProjectedOffScreen, projectRteAabb, ResidentScreenGuard,
+  type HlodBoundsBox, type HlodCameraView, type ProjectedAabb,
+} from './unbounded-hlod-projection.js';
 import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
+
+export type { HlodBoundsBox, HlodCameraView } from './unbounded-hlod-projection.js';
 
 export const DEFAULT_HLOD_SSE_PX = 24;
 const MAX_OCTREE_DEPTH = 8;
 const MIN_SPLIT_LEAVES = 4;
 const MIN_SPLIT_SPAN = 1e-3;
-
-export interface HlodBoundsBox {
-  readonly boundsMin: readonly [number, number, number];
-  readonly boundsMax: readonly [number, number, number];
-}
-
-export interface HlodCameraView {
-  readonly eye: readonly [number, number, number];
-  readonly fovYRadians: number;
-  readonly viewportHeight: number;
-  readonly ortho?: boolean;
-  readonly orthoHalfHeight?: number;
-}
 
 export interface HlodOctreeNode {
   readonly level: number;
@@ -95,7 +88,8 @@ export class UnboundedHlodOctree {
   private readonly hiddenCounts: Uint32Array;
   private readonly touchedResident: number[] = [];
   private readonly touchedHidden: number[] = [];
-  private readonly overlapBoxes: number[] = [];
+  private readonly guard = new ResidentScreenGuard();
+  private readonly projScratch: ProjectedAabb = { status: 'clipped', minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
 
   constructor(boxes: readonly UnboundedHlodBoxRecord[], defaultModelIndex = 0) {
     const defModel = defaultModelIndex >>> 0;
@@ -264,24 +258,11 @@ export class UnboundedHlodOctree {
     maxOutputBoxes: number;
     targetSsePx?: number;
     residentBounds?: readonly HlodBoundsBox[];
+    origin?: readonly [number, number, number];
   }): number[] {
     if (this.rootIndex < 0) return [];
     this.clearMarks();
-
-    const boxes = this.overlapBoxes;
-    boxes.length = 0;
-    let uMinX = Infinity, uMinY = Infinity, uMinZ = Infinity;
-    let uMaxX = -Infinity, uMaxY = -Infinity, uMaxZ = -Infinity;
-    const pushOverlap = (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number) => {
-      if (
-        !Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(minZ)
-        || !Number.isFinite(maxX) || !Number.isFinite(maxY) || !Number.isFinite(maxZ)
-        || minX > maxX || minY > maxY || minZ > maxZ
-      ) return;
-      boxes.push(minX, minY, minZ, maxX, maxY, maxZ);
-      if (minX < uMinX) uMinX = minX; if (minY < uMinY) uMinY = minY; if (minZ < uMinZ) uMinZ = minZ;
-      if (maxX > uMaxX) uMaxX = maxX; if (maxY > uMaxY) uMaxY = maxY; if (maxZ > uMaxZ) uMaxZ = maxZ;
-    };
+    this.guard.clear();
 
     for (const tileId of opts.residentTileIds) {
       const list = this.tileIdToNodes.get(tileId >>> 0);
@@ -291,14 +272,16 @@ export class UnboundedHlodOctree {
         this.markAncestors(this.residentCounts, this.touchedResident, li);
         if (!opts.forPick) {
           const lf = this.nodes[li]!;
-          pushOverlap(lf.minX, lf.minY, lf.minZ, lf.maxX, lf.maxY, lf.maxZ);
+          this.guard.addWorldBox(lf.minX, lf.minY, lf.minZ, lf.maxX, lf.maxY, lf.maxZ, opts.origin);
         }
       }
     }
     if (!opts.forPick && opts.residentBounds) {
       for (let i = 0; i < opts.residentBounds.length; i++) {
         const b = opts.residentBounds[i]!;
-        pushOverlap(b.boundsMin[0], b.boundsMin[1], b.boundsMin[2], b.boundsMax[0], b.boundsMax[1], b.boundsMax[2]);
+        const bMin = b.hlodBoundsMin ?? b.boundsMin;
+        const bMax = b.hlodBoundsMax ?? b.boundsMax;
+        this.guard.addWorldBox(bMin[0], bMin[1], bMin[2], bMax[0], bMax[1], bMax[2], b.originYup);
       }
     }
     if (opts.hiddenIds && opts.hiddenIds.size > 0) {
@@ -309,20 +292,6 @@ export class UnboundedHlodOctree {
       }
     }
 
-    const overlapsResident = (n: HlodOctreeNode): boolean => {
-      if (boxes.length === 0 || n.maxX < uMinX || n.minX > uMaxX || n.maxY < uMinY || n.minY > uMaxY || n.maxZ < uMinZ || n.minZ > uMaxZ) {
-        return false;
-      }
-      for (let i = 0; i < boxes.length; i += 6) {
-        if (
-          n.minX <= boxes[i + 3]! && n.maxX >= boxes[i]!
-          && n.minY <= boxes[i + 4]! && n.maxY >= boxes[i + 1]!
-          && n.minZ <= boxes[i + 5]! && n.maxZ >= boxes[i + 2]!
-        ) return true;
-      }
-      return false;
-    };
-
     const cam = opts.camera ?? null;
     const validCam = cam !== null
       && Number.isFinite(cam.eye[0]) && Number.isFinite(cam.eye[1]) && Number.isFinite(cam.eye[2])
@@ -330,14 +299,24 @@ export class UnboundedHlodOctree {
     const ex = validCam ? cam.eye[0] : 0;
     const ey = validCam ? cam.eye[1] : 0;
     const ez = validCam ? cam.eye[2] : 0;
+    const vp = validCam && hasValidViewProj(cam.viewProj) ? cam.viewProj : null;
+    const vpW = validCam && Number.isFinite(cam.viewportWidth) && (cam.viewportWidth ?? 0) > 0
+      ? cam.viewportWidth!
+      : (validCam ? cam.viewportHeight : 0);
+    const vpH = validCam ? cam.viewportHeight : 0;
     const isOrtho = Boolean(validCam && cam.ortho && Number.isFinite(cam.orthoHalfHeight) && (cam.orthoHalfHeight ?? 0) > 0);
-    const orthoScale = isOrtho ? cam!.viewportHeight / (2 * cam!.orthoHalfHeight!) : 0;
+    const orthoScale = isOrtho ? vpH / (2 * cam!.orthoHalfHeight!) : 0;
     const tanHalf = validCam && !isOrtho && Number.isFinite(cam.fovYRadians) && cam.fovYRadians > 1e-4 && cam.fovYRadians < Math.PI - 1e-4
       ? Math.tan(cam.fovYRadians * 0.5)
       : 0.5;
-    const projScale = validCam && !isOrtho ? cam.viewportHeight / (2 * tanHalf) : 0;
+    const projScale = validCam && !isOrtho ? vpH / (2 * tanHalf) : 0;
     const targetSse = opts.targetSsePx ?? DEFAULT_HLOD_SSE_PX;
     const maxOut = Math.max(1, opts.maxOutputBoxes);
+
+    // Project resident geometry once per cut so collapsed proxies never hide resident
+    // triangles through gaps along the camera ray (reverse-Z: larger ndcZ is closer).
+    this.guard.projectAll(!opts.forPick ? vp : null, ex, ey, ez);
+    const scratch = this.projScratch;
 
     const selected: number[] = [];
     const stack: number[] = [this.rootIndex];
@@ -355,25 +334,45 @@ export class UnboundedHlodOctree {
       }
 
       // Never collapse during picking, and never collapse an internal node whose
-      // 3D union AABB overlaps any resident tile's 3D AABB (across subtrees or gaps;
-      // distant non-overlapping proxies remain governed by screen-space SSE).
+      // 3D union AABB overlaps any resident tile's 3D AABB.
+      const qMinX = opts.origin ? opts.origin[0] + Math.fround(node.minX - opts.origin[0]) : node.minX;
+      const qMinY = opts.origin ? opts.origin[1] + Math.fround(node.minY - opts.origin[1]) : node.minY;
+      const qMinZ = opts.origin ? opts.origin[2] + Math.fround(node.minZ - opts.origin[2]) : node.minZ;
+      const qMaxX = opts.origin ? opts.origin[0] + Math.fround(node.maxX - opts.origin[0]) : node.maxX;
+      const qMaxY = opts.origin ? opts.origin[1] + Math.fround(node.maxY - opts.origin[1]) : node.maxY;
+      const qMaxZ = opts.origin ? opts.origin[2] + Math.fround(node.maxZ - opts.origin[2]) : node.maxZ;
       const canCollapse = !opts.forPick
         && validCam
         && node.leafCount > MIN_SPLIT_LEAVES
         && resCount === 0
         && this.hiddenCounts[idx]! === 0
-        && !overlapsResident(node);
+        && !this.guard.overlaps3D(qMinX, qMinY, qMinZ, qMaxX, qMaxY, qMaxZ);
       if (canCollapse) {
-        let sse: number;
-        if (isOrtho) {
-          sse = node.diagonal * orthoScale;
+        if (vp) {
+          projectRteAabb(vp, ex, ey, ez, node.minX, node.minY, node.minZ, node.maxX, node.maxY, node.maxZ, scratch, opts.origin);
+          if (isProjectedOffScreen(scratch)) {
+            selected.push(idx);
+            continue;
+          }
+          if (scratch.status === 'visible' && !this.guard.couldHideResident(scratch)) {
+            const sse = Math.hypot((scratch.maxX - scratch.minX) * 0.5 * vpW, (scratch.maxY - scratch.minY) * 0.5 * vpH);
+            if (sse <= targetSse) {
+              selected.push(idx);
+              continue;
+            }
+          }
         } else {
-          const dist = pointToAabbDist(ex, ey, ez, node);
-          sse = dist > 1e-3 ? (node.diagonal / dist) * projScale : Infinity;
-        }
-        if (sse <= targetSse) {
-          selected.push(idx);
-          continue;
+          let sse: number;
+          if (isOrtho) {
+            sse = node.diagonal * orthoScale;
+          } else {
+            const dist = pointToAabbDist(ex, ey, ez, node);
+            sse = dist > 1e-3 ? (node.diagonal / dist) * projScale : Infinity;
+          }
+          if (sse <= targetSse) {
+            selected.push(idx);
+            continue;
+          }
         }
       }
 

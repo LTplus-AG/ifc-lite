@@ -16,7 +16,7 @@ export interface ShadowVisibility {
 // Depth draws only need geometry and placement. Textures and material bindings
 // belong to the colour pass.
 type MeshFields = 'expressId' | 'vertexBuffer' | 'indexBuffer' | 'indexCount' | 'color';
-export interface ShadowMeshSources {
+interface ShadowMeshSources {
   textured: readonly Pick<TexturedMesh, MeshFields | 'origin'>[];
   meshes?: readonly Pick<Mesh, MeshFields | 'hydrated' | 'transform' | 'rteOrigin'>[];
 }

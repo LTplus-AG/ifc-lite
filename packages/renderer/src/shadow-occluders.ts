@@ -8,9 +8,9 @@
  * flags per occurrence. Textured and individual meshes each carry one id.
  */
 import { batchEntityIdAnchor } from './entity-color-table.js';
-import type { BatchedMesh } from './types.js';
-import type { InstancedTemplateGPU } from './scene.js';
-import { appendMeshShadowDraws, originModelMatrix, type ShadowMeshSources, type ShadowVisibility } from './shadow-mesh-draws.js';
+import type { BatchedMesh, Mesh } from './types.js';
+import type { InstancedTemplateGPU, TexturedMesh } from './scene.js';
+import { appendMeshShadowDraws, originModelMatrix, type ShadowVisibility } from './shadow-mesh-draws.js';
 import type { ShadowOccluderDraw } from './shadow-pass.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { batchEntities } from './batch-entities.js';
@@ -18,9 +18,17 @@ import { batchEntities } from './batch-entities.js';
 export { originModelMatrix, type ShadowVisibility };
 
 /** The draw lists a `Scene` exposes, as the collector needs them. */
-export interface ShadowOccluderSources extends ShadowMeshSources {
+export interface ShadowOccluderSources {
   batches: readonly BatchedMesh[];
   instanced: readonly InstancedTemplateGPU[];
+  textured: readonly TexturedMesh[];
+  /**
+   * Individual meshes (the `Renderer.addMesh()` / no-batch fallback path).
+   * Optional — the batched viewer never populates it. Hydrated meshes (lazy
+   * selection-highlight copies that duplicate batch geometry) are skipped so
+   * they don't double-cast.
+   */
+  meshes?: readonly Mesh[];
 }
 
 /** Tuning for {@link collectShadowOccluders}. */

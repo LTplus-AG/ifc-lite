@@ -71,11 +71,16 @@ function instancedTemplate(): InstancedTemplateGPU {
 }
 
 function texturedMesh(): ShadowOccluderSources['textured'][number] {
+  const device = mockShadowDevice();
   return {
     expressId: 900,
     vertexBuffer: buf('tex-v'),
     indexBuffer: buf('tex-i'),
     indexCount: 12,
+    uniformBuffer: buf('tex-u'),
+    texture: device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING }),
+    sampler: device.createSampler(),
+    bindGroup: device.createBindGroup({ layout: device.createBindGroupLayout({ entries: [] }), entries: [] }),
     color: [1, 1, 1, 1],
     origin: [4, 5, 6],
   };
@@ -395,13 +400,14 @@ describe('ShadowPass.render', () => {
     const textured = texturedMesh();
     textured.origin = [camera + 0.03125, 0, 0];
     const world: [number, number, number] = [camera + 0.015625, 0, 0];
-    const mesh: Mesh = {
-      expressId: 501, color: [1, 1, 1, 1], indexCount: 3,
-      vertexBuffer: buf('v'), indexBuffer: buf('i'),
-      transform: { m: originModelMatrix(world) }, rteOrigin: world,
-    };
+    // #13378: the collector accepts full mesh literals, including non-depth fields.
     const draws = collectShadowOccluders({
-      batches: [], instanced: [], textured: [textured], meshes: [mesh],
+      batches: [], instanced: [], textured: [textured],
+      meshes: [{
+        expressId: 501, modelIndex: 3, color: [1, 1, 1, 1], indexCount: 3,
+        vertexBuffer: buf('v'), indexBuffer: buf('i'),
+        transform: { m: originModelMatrix(world) }, rteOrigin: world,
+      }],
     });
     assert.deepStrictEqual(draws.map(draw => draw.entityIdAnchor), [900, 501]);
     const dev: DeviceRecord = { pipelines: [], clipWrite: null, drawWrite: null, lightWrite: null };

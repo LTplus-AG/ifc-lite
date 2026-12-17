@@ -90,7 +90,6 @@ import { clearFlatGeometryForRebuildIn, clearFlatGeometryIn, type SceneClearFlat
 import { cloneOverrides, inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
-import { isEntityVisible } from './entity-visibility.js';
 import { BatchUseFrames, residentCpuBytes, type ColdGeometryProvider } from './residency.js';
 import { SubsetParentResidency } from './scene-subset-residency.js';
 import { releaseInstanceVertices } from './scene-model-translation.js';
@@ -139,6 +138,30 @@ export type SceneInternalHostMember =
   | 'splitMeshForStreaming' | 'streamWork' | 'streamedBucketKeys' | 'streamingFragments' | 'subsetResidency'
   | 'texturedDevice' | 'texturedMeshes' | 'texturedSources' | 'triangleCounts' | 'unionInstancedWorldAabb'
   | 'writeInstanceFlags';
+import {
+  addMeshDataToScene, disposeHydratedMeshesExceptInScene, forEachFlatMeshDataInScene, forEachMeshDataInScene,
+  getMeshDataFromScene, getMeshDataPiecesFromScene, hasMeshDataInMap, iterateFlatMeshDataInMap,
+  iterateMeshDataInScene, removeMeshesWhereInScene, visibleMeshDataEntitiesExceedInMap,
+  type SceneMeshDataRegistryHost,
+} from './scene-meshdata-registry.js';
+const sceneMeshDataRegistryHosts = new WeakMap<Scene, SceneMeshDataRegistryHost>();
+function createMeshDataRegistryHost(
+  scene: Scene,
+  getDerived: () => DerivedMeshProvenance,
+  iterateInstancedMeshData: () => IterableIterator<MeshData>,
+): SceneMeshDataRegistryHost {
+  return {
+    scene,
+    get meshes() { return scene.meshes; },
+    set meshes(v) { scene.meshes = v; },
+    get meshDataMap() { return scene.meshDataMap; },
+    get meshDataBucket() { return scene.meshDataBucket; },
+    get modelTranslations() { return scene.modelTranslations; },
+    get derivedMeshProvenance() { return getDerived(); },
+    get geometryReleased() { return scene.geometryReleased; },
+    iterateInstancedMeshData,
+  };
+}
 export class Scene {
   meshes: Mesh[] = [];
   batchedMeshes: BatchedMesh[] = [];                        // flat render array (rebuilt from buckets)
@@ -754,18 +777,22 @@ export class Scene {
    *  #4382: a hydrated mesh of `itemFilterExpressId` must ALSO match
    *  `itemFilterItemId`'s `geometryItemId` to survive (frees a stale item on
    *  an in-product item switch); other kept expressIds are unaffected. */
+  private meshDataRegistryHost(): SceneMeshDataRegistryHost {
+    let host = sceneMeshDataRegistryHosts.get(this);
+    if (!host) {
+      host = createMeshDataRegistryHost(this, () => this.derivedMeshProvenance, () => this.iterateInstancedMeshData());
+      sceneMeshDataRegistryHosts.set(this, host);
+    }
+    return host;
+  }
+
   disposeHydratedMeshesExcept(keep: ReadonlySet<number>, keepModelIndex?: number, itemFilterExpressId?: number, itemFilterItemId?: number): number {
-    return this.removeMeshesWhere((mesh) => mesh.hydrated === true && !(keep.has(mesh.expressId)
-      && (keepModelIndex === undefined || mesh.modelIndex === keepModelIndex)
-      && (itemFilterExpressId === undefined || mesh.expressId !== itemFilterExpressId || mesh.geometryItemId === itemFilterItemId)));
+    return disposeHydratedMeshesExceptInScene(this, keep, keepModelIndex, itemFilterExpressId, itemFilterItemId);
   }
 
   /** Destroy and drop every individual mesh `remove` names, leaving the list object alone when none is. Returns how many went. */
   removeMeshesWhere(remove: (mesh: Mesh) => boolean): number {
-    const kept = this.meshes.filter((mesh) => !remove(mesh) || (destroyGpuResources(mesh), false));
-    const removed = this.meshes.length - kept.length;
-    if (removed > 0) this.meshes = kept;
-    return removed;
+    return removeMeshesWhereInScene(this.meshDataRegistryHost(), remove);
   }
 
   /**
@@ -796,30 +823,7 @@ export class Scene {
    * Accumulates multiple mesh pieces per expressId (elements can have multiple geometry pieces)
    */
   addMeshData(meshData: MeshData): void {
-    meshData = this.modelTranslations.placeMesh(meshData); this.bumpPickGeometryRevision();
-    // For color-merged batches with per-vertex entityIds, register the mesh
-    // under EVERY unique entity so picking/visibility/selection can find it.
-    if (meshData.entityIds && meshData.entityIds.length > 0) {
-      const seen = new Set<number>();
-      for (let i = 0; i < meshData.entityIds.length; i++) {
-        const eid = meshData.entityIds[i];
-        if (seen.has(eid)) continue;
-        seen.add(eid);
-        const existing = this.meshDataMap.get(eid);
-        if (existing) {
-          existing.push(meshData);
-        } else {
-          this.meshDataMap.set(eid, [meshData]);
-        }
-      }
-      return;
-    }
-    const existing = this.meshDataMap.get(meshData.expressId);
-    if (existing) {
-      existing.push(meshData);
-    } else {
-      this.meshDataMap.set(meshData.expressId, [meshData]);
-    }
+    addMeshDataToScene(this.meshDataRegistryHost(), meshData);
   }
 
   /**
@@ -830,65 +834,7 @@ export class Scene {
    * @param modelIndex - Optional modelIndex to filter by (for multi-model support)
    */
   getMeshData(expressId: number, modelIndex?: number): MeshData | undefined {
-    let pieces = this.meshDataMap.get(expressId);
-    if (!pieces || pieces.length === 0) return undefined;
-
-    // Filter by modelIndex if provided (for multi-model support)
-    if (modelIndex !== undefined) {
-      pieces = pieces.filter(p => p.modelIndex === modelIndex);
-      if (pieces.length === 0) return undefined;
-    }
-
-    if (pieces.length === 1) {
-      const single = pieces[0];
-      // For color-merged batches, extract only the vertices belonging to
-      // this expressId so selection highlighting is per-entity, not the
-      // entire merged batch.
-      if (single.entityIds) {
-        return this.derivedMeshProvenance.extract(single, expressId);
-      }
-      return single;
-    }
-
-    // For multiple pieces that are ALL merged batches referencing the same
-    // entity, extract from each and concatenate.
-    if (pieces.some(p => p.entityIds)) {
-      const extracted: MeshData[] = [];
-      for (const piece of pieces) {
-        if (piece.entityIds) {
-          const ex = this.derivedMeshProvenance.extract(piece, expressId);
-          if (ex) extracted.push(ex);
-        } else {
-          extracted.push(piece);
-        }
-      }
-      if (extracted.length === 0) return undefined;
-      if (extracted.length === 1) return extracted[0];
-      pieces = extracted;
-      // Fall through to the normal multi-piece merge below
-    }
-
-    // A cross-bucket singular result keeps the historical representative merge
-    // (all triangles, no provenance); precise callers use the pieces accessor.
-    const firstOrigin = pieces[0].origin;
-    const firstSource = this.derivedMeshProvenance.placedSourceFor(pieces[0], this.modelTranslations);
-    const firstBucket = this.meshDataBucket.get(firstSource);
-    const sameBucket = pieces.every(piece => this.meshDataBucket.get(this.derivedMeshProvenance.placedSourceFor(piece, this.modelTranslations)) === firstBucket);
-    const sameFrame = pieces.every(piece => piece.origin?.[0] === firstOrigin?.[0]
-      && piece.origin?.[1] === firstOrigin?.[1] && piece.origin?.[2] === firstOrigin?.[2]);
-    const precisionPlaceable = sameBucket || (!firstBucket && sameFrame);
-    const mergedOrigin = precisionPlaceable
-      ? firstBucket?.batchedMesh?.origin ?? firstBucket?.frameOrigin ?? firstOrigin ?? [0, 0, 0]
-      : undefined;
-    const merged = mergeSameColorPieces(pieces, expressId, mergedOrigin);
-    if (!merged) return pieces[0]; // colours differ: keep the first piece's (multi-material elements)
-    // The common frame is explicit above.  Keep a source only when every part
-    // belongs to the same live bucket; an arbitrary source would give a merged
-    // result the wrong quantization/frame after a re-batch.
-    if (firstBucket && precisionPlaceable) {
-      this.derivedMeshProvenance.remember(merged, firstSource);
-    }
-    return merged;
+    return getMeshDataFromScene(this.meshDataRegistryHost(), expressId, modelIndex, mergeSameColorPieces);
   }
 
   /**
@@ -897,11 +843,7 @@ export class Scene {
    * @param modelIndex - Optional modelIndex to filter by (for multi-model support)
    */
   hasMeshData(expressId: number, modelIndex?: number): boolean {
-    const pieces = this.meshDataMap.get(expressId);
-    if (!pieces || pieces.length === 0) return false;
-    if (modelIndex === undefined) return true;
-    // Check if any piece matches the modelIndex
-    return pieces.some(p => p.modelIndex === modelIndex);
+    return hasMeshDataInMap(this.meshDataMap, expressId, modelIndex);
   }
 
   /**
@@ -914,17 +856,12 @@ export class Scene {
     hiddenIds?: ReadonlySet<number> | null,
     isolatedIds?: ReadonlySet<number> | null,
   ): boolean {
-    let count = 0;
-    for (const expressId of this.meshDataMap.keys()) {
-      if (isEntityVisible(expressId, hiddenIds, isolatedIds) && ++count > limit) return true;
-    }
-    return false;
+    return visibleMeshDataEntitiesExceedInMap(this.meshDataMap, limit, hiddenIds, isolatedIds);
   }
 
   /** Batch-owned pieces only (not textured, not instanced), each once: the draw stream's HLOD proxy source. */
   forEachFlatMeshData(visit: (md: MeshData) => void): void {
-    const seen = new Set<MeshData>();
-    for (const pieces of this.meshDataMap.values()) for (const piece of pieces) { if (!seen.has(piece) && this.meshDataBucket.has(piece)) { seen.add(piece); visit(piece); } }
+    forEachFlatMeshDataInScene(this, visit);
   }
 
   /**
@@ -938,24 +875,14 @@ export class Scene {
    * multiple times would double-count its triangles in the BVH.
    */
   forEachMeshData(visit: (md: MeshData) => void): void {
-    // Keep the synchronous visitor's snapshot of instanced occurrences.
-    for (const piece of this.iterateFlatMeshData()) visit(piece);
-    if (!this.geometryReleased) for (const piece of this.getAllInstancedMeshData()) visit(piece);
+    forEachMeshDataInScene(this.meshDataRegistryHost(), visit);
   }
 
   *iterateMeshData(): IterableIterator<MeshData> {
-    yield* this.iterateFlatMeshData();
-    if (!this.geometryReleased) yield* this.iterateInstancedMeshData();
+    yield* iterateMeshDataInScene(this.meshDataRegistryHost());
   }
   *iterateFlatMeshData(): IterableIterator<MeshData> {
-    const seen = new Set<MeshData>();
-    for (const pieces of this.meshDataMap.values()) {
-      for (const piece of pieces) {
-        if (seen.has(piece)) continue;
-        seen.add(piece);
-        yield piece;
-      }
-    }
+    yield* iterateFlatMeshDataInMap(this.meshDataMap);
   }
   *iterateInstancedPieces(): IterableIterator<SceneInstancedPiece> { if (!this.geometryReleased) yield* iterateInstancedPieces(this.instancedEntityMap, this.instancedTemplateCpu, this.instanceSuppression); }
 
@@ -965,29 +892,7 @@ export class Scene {
   /** #4382: `itemId`, when given, narrows the returned pieces to those whose
    *  `geometryItemId` matches (undefined never matches, so no silent fallback). */
   getMeshDataPieces(expressId: number, modelIndex?: number, itemId?: number): MeshData[] | undefined {
-    let pieces = this.meshDataMap.get(expressId);
-    if (!pieces || pieces.length === 0) return undefined;
-    if (modelIndex !== undefined) {
-      pieces = pieces.filter((p) => p.modelIndex === modelIndex);
-      if (pieces.length === 0) return undefined;
-    }
-    if (itemId !== undefined) pieces = pieces.filter((p) => p.geometryItemId === itemId);
-    if (pieces.length === 0) return undefined;
-    // For color-merged batches, extract only this entity's vertices so
-    // selection highlighting is per-entity, not the entire merged batch.
-    if (pieces.some(p => p.entityIds)) {
-      const extracted: MeshData[] = [];
-      for (const piece of pieces) {
-        if (piece.entityIds) {
-          const ex = this.derivedMeshProvenance.extract(piece, expressId);
-          if (ex) extracted.push(ex);
-        } else {
-          extracted.push(piece);
-        }
-      }
-      return extracted.length > 0 ? extracted : undefined;
-    }
-    return pieces;
+    return getMeshDataPiecesFromScene(this.meshDataRegistryHost(), expressId, modelIndex, itemId);
   }
 
   /**

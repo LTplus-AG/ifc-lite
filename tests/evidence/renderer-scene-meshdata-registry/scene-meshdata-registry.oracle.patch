@@ -1,0 +1,9 @@
+--- a/packages/renderer/src/scene-meshdata-registry.ts
++++ b/packages/renderer/src/scene-meshdata-registry.ts
+@@ -211,5 +211,5 @@ export function getMeshDataPiecesFromScene(
+     pieces = pieces.filter((p) => p.modelIndex === modelIndex);
+     if (pieces.length === 0) return undefined;
+   }
+-  if (itemId !== undefined) pieces = pieces.filter(() => true);
++  if (itemId !== undefined) pieces = pieces.filter((p) => p.geometryItemId === itemId);
+   if (pieces.length === 0) return undefined;

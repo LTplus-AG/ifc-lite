@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/hooks/ingest/pointCloudIngestHelpers.ts
++++ b/apps/viewer/src/hooks/ingest/pointCloudIngestHelpers.ts
+@@ -82,7 +82,7 @@ export function createPointCloudGeometryResult(expressId: number): GeometryResult
+   }];
+   return {
+     meshes: [],
+-    pointClouds: [],
++    pointClouds,
+     totalVertices: 0,
+     totalTriangles: 0,
+     coordinateInfo,

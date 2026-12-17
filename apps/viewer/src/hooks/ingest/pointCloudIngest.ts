@@ -13,67 +13,36 @@
  */
 
 import type { Renderer } from '@ifc-lite/renderer';
-import {
-  accumulateClassificationCounts,
-  classificationCountEntries,
-  createClassificationCounts,
-  type DecodedPointChunk,
-  type StreamPointCloudOptions,
-  type StreamHandle,
-  type PointSourceSpatialMetadata,
+import type {
+  StreamPointCloudOptions,
+  StreamHandle,
+  PointSourceSpatialMetadata,
 } from '@ifc-lite/pointcloud';
-import type { CoordinateInfo, GeometryResult, ModelSpatialReference, PointCloudAsset } from '@ifc-lite/geometry';
-import { createSyntheticDataStore, type IfcDataStore } from '@ifc-lite/parser';
+import type { GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { SchemaVersion } from '../../store/types.js';
-import { createCoordinateInfo } from '../../utils/localParsingUtils.js';
 import {
   registerPointCloudAlignment, retargetPointCloudDecodeOrigin,
-  unregisterPointCloudAlignment,
   type PointCloudAlignmentTransform,
 } from './pointCloudAlignment.js';
 import {
   addPointsToScanCache,
   registerPointCloudScanCache,
-  removePointCloudScanCache, setPointCloudScanCacheOrigin,
+  setPointCloudScanCacheOrigin,
 } from './pointCloudScanCache.js';
 import { swapZupChunkToYup } from './pointCloudFrame.js';
 import { syncPointCloudRenderFrame, watchPointCloudRenderFrame } from './pointCloudFrameSync.js';
 import { streamPointCloudOrCopc } from './copc/copcLodStream.js';
+import {
+  cleanupPointCloudIngest,
+  createPointCloudClassCountsTracker,
+  createPointCloudDataStore,
+  createPointCloudGeometryResult,
+  maybeLogChunkClassHistogram,
+} from './pointCloudIngestHelpers.js';
 
 import type { PointCloudFormat } from './pointCloudFormat.js';
 export type { PointCloudFormat } from './pointCloudFormat.js';
-
-/**
- * Synthetic IfcDataStore for a point-cloud-only model. Picking a point sets
- * the synthetic expressId as the selected entity, which then runs through the
- * regular property/hover/properties-panel pipeline. That pipeline calls
- * `entities.getTypeName / getName / getGlobalId` and `properties.getForEntity`
- * — `createSyntheticDataStore` builds a real single-row entity table (plus the
- * lazy `getEntity` / `getProperties` accessors) so every member of the
- * `IfcDataStore` contract is present and compiler-enforced — no `as unknown as`
- * shims that silently drop an accessor and crash picking at runtime (#1004).
- *
- * `IfcGeographicElement` is the closest IFC4 entity for a real-world scan; the
- * entity table derives its enum (58) from the type name itself.
- */
-function emptyDataStore(
-  fileSize: number,
-  expressId: number,
-  fileName: string,
-): IfcDataStore {
-  return createSyntheticDataStore({
-    schemaVersion: 'IFC4',
-    fileSize,
-    entityCount: 1,
-    entities: [{
-      expressId,
-      type: 'IfcGeographicElement',
-      globalId: `pointcloud-${expressId}`,
-      name: fileName,
-      hasGeometry: true,
-    }],
-  });
-}
 
 export interface PointCloudIngestResult {
   dataStore: IfcDataStore;
@@ -168,76 +137,6 @@ export interface PointCloudIngestOptions {
 let nextSyntheticExpressId = 1;
 
 /**
- * Counter shared across all in-flight ingests. We log up to
- * `DEBUG_CLASS_LOG_LIMIT` chunks total per page session — enough to
- * see whether the first scan's classifications are reaching the
- * renderer without spamming the console for users with many files.
- *
- * Reset to zero on a hot module reload (HMR re-evaluates the module),
- * so the dev workflow is "load file → see ≤ 3 chunk diagnostics".
- */
-const DEBUG_CLASS_LOG_LIMIT = 3;
-let debugClassChunkLogs = 0;
-
-/**
- * Log presence + 16-bin histogram of the chunk's classification IDs.
- * Used to debug "classification colour mode shows everything as
- * unclassified". Common causes the histogram surfaces immediately:
- *   - chunk.classifications is undefined → format / decoder didn't
- *     emit it (look at the format's streaming source).
- *   - All values 0 or 1 → file is genuinely unclassified (LAS spec
- *     classes 0 = "Created, never classified", 1 = "Unclassified");
- *     not a viewer bug.
- *   - Non-trivial spread but rendering is grey → packing or shader
- *     read is wrong.
- */
-function logChunkClassHistogram(
-  fileName: string,
-  format: PointCloudFormat,
-  chunk: DecodedPointChunk,
-): void {
-  const classes = chunk.classifications;
-  if (!classes) {
-    // E57 has no standard classification field per ASTM E2807, so
-    // most scans (Faro Focus, Leica BLK, Trimble) won't carry one.
-    // A non-standard `classification` prototype field IS now read
-    // when present; absence here means the file genuinely doesn't
-    // include per-point class IDs.
-    const hint = format === 'e57'
-      ? ' (E57 spec doesn\'t define classification — file must be from CloudCompare or a custom LIDAR pipeline to have it)'
-      : ' (decoder didn\'t emit any per-point class IDs)';
-    console.log(
-      `[pointcloud-debug] ${format} ${fileName} chunk #${debugClassChunkLogs}: `
-      + `pointCount=${chunk.pointCount} classifications=undefined${hint}`,
-    );
-    return;
-  }
-  // 32-wide histogram (covers the ASPRS LAS 1.4 standard range).
-  // Anything past 31 lands in `overflow` so misclassified high
-  // values still surface.
-  const hist = new Uint32Array(32);
-  let overflow = 0;
-  let sample: number[] = [];
-  const n = Math.min(classes.length, chunk.pointCount);
-  for (let i = 0; i < n; i++) {
-    const c = classes[i];
-    if (c < 32) hist[c]++;
-    else overflow++;
-    if (sample.length < 8) sample.push(c);
-  }
-  const nonZero: string[] = [];
-  for (let c = 0; c < 32; c++) {
-    if (hist[c] > 0) nonZero.push(`${c}=${hist[c]}`);
-  }
-  if (overflow > 0) nonZero.push(`>31:${overflow}`);
-  console.log(
-    `[pointcloud-debug] ${format} ${fileName} chunk #${debugClassChunkLogs}: `
-    + `pointCount=${chunk.pointCount} classes.length=${classes.length} `
-    + `first8=[${sample.join(',')}] hist={${nonZero.join(', ')}}`,
-  );
-}
-
-/**
  * Stream a point cloud into the renderer. Returns immediately; await
  * `result.done` for completion.
  */
@@ -280,37 +179,15 @@ export function ingestPointCloud(opts: PointCloudIngestOptions): PointCloudInges
     });
     retargetPointCloudDecodeOrigin(opts.renderer, handle, alignment?.decodeOriginOffset ?? [0, 0, 0]);
   } catch (error) {
-    opts.renderer.removePointCloudAsset(handle);
-    unregisterPointCloudAlignment(handle.id);
-    removePointCloudScanCache(handle.id);
-    onCountChange(-1);
+    cleanupPointCloudIngest(opts.renderer, handle, onCountChange);
     throw error;
   }
 
-  // Running per-class histogram, pushed to the caller periodically so
-  // the classes checklist populates while a large scan is still
-  // streaming (#1783). Every 8 chunks ≈ every 1.6M points at the
-  // default 200k chunk size — frequent enough to feel live, rare
-  // enough not to spam store updates.
-  const classCounts = createClassificationCounts();
-  let sawClassifications = false;
-  let chunksSinceCountsPush = 0;
-  const CHUNKS_PER_COUNTS_PUSH = 8;
-  const pushClassCounts = () => {
-    if (!opts.onClassCounts) return;
-    // A classification-free stream reports null, as documented on the
-    // option — the store treats that as "drop this asset's histogram",
-    // which is a no-op when nothing was ever recorded.
-    if (!sawClassifications) {
-      opts.onClassCounts(handle.id, null);
-      return;
-    }
-    const counts: Record<number, number> = {};
-    for (const { classId, count } of classificationCountEntries(classCounts)) {
-      counts[classId] = count;
-    }
-    opts.onClassCounts(handle.id, counts);
-  };
+  const classCountsTracker = createPointCloudClassCountsTracker(
+    () => Boolean(opts.onClassCounts),
+    (counts) => opts.onClassCounts?.(handle.id, counts),
+  );
+  const clearClassCounts = () => opts.onClassCounts?.(handle.id, null);
 
   // `streamPointCloud()` can throw synchronously during validation /
   // worker setup (e.g. invalid `chunkSize`, oversized blob). The
@@ -342,17 +219,7 @@ export function ingestPointCloud(opts: PointCloudIngestOptions): PointCloudInges
         });
       },
       onChunk: (chunk) => {
-        // Per-chunk classification diagnostic. Logs whether the
-        // chunk carries a classifications buffer and a 16-bin class
-        // histogram for the first few chunks of each stream so it's
-        // easy to see whether the source actually carries class IDs
-        // (LAS files often have everything as 0/1 for "unclassified").
-        // Capped at 3 logs per stream to keep the console readable;
-        // further debug-on-demand can be done from devtools.
-        if (debugClassChunkLogs < DEBUG_CLASS_LOG_LIMIT) {
-          debugClassChunkLogs++;
-          logChunkClassHistogram(opts.fileName, opts.format, chunk);
-        }
+        maybeLogChunkClassHistogram(opts.fileName, opts.format, chunk);
         // LAS / LAZ / E57 / typical scan-style PLY + PCD all store data
         // Z-up by convention (LIDAR / surveying tradition). The renderer
         // is Y-up internally — the IFCx ingest path applies the same
@@ -366,13 +233,7 @@ export function ingestPointCloud(opts: PointCloudIngestOptions): PointCloudInges
         // post-swap chunk so the retained sample and the GPU-rendered scan
         // agree on orientation.
         addPointsToScanCache(handle.id, yUp);
-        // Classification histogram — the axis swap doesn't touch the
-        // classifications buffer, so accumulate from the source chunk.
-        sawClassifications = accumulateClassificationCounts(classCounts, chunk) || sawClassifications;
-        if (++chunksSinceCountsPush >= CHUNKS_PER_COUNTS_PUSH) {
-          chunksSinceCountsPush = 0;
-          pushClassCounts();
-        }
+        classCountsTracker.recordChunk(chunk);
       },
       onProgress: (loaded, total) => {
         const pct = total > 0 ? Math.min(99, 10 + Math.floor((loaded / total) * 89)) : 50;
@@ -383,59 +244,21 @@ export function ingestPointCloud(opts: PointCloudIngestOptions): PointCloudInges
       },
       onComplete: () => {
         opts.renderer.endPointCloudStream(handle);
-        pushClassCounts();
+        classCountsTracker.flush();
         opts.onProgress?.({ phase: 'Streaming complete', percent: 100 });
       },
       onError: () => {
-        opts.renderer.removePointCloudAsset(handle);
-        opts.onClassCounts?.(handle.id, null);
-        unregisterPointCloudAlignment(handle.id);
-        removePointCloudScanCache(handle.id);
-        onCountChange(-1);
+        cleanupPointCloudIngest(opts.renderer, handle, onCountChange, clearClassCounts);
       },
     }, { renderer: opts.renderer, handle, onClassCounts: (counts) => opts.onClassCounts?.(handle.id, counts) });
   } catch (err) {
-    opts.renderer.removePointCloudAsset(handle);
-    opts.onClassCounts?.(handle.id, null);
-    unregisterPointCloudAlignment(handle.id);
-    removePointCloudScanCache(handle.id);
-    onCountChange(-1);
+    cleanupPointCloudIngest(opts.renderer, handle, onCountChange, clearClassCounts);
     throw err;
   }
 
-  // Build a minimal GeometryResult that satisfies the model registry.
-  // The actual point data is on the GPU, not in memory.
-  const coordinateInfo: CoordinateInfo = createCoordinateInfo({
-    min: { x: 0, y: 0, z: 0 },
-    max: { x: 0, y: 0, z: 0 },
-  });
-  // Synthetic pointcloud descriptor. `finalizeModel` folds `idOffset` into
-  // every entry's `expressId`, and `bindPointCloudIdentity` then relabels the
-  // renderer asset with it (#6887); without an entry here streamed assets
-  // keep their local synthetic id and pick collisions appear once a second
-  // model is added.
-  const pointClouds: PointCloudAsset[] = [{
-    expressId,
-    ifcType: 'IfcGeographicElement',
-    chunk: {
-      // Empty placeholder — actual point data is GPU-resident, never
-      // re-uploaded from JS.
-      positions: new Float32Array(0),
-      pointCount: 0,
-      bbox: { min: [0, 0, 0], max: [0, 0, 0] },
-    },
-  }];
-  const geometryResult: GeometryResult = {
-    meshes: [],
-    pointClouds,
-    totalVertices: 0,
-    totalTriangles: 0,
-    coordinateInfo,
-  };
-
   return {
-    dataStore: emptyDataStore(opts.fileSize, expressId, opts.fileName),
-    geometryResult,
+    dataStore: createPointCloudDataStore(opts.fileSize, expressId, opts.fileName),
+    geometryResult: createPointCloudGeometryResult(expressId),
     schemaVersion: 'IFC4',
     rendererHandle: handle,
     streamHandle: stream,

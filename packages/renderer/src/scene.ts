@@ -100,6 +100,13 @@ import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repart
 
 // The cold tier is prepared only for scenes with a persisted geometry provider.
 let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
+import {
+  canPartitionBatchInScene, clearColorOverridesInScene,
+  getOrCreatePartialBatchInScene, getResidentGpuBytesInScene, setColorOverridesInScene,
+  type ScenePartialAndOverridesBridge,
+} from './scene-partial-and-overrides.js';
+const partialAndOverridesDeps = { cloneOverrides, sumResidentGpuBytes };
+const scenePartialAndOverridesBridges = new WeakMap<Scene, ScenePartialAndOverridesBridge>();
 let loadingColdResidency: Promise<void> | undefined;
 function prepareColdResidency(): Promise<void> {
   return loadingColdResidency ??= import('./scene-cold-residency.js').then(module => { coldResidency = module; })
@@ -2425,26 +2432,40 @@ export class Scene {
    *
    * The caller must fall back to drawing the batch whole when this is false.
    */
-  canPartitionBatch(batch: BatchedMesh): boolean {
-    if (batch.indexFormat) { this.compact?.requestDemotion(batch); return false; } // a compact page: whole this frame, its meshes from buckets the next
-    if (this.geometryReleased || this.snapshots.hydrating || batch.laneIds) return false; // laneIds: colour-merged (#10653)
-    const bucket = this.buckets.get(batch.colorKey);
-    const live = bucket !== undefined && bucket.batchedMesh === batch;
-    if (live && bucket.meshData.length === 0) return false;
-    const record = this.fragmentPieces.forBatch(batch);
-    if (record || !live) return record !== undefined && !record.colorMerged;
-    for (const md of bucket.meshData) {
-      if (md.entityIds && md.entityIds.length > 0) return false;
+  private partialAndOverridesBridge(): ScenePartialAndOverridesBridge {
+    let bridge = scenePartialAndOverridesBridges.get(this);
+    if (!bridge) {
+      const readCache = () => this.partialBatchCache;
+      const readKeys = () => this.partialBatchCacheKeys;
+      const readVersions = () => this.partialBatchCacheVersions;
+      const readGen = () => this.colorOverrideGeneration;
+      const writeGen = (v: number) => { this.colorOverrideGeneration = v; };
+      const readTable = () => this.entityColorTable;
+      const readExt = () => this.externalGpuBytesProvider;
+      const readGpuBatches = () => this.gpuBatches;
+      bridge = {
+        get partialBatchCache() { return readCache(); },
+        get partialBatchCacheKeys() { return readKeys(); },
+        get partialBatchCacheVersions() { return readVersions(); },
+        get colorOverrideGeneration() { return readGen(); },
+        set colorOverrideGeneration(v) { writeGen(v); },
+        get entityColorTable() { return readTable(); },
+        setInstancedColorOverrides: (overrides) => { this.setInstancedColorOverrides(overrides); },
+        get externalGpuBytesProvider() { return readExt(); },
+        get gpuBatches() { return readGpuBatches(); },
+        deps: partialAndOverridesDeps,
+      };
+      scenePartialAndOverridesBridges.set(this, bridge);
     }
-    return true;
+    return bridge;
+  }
+
+  canPartitionBatch(batch: BatchedMesh): boolean {
+    return canPartitionBatchInScene(this, batch);
   }
 
   /**
    * Get or create a partial batch for a subset of visible elements from a batch
-   *
-   * PERFORMANCE FIX: Instead of creating 10,000+ individual meshes for partially visible batches,
-   * this creates a single sub-batch containing only the visible elements.
-   * The sub-batch is cached and reused until visibility changes.
    *
    * @param colorKey - The color key of the original batch (unique per bucket, used as cache key)
    * @param visibleIds - Set of visible expressIds from this batch
@@ -2460,102 +2481,7 @@ export class Scene {
     pipeline: RenderPipeline,
     visibilityEpoch?: number
   ): BatchedMesh | undefined {
-    // Cannot create partial batches after geometry data has been released
-    if (this.geometryReleased) return undefined;
-
-    // Fast path (PERF): while the visibility + colour-override epoch is
-    // unchanged, the visible subset for this sourceBatch is provably identical
-    // to what we cached (the source batch is immutable per id and both hide/
-    // isolate and override promotion are folded into the epoch). Return the
-    // cached clone WITHOUT the O(n) sort + FNV hash below. A rebuilt/evicted
-    // source batch gets a new id → new sourceBatchKey → cache miss here.
-    if (
-      visibilityEpoch !== undefined &&
-      this.partialBatchCacheVersions.get(sourceBatchKey) === visibilityEpoch
-    ) {
-      const key = this.partialBatchCacheKeys.get(sourceBatchKey);
-      if (key !== undefined) {
-        const cached = this.partialBatchCache.get(key);
-        if (cached) return cached;
-      }
-    }
-
-    // Create cache key from colorKey + deterministic hash of all visible IDs
-    // Using a proper hash over all IDs to avoid collisions when middle IDs differ
-    const sortedIds = Array.from(visibleIds).sort((a, b) => a - b);
-
-    // Compute a stable hash over all IDs using FNV-1a algorithm
-    let hash = 2166136261; // FNV offset basis
-    for (const id of sortedIds) {
-      hash ^= id;
-      hash = Math.imul(hash, 16777619); // FNV prime
-      hash = hash >>> 0; // Convert to unsigned 32-bit
-    }
-    const idsHash = `${sortedIds.length}:${hash.toString(16)}`;
-    // Scoped to the REQUESTING slot, not just the colour: a parent batch can
-    // own several slots at once (`:promoted`/`:remaining`, and one per X-Ray
-    // alpha group), and two slots trading id sets between frames would other-
-    // wise land on each other's cache entry — the second slot's invalidation
-    // then destroys the clone the first one just built and is drawing from.
-    const cacheKey = `${sourceBatchKey}:${idsHash}`;
-    if (this.snapshots.hydrating) return this.buckets.get(colorKey)?.batchedMesh ?? undefined; // no pieces yet: draw whole
-
-    // Check if we already have this exact partial batch cached
-    const currentCacheKey = this.partialBatchCacheKeys.get(sourceBatchKey);
-    if (currentCacheKey === cacheKey) {
-      const cached = this.partialBatchCache.get(cacheKey);
-      if (cached) {
-        // Record the epoch so subsequent frames take the sort-free fast path.
-        if (visibilityEpoch !== undefined) {
-          this.partialBatchCacheVersions.set(sourceBatchKey, visibilityEpoch);
-        }
-        return cached;
-      }
-    }
-
-    // Invalidate old cache for this colorKey if visibility changed
-    if (currentCacheKey && currentCacheKey !== cacheKey) {
-      const oldBatch = this.partialBatchCache.get(currentCacheKey);
-      if (oldBatch) {
-        destroyGpuResources(oldBatch);
-        this.partialBatchCache.delete(currentCacheKey);
-      }
-    }
-
-    // `colorKey` is the bucket key: match each piece's OWNING bucket exactly.
-    // Matching the base key (suffix "#N" stripped) pulled sibling overflow
-    // buckets' pieces in — drawn twice, wrong quantization inherited (#4832).
-    // A fragment, or a built batch its bucket has outgrown, draws only its own
-    // pieces (#9081, #9270): the bucket holds other batches' meshes too.
-    const bucket = this.buckets.get(colorKey);
-    const baseKey = this.baseColorKey(colorKey);
-    const own = this.fragmentPieces.forSlot(sourceBatchKey, colorKey);
-    // A colour-merged piece is listed under every id it holds: collect it once (#9220).
-    const pieces = new Set<MeshData>();
-    for (const expressId of visibleIds) {
-      for (const piece of this.meshDataMap.get(expressId) ?? []) {
-        if (own) own.collect(piece, pieces);
-        else if (bucket ? this.meshDataBucket.get(piece) === bucket : this.bucketBaseKey(piece) === baseKey) pieces.add(piece);
-      }
-    }
-    if (pieces.size === 0) return undefined;
-    const visibleMeshData = [...pieces];
-
-    // Drawn INSTEAD of its source batch, so it inherits the source's f32/quantized
-    // decision (#4832): the overlay built from the same source must match its depth.
-    const color = visibleMeshData[0].color;
-    const source = own ? own.batch : bucket?.batchedMesh;
-    const partialBatch = this.createBatchedMesh(visibleMeshData, color, device, pipeline, undefined,
-      inheritedQuantization(this.quantizedBatchesEnabled, source), source?.origin);
-
-    // Cache it
-    this.partialBatchCache.set(cacheKey, partialBatch);
-    this.partialBatchCacheKeys.set(sourceBatchKey, cacheKey);
-    if (visibilityEpoch !== undefined) {
-      this.partialBatchCacheVersions.set(sourceBatchKey, visibilityEpoch);
-    }
-
-    return partialBatch;
+    return getOrCreatePartialBatchInScene(this, this.partialAndOverridesBridge(), sourceBatchKey, colorKey, visibleIds, device, pipeline, visibilityEpoch);
   }
 
   // Finished-scene snapshot (scene-snapshot-lifecycle.ts).
@@ -2587,35 +2513,12 @@ export class Scene {
     device: GPUDevice,
     _pipeline: RenderPipeline
   ): void {
-    // The override set is changing — invalidate the partial-batch cache epoch so
-    // the render loop rebuilds any promotion-split sub-batches (see render loop).
-    this.colorOverrideGeneration++;
-
-    if (overrides.size === 0) {
-      this.clearColorOverrideState();
-      return;
-    }
-
-    // A caller can mutate a clash-tint tuple after this call (#5490). Keep the
-    // retained map and the uploaded table in sync by copying its values.
-    this.colorOverrides = cloneOverrides(overrides);
-    this.entityColorTable.write(device, this.colorOverrides);
-
-    // Instanced occurrences carry the override colour in their records; no-op without instanced data.
-    // The copy too: X-Ray reads it every frame and must reach the flat verdict (#13209).
-    this.setInstancedColorOverrides(this.colorOverrides);
+    setColorOverridesInScene(this, this.partialAndOverridesBridge(), overrides, device);
   }
 
   /** Clear all color overrides — instant, no batch rebuild needed. */
   clearColorOverrides(): void {
-    this.colorOverrideGeneration++;
-    this.clearColorOverrideState();
-  }
-
-  private clearColorOverrideState(): void {
-    this.colorOverrides = null;
-    this.entityColorTable.clear();
-    this.setInstancedColorOverrides(null);
+    clearColorOverridesInScene(this, this.partialAndOverridesBridge());
   }
 
   /** Monotonic counter that changes whenever the colour-override set changes.
@@ -2668,21 +2571,7 @@ export class Scene {
   private externalGpuBytesProvider: (() => number) | null = null;
   setExternalGpuBytesProvider(fn: (() => number) | null): void { this.externalGpuBytesProvider = fn; }
   getResidentGpuBytes(): ResidentGpuBytes {
-    // GPU-driven instancing: the pool's source, state and compacted tables are instanced bytes too.
-    const pool = this.instancePool.gpuBytes(); const ext = this.externalGpuBytesProvider?.() ?? 0;
-    const live = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
-    const batches = this.gpuBatches.appendTo(this.snapshots.withAllSnapshotBatches(live));
-    const sum = sumResidentGpuBytes({
-      // Evicted batches are metadata shells — their destroyed buffers still
-      // report .size, so they must be excluded from the resident sum.
-      batches: batches.filter((batch) => batch.gpuResident !== false),
-      partialBatches: this.partialBatchCache.values(),
-      meshes: this.meshes,
-      textured: this.texturedMeshes,
-      // Live templates only — freed slots are holes with destroyed buffers.
-      instanced: this.liveInstancedTemplates,
-    });
-    return (pool > 0 || ext > 0) ? { ...sum, instanced: sum.instanced + pool, batches: sum.batches + ext, total: sum.total + pool + ext } : sum;
+    return getResidentGpuBytesInScene(this, this.partialAndOverridesBridge());
   }
 
   /**

@@ -1,0 +1,8 @@
+--- a/packages/renderer/src/scene-partial-and-overrides.ts
++++ b/packages/renderer/src/scene-partial-and-overrides.ts
+@@ -157,4 +157,4 @@ export function setColorOverridesInScene(
+-  scene.colorOverrides = overrides;
++  scene.colorOverrides = bridge.deps.cloneOverrides(overrides);
+   bridge.entityColorTable.write(device, scene.colorOverrides);
+   bridge.setInstancedColorOverrides(scene.colorOverrides);
+ }

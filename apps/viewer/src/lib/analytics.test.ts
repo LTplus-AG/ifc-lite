@@ -529,7 +529,8 @@ describe('scrubEvent — noise filter + PII guard (regression)', () => {
 // assertion checked that something was present rather than what it was.
 // `currentUrl` is the raw `$current_url` the sample is captured on, for the arm
 // that keys on the page origin rather than on a URL in the message (#13763).
-type NoiseSample = { label: string; value: string; type?: string; currentUrl?: string };
+/** `synthetic`: posthog-js built the entry from a string, not a real Error. */
+type NoiseSample = { label: string; value: string; type?: string; currentUrl?: string; synthetic?: true };
 
 const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
   {
@@ -596,8 +597,10 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Unable to preload CSS for http://localhost:8123/assets/app.css',
   },
   {
-    // The explicit prefix carries the identity on a plain Error carrier.
-    label: 'vite css preload, Error-prefixed on a plain Error, from a loopback address (#13763)',
+    // The explicit prefix carries the identity on a plain Error posthog-js
+    // built from a string.
+    label: 'vite css preload, Error-prefixed on a synthetic Error, from a loopback address (#13763)',
+    synthetic: true,
     value: 'Error: Unable to preload CSS for http://127.0.0.1:8123/assets/app-BLweBx53.css',
   },
   {
@@ -616,8 +619,9 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk 12 failed.\n(error: http://localhost:3000/static/css/12.css)',
   },
   {
-    label: 'ChunkLoadError-prefixed value on a coerced type (#13763)',
+    label: 'ChunkLoadError-prefixed value on a synthetic Error (#13763)',
     type: 'Error',
+    synthetic: true,
     value: 'ChunkLoadError: Loading chunk 742 failed.\n(timeout: http://[::1]:3000/static/js/742.chunk.js)',
   },
   {
@@ -664,8 +668,9 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Unable to preload CSS for http://localhost/assets/(auth)/app.css?v=1',
   },
   {
-    label: 'webkit module script failure, TypeError-prefixed on a coerced type, on a loopback page (#13763 review)',
+    label: 'webkit module script failure, TypeError-prefixed on a synthetic Error, on a loopback page (#13763 review)',
     type: 'Error',
+    synthetic: true,
     value: 'TypeError: Importing a module script failed.',
     currentUrl: 'http://127.0.0.1:8123/',
   },
@@ -1049,6 +1054,37 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
       currentUrl: `${origin}:8123/`,
     },
   ]),
+  // A real `new Error(String(cause))` wrapper: not synthetic, so it is ours.
+  {
+    label: 'vite css preload, Error-prefixed, wrapped by a real Error (#13983 review)',
+    type: 'Error',
+    value: 'Error: Unable to preload CSS for http://localhost/app.css',
+  },
+  {
+    label: 'ChunkLoadError-prefixed value wrapped by a real Error (#13983 review)',
+    type: 'Error',
+    value: 'ChunkLoadError: Loading chunk 7 failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    label: 'webkit module script failure, TypeError-prefixed, wrapped by a real Error (#13983 review)',
+    type: 'Error',
+    value: 'TypeError: Importing a module script failed.',
+    currentUrl: 'http://localhost:8123/',
+  },
+  ...(['/\\', '\\/', '\\\\'] as const).flatMap((lead) => [
+    {
+      // A browser resolves any two leading slashes, either way round, as a
+      // protocol-relative URL.
+      label: `ChunkLoadError whose id would absorb ${lead}cdn.example.com (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading chunk 7 from ${lead}cdn.example.com/7.js, retry failed.\n(error: http://localhost/7.js)`,
+    },
+    {
+      label: `CSS ChunkLoadError whose id would absorb ${lead}cdn.example.com (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading CSS chunk 7 from ${lead}cdn.example.com/7.css, retry failed.\n(error: http://localhost/7.css)`,
+    },
+  ]),
   {
     label: 'ChunkLoadError whose id holds a combining grapheme joiner (#13983 review)',
     type: 'ChunkLoadError',
@@ -1123,10 +1159,10 @@ const CARRIERS: ReadonlyArray<{ label: string; wrap: (value: string) => string }
 
 describe('scrubEvent — the noise filter never drops on a substring', () => {
   /** An autocaptured (uncaught) exception, error-level, with no frames. */
-  const autocaptured = (value: string, type = 'Error', currentUrl?: string): CaptureEvent => ({
+  const autocaptured = (value: string, type = 'Error', currentUrl?: string, synthetic = false): CaptureEvent => ({
     event: '$exception',
     properties: {
-      $exception_list: [{ type, value, mechanism: { handled: false, synthetic: false, type: 'generic' } }],
+      $exception_list: [{ type, value, mechanism: { handled: false, synthetic, type: 'generic' } }],
       $exception_level: 'error',
       ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
     },
@@ -1152,8 +1188,8 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
   it('drops every genuine noise sample (the control for the test below)', () => {
     // Runs first on purpose: without it, the quoted-in-context test could pass
     // vacuously against a matcher that had stopped matching anything at all.
-    for (const { label, value, type, currentUrl } of DROPPED_NOISE_SAMPLES) {
-      assert.equal(scrubEvent(autocaptured(value, type, currentUrl)), null, label);
+    for (const { label, value, type, currentUrl, synthetic } of DROPPED_NOISE_SAMPLES) {
+      assert.equal(scrubEvent(autocaptured(value, type, currentUrl, synthetic)), null, label);
     }
   });
 
@@ -1168,10 +1204,10 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // can survive and still be relabelled benign, fingerprinted into someone
     // else's issue and downgraded off the error list, which buries it just as
     // effectively. Assert the classification, not just the survival.
-    for (const { label, value, type, currentUrl } of DROPPED_NOISE_SAMPLES) {
+    for (const { label, value, type, currentUrl, synthetic } of DROPPED_NOISE_SAMPLES) {
       for (const carrier of CARRIERS) {
         const where = `${label} / ${carrier.label}`;
-        const out = scrubEvent(autocaptured(carrier.wrap(value), type, currentUrl));
+        const out = scrubEvent(autocaptured(carrier.wrap(value), type, currentUrl, synthetic));
         assert.notEqual(out, null, where);
         assert.equal(out?.properties?.error_kind, undefined, where);
         assert.equal(out?.properties?.$exception_fingerprint, undefined, where);
@@ -1203,7 +1239,7 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     assert.equal(scrubEvent(chain(localCss, { type: 'TypeError', value: 'Importing a module script failed.' })), null);
   });
 
-  it('carries a prefixed identity on an entry with no type at all, and not on an application type (#13983 review)', () => {
+  it('carries a prefixed identity on an entry with no type or a string-built Error, and not on an application wrapper (#13983 review)', () => {
     // The sample tables always set a type, so the absent one is pinned here.
     const entry = (extra: Record<string, unknown>): CaptureEvent => ({
       event: '$exception',
@@ -1213,6 +1249,10 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     });
     assert.equal(scrubEvent(entry({})), null);
     assert.notEqual(scrubEvent(entry({ type: 'ModelError' })), null);
+    // A plain Error without posthog-js's `synthetic` flag still counts as one
+    // built from a string; only an explicit `synthetic: false` marks ours.
+    assert.equal(scrubEvent(entry({ type: 'Error' })), null);
+    assert.notEqual(scrubEvent(entry({ type: 'Error', mechanism: { handled: false, synthetic: false } })), null);
   });
 
   it('drops an exception list only when every entry is noise, whichever arm matches it (#13983 review)', () => {
@@ -1271,8 +1311,8 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // Same assertions as the carrier loop, different axis: these are not the
     // registered noise wrapped in text, they are values whose SHAPE resembles
     // it closely enough that a matcher vague about identity would delete them.
-    for (const { label, value, type, currentUrl } of KEPT_LOOKALIKE_SAMPLES) {
-      const out = scrubEvent(autocaptured(value, type, currentUrl));
+    for (const { label, value, type, currentUrl, synthetic } of KEPT_LOOKALIKE_SAMPLES) {
+      const out = scrubEvent(autocaptured(value, type, currentUrl, synthetic));
       assert.notEqual(out, null, label);
       assert.equal(out?.properties?.error_kind, undefined, label);
       assert.equal(out?.properties?.$exception_fingerprint, undefined, label);

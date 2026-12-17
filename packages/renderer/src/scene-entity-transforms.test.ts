@@ -252,4 +252,26 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     assert.equal(scene.setModelRotation(1, 0, [1, 0, 2]), true);
     assert.equal(scene.getModelRotation(1), null);
   });
+
+  it('reads live batchedMeshes after compact.demote replaces the array during setModelTranslation', () => {
+    const { device, pipeline } = makeMockDevice();
+    const scene = new Scene();
+    const mesh = makeMesh(60, [0, 0, 0, 1, 0, 0, 0, 1, 0], { modelIndex: 0 });
+    scene.compact = {
+      demote: () => {
+        scene.appendToBatches([mesh], device, pipeline);
+        return true;
+      },
+      noteBucketWrite() {},
+      pagedModels: () => new Set<number>(),
+      withPages: <T>(batches: T) => batches,
+    } as unknown as Scene['compact'];
+    assert.equal(scene.batchedMeshes.length, 0);
+    assert.equal(scene.setModelTranslation(0, [10, 0, 0]), true);
+    const [batch] = scene.getBatchedMeshes();
+    assert.ok(batch, 'demote must publish a rebuilt batch');
+    assert.deepEqual(batch.origin, [10, 0, 0]);
+    assert.equal(batch.bounds?.min[0], 10);
+    assert.equal(batch.bounds?.max[0], 11);
+  });
 });

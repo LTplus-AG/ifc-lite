@@ -1327,48 +1327,6 @@ export class Scene {
    *     batches are an optimisation: the geometry is still real;
    *     the IFC tombstone just means we ignore it for queries.
    */
-  private entityRemovalHost(): SceneEntityRemovalHost {
-    return {
-      deps: entityRemovalDeps, compact: this.compact, triangleCounts: this.triangleCounts,
-      appearanceController: this.appearanceController, modelTranslations: this.modelTranslations,
-      meshDataMap: this.meshDataMap, boundingBoxes: this.boundingBoxes, meshDataBucket: this.meshDataBucket,
-      texturedMeshes: this.texturedMeshes, pendingBatchKeys: this.pendingBatchKeys,
-      instancedEntityMap: this.instancedEntityMap, instancedDevice: this.instancedDevice,
-      instanceSuppression: this.instanceSuppression, instancedHidden: this.instancedHidden,
-      instancedTemplateCpu: this.instancedTemplateCpu, tombstonedTemplates: this.tombstonedTemplates,
-      instancedSelected: this.instancedSelected, instancePool: this.instancePool, instancedOverridden: this.instancedOverridden,
-      onGeometryChanged: () => this.geometryChanges.changed(), markBucketDirty: (key) => this.markBucketDirty(key),
-      bumpPickGeometryRevision: () => this.bumpPickGeometryRevision(), bumpInstancedEntityRevision: () => { this.instancedEntityRevision++; },
-      releaseTexturedMeshTexture: (mesh) => this.releaseTexturedMeshTexture(mesh), removeGpuEntity: (id) => this.removeGpuEntity(id),
-      writeInstanceFlags: (device, id, selected, hidden) => this.writeInstanceFlags(device, id, selected, hidden),
-      bumpTemplateSelectedCount: (id, delta) => this.bumpTemplateSelectedCount(id, delta),
-      removeMeshesWhere: (remove) => this.removeMeshesWhere(remove),
-    };
-  }
-
-  private entityTransformHost(): SceneEntityTransformHost {
-    return {
-      deps: entityTransformDeps, compact: this.compact, appearanceController: this.appearanceController,
-      gpuBatches: this.gpuBatches, modelTranslations: this.modelTranslations, meshDataBucket: this.meshDataBucket,
-      spatialChunking: this.spatialChunking, buckets: this.buckets, streamWork: this.streamWork,
-      meshDataMap: this.meshDataMap, texturedDevice: this.texturedDevice, texturedMeshes: this.texturedMeshes,
-      boundingBoxes: this.boundingBoxes, pendingBatchKeys: this.pendingBatchKeys,
-      instancedEntityMap: this.instancedEntityMap, instancedDevice: this.instancedDevice,
-      instancedTemplateCpu: this.instancedTemplateCpu, instancedTemplates: this.instancedTemplates,
-      instancePool: this.instancePool, instanceSuppression: this.instanceSuppression,
-      finalizeInProgress: this.finalizeInProgress, batchedMeshes: this.batchedMeshes,
-      snapshots: this.snapshots, meshes: this.meshes,
-      markBucketDirty: (key) => this.markBucketDirty(key), bucketBaseKey: (meshData) => this.bucketBaseKey(meshData),
-      baseColorKey: (key) => this.baseColorKey(key), resolveActiveBucket: (baseKey, meshData) => this.resolveActiveBucket(baseKey, meshData),
-      bumpPickGeometryRevision: () => this.bumpPickGeometryRevision(),
-      evictHighlightMeshes: (id, hydratedOnly) => this.evictHighlightMeshes(id, hydratedOnly),
-      dropAllPartialCaches: () => this.dropAllPartialCaches(), refreshPoolTemplates: (slots) => this.refreshPoolTemplates(slots),
-      sealKeyedInstancing: (modelIndex) => this.keyedInstancing.seal(this, modelIndex),
-      unionInstancedWorldAabb: (id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ) =>
-        this.unionInstancedWorldAabb(id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ),
-    };
-  }
-
   removeMeshesForEntity(expressId: number): boolean {
     return removeMeshesForEntityIn(this.entityRemovalHost(), expressId);
   }
@@ -1445,6 +1403,62 @@ export class Scene {
   /** Bulk variant of `rotateMeshesForEntity`. */
   rotateMeshesForEntities(updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
     return rotateMeshesForEntitiesIn(this.entityTransformHost(), updates, beforeWrite);
+  }
+
+  private entityRemovalHost(): SceneEntityRemovalHost {
+    return Scene.removalHostFor(this);
+  }
+
+  private static removalHostFor(owner: Scene): SceneEntityRemovalHost {
+    return {
+      deps: entityRemovalDeps,
+      get compact() { return owner.compact; },
+      triangleCounts: owner.triangleCounts,
+      get appearanceController() { return owner.appearanceController; },
+      modelTranslations: owner.modelTranslations, meshDataMap: owner.meshDataMap, boundingBoxes: owner.boundingBoxes,
+      meshDataBucket: owner.meshDataBucket, get texturedMeshes() { return owner.texturedMeshes; },
+      pendingBatchKeys: owner.pendingBatchKeys, instancedEntityMap: owner.instancedEntityMap,
+      get instancedDevice() { return owner.instancedDevice; }, instanceSuppression: owner.instanceSuppression,
+      instancedHidden: owner.instancedHidden, instancedTemplateCpu: owner.instancedTemplateCpu,
+      tombstonedTemplates: owner.tombstonedTemplates, instancedSelected: owner.instancedSelected,
+      instancePool: owner.instancePool, instancedOverridden: owner.instancedOverridden,
+      onGeometryChanged: () => owner.geometryChanges.changed(), markBucketDirty: (key) => owner.markBucketDirty(key),
+      bumpPickGeometryRevision: () => owner.bumpPickGeometryRevision(), bumpInstancedEntityRevision: () => { owner.instancedEntityRevision++; },
+      releaseTexturedMeshTexture: (mesh) => owner.releaseTexturedMeshTexture(mesh), removeGpuEntity: (id) => owner.removeGpuEntity(id),
+      writeInstanceFlags: (device, id, selected, hidden) => owner.writeInstanceFlags(device, id, selected, hidden),
+      bumpTemplateSelectedCount: (id, delta) => owner.bumpTemplateSelectedCount(id, delta),
+      removeMeshesWhere: (remove) => owner.removeMeshesWhere(remove),
+    };
+  }
+
+  private entityTransformHost(): SceneEntityTransformHost {
+    return Scene.transformHostFor(this);
+  }
+
+  private static transformHostFor(owner: Scene): SceneEntityTransformHost {
+    return {
+      deps: entityTransformDeps,
+      get compact() { return owner.compact; },
+      get appearanceController() { return owner.appearanceController; },
+      gpuBatches: owner.gpuBatches, modelTranslations: owner.modelTranslations, meshDataBucket: owner.meshDataBucket,
+      get spatialChunking() { return owner.spatialChunking; }, buckets: owner.buckets, streamWork: owner.streamWork,
+      meshDataMap: owner.meshDataMap, get texturedDevice() { return owner.texturedDevice; },
+      get texturedMeshes() { return owner.texturedMeshes; }, boundingBoxes: owner.boundingBoxes,
+      pendingBatchKeys: owner.pendingBatchKeys, instancedEntityMap: owner.instancedEntityMap,
+      get instancedDevice() { return owner.instancedDevice; }, instancedTemplateCpu: owner.instancedTemplateCpu,
+      instancedTemplates: owner.instancedTemplates, instancePool: owner.instancePool,
+      instanceSuppression: owner.instanceSuppression, get finalizeInProgress() { return owner.finalizeInProgress; },
+      get batchedMeshes() { return owner.batchedMeshes; }, snapshots: owner.snapshots,
+      get meshes() { return owner.meshes; },
+      markBucketDirty: (key) => owner.markBucketDirty(key), bucketBaseKey: (meshData) => owner.bucketBaseKey(meshData),
+      baseColorKey: (key) => owner.baseColorKey(key), resolveActiveBucket: (baseKey, meshData) => owner.resolveActiveBucket(baseKey, meshData),
+      bumpPickGeometryRevision: () => owner.bumpPickGeometryRevision(),
+      evictHighlightMeshes: (id, hydratedOnly) => owner.evictHighlightMeshes(id, hydratedOnly),
+      dropAllPartialCaches: () => owner.dropAllPartialCaches(), refreshPoolTemplates: (slots) => owner.refreshPoolTemplates(slots),
+      sealKeyedInstancing: (modelIndex) => owner.keyedInstancing.seal(owner, modelIndex),
+      unionInstancedWorldAabb: (id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ) =>
+        owner.unionInstancedWorldAabb(id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ),
+    };
   }
 
   // ─── Mesh command queue ──────────────────────────────────────────────

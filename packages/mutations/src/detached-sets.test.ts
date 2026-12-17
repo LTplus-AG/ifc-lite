@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
+import { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
 import { applyMutationsBatch } from './apply-mutations.js';
 import { prepareMutationViewMerge } from './merge-overlay-state.js';
 import { changeSetToOps } from './change-set-to-ops.js';
@@ -134,13 +135,51 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
       target.setOnDemandExtractor(() => [{ ...base[0], predefined: true }, base[1]]);
     }
     const detach = () => view.deletePropertySet(1, name, { globalId: 'good' });
-    view.restoreSetOverlay(detach().setOverlay!.before);
+    const undone = detach();
+    view.restoreSetOverlay(undone.setOverlay!.before);
+    view.setProperty(1, name, 'NewProp', 1);
     detach();
     detach();
+    expect(view.getMutationsForEntity(1).map(row => row.id)).not.toContain(undone.id);
     replay.importMutations(view.exportMutations());
     expect(replay.getForEntity(1).map(s => s.globalId)).toEqual(['bad']);
     expect(() => replay.deletePropertySet(1, name, { globalId: 'bad' })).toThrow(/predefined/);
     expect(() => replay.setProperty(1, name, 'NewProp', 1)).toThrow(/predefined/);
+  });
+
+  it('does not create a phantom set by replaying an undone detach before a member edit', () => {
+    const view = fixture();
+    const replay = fixture();
+    for (const target of [view, replay]) target.setOnDemandExtractor(() => [base[1]]);
+    const first = view.deletePropertySet(1, name, { globalId: 'good' });
+    view.restoreSetOverlay(first.setOverlay!.before);
+    view.setProperty(1, name, 'NewProp', 1);
+    view.deletePropertySet(1, name, { globalId: 'good' });
+    replay.importMutations(view.exportMutations());
+    expect(view.getForEntity(1)).toEqual([]);
+    expect(replay.getForEntity(1)).toEqual([]);
+  });
+
+  it('undoes compound edits across hidden detach rows without losing prior checkpoints', () => {
+    const view = fixture();
+    const edit = (id: number) => recordCompoundMutation(view, draft => {
+      draft.setProperty(id, name, 'Width', 10);
+      draft.setProperty(id, name, 'Height', 20);
+    });
+    const detachAndUndo = () => {
+      const selection = view.deletePropertySet(1, name, { globalId: 'bad' });
+      view.restoreSetOverlay(selection.setOverlay!.before);
+      return selection;
+    };
+    edit(2);
+    detachAndUndo();
+    edit(3);
+    const redo = detachAndUndo();
+    expect(undoRecordedMutationOperations(view, 2, () => { throw new Error('Expected compound undo'); })).toBe(4);
+    expect(view.getMutations()).toEqual([]);
+    for (const id of [2, 3]) expect(view.getForEntity(id)).toEqual(fixture().getForEntity(id));
+    view.restoreSetOverlay(redo.setOverlay!.after);
+    expect(view.getMutations().map(row => row.id)).toEqual([redo.id]);
   });
 
   it('never hides a predefined set when the extractor is installed after replay', () => {

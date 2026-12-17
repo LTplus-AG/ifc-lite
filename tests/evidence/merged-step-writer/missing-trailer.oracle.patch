@@ -1,0 +1,6 @@
+--- a/rust/export/src/merged/output.rs
++++ b/rust/export/src/merged/output.rs
+@@ -34,2 +34,3 @@
+                     body.write(out)?;
++                    out.write_all(END.as_bytes())?;
+                 }

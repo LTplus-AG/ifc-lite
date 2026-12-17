@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "The streaming path must append the STEP trailer after replaying DATA records, including when the destination accepts only seven bytes at a time (#13837).",
+  "key": "rust/export/src/merged/output.rs",
+  "mutation": "tests/evidence/merged-step-writer/missing-trailer.oracle.patch",
+  "test": "rust/export/src/merged/tests.rs"
+}

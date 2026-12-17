@@ -19,6 +19,7 @@ import { jsonResponse } from '@/test/fetch-stub.js';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { LayerRegistryClient } from '@/lib/layers/registry-client';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
 import { useLayerAutomationReview, type LayerAutomationReview } from '@/lib/layers/automation-review';
 import { computeLayerId, setProvenance } from '@ifc-lite/ifcx';
@@ -74,6 +75,7 @@ afterEach(() => {
 interface Sent { url: string; body: { candidate?: string; preview?: boolean; resolutions?: unknown[] } }
 
 interface SetupOptions {
+  listRefs?: Array<Promise<Response>>;
   /** Merge request responses by call index; an index with no entry answers 'merged'. */
   merge?: Array<Promise<Response>>;
   /** Answers of the GETs of a ref (the required-checks lookup) by call index; later ones answer without a policy. */
@@ -98,7 +100,10 @@ async function setup(options: SetupOptions = {}) {
       const planned = (options.merge ?? [held.promise])[merges.length - 1];
       return planned ?? jsonResponse({ status: 'merged', merge_layer: 'm' });
     }
-    if (url.endsWith('/refs')) { listRefsCalls++; return jsonResponse({ refs: { main: { layers: [] }, dev: { layers: [] } } }); }
+    if (url.endsWith('/refs')) {
+      const index = listRefsCalls++;
+      return options.listRefs?.[index] ?? jsonResponse({ refs: { main: { layers: [] }, dev: { layers: [] } } });
+    }
     if (/\/refs\/(main|dev)$/.test(url)) return options.getRef?.[getRefCalls++] ?? jsonResponse({ ref: 'main', layers: [] });
     return jsonResponse({ id: 'x' });
   }) as typeof globalThis.fetch;
@@ -360,4 +365,42 @@ it('retains the current registry target when an older token is refused (#13705)'
   await settle();
   assert.deepEqual(previews, ['http://registry.test/api/v1/refs/main/merge']);
   assert.equal(ui.textContent?.includes(resolve('layersPanel.registryUnavailable')), false);
+});
+
+it('drops the selected registry plan when another consumer receives a read denial (#13705)', async () => {
+  useViewerStore.setState({ collabSelfToken: 'external-denial' });
+  const t = await setup();
+  await t.release();
+  assert.ok(t.ui.querySelector(`[title="${STALE_PATH}"]`));
+  const client = LayerRegistryClient.fromCollabConfig('external-denial');
+  assert.ok(client);
+  globalThis.fetch = async () => new Response('Unauthorized', { status: 401 });
+  await act(async () => {
+    await assert.rejects(client.listLayers(), { status: 401 });
+  });
+  await settle();
+  assert.ok(t.ui.textContent?.includes(resolve('layersPanel.registryUnavailable')));
+  assert.equal(t.ui.querySelector(`[title="${STALE_PATH}"]`), null);
+  assert.equal(t.button('layersPanel.merge.previewButton')?.hasAttribute('disabled'), false,
+    'the candidate now has a usable local target');
+  assert.equal(t.listRefsCalls(), 1);
+});
+
+it('ignores a successful refs refresh after a concurrent request denies the same client (#13705)', async () => {
+  useViewerStore.setState({ collabSelfToken: 'concurrent-denial' });
+  const late = deferred<Response>();
+  const denied = deferred<Response>();
+  let commits = 0;
+  const t = await setup({ listRefs: [late.promise, denied.promise], onCommit: () => { commits++; } });
+  await t.release();
+  const refresh = t.ui.querySelector(`[aria-label="${resolve('layersPanel.merge.refreshAriaLabel')}"]`);
+  await t.press(refresh ?? undefined, 'refresh refs while the first request is pending');
+  assert.equal(t.listRefsCalls(), 2);
+  denied.resolve(new Response('Unauthorized', { status: 401 }));
+  await settle();
+  assert.ok(t.ui.textContent?.includes(resolve('layersPanel.registryUnavailable')));
+  const afterDenial = commits;
+  late.resolve(jsonResponse({ refs: { obsolete: { layers: [] } } }));
+  await settle();
+  assert.equal(commits, afterDenial, 'late refs must not trigger a registry options update');
 });

@@ -4,7 +4,7 @@
 
 import { useChanged } from '@/hooks/useChanged';
 import { claimLayerAutomationReview, subscribeLayerAutomationReview } from '@/lib/layers/automation-review';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CheckCircle2, GitMerge, RefreshCw, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -15,7 +15,7 @@ import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import type { MergeConflict, ResolutionInput, Waiver } from '@ifc-lite/merge';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
-import { LayerRegistryClient, RegistryError } from '@/lib/layers/registry-client';
+import { LayerRegistryClient } from '@/lib/layers/registry-client';
 import {
   candidateLabel,
   editedWithRemovals,
@@ -82,8 +82,14 @@ export function LayerMergeSection() {
   }), []);
 
   const registryClient = useMemo(() => LayerRegistryClient.fromCollabConfig(collabToken ?? undefined), [collabToken]);
-  const [deniedRegistryClient, setDeniedRegistryClient] = useState<LayerRegistryClient | null>(null);
-  const registryUnavailable = registryClient !== null && deniedRegistryClient === registryClient;
+  const registryUnavailable = useSyncExternalStore(
+    registryClient?.subscribeDenial ?? subscribeWithoutRegistry,
+    () => registryClient?.authorizationDenied ?? false,
+  );
+  if (useChanged([registryUnavailable, targetKey]) && registryUnavailable) {
+    setRegistryRefs([]);
+    if (targetKey.startsWith('registry:')) setTargetKey(`local:${DEFAULT_LOCAL_REF}`);
+  }
 
   const refresh = useCallback(() => getBrowserLayerStore().then(async store => {
     const refs = Object.keys(store.listRefs());
@@ -92,23 +98,18 @@ export function LayerMergeSection() {
     const isCurrentRegistry = () =>
       LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined) === registryClient;
     if (!isCurrentRegistry()) return;
-    if (registryClient && !registryUnavailable) {
+    if (registryClient && !registryClient.authorizationDenied) {
       try {
         const remote = await registryClient.listRefs();
-        if (isCurrentRegistry()) setRegistryRefs(Object.keys(remote.refs));
+        if (isCurrentRegistry() && !registryClient.authorizationDenied) setRegistryRefs(Object.keys(remote.refs));
       } catch (error) {
-        if (!isCurrentRegistry()) return;
-        if (error instanceof RegistryError && error.status === 401) {
-          setDeniedRegistryClient(registryClient);
-          setTargetKey((key) => key.startsWith('registry:') ? `local:${DEFAULT_LOCAL_REF}` : key);
-        } else {
-          console.warn('[layer merge] Registry refs unavailable', error);
-        }
+        if (!isCurrentRegistry() || registryClient.authorizationDenied) return;
+        console.warn('[layer merge] Registry refs unavailable', error);
         setRegistryRefs([]);
       }
     }
-    if (!registryClient || registryUnavailable) setRegistryRefs([]);
-  }), [registryClient, registryUnavailable]);
+    if (!registryClient) setRegistryRefs([]);
+  }), [registryClient]);
 
   useEffect(() => {
     void refresh().catch(error => console.warn('[layer merge] Refresh failed', error));
@@ -392,4 +393,8 @@ export function LayerMergeSection() {
       </div>
     </div>
   );
+}
+
+function subscribeWithoutRegistry() {
+  return () => undefined;
 }

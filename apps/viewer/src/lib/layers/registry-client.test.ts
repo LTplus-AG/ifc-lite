@@ -176,10 +176,33 @@ test('a refused registry write leaves read access available (#13705)', async () 
     },
     async () => {
       const client = new LayerRegistryClient(BASE, 'read-only');
+      let notifications = 0;
+      const unsubscribe = client.subscribeDenial(() => { notifications++; });
       await assert.rejects(client.putRef('main', { layers: [] }), { status: 401 });
+      unsubscribe();
+      assert.equal(notifications, 0);
       assert.equal(client.authorizationDenied, false);
       assert.deepEqual(await client.listRefs(), { refs: {} });
       assert.deepEqual(methods, ['PUT', 'GET']);
+    },
+  );
+});
+
+test('concurrent read refusals notify active registry subscribers once (#13705)', async () => {
+  await withMockFetch(
+    async () => new Response('', { status: 401 }),
+    async () => {
+      const client = new LayerRegistryClient(BASE);
+      const snapshots: boolean[] = [];
+      const unsubscribe = client.subscribeDenial(() => snapshots.push(client.authorizationDenied));
+      const removed = client.subscribeDenial(() => snapshots.push(false));
+      removed();
+      await Promise.all([
+        assert.rejects(client.listRefs(), { status: 401 }),
+        assert.rejects(client.listLayers(), { status: 401 }),
+      ]);
+      unsubscribe();
+      assert.deepEqual(snapshots, [true]);
     },
   );
 });

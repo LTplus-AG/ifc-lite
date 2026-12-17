@@ -76,6 +76,12 @@ export class LayerRegistryClient {
   private readonly base: string;
   private readonly token?: string;
   private denied = false;
+  private readonly denialListeners = new Set<() => void>();
+
+  readonly subscribeDenial = (listener: () => void) => {
+    this.denialListeners.add(listener);
+    return () => { this.denialListeners.delete(listener); };
+  };
 
   constructor(baseUrl: string, token?: string) {
     this.base = `${baseUrl.replace(/\/$/, '')}/api/v1`;
@@ -112,7 +118,10 @@ export class LayerRegistryClient {
     });
     if (response.status === 401) {
       // A read-only principal can receive 401 for a write and still read.
-      if (method === 'GET') this.denied = true;
+      if (method === 'GET' && !this.denied) {
+        this.denied = true;
+        for (const listener of this.denialListeners) listener();
+      }
       // Release the response without parsing or displaying an authentication error body.
       await response.body?.cancel().catch((err) => console.warn('[layer registry] Could not discard refused response', err));
       throw new RegistryError(401, 'Layer registry is unavailable.');

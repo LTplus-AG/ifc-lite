@@ -44,6 +44,7 @@ pub(super) struct CacheControl {
     offset: (f64, f64, f64),
     /// Passed on to the item: see `ItemControl::in_mapped_source`.
     mapped_source: bool,
+    share_leaf: bool,
     /// Passed on to the item: see `ItemControl::member`.
     member: Option<StructuralMemberItem>,
     state: State,
@@ -51,11 +52,12 @@ pub(super) struct CacheControl {
 
 impl CacheControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
-        Self { offset, mapped_source: false, member: None, state: State::Begin }
+        Self { offset, mapped_source: false, share_leaf: false, member: None, state: State::Begin }
     }
 
     /// See `ItemControl::in_mapped_source`.
-    pub(super) fn in_mapped_source(mut self) -> Self {
+    pub(super) fn in_mapped_source(mut self, share_leaf: bool) -> Self {
+        self.share_leaf = share_leaf;
         self.mapped_source = true;
         self
     }
@@ -80,8 +82,7 @@ impl CacheControl {
         decoder: &mut EntityDecoder) -> std::result::Result<CacheReply, ProgramError> {
         match &mut self.state {
             State::Begin => {
-                let mapped_leaf = self.mapped_source && self.member.is_none();
-                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset, mapped_leaf)));
+                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset, self.share_leaf)));
             }
             State::Child(context, control) => {
                 let step = control.execute(item, router, decoder)?;

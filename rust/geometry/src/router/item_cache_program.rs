@@ -16,21 +16,22 @@ use std::sync::Arc;
 const DIRECT_SOLID_TAG: u128 = 1u128 << 127;
 
 /// Publication capability retained by the cache controller while the item runs.
-pub(crate) struct CacheContext {
-    dedup_key: Option<u128>,
-    failure_mark: Option<usize>,
-    mapped: Option<(MappedKey, Option<Arc<Mesh>>)>,
+pub(crate) enum CacheContext {
+    Structural { key: u128, failure_mark: Option<usize> },
+    Mapped { key: MappedKey, source: Option<Arc<Mesh>> },
+    Uncached,
 }
 
 impl CacheContext {
     /// A mapped hit skips the processor. Only a clean owned constructor
     /// can be shared without losing per-occurrence diagnostics.
     pub(crate) fn retain_mapped_if(&mut self, clean: impl FnOnce() -> bool) {
-        if self.mapped.is_some() && !clean() {
-            self.mapped = None;
+        if matches!(self, Self::Mapped { .. }) && !clean() {
+            *self = Self::Uncached;
         }
     }
 }
+
 pub(crate) enum CacheAdmission {
     Hit(Mesh),
     Miss(CacheContext),
@@ -80,32 +81,25 @@ impl GeometryRouter {
                 let (mesh, rep) = (entry.0.clone(), entry.1);
                 return Ok(CacheAdmission::Hit(stamp_direct_instance(mesh, rep)));
             }
+            // #4083: snapshot this processor's failure log before building.
+            // If a racing router already claimed the same diagnostic, only
+            // records added by this item can be retracted at publication.
+            let failure_mark = self.processors.get(&item.ifc_type, self.schema)
+                .map(|p| p.bool_failure_count());
+            return Ok(CacheAdmission::Miss(CacheContext::Structural { key, failure_mark }));
         }
 
-        let mut mapped = None;
-        if let (true, None, Some(cache)) = (mapped_leaf, dedup_key, &self.item_dedup_cache) {
+        if let (true, Some(cache)) = (mapped_leaf, &self.item_dedup_cache) {
             if let Some(key) = MappedKey::new(self, item, decoder, offset_meters) {
                 let hit = cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
                 if let Some((mesh, rep)) = hit {
                     return Ok(CacheAdmission::Hit(stamp_direct_instance((*mesh).clone(), rep)));
                 }
-                mapped = Some((key, None));
+                return Ok(CacheAdmission::Miss(CacheContext::Mapped { key, source: None }));
             }
         }
 
-        // #4083 (double-count half only — see `publish_item_cache`): snapshot
-        // the item's processor's own failure log BEFORE the uncached build, so
-        // any record it adds during THIS item can be attributed to `dedup_key`
-        // and, if a racing router sharing this cache already claimed that key,
-        // retracted at publication. `None` when the item's type has no
-        // registered processor (nothing to snapshot, nothing to retract) or
-        // dedup is disabled (`dedup_key` is `None`).
-        let failure_mark = dedup_key.and_then(|_| {
-            self.processors
-                .get(&item.ifc_type, self.schema)
-                .map(|p| p.bool_failure_count())
-        });
-        Ok(CacheAdmission::Miss(CacheContext { dedup_key, failure_mark, mapped }))
+        Ok(CacheAdmission::Miss(CacheContext::Uncached))
     }
 
     /// Router-local content-hash dedup of a freshly meshed item: buildings with
@@ -123,7 +117,7 @@ impl GeometryRouter {
             return self.accept_local_item_cache_accounted(mesh);
         }
         let cached = self.get_or_cache_by_hash(mesh);
-        if let Some((_, source)) = &mut context.mapped {
+        if let CacheContext::Mapped { source, .. } = context {
             *source = Some(Arc::clone(&cached));
         }
         Ok((*cached).clone())
@@ -157,12 +151,19 @@ impl GeometryRouter {
         mesh: Mesh,
         rep: Option<u128>,
     ) -> Mesh {
-        let CacheContext { dedup_key, failure_mark, mapped } = context;
-        if let (Some((key, Some(source))), Some(cache)) = (mapped, &self.item_dedup_cache) {
-            if !source.is_empty() && !crate::kernel::budget::tripped() {
-                cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).insert(key, source, rep);
+        let Some(cache) = &self.item_dedup_cache else {
+            return stamp_direct_instance(mesh, rep);
+        };
+        let (key, failure_mark) = match context {
+            CacheContext::Structural { key, failure_mark } => (key, failure_mark),
+            CacheContext::Mapped { key, source: Some(source) } => {
+                if !source.is_empty() && !crate::kernel::budget::tripped() {
+                    cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).insert(key, source, rep);
+                }
+                return stamp_direct_instance(mesh, rep);
             }
-        }
+            _ => return stamp_direct_instance(mesh, rep),
+        };
         // If this item's processor recorded anything new, decide whether THIS
         // router keeps it: the item-dedup cache's `diagnostic_claimed` set
         // (shared with every router built from the same
@@ -175,9 +176,7 @@ impl GeometryRouter {
         // to one record. Does NOT fix the omission half — a cache HIT never
         // reaches publication at all, so it still reports zero diagnostics
         // regardless of what the warm MISS recorded.
-        if let (Some(key), Some(before), Some(cache)) =
-            (dedup_key, failure_mark, self.item_dedup_cache.as_ref())
-        {
+        if let Some(before) = failure_mark {
             if let Some(processor) = self.processor_for(&item.ifc_type) {
                 if processor.bool_failure_count() > before && !cache.claim_diagnostic(key) {
                     processor.truncate_bool_failures_to(before);
@@ -194,17 +193,15 @@ impl GeometryRouter {
         //    wrong (uncut) mesh to later identical booleans in a fresh-budget
         //    element (`budget::begin_element()` resets per element). Correctness of
         //    the cut wins over deduping a degraded result. (#1257 review P1.)
-        if let (Some(key), Some(cache)) = (dedup_key, self.item_dedup_cache.as_ref()) {
-            if !mesh.positions.is_empty() && !crate::kernel::budget::tripped() {
-                // Clone into the Arc BEFORE locking: a mesh deep-copy inside the
-                // single-Mutex critical section serializes the pool on every miss.
-                let cached = Arc::new((mesh.clone(), rep));
-                cache
-                    .meshes
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(key, cached);
-            }
+        if !mesh.positions.is_empty() && !crate::kernel::budget::tripped() {
+            // Clone into the Arc BEFORE locking: a mesh deep-copy inside the
+            // single-Mutex critical section serializes the pool on every miss.
+            let cached = Arc::new((mesh.clone(), rep));
+            cache
+                .meshes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, cached);
         }
         stamp_direct_instance(mesh, rep)
     }

@@ -76,3 +76,45 @@ fn issue_8875_real_archicad_model_has_gross_hosts() {
     assert!(gross_volume > net_volume + 0.01, "gross model recovers removed volume");
     eprintln!("#8875 Archicad: {changed} changed mesh records; net={net_volume} m³, gross={gross_volume} m³");
 }
+
+/// #13915: two occurrences of a common source. Only the first host has
+/// IfcRelVoidsElement relationships, only the second has an occurrence style.
+#[test]
+fn issue_13915_mapped_walls_keep_occurrence_cuts_and_colours() {
+    use ifc_lite_core::IfcType;
+    use ifc_lite_processing::style::default_color_for_type;
+
+    let content = IFC.replace("'SweptSolid',(#26)", "'MappedRepresentation',(#134)")
+        .replace("ENDSEC;\nEND-ISO", r#"#130=IFCBLOCK(#5,4.,0.2,3.);
+#131=IFCSHAPEREPRESENTATION(#7,'Body','CSG',(#130));
+#132=IFCREPRESENTATIONMAP(#5,#131);
+#133=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);
+#134=IFCMAPPEDITEM(#132,#133);
+#135=IFCCARTESIANPOINT((10.,0.,0.));
+#136=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#135,1.,$);
+#137=IFCMAPPEDITEM(#132,#136);
+#138=IFCSHAPEREPRESENTATION(#7,'Body','MappedRepresentation',(#137));
+#139=IFCPRODUCTDEFINITIONSHAPE($,$,(#138));
+#140=IFCWALL('0000000000000000000W2',$,'Uncut',$,$,#29,#139,$);
+#141=IFCCOLOURRGB($,0.25,0.5,0.75);
+#142=IFCSURFACESTYLESHADING(#141);
+#143=IFCSURFACESTYLE('Blue',.BOTH.,(#142));
+#144=IFCPRESENTATIONSTYLEASSIGNMENT((#143));
+#145=IFCSTYLEDITEM(#137,(#144),$);
+ENDSEC;
+END-ISO"#);
+    let request = ProcessingRequest::full_pass();
+    let net = process(content.as_bytes(), &request, &mut ());
+    let gross = process(content.as_bytes(), &request.skip_voids(true), &mut ());
+    assert!((volume(&gross, 30) - 2.4).abs() < 1e-5);
+    assert!(volume(&net, 30) < 2.2);
+    assert!((volume(&net, 140) - 2.4).abs() < 1e-5);
+    let wall = default_color_for_type(IfcType::IfcWall).to_array();
+    for mesh in &net.meshes {
+        match mesh.express_id {
+            30 => assert_eq!(mesh.color, wall),
+            140 => assert_eq!(mesh.color, [0.25, 0.5, 0.75, 1.]),
+            _ => {}
+        }
+    }
+}

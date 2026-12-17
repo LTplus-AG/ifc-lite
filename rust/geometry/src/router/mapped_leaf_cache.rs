@@ -17,7 +17,7 @@ const MAX_ENTRIES: usize = 2048;
 const MAX_ITEM_BYTES: u64 = MAX_BYTES / 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(in crate::router) struct MappedKey {
+pub(crate) struct MappedKey {
     item: u32,
     quality: TessellationQuality,
     strict: bool,

@@ -145,10 +145,12 @@ fn issue_13915_mapped_host_shares_only_the_uncut_source_in_the_same_frame() {
                 let product = decoder.decode_by_id(id).unwrap();
                 let mut router = GeometryRouter::new();
                 router.enable_content_dedup_shared(cache.clone());
-                let styled = router.process_element_with_styled_submeshes_and_voids(
-                    &product, &mut decoder, &voids,
-                ).unwrap();
-                let [(sub, chain)] = styled.iter().collect::<Vec<_>>()[..] else { panic!("one wall") };
+                let styled = if id == 30 {
+                    router.process_element_with_styled_submeshes_and_voids(&product, &mut decoder, &voids)
+                } else {
+                    router.process_element_with_styled_submeshes_textured(&product, &mut decoder, &Default::default())
+                }.unwrap();
+                let [(sub, chain)] = styled.iter().collect::<Vec<_>>()[..] else { panic!("expected one wall #{id}") };
                 assert_eq!(chain, &[if id == 30 { 134 } else { 137 }]);
                 let volume = signed_volume(&sub.mesh.positions, &sub.mesh.indices).abs();
                 let expected = if id == 30 { 2.16 } else { 2.4 };

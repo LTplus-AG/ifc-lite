@@ -137,7 +137,8 @@ mod tests {
         }
         let hot = cache.get(&key(0)).unwrap().0;
         cache.insert(key(8), source(MAX_ITEM_BYTES), None);
-        assert!(Arc::ptr_eq(&hot, &cache.get(&key(0)).unwrap().0));
+        // Observe without another hit. Its second chance has been spent.
+        assert!(Arc::ptr_eq(&hot, &cache.entries[&key(0)].mesh));
         assert!(cache.get(&key(1)).is_none(), "evict the one-off first");
         let bytes = cache.bytes;
         cache.insert(key(8), source(12), None);
@@ -151,6 +152,7 @@ mod tests {
             cache.insert(key(id), source(12), None);
         }
         assert_eq!(cache.entries.len(), MAX_ENTRIES);
+        assert!(cache.get(&key(0)).is_none(), "a cold part eventually leaves");
         assert!(cache.get(&key(10)).is_none());
         assert_eq!(cache.bytes, MAX_ENTRIES as u64 * 12);
     }

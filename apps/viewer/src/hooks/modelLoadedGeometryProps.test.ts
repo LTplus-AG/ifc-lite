@@ -265,8 +265,10 @@ describe('geometryProcessingStallPhase (#4902)', () => {
  * `@/test/strip-comments.ts` for why both views exist and why it is a
  * TypeScript parse rather than a lexical scan.
  */
-const loaderPath = fileURLToPath(new URL('./useIfcLoader.ts', import.meta.url));
-const loader = stripSource(readFileSync(loaderPath, 'utf8'), loaderPath);
+// `loadFile`'s stream loop and streamed finalize moved to ingest/ (module-size budget): read as one text, offsets shared.
+const loaderParts = ['./useIfcLoader.ts', './ingest/geometryStreamLoop.ts', './ingest/streamedModelFinalize.ts']
+  .map((rel) => fileURLToPath(new URL(rel, import.meta.url))).map((path) => stripSource(readFileSync(path, 'utf8'), path));
+const loader = { code: loaderParts.map((part) => part.code).join('\n'), masked: loaderParts.map((part) => part.masked).join('\n') };
 /**
  * The argument list of ONE `captureModelLoaded(…)` call in `useIfcLoader.ts` —
  * a balanced-paren extraction, located by an `anchor` that must appear exactly

@@ -20,7 +20,7 @@ npx @ifc-lite/cli info model.ifc
 
 Give each report, model and sidecar its own path. The CLI refuses an output that would overwrite an input, including through a symlink or hard link. This includes implicit outputs such as LOD1 metadata and the orphan rows from `rekey`. Choose a separate destination even when editing a model with `mutate`, `storey`, `georef` or `flow run`. Saving writes a new model and can change the original encoding or discard data from an IFCZIP archive.
 
-Some workflows deliberately update a file in place. `schedule --save` can replace the loaded `--spec`, but must leave the IFC model intact. `ext sign --force` can replace the input bundle. Neither `ext pack` nor `ext sign` can overwrite the signing key. `bcf add-comment` can save back to the same BCF file. With `diff --by-content`, an identity map or lineage file can be read and updated using the corresponding input and output flags. Keep identity and lineage in separate files.
+Some workflows deliberately update a file in place. `schedule --save` can replace the loaded `--spec`, but must leave the IFC model intact. `ext sign --force` can replace the input bundle. Neither `ext pack` nor `ext sign` can overwrite the signing key or a file loaded from the bundle directory. `bcf add-comment` can save back to the same BCF file. With `diff --by-content`, an identity map or lineage file can be read and updated using the corresponding input and output flags. Keep identity and lineage in separate files.
 
 ## Quick Start
 

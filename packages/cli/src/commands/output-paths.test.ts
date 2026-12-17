@@ -179,6 +179,14 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     }
   });
 
+  it.each(['report.', 'report '])('matches the writer for pending %j', (name) => {
+    const first = join(dir, 'report');
+    const second = join(dir, name);
+    const same = isSameFile(first, second);
+    writeFileSync(first, 'report');
+    expect(same).toBe(existsSync(second));
+  });
+
   it('uses the destination filesystem’s Unicode normalization rules for pending sidecars', () => {
     const first = join(dir, 'é.json');
     const second = join(dir, 'e\u0301.json');

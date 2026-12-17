@@ -131,6 +131,18 @@ describe('ifc-lite ext verify', () => {
     expect(await readFile(key.priv)).toEqual(original);
   });
 
+  it.each([extPackCommand, extSignCommand])('protects files loaded from a source directory (#13789) %s', async (run) => {
+    const src = await scaffold();
+    const key = await keypair('alice');
+    const manifest = join(src, 'manifest.json');
+    const original = await readFile(manifest);
+    const out = join(dir, 'overwrite.iflx');
+    await link(manifest, out);
+    await expect(run([src, '--key', key.priv, '--out', out, '--force'])).rejects.toThrow(ExitCalled);
+    expect(stderr).toContain('would overwrite the input file');
+    expect(await readFile(manifest)).toEqual(original);
+  });
+
   it('allows explicit in-place signing of a packed bundle (#13789)', async () => {
     const src = await scaffold();
     const key = await keypair('alice');

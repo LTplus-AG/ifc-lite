@@ -26,7 +26,10 @@ export function isSameFile(a: string, b: string): boolean {
   const secondName = basename(right);
   // Cheap rejection only for ASCII. Filesystems may fold Unicode case or
   // canonical equivalents differently from JavaScript (#13789).
-  if (/^\p{ASCII}*$/u.test(firstName + secondName) && firstName.toLowerCase() !== secondName.toLowerCase()) return false;
+  // Windows path handling can also depend on trailing dots or spaces.
+  const windowsSuffix = process.platform === 'win32' && (/[. ]$/.test(firstName) || /[. ]$/.test(secondName));
+  if (!windowsSuffix && /^\p{ASCII}*$/u.test(firstName + secondName)
+    && firstName.toLowerCase() !== secondName.toLowerCase()) return false;
   const parent = dirname(left);
   if (parent !== dirname(right)) {
     const first = identity(parent);

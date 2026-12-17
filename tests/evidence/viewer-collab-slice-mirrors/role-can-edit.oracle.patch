@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/store/slices/collabSlice.mirrors.ts
++++ b/apps/viewer/src/store/slices/collabSlice.mirrors.ts
+@@ -25,5 +25,5 @@ import type { CollabRole, CollabSessionRuntime } from './collabSlice.types.js';
+  */
+ export function roleCanEdit(role: CollabRole | null): boolean {
+   if (role === null) return true;
+-  return role === 'admin';
++  return role === 'editor' || role === 'admin';
+ }

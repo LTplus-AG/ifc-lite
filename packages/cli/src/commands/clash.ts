@@ -13,6 +13,7 @@
  * flat CSV table with both elements' GlobalIds per row (--csv, #3944).
  */
 
+import { localModelPath } from '../model-input.js';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createHeadlessContext } from '../loader.js';
@@ -249,7 +250,7 @@ export async function clashCommand(args: string[]): Promise<void> {
   // successful run would replace the IFC with CSV bytes. Refuse any output that
   // is the input file, by path or through a link.
   for (const [flag, out] of [['--csv', csvPath], ['--bcf', bcfPath]] as const) {
-    if (out && isSameFile(out, filePath)) {
+    if (out && localModelPath(filePath) && isSameFile(out, filePath)) {
       fatal(`${flag} ${out} is the input model; pass a different output path (did you forget <file.ifc>?)`);
     }
   }

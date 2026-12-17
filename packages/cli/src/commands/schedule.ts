@@ -45,6 +45,7 @@
  * without `--group-by` it emits only the grand total.
  */
 
+import { localModelPath } from '../model-input.js';
 import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, printJson, positionals } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
@@ -217,7 +218,7 @@ export async function scheduleCommand(args: string[]): Promise<void> {
   // front, same as every other flag) but the file is written only once this
   // run has actually succeeded — see below.
   const savePath = getFlag(args, '--save');
-  guardOutputs([filePath], { '--save': savePath });
+  guardOutputs([localModelPath(filePath)], { '--save': savePath });
 
   const { bim } = await createReadContext(filePath);
 

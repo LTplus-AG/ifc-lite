@@ -11,7 +11,7 @@
 
 import { unwrapIfcZipView } from '@ifc-lite/parser';
 import { fatal } from '../output.js';
-import { ModelInputError, openModelInput } from '../model-input.js';
+import { localModelPath, ModelInputError, openModelInput } from '../model-input.js';
 import { guardOutputs, isSameFile } from '../same-file.js';
 
 /**
@@ -51,7 +51,7 @@ export function refuseOverwritingAnInput(options: {
       ['base model', options.basePath],
       ['head model', options.headPath],
     ] as const) {
-      if (!isSameFile(target, input)) continue;
+      if (!localModelPath(input) || !isSameFile(target, input)) continue;
       fatal(
         `${flag} ${target} is the ${label} (${input}). ` +
           'Writing there would overwrite the input file.',

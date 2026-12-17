@@ -10,6 +10,7 @@
  * `georef-doctor.ts`.
  */
 
+import { localModelPath } from '../model-input.js';
 import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { extractGeoreferencingOnDemand, parseModel } from '@ifc-lite/parser';
@@ -120,7 +121,7 @@ async function writeCommand(action: 'set' | 'update' | 'remove', args: string[])
   const file = singleFile(parsed.positionals, `ifc-lite georef ${action} <file.ifc> --out F ...`);
   const out = parsed.values.get('--out');
   if (!out) throw new GeorefUsageError(`georef ${action} writes a new file: pass --out F`);
-  guardOutputs([file], { '--out': out });
+  guardOutputs([localModelPath(file)], { '--out': out });
   const input = georefInputFromArgs(parsed);
 
   const { bim, store } = await createHeadlessContext(file);

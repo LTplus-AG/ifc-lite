@@ -35,7 +35,7 @@ import { buildSubset, parseStep, selectSubsetSeeds, serializeSubset } from '@ifc
 import { detectSchemaVersion, parseSourceHeader } from '@ifc-lite/parser';
 import { fatal, getFlag, getAllFlags, hasFlag, routeConsoleDiagnosticsToStderr } from '../output.js';
 import { logger } from '../logger.js';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 
 // ── Geometry triage ─────────────────────────────────────────────────────────
 
@@ -135,7 +135,7 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
   const outPath = getFlag(args, '--out');
   const detect = hasFlag(args, '--detect');
   const report = hasFlag(args, '--report');
-  if (!(detect && report)) guardOutputs([filePath], { '--out': outPath });
+  if (!(detect && report)) guardOutputs([localModelPath(filePath)], { '--out': outPath });
   const input = await readModelInput(filePath);
   const buf = Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength);
   if (buf.length >= bufferConstants.MAX_STRING_LENGTH) {

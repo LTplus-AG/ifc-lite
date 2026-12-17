@@ -13,7 +13,7 @@ import { writeFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { generateLod0, generateLod1 } from '@ifc-lite/export';
 import { getFlag, hasFlag, fatal, printJson, writeOutput, routeConsoleDiagnosticsToStderr, positionals } from '../output.js';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 
 type LodLevel = '0' | '1';
 
@@ -49,7 +49,7 @@ export async function lodCommand(args: string[]): Promise<void> {
   const jsonOutput = hasFlag(args, '--json');
 
   const resolvedMetaPath = level === '1' && outPath ? metaPath ?? inferMetaPath(outPath) : undefined;
-  guardOutputs([filePath], { '--out': outPath, '--meta': resolvedMetaPath });
+  guardOutputs([localModelPath(filePath)], { '--out': outPath, '--meta': resolvedMetaPath });
   const input = (await readModelInput(filePath)).bytes;
   const bytes = input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength) as ArrayBuffer;
 

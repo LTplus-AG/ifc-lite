@@ -51,6 +51,20 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     rmSync(dir, { force: true, recursive: true });
   });
 
+  it('leaves OCI model names to the registry reader while guarding local sidecars', async () => {
+    // Invalid repository casing forces a deterministic error before network I/O.
+    const ref = 'oci://registry.example/Model';
+    const local = 'oci:/registry.example/Model';
+    await expect(lodCommand([ref, '--level', '0', '--out', local])).rejects.toThrow('refused');
+    expect(stderr).toContain('INVALID_REFERENCE');
+    expect(stderr).not.toContain('overwrite');
+    expect(() => refuseOverwritingAnInput({ basePath: ref, headPath: input, identityOut: local })).not.toThrow();
+    expect(() => refuseOverwritingAnInput({ basePath: ref, headPath: input, identityOut: linked })).toThrow('refused');
+    expect(() => refuseOverwritingAnInput({ basePath: ref, headPath: input, lineageIn: ref, identityOut: local })).toThrow('refused');
+    await expect(lodCommand([ref, '--out', local, '--meta', local])).rejects.toThrow('refused');
+    expect(stderr).toContain('--out and --meta must have different output paths');
+  });
+
   it.each(['IFC2X3', 'IFC4', 'IFC4X3'])('rejects same-file %s conversion before opening even a missing input', async schema => {
     const missing = join(dir, 'missing.ifc');
     await expect(convertCommand([missing, '--schema', schema, '--out', missing])).rejects.toThrow('refused');

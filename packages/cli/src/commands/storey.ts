@@ -10,6 +10,7 @@
  * stairs refit; every refusal is reported before anything is written.
  */
 
+import { localModelPath } from '../model-input.js';
 import { guardOutputs } from '../same-file.js';
 import { storeyElementId, storeyTopConstraint } from './storey-constraint.js';
 import { writeFile } from 'node:fs/promises';
@@ -113,7 +114,7 @@ export async function storeyCommand(args: string[]): Promise<void> {
   const outProblem = checkOutFlag(args);
   if (outProblem) refuse(outProblem);
   const out = flagValue(args, '--out');
-  if (action === 'list' || !dryRun) guardOutputs([filePath], { '--out': out }, refuse);
+  if (action === 'list' || !dryRun) guardOutputs([localModelPath(filePath)], { '--out': out }, refuse);
   const { bim, store, backend } = await createHeadlessContext(filePath!);
   // The CLI's headless backend holds one model under its fixed id.
   const modelId = 'default';

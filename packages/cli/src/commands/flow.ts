@@ -66,7 +66,7 @@ import {
 import { aiNodes, AI_FEATURE, FLOW_AI_BUDGET } from '@ifc-lite/flow-nodes/ai';
 import { createRootBudget, restoreRootBudget } from '@ifc-lite/ai';
 import { createHeadlessContext } from '../loader.js';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 import { createCliAiService } from './flow-ai.js';
 import { flowAiConfig } from '@ifc-lite/ai/chat-completions';
 import { sourceDigestOf } from '@ifc-lite/flow/checkpoint-file';
@@ -296,7 +296,7 @@ export async function flowCommand(args: string[]): Promise<void> {
     '--next-checkpoint': sub === 'resume' && reviewsAhead ? nextCheckpoint : undefined,
     '--out': out, '--tracking': hasFlag(args, '--no-tracking') ? undefined : resolve(trackingPath),
   };
-  guardOutputs([graphPath, modelPath], destinations);
+  guardOutputs([graphPath, localModelPath(modelPath)], destinations);
   // Even without another pause, resume must reject conflicting journal flags
   // before consuming approval (#7039). The unused path cannot overwrite inputs.
   if (sub === 'resume' && !reviewsAhead && nextCheckpoint) guardOutputs([], { ...destinations, '--next-checkpoint': nextCheckpoint });

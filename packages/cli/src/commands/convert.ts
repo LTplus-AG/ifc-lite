@@ -11,7 +11,7 @@
 
 import { guardOutputs, isSameFile } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
-import { readModelInput } from '../model-input.js';
+import { localModelPath, readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
 import {
@@ -55,7 +55,7 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   const jsonOutput = hasFlag(args, '--json');
   const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;
-  const local = !filePath.startsWith('oci://');
+  const local = localModelPath(filePath) !== undefined;
   // Only IFC5 can be a byte-preserving pass-through. Every other target
   // can reject an alias before reading a potentially large model.
   if (local && targetSchemaVersion !== 'IFC5') guardOutputs([filePath], { '--out': outPath });

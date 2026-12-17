@@ -21,6 +21,7 @@
  * same two functions directly. See `docs/guide/exporting.md`.
  */
 
+import { localModelPath } from '../model-input.js';
 import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { EntityNode } from '@ifc-lite/query';
@@ -88,7 +89,7 @@ export async function anonymizeCommand(args: string[]): Promise<void> {
   }
 
   const guidMapPath = getFlag(args, '--guid-map');
-  guardOutputs([filePath], { '--out': outPath, '--guid-map': guidMapPath });
+  guardOutputs([localModelPath(filePath)], { '--out': outPath, '--guid-map': guidMapPath });
   const { bim, store } = await createHeadlessContext(filePath);
 
   // ── Seed selection — every selector is unioned, and each fails loudly on

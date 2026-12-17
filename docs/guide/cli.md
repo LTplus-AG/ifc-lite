@@ -18,7 +18,7 @@ npx @ifc-lite/cli info model.ifc
 
 ## Choosing output files
 
-Give each report, model and sidecar its own path. The CLI refuses an output that would overwrite an input, including through a symlink or hard link. This includes implicit outputs such as LOD1 metadata and the orphan rows from `rekey`. Choose a separate destination even when editing a model with `mutate`, `storey`, `georef` or `flow run`. Saving writes a new model and can change the original encoding or discard data from an IFCZIP archive.
+Give each report, model and sidecar its own path. A model pulled from an `oci://` reference has no local input path. The CLI still checks local files and sidecars against each other. The CLI refuses an output that would overwrite an input, including through a symlink or hard link. This includes implicit outputs such as LOD1 metadata and the orphan rows from `rekey`. Choose a separate destination even when editing a model with `mutate`, `storey`, `georef` or `flow run`. Saving writes a new model and can change the original encoding or discard data from an IFCZIP archive.
 
 On volumes that generate DOS short names, avoid output names such as `LONGFI~1.IFC` alongside long filenames with matching DOS extensions. The CLI refuses ambiguous pairs because the short name assigned at creation depends on other directory entries.
 

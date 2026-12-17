@@ -22,8 +22,9 @@ export interface ModelInput {
   name: string;
 }
 
-function isOciReference(arg: string): boolean {
-  return arg.startsWith('oci://');
+/** Only a local model can alias an output. Sidecars are always local paths. */
+export function localModelPath(arg: string | undefined): string | undefined {
+  return arg?.startsWith('oci://') ? undefined : arg;
 }
 
 /**
@@ -32,7 +33,7 @@ function isOciReference(arg: string): boolean {
  * {@link ModelInputError} with a message ready for the user.
  */
 export async function openModelInput(arg: string): Promise<ModelInput> {
-  if (isOciReference(arg)) {
+  if (localModelPath(arg) === undefined) {
     const { bytes, name } = await openOciModel(arg);
     return { bytes, label: arg, name };
   }

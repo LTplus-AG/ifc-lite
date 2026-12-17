@@ -78,8 +78,8 @@ export function ensureCapturableStack(err: unknown): unknown {
   // V8 only: drops this function's own frame so the top of the synthesized
   // stack is the real caller. A no-op (and harmless) everywhere else — those
   // engines already excluded native-call frames from `new Error()`'s capture.
-  const capture = (Error as unknown as { captureStackTrace?: (target: object, ctor: unknown) => void }).captureStackTrace;
-  if (typeof capture === 'function') capture(withStack, ensureCapturableStack);
+  const capture: unknown = Reflect.get(Error, 'captureStackTrace');
+  if (typeof capture === 'function') Reflect.apply(capture, Error, [withStack, ensureCapturableStack]);
   return withStack;
 }
 

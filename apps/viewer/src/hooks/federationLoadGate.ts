@@ -44,8 +44,8 @@ const COST_PER_FILE_MULTIPLIER = 4;
 
 function getDeviceMemoryGB(): number {
   if (typeof navigator === 'undefined') return 8;
-  const dm = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
-  return typeof dm === 'number' && dm > 0 ? dm : 8;
+  const dm: unknown = Reflect.get(navigator, 'deviceMemory');
+  return typeof dm === 'number' && Number.isFinite(dm) && dm > 0 ? dm : 8;
 }
 
 function getAvailableBudgetMB(): number {

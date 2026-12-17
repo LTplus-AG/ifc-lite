@@ -10,6 +10,7 @@
 import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 import type { IfcLiteBridge } from './ifc-lite-bridge.js';
 import type { CoordinateHandler } from './coordinate-handler.js';
+import { claimHeldSource, trackHeldSource, untrackHeldSource } from './held-source.js';
 import type { GridAxis, MeshData } from './types.js';
 import {
   convertMeshCollectionToBatch,
@@ -119,17 +120,9 @@ export async function* processStreamingBytes(
   // than once per call (wasm-bindgen copies a `data` argument on every call).
   // The pre-pass reads the installed file, so wasm never holds two copies, and
   // it keeps the file installed; installing first also means the setter's
-  // diagnostics reset cannot erase the pre-pass report. A build without these
-  // calls keeps the per-call copy, and so does a stream that finds a file
-  // already held: that one is someone else's.
-  let held = typeof api.setSourceBytes === 'function'
-    && typeof api.buildPrePassOnceFromSource === 'function'
-    && typeof api.processGeometryBatchFromSource === 'function'
-    && typeof api.contentGeneration === 'function'
-    && typeof api.sourceToken === 'function'
-    && typeof api.releaseSourceBytes === 'function'
-    && typeof api.hasSourceBytes === 'function'
-    && !api.hasSourceBytes();
+  // diagnostics reset cannot erase the pre-pass report. `claimHeldSource`
+  // decides whether this stream may hold its file at all (`held-source.ts`).
+  let held = claimHeldSource(api, buffer.byteLength);
   // The content generation after this stream's pre-pass, and the identity of the
   // file it installed. Either moving means someone else changed what a batch
   // would read.
@@ -141,9 +134,13 @@ export async function* processStreamingBytes(
   // finishes stay until `finally`, exactly as before, because another load may
   // be meshing against them. The token makes wasm drop it only while it is
   // still the file this stream installed.
+  // A later stream calls this too, through `claimHeldSource`, while this one
+  // is suspended.
   const releaseHeldFile = () => {
-    if (held) api.releaseSourceBytes(token);
+    untrackHeldSource(releaseHeldFile);
+    if (!held) return;
     held = false;
+    api.releaseSourceBytes(token);
   };
   // try/finally releases the pre-pass cache on every exit: metadata setup throw,
   // totalJobs===0 early return, a streaming throw, or consumer abandonment.
@@ -151,6 +148,7 @@ export async function* processStreamingBytes(
     if (held) {
       api.setSourceBytes(buffer);
       token = api.sourceToken();
+      trackHeldSource(releaseHeldFile);
     }
     const prePass = buildPrePassWithFinishes(api, buffer, held);
     if (held) generation = api.contentGeneration();
@@ -221,6 +219,7 @@ export async function* processStreamingBytes(
     releaseHeldFile();
     yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
   } finally {
+    untrackHeldSource(releaseHeldFile);
     api.clearPrePassCache?.();
   }
 }

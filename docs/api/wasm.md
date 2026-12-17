@@ -418,7 +418,9 @@ its own prepass, and compares it before each `*FromSource` batch. A different
 value means someone else replaced or dropped that source or its index; it says
 nothing about who now owns the installed content. The main-thread
 `processStreamingBytes` path uses it to fall back to the `data`-taking batch
-(#13914).
+(#13914). That path holds a file only while no other stream does and the wasm
+heap has room for several copies; a new stream hands back a suspended
+stream's file before marshalling its own, and both then copy per call.
 
 `buildPrePassOnceFromSource()` is `buildPrePassOnce` over the file
 `setSourceBytes` holds, so a holder never puts a second copy of it in wasm.

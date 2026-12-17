@@ -31,15 +31,21 @@ moved since its own install.
 **Lessons.**
 
 - **The saving scales with file size times batch count.** The copy is a
-  memcpy, so it only shows once the file is large. The pre-pass still takes
-  its own transient copy.
+  memcpy, so it only shows once the file is large.
 - **A held source must replace a copy, never add one.** The wasm heap never
   shrinks, and wasm32 caps it at 4 GiB. Holding the file while the pre-pass
   marshalled its own copy needed two at once, and trapped under heap pressure
   where base fit. Running the pre-pass over the held file
-  (`buildPrePassOnceFromSource`) keeps the peak at one copy; only an unrelated
-  whole-file allocation on the same `IfcAPI` while the file is held, such as
-  a parser scan, can still need one more block.
+  (`buildPrePassOnceFromSource`) keeps one stream's peak at one copy.
+- **A held file occupies heap while its stream is suspended.** Base had no
+  file in wasm between calls. A second stream's copy, a direct pre-pass, or
+  a load on another `IfcAPI` (they all share one heap) trapped under pressure
+  where base fit. Per-`IfcAPI` checks cannot see this.
+  - **What works:** one holder per wasm instance. A new stream hands back a
+    suspended stream's file by its token before it marshals its own input,
+    and then both copy per call, as base did. A stream also holds only while
+    the ungrown wasm32 heap has room for several copies of the file
+    (`held-source.ts`); under pressure it copies per call from the start.
 - **A source held across yields needs a generation check.** `getApi()` hands
   out the same `IfcAPI`, so any other load or caller can replace or clear the
   content between two batches. A JS-side owner record cannot see a direct

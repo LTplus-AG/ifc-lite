@@ -10,11 +10,13 @@
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import tailwind from '@tailwindcss/postcss';
-import postcss, { type Rule as CssRule } from 'postcss';
+import postcss, { type Root, type Rule as CssRule } from 'postcss';
+import { chromium, type Browser } from 'playwright-core';
+import { contrastLaunchOptions, contrastSkipReason, resolveHostContrastBrowser } from '@/test/contrast/browser-resolution';
 import { EntityTableBuilder, StringTable } from '@ifc-lite/data';
 import { emptyFilterGroup, Rule } from '@ifc-lite/rules';
 import { cleanup, click, press, render, waitFor } from '@/test/render';
@@ -56,61 +58,104 @@ function hasGutterColor(rule: CssRule, gutter: string): boolean {
   );
 }
 
-// Even unused fallbacks participate in a custom property's dependency cycle.
-function dependsOnSelf(name: string, variables: ReadonlyMap<string, string>): boolean {
-  const pending = new Set([name]);
-  for (const property of pending) {
-    const value = variables.get(property) ?? '';
-    for (const [, dependency] of value.matchAll(/\bvar\(\s*(--[\w-]+)/g)) {
-      if (dependency === name) return true;
-      pending.add(dependency);
+function unconditionalRootVariables(css: Root, html: HTMLElement): Map<string, string> {
+  const variables = new Map<string, string>();
+  css.walkRules((rule) => {
+    for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
+      if (parent.type === 'atrule' && parent.name !== 'layer') return;
     }
-  }
-  return false;
+    if (!rule.selectors.some((selector) =>
+      /^(?::root|html\b|\.dark\b|\[data-theme)/.test(selector) && html.matches(selector),
+    )) return;
+    for (const node of rule.nodes) {
+      if (node.type === 'decl' && node.prop.startsWith('--')) variables.set(node.prop, node.value);
+    }
+  });
+  return variables;
 }
 
-// Resolve the viewer's color expressions, including nested functions and comma-separated fallbacks.
-function resolvesColor(value: string, variables: ReadonlyMap<string, string>): boolean {
-  if (!value.trim()) return false;
-  const references = /\bvar\(\s*(--[\w-]+)\s*/g;
+const hostBrowser = resolveHostContrastBrowser(process.env);
+const browserOptions = { skip: contrastSkipReason(hostBrowser, process.env) };
+let browser: Browser | undefined;
+after(async () => { await browser?.close(); });
+
+// Use a blank document so only declarations selected from the compiled stylesheet
+// can resolve. Chromium handles alias cycles, nested fallbacks and CSS Color syntax.
+async function invalidColors(variables: Map<string, string>, expressions: string[]): Promise<string[]> {
+  browser ??= await chromium.launch({ headless: true, ...contrastLaunchOptions(hostBrowser) });
+  const page = await browser.newPage();
+  try {
+    return await page.evaluate(({ entries, expressions }) => {
+      const root = document.documentElement;
+      for (const [name, value] of entries) root.style.setProperty(name, value);
+      const computed = getComputedStyle(root);
+      return expressions.filter((expression) => {
+        root.style.setProperty('--probe-color', expression);
+        const color = computed.getPropertyValue('--probe-color').trim();
+        return !color || !CSS.supports('color', color);
+      });
+    }, { entries: [...variables], expressions });
+  } finally {
+    await page.close();
+  }
+}
+
+// Extract whole var() calls, including their fallbacks, from shorthands such as borders.
+function colorReferences(value: string): string[] {
+  const references = /\bvar\(\s*--(?:color|ifl)-/gi;
+  const expressions: string[] = [];
   let match;
   while ((match = references.exec(value))) {
-    const name = match[1];
-    const start = references.lastIndex;
-    if (value[start] !== ',' && value[start] !== ')') return false;
-    let end = start;
+    let end = references.lastIndex;
     let depth = 1;
     while (end < value.length && depth > 0) {
       if (value[end] === '(') depth++;
       if (value[end] === ')') depth--;
       end++;
     }
-    if (depth !== 0) return false;
-    const declaration = variables.get(name);
-    if (!declaration || dependsOnSelf(name, variables) || !resolvesColor(declaration, variables)) {
-      if (value[start] !== ',' || !resolvesColor(value.slice(start + 1, end - 1), variables)) return false;
-    }
+    assert.equal(depth, 0, `unterminated color reference in ${value}`);
+    expressions.push(value.slice(match.index, end));
     references.lastIndex = end;
   }
-  return true;
+  return expressions;
 }
 
-it('rejects background-only gutters and broken color aliases (#13934)', () => {
-  const rule = postcss.parse('.cm-activeLineGutter { background-color: var(--ink) }').first;
+it('only counts unconditional root tokens, including layered defaults (#13934)', () => {
+  const css = postcss.parse(`
+    @media not all { :root { --color-foreground: #fff } }
+    @layer theme { :root { --ifl-line: #abc; } }
+    @layer theme { @supports (display: grid) { :root { --ifl-line: red } } }
+    @media print { @layer theme { :root { --ifl-line: blue } } }
+  `);
+  assert.deepEqual(unconditionalRootVariables(css, document.documentElement), new Map([['--ifl-line', '#abc']]));
+});
+
+it('rejects background-only gutters and broken color aliases (#13934)', browserOptions, async () => {
+  // Synthetic references belong to the isolated document, outside the viewer token catalogue.
+  const cssVar = (name: string, fallback?: string) =>
+    fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
+  const rule = postcss.parse(`.cm-activeLineGutter { background-color: ${cssVar('--ink')} }`).first;
   assert.ok(rule?.type === 'rule');
   assert.equal(hasGutterColor(rule, '--ink'), false);
   const variables = new Map([
-    ['--ink', 'var(--missing)'],
-    ['--empty', ' '],
-    ['--cycle', 'var(--loop, red)'],
-    ['--loop', 'var(--cycle)'],
+    ['--color-foreground', '12px'],
+    ['--color-alias', cssVar('--color-foreground')],
+    ['--color-ink', cssVar('--missing')],
+    ['--color-empty', ' '],
+    ['--color-cycle', cssVar('--loop', 'red')],
+    ['--loop', cssVar('--color-cycle')],
+    ['--ifl-line-strong', 'oklch(50% 0.1 60)'],
   ]);
-  assert.equal(resolvesColor('var(--ink)', variables), false);
-  assert.equal(resolvesColor('var(--empty)', variables), false);
-  assert.equal(resolvesColor('var(--cycle)', variables), false);
-  assert.equal(resolvesColor('var(--cycle, blue)', variables), true);
-  assert.equal(resolvesColor('var(--ink, var(--missing, rgb(1, 2, 3)))', variables), true);
-  assert.equal(resolvesColor('color-mix(in srgb, var(--ink, red), var(--missing))', variables), false);
+  const invalid = [
+    cssVar('--color-foreground'), cssVar('--color-alias'), cssVar('--color-ink'),
+    cssVar('--color-empty'), cssVar('--color-cycle'),
+    `color-mix(in srgb, ${cssVar('--color-ink', 'red')}, ${cssVar('--missing')})`,
+  ];
+  const border = colorReferences('1px solid var(--ifl-line-strong)');
+  assert.deepEqual(border, ['var(--ifl-line-strong)']);
+  assert.deepEqual(await invalidColors(variables, [
+    ...invalid, ...border, cssVar('--color-cycle', 'blue'), cssVar('--color-ink', cssVar('--missing', 'rgb(1, 2, 3)')),
+  ]), invalid);
 });
 
 beforeEach(() => {
@@ -425,7 +470,7 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
     }
   });
 
-  it('resolves each active CodeMirror theme against compiled viewer CSS without test candidates (#13812)', async () => {
+  it('resolves each active CodeMirror theme against compiled viewer CSS without test candidates (#13812)', browserOptions, async () => {
     const from = fileURLToPath(new URL('../../ui-drift-test-entry.css', import.meta.url));
     const input = [
       '@import "./index.css";',
@@ -465,23 +510,15 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
         assert.match(css, /var\(--ifl-ink-3\)/);
         assert.match(css, /var\(--ifl-line-strong\)/);
 
-        const rootVariables = new Map<string, string>();
-        productionCss.walkRules((rule) => {
-          if (rule.selectors.some((selector) =>
-            /^(?::root|html\b|\.dark\b|\[data-theme)/.test(selector) && html.matches(selector),
-          )) {
-            for (const node of rule.nodes) {
-              if (node.type === 'decl' && node.prop.startsWith('--')) rootVariables.set(node.prop, node.value);
-            }
-          }
-        });
+        const rootVariables = unconditionalRootVariables(productionCss, html);
+        const expressions = new Set<string>();
         for (const rule of activeRules) {
           rule.walkDecls(({ value }) => {
-            if (/var\(\s*--(?:color|ifl)-/.test(value)) {
-              assert.ok(resolvesColor(value, rootVariables), `${value} resolves on the ${theme} viewer root`);
-            }
+            for (const reference of colorReferences(value)) expressions.add(reference);
           });
         }
+        assert.ok(expressions.size > 0);
+        assert.deepEqual(await invalidColors(rootVariables, [...expressions]), [], `invalid ${theme} editor colors`);
         cleanup();
       }
     } finally {

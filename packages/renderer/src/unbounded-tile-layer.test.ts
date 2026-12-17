@@ -18,7 +18,7 @@ import {
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
 import { GPU_PAGE_BYTES, pageRoundedBytes, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
-import type { ExternalTileLayer } from './external-tile-layer.js';
+import type { ExternalTileEncodeInput, ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
 const g = globalThis as Record<string, unknown>;
@@ -44,6 +44,10 @@ interface FakeTexture extends GPUTexture {
   destroyed: boolean;
 }
 
+function attachmentView(label: string): GPUTextureView {
+  return { __brand: 'GPUTextureView', label };
+}
+
 interface FakeTextureView {
   readonly label: string;
   readonly texture?: FakeTexture;
@@ -58,6 +62,8 @@ interface FakeRenderPassRecord {
   colorAttachments: ReadonlyArray<{ view: unknown; resolveTarget?: unknown; loadOp: string; storeOp: string }>;
   depthStoreOp?: string;
   depthLoadOp?: string;
+  stencilLoadOp?: string;
+  stencilStoreOp?: string;
   scissor?: { x: number; y: number; width: number; height: number };
   pipelines: string[];
   vertexBuffers: Array<{ slot: number; buffer: FakeBuffer; offset: number; size: number }>;
@@ -218,6 +224,8 @@ function createFakeGpuDevice(opts?: {
             })),
             depthStoreOp: desc.depthStencilAttachment?.depthStoreOp,
             depthLoadOp: desc.depthStencilAttachment?.depthLoadOp,
+            stencilLoadOp: desc.depthStencilAttachment?.stencilLoadOp,
+            stencilStoreOp: desc.depthStencilAttachment?.stencilStoreOp,
             pipelines: [],
             vertexBuffers: [],
             draws: [],
@@ -603,6 +611,41 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(isPointClipped([-5.01, 3, 0], f32, u32, true), true);
   });
 
+  it('resolves the original colour attachment and preserves depth and stencil without tile draws (#13378)', () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const input: ExternalTileEncodeInput = {
+      device: fake.device, encoder: fake.device.createCommandEncoder(),
+      colorView: attachmentView('msaa'), depthView: attachmentView('depth'),
+      colorFormat: 'bgra8unorm', depthFormat: 'depth24plus-stencil8', sampleCount: 4,
+      width: 800, height: 600, frame: makeCameraFrame([0, 0, 10]),
+      fovYRadians: 1, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
+    };
+    const target = attachmentView('resolve');
+    function checkResolve(format: GPUTextureFormat) {
+      const before = fake.passes.length;
+      assert.equal(layer.encode(input).resolved, false);
+      assert.equal(fake.passes.length, before, 'no pass needed without a resolve');
+      const result = layer.encode({ ...input, depthFormat: format, resolveTarget: target });
+      assert.deepEqual(result, { drawCalls: 0, triangles: 0, resolved: true });
+      assert.equal(fake.passes.length, before + 1);
+      const pass = fake.passes[before]!;
+      const color = pass.colorAttachments[0]!;
+      assert.equal(color.view, input.colorView);
+      assert.equal(color.resolveTarget, target);
+      assert.equal(color.loadOp, 'load');
+      assert.equal(color.storeOp, 'discard');
+      assert.equal(pass.depthLoadOp, 'load');
+      assert.equal(pass.depthStoreOp, 'store');
+      assert.equal(pass.stencilLoadOp, format === 'depth32float' ? undefined : 'load');
+      assert.equal(pass.stencilStoreOp, format === 'depth32float' ? undefined : 'store');
+      assert.equal(pass.ended, true);
+    }
+    checkResolve('depth24plus-stencil8');
+    layer.destroy();
+    checkResolve('depth32float');
+  });
+
   it('deduplicates prototypes by 64-bit content hash, enforces proactive LRU eviction with GPU retirement, and resolves MSAA on empty frames', async () => {
     const fake = createFakeGpuDevice({ deferredWorkDone: true });
     const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 10 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
@@ -612,9 +655,9 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const emptyDraw = layer.encode({
       device: fake.device,
       encoder: emptyEnc,
-      colorView: { label: 'msaa' } as unknown as GPUTextureView,
-      resolveTarget: { label: 'resolve' } as unknown as GPUTextureView,
-      depthView: { label: 'depth' } as unknown as GPUTextureView,
+      colorView: attachmentView('msaa'),
+      resolveTarget: attachmentView('resolve'),
+      depthView: attachmentView('depth'),
       colorFormat: 'bgra8unorm',
       depthFormat: 'depth32float',
       sampleCount: 4,
@@ -674,7 +717,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     fake.passes.length = 0;
     drawLayer.encode({
       device: fake.device, encoder: fake.device.createCommandEncoder(),
-      colorView: { label: 'c' } as unknown as GPUTextureView, depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'), depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1, width: 800, height: 600,
       frame: makeCameraFrame([0, 0, 20]), fovYRadians: 1, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
     });
@@ -746,8 +789,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       layer.encode({
         device: fake.device,
         encoder: fake.device.createCommandEncoder(),
-        colorView: { label: 'color' } as unknown as GPUTextureView,
-        depthView: { label: 'depth' } as unknown as GPUTextureView,
+        colorView: attachmentView('color'),
+        depthView: attachmentView('depth'),
         colorFormat: 'bgra8unorm',
         depthFormat: 'depth32float',
         sampleCount: 1,
@@ -791,13 +834,13 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     // Renderer.render bridge (encodeExternalTileLayer) clears omitted visibility sets so external tiles mirror the native pass (#13178).
     const camera = new Camera();
     const fakePipe = {
-      getDepthTextureView: () => ({ label: 'd' }) as unknown as GPUTextureView,
+      getDepthTextureView: () => attachmentView('d'),
       getDepthFormat: () => 'depth32float' as GPUTextureFormat,
       getSampleCount: () => 4,
     };
     const fakeCanvas = { width: 800, height: 600 } as HTMLCanvasElement;
-    const msaaView = { label: 'msaa' } as unknown as GPUTextureView;
-    const resolveView = { label: 'resolve' } as unknown as GPUTextureView;
+    const msaaView = attachmentView('msaa');
+    const resolveView = attachmentView('resolve');
     encodeExternalTileLayer(
       layer, fake.device, fake.device.createCommandEncoder(), msaaView, resolveView,
       fakePipe as never, 'bgra8unorm', fakeCanvas, camera, makeCameraFrame([0, 0, 20]),
@@ -1051,8 +1094,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       return layer.encode({
         device: fake.device,
         encoder: fake.device.createCommandEncoder(),
-        colorView: { label: 'c' } as unknown as GPUTextureView,
-        depthView: { label: 'd' } as unknown as GPUTextureView,
+        colorView: attachmentView('c'),
+        depthView: attachmentView('d'),
         colorFormat: 'bgra8unorm',
         depthFormat: 'depth32float',
         sampleCount: 1,
@@ -1272,7 +1315,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     } as unknown as GPURenderPassEncoder;
     let resumedDesc: GPURenderPassDescriptor | null = null;
     const fakePipeline = {
-      getDepthTextureView: () => ({ label: 'scene-depth' }) as unknown as GPUTextureView,
+      getDepthTextureView: () => attachmentView('scene-depth'),
       getDepthFormat: () => 'depth32float' as GPUTextureFormat,
       getSampleCount: () => 4,
       getEnvironmentBindGroup: () => ({ label: 'env-bg' }) as unknown as GPUBindGroup,
@@ -1295,11 +1338,11 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     camera.setTarget(0, 0, 0);
     camera.setAspect(64 / 48);
     const frame = makeCameraFrame([0, 0, 20]);
-    const colorView = { label: 'msaa-color' } as unknown as GPUTextureView;
-    const resolveView = { label: 'scene-resolve' } as unknown as GPUTextureView;
+    const colorView = attachmentView('msaa-color');
+    const resolveView = attachmentView('scene-resolve');
     const colorAttachments: GPURenderPassColorAttachment[] = [
       { view: colorView, loadOp: 'clear', storeOp: 'store' },
-      { view: { label: 'obj-id' } as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'discard' },
+      { view: attachmentView('obj-id'), loadOp: 'clear', storeOp: 'discard' },
     ];
 
     const spliced = spliceExternalOpaqueBeforeTransparent(
@@ -1340,7 +1383,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     // Transparent follow-up stage draws only transparent external pages and resolves MSAA without clobbering opaque draw counts.
     const transRes = layer.encode({
       device: fake.device, encoder, colorView, resolveTarget: resolveView,
-      depthView: { label: 'scene-depth' } as unknown as GPUTextureView,
+      depthView: attachmentView('scene-depth'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 4,
       width: 64, height: 48, frame, fovYRadians: Math.PI / 4, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null, stage: 'transparent',
@@ -1427,8 +1470,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const enc = fake.device.createCommandEncoder();
     layer.encode({
       device: fake.device, encoder: enc,
-      colorView: { label: 'c' } as unknown as GPUTextureView,
-      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1,
       width: 64, height: 48, frame: makeCameraFrame([0, 0, 20]),
       fovYRadians: Math.PI / 4, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
@@ -1827,7 +1870,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       const dummyPass = { end: () => {}, setPipeline: () => {}, setBindGroup: () => {} } as unknown as GPURenderPassEncoder;
       const fakePipe = {
         getDepthFormat: () => depthFormat,
-        getDepthTextureView: () => ({ label: 'depth-view' }) as unknown as GPUTextureView,
+        getDepthTextureView: () => attachmentView('depth-view'),
         getSampleCount: () => 1,
         getEnvironmentBindGroup: () => ({}) as unknown as GPUBindGroup,
         visibility: {
@@ -1850,8 +1893,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       cam.setTarget(0, 0, 0);
       spliceExternalOpaqueBeforeTransparent(
         dummyPass, stageLayer, fake.device, fake.device.createCommandEncoder(),
-        ({ label: 'color' }) as unknown as GPUTextureView,
-        [{ view: ({ label: 'color' }) as unknown as GPUTextureView, loadOp: 'load', storeOp: 'store' }],
+        attachmentView('color'),
+        [{ view: attachmentView('color'), loadOp: 'load', storeOp: 'store' }],
         ({}) as unknown as GPURenderPipeline, fakePipe as never, 'bgra8unorm',
         ({ width: 64, height: 48 }) as unknown as HTMLCanvasElement, cam, makeCameraFrame([0, 0, 20]), {}, {},
       );
@@ -1987,8 +2030,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const fake = createFakeGpuDevice({ deferredWorkDone: true });
     const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 128 * 1024 * 1024, protoPoolBytes: 8 * GPU_PAGE_BYTES });
     const snap = makeCameraFrame([0, 0, 20]);
-    const colorView = ({ label: 'c' }) as unknown as GPUTextureView;
-    const depthView = ({ label: 'd' }) as unknown as GPUTextureView;
+    const colorView = attachmentView('c');
+    const depthView = attachmentView('d');
     const encInput = () => ({
       device: fake.device, encoder: fake.device.createCommandEncoder(), colorView, depthView,
       colorFormat: 'bgra8unorm' as GPUTextureFormat, depthFormat: 'depth32float' as GPUTextureFormat,
@@ -2185,8 +2228,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const passesBefore = tFake.passes.length;
     tLayer.encode({
       device: tFake.device, encoder: tFake.device.createCommandEncoder(),
-      colorView: ({ label: 'c' }) as unknown as GPUTextureView,
-      depthView: ({ label: 'd' }) as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float',
       sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null,
@@ -2295,8 +2338,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const snap = makeCameraFrame([0, 0, 20]);
     const baseEnc = (stage: 'opaque' | 'transparent' | 'all') => ({
       device: fake.device, encoder: fake.device.createCommandEncoder(),
-      colorView: { label: 'c' } as unknown as GPUTextureView,
-      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm' as GPUTextureFormat, depthFormat: 'depth32float' as GPUTextureFormat,
       sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null, stage,
@@ -2448,7 +2491,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       visibility: { resume: () => { order.push('native-glass-resume'); return resumedPass; } },
     } as unknown as Parameters<typeof spliceExternalOpaqueBeforeTransparent>[7];
     const fakeCanvas = { width: 64, height: 48 } as unknown as HTMLCanvasElement;
-    const colorView = { label: 'c' } as unknown as GPUTextureView;
+    const colorView = attachmentView('c');
 
     const passesBefore = fake.passes.length;
     const spliced = spliceExternalOpaqueBeforeTransparent(
@@ -2508,8 +2551,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     ], [0, 0, 0]);
     const runColor = (hiddenIds?: Set<number> | null, isolatedIds?: Set<number> | null) => layer.encode({
       device: fake.device, encoder: fake.device.createCommandEncoder(),
-      colorView: { label: 'c' } as unknown as GPUTextureView,
-      depthView: { label: 'd' } as unknown as GPUTextureView,
+      colorView: attachmentView('c'),
+      depthView: attachmentView('d'),
       colorFormat: 'bgra8unorm', depthFormat: 'depth32float',
       sampleCount: 1, width: 64, height: 48, frame: snap, fovYRadians: Math.PI / 3, ortho: false, orthoHalfHeight: 10,
       selectedExpressId: null,

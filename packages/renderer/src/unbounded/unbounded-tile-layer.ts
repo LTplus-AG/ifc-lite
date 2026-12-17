@@ -22,6 +22,7 @@ import {
   cloneVisibilityState, emptyVisibilityState, UNBOUNDED_UNIFORM_FLOATS,
   unionUnboundedBounds, visibilityStatesEqual, type VisibilityFilterState,
 } from './unbounded-clip.js';
+import { resolveEmptyTilePass } from './unbounded-attachments.js';
 import { UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import { UnboundedHlodBoxes } from './unbounded-hlod-boxes.js';
 import type { HlodCameraView } from './unbounded-hlod-octree.js';
@@ -29,7 +30,7 @@ import { UnboundedTilePicker, type PreparedPickState } from './unbounded-picker.
 import { createUnboundedPipelines, type UnboundedPipelines } from './unbounded-pipelines.js';
 import { UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
 import {
-  beginUnboundedRenderPass, encodeUnboundedTileFrame, hasTransparentTileInRange,
+  encodeUnboundedTileFrame, hasTransparentTileInRange,
   isTileUploadComplete, type UniformRingState,
 } from './unbounded-tile-pass.js';
 import type {
@@ -296,7 +297,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     const resolved = Boolean(input.resolveTarget);
     const stage = input.stage ?? 'all';
     if (this.destroyed) {
-      if (input.resolveTarget) beginUnboundedRenderPass(input).end();
+      resolveEmptyTilePass(input);
       return { drawCalls: 0, triangles: 0, resolved };
     }
     if (stage !== 'transparent') this.frameCounter++;
@@ -327,7 +328,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
       ? hasTransparentTileInRange(readyTiles, input.frame.getCameraWorld(), input.frame.getViewProjection().m, input.transparentDepthRange)
       : (readyTiles.length > 0 || hlodDrawn > 0);
     if (!hasStageWork) {
-      if (input.resolveTarget) beginUnboundedRenderPass(input).end();
+      resolveEmptyTilePass(input);
       if (stage !== 'transparent') { this.lastVisibleDraws = 0; this.lastVisibleTriangles = 0; }
       return { drawCalls: 0, triangles: 0, resolved };
     }

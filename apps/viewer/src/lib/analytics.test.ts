@@ -590,9 +590,8 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Unable to preload CSS for http://localhost:8123/assets/app.css',
   },
   {
-    // The explicit prefix carries the identity when the type does not.
-    label: 'vite css preload, Error-prefixed on a coerced type, from a loopback address (#13763)',
-    type: 'UnhandledRejection',
+    // The explicit prefix carries the identity when there is no type.
+    label: 'vite css preload, Error-prefixed with no type, from a loopback address (#13763)',
     value: 'Error: Unable to preload CSS for http://127.0.0.1:8123/assets/app-BLweBx53.css',
   },
   {
@@ -948,6 +947,42 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'ModelError',
     value: 'TypeError: Importing a module script failed.',
     currentUrl: 'http://localhost:8123/',
+  },
+  {
+    // posthog-js's own wording for a rejection whose reason is a string; the
+    // loaders reject with Error objects, so this is someone else's string.
+    label: 'vite css preload text as a non-Error promise rejection (#13983 review)',
+    type: 'UnhandledRejection',
+    value: 'Non-Error promise rejection captured with value: Error: Unable to preload CSS for http://localhost/app.css',
+  },
+  {
+    label: 'prefixed vite css preload text on posthog-js\'s rejection type (#13983 review)',
+    type: 'UnhandledRejection',
+    value: 'Error: Unable to preload CSS for http://localhost/app.css',
+  },
+  ...(['\t', '\r', '\n', '\u2028'] as const).map((tail) => ({
+    // Trimming once let an invisible tail ride after the URL.
+    label: `vite css preload with a ${JSON.stringify(tail)} after the loopback URL (#13983 review)`,
+    type: 'Error',
+    value: `Unable to preload CSS for http://localhost/app.css${tail}`,
+  })),
+  {
+    label: 'ChunkLoadError whose id would absorb a page-relative https: URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed: https:localhost/7.js, retry failed.\n(error: http://localhost/7.js)',
+    currentUrl: 'https://www.ifclite.com/viewer/',
+  },
+  {
+    label: 'CSS ChunkLoadError whose id would absorb a page-relative https: URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk (https:localhost/7.css) failed.\n(error: http://localhost/7.css)',
+    currentUrl: 'https://www.ifclite.com/viewer/',
+  },
+  {
+    label: 'webkit module script failure on a page URL with an unbalanced parenthesis (#13983 review)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'http://localhost/viewer)',
   },
   {
     label: 'vite css preload with our own parenthesised note after the URL (#13763 review)',

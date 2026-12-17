@@ -201,7 +201,8 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // drop too: keyed on where the chunk lives, not on whether anyone caught it,
 // both come from the same local copy.
 //
-// Whole value: one engine or loader sentence, then exactly one URL that must
+// Whole value, matched as reported (not trimmed, so nothing invisible rides
+// after the URL): one engine or loader sentence, then exactly one URL that must
 // parse with a loopback hostname, so `localhost.example.com` stays. IDENTITY is
 // the error name where the wording has one: the bare sentence needs
 // `entry.type` to be that name, and the explicit `<Name>:` prefix (group 1) of
@@ -209,9 +210,10 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // STRINGIFIED_CARRIERS), the same split as the PostHog timeout arm above. An
 // application type such as `ModelError` that wraps the text keeps it. Group 2 is
 // the URL. For the #13763 arms it must also name the asset the loader fetches
-// (its pathname ends in that extension, so query and hash are free), and its
-// parentheses must balance: a real route segment like `/(auth)/` passes, while
-// a trailing `(note)` of ours, which leaves the URL ending `.js)(note`, does not.
+// (its pathname ends in that extension, so query and hash are free). Every
+// URL's parentheses must balance: a real route segment like `/(auth)/` passes,
+// while a trailing `(note)` of ours, which leaves the URL ending `.js)(note`,
+// does not.
 interface LoopbackChunkArm {
   readonly wording: RegExp;
   /** The error name the bare wording requires; absent for the #13718 arm. */
@@ -230,12 +232,13 @@ const INVISIBLE = '\\s\\x00-\\x1f\\x7f-\\x9f';
 // spaces or colons (`admin:reports`). So it may not swallow a line, a URL or
 // an earlier failure ahead of the one webpack wrote, its characters are
 // visible (no line break or control character), joined only by plain spaces,
-// and it never holds a `//` (so no `scheme://`) or runs across a ` failed.`
-// that ends a sentence. Every position but the last is guarded; neither can
-// start at the last, which precedes ` failed.`.
+// and it never holds a `//`, an `http:` or `https:` word (so no URL, even a
+// page-relative `https:host/x`) or runs across a ` failed.` that ends a
+// sentence. Every position but the last is guarded, the first also against a
+// leading scheme; none of these can start at the last, which precedes ` failed.`.
 const CHUNK_CHAR = `[^${INVISIBLE}]`;
-const CHUNK_GUARD = '(?!//| failed\\.[ \\n])';
-const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
+const CHUNK_GUARD = '(?!//|[ (]https?:| failed\\.[ \\n])';
+const CHUNK_ID = `(?!https?:)${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
 
 const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
@@ -267,9 +270,10 @@ const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
   { wording: /^(TypeError:[ \t]*)?Importing a module script failed\.$/, name: 'TypeError', keyedOnPage: true },
 ];
 
-// Types a stringified error arrives under: none, a plain `Error`, or posthog-js's
-// `UnhandledRejection` for a rejection whose reason is not an Error.
-const STRINGIFIED_CARRIERS: ReadonlySet<unknown> = new Set([undefined, 'Error', 'UnhandledRejection']);
+// Types a stringified error arrives under: none or a plain `Error`. Not
+// posthog-js's `UnhandledRejection`: it wraps a non-Error reason in its own
+// sentence, and the loaders all reject with real Error objects anyway.
+const STRINGIFIED_CARRIERS: ReadonlySet<unknown> = new Set([undefined, 'Error']);
 
 const hasBalancedParentheses = (text: string): boolean => {
   let depth = 0;
@@ -286,8 +290,7 @@ const hasBalancedParentheses = (text: string): boolean => {
 const HTTP_AUTHORITY = new RegExp(`^https?://(?![/\\\\])[^${INVISIBLE}]+$`, 'i');
 
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
-  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;
-  if (asset && !hasBalancedParentheses(raw)) return false;
+  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw) || !hasBalancedParentheses(raw)) return false;
   try {
     const url = new URL(raw);
     return isLoopbackHostname(url.hostname) && (!asset || asset.test(url.pathname));
@@ -297,10 +300,9 @@ const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
 };
 
 const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown): boolean => {
-  const trimmed = value.trim();
   const type = (entry as { type?: unknown } | null)?.type;
   for (const { wording, name, asset, keyedOnPage } of LOOPBACK_CHUNK_ARMS) {
-    const match = wording.exec(trimmed);
+    const match = wording.exec(value);
     if (!match) continue;
     if (name !== undefined && type !== name && (match[1] === undefined || !STRINGIFIED_CARRIERS.has(type))) return false;
     return keyedOnPage ? isLoopbackUrl(pageUrl) : isLoopbackUrl(match[2], asset);

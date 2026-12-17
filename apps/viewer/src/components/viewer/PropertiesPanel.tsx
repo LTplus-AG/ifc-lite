@@ -2,23 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isReleasedMesh } from '@/lib/released-mesh-provenance';
-import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
-import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { hasUnboundedOmittedPredefinedSets, isUnboundedSetsTruncated, useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { effectiveTypeProperties, liveTypeOccurrences } from './properties/effectiveTypeProperties';
 import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
 import { usePendingPropertyFocus } from './properties/usePendingPropertyFocus';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useTranslation } from '@/i18n';
-import { Building2, Layers, FileText, Calculator, Tag, MousePointer2, PenLine, ChevronDown } from 'lucide-react';
+import { Building2, Layers, FileText, Calculator, Tag } from 'lucide-react';
 import { EditToolbar } from './PropertyEditor';
 import { GeometryEditCard } from './GeometryEditCard';
 import { ModelBadge } from './ModelBadge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { EmptyState } from '@/components/ui/empty-state';
 import { useViewerStore } from '@/store';
 import { revealUnderStructuralMode } from '@/lib/visibility/structural-view';
 import { mutationDenialKey } from '@/store/mutation-permission';
@@ -30,19 +25,10 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { useIfc } from '@/hooks/useIfc';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { IfcQuery } from '@ifc-lite/query';
-import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
-import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
-import type { EntityRef, FederatedModel } from '@/store/types';
-import { ZoneVolumeBreakdown } from './ZoneVolumeBreakdown';
-import type { ZoneSet } from '@/lib/zones';
+import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
 import { effectiveMaterials, effectiveMaterialProperties } from './properties/effectiveMaterials';
 import { useInheritedTypeQuantities } from './properties/useInheritedTypeQuantities';
 import { useCurrentProjectUnits } from './properties/useCurrentProjectUnits';
-import { renderToWorldViewer } from './tools/measure-modes/coordinates';
-import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
-import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
-import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
-import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { PropertySetCard } from './properties/PropertySetCard';
 import { FloodExposureCard } from './properties/FloodExposureCard';
 import { EditedQuantitiesSwitch, QuantitySetCard } from './properties/QuantitySetCard';
@@ -67,7 +53,6 @@ import { BsddCard } from './properties/BsddCard';
 import { isFeatureEnabled } from '@/lib/features';
 import { TriangleCountRow } from './properties/TriangleCountRow';
 import { EntityHeader } from './properties/EntityHeader';
-import { UnitDisplayControl } from './properties/UnitDisplayControl';
 import { EntityPositionSection } from './properties/EntityPositionSection';
 import { isMaterialDefinitionType } from '@/utils/materialDefinitionTypes';
 import { attributesFromOverlayEntity, mergeAttributeMutations } from './properties/overlayAttributes';
@@ -79,17 +64,15 @@ import { effectiveStructuralData } from './properties/effectiveStructuralData';
 import { selectedOverlayEntity } from './properties/selectedOverlayEntity';
 import { mergePropertySetLists, type DisplayPropertySet } from './properties/mergePropertySetLists';
 import { filterMaterialPropertyGroups, filterPropertySets, filterQuantitySets, matchesPropertySearch, searchTabForHits } from './properties/propertySearch';
-import { PropertySearchHighlight } from './properties/PropertySearchHighlight';
 import { PropertyFindBox } from './properties/PropertyFindBox';
 import { AssociationAttributeSearchCard, findAssociationAttributes } from './properties/associationAttributeSearch';
 import { associationDisclosureId } from './properties/associationDisclosureId';
-import { PersistentCollapsible } from './properties/PersistentCollapsible';
-import { DISCLOSURE_CHEVRON_CLASSES, MULTI_SELECTION_TRIGGER_CLASSES, MULTI_SELECTION_SECTION_CLASSES, INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorGroupLabel, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './properties/inspector-ui';
-import { AttributeEditorField } from './properties/AttributeEditorField';
-import { CopyValueButton } from './properties/CopyValueButton';
+import { InspectorGroupLabel } from './properties/inspector-ui';
 import { SelectionSummaryPanel } from './properties/SelectionSummaryPanel';
-import { AssistantAction } from './assistant/AssistantAction';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+import { MultiEntityPanel } from './properties/MultiEntityPanel';
+import { useEntitySpatialAndCoords } from './properties/useEntitySpatialAndCoords';
+import { PropertiesEmptyOrModelView, PropertiesOverviewSections } from './properties/PropertiesOverviewSections';
 
 // Loaded on the first structural selection: it is not entry-chunk weight (#9668).
 const StructuralCard = lazyChunk(() => import('./properties/StructuralCard').then((m) => ({ default: m.StructuralCard })));
@@ -105,8 +88,6 @@ export function PropertiesPanel() {
   const selectedEntityId = useViewerStore((s) => s.selectedEntityId);
   const selectedEntity = useViewerStore((s) => s.selectedEntity);
   const selectedEntities = useViewerStore((s) => s.selectedEntities);
-  const zoneSets = useViewerStore((s) => s.zoneSets);
-  const zoneAssignments = useViewerStore((s) => s.zoneAssignments);
   const selectedModelId = useViewerStore((s) => s.selectedModelId);
   const cameraCallbacks = useViewerStore((s) => s.cameraCallbacks);
   // Relationship navigation: select a related entity (e.g. an IfcZone) to show
@@ -165,170 +146,25 @@ export function PropertiesPanel() {
   const geometryEditMode = useViewerStore((s) => s.workspaceMode === 'model' && s.editEnabled) && editMode;
   const propertiesActiveTab = useViewerStore((s) => s.propertiesActiveTab);
   const setPropertiesActiveTab = useViewerStore((s) => s.setPropertiesActiveTab);
-  const georefMutations = useViewerStore((s) => s.georefMutations);
   const focusedPropKey = usePendingPropertyFocus(selectedEntity, propertiesActiveTab, find, setFind);
 
-  // Get spatial location info
-  // IMPORTANT: Use selectedEntity.expressId (original ID) for IfcDataStore lookups
-  // selectedEntityId is a globalId which only works with offset=0 (first model)
-  const spatialInfo = useMemo(() => {
-    const originalExpressId = selectedEntity?.expressId;
-    if (!originalExpressId || !activeDataStore?.spatialHierarchy) return null;
-
-    const hierarchy = activeDataStore.spatialHierarchy;
-    // Use O(1) lookup instead of O(n) includes() search
-    const storeyId = hierarchy.elementToStorey.get(originalExpressId);
-
-    if (!storeyId) return null;
-
-    // Get height: try pre-computed, then properties/quantities, then calculate from elevations
-    let height = hierarchy.storeyHeights?.get(storeyId);
-
-    if (height === undefined && activeDataStore.properties) {
-      for (const pset of activeDataStore.properties.getForEntity(storeyId)) {
-        for (const prop of pset.properties) {
-          const propName = prop.name.toLowerCase();
-          if (['grossheight', 'netheight', 'height'].includes(propName)) {
-            const val = parseFloat(String(prop.value));
-            if (!isNaN(val) && val > 0) {
-              height = val;
-              break;
-            }
-          }
-        }
-        if (height !== undefined) break;
-      }
-    }
-
-    if (height === undefined && activeDataStore.quantities) {
-      for (const qto of activeDataStore.quantities.getForEntity(storeyId)) {
-        for (const qty of qto.quantities) {
-          const qtyName = qty.name.toLowerCase();
-          if (['grossheight', 'netheight', 'height'].includes(qtyName) && typeof qty.value === 'number' && qty.value > 0) {
-            height = qty.value;
-            break;
-          }
-        }
-        if (height !== undefined) break;
-      }
-    }
-
-    // Fallback: calculate from elevation difference to next storey
-    if (height === undefined && hierarchy.storeyElevations.size > 1) {
-      const currentElevation = hierarchy.storeyElevations.get(storeyId);
-      if (currentElevation !== undefined) {
-        // Find next storey with higher elevation (O(n) but only when height missing)
-        let nextElevation: number | undefined;
-        for (const [, elev] of hierarchy.storeyElevations) {
-          if (elev > currentElevation && (nextElevation === undefined || elev < nextElevation)) {
-            nextElevation = elev;
-          }
-        }
-        if (nextElevation !== undefined) {
-          height = nextElevation - currentElevation;
-        }
-      }
-    }
-
-    return {
-      storeyId,
-      storeyName: activeDataStore.entities.getName(storeyId) || `Storey #${storeyId}`,
-      elevation: hierarchy.storeyElevations.get(storeyId),
-      height,
-    };
-  }, [selectedEntity, activeDataStore]);
-
-  // Compute entity bounding box and coordinates (local scene + world)
-  //
-  // The full coordinate pipeline is:
-  //   1. WASM extracts IFC positions (Z-up) and applies RTC offset (wasmRtcOffset, in Z-up)
-  //   2. Mesh collector converts Z-up -> Y-up: newY = oldZ, newZ = -oldY
-  //   3. CoordinateHandler may apply additional originShift (in Y-up) for large coordinates
-  //   4. Multi-model alignment adjusts positions so all models share the first model's RTC frame
-  //
-  // To reverse back to world coordinates (Y-up):
-  //   world_yup = scene_local + originShift + wasmRtcOffset_converted_to_yup
-  //
-  // For multi-model: all models are aligned to the first model's RTC frame, so
-  // BOTH offsets must come from that one model. This panel used to take
-  // `wasmRtcOffset` from the anchor and `originShift` from the SELECTED model,
-  // which mixes two frames and shifts the reported world centre by their
-  // difference. `useRenderFrameOffsets` is the one resolver — the same one the
-  // measure tool's picked-point readout uses — so the two cannot disagree about
-  // the frame any more than they can about which axis is up.
-  const renderFrame = useRenderFrameOffsets();
-
-  const releasedRevision = useReleasedGeometryRevision(); // backed bounds change availability in place (#10264)
-  const entityCoordinates = useMemo(() => {
-    if (!selectedEntity) return null;
-
-    // Get geometry source: prefer multi-model, fallback to legacy
-    const geoResult = model?.geometryResult ?? geometryResult;
-    if (!geoResult?.meshes?.length) return null;
-
-    // In multi-model mode, meshes use globalIds (originalExpressId + idOffset)
-    const targetExpressId = toGlobalIdFromModels(models, selectedEntity.modelId, selectedEntity.expressId);
-
-    // Compute bounding box from matching mesh positions
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    let found = false;
-
-    let released = false;
-    for (const mesh of geoResult.meshes) {
-      if (mesh.expressId !== targetExpressId) continue;
-      found = true;
-      // Released CPU geometry (#10264) has no positions to fold; its backed bounds answer below.
-      if (isReleasedMesh(mesh)) { released = true; continue; }
-      const pos = mesh.positions;
-      // Positions are in the element's local frame (world = origin + position);
-      // fold the per-mesh origin so the reported bbox/centre is in the render
-      // frame, matching scene.getEntityBoundingBox. No-op when origin absent.
-      const o = mesh.origin;
-      const ox = o ? o[0] : 0, oy = o ? o[1] : 0, oz = o ? o[2] : 0;
-      for (let i = 0; i < pos.length; i += 3) {
-        const x = pos[i] + ox, y = pos[i + 1] + oy, z = pos[i + 2] + oz;
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (z < minZ) minZ = z;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
-        if (z > maxZ) maxZ = z;
-      }
-    }
-
-    if (!found) return null;
-    if (released) {
-      // Same frame as the fold above (`origin + positions`); unavailable is no centre, never NaN.
-      const backed = releasedGeometryMetadata()?.bounds(selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId, targetExpressId);
-      if (!backed) return null;
-      minX = Math.min(minX, backed.min[0]); minY = Math.min(minY, backed.min[1]); minZ = Math.min(minZ, backed.min[2]);
-      maxX = Math.max(maxX, backed.max[0]); maxY = Math.max(maxY, backed.max[1]); maxZ = Math.max(maxZ, backed.max[2]);
-    }
-
-    const coordInfo = geoResult.coordinateInfo;
-
-    // Local (scene) center - what the renderer uses (Y-up, shifted)
-    const localCenter = {
-      x: (minX + maxX) / 2,
-      y: (minY + maxY) / 2,
-      z: (minZ + maxZ) / 2,
-    };
-
-    // World center (Y-up) = scene_local + originShift + wasmRtcOffset_yup, and
-    // then IFC Z-up for display. Both transforms live in the measure tool's
-    // `coordinates` module so this panel and the picked-point readout can no
-    // longer disagree about which axis is up or which sign a northing takes.
-    const worldCenterYup = renderToWorldViewer(localCenter, renderFrame);
-    const worldCenterZup = viewerToIfcAxes(worldCenterYup);
-
-    return {
-      local: { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ }, center: localCenter },
-      worldYup: { center: worldCenterYup },
-      worldZup: { center: worldCenterZup },
-      hasLargeCoordinates: (coordInfo?.hasLargeCoordinates ?? false) || !!renderFrame.wasmRtcOffsetIfc,
-    };
-  }, [selectedEntity, model, geometryResult, models, renderFrame, releasedRevision]);
+  const {
+    spatialInfo,
+    entityCoordinates,
+    georef,
+    lengthUnitScale,
+    spatialContainment,
+    zoneMembership,
+  } = useEntitySpatialAndCoords({
+    selectedEntity,
+    selectedEntityId,
+    activeDataStore,
+    model,
+    ifcDataStore,
+    geometryResult,
+    models,
+    mutationVersion,
+  });
 
   // Get entity node - must be computed before early return to maintain hook order
   // IMPORTANT: Use selectedEntity.expressId (original ID) for IfcDataStore lookups
@@ -714,36 +550,6 @@ export function PropertiesPanel() {
     [selectedEntity, structuralData, selectedEntityGlobalId],
   );
 
-  // Extract georeferencing info for the model (used in coordinates section)
-  const georef = useMemo(() => {
-    const dataStore = model?.ifcDataStore ?? ifcDataStore;
-    if (!dataStore) return null;
-    const info = extractGeoreferencingOnDemand(dataStore as IfcDataStore);
-    return info?.hasGeoreference ? info : null;
-  }, [model, ifcDataStore]);
-
-  // The hierarchy retains model-relative elevations for level operations.
-  // Resolve the selected model's effective georeference only for Properties
-  // display so a federated selection never borrows the anchor model's height.
-  const effectiveGeoref = useMemo(() => {
-    const dataStore = model?.ifcDataStore ?? ifcDataStore;
-    const coordinateInfo = (model?.geometryResult ?? geometryResult)?.coordinateInfo;
-    const modelId = selectedEntity?.modelId === 'legacy'
-      ? '__legacy__'
-      : (model?.id ?? selectedEntity?.modelId);
-    return getEffectiveGeoreference(
-      dataStore,
-      coordinateInfo,
-      modelId ? georefMutations.get(modelId) : undefined,
-    );
-  }, [model, ifcDataStore, geometryResult, selectedEntity?.modelId, georefMutations, mutationVersion]);
-
-  // Extract IFC length unit scale (e.g. 0.001 for mm, 0.3048 for ft) — honors store.lengthUnitScale when source is empty (#13194).
-  const lengthUnitScale = useMemo(
-    () => getIfcLengthUnitScale((model?.ifcDataStore ?? ifcDataStore) as IfcDataStore | null),
-    [model, ifcDataStore],
-  );
-
   // Native edits to UnitsInContext and its dependencies determine current
   // quantity units. Preserve unavailable coverage rather than interpreting
   // an occurrence basis through obsolete source units (#7353).
@@ -759,108 +565,6 @@ export function PropertiesPanel() {
     const modelId = selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId;
     return effectiveTypeProperties(dataStore as IfcDataStore, selectedEntity.expressId, mutationViews.get(modelId));
   }, [selectedEntity, model, ifcDataStore, mutationViews, mutationVersion]);
-
-  // Spatial containment info for spatial containers (Project, Facility, Part, Storey, Space)
-  const spatialContainment = useMemo(() => {
-    if (!selectedEntity) return null;
-    const dataStore = model?.ifcDataStore ?? ifcDataStore;
-    if (!dataStore?.spatialHierarchy) return null;
-
-    const expressId = selectedEntity.expressId;
-    const hierarchy = dataStore.spatialHierarchy;
-    const typeName = dataStore.entities.getTypeName(expressId);
-
-    // Only show for spatial structure elements.
-    if (!isSpatialStructureTypeName(typeName)) return null;
-
-    const stats: Array<{ label: string; value: string | number }> = [];
-
-    // Find the SpatialNode for this entity
-    const findNode = (node: { expressId: number; children: { expressId: number; children: unknown[]; elements: number[]; name: string; type: number }[]; elements: number[]; name: string; type: number }, targetId: number): typeof node | null => {
-      if (node.expressId === targetId) return node;
-      for (const child of node.children) {
-        const found = findNode(child as typeof node, targetId);
-        if (found) return found;
-      }
-      return null;
-    };
-    const spatialNode = findNode(hierarchy.project as Parameters<typeof findNode>[0], expressId);
-
-    if (spatialNode) {
-      // Direct children (spatial sub-structure)
-      if (spatialNode.children.length > 0) {
-        const childTypes = new Map<string, number>();
-        for (const child of spatialNode.children) {
-          const ct = dataStore.entities.getTypeName(child.expressId);
-          childTypes.set(ct, (childTypes.get(ct) || 0) + 1);
-        }
-        for (const [ct, count] of childTypes) {
-          stats.push({ label: ct, value: count });
-        }
-      }
-      // Direct contained elements
-      if (spatialNode.elements.length > 0) {
-        stats.push({ label: 'Contained Elements', value: spatialNode.elements.length });
-      }
-    }
-
-    // Also count from containment maps
-    const mapSources: Array<[string, Map<number, number[]> | undefined]> = [
-      ['Elements (Site)', hierarchy.bySite],
-      ['Elements (Building-like)', hierarchy.byBuilding],
-      ['Elements (Storey)', hierarchy.byStorey],
-      ['Elements (Space)', hierarchy.bySpace],
-    ];
-    for (const [label, map] of mapSources) {
-      const elements = map?.get(expressId);
-      if (elements && elements.length > 0 && !stats.some(s => s.label === 'Contained Elements')) {
-        stats.push({ label, value: elements.length });
-      }
-    }
-
-    // Elevation for storeys
-    if (isStoreyLikeSpatialTypeName(typeName)) {
-      const elevation = hierarchy.storeyElevations.get(expressId);
-      if (elevation !== undefined) {
-        const displayElevation = displayStoreyElevationMeters(elevation, effectiveGeoref, dataStore, expressId);
-        stats.push({ label: 'Elevation', value: `${displayElevation.toFixed(2)} m` });
-      }
-    }
-
-    return stats.length > 0 ? stats : null;
-  }, [selectedEntity, model, ifcDataStore, effectiveGeoref]);
-
-  // Location-zone membership (issue #1810): which zone this element falls in
-  // per defined zone set, read straight from the last-computed assignment
-  // (`zoneAssignments`, keyed by the SAME global id the renderer highlight
-  // uses — `selectedEntityId`). Shown for ANY selected element (not gated to
-  // spatial containers like `spatialContainment` above), since zones classify
-  // ordinary building elements.
-  const zoneMembership = useMemo(() => {
-    if (selectedEntityId === null || zoneSets.length === 0) return null;
-    const record = zoneAssignments.get(selectedEntityId);
-    // `setId` (durable, unique) keys the rendered rows — `label` is the set's
-    // display NAME, which is "unique-by-convention but not enforced" (see
-    // `ZoneSet.name`), so two same-named sets would collide as React keys
-    // (CodeRabbit review of PR #1869).
-    const rows: Array<{ setId: string; label: string; value: string; straddles: boolean; zoneSet: ZoneSet }> = [];
-    for (const zs of zoneSets) {
-      const assignment = record?.[zs.id];
-      if (!assignment) continue;
-      if (assignment.straddles) {
-        const touched = assignment.touchedZoneIds
-          .map((zoneId) => zs.zones.find((z) => z.id === zoneId)?.name)
-          .filter((n): n is string => !!n);
-        rows.push({
-          setId: zs.id, label: zs.name, straddles: true, zoneSet: zs,
-          value: touched.length > 0 ? `${touched.join(', ')} (straddles)` : 'straddles',
-        });
-      } else if (assignment.zoneName) {
-        rows.push({ setId: zs.id, label: zs.name, value: assignment.zoneName, straddles: false, zoneSet: zs });
-      }
-    }
-    return rows.length > 0 ? rows : null;
-  }, [selectedEntityId, zoneSets, zoneAssignments]);
 
   // Separate occurrence (instance) and inherited type properties.
   // Occurrence properties are displayed first, type properties in a separate section.
@@ -1040,41 +744,12 @@ export function PropertiesPanel() {
   // `overlayEntity` here the panel collapses to the model-metadata
   // view the moment a fresh add lands.
   if (!selectedEntityId || !modelQuery || (!entityNode && !overlayEntity)) {
-    // Show model metadata when a single model is loaded and nothing selected.
-    // Handles both federated models (models.size >= 1) and legacy single-model path (models.size === 0).
-    if (models.size === 1) {
-      const singleModel = models.values().next().value as FederatedModel;
-      return <ModelMetadataPanel model={singleModel} />;
-    }
-    if (ifcDataStore && models.size === 0 && geometryResult) {
-      const legacyModel: FederatedModel = {
-        id: '__legacy__',
-        name: 'Model',
-        ifcDataStore: ifcDataStore as IfcDataStore,
-        geometryResult,
-        visible: true,
-        collapsed: false,
-        schemaVersion: ((ifcDataStore as IfcDataStore).schemaVersion ?? 'IFC4') as FederatedModel['schemaVersion'],
-        loadedAt: Date.now(),
-        fileSize: (ifcDataStore as IfcDataStore).fileSize ?? 0,
-        idOffset: 0,
-        maxExpressId: (ifcDataStore as IfcDataStore).entityCount ?? 0,
-      };
-      return <ModelMetadataPanel model={legacyModel} />;
-    }
-    // Multi-model or no model loaded: show empty state
     return (
-      <div className="h-full flex flex-col border-l-2 border-border bg-muted">
-        <div className="p-3 border-b-2 border-border bg-card">
-          <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">{t('properties.panel.title')}</h2>
-        </div>
-        <EmptyState
-          className="flex-1 bg-card"
-          icon={<MousePointer2 className="size-8" />}
-          title={t('properties.panel.emptyTitle')}
-          description={models.size > 1 ? t('properties.panel.emptyHintMultiModel') : t('properties.panel.emptyHintSingleModel')}
-        />
-      </div>
+      <PropertiesEmptyOrModelView
+        models={models}
+        ifcDataStore={ifcDataStore}
+        geometryResult={geometryResult}
+      />
     );
   }
 
@@ -1137,91 +812,20 @@ export function PropertiesPanel() {
         </output>
       )}
 
-      {/* IFC Attributes */}
-      {foundAttributes.length > 0 && (
-        <PersistentCollapsible id="attributes" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
-          <InspectorSectionTrigger
-            title={t('properties.panel.attributesHeading')}
-            trailing={editMode ? <PenLine className="h-3 w-3 text-ink-3 shrink-0" /> : undefined}
-            count={foundAttributes.length}
-          />
-          <CollapsibleContent>
-            <div className={INSPECTOR_ROWS}>
-              {foundAttributes.map((attr) => (
-                <InspectorRow
-                  key={attr.name}
-                  label={attr.name}
-                  labelNode={<PropertySearchHighlight text={attr.name} query={findQuery} />}
-                  value={String(attr.value)}
-                  mono={attr.name === 'Tag' || isNumericDisplay(String(attr.value))}
-                  valueClassName={editMode && selectedEntity && !findQuery ? 'overflow-visible whitespace-normal' : undefined}
-                >
-                  {editMode && selectedEntity && !findQuery ? (
-                    <AttributeEditorField
-                      modelId={selectedEntity.modelId}
-                      entityId={selectedEntity.expressId}
-                      attrName={attr.name}
-                      currentValue={String(attr.value)}
-                    />
-                  ) : <PropertySearchHighlight text={String(attr.value)} query={findQuery} />}
-                </InspectorRow>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </PersistentCollapsible>
-      )}
-
-      {/* Spatial Containment - for spatial containers (Project, Site, Building, Storey) */}
-      {foundStructure && foundStructure.length > 0 && (
-        <PersistentCollapsible id="structure" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
-          <InspectorSectionTrigger title={t('properties.panel.structureHeading')} count={foundStructure.length} />
-          <CollapsibleContent>
-            <div className={INSPECTOR_ROWS}>
-              {foundStructure.map((item) => (
-                <div key={item.label} className="inspector-kv inspector-kv-sub min-h-7 gap-x-2 px-3 text-xs">
-                  <span className="text-muted-foreground truncate" title={item.label}><PropertySearchHighlight text={item.label} query={findQuery} /></span>
-                  <span className="truncate font-mono tabular-nums"><PropertySearchHighlight text={String(item.value)} query={findQuery} /></span>
-                </div>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </PersistentCollapsible>
-      )}
-
-      {/* Location zones (issue #1810) — which user-defined zone box(es) this
-          element falls in, per zone set. Read-only: editing zones happens in
-          the Zones panel, not here. */}
-      {foundZones && foundZones.length > 0 && (
-        <PersistentCollapsible id="zones" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
-          <InspectorSectionTrigger title={t('properties.panel.zonesHeading')} count={foundZones.length} />
-          <CollapsibleContent>
-            <div className={INSPECTOR_ROWS}>
-              {foundZones.map((item) => (
-                <div key={item.setId}>
-                  <div className="inspector-kv inspector-kv-sub min-h-7 gap-x-2 px-3 text-xs">
-                    <span className="text-muted-foreground truncate" title={item.label}><PropertySearchHighlight text={item.label} query={findQuery} /></span>
-                    <span className="truncate" title={item.value}><PropertySearchHighlight text={item.value} query={findQuery} /></span>
-                  </div>
-                  {/* Only a straddler has anything to apportion (#2508): an
-                      element wholly inside one zone contributes its whole
-                      volume to that zone and needs no clip to say so. */}
-                  {item.straddles && selectedEntityId !== null && (
-                    <ZoneVolumeBreakdown
-                      zoneSet={item.zoneSet}
-                      globalId={selectedEntityId}
-                      quantitySets={renderedQuantitiesWithInheritedType}
-                      inheritedQuantityCoverage={inheritedTypeQuantities}
-                      quantityUnitCoverage={quantityUnitContext}
-                      projectUnits={renderedProjectUnits}
-                      unitDisplayOverrides={unitDisplayOverrides}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </PersistentCollapsible>
-      )}
+      <PropertiesOverviewSections
+        findQuery={findQuery}
+        editMode={editMode}
+        selectedEntity={selectedEntity}
+        selectedEntityId={selectedEntityId}
+        foundAttributes={foundAttributes}
+        foundStructure={foundStructure}
+        foundZones={foundZones}
+        quantitiesWithInheritedType={renderedQuantitiesWithInheritedType}
+        inheritedTypeQuantities={inheritedTypeQuantities}
+        quantityUnitContext={quantityUnitContext}
+        projectUnits={renderedProjectUnits}
+        unitDisplayOverrides={unitDisplayOverrides}
+      />
 
       {/* Tabs */}
       {editDenial !== null && editDenial !== 'switched-off' && selectedEntity && (
@@ -1527,250 +1131,6 @@ export function PropertiesPanel() {
           </TabsContent>
         </ScrollArea>
       </Tabs>
-    </div>
-  );
-}
-
-/** Multi-entity panel for unified storeys - shows data from multiple entities stacked */
-function MultiEntityPanel({
-  entities,
-  models,
-  ifcDataStore,
-}: {
-  entities: EntityRef[];
-  models: Map<string, FederatedModel>;
-  ifcDataStore: IfcDataStore | null;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="h-full flex flex-col bg-background">
-      {/* Header */}
-      <div className="px-3 py-1.5 border-b border-border">
-        <div className="flex items-center gap-2">
-          <Layers className="h-3.5 w-3.5 text-muted-foreground" />
-          <h2 className="text-row font-semibold text-foreground">
-            {t('properties.panel.multiEntity.heading')}
-          </h2>
-          <span className="text-2xs tabular-nums text-muted-foreground">
-            {t('properties.panel.multiEntity.modelCount', { count: entities.length })}
-          </span>
-          {/* Display-unit converter (issue #1573 proposal 2) — one control
-              for the whole stacked list below, not per-entity section. */}
-          <div className="ml-auto flex items-center gap-1"><AssistantAction /><UnitDisplayControl /></div>
-        </div>
-      </div>
-
-      {/* Scrollable content with each entity's data */}
-      <ScrollArea className="flex-1">
-        <div className="divide-y divide-border">
-          {entities.map((entityRef) => (
-            <EntityDataSection
-              key={`${entityRef.modelId}-${entityRef.expressId}`}
-              entityRef={entityRef}
-              models={models}
-              ifcDataStore={ifcDataStore}
-              showModelName={true}
-            />
-          ))}
-        </div>
-      </ScrollArea>
-    </div>
-  );
-}
-
-/** Renders data for a single entity (used in multi-entity panel) */
-function EntityDataSection({
-  entityRef,
-  models,
-  ifcDataStore,
-  showModelName,
-}: {
-  entityRef: EntityRef;
-  models: Map<string, FederatedModel>;
-  ifcDataStore: IfcDataStore | null;
-  showModelName: boolean;
-}) {
-  const { t } = useTranslation();
-  // Get the appropriate data store and query
-  const { dataStore, model } = useMemo(() => {
-    if (entityRef.modelId !== 'legacy') {
-      const m = models.get(entityRef.modelId);
-      if (m) {
-        return { dataStore: m.ifcDataStore, model: m };
-      }
-    }
-    return { dataStore: ifcDataStore, model: null };
-  }, [entityRef.modelId, models, ifcDataStore]);
-
-  const query = useMemo(() => {
-    return dataStore ? new IfcQuery(dataStore) : null;
-  }, [dataStore]);
-
-  const entityNode = useMemo(() => {
-    if (!query) return null;
-    return query.entity(entityRef.expressId);
-  }, [query, entityRef.expressId]);
-
-  // Overlay-aware display class: a pending retype (setEntityType) reassigns the
-  // class in place, so the header reflects the new class immediately — before
-  // the model is re-exported / reloaded. Re-evaluates on `mutationVersion`.
-  const headerMutationViews = useViewerStore((s) => s.mutationViews);
-  const headerMutationVersion = useViewerStore((s) => s.mutationVersion);
-  const displayType = useMemo(() => {
-    let mid = entityRef.modelId;
-    if (mid === 'legacy') mid = '__legacy__';
-    const pending = headerMutationViews.get(mid)?.getEntityTypeMutation?.(entityRef.expressId)?.newType;
-    return pending ?? entityNode?.type ?? '';
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [headerMutationViews, headerMutationVersion, entityRef.modelId, entityRef.expressId, entityNode]);
-
-  // Get properties and quantities
-  const properties: PropertySet[] = useMemo(() => {
-    if (!entityNode) return [];
-    const rawProps = entityNode.properties();
-    return rawProps.map(pset => ({
-      name: pset.name,
-      properties: pset.properties.map(p => ({ name: p.name, value: p.value, dataType: p.dataType })),
-    }));
-  }, [entityNode]);
-
-  const quantities: QuantitySet[] = useMemo(() => {
-    if (!entityNode) return [];
-    return entityNode.quantities();
-  }, [entityNode]);
-
-  // Multi-selection quantity cards use the same current native unit context.
-  const quantityUnitContext = useCurrentProjectUnits(dataStore as IfcDataStore | null,
-    headerMutationViews.get(entityRef.modelId === 'legacy' ? '__legacy__' : entityRef.modelId));
-  const projectUnits = quantityUnitContext.value ?? ProjectUnits.empty();
-
-  // Display-unit converter overrides (issue #1573 proposal 2) — this
-  // component renders in the multi-entity selection panel, a sibling
-  // component to the main PropertiesPanel, so it reads the store directly
-  // rather than threading the value through as a prop.
-  const unitDisplayOverrides = useViewerStore((s) => s.unitDisplayOverrides);
-  const georefMutations = useViewerStore((s) => s.georefMutations);
-  const mutationVersion = useViewerStore((s) => s.mutationVersion);
-
-  // Get attributes - uses schema-aware extraction to show ALL string/enum attributes
-  // Note: GlobalId is intentionally excluded since it's shown in the dedicated GUID field above
-  const attributes = useMemo(() => {
-    if (!entityNode) return [];
-    return entityNode.allAttributes();
-  }, [entityNode]);
-
-  // Get elevation info
-  const elevationInfo = useMemo(() => {
-    if (!dataStore?.spatialHierarchy) return null;
-    const elevation = dataStore.spatialHierarchy.storeyElevations.get(entityRef.expressId);
-    if (elevation === undefined) return null;
-    const modelId = entityRef.modelId === 'legacy' ? '__legacy__' : entityRef.modelId;
-    const effectiveGeoref = getEffectiveGeoreference(
-      dataStore,
-      model?.geometryResult?.coordinateInfo,
-      georefMutations.get(modelId),
-    );
-    return displayStoreyElevationMeters(elevation, effectiveGeoref, dataStore, entityRef.expressId);
-  }, [dataStore, entityRef.modelId, entityRef.expressId, model, georefMutations, mutationVersion]);
-
-  if (!entityNode) {
-    return (
-      <div className="p-4 text-center text-muted-foreground text-sm">
-        {t('properties.panel.multiEntity.loadFailed')}
-      </div>
-    );
-  }
-
-  return (
-    <div className="bg-card">
-      {/* Entity Header with model name */}
-      <div className="p-3 bg-muted space-y-2">
-        {showModelName && model && (
-          <ModelBadge modelId={model.id} className="gap-2 text-2xs max-w-full" />
-        )}
-        <div className="flex items-center gap-2">
-          <Layers className="h-4 w-4 text-muted-foreground" />
-          <div className="flex-1 min-w-0">
-            <h3 className="font-bold text-sm truncate text-foreground">
-              {entityNode.name || `${displayType} #${entityRef.expressId}`}
-            </h3>
-            <p className="text-xs font-mono text-muted-foreground">{displayType}</p>
-          </div>
-          {elevationInfo !== null && (
-            <span className="text-2xs font-mono bg-muted px-1.5 py-0.5 border border-border text-foreground">
-              {t('properties.panel.multiEntity.elevationMeters', { sign: elevationInfo >= 0 ? '+' : '', value: elevationInfo.toFixed(2) })}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Attributes */}
-      {attributes.length > 0 && (
-        <PersistentCollapsible id="multi-attributes" className={MULTI_SELECTION_SECTION_CLASSES}>
-          <CollapsibleTrigger className={MULTI_SELECTION_TRIGGER_CLASSES}>
-            <Tag className="h-3 w-3 text-muted-foreground" />
-            <span className="font-medium">{t('properties.panel.multiEntity.attributesHeading')}</span>
-            <span className="text-2xs text-muted-foreground ml-auto">{attributes.length}</span>
-            <ChevronDown className={DISCLOSURE_CHEVRON_CLASSES} aria-hidden="true" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="divide-y divide-border border-t border-border">
-              {attributes.map((attr) => (
-                <div key={attr.name} className="group/copyrow grid grid-cols-[minmax(60px,1fr)_minmax(0,2fr)] gap-2 px-3 py-1.5 text-xs">
-                  <span className="text-muted-foreground truncate" title={attr.name}>{attr.name}</span>
-                  <div className="flex items-center gap-1 min-w-0">
-                    <div className="flex-1 overflow-x-auto scrollbar-thin min-w-0">
-                      <span className="font-medium whitespace-nowrap">{attr.value}</span>
-                    </div>
-                    <CopyValueButton name={attr.name} value={String(attr.value)} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </PersistentCollapsible>
-      )}
-
-      {/* Properties */}
-      {properties.length > 0 && (
-        <PersistentCollapsible id="multi-properties" className={MULTI_SELECTION_SECTION_CLASSES}>
-          <CollapsibleTrigger className={MULTI_SELECTION_TRIGGER_CLASSES}>
-            <FileText className="h-3 w-3 text-muted-foreground" />
-            <span className="font-medium">{t('properties.panel.multiEntity.propertiesHeading')}</span>
-            <span className="text-2xs text-muted-foreground ml-auto">{t('properties.panel.multiEntity.propertySetsCount', { count: properties.length })}</span>
-            <ChevronDown className={DISCLOSURE_CHEVRON_CLASSES} aria-hidden="true" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="p-2 pt-0 space-y-2">
-              {properties.map((pset, index) => (
-                <PropertySetCard key={`${pset.name}-${index}`} pset={pset} projectUnits={projectUnits} projectUnitsAvailable={quantityUnitContext.status !== 'unavailable'} unitDisplayOverrides={unitDisplayOverrides} />
-              ))}
-            </div>
-          </CollapsibleContent>
-        </PersistentCollapsible>
-      )}
-
-      {/* Quantities */}
-      {quantities.length > 0 && (
-        <PersistentCollapsible id="multi-quantities" className={MULTI_SELECTION_SECTION_CLASSES}>
-          <CollapsibleTrigger className={MULTI_SELECTION_TRIGGER_CLASSES}>
-            <Calculator className="h-3 w-3 text-muted-foreground" />
-            <span className="font-medium">{t('properties.panel.multiEntity.quantitiesHeading')}</span>
-            <span className="text-2xs text-muted-foreground ml-auto">{t('properties.panel.multiEntity.quantitySetsCount', { count: quantities.length })}</span>
-            <ChevronDown className={DISCLOSURE_CHEVRON_CLASSES} aria-hidden="true" />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="p-2 pt-0 space-y-2">
-              {quantityUnitContext.status === 'unavailable' ? (
-                <output className="block text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: quantityUnitContext.reason ?? 'unverified current data' })}</output>
-              ) : null}
-              {quantities.map((qset, index) => (
-                <QuantitySetCard key={`${qset.name}-${index}`} qset={qset} projectUnits={projectUnits} projectUnitsAvailable={quantityUnitContext.status !== 'unavailable'} unitDisplayOverrides={unitDisplayOverrides} />
-              ))}
-            </div>
-          </CollapsibleContent>
-        </PersistentCollapsible>
-      )}
     </div>
   );
 }

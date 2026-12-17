@@ -24,7 +24,7 @@ enum State {
 
 pub(super) enum CacheReply {
     Begin(Result<CacheAdmission>),
-    Item(ItemStep),
+    Item { step: ItemStep, discard_mapped: bool },
     Hash(Mesh, Option<u128>),
 }
 
@@ -32,7 +32,7 @@ impl CacheReply {
     pub(super) fn tag(&self) -> u8 {
         match self {
             Self::Begin(_) => 0,
-            Self::Item(_) => 1,
+            Self::Item { .. } => 1,
             Self::Hash(..) => 2,
         }
     }
@@ -86,8 +86,9 @@ impl CacheControl {
             }
             State::Child(context, control) => {
                 let step = control.execute(item, router, decoder)?;
-                context.retain_mapped_if(|| step.clean_mapped_step(decoder));
-                return Ok(CacheReply::Item(step));
+                let discard_mapped = matches!(context, CacheContext::Mapped { .. })
+                    && !step.clean_mapped_step(decoder);
+                return Ok(CacheReply::Item { step, discard_mapped });
             }
             _ => {}
         }
@@ -112,7 +113,10 @@ impl CacheControl {
                 let control = ItemControl::new(self.offset).member(self.member);
                 State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
-            (State::Child(mut context, mut item), CacheReply::Item(step)) => {
+            (State::Child(mut context, mut item), CacheReply::Item { step, discard_mapped }) => {
+                if discard_mapped {
+                    context = CacheContext::Uncached;
+                }
                 item.accept(step, router);
                 match item.take_result() {
                     None => State::Child(context, item),

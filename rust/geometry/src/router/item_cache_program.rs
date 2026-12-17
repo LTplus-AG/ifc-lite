@@ -22,16 +22,6 @@ pub(crate) enum CacheContext {
     Uncached,
 }
 
-impl CacheContext {
-    /// A mapped hit skips the processor. Only a clean owned constructor
-    /// can be shared without losing per-occurrence diagnostics.
-    pub(crate) fn retain_mapped_if(&mut self, clean: impl FnOnce() -> bool) {
-        if matches!(self, Self::Mapped { .. }) && !clean() {
-            *self = Self::Uncached;
-        }
-    }
-}
-
 pub(crate) enum CacheAdmission {
     Hit(Mesh),
     Miss(CacheContext),

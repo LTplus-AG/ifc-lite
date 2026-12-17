@@ -59,18 +59,26 @@ impl MappedKey {
     }
 }
 
-/// FIFO eviction keeps hits read-only. The Arc shares the router's existing
-/// local mesh. Only the occurrence gets a deep copy, outside the lock.
+struct Entry {
+    mesh: Arc<Mesh>,
+    rep: Option<u128>,
+    referenced: bool,
+}
+
+/// Give reused catalogue parts a second chance as one-off sources stream
+/// through. Only the occurrence gets a deep copy, outside the lock.
 #[derive(Default)]
 pub(in crate::router) struct MappedLeaves {
-    entries: FxHashMap<MappedKey, (Arc<Mesh>, Option<u128>)>,
+    entries: FxHashMap<MappedKey, Entry>,
     order: VecDeque<(MappedKey, u64)>,
     bytes: u64,
 }
 
 impl MappedLeaves {
-    pub(in crate::router) fn get(&self, key: &MappedKey) -> Option<(Arc<Mesh>, Option<u128>)> {
-        self.entries.get(key).cloned()
+    pub(in crate::router) fn get(&mut self, key: &MappedKey) -> Option<(Arc<Mesh>, Option<u128>)> {
+        let entry = self.entries.get_mut(key)?;
+        entry.referenced = true;
+        Some((Arc::clone(&entry.mesh), entry.rep))
     }
 
     pub(in crate::router) fn insert(&mut self, key: MappedKey, mesh: Arc<Mesh>, rep: Option<u128>) {
@@ -86,12 +94,18 @@ impl MappedLeaves {
         }
         while self.bytes + bytes > MAX_BYTES || self.entries.len() >= MAX_ENTRIES {
             let (old, size) = self.order.pop_front().expect("nonempty mapped leaf cache");
+            // At most one extra pass: the same lock excludes new hits.
+            let entry = self.entries.get_mut(&old).expect("queued mapped leaf");
+            if std::mem::take(&mut entry.referenced) {
+                self.order.push_back((old, size));
+                continue;
+            }
             self.entries.remove(&old);
             self.bytes -= size;
         }
         self.bytes += bytes;
         self.order.push_back((key, bytes));
-        self.entries.insert(key, (mesh, rep));
+        self.entries.insert(key, Entry { mesh, rep, referenced: false });
     }
 }
 
@@ -118,11 +132,13 @@ mod tests {
             mesh.positions.extend([1., 2., 3.]);
             Arc::new(mesh)
         };
-        for id in 0..=8 {
+        for id in 0..8 {
             cache.insert(key(id), source(MAX_ITEM_BYTES), None);
         }
-        assert!(cache.get(&key(0)).is_none());
-        assert!(cache.get(&key(1)).is_some());
+        let hot = cache.get(&key(0)).unwrap().0;
+        cache.insert(key(8), source(MAX_ITEM_BYTES), None);
+        assert!(Arc::ptr_eq(&hot, &cache.get(&key(0)).unwrap().0));
+        assert!(cache.get(&key(1)).is_none(), "evict the one-off first");
         let bytes = cache.bytes;
         cache.insert(key(8), source(12), None);
         cache.insert(key(9), source(MAX_ITEM_BYTES + 4), None);

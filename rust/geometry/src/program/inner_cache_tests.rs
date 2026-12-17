@@ -173,3 +173,79 @@ fn issue_13915_partial_mapped_mesh_reports_missing_face_in_each_batch() {
         assert_eq!(router.take_unsupported_items().get("IfcIndexedPolygonalFace"), Some(&1));
     }
 }
+
+#[test]
+fn issue_13915_mapped_hits_require_compatible_decoders_and_processors() {
+    let cache = GeometryRouter::new_dedup_cache();
+    let router = flat_router(&cache);
+    let _ = flat_occurrence(&router, &mut seeded(PIPE), 10);
+    let mut unseeded = EntityDecoder::new(PIPE).with_strict_reals();
+    let mut loose = EntityDecoder::new(PIPE);
+    loose.seed_unit_scales(1., 1.);
+    let mut degrees = seeded(PIPE);
+    degrees.seed_unit_scales(1., std::f64::consts::PI / 180.);
+    let source = ifc_lite_core::SparseSource::new(PIPE.as_bytes().to_vec());
+    let arena = source.bytes();
+    let mut sparse = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
+    sparse.seed_unit_scales(1., 1.);
+    for decoder in [&mut unseeded, &mut loose, &mut degrees, &mut sparse] {
+        let _ = flat_occurrence(&router, decoder, 15);
+        assert!(decoder.get_cached(5).is_some(), "incompatible decoder reused a source");
+    }
+
+    let mut custom = flat_router(&cache);
+    custom.register(Box::new(crate::processors::SweptDiskSolidProcessor::new(router.schema().clone())));
+    let mut instanced = flat_router(&cache);
+    instanced.enable_output_instancing(Arc::default());
+    let mut scaled = GeometryRouter::with_scale(0.001);
+    scaled.enable_content_dedup_shared(cache.clone());
+    for other in [custom, instanced, scaled] {
+        let mut decoder = seeded(PIPE);
+        let _ = flat_occurrence(&other, &mut decoder, 15);
+        assert!(decoder.get_cached(5).is_some(), "incompatible router reused a source");
+    }
+
+    let mut refused = flat_router(&cache);
+    refused.refuse_length_unit();
+    let mut decoder = seeded(PIPE);
+    let item = decoder.decode_by_id(15).unwrap();
+    let result = GeometryProgram::styled_item(
+        &item, crate::SubMeshCollection::new(), false, None, refused.rtc_offset(),
+    ).drain_styled_parts(&refused, &mut decoder);
+    assert!(result.is_err() || result.is_ok_and(|parts| parts.parts.is_empty()));
+}
+
+#[test]
+fn issue_13915_refused_decoder_does_not_publish_even_when_the_leaf_meshes() {
+    let content = format!("{PIPE}#16=IFCCARTESIANPOINT((1.E400,0.,0.));");
+    let cache = GeometryRouter::new_dedup_cache();
+    for id in [10, 15] {
+        let mut decoder = seeded(&content);
+        // Refusals are deduplicated. A before/after count cannot distinguish
+        // a repeat read of #16 from a clean lowering.
+        assert!(decoder.decode_by_id(16).is_err());
+        assert_eq!(decoder.refused_records(), 1);
+        assert!(!flat_occurrence(&flat_router(&cache), &mut decoder, id).is_empty());
+        assert!(decoder.get_cached(5).is_some(), "refused batch published a source");
+    }
+}
+
+#[test]
+fn issue_13915_nested_product_hits_preserve_both_chains_and_exclude_members() {
+    let content = format!("{PIPE}#20=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#10,#15));\
+        #21=IFCREPRESENTATIONMAP(#3,#20);#22=IFCMAPPEDITEM(#21,#9);\
+        #23=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#22));\
+        #24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));#25=IFCFLOWSEGMENT('pipe',$,$,$,$,$,#24,$);\
+        #26=IFCSTRUCTURALCURVEMEMBER('member',$,$,$,$,$,#24,.RIGID_JOINED_MEMBER.,$);");
+    let cache = GeometryRouter::new_dedup_cache();
+    for (id, cold) in [(26, true), (25, true), (26, true), (25, false)] {
+        let mut decoder = seeded(&content);
+        let product = decoder.decode_by_id(id).unwrap();
+        let parts = flat_router(&cache).process_element_with_styled_submeshes_textured(
+            &product, &mut decoder, &Default::default(),
+        ).unwrap();
+        let chains: Vec<_> = parts.iter().map(|(sub, ids)| (sub.geometry_id, ids.to_vec())).collect();
+        assert_eq!(chains, [(6, vec![10, 22]), (6, vec![15, 22])]);
+        assert_eq!(decoder.get_cached(5).is_some(), cold, "wrong source reuse on #{id}");
+    }
+}

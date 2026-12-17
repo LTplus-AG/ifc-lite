@@ -8,7 +8,7 @@ use crate::profile::Profile2D;
 use crate::profiles::{outline::fillet_outline, ProfileProcessor};
 use crate::{Error, Point2, Result};
 use ifc_lite_core::slot::IfcAsymmetricIShapeProfileDef as Asymmetric;
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity};
 
 impl ProfileProcessor {
     /// Process I-shape profile (simplified - basic I-beam)
@@ -75,17 +75,9 @@ impl ProfileProcessor {
     /// The bridge fixture in #828 uses independent flange widths. The origin
     /// sits at the centre of the bounding rectangle, as for a symmetric I.
     /// This outline omits fillets, edge radii and slopes.
-    pub(in crate::profiles) fn process_asymmetric_i_shape(
-        &self,
-        profile: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Result<Profile2D> {
-        // IFC2X3 inherits OverallWidth and FlangeThickness from IfcIShapeProfileDef.
-        // Choose the name by schema before reading the value, even when it is absent.
-        let bottom_width = decoder
-            .slot(Asymmetric::BOTTOM_FLANGE_WIDTH)
-            .or_else(|| decoder.slot(Asymmetric::OVERALL_WIDTH))
-            .and_then(|width| profile.real_at(width))
+    pub(in crate::profiles) fn process_asymmetric_i_shape(&self, profile: &DecodedEntity) -> Result<Profile2D> {
+        let bottom_width = profile
+            .real_at(Asymmetric::BOTTOM_FLANGE_WIDTH)
             .ok_or_else(|| Error::geometry("AsymmetricI missing BottomFlangeWidth".to_string()))?;
         let overall_depth = profile
             .real_at(Asymmetric::OVERALL_DEPTH)
@@ -93,10 +85,8 @@ impl ProfileProcessor {
         let web_thickness = profile
             .real_at(Asymmetric::WEB_THICKNESS)
             .ok_or_else(|| Error::geometry("AsymmetricI missing WebThickness".to_string()))?;
-        let bottom_flange_thickness = decoder
-            .slot(Asymmetric::BOTTOM_FLANGE_THICKNESS)
-            .or_else(|| decoder.slot(Asymmetric::FLANGE_THICKNESS))
-            .and_then(|thickness| profile.real_at(thickness))
+        let bottom_flange_thickness = profile
+            .real_at(Asymmetric::BOTTOM_FLANGE_THICKNESS)
             .ok_or_else(|| Error::geometry("AsymmetricI missing BottomFlangeThickness".to_string()))?;
         let top_width = profile
             .real_at(Asymmetric::TOP_FLANGE_WIDTH)

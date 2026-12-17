@@ -39,7 +39,7 @@ import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
-import { CLASH_SOLID_PAIR_ALPHA, viewportRenderOptions } from '@/components/viewer/viewport-render-options';
+import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
 import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
 import { useClash } from './useClash.js';
 
@@ -263,7 +263,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
       await focus(clash, mode);
       const alpha = frameTransparency();
       assert.equal(alpha?.get(a), 0.1, 'the 10% the user set wins over the cap');
-      assert.equal(alpha?.get(b), CLASH_SOLID_PAIR_ALPHA, 'the other member gets the cap');
+      assert.equal(alpha?.get(b), 0.35, 'the other member gets the 35% opacity cap');
     });
   }
 

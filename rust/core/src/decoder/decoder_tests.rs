@@ -1480,8 +1480,18 @@ fn injected_override_does_not_bypass_invalid_or_duplicate_spans_13690() {
     );
     assert_eq!(
         indexed.decode_at_with_id(1, beam_s, beam_e).unwrap().ifc_type,
+        IfcType::IfcBeam,
+        "decode_at_with_id on canonical span must parse explicit bytes rather than returning a spanless override"
+    );
+    assert_eq!(
+        indexed.decode_and_cache(1, beam_s, beam_e).unwrap().ifc_type,
+        IfcType::IfcBeam,
+        "decode_and_cache on canonical span must parse explicit bytes rather than returning a spanless override"
+    );
+    assert_eq!(
+        indexed.decode_by_id(1).unwrap().ifc_type,
         IfcType::IfcSlab,
-        "canonical span lookup reuses the injected pre-warmed entry"
+        "canonical span reads must still preserve the injected override for decode_by_id"
     );
     assert_eq!(
         indexed.decode_at_with_id(104, 0, 0).unwrap().ifc_type,
@@ -1494,7 +1504,9 @@ fn injected_override_does_not_bypass_invalid_or_duplicate_spans_13690() {
         "decode_and_cache resolves cache-only authored id through synthetic (0, 0) span"
     );
 
-    // Unindexed decoder: same invalid-span refusal and explicit-span reading.
+    // Unindexed decoder: same invalid-span refusal, source-backed `(0, 0)`
+    // refusal (both before and after lazy index construction), explicit-span
+    // reading, and cache-only `#104` synthetic `(0, 0)` support.
     let mut unindexed = EntityDecoder::new(CONTENT);
     unindexed.inject_shared_cache(&injected);
     assert!(unindexed.decode_at_with_id(1, usize::MAX, usize::MAX).is_err());
@@ -1507,8 +1519,50 @@ fn injected_override_does_not_bypass_invalid_or_duplicate_spans_13690() {
         unindexed.decode_and_cache(1, wall_s, wall_e).unwrap().ifc_type,
         IfcType::IfcWall
     );
-    assert_eq!(unindexed.decode_at_with_id(104, 0, 0).unwrap().ifc_type, IfcType::IfcColumn);
     assert_eq!(unindexed.decode_by_id(1).unwrap().ifc_type, IfcType::IfcSlab);
+
+    // Fresh unindexed decoder per API so neither call relies on the other
+    // having built the index first.
+    let mut unindexed_with_id = EntityDecoder::new(CONTENT);
+    unindexed_with_id.inject_shared_cache(&injected);
+    assert!(
+        unindexed_with_id.decode_at_with_id(1, 0, 0).is_err(),
+        "unindexed decode_at_with_id must reject synthetic (0, 0) for source-backed id #1 before index build"
+    );
+    assert!(unindexed_with_id.decode_by_id(999).is_err());
+    assert!(
+        unindexed_with_id.decode_at_with_id(1, 0, 0).is_err(),
+        "decode_at_with_id must still reject synthetic (0, 0) for source-backed id #1 after index build"
+    );
+    assert_eq!(unindexed_with_id.decode_at_with_id(104, 0, 0).unwrap().ifc_type, IfcType::IfcColumn);
+
+    let mut unindexed_and_cache = EntityDecoder::new(CONTENT);
+    unindexed_and_cache.inject_shared_cache(&injected);
+    assert!(
+        unindexed_and_cache.decode_and_cache(1, 0, 0).is_err(),
+        "unindexed decode_and_cache must reject synthetic (0, 0) for source-backed id #1 before index build"
+    );
+    assert!(unindexed_and_cache.decode_by_id(999).is_err());
+    assert!(
+        unindexed_and_cache.decode_and_cache(1, 0, 0).is_err(),
+        "decode_and_cache must still reject synthetic (0, 0) for source-backed id #1 after index build"
+    );
+    assert_eq!(unindexed_and_cache.decode_and_cache(104, 0, 0).unwrap().ifc_type, IfcType::IfcColumn);
+
+    let mut unindexed_authored = EntityDecoder::new(CONTENT);
+    unindexed_authored.inject_shared_cache(&injected);
+    assert_eq!(
+        unindexed_authored.decode_at_with_id(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "unindexed decode_at_with_id resolves cache-only authored #104 before index build"
+    );
+    let mut unindexed_authored_cache = EntityDecoder::new(CONTENT);
+    unindexed_authored_cache.inject_shared_cache(&injected);
+    assert_eq!(
+        unindexed_authored_cache.decode_and_cache(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "unindexed decode_and_cache resolves cache-only authored #104 before index build"
+    );
 
     // Malformed index entry matching the requested span must still be refused
     // even when an injected override is installed for that id (#4697).

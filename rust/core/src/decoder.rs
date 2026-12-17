@@ -226,7 +226,7 @@ impl<'a> EntityDecoder<'a> {
 
     /// Build entity index for O(1) lookups
     /// This scans the file once and maps entity IDs to byte offsets
-    fn build_index(&mut self) {
+    pub(super) fn build_index(&mut self) {
         if self.entity_index.is_some() {
             return; // Already built
         }
@@ -285,46 +285,45 @@ impl<'a> EntityDecoder<'a> {
     /// Decode entity by ID - O(1) lookup using entity index
     #[inline]
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity> {
-        if self.entity_index.is_none() {
-            return self.decode_by_id_unindexed(entity_id);
-        }
-        // Every entry in `self.cache` is guaranteed to be either canonical for
-        // `entity_index` or an explicit injected override. Holding the entry
-        // slot across parse + admission turns a cold miss into a single cache
-        // probe instead of separate `get` + `insert`.
-        match self.cache.entry(entity_id) {
-            std::collections::hash_map::Entry::Occupied(entry) => {
-                Ok(entry.get().as_ref().clone())
+        if self.entity_index.is_some() {
+            // Fast read-only probe for warm hits (avoids HashMap::entry's
+            // mutable growth-check prologue on the common hit path). Every
+            // entry in `self.cache` is guaranteed canonical for `entity_index`
+            // or an explicit injected override.
+            if let Some(entity_arc) = self.cache.get(&entity_id) {
+                return Ok(entity_arc.as_ref().clone());
             }
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                let Some((start, end)) = self
-                    .entity_index
-                    .as_ref()
-                    .and_then(|idx| idx.lookup(entity_id))
-                else {
-                    if let Some(sink) = &self.sparse_misses {
-                        sink.record_miss(entity_id);
-                    }
-                    return Err(Error::parse(0, format!("Entity #{} not found", entity_id)));
-                };
-                let (id, ifc_type, tokens) =
-                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
-                if id != entity_id {
-                    return self.decode_parsed_at(id, ifc_type, &tokens, start, end);
-                }
-                let (entity, unrepresentable) = Self::admit_tokens(
-                    self.strict_reals,
-                    &self.refused_records,
-                    id,
-                    ifc_type,
-                    &tokens,
-                )?;
-                if !unrepresentable {
-                    slot.insert(Arc::new(entity.clone()));
-                }
-                Ok(entity)
-            }
+            return self.decode_by_id_miss(entity_id);
         }
+        self.decode_by_id_unindexed(entity_id)
+    }
+
+    #[inline]
+    fn decode_by_id_miss(&mut self, entity_id: u32) -> Result<DecodedEntity> {
+        let Some((start, end)) = self
+            .entity_index
+            .as_ref()
+            .and_then(|idx| idx.lookup(entity_id))
+        else {
+            self.note_missing(entity_id);
+            return Err(Error::parse(0, format!("Entity #{} not found", entity_id)));
+        };
+        let (id, ifc_type, tokens) =
+            Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+        if id != entity_id {
+            return self.decode_parsed_at(id, ifc_type, &tokens, start, end);
+        }
+        let (entity, unrepresentable) = Self::admit_tokens(
+            self.strict_reals,
+            &self.refused_records,
+            id,
+            ifc_type,
+            &tokens,
+        )?;
+        if !unrepresentable {
+            self.cache.insert(id, Arc::new(entity.clone()));
+        }
+        Ok(entity)
     }
 
     #[cold]
@@ -336,7 +335,10 @@ impl<'a> EntityDecoder<'a> {
             }
         }
         self.build_index();
-        self.decode_by_id(entity_id)
+        if let Some(entity_arc) = self.cache.get(&entity_id) {
+            return Ok(entity_arc.as_ref().clone());
+        }
+        self.decode_by_id_miss(entity_id)
     }
 }
 

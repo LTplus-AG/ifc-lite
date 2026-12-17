@@ -181,19 +181,33 @@ impl EntityDecoder<'_> {
         end: usize,
     ) -> Result<Arc<DecodedEntity>> {
         if let Some(arc) = self.cache.get(&id) {
-            let span_matches = if let Some(index) = self.entity_index.as_ref() {
+            let is_injected = self.is_injected_override(id);
+            if let Some(index) = self.entity_index.as_ref() {
                 let canonical = index.lookup(id);
-                (start < end && end <= self.content.len() && canonical == Some((start, end)))
-                    || (canonical.is_none()
-                        && start == 0
-                        && end == 0
-                        && self.is_injected_override(id))
-            } else {
-                self.unverified_span(id) == Some((start, end))
-                    || (start == 0 && end == 0 && self.is_injected_override(id))
-            };
-            if span_matches {
+                if (!is_injected
+                    && start < end
+                    && end <= self.content.len()
+                    && canonical == Some((start, end)))
+                    || (is_injected && canonical.is_none() && start == 0 && end == 0)
+                {
+                    return Ok(Arc::clone(arc));
+                }
+            } else if !is_injected && self.unverified_span(id) == Some((start, end)) {
                 return Ok(Arc::clone(arc));
+            } else if is_injected && start == 0 && end == 0 {
+                // Establish source membership before granting the cache-only
+                // synthetic `(0, 0)` exception so behavior matches an already-
+                // indexed decoder (#13690).
+                let arc = Arc::clone(arc);
+                self.build_index();
+                if self
+                    .entity_index
+                    .as_ref()
+                    .and_then(|index| index.lookup(id))
+                    .is_none()
+                {
+                    return Ok(arc);
+                }
             }
         }
         let entity = self.decode_at(start, end)?;

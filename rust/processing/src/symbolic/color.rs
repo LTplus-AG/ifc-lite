@@ -38,6 +38,9 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
     let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in styled_items {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else { continue };
+        if entity.ifc_type != IfcType::IfcStyledItem {
+            continue;
+        }
         let Some(item_ref) = entity.ref_at(slot::IfcStyledItem::ITEM) else { continue };
         let Some(styles) = entity.ref_list_at(slot::IfcStyledItem::STYLES) else { continue };
         let mut final_refs: Vec<u32> = Vec::new();

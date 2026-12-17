@@ -333,7 +333,7 @@ pub(super) fn resolve_space_zone_properties_lazy(
     // inside `assign_space_zone_properties`).
     let mut rel_defines_by_properties = Vec::with_capacity(rel_defines_spans.len());
     for &(start, end) in rel_defines_spans {
-        if let Ok(rel_defines) = decoder.decode_at(start, end) {
+        if let Ok(rel_defines) = decoder.decode_at_uncached(start, end) { // single-pass scan; never looked up by id later
             if let Some(link) = collect_rel_defines_by_properties_link(&rel_defines) {
                 rel_defines_by_properties.push(link);
             }

@@ -143,10 +143,7 @@ function metaMapOf(doc: SeedMetaDoc): { get(key: string): unknown; set(key: stri
   // Top-level shared type `TOP.META` from @ifc-lite/collab's doc schema. Free
   // form and NOT emitted by `snapshotToIfcx` (that reads only header/imports/
   // schemas), so stamping here is invisible to the joiner's IFCX rebuild.
-  return doc.getMap('meta') as unknown as {
-    get(key: string): unknown;
-    set(key: string, value: unknown): unknown;
-  };
+  return doc.getMap<unknown>('meta');
 }
 
 /** Stamp the seed attempt into the room. Called once, after the attempt. */

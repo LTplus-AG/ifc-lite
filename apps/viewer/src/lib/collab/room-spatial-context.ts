@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** #6499: immutable spatial facts belong to the model slot, not its GUID roots. */
-import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
-import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { computeTransformMatrix, extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
 import type { ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
@@ -17,65 +17,201 @@ interface RoomSpatialContext {
   lengthUnitScale: number;
 }
 
+type SupportedGeorefSource = Exclude<NonNullable<GeoreferenceInfo['source']>, 'rigidOperation'>;
+const SUPPORTED_SOURCES: Readonly<Record<SupportedGeorefSource, true>> = {
+  mapConversion: true,
+  ePSetMapConversion: true,
+  siteLocation: true,
+};
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
-function vector(value: unknown): boolean {
-  return record(value) && finite(value.x) && finite(value.y) && finite(value.z);
+function isSupportedSource(value: unknown): value is SupportedGeorefSource {
+  return typeof value === 'string' && Object.hasOwn(SUPPORTED_SOURCES, value);
 }
-function bounds(value: unknown): boolean {
-  if (!record(value) || !vector(value.min) || !vector(value.max)) return false;
-  const min = value.min as Record<string, number>, max = value.max as Record<string, number>;
-  return min.x <= max.x && min.y <= max.y && min.z <= max.z;
+function parseVec3(value: unknown): Vec3 | null {
+  if (!record(value) || !finite(value.x) || !finite(value.y) || !finite(value.z)) return null;
+  return { x: value.x, y: value.y, z: value.z };
 }
-function optionalNumbers(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return keys.every(key => value[key] === undefined || finite(value[key]));
+function parseBounds(value: unknown): AABB | null {
+  if (!record(value)) return null;
+  const min = parseVec3(value.min);
+  const max = parseVec3(value.max);
+  if (!min || !max) return null;
+  return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
 }
-function optionalStrings(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return keys.every(key => value[key] === undefined || typeof value[key] === 'string');
+function parseOptionalFinite(value: unknown): { ok: true; value: number | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  return finite(value) ? { ok: true, value } : { ok: false };
 }
-function georeference(value: unknown): boolean {
-  if (value === null) return true;
-  if (!record(value) || typeof value.hasGeoreference !== 'boolean') return false;
-  if (value.source !== undefined && !['mapConversion', 'ePSetMapConversion', 'siteLocation'].includes(String(value.source))) return false;
+function parseOptionalString(value: unknown): { ok: true; value: string | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  return typeof value === 'string' ? { ok: true, value } : { ok: false };
+}
+function parseMapConversion(value: unknown): MapConversion | null {
+  if (!record(value)) return null;
+  // A rigid operation is refused whatever carries it: an ePSet_RigidOperation reports the ePSet source (#12262).
+  if (value.operation !== undefined) return null;
+  if (!finite(value.id) || !finite(value.sourceCRS) || !finite(value.targetCRS)
+    || !finite(value.eastings) || !finite(value.northings) || !finite(value.orthogonalHeight)) return null;
+  const xAxisAbscissa = parseOptionalFinite(value.xAxisAbscissa);
+  const xAxisOrdinate = parseOptionalFinite(value.xAxisOrdinate);
+  const scale = parseOptionalFinite(value.scale);
+  const factorX = parseOptionalFinite(value.factorX);
+  const factorY = parseOptionalFinite(value.factorY);
+  const factorZ = parseOptionalFinite(value.factorZ);
+  if (!xAxisAbscissa.ok || !xAxisOrdinate.ok || !scale.ok || !factorX.ok || !factorY.ok || !factorZ.ok) return null;
+  return {
+    id: value.id,
+    sourceCRS: value.sourceCRS,
+    targetCRS: value.targetCRS,
+    eastings: value.eastings,
+    northings: value.northings,
+    orthogonalHeight: value.orthogonalHeight,
+    ...(xAxisAbscissa.value !== undefined ? { xAxisAbscissa: xAxisAbscissa.value } : {}),
+    ...(xAxisOrdinate.value !== undefined ? { xAxisOrdinate: xAxisOrdinate.value } : {}),
+    ...(scale.value !== undefined ? { scale: scale.value } : {}),
+    ...(factorX.value !== undefined ? { factorX: factorX.value } : {}),
+    ...(factorY.value !== undefined ? { factorY: factorY.value } : {}),
+    ...(factorZ.value !== undefined ? { factorZ: factorZ.value } : {}),
+  };
+}
+function parseProjectedCrs(value: unknown): ProjectedCRS | null {
+  if (!record(value) || !finite(value.id) || typeof value.name !== 'string') return null;
+  if (value.kind !== undefined && value.kind !== 'geographic') return null;
+  if (value.mapUnitResolved !== undefined && typeof value.mapUnitResolved !== 'boolean') return null;
+  const description = parseOptionalString(value.description);
+  const geodeticDatum = parseOptionalString(value.geodeticDatum);
+  const verticalDatum = parseOptionalString(value.verticalDatum);
+  const mapProjection = parseOptionalString(value.mapProjection);
+  const mapZone = parseOptionalString(value.mapZone);
+  const mapUnit = parseOptionalString(value.mapUnit);
+  const wellKnownText = parseOptionalString(value.wellKnownText);
+  const mapUnitScale = parseOptionalFinite(value.mapUnitScale);
+  if (!description.ok || !geodeticDatum.ok || !verticalDatum.ok || !mapProjection.ok
+    || !mapZone.ok || !mapUnit.ok || !wellKnownText.ok || !mapUnitScale.ok) return null;
+  if (mapUnitScale.value !== undefined && mapUnitScale.value <= 0) return null;
+  return {
+    id: value.id,
+    name: value.name,
+    ...(value.kind !== undefined ? { kind: value.kind } : {}),
+    ...(description.value !== undefined ? { description: description.value } : {}),
+    ...(geodeticDatum.value !== undefined ? { geodeticDatum: geodeticDatum.value } : {}),
+    ...(verticalDatum.value !== undefined ? { verticalDatum: verticalDatum.value } : {}),
+    ...(mapProjection.value !== undefined ? { mapProjection: mapProjection.value } : {}),
+    ...(mapZone.value !== undefined ? { mapZone: mapZone.value } : {}),
+    ...(mapUnit.value !== undefined ? { mapUnit: mapUnit.value } : {}),
+    ...(mapUnitScale.value !== undefined ? { mapUnitScale: mapUnitScale.value } : {}),
+    ...(value.mapUnitResolved !== undefined ? { mapUnitResolved: value.mapUnitResolved } : {}),
+    ...(wellKnownText.value !== undefined ? { wellKnownText: wellKnownText.value } : {}),
+  };
+}
+function parseGeoreference(value: unknown): { ok: true; value: GeoreferenceInfo | null } | { ok: false } {
+  if (value === null) return { ok: true, value: null };
+  if (!record(value) || typeof value.hasGeoreference !== 'boolean') return { ok: false };
+  let source: SupportedGeorefSource | undefined;
+  if (value.source !== undefined) {
+    if (!isSupportedSource(value.source)) return { ok: false };
+    source = value.source;
+  }
+  let mapConversion: MapConversion | undefined;
   if (value.mapConversion !== undefined) {
-    const conversion = value.mapConversion;
-    if (!record(conversion) || !['id', 'sourceCRS', 'targetCRS', 'eastings', 'northings', 'orthogonalHeight'].every(key => finite(conversion[key]))) return false;
-    if (!optionalNumbers(conversion, ['xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'])) return false;
-    // A rigid operation is refused whatever carries it: an ePSet_RigidOperation reports the ePSet source (#12262).
-    if (conversion.operation !== undefined) return false;
+    const parsed = parseMapConversion(value.mapConversion);
+    if (!parsed) return { ok: false };
+    mapConversion = parsed;
   }
+  let projectedCRS: ProjectedCRS | undefined;
   if (value.projectedCRS !== undefined) {
-    const crs = value.projectedCRS;
-    if (!record(crs) || !finite(crs.id) || typeof crs.name !== 'string') return false;
-    if (!optionalStrings(crs, ['description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'])) return false;
-    if (crs.mapUnitScale !== undefined && (!finite(crs.mapUnitScale) || crs.mapUnitScale <= 0)) return false;
+    const parsed = parseProjectedCrs(value.projectedCRS);
+    if (!parsed) return { ok: false };
+    projectedCRS = parsed;
   }
-  return value.transformMatrix === undefined || (Array.isArray(value.transformMatrix)
-    && value.transformMatrix.length === 16 && value.transformMatrix.every(finite));
+  let transformMatrix: number[] | undefined;
+  if (value.transformMatrix !== undefined) {
+    if (!Array.isArray(value.transformMatrix) || value.transformMatrix.length !== 16 || !value.transformMatrix.every(finite)) {
+      return { ok: false };
+    }
+    transformMatrix = [...value.transformMatrix];
+  }
+  return {
+    ok: true,
+    value: {
+      hasGeoreference: value.hasGeoreference,
+      ...(source !== undefined ? { source } : {}),
+      ...(mapConversion !== undefined ? { mapConversion } : {}),
+      ...(projectedCRS !== undefined ? { projectedCRS } : {}),
+      ...(transformMatrix !== undefined ? { transformMatrix } : {}),
+    },
+  };
 }
-function coordinateInfo(value: unknown): boolean {
-  if (!record(value) || !vector(value.originShift) || !bounds(value.originalBounds) || !bounds(value.shiftedBounds)
-    || typeof value.hasLargeCoordinates !== 'boolean') return false;
-  if (!optionalNumbers(value, ['buildingRotation', 'lengthUnitScale', 'boundsRecoveryFallbackCount'])) return false;
-  if (value.lengthUnitScale !== undefined && (value.lengthUnitScale as number) <= 0) return false;
-  if (value.wasmRtcOffset !== undefined && !vector(value.wasmRtcOffset)) return false;
-  return value.wasmRtcFrame === undefined || (vector(value.wasmRtcFrame)
-    && record(value.wasmRtcFrame) && typeof value.wasmRtcFrame.needsShift === 'boolean');
+function parseCoordinateInfo(value: unknown): CoordinateInfo | null {
+  if (!record(value) || typeof value.hasLargeCoordinates !== 'boolean') return null;
+  const originShift = parseVec3(value.originShift);
+  const originalBounds = parseBounds(value.originalBounds);
+  const shiftedBounds = parseBounds(value.shiftedBounds);
+  if (!originShift || !originalBounds || !shiftedBounds) return null;
+  const buildingRotation = parseOptionalFinite(value.buildingRotation);
+  const lengthUnitScale = parseOptionalFinite(value.lengthUnitScale);
+  const boundsRecoveryFallbackCount = parseOptionalFinite(value.boundsRecoveryFallbackCount);
+  if (!buildingRotation.ok || !lengthUnitScale.ok || !boundsRecoveryFallbackCount.ok) return null;
+  if (lengthUnitScale.value !== undefined && lengthUnitScale.value <= 0) return null;
+  let wasmRtcOffset: Vec3 | undefined;
+  if (value.wasmRtcOffset !== undefined) {
+    const parsed = parseVec3(value.wasmRtcOffset);
+    if (!parsed) return null;
+    wasmRtcOffset = parsed;
+  }
+  let wasmRtcFrame: RtcFrame | undefined;
+  if (value.wasmRtcFrame !== undefined) {
+    const frameVec = parseVec3(value.wasmRtcFrame);
+    if (!frameVec || !record(value.wasmRtcFrame) || typeof value.wasmRtcFrame.needsShift !== 'boolean') return null;
+    wasmRtcFrame = { ...frameVec, needsShift: value.wasmRtcFrame.needsShift };
+  }
+  let siteOrigin: Vec3 | undefined;
+  if (value.siteOrigin !== undefined) {
+    const parsed = parseVec3(value.siteOrigin);
+    if (!parsed) return null;
+    siteOrigin = parsed;
+  }
+  return {
+    originShift,
+    originalBounds,
+    shiftedBounds,
+    hasLargeCoordinates: value.hasLargeCoordinates,
+    ...(boundsRecoveryFallbackCount.value !== undefined ? { boundsRecoveryFallbackCount: boundsRecoveryFallbackCount.value } : {}),
+    ...(wasmRtcOffset !== undefined ? { wasmRtcOffset } : {}),
+    ...(wasmRtcFrame !== undefined ? { wasmRtcFrame } : {}),
+    ...(buildingRotation.value !== undefined ? { buildingRotation: buildingRotation.value } : {}),
+    ...(siteOrigin !== undefined ? { siteOrigin } : {}),
+    ...(lengthUnitScale.value !== undefined ? { lengthUnitScale: lengthUnitScale.value } : {}),
+  };
 }
 
 /** One validator for owner writes and untrusted persisted/remote slot reads. */
 export function decodeRoomSpatialContext(value: unknown): RoomSpatialContext | undefined {
   if (value === undefined) return undefined; // Rooms created before #6499 retain their zero frame.
-  if (!record(value) || value.version !== 1 || !georeference(value.georeferencing)
-    || !finite(value.lengthUnitScale) || value.lengthUnitScale <= 0
-    || (value.coordinateInfo !== undefined && !coordinateInfo(value.coordinateInfo))) {
-    throw new Error('The shared model has invalid or unsupported spatial metadata. Ask its owner to share it again.');
+  const invalid = () => new Error('The shared model has invalid or unsupported spatial metadata. Ask its owner to share it again.');
+  if (!record(value) || value.version !== 1 || !finite(value.lengthUnitScale) || value.lengthUnitScale <= 0) {
+    throw invalid();
   }
-  return value as unknown as RoomSpatialContext;
+  const georeferencing = parseGeoreference(value.georeferencing);
+  if (!georeferencing.ok) throw invalid();
+  let coordinateInfo: CoordinateInfo | undefined;
+  if (value.coordinateInfo !== undefined) {
+    const parsed = parseCoordinateInfo(value.coordinateInfo);
+    if (!parsed) throw invalid();
+    coordinateInfo = parsed;
+  }
+  return {
+    version: 1,
+    georeferencing: georeferencing.value,
+    ...(coordinateInfo !== undefined ? { coordinateInfo } : {}),
+    lengthUnitScale: value.lengthUnitScale,
+  };
 }
 
 /** JSON copy: Yjs records are immutable values and must not alias the owner's live frame. */

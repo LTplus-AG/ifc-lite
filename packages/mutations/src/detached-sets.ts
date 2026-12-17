@@ -4,11 +4,16 @@
 import { generateMutationId, type Mutation, type SetOverlaySnapshot } from './types.js';
 
 type Kind = SetOverlaySnapshot['kind'];
-export interface DetachedSet { kind: Kind; name: string; globalId: string }
+export interface DetachedSet { kind: Kind; name: string; globalId: string; expressId?: number }
 export type DetachedSets = Map<number, Map<string, DetachedSet>>;
 
 export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
+}
+
+function recordId(set: object): number | undefined {
+  return 'expressId' in set && typeof set.expressId === 'number' && Number.isSafeInteger(set.expressId) && set.expressId > 0
+    ? set.expressId : undefined;
 }
 
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
@@ -16,45 +21,55 @@ export function attached<T extends { name: string; globalId?: string; predefined
 ): T[] {
   const rows = masks.get(id);
   if (!rows) return sets;
-  if (![...rows.values()].some(row => row.kind === kind)) return sets;
-  const sourceIds = new Set<number>();
+  const selectors = [...rows.values()].filter(row => row.kind === kind);
+  if (!selectors.length) return sets;
+  const sourceIds = new Set(selectors.flatMap(row => row.expressId === undefined ? [] : [row.expressId]));
+  const unresolved = new Set(selectors.filter(row => row.expressId === undefined).map(detachKey));
   const sourceGuids = new Map<string, number | undefined>();
   const seen = new Set<string>();
   // The parser preserves the native record id even if both editable fields
   // change. Extractors without ids can only follow an unambiguous GlobalId.
-  for (const set of readOriginal()) {
+  const needOriginal = unresolved.size || sets.some(set => recordId(set) === undefined);
+  for (const set of needOriginal ? readOriginal() : []) {
     if (!set.globalId) continue;
-    const match = !set.predefined && rows.has(detachKey({ kind, name: set.name, globalId: set.globalId }));
-    const recordId = 'expressId' in set && typeof set.expressId === 'number' ? set.expressId : undefined;
-    if (match && recordId !== undefined) sourceIds.add(recordId);
+    const nativeId = recordId(set);
+    const match = !set.predefined && ((nativeId !== undefined && sourceIds.has(nativeId))
+      || unresolved.has(detachKey({ kind, name: set.name, globalId: set.globalId })));
+    if (match && nativeId !== undefined) sourceIds.add(nativeId);
     if (seen.has(set.globalId)) sourceGuids.delete(set.globalId);
-    else if (match) sourceGuids.set(set.globalId, recordId);
+    else if (match) sourceGuids.set(set.globalId, nativeId);
     seen.add(set.globalId);
   }
   return sets.filter(set => {
     if (set.predefined) return true;
     const { name, globalId } = set;
-    if (globalId && rows.has(detachKey({ kind, name, globalId }))) return false;
-    if ('expressId' in set && typeof set.expressId === 'number') {
-      if (sourceIds.has(set.expressId)) return false;
+    const nativeId = recordId(set);
+    if (nativeId !== undefined && sourceIds.has(nativeId)) return false;
+    const key = globalId && detachKey({ kind, name, globalId });
+    if (nativeId !== undefined) {
       // A known, different record wins over a reused GlobalId. Table rows
       // without a record id still need the unique GlobalId fallback below.
       if (globalId && sourceGuids.get(globalId) !== undefined) return true;
     }
+    if (key && (nativeId === undefined ? rows.has(key) : unresolved.has(key))) return false;
     return !globalId || !sourceGuids.has(globalId);
   });
 }
 
-export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string): string[] {
-  return [...(masks.get(id)?.values() ?? [])].filter(row => row.kind === kind && row.name === name).map(row => row.globalId);
+export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string) {
+  const rows = [...(masks.get(id)?.values() ?? [])].filter(row => row.kind === kind && row.name === name);
+  const detachedRecords: [string, number][] = [];
+  for (const row of rows) if (row.expressId !== undefined) detachedRecords.push([row.globalId, row.expressId]);
+  return { detachedGlobalIds: rows.map(row => row.globalId), detachedRecords };
 }
 
 export function restoreDetached(masks: DetachedSets, snapshot: SetOverlaySnapshot): void {
   const { entityId, kind, setName: name, detachedGlobalIds = [] } = snapshot;
   const rows = masks.get(entityId) ?? new Map<string, DetachedSet>();
   for (const [key, row] of rows) if (row.kind === kind && row.name === name) rows.delete(key);
+  const records = new Map(snapshot.detachedRecords);
   for (const globalId of detachedGlobalIds) {
-    const row = { kind, name, globalId };
+    const row = { kind, name, globalId, expressId: records.get(globalId) };
     rows.set(detachKey(row), row);
   }
   if (rows.size) masks.set(entityId, rows);
@@ -89,6 +104,7 @@ export interface DetachContext {
   newPsets: ReadonlyMap<number, ReadonlyMap<string, { globalId?: string }>>;
   newQsets: ReadonlyMap<number, ReadonlyMap<string, { globalId?: string }>>;
   refusePredefinedSet(id: number, name: string, action: string): void;
+  sourceQuantitySets(id: number): { name: string; globalId?: string }[];
   sourcePropertySets(id: number): { name: string; globalId?: string; predefined?: boolean }[];
   modelId: string;
   detachedSets: DetachedSets;
@@ -99,25 +115,32 @@ export interface DetachContext {
 
 /** Keep name-based member edits intact for the remaining instances (#13829).
  * A replay can precede installation of the base extractor. */
-export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string | undefined): Mutation {
+export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string | undefined, replayId?: number): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
   const created = kind === 'property' ? ctx.newPsets : ctx.newQsets;
   if (created.get(entityId)?.get(name)?.globalId === globalId) {
     throw new TypeError('Only source sets can be detached by GlobalId.');
   }
+  // Resolve the live pair now. It may exist only between two native edits.
+  const source = kind === 'property' ? ctx.sourcePropertySets(entityId) : ctx.sourceQuantitySets(entityId);
+  const matches = source.filter(set => set.name === name && set.globalId === globalId);
   if (kind === 'property') {
-    // A repeated selector must still identify a masked ordinary namesake during replay.
-    const matches = ctx.sourcePropertySets(entityId).filter(set => set.name === name && set.globalId === globalId);
     // An unset predefined record may only be known to the name lookup.
-    if (!matches.length || matches.some(set => set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
+    if (!matches.length || matches.some(set => 'predefined' in set && set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }
   const before = ctx.captureSetOverlay(kind, entityId, name);
-  const row = { kind, name, globalId };
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();
+  const previous = rows.get(detachKey({ kind, name, globalId }));
+  const selected = matches.length === 1 ? recordId(matches[0]) : undefined;
+  const expressId = previous?.expressId ?? replayId ?? selected;
+  if (selected !== undefined && expressId !== selected) {
+    throw new Error('Detached selector now identifies a different source record.');
+  }
+  const row = { kind, name, globalId, expressId };
   rows.set(detachKey(row), row);
   ctx.detachedSets.set(entityId, rows);
   const mutation: Mutation = {
-    id: generateMutationId(), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName: name, setGlobalId: globalId,
+    id: generateMutationId(), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName: name, setGlobalId: globalId, setExpressId: expressId,
     type: kind === 'property' ? 'DETACH_PROPERTY_SET' : 'DETACH_QUANTITY_SET',
   };
   ctx.stampSetOverlay(mutation, before);

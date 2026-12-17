@@ -152,7 +152,6 @@ export class MutablePropertyView extends MutableOverlayState {
     return this.onDemandExtractor ? normalizeExtractedSets(this.onDemandExtractor(baseId, view, entityId))
       : this.baseTable?.getForEntity(baseId) ?? [];
   }
-
   getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
   /** Check an effective rename source, including empty sets and null-valued members. */
@@ -347,7 +346,7 @@ export class MutablePropertyView extends MutableOverlayState {
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
           if (retainHistory) draft.mutationHistory.push(mutation);
         },
-        (id, kind, name, guid) => detachSet(draft.overlayContext(), id, kind, name, guid),
+        (id, kind, name, guid, record) => detachSet(draft.overlayContext(), id, kind, name, guid, record),
       );
     });
   }
@@ -371,13 +370,14 @@ export class MutablePropertyView extends MutableOverlayState {
     if (refusal) throw new Error(refusal);
   }
 
-  private overlayContext(): Pick<DetachContext, 'sourcePropertySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
+  private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
       modelId: this.modelId,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      sourceQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), this, id) ?? [],
       sourcePropertySets: id => this.sourcePropertySets(id),
       originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       originalQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), new MutablePropertyView(this.baseTable, this.modelId), id) ?? [],

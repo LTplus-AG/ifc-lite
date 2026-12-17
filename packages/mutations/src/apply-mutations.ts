@@ -84,12 +84,15 @@ export function applyMutationsBatch(
     quantName: string,
     retainHistory: boolean,
   ) => void,
-  detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string) => void,
+  detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
 ): void {
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {
     if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
+      if (row.setExpressId !== undefined && (!Number.isSafeInteger(row.setExpressId) || row.setExpressId <= 0)) {
+        throw new TypeError('Invalid detached set EXPRESS ID.');
+      }
       if (!detach || typeof row.psetName !== 'string' || typeof row.setGlobalId !== 'string' || !row.setGlobalId.trim()) {
         throw new Error('Selective set replay requires a detach handler, set name and GlobalId.');
       }
@@ -203,7 +206,7 @@ export function applyMutationsBatch(
       case 'DETACH_PROPERTY_SET':
       case 'DETACH_QUANTITY_SET':
         detach!(mutation.entityId, mutation.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity',
-          mutation.psetName!, mutation.setGlobalId!);
+          mutation.psetName!, mutation.setGlobalId!, mutation.setExpressId);
         break;
 
       case 'DELETE_PROPERTY_SET':

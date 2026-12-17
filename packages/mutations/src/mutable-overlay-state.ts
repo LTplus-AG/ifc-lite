@@ -273,15 +273,15 @@ export class MutableOverlayState {
       [...(keys ?? [])]
         .filter(owns)
         .map((key): [string, M] => [key, rows.get(key)!]);
-    const detachedGlobalIds = detachedIds(this.detachedSets, entityId, kind, setName);
+    const detached = detachedIds(this.detachedSets, entityId, kind, setName);
     return structuredClone(kind === 'property'
       ? {
-        kind, entityId, setName, detachedGlobalIds, masked: this.deletedPsets.has(maskKey),
+        kind, entityId, setName, ...detached, masked: this.deletedPsets.has(maskKey),
         entries: rowsUnder(this.propertyKeysByEntity.get(entityId), this.propertyMutations),
         created: this.newPsets.get(entityId)?.get(setName) ?? null,
       }
       : {
-        kind, entityId, setName, detachedGlobalIds, masked: this.deletedQsets.has(maskKey),
+        kind, entityId, setName, ...detached, masked: this.deletedQsets.has(maskKey),
         entries: rowsUnder(this.quantityKeysByEntity.get(entityId), this.quantityMutations),
         created: this.newQsets.get(entityId)?.get(setName) ?? null,
       });

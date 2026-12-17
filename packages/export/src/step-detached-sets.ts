@@ -37,6 +37,9 @@ export function collectDetachedSets(
   function matches(id: number, change: EffectiveChange): boolean {
     const type = change.kind === 'pset-deleted' ? 'IFCPROPERTYSET' : 'IFCELEMENTQUANTITY';
     if (pass.effective.typeOf(id) !== type || pass.effective.isDeleted(id)) return false;
+    // The selector may have existed only between two native edits. Once
+    // bound, a different record reusing the same pair must stay attached.
+    if (change.setExpressId !== undefined) return change.setExpressId === id;
     let identity = identities.get(id);
     if (!identity) {
       // Source-only extractors see the original pair, live extractors see

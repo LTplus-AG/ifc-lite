@@ -127,6 +127,37 @@ describe('IfcLiteBridge', () => {
     expect(wasmMocks.parseGridAxes).not.toHaveBeenCalled();
   });
 
+  it('retains the overlay handle on parse errors but frees and rebuilds it after a grid trap (#13378)', async () => {
+    using bridge = new IfcLiteBridge();
+    await bridge.init();
+    const initial = bridge.getApi();
+    wasmMocks.parseGridLines.mockImplementationOnce(() => { throw new Error('invalid grid'); });
+    expect(() => bridge.parseGridLines('invalid')).toThrow('invalid grid');
+    expect(bridge.getApi()).toBe(initial);
+    expect(wasmMocks.free).not.toHaveBeenCalled();
+
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    wasmMocks.parseGridLinesInFrame.mockImplementationOnce(() => { throw trap; });
+    const frame = { x: 1, y: 2, z: 3, needsShift: true };
+    let caught: unknown;
+    try {
+      bridge.parseGridLines('broken', frame);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(trap);
+    expect(bridge.isInitialized()).toBe(false);
+    expect(wasmMocks.free).toHaveBeenCalledTimes(1);
+    expect(() => bridge.parseGridLines('stale')).toThrow('not initialized');
+
+    await bridge.init();
+    expect(bridge.getApi()).not.toBe(initial);
+    const lines = new Float32Array([0, 1, 2, 3, 4, 5]);
+    wasmMocks.parseGridLines.mockReturnValueOnce(lines);
+    expect(bridge.parseGridLines('recovered')).toBe(lines);
+    expect(wasmMocks.parseGridLines).toHaveBeenLastCalledWith('recovered');
+  });
+
   it('forwards setMergeLayers to the WASM API after init', async () => {
     const bridge = new IfcLiteBridge();
     await bridge.init();

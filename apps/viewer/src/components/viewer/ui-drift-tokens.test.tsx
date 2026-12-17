@@ -14,7 +14,7 @@ import { after, afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import tailwind from '@tailwindcss/postcss';
-import postcss, { type Rule as CssRule } from 'postcss';
+import postcss from 'postcss';
 import { chromium, type Browser } from 'playwright-core';
 import { contrastLaunchOptions, contrastSkipReason, resolveHostContrastBrowser } from '@/test/contrast/browser-resolution';
 import { EntityTableBuilder, StringTable } from '@ifc-lite/data';
@@ -52,91 +52,150 @@ function collectClassNames(root: HTMLElement): string[] {
   return classes;
 }
 
-function activeEditorStyles(css: string, editor: Element) {
-  const activeRules: CssRule[] = [];
-  let gutterColor: string | undefined;
-  postcss.parse(css).walkRules((rule) => {
-    for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
-      if (parent.type === 'atrule' && parent.name !== 'layer') return;
-    }
-    const activeSelectors = rule.selectors.filter((selector) => {
-      const scopes = [...selector.matchAll(/\.(ͼ[\w]+)/g)];
-      return scopes.length > 0 && scopes.every(([, name]) => editor.classList.contains(name));
-    });
-    if (!activeSelectors.length) return;
-    rule.selectors = activeSelectors;
-    activeRules.push(rule);
-    if (activeSelectors.some((selector) => selector.endsWith('.cm-activeLineGutter'))) {
-      for (const node of rule.nodes) {
-        if (node.type === 'decl' && node.prop === 'color') gutterColor = node.value.trim();
-      }
-    }
-  });
-  return { activeRules, gutterColor };
-}
-
 const hostBrowser = resolveHostContrastBrowser(process.env);
 const browserOptions = { skip: contrastSkipReason(hostBrowser, process.env) };
 let browser: Browser | undefined;
 after(async () => { await browser?.close(); });
 
-// Resolve whole values in the browser so cascade layers, conditional rules and
-// nested fallbacks participate before the property's own grammar is checked.
-async function invalidDeclarations(css: string, theme: string, rules: CssRule[]) {
-  const declarations: [string, string][] = [];
-  for (const rule of rules) {
-    rule.walkDecls(({ prop, value }) => {
-      if (!prop.startsWith('--') && /\bvar\(/i.test(value)) declarations.push([prop, value]);
-    });
-  }
-  assert.ok(declarations.length > 0, 'editor declares variable-backed styles');
+async function inspectEditor(css: string, injectedStyles: string, className: string, theme: string) {
   browser ??= await chromium.launch({ headless: true, ...contrastLaunchOptions(hostBrowser) });
   const page = await browser.newPage();
   try {
     await page.addStyleTag({ content: css });
-    return await page.evaluate(({ theme, declarations }) => {
+    // CSSOM can omit a var()-based shorthand after a partial longhand override.
+    // Keep the original values and tag their locations before Chromium parses them.
+    const source = postcss.parse(injectedStyles);
+    const values: [string, string][] = [];
+    source.walkDecls((decl) => {
+      if (decl.prop.startsWith('--') || !/\bvar\(/i.test(decl.value)) return;
+      let scoped = false;
+      for (let parent = decl.parent; parent && parent.type !== 'root'; parent = parent.parent) {
+        if (parent.type !== 'rule') continue;
+        if (/\.ͼ[\w]+/.test(parent.selector)) {
+          scoped = true;
+          break;
+        }
+      }
+      if (scoped) {
+        const index = values.push([decl.prop, decl.value]) - 1;
+        decl.cloneAfter({ prop: `--editor-declaration-${index}`, value: '1' });
+      }
+    });
+    await page.addStyleTag({ content: source.toString() });
+    return await page.evaluate(({ className, theme, values }) => {
       const root = document.documentElement;
       root.classList.toggle('dark', theme === 'dark');
       root.setAttribute('data-theme', theme);
-      const computed = getComputedStyle(root);
-      return declarations.filter(([prop, value]) => {
+      const editor = document.createElement('div');
+      editor.className = className;
+      const scroller = document.createElement('div');
+      scroller.className = 'cm-scroller';
+      const gutters = document.createElement('div');
+      gutters.className = 'cm-gutters';
+      const gutter = document.createElement('div');
+      gutter.className = 'cm-gutterElement cm-activeLineGutter';
+      const column = document.createElement('div');
+      column.className = 'cm-gutter cm-lineNumbers';
+      column.append(gutter);
+      gutters.append(column);
+      scroller.append(gutters);
+      editor.append(scroller);
+      // Include transient CodeMirror surfaces even when the mounted editor is idle.
+      scroller.insertAdjacentHTML('beforeend', `
+        <div class="cm-content"><div class="cm-line cm-activeLine"></div></div>
+        <div class="cm-cursorLayer"><div class="cm-cursor"></div></div>
+      `);
+      editor.insertAdjacentHTML('beforeend', '<div class="cm-tooltip cm-tooltip-autocomplete"></div>');
+      const probe = document.createElement('div');
+      const token = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
+      const color = getComputedStyle(root).getPropertyValue(token).trim();
+      if (!color || !CSS.supports('color', color)) throw new Error(`Invalid gutter token ${token}`);
+      probe.style.setProperty('color', color, 'important');
+      document.body.append(editor, probe);
+      const expected = getComputedStyle(probe).color;
+      // Inheriting the parent foreground must fail even if the root uses the expected color.
+      column.style.setProperty('color', expected === 'rgb(1, 2, 3)' ? 'rgb(4, 5, 6)' : 'rgb(1, 2, 3)', 'important');
+      const foreground = getComputedStyle(gutter).color;
+
+      // Each marker is unique, so the browser determines selector, nesting and
+      // conditional applicability without losing overridden shorthand values.
+      const targets = [editor, ...editor.querySelectorAll('*')].map((el) => getComputedStyle(el));
+      const declarations: string[] = [];
+      const invalid: [string, string][] = [];
+      values.forEach(([prop, value], index) => {
+        const marker = `--editor-declaration-${index}`;
+        if (!targets.some((target) => target.getPropertyValue(marker))) return;
+        declarations.push(value);
         root.style.removeProperty('--editor-probe');
         root.style.setProperty('--editor-probe', value);
-        const resolved = computed.getPropertyValue('--editor-probe').trim();
-        return !resolved || !CSS.supports(prop, resolved);
+        const resolved = getComputedStyle(root).getPropertyValue('--editor-probe').trim();
+        if (!resolved || !CSS.supports(prop, resolved)) invalid.push([prop, value]);
       });
-    }, { theme, declarations });
+      return { expected, foreground, declarations, invalid };
+    }, { className, theme, values });
   } finally {
     await page.close();
   }
 }
 
-it('uses the last gutter foreground from selectors matching every editor scope (#13934)', () => {
-  const editor = document.createElement('div');
-  editor.className = 'ͼ1 ͼ2';
+// Synthetic references belong to the isolated document, outside the viewer token catalogue.
+const cssVar = (name: string, fallback?: string) =>
+  fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
+
+it('checks active conditions and the rendered gutter foreground (#13934)', browserOptions, async () => {
+  const css = ':root { --color-foreground: blue; }';
+  const classes = 'cm-editor ͼ1 ͼ2';
   const inactive = '.ͼ1.ͼ3 .cm-activeLineGutter';
-  assert.equal(activeEditorStyles(`${inactive} { color: red }`, editor).gutterColor, undefined);
-  const mixed = activeEditorStyles(`${inactive}, .ͼ1 .cm-content { color: red }`, editor);
-  assert.equal(mixed.gutterColor, undefined);
-  assert.deepEqual(mixed.activeRules.map((rule) => rule.selector), ['.ͼ1 .cm-content']);
-  const active = '.ͼ1.ͼ2 .cm-activeLineGutter';
-  assert.equal(activeEditorStyles(`${active} { background-color: red }`, editor).gutterColor, undefined);
-  const styles = activeEditorStyles(`
-    @layer theme {
-      ${active} { color: red }
-      ${active} { color: green; color: blue }
+  const styles = `
+    ${inactive} { color: var(--color-foreground) }
+    ${inactive}, .ͼ1 .cm-content { color: var(--color-foreground) }
+    .ͼ1 .cm-activeLineGutter { background-color: var(--color-foreground) }
+    @media screen { .ͼ1.ͼ2 { color: ${cssVar('--missing-screen')} } }
+    @supports (display: grid) { @layer theme { .ͼ1 { color: ${cssVar('--missing-grid')} } } }
+    @media not all { .ͼ1 { color: ${cssVar('--missing-inactive')} } }
+    .ͼ1.ͼ3 { color: ${cssVar('--missing-theme')}; .ͼ2 { color: ${cssVar('--inactive-parent')} } }
+    :is(.ͼ1, .ͼ2) .ͼ3 { color: ${cssVar('--inactive-list')} }
+    @supports not (display: grid) { .ͼ1 { color: ${cssVar('--inactive-supports')} } }
+    .ͼ1 {
+      @media screen { color: ${cssVar('--nested-media')} }
+      .cm-content { color: ${cssVar('--nested-selector')} }
     }
-    @media print { @layer theme { ${active} { color: yellow } } }
-    .cm-activeLineGutter { color: purple }
-    ${inactive} { color: orange }
-  `, editor);
-  assert.equal(styles.gutterColor, 'blue');
+  `;
+  const inherited = await inspectEditor(css, styles, classes, 'dark');
+  assert.equal(inherited.foreground, 'rgb(1, 2, 3)');
+  assert.deepEqual(inherited.invalid, [
+    ['color', cssVar('--missing-screen')], ['color', cssVar('--missing-grid')],
+    ['color', cssVar('--nested-media')], ['color', cssVar('--nested-selector')],
+  ]);
+  await assert.rejects(inspectEditor(css, styles, classes, 'light'), /Invalid gutter token --color-muted-foreground/);
+  const override = await inspectEditor(css, `
+    .ͼ1.ͼ2 .cm-activeLineGutter { color: red }
+    .ͼ1 .cm-activeLineGutter { color: var(--color-foreground) }
+  `, classes, 'dark');
+  assert.equal(override.expected, 'rgb(0, 0, 255)');
+  assert.equal(override.foreground, 'rgb(255, 0, 0)');
+});
+
+it('matches functional selectors and nested selector lists in Chromium (#13934)', browserOptions, async () => {
+  const selectors = [
+    ':is(.ͼ1, .ͼ3) .cm-content',
+    ':where(.ͼ1, .ͼ3)',
+    '.ͼ1:not(.ͼ3)',
+  ];
+  const styles = `
+    ${selectors.map((selector) => `${selector} { color: ${cssVar('--missing')} }`).join('\n')}
+    .ͼ1:not(.ͼ2) { color: ${cssVar('--inactive')} }
+    .ͼ1 { .ͼ3, .cm-content { color: ${cssVar('--nested-child')} } }
+    .ͼ3, .cm-editor { &.ͼ1 { color: ${cssVar('--nested-parent')} } }
+  `;
+  const result = await inspectEditor(':root { --color-foreground: blue; }', styles, 'cm-editor ͼ1 ͼ2', 'dark');
+  assert.deepEqual(result.invalid, [
+    ...selectors.map(() => ['color', cssVar('--missing')]),
+    ['color', cssVar('--nested-child')], ['color', cssVar('--nested-parent')],
+  ]);
 });
 
 it('checks the winning token and every operand of each editor declaration (#13934)', browserOptions, async () => {
-  // Synthetic references belong to the isolated document, outside the viewer token catalogue.
-  const cssVar = (name: string, fallback?: string) =>
-    fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
   const css = `
     :root {
       --color-foreground: red;
@@ -155,14 +214,17 @@ it('checks the winning token and every operand of each editor declaration (#1393
     cssVar('--color-ink'), cssVar('--color-empty'), cssVar('--color-cycle'),
     `color-mix(in srgb, ${cssVar('--color-foreground')}, ${cssVar('--missing')})`,
   ];
-  const rule = postcss.parse(`.cm-editor {
-    ${invalid.map((value) => `color: ${value};`).join('\n')}
-    border: 1px solid var(--ifl-line-strong);
-    color: ${cssVar('--color-cycle', 'blue')};
-    color: ${cssVar('--color-ink', cssVar('--missing', 'rgb(1, 2, 3)'))};
-  }`).first;
-  assert.ok(rule?.type === 'rule');
-  assert.deepEqual(await invalidDeclarations(css, 'light', [rule]), invalid.map((value) => ['color', value]));
+  const styles = `
+    ${invalid.map((value) => `.ͼ1 { color: ${value}; }`).join('\n')}
+    .ͼ1 { border: 1px solid var(--ifl-line-strong); }
+    .ͼ1 { border: 1px solid ${cssVar('--missing')}; border-bottom: none; }
+    .ͼ1 { color: ${cssVar('--color-cycle', 'blue')}; }
+    .ͼ1 { color: ${cssVar('--color-ink', cssVar('--missing', 'rgb(1, 2, 3)'))}; }
+  `;
+  const result = await inspectEditor(css, styles, 'cm-editor ͼ1', 'dark');
+  assert.deepEqual(result.invalid, [
+    ...invalid.map((value) => ['color', value]), ['border', `1px solid ${cssVar('--missing')}`],
+  ]);
 });
 
 beforeEach(() => {
@@ -504,16 +566,15 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
           ...[...document.querySelectorAll('style')].map((style) => style.textContent ?? ''),
           ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
         ].join('\n');
-        const { activeRules, gutterColor } = activeEditorStyles(injectedStyles, editor);
-        const css = activeRules.join('\n');
-        const gutter = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
-        assert.equal(gutterColor, `var(${gutter})`, `${theme} active line gutter foreground`);
+        const result = await inspectEditor(productionCss.toString(), injectedStyles, editor.className, theme);
+        assert.equal(result.foreground, result.expected, `${theme} active line gutter foreground`);
+        const css = result.declarations.join('\n');
         assert.match(css, /var\(--color-foreground\)/);
         assert.match(css, /var\(--color-popover\)/);
         assert.match(css, /var\(--ifl-ink-3\)/);
         assert.match(css, /var\(--ifl-line-strong\)/);
 
-        assert.deepEqual(await invalidDeclarations(productionCss.toString(), theme, activeRules), [],
+        assert.deepEqual(result.invalid, [],
           `invalid ${theme} editor declarations`);
         cleanup();
       }

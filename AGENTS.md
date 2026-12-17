@@ -268,15 +268,11 @@ The expensive case is that both of you are already half-built when the claim app
 
 ### Helping on someone else's issue
 
-Helping is welcome. **Taking over is not.** Two things make it help: they accepted an offer (silence is not a yes), or it has gone quiet (no commits, no word, about a week; even then comment first and wait a couple of days).
+Helping is welcome. **Taking over is not.** Broad sweep goals ("close all open issues", "unblock everything") exclude external contributor PRs and claims by default; flag contributor ownership and push back on maintainer instructions that would overstep instead of silently complying.
 
-Help, no permission needed: reviewing their PR including finding real defects; diagnosing a failing check and posting the cause; answering a question they asked; reporting a defect in shipped code even if their PR introduced it.
-
-Not help, however good the code: building a parallel implementation and announcing it afterwards; carrying an unraised branch that duplicates their work; pushing to their branch; opening a competing PR on their issue.
-
-If you built something before noticing, say so plainly, hand it over, and let them decide. That is recoverable; landing it is not. Do not close a duplicate silently: list what it holds that the survivor does not.
-
-This rule exists because it was broken twice in two days against the same external contributor (#2951 filed, assigned and implemented by them as #2952, with #2970 arriving fifteen hours later doing the same thing; and #2670, where they were mid-development when told a parallel implementation existed). The cost is not the wasted effort. It is that a contributor who did everything correctly had to be the one to raise it, twice.
+- **Never push commits of any kind** (fixes, merges from `main`, rebases, changesets, test tweaks, or pin regenerations), **never resolve review threads**, and **never rush-queue** an external contributor's PR — regardless of `maintainerCanModify`, branch owner, silence duration, or CI urgency — unless the contributor explicitly asks on the PR or has an explicit per-contributor opt-in recorded by the maintainer (never inferred).
+- **Help without permission:** review their PR for real defects, diagnose a failing check with repros or exact commands, answer questions, or report defects in shipped code.
+- **Never race or duplicate:** do not build a parallel PR or carry an unraised branch against their open PR or claim. If you notice an overlap mid-flight, stop, hand over what you found as a comment, and let them decide (never close a duplicate silently without listing any delta it holds).
 
 Applies to every agent and every session, including short-lived subagents.
 

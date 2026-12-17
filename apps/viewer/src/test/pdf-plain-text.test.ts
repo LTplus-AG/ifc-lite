@@ -28,3 +28,17 @@ it('#13963 uses the direct length even when the compressed payload contains an e
   const pdf = Buffer.concat([Buffer.from(header), body, Buffer.from(plain)]);
   assert.equal(pdfPlainText(pdf), header + operators + plain);
 });
+
+it('#13963 takes the outer length across nested jsPDF stream dictionaries', () => {
+  const operators = '(first\nendstream\nlast) Tj';
+  const body = deflateSync(operators, { level: 0 });
+  for (const entries of [
+    `/Length ${body.length} /Filter /FlateDecode /DecodeParms << /Predictor 1 >>`,
+    `/Length ${body.length} /Label (nested (>> /Length 2) text) /DecodeParms << /Predictor 1 >>`,
+    `/Meta << /Length 2 >> /Length ${body.length} /DecodeParms << /Predictor 1 >>`,
+  ]) {
+    const header = `<< ${entries} >>\nstream\n`;
+    const pdf = Buffer.concat([Buffer.from(header), body, Buffer.from('\nendstream')]);
+    assert.equal(pdfPlainText(pdf), header + operators + '\nendstream');
+  }
+});

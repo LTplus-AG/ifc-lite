@@ -2456,6 +2456,32 @@ tail: rayon packed the heavy jobs into one thread's first range instead.
 `perf_probe` and an embedder's export can split the work differently, so
 measure the embedder too.
 
+## Native opening counts as a scheduling hint (#13918)
+
+**Rejected. Keep the one-element Rayon tasks from #8094.** On ISSUE_129 the
+last two workers spent most of their time on very different products. Slab
+`#12381` reaches an expensive final cluster of residual cutters. Wall
+`#61300` has just one opening handled on the planar path. Its job also includes
+two clip operations and substantial allocations. It takes as long as the slab's.
+Counting `IfcRelVoidsElement` relationships misses that wall and promotes
+several cheap slabs.
+
+The native experiment let workers pull individual jobs in descending opening
+count, writing each result back to its original slot. It left cut-cache groups
+alone. Ordered mesh fingerprints and diagnostics matched, but the queue did
+not shorten the ISSUE_129 tail reliably. The lower peak RSS on some files
+deserves a separate test of how the pass collects meshes. The experiment
+changed both scheduling and collection, so it cannot isolate that effect.
+
+On Linux, build `cargo build --profile profiling -p ifc-lite-processing
+--example native_memory_probe` and run the example with a model path and
+`full`, `batched` or `stream`, each in a fresh process. Compare the last two
+to isolate retention at fixed batch size. On advanced_model, peak memory
+arrived during geometry and dropped substantially when the sink kept only
+per-product hashes. On schependomlaan, more of the peak was already resident
+after pre-processing. Check the product digests before comparing memory.
+Use `perf_probe` for timings since the memory probe hashes inside the sink.
+
 ## Consolidation certificates restore the instruction ratchet (#7943)
 
 **Measured reduction in exact geometry work; unchanged instruction ceilings.**

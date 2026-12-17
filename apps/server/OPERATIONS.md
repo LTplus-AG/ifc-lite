@@ -36,6 +36,16 @@ second one.
 
 ## Parse worker
 
+Each child gets `WORKER_THREADS / IFC_MAX_CONCURRENT_PARSES` Rayon threads,
+rounded down with a minimum of one (including when `WORKER_THREADS=0`).
+With the defaults that is one thread per parse. Reduce the number of slots
+to give a single parse more parallelism. Idle slots do not lend threads.
+Each thread reserves 256 MiB of address space for deep geometry recursion.
+Setting more slots than threads still reserves one stack per active slot.
+The server has its own pool. A worker that cannot build its large-stack
+pool exits before parsing and reports `PARSE_WORKER_DIED` (503, or a stream
+error event).
+
 Every parse runs in a child process: the server binary started again with
 `--parse-worker`. The server sends it the model over stdin and reads frames
 back, so a parser that runs out of memory takes down its worker, not the

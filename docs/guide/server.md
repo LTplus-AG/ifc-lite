@@ -929,7 +929,7 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `PORT` | 8080 | Server port |
 | `RUST_LOG` | info (+ debug for server/http spans) | Log filter (error, warn, info, debug, trace) |
 | `MAX_FILE_SIZE_MB` | 500 | Maximum upload size in MB |
-| `WORKER_THREADS` | CPU cores (`4` in the Docker image) | Parallel processing threads |
+| `WORKER_THREADS` | CPU cores (`4` in the Docker image) | Server pool size and parallelism budget for parse workers. Each worker gets this divided by `IFC_MAX_CONCURRENT_PARSES`, rounded down to at least one thread |
 | `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory path |
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout in seconds |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | 600 | Close a streaming connection after this many seconds with no socket-write progress; `0` disables |
@@ -1243,7 +1243,7 @@ Before #5750 those used a `text/plain` body or no body at all.
 | `MEMORY_BUDGET_EXCEEDED` | 413 | The request needs more memory than the whole budget |
 | `PARSE_MEMORY_LIMIT` | 413 | The parse passed its memory limit, or on a stream one mesh encodes larger than the frame the server reads (a sixteenth of the stream's reserve, see `OPERATIONS.md`); the server keeps serving. A stream ends in an `error` event instead |
 | `OVERLOADED` | 503 | Admission queue full or memory breaker shedding; retry after `Retry-After` seconds |
-| `PARSE_WORKER_DIED` | 503 | The parse worker process was killed (for example by the OOM killer) or, on a stream, sent nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` |
+| `PARSE_WORKER_DIED` | 503 | The parse worker could not initialize its large-stack geometry pool, was killed (for example by the OOM killer) or, on a stream, sent nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` |
 | `PROCESSING_ERROR`, `PARQUET_ERROR`, `CACHE_ERROR`, `TASK_ERROR`, `INTERNAL_ERROR` | 500 | Server-side failure |
 
 Two bodies are deliberately not the envelope: `GET /api/v1/ready` answers its

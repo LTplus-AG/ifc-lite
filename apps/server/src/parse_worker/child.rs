@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 /// The exit of a worker whose server stopped waiting for it.
 pub(super) const EXIT_ABANDONED: i32 = 87;
+/// No geometry may run without the large-stack pool.
+pub(super) const EXIT_POOL_FAILED: i32 = 88;
 
 /// Run the worker. Never returns to the server's `main`.
 pub fn worker_main() -> ! {
@@ -44,11 +46,13 @@ pub fn worker_main() -> ! {
     watch_stdin(job.kind, Arc::clone(&cancel));
 
     if let Err(e) = ifc_lite_processing::geometry_pool_builder()
-        // 0 keeps rayon's own sizing, as the server's pool does.
-        .num_threads(job.worker_threads)
+        .num_threads(job.worker_threads.max(1))
         .build_global()
     {
-        eprintln!("parse worker: thread pool: {e}");
+        // Continuing would let the first parallel iterator initialize
+        // Rayon's default pool with stacks too small for deep CSG.
+        eprintln!("parse worker: cannot initialize large-stack geometry pool: {e}");
+        std::process::exit(EXIT_POOL_FAILED);
     }
 
     let emit = WriteEmit(Mutex::new(BufWriter::with_capacity(1 << 20, io::stdout())));

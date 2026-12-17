@@ -7,47 +7,43 @@ import { LayerGroupingControl } from './hierarchy/LayerGroupingControl';
 import { useState, useCallback, useRef, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Layers, LayoutTemplate, GripHorizontal, Layers3 } from 'lucide-react';
+import { Search, Layers3 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { useViewerStore, resolveEntityRef } from '@/store';
 import { useVisibilityIsolation } from '@/hooks/useVisibilityIsolation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
-import { useEntityListMultiSelect } from '@/hooks/useEntityListMultiSelect';
-import { Rule, activeGroupRules, type FilterRule } from '@ifc-lite/rules';
-import { toast } from '@/components/ui/toast';
 import { EmptyState } from '@/components/ui/empty-state';
-import { ensureBuiltInSourceProviders, useSourceHost } from '@/services/sources/source-host-context';
-import { syncSourceModel } from '@/lib/sources/syncSourceModel';
 
 import { HIERARCHY_ROW_HEIGHT, type TreeNode } from './hierarchy/types';
 import { useHierarchyTree } from './hierarchy/useHierarchyTree';
 import { useRevealSelection } from './hierarchy/useRevealSelection';
 import { useHierarchySplit } from './hierarchy/useHierarchySplit';
-import { revealMembershipSpatialTypes } from './hierarchy/nodeVisibility';
 import { computeTypeIsolationLabel } from './hierarchy/typeIsolationLabel';
 import { HierarchyRow, useStableRowHandlers } from './hierarchy/HierarchyRow';
 import { CaptureModelPanel } from './hierarchy/CaptureModelPanel';
 import { reloadGaussianCapture } from '@/hooks/ingest/gaussianReload';
 import type { AriaTreeAttrs } from './hierarchy/ariaTreeAttrs';
-import type { NodeActivationModifiers, UseTreeKeyboardResult } from './hierarchy/useTreeKeyboard';
+import type { UseTreeKeyboardResult } from './hierarchy/useTreeKeyboard';
 import { useHierarchyTreeKeyboard } from './hierarchy/useHierarchyTreeKeyboard';
 import { HierarchyFooterStatus } from './hierarchy/HierarchyFooterStatus';
 import { HierarchySearchEmptyState } from './hierarchy/HierarchySearchEmptyState';
 import { useStrippedHierarchyNodes } from './hierarchy/useStrippedHierarchyNodes';
 import { useConfirmRemoveModel } from './hierarchy/useConfirmRemoveModel';
-import { SectionHeader } from './hierarchy/SectionHeader';
 import { HierarchyModeSelect } from './hierarchy/HierarchyModeSelect';
 import { useModelRowSize } from './hierarchy/ModelRowTags';
-import { ModelsSectionHeader } from './hierarchy/ModelsSectionHeader';
 import { StoreyDisplayControls, StoreyFloorplanButton } from './hierarchy/StoreyDisplayControls';
 import { HierarchySortControl } from './hierarchy/HierarchySortControl';
 import { hierarchyRowSelection } from './hierarchy/rowSelection';
-import { createSpatialSubtreeResolver, hierarchyNodeAppearance, hierarchyNodeVisibility, hierarchyToggleTargets, recordHierarchyOwnState } from './hierarchy/nodeVisibility';
-import { hierarchyRowActions, type HierarchyRowAction } from './hierarchy/HierarchyRowActions';
-import { applyLevelDisplayMode } from '@/store/levelDisplay';
+import { createSpatialSubtreeResolver, hierarchyNodeAppearance } from './hierarchy/nodeVisibility';
+import { useHierarchyActions, type SelectionSection } from './hierarchy/useHierarchyActions';
+import {
+  HierarchyEmptyView,
+  HierarchyGroupFilterChips,
+  HierarchyMetadataLoadingView,
+  HierarchySplitContent,
+} from './hierarchy/HierarchyTreeLayouts';
 import { createHierarchyModelsSelector, selectLegacyHierarchyGeometry } from './hierarchy/hierarchy-models-selector';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { useStreamingThrottled } from '@/hooks/useStreamingThrottled';
@@ -66,39 +62,21 @@ export function HierarchyPanel() {
     useMemo(() => ({ store: ifcDataStore, geometry: legacyGeometry }), [ifcDataStore, legacyGeometry]),
     (held, next) => held.store === next.store,
   ).geometry;
-  const setActiveModel = useViewerStore((s) => s.setActiveModel);
-  const setModelVisibility = useViewerStore((s) => s.setModelVisibility);
   const { addModel, removeModel } = useIfcFederation(useIfcLoader().loadFile);
-  const sourceHost = useSourceHost();
   const selectedEntityId = useViewerStore((s) => s.selectedEntityId);
   const selectedEntityIds = useViewerStore((s) => s.selectedEntityIds);
-  const setSelectedEntities = useViewerStore((s) => s.setSelectedEntities);
-  const setSelectedModelId = useViewerStore((s) => s.setSelectedModelId);
   const selectedStoreys = useViewerStore((s) => s.selectedStoreys);
   const clearStoreySelection = useViewerStore((s) => s.clearStoreySelection);
-  const isolateEntities = useViewerStore((s) => s.isolateEntities);
   const isolatedEntities = useViewerStore((s) => s.isolatedEntities);
   // The set the viewport draws (storey Solo ∩ class filter ∩ isolation), so
   // row dimming agrees with the renderer for every isolation channel (#8802).
   const viewportIsolation = useVisibilityIsolation();
   const clearIsolation = useViewerStore((s) => s.clearIsolation);
   const classFilter = useViewerStore((s) => s.classFilter);
-  const setClassFilter = useViewerStore((s) => s.setClassFilter);
-  const addFilterRule = useViewerStore((s) => s.addFilterRule);
-  const updateFilterRule = useViewerStore((s) => s.updateFilterRule);
-  const removeFilterRule = useViewerStore((s) => s.removeFilterRule);
-  const setSearchFilterAutoRunPending = useViewerStore((s) => s.setSearchFilterAutoRunPending);
   const clearClassFilter = useViewerStore((s) => s.clearClassFilter);
   const clearAllFilters = useViewerStore((s) => s.clearAllFilters);
-  const setHierarchyBasketSelection = useViewerStore((s) => s.setHierarchyBasketSelection);
   const sourceTags = useViewerStore((s) => s.sourceTags);
-
-  // Explicit group isolation reveals hidden-by-default spaces and zones.
-
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
-  const hideEntities = useViewerStore((s) => s.hideEntities);
-  const showEntities = useViewerStore((s) => s.showEntities);
-  const clearSelection = useViewerStore((s) => s.clearSelection);
 
   // Derive label for type isolation (from the Type tab, or any other
   // isolation source — e.g. the Filter tab's "Isolate in 3D", #2532) by
@@ -124,7 +102,6 @@ export function HierarchyPanel() {
 
   const hasActiveFilters = selectedStoreys.size > 0 || isolatedEntities !== null || classFilter !== null;
 
-  const [syncingSourceModelIds, setSyncingSourceModelIds] = useState<Set<string>>(new Set());
   const containerRef = useRef<HTMLDivElement>(null);
   const { splitRatio, isDragging, handleResizeStart, handleResizeKeyDown } = useHierarchySplit(containerRef);
 
@@ -162,8 +139,6 @@ export function HierarchyPanel() {
 
   // Use the same Explorer selection contract for every hierarchy grouping.
   // A group row contributes all of its actual members to one logical row.
-  const { selectGroups, setAnchor: setMultiSelectAnchor } = useEntityListMultiSelect();
-  const anchorSection = useRef('');
   const selectionRows = useMemo(() => ({
     filtered: filteredNodes.map((node) => hierarchyRowSelection(node, models, resolveEntityRef)),
     storeys: storeysNodes.map((node) => hierarchyRowSelection(node, models, resolveEntityRef)),
@@ -207,172 +182,27 @@ export function HierarchyPanel() {
   // A source's container plan (a Rhino layer, #10214) is the layer tree's: only
   // the spatial grouping's rows follow it, and only they record own states.
   const planModels = groupingMode === 'spatial' ? models : undefined;
-
-  // Toggle visibility for a node
-  const handleVisibilityToggle = useCallback((node: TreeNode) => {
-    const elements = getNodeElements(node);
-    const { visibilityAction } = hierarchyNodeVisibility(node, elements, hiddenEntities, planModels);
-    const targets = planModels ? hierarchyToggleTargets(node, elements, visibilityAction, planModels) : [...elements];
-    if (targets.length === 0) return;
-
-    if (visibilityAction === 'hide') {
-      hideEntities(targets);
-      // Read at click time: a layer row's hide reaches sub-layers whose rows may not have re-rendered.
-      const selection = useViewerStore.getState();
-      if ((selection.selectedEntityId !== null && targets.includes(selection.selectedEntityId))
-        || targets.some((id) => selection.selectedEntityIds.has(id))) {
-        clearSelection();
-      }
-    } else {
-      showEntities(targets);
-    }
-    if (planModels) recordHierarchyOwnState(node, visibilityAction, planModels);
-  }, [getNodeElements, hiddenEntities, hideEntities, showEntities, clearSelection, planModels]);
-
-  // Handle model visibility toggle
-  const handleModelVisibilityToggle = useCallback((modelId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const model = models.get(modelId);
-    if (model) {
-      setModelVisibility(modelId, !model.visible);
-    }
-  }, [models, setModelVisibility]);
-
   const { handleRemoveModel, removeModelDialog } = useConfirmRemoveModel(removeModel);
-
-  const handleSyncSourceModel = useCallback(async (modelId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-
-    const model = models.get(modelId);
-    const tag = sourceTags.get(modelId);
-    if (!model || !tag) return;
-
-    setSyncingSourceModelIds((previous) => new Set(previous).add(modelId));
-    try {
-      await ensureBuiltInSourceProviders(sourceHost);
-      const { latestFile } = await syncSourceModel({
-        modelId,
-        tag,
-        sourceHost,
-        addModel,
-        removeModel,
-      });
-      const providerTitle = sourceHost.get(tag.provider)?.manifest.title ?? tag.provider;
-      toast.success(`Synced ${latestFile.name} from ${providerTitle}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to sync source model');
-    } finally {
-      setSyncingSourceModelIds((previous) => {
-        const next = new Set(previous);
-        next.delete(modelId);
-        return next;
-      });
-    }
-  }, [
-    addModel,
+  const {
+    syncingSourceModelIds,
+    handleVisibilityToggle,
+    handleModelVisibilityToggle,
+    handleSyncSourceModel,
+    handleModelHeaderClick,
+    handleNodeClick,
+    handleRowAction,
+    rowActions,
+  } = useHierarchyActions({
     models,
+    planModels,
+    groupingMode,
+    selectionRows,
+    getNodeElements,
+    toggleExpand,
+    markFromTreeClick,
+    addModel,
     removeModel,
-    sourceHost,
-    sourceTags,
-  ]);
-
-  // Handle model header click (select model + toggle expand)
-  const handleModelHeaderClick = useCallback((modelId: string, nodeId: string, hasChildren: boolean) => {
-    setSelectedModelId(modelId);
-    if (hasChildren) toggleExpand(nodeId);
-  }, [setSelectedModelId, toggleExpand]);
-
-  // The explicit Filter by this action upserts one rule per dimension (#1107).
-  const upsertSearchRule = useCallback(
-    (matches: (r: FilterRule) => boolean, rule: FilterRule | null) => {
-      const hs = useViewerStore.getState(); // targets the ACTIVE group only (#4904)
-      const idx = activeGroupRules(hs.searchFilter.groups, hs.searchFilterActiveGroup).findIndex(matches);
-      if (rule === null) {
-        if (idx < 0) return; // nothing to clear — don't arm an empty run
-        removeFilterRule(idx);
-      } else if (idx >= 0) {
-        updateFilterRule(idx, rule);
-      } else {
-        addFilterRule(rule);
-      }
-      // The Filter panel may mount later, so keep this explicit action pending.
-      setSearchFilterAutoRunPending(true);
-    },
-    [addFilterRule, updateFilterRule, removeFilterRule, setSearchFilterAutoRunPending],
-  );
-
-  type SelectionSection = keyof typeof selectionRows;
-
-  // #5885: activation only selects. Every visibility or filter transition has
-  // its own row action, so Enter, click and modifier selection agree.
-  const handleNodeClick = useCallback((
-    node: TreeNode,
-    event: NodeActivationModifiers,
-    section: SelectionSection,
-    index: number,
-  ) => {
-    const rows = selectionRows[section][index];
-    if (!rows?.length) return;
-    try {
-      const sectionKey = section === 'filtered' ? `filtered:${groupingMode}` : section;
-      if (anchorSection.current !== sectionKey) {
-        setMultiSelectAnchor(-1);
-        anchorSection.current = sectionKey;
-      }
-      selectGroups(selectionRows[section], index, event);
-      const refs = rows.map(({ modelId, expressId }) => ({ modelId, expressId }));
-      setHierarchyBasketSelection(refs);
-      if (node.type === 'unified-storey' && refs.length > 1 &&
-          !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        // Preserve the combined properties view for a multi-model storey.
-        setSelectedEntities(refs);
-      }
-      const owners = new Set(rows.map((row) => row.modelId));
-      if (owners.size === 1) {
-        const modelId = rows[0].modelId;
-        if (modelId !== 'legacy') setActiveModel(modelId);
-      }
-    } finally {
-      markFromTreeClick();
-    }
-  }, [selectionRows, groupingMode, selectGroups, setMultiSelectAnchor, setHierarchyBasketSelection, setSelectedEntities, setActiveModel, markFromTreeClick]);
-
-  const handleRowAction = useCallback((node: TreeNode, action: HierarchyRowAction) => {
-    const isStorey = node.type === 'unified-storey' || node.type === 'IfcBuildingStorey';
-    const storeyRefs = isStorey
-      ? node.expressIds.map((expressId, index) => ({ modelId: node.modelIds[index] ?? 'legacy', expressId }))
-      : [];
-    if (action === 'solo') {
-      if (storeyRefs.length > 0) applyLevelDisplayMode('solo', storeyRefs);
-      return;
-    }
-    if (action === 'isolate') {
-      const elements = getNodeElements(node);
-      if (elements.length === 0) return;
-      revealMembershipSpatialTypes(node, elements, useViewerStore.getState(), resolveEntityRef);
-      isolateEntities(elements);
-      return;
-    }
-
-    if (action !== 'filter') return;
-    if (node.type === 'type-group') {
-      const className = node.ifcType ?? node.name;
-      setClassFilter(getNodeElements(node), className);
-      upsertSearchRule((rule) => rule.kind === 'ifcType' && rule.op === 'in', Rule.ifcType([className], 'in'));
-    } else if (node.type === 'ifc-type') {
-      upsertSearchRule((rule) => rule.kind === 'type', Rule.typeName('eq', node.name));
-    } else if (node.type === 'material-group') {
-      upsertSearchRule((rule) => rule.kind === 'material', Rule.material('eq', node.name));
-    } else if (node.type === 'group') {
-      upsertSearchRule((rule) => rule.kind === 'group', Rule.group('eq', node.name, node.ifcType));
-    } else if (isStorey) {
-      upsertSearchRule((rule) => rule.kind === 'storey', Rule.storey([node.name], 'in', storeyRefs));
-    }
-  }, [getNodeElements, isolateEntities, setClassFilter, upsertSearchRule]);
-
-  const rowActions = useCallback((node: TreeNode): readonly HierarchyRowAction[] => {
-    return hierarchyRowActions(node, getNodeElements(node).length > 0);
-  }, [getNodeElements]);
+  });
 
   // ARIA tree semantics + roving-tabIndex keyboard nav (#5883), see `useHierarchyTreeKeyboard.ts`.
   const {
@@ -388,7 +218,10 @@ export function HierarchyPanel() {
   const rowHandlers = useStableRowHandlers({ click: handleNodeClick, onToggleExpand: toggleExpand, onVisibilityToggle: handleVisibilityToggle, onAction: handleRowAction,
     onModelVisibilityToggle: handleModelVisibilityToggle, onRemoveModel: handleRemoveModel, onSyncSourceModel: handleSyncSourceModel, onModelHeaderClick: handleModelHeaderClick });
 
-  const spatialSubtreeOf = useMemo(() => createSpatialSubtreeResolver(models, ifcDataStore, (modelId) => useViewerStore.getState().mutationViews.get(modelId)), [models, ifcDataStore, mutationVersion]);
+  const spatialSubtreeOf = useMemo(() => {
+    void mutationVersion;
+    return createSpatialSubtreeResolver(models, ifcDataStore, (modelId) => mutationViews.get(modelId));
+  }, [models, ifcDataStore, mutationViews, mutationVersion]);
   // Compute selection and visibility state for a node
   const computeNodeState = useCallback((node: TreeNode, rows: ReadonlyArray<{ globalId: number }>) => {
     const isSelected = rows.length > 0 && rows.every(({ globalId }) =>
@@ -409,19 +242,7 @@ export function HierarchyPanel() {
   // Every branch carries the tour anchor: the welcome tour's "Browse the
   // structure" step must find the panel while a model is absent or loading.
   if (!ifcDataStore && models.size === 0) {
-    return (
-      <div {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
-        <div className="flex h-8 items-center px-3 border-b border-border">
-          <h2 className="text-xs font-semibold text-foreground">{t('hierarchy.panel.title')}</h2>
-        </div>
-        <EmptyState
-          className="flex-1 bg-background"
-          icon={<LayoutTemplate className="size-8" />}
-          title={t('hierarchy.panel.noModelTitle')}
-          description={t('hierarchy.panel.noModelHint')}
-        />
-      </div>
-    );
+    return <HierarchyEmptyView />;
   }
 
   const singleModel = models.size === 1 ? Array.from(models.values())[0] : null;
@@ -430,23 +251,7 @@ export function HierarchyPanel() {
       onRemove={handleRemoveModel} onReload={(id) => reloadGaussianCapture(id, { addModel, removeModel })} /></>;
   }
   if (!ifcDataStore && singleModel && !singleModel.ifcDataStore) {
-    const metadataState = singleModel.metadataLoadState;
-    const message = metadataState === 'error'
-      ? (singleModel.loadError || 'Model details failed to load.')
-      : singleModel.loadState === 'complete' ? 'No hierarchy available for this model.'
-      : 'Building the hierarchy. You can explore the geometry while model details load.';
-    return (
-      <div {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
-        <div className="flex h-8 items-center px-3 border-b border-border">
-          <h2 className="text-xs font-semibold text-foreground">{t('hierarchy.panel.title')}</h2>
-        </div>
-        <div className="flex-1 flex items-center justify-center p-6 text-center">
-          <div className="max-w-56 text-xs text-muted-foreground">
-            {message}
-          </div>
-        </div>
-      </div>
-    );
+    return <HierarchyMetadataLoadingView model={singleModel} />;
   }
 
   // Each virtualized section has its own selection rows and ARIA keyboard state.
@@ -480,129 +285,19 @@ export function HierarchyPanel() {
     );
   };
 
-  // Sub-filter chips for the Groups tab (#1622). Session-only; not persisted.
-  const groupFilterChips = groupingMode === 'groups' ? (
-    <div className="mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5">
-      {([
-        ['all', 'common.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
-        ['zones', 'hierarchy.panel.groupFilter.zones'], ['other', 'hierarchy.panel.groupFilter.other'],
-      ] as const).map(([value, labelKey]) => (
-        <Button
-          key={value}
-          variant="toggle"
-          size="sm"
-          aria-pressed={groupFilter === value}
-          // Same switch as the grouping modes: the shared toggle state (#8802 R4).
-          className="h-5 min-w-0 flex-1 rounded px-1 text-2xs font-medium"
-          onClick={() => setGroupFilter(value)}
-        >
-          {t(labelKey)}
-        </Button>
-      ))}
-    </div>
-  ) : null;
+  const isSplitSpatial = isMultiModel && groupingMode === 'spatial';
 
-  // In type/ifc-type grouping mode, always use flat tree layout (even for multi-model)
-  if (isMultiModel && groupingMode === 'spatial') {
-    return (
-      <div ref={containerRef} {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
-        {removeModelDialog}
-        <HierarchyModeSelect value={groupingMode} onChange={setGroupingMode} />
-        <div className="border-b border-border px-2 py-1.5">
-          <Input
-            placeholder={t('hierarchy.panel.filterTreePlaceholder')}
-            aria-label={t('hierarchy.panel.searchInputLabel')}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            leftIcon={<Search className="h-3.5 w-3.5" />}
-            className="h-7 text-xs"
-          />
-        </div>
-
-        {/* Resizable content area */}
-        {searchEmptyState ?? <div className="flex-1 flex flex-col min-h-0">
-          {/* Storeys Section */}
-          <div style={{ height: `${splitRatio * 100}%` }} className="flex flex-col min-h-0">
-            <SectionHeader icon={Layers} title={t('hierarchy.panel.buildingStoreysTitle')} count={storeysNodes.length}
-              actions={<><HierarchySortControl value={sortMode} onChange={setSortMode} /><StoreyFloorplanButton /></>} />
-            <StoreyDisplayControls />
-            <div ref={storeysRef} role="tree" tabIndex={storeysTreeKeyboard.containerTabIndex} aria-label={t('hierarchy.panel.buildingStoreysTitle')} onKeyDown={storeysTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
-              <div
-                style={{
-                  height: `${storeysVirtualizer.getTotalSize()}px`,
-                  width: '100%',
-                  position: 'relative',
-                }}
-              >
-                {storeysVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const node = storeysNodes[virtualRow.index];
-                  return renderNode(node, virtualRow, 'storeys', storeysTreeKeyboard, storeysAriaAttrs);
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Resizable Divider */}
-          {/* The focusable resize widget contains a grip icon; hr cannot contain children. */}
-          {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role */}
-          <div role="separator"
-            aria-orientation="horizontal"
-            aria-label={t('shellChrome.sidebarPanelHost.resizeSplitAriaLabel')}
-            aria-valuenow={Math.round(splitRatio * 100)}
-            aria-valuemin={15}
-            aria-valuemax={85}
-            tabIndex={0}
-            className={cn(
-              'flex items-center justify-center h-2 cursor-ns-resize border-y border-border bg-muted hover:bg-accent transition-colors',
-              isDragging && 'bg-primary/20'
-            )}
-            onMouseDown={handleResizeStart}
-            onKeyDown={handleResizeKeyDown}
-          >
-            <GripHorizontal className="h-3 w-3 text-muted-foreground" />
-          </div>
-
-          {/* Models Section */}
-          <div style={{ height: `${(1 - splitRatio) * 100}%` }} className="flex flex-col min-h-0">
-            <ModelsSectionHeader count={models.size} />
-            <div ref={modelsRef} role="tree" tabIndex={modelsTreeKeyboard.containerTabIndex} aria-label={t('common.models')} onKeyDown={modelsTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
-              <div
-                style={{
-                  height: `${modelsVirtualizer.getTotalSize()}px`,
-                  width: '100%',
-                  position: 'relative',
-                }}
-              >
-                {modelsVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const node = modelsNodes[virtualRow.index];
-                  return renderNode(node, virtualRow, 'models', modelsTreeKeyboard, modelsAriaAttrs);
-                })}
-              </div>
-            </div>
-          </div>
-        </div>}
-
-        {/* Footer status */}
-        <HierarchyFooterStatus
-          hasActiveFilters={hasActiveFilters} selectedStoreys={selectedStoreys} classFilter={classFilter}
-          isolatedEntities={isolatedEntities} typeIsolationLabel={typeIsolationLabel}
-          clearStoreySelection={clearStoreySelection} clearClassFilter={clearClassFilter}
-          clearIsolation={clearIsolation} clearAllFilters={clearAllFilters}
-        />
-      </div>
-    );
-  }
-
-  // Single model layout
   return (
-    <div {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
+    <div ref={containerRef} {...tourAnchor(TOUR_ANCHORS.hierarchyPanel)} className="h-full flex flex-col bg-background">
       {removeModelDialog}
       {/* Always-labeled mode switcher + count + section actions */}
       <HierarchyModeSelect
         value={groupingMode}
         onChange={setGroupingMode}
-        count={filteredNodes.length}
-        actions={groupingMode === 'presentation-layers'
+        count={isSplitSpatial ? undefined : filteredNodes.length}
+        actions={isSplitSpatial
+          ? undefined
+          : groupingMode === 'presentation-layers'
           ? <LayerGroupingControl value={layerGrouping} onChange={setLayerGrouping} />
           : groupingMode === 'spatial'
           ? <><HierarchySortControl value={sortMode} onChange={setSortMode} /><StoreyFloorplanButton /></>
@@ -619,33 +314,60 @@ export function HierarchyPanel() {
           leftIcon={<Search className="h-3.5 w-3.5" />}
           className="h-7 text-xs"
         />
-        {groupFilterChips}
+        {groupingMode === 'groups' && <HierarchyGroupFilterChips groupFilter={groupFilter} onChange={setGroupFilter} />}
       </div>
 
-      {/* Level display (Stacked / Solo / Exploded) — only in spatial view with >= 2 storeys. */}
-      {groupingMode === 'spatial' && <StoreyDisplayControls />}
+      {isSplitSpatial ? (
+        searchEmptyState ?? (
+          <HierarchySplitContent
+            splitRatio={splitRatio}
+            isDragging={isDragging}
+            onResizeStart={handleResizeStart}
+            onResizeKeyDown={handleResizeKeyDown}
+            sortMode={sortMode}
+            onSortModeChange={setSortMode}
+            storeysRef={storeysRef}
+            modelsRef={modelsRef}
+            storeysNodes={storeysNodes}
+            modelsNodes={modelsNodes}
+            modelsCount={models.size}
+            storeysVirtualizer={storeysVirtualizer}
+            modelsVirtualizer={modelsVirtualizer}
+            storeysTreeKeyboard={storeysTreeKeyboard}
+            modelsTreeKeyboard={modelsTreeKeyboard}
+            storeysAriaAttrs={storeysAriaAttrs}
+            modelsAriaAttrs={modelsAriaAttrs}
+            renderNode={renderNode}
+          />
+        )
+      ) : (
+        <>
+          {/* Level display (Stacked / Solo / Exploded) — only in spatial view with >= 2 storeys. */}
+          {groupingMode === 'spatial' && <StoreyDisplayControls />}
 
-      {/* Tree */}
-      {presentationLayerError ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />}
-        title={t('hierarchy.panel.presentationLayersError')}
-        action={<Button variant="outline" onClick={retryPresentationLayers}>{t('common.retry')}</Button>} />
-        : searchEmptyState ?? (groupingReady && groupingMode === 'presentation-layers' && filteredNodes.length === 0
-        ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />} title={t('hierarchy.panel.noPresentationLayersTitle')} description={t('hierarchy.panel.noPresentationLayersHint')} />
-        : <div ref={parentRef} role="tree" aria-busy={!groupingReady} tabIndex={legacyTreeKeyboard.containerTabIndex} aria-label={singleTreeSectionTitle} onKeyDown={legacyTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
-        {!groupingReady && groupingMode === 'presentation-layers' && <output className="block p-4 text-sm text-muted-foreground">{t('hierarchy.panel.loadingPresentationLayers')}</output>}
-        <div
-          style={{
-            height: `${virtualizer.getTotalSize()}px`,
-            width: '100%',
-            position: 'relative',
-          }}
-        >
-          {virtualizer.getVirtualItems().map((virtualRow) => {
-            const node = filteredNodes[virtualRow.index];
-            return renderNode(node, virtualRow, 'filtered', legacyTreeKeyboard, filteredAriaAttrs);
-          })}
-        </div>
-      </div>)}
+          {/* Tree */}
+          {presentationLayerError ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />}
+            title={t('hierarchy.panel.presentationLayersError')}
+            action={<Button variant="outline" onClick={retryPresentationLayers}>{t('common.retry')}</Button>} />
+            : searchEmptyState ?? (groupingReady && groupingMode === 'presentation-layers' && filteredNodes.length === 0
+            ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />} title={t('hierarchy.panel.noPresentationLayersTitle')} description={t('hierarchy.panel.noPresentationLayersHint')} />
+            : <div ref={parentRef} role="tree" aria-busy={!groupingReady} tabIndex={legacyTreeKeyboard.containerTabIndex} aria-label={singleTreeSectionTitle} onKeyDown={legacyTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">
+            {!groupingReady && groupingMode === 'presentation-layers' && <output className="block p-4 text-sm text-muted-foreground">{t('hierarchy.panel.loadingPresentationLayers')}</output>}
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const node = filteredNodes[virtualRow.index];
+                return renderNode(node, virtualRow, 'filtered', legacyTreeKeyboard, filteredAriaAttrs);
+              })}
+            </div>
+          </div>)}
+        </>
+      )}
 
       {/* Footer status */}
       <HierarchyFooterStatus

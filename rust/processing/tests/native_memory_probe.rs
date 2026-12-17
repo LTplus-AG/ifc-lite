@@ -4,6 +4,9 @@
 
 #[path = "../examples/perf_probe/fingerprint.rs"]
 mod fingerprint;
+#[cfg(target_os = "linux")]
+#[path = "../examples/native_memory_probe/phases.rs"]
+mod phases;
 #[path = "../examples/native_memory_probe/products.rs"]
 mod products;
 
@@ -67,4 +70,30 @@ fn a_streaming_sink_observes_the_same_payload_as_the_full_pass() {
     assert_eq!(stream.meshes, retained.meshes.len());
     assert_eq!(stream.array_bytes, full.array_bytes);
     assert_eq!(stream.digest(), full.digest());
+}
+
+// #13918. The sink groups by STEP ID, preserving order within each product.
+#[test]
+fn only_the_order_of_meshes_within_a_product_changes_the_digest() {
+    let mut meshes = [triangle(1, 0.), triangle(2, 3.), triangle(1, 6.)];
+    let digest = |input: &[MeshData]| {
+        let mut products = Products::default();
+        products.on_batch(input, 2, 2);
+        products.digest()
+    };
+    let original = digest(&meshes);
+    meshes.swap(0, 1);
+    assert_eq!(original, digest(&meshes));
+    meshes.swap(1, 2);
+    assert_ne!(original, digest(&meshes));
+}
+
+// #13918. A missing, renamed or reordered span must fail the live probe.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_linux_probe_observes_each_processing_phase_in_order() {
+    let model = include_bytes!("fixtures/issue_2019_wall_two_overlapping_openings.ifc");
+    let result = phases::measure(|| ifc_lite_processing::process_geometry(model))
+        .expect("scan, lookup, preprocessing and geometry spans");
+    assert!(result.stats.total_triangles > 0);
 }

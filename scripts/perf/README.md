@@ -2447,8 +2447,8 @@ measure the embedder too.
 **Rejected. Keep the one-element Rayon tasks from #8094.** On ISSUE_129 the
 last two workers spent most of their time on very different products. Slab
 `#12381` reaches an expensive final cluster of residual cutters. Wall
-`#61300` has just one opening, a successful planar candidate, and substantial
-clipping and allocation work. Its whole job takes as long as the slab's.
+`#61300` has just one opening handled on the planar path. Its job also includes
+two clip operations and substantial allocations. It takes as long as the slab's.
 Counting `IfcRelVoidsElement` relationships misses that wall and promotes
 several cheap slabs.
 

@@ -7,51 +7,22 @@
 //! Emits JSON lines. VmHWM is the process high-water mark since launch. RSS
 //! includes allocator retention. The array totals count positions, normals
 //! and indices delivered across all batches, including those already dropped.
+//! `largestBatchBytes` covers one on_batch slice. Multiple slices from a
+//! job chunk can be alive at the same time.
 //! Hashing runs inside the sink, so use perf_probe for elapsed measurements.
 //! `full` retains one chunk. `batched` and `stream` use the same 50-job
 //! chunks, with only `batched` retaining the meshes in the final result.
 
 #[path = "perf_probe/fingerprint.rs"]
 mod fingerprint;
+#[path = "native_memory_probe/phases.rs"]
+mod phases;
 #[path = "native_memory_probe/products.rs"]
 mod products;
 
 use ifc_lite_processing::{process, ProcessingRequest};
 use serde_json::json;
 use std::error::Error;
-use std::sync::{Arc, Mutex};
-use tracing::span::Id;
-use tracing::Subscriber;
-use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
-use tracing_subscriber::registry::LookupSpan;
-
-fn sample(phase: &str) {
-    let status = std::fs::read_to_string("/proc/self/status").expect("requires Linux procfs");
-    let kib = |key: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .and_then(|s| s.split_whitespace().next()?.parse::<usize>().ok())
-            .expect("missing Linux memory counter")
-    };
-    println!(
-        "{}",
-        json!({"phase":phase, "rssKiB":kib("VmRSS:"), "peakKiB":kib("VmHWM:")})
-    );
-}
-
-#[derive(Clone, Default)]
-struct Memory(Arc<Mutex<Vec<&'static str>>>);
-
-impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Memory {
-    fn on_exit(&self, id: &Id, ctx: Context<'_, S>) {
-        let Some(span) = ctx.span(id) else { return };
-        if matches!(span.name(), "scan_prepass" | "preprocess" | "geometry") {
-            sample(span.name());
-            self.0.lock().unwrap().push(span.name());
-        }
-    }
-}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -67,22 +38,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !std::path::Path::new("/proc/self/status").is_file() {
         return Err("native_memory_probe requires Linux procfs".into());
     }
-    sample("start");
+    phases::sample("start");
     let input = std::fs::read(path)?;
-    sample("read");
+    phases::sample("read");
     let mut sink = products::Products::default();
-    let memory = Memory::default();
-    let subscriber = tracing_subscriber::registry().with(memory.clone().with_filter(
-        tracing_subscriber::filter::filter_fn(|m| {
-            m.is_span() && m.target() == "ifc_lite_processing::processor"
-        }),
-    ));
-    let result =
-        tracing::subscriber::with_default(subscriber, || process(&input, &request, &mut sink));
-    sample("collected");
-    if *memory.0.lock().unwrap() != ["scan_prepass", "preprocess", "geometry"] {
-        return Err("Incomplete or unexpected processing phases".into());
-    }
+    let result = phases::measure(|| process(&input, &request, &mut sink))?;
+    phases::sample("collected");
     assert!(result.instances.is_empty());
     assert_eq!(
         result.meshes.len(),

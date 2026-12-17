@@ -2,9 +2,41 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { useId, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FilePlus, Focus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { Clash } from '@ifc-lite/clash';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+
+function GroupAction({ label, disabled, onClick, children, destructive, stretch }: {
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  destructive?: boolean;
+  stretch?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'shrink-0 text-muted-foreground',
+        destructive ? 'hover:text-destructive' : 'hover:text-foreground',
+        stretch && 'h-auto min-h-7',
+      )}
+    >
+      {children}
+    </Button>
+  );
+}
 
 interface ClashGroupHeaderProps {
   sectionKey: string;
@@ -40,34 +72,34 @@ export function ClashGroupHeader({
   const { t } = useTranslation();
   return (
     <div className="flex w-full items-center border-b border-border/60 text-xs font-medium">
-      <button
+      <Button type="button" variant="ghost" size="sm"
         onClick={() => onToggle(sectionKey)}
         aria-expanded={!collapsed}
         aria-label={t(collapsed ? 'clashGroups.expand' : 'clashGroups.collapse', { name: label })}
-        className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1.5 hover:bg-muted/50"
+        className="h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-none px-2 hover:bg-muted/50"
       >
-        {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        {color && <span className="h-2 w-2 rounded-full" style={{ background: color }} />}
+        {collapsed ? <ChevronRight /> : <ChevronDown />}
+        {color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />}
         <span className="truncate">{label}</span>
         <span className="ml-auto tabular-nums text-muted-foreground">{count}</span>
-      </button>
+      </Button>
       {manualGroupId && (
-        <div className="flex items-center pr-1">
-          <button className="p-1 text-muted-foreground hover:text-foreground" title={t('clashGroups.focus')} onClick={() => onFocus(manualGroupId)}>
-            <Focus className="h-3.5 w-3.5" />
-          </button>
-          <button className="p-1 text-muted-foreground hover:text-foreground" title={t('clashGroups.addToGroup')} onClick={() => onAddToGroup(manualGroupId)}>
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          <button className="p-1 text-muted-foreground hover:text-foreground" title={t('clashGroups.createBcf')} disabled={creatingTopic} onClick={() => onCreateBcf(manualGroupId)}>
-            <FilePlus className="h-3.5 w-3.5" />
-          </button>
-          <button className="p-1 text-muted-foreground hover:text-foreground" title={t('clashGroups.rename')} onClick={() => onRename(manualGroupId, label)}>
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button className="p-1 text-muted-foreground hover:text-destructive" title={t('clashGroups.ungroup')} onClick={() => onRemove(manualGroupId)}>
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+        <div className="flex shrink-0 items-center pr-1">
+          <GroupAction label={t('clashGroups.focus')} onClick={() => onFocus(manualGroupId)}>
+            <Focus />
+          </GroupAction>
+          <GroupAction label={t('clashGroups.addToGroup')} onClick={() => onAddToGroup(manualGroupId)}>
+            <Plus />
+          </GroupAction>
+          <GroupAction label={t('clashGroups.createBcf')} disabled={creatingTopic} onClick={() => onCreateBcf(manualGroupId)}>
+            <FilePlus />
+          </GroupAction>
+          <GroupAction label={t('clashGroups.rename')} onClick={() => onRename(manualGroupId, label)}>
+            <Pencil />
+          </GroupAction>
+          <GroupAction destructive label={t('clashGroups.ungroup')} onClick={() => onRemove(manualGroupId)}>
+            <Trash2 />
+          </GroupAction>
         </div>
       )}
     </div>
@@ -84,14 +116,14 @@ export function ClashGroupingCheckbox({
   onChange: (checked: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const id = useId();
   return (
-    <label className="flex items-center pl-2" title={t('clashGroups.selectForGrouping')}>
-      <input
-        type="checkbox"
+    <label htmlFor={id} className="flex items-center pl-2" title={t('clashGroups.selectForGrouping')}>
+      <Checkbox
+        id={id}
         aria-label={t('clashGroups.select', { first: clash.a.name ?? clash.a.key, second: clash.b.name ?? clash.b.key })}
         checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="accent-primary"
+        onCheckedChange={onChange}
       />
     </label>
   );
@@ -100,8 +132,8 @@ export function ClashGroupingCheckbox({
 export function RemoveFromClashGroupButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation();
   return (
-    <button onClick={onClick} title={t('clashGroups.removeMember')} className="flex items-center px-2 text-muted-foreground hover:text-destructive">
-      <X className="h-3.5 w-3.5" />
-    </button>
+    <GroupAction destructive stretch label={t('clashGroups.removeMember')} onClick={onClick}>
+      <X />
+    </GroupAction>
   );
 }

@@ -87,7 +87,7 @@ export interface Capability {
 }
 
 export interface CapabilityTarget {
-  /** Original target string. */
+  /** Original target string, lowercased for network.fetch DNS matching. */
   raw: string;
   /** Pre-compiled matcher segments — see `capability/match.ts`. */
   segments: CapabilityTargetSegment[];

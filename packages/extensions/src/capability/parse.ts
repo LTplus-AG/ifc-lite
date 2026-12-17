@@ -182,7 +182,7 @@ function parseTarget(raw: string, host: boolean): ValidationResult<CapabilityTar
   }
 
   const parts = raw.split('.');
-  const dnsName = host && /[a-z]/.test(parts.at(-1) ?? '');
+  const dnsName = host && !/^(?:0x[0-9a-f]*|[0-9]+)$/.test(parts.at(-1) ?? '');
   const segments: CapabilityTargetSegment[] = [];
   for (let i = 0; i < parts.length; i += 1) {
     const seg = parts[i];

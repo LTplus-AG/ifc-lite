@@ -64,13 +64,24 @@ describe('runFlowInViewer — secrets are never available in the browser', () =>
 
 describe('viewer Flow network approval (#13715)', () => {
   const request = doc({
-    capabilities: ['network.fetch:api.3dbag.nl'],
+    capabilities: ['network.fetch:API.3DBAG.NL'],
     nodes: [{ id: 'fetch', type: 'http.request', params: { url: 'https://api.3dbag.nl/data' } }],
   });
 
   it('refuses self-declared access before opening a mutation batch', async () => {
     await assert.rejects(runFlowInViewer({ doc: request, bim: {} as BimContext, pin: 'p', cache: fakeCache }),
       /Flow capability denied/);
+  });
+
+  it('leaves the AI service independent of fetch approval and honors cancellation', async () => {
+    const controller = new AbortController();
+    const { approveFlowHosts } = await import('./runner.js');
+    const ai = doc({ capabilities: ['model.read', 'network.ai'] });
+    assert.deepEqual(await approveFlowHosts(ai, controller.signal, async () => assert.fail('unexpected prompt')), []);
+    await assert.rejects(approveFlowHosts(request, controller.signal, async () => {
+      controller.abort();
+      return true;
+    }), { name: 'AbortError' });
   });
 
   it('requires a fresh exact host approval on every run and never prompts for wildcards', async t => {

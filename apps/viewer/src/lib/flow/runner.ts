@@ -104,6 +104,11 @@ export class FlowSecretUnavailableError extends Error {
   }
 }
 
+function rejectViewerSecrets(doc: FlowDocument): void {
+  const names = [...new Set(referencedSecrets(doc).map((r) => r.name))];
+  if (names.length > 0) throw new FlowSecretUnavailableError(names);
+}
+
 export type ConfirmFlowHost = (hostname: string, signal: AbortSignal) => Promise<boolean>;
 
 /** Called on the cloned run document before claiming a review checkpoint (#13715). */
@@ -111,6 +116,7 @@ export async function approveFlowHosts(doc: FlowDocument, signal: AbortSignal, c
   const parsed = parseCapabilities(doc.capabilities);
   if (!parsed.ok) throw new FlowCapabilityError(parsed.errors.map((e) => e.message));
   const requests = parsed.value.filter(isExternalCapability);
+  if (requests.length) rejectViewerSecrets(doc);
   if (requests.some(cap => cap.scope !== 'network' || !isExactExternalCapability(cap))) {
     throw new Error('The viewer can only approve exact network.fetch hostnames. Run flows requiring secrets via CLI or MCP.');
   }
@@ -130,18 +136,17 @@ export async function approveFlowHosts(doc: FlowDocument, signal: AbortSignal, c
 export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult> {
   const parsed = parseCapabilities(input.doc.capabilities);
   if (!parsed.ok) throw new FlowCapabilityError(parsed.errors.map((e) => e.message));
-  const secretNames = [...new Set(referencedSecrets(input.doc).map((r) => r.name))];
-  if (secretNames.length > 0) throw new FlowSecretUnavailableError(secretNames);
+  rejectViewerSecrets(input.doc);
   const approved = (input.networkGrants ?? []).filter(cap => cap.scope === 'network' && isExactExternalCapability(cap));
   const missing = missingExternalGrants(parsed.value, approved);
   if (missing.length) throw new Error(`Flow capability denied: ${missing.map(cap => cap.raw).join(', ')}`);
-  // Limit both bridges to the intersection, even when an embedder grants extra hosts.
-  const networkGrants = parsed.value.filter(isExternalCapability);
+
   const captures = new NativeReviewCaptures();
   const host: FlowHost = {
     bim: input.bim,
     grants: parsed.value,
-    networkGrants,
+    // External requests are approved above. Keep network.ai for the separate AI service.
+    networkGrants: parsed.value,
     defaultModelId: input.bim.model.activeId() ?? undefined,
     bcfWrites,
     review: { snapshot(request) {

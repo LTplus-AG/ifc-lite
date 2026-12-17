@@ -32,7 +32,7 @@ import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass
 
 export interface GeometryWorkerInitMessage {
   type: 'init';
-  wasmModule?: WebAssembly.Module;
+  wasmModule?: import('./geometry-worker-init.js').WorkerWasm;
   /** Explicit URL to the wasm-bindgen `.wasm` binary (overrides `import.meta.url` resolution). */
   wasmUrl?: string;
 }
@@ -43,7 +43,8 @@ export interface GeometryWorkerInitMessage {
  */
 export interface GeometryWorkerStreamStartMessage {
   type: 'stream-start';
-  sharedBuffer?: SharedArrayBuffer;
+  /** A structured-cloned ArrayBuffer on non-isolated hosts. */
+  sharedBuffer?: ArrayBufferLike;
   sourceSessionId?: string;
   unitScale: number;
   rtcX: number;
@@ -126,7 +127,8 @@ export interface GeometryWorkerScanShardMessage {
 export interface GeometryWorkerPrePassMessage extends GlobalKeyPlanningField {
   type: 'prepass-streaming';
   sourceFingerprint?: SharedArrayBuffer;
-  sharedBuffer: SharedArrayBuffer;
+  /** A structured-cloned ArrayBuffer on non-isolated hosts. */
+  sharedBuffer: ArrayBufferLike;
   emitSparseFacts?: boolean;
   chunkSize?: number;
   disabledTypes?: string[];

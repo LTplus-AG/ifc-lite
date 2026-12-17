@@ -14,11 +14,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const wasm = vi.hoisted(() => {
   const created: Array<{ freed: boolean; mergeLayers?: boolean; sourceBytes?: number; sparsePreambleBytes?: number }> = [];
+  const installs = vi.fn();
+  const releases = vi.fn();
+  const batches = vi.fn(() => ({ length: 0, geometryHashCount: 0, free: releases }));
   class MockIfcAPI {
     state: (typeof created)[number] = { freed: false };
     constructor() { created.push(this.state); }
     setMergeLayers(on: boolean) { this.state.mergeLayers = on; }
-    setSourceBytes(bytes: Uint8Array) { this.state.sourceBytes = bytes.byteLength; }
+    setSourceBytes(bytes: Uint8Array) { this.state.sourceBytes = bytes.byteLength; installs(bytes); }
+    processGeometryBatchFromSource = batches;
     scanEntityIndexShardFromSource() {
       return { ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array(), classes: new Uint8Array(), handoff: 0 };
     }
@@ -27,7 +31,7 @@ const wasm = vi.hoisted(() => {
     sparseStats() { return Float64Array.of(0); }
     free() { this.state.freed = true; }
   }
-  return { created, MockIfcAPI, init: vi.fn(async () => undefined), initSync: vi.fn() };
+  return { created, MockIfcAPI, installs, batches, releases, init: vi.fn(async () => undefined), initSync: vi.fn() };
 });
 
 vi.mock('@ifc-lite/wasm', () => ({
@@ -58,7 +62,8 @@ beforeEach(async () => {
   originalPostMessage = g.postMessage;
   g.self = globalThis;
   g.postMessage = () => undefined;
-  await import('./geometry.worker.js?reinit=' + ++importCounter);
+  importCounter += 1;
+  await import('./geometry.worker.js?reinit=' + importCounter);
 });
 
 afterEach(() => {
@@ -111,4 +116,24 @@ it('#13010: a missing sparse pre-pass chunk requests a whole-file restart', asyn
     event: { type: 'sparse-facts', unsupported: expect.stringContaining('sparse pre-pass module unavailable') },
   }));
   expect(postMessage.mock.calls.map(([message]) => message.type)).not.toContain('error');
+});
+
+it('#13916: two private-source chunks share one install and release both collections', async () => {
+  wasm.installs.mockClear();
+  wasm.batches.mockClear();
+  wasm.releases.mockClear();
+  const bytes = Uint8Array.of(1, 2, 3, 4);
+  await send({ type: 'init', wasmModule: bytes });
+  await send({
+    type: 'stream-start', sharedBuffer: bytes.buffer,
+    unitScale: 1, rtcX: 0, rtcY: 0, rtcZ: 0, needsShift: false,
+    voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array(),
+    styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+  });
+  await send({ type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 2) });
+  await send({ type: 'stream-chunk', jobsFlat: Uint32Array.of(2, 2, 4) });
+  expect(wasm.initSync).toHaveBeenCalledWith({ module: bytes });
+  expect(wasm.installs).toHaveBeenCalledExactlyOnceWith(bytes);
+  expect(wasm.batches).toHaveBeenCalledTimes(2);
+  expect(wasm.releases).toHaveBeenCalledTimes(2);
 });

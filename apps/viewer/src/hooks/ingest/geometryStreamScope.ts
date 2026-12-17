@@ -24,7 +24,7 @@ function waitForFallbackGeometry(
   byteLength: number,
   signal: AbortSignal,
 ): Promise<Release> | undefined {
-  if (byteLength < ADAPTIVE_SYNC_THRESHOLD_BYTES || canRunWorkerPool()) return;
+  if (byteLength < ADAPTIVE_SYNC_THRESHOLD_BYTES || canRunWorkerPool(byteLength)) return;
   if (signal.aborted) return Promise.reject(signal.reason);
   if (!occupied) {
     occupied = true;

@@ -117,7 +117,9 @@ import type { RtcFrame } from './rtc-frame.js';
 import { streamNativeGeometry } from './geometry-native.js';
 import { processParallel, type ProcessParallelOptions } from './geometry-parallel.js';
 import { acquireWasmStreamingOperation } from './wasm-streaming-guard.js';
-import { canRunWorkerPool } from './worker-count.js';
+import { canRunWorkerPool, hasWorkerMemory } from './worker-count.js';
+import { initMainThreadEngine } from './main-engine-init.js';
+import { snapshotWorkerWasm } from './geometry-worker-init.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import { omittedTypeRecordsField } from './omitted-type-records.js';
 import {
@@ -133,6 +135,9 @@ import {
 
 export { DEFAULT_GEOM_HASH_TOLERANCE, type DynamicBatchConfig, type StreamingGeometryEvent };
 
+export { buildGeometryPrePass, type GeometryPrePass } from './geometry-prepass.js';
+import type { GeometryWorkerOptions } from './geometry-worker-options.js';
+export type { GeometryWorkerOptions } from './geometry-worker-options.js';
 export type { GeometryProcessorOptions } from './geometry-processor-options.js';
 import type { GeometryProcessorOptions } from './geometry-processor-options.js';
 
@@ -168,6 +173,7 @@ export class GeometryProcessor {
   private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
   globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; gpuParametric?: boolean;
+  private readonly workerOptions: GeometryWorkerOptions;
   private readonly gpuParametricClassMask?: number;
 
   constructor(options: GeometryProcessorOptions = {}) {
@@ -181,7 +187,8 @@ export class GeometryProcessor {
     this.skipVoids = options.skipVoids === true;
     this.gpuParametric = options.gpuParametric ?? Boolean(options.gpuParametricClassMask);
     this.gpuParametricClassMask = options.gpuParametricClassMask;
-    this.deferMainThreadInit = options.deferMainThreadInit === true;
+    this.workerOptions = { workerFactory: options.workerFactory, workerWasm: options.workerWasm };
+    this.deferMainThreadInit = options.deferMainThreadInit ?? (options.workerWasm !== undefined);
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
     }
@@ -355,19 +362,55 @@ export class GeometryProcessor {
    * @param buffer IFC file buffer
    * @param entityIndex Optional entity index for priority-based loading
    * @param batchConfig Dynamic batch configuration or fixed batch size
+   * @param signal Close the stream on abort, including while paused at a batch.
    */
   async *processStreaming(
     buffer: Uint8Array,
     _entityIndex?: ReadonlyMap<number, unknown>,
     batchConfig: number | DynamicBatchConfig = 25,
     sharedRtcOffset?: { x: number; y: number; z: number },
+    signal?: AbortSignal,
+  ): AsyncGenerator<StreamingGeometryEvent> {
+    if (signal?.aborted) return;
+    const stream = this.processStreamingGuarded(buffer, batchConfig, sharedRtcOffset, signal);
+    if (!signal) {
+      yield* stream;
+      return;
+    }
+
+    // A consumer can pause at a batch indefinitely. Close the inner stream on
+    // abort so its pre-pass cache and single-flight guard are released even
+    // if nobody pulls the outer generator again.
+    let closing: ReturnType<typeof stream.return> | undefined;
+    const onAbort = () => {
+      closing = stream.return(undefined);
+      void closing.catch(error => console.warn('[GeometryProcessor] Fallback cleanup failed', error));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      while (!signal.aborted) {
+        const next = await stream.next();
+        if (next.done || signal.aborted) return;
+        yield next.value;
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      await (closing ?? stream.return(undefined));
+    }
+  }
+
+  private async *processStreamingGuarded(
+    buffer: Uint8Array,
+    batchConfig: number | DynamicBatchConfig,
+    sharedRtcOffset?: { x: number; y: number; z: number },
+    signal?: AbortSignal,
   ): AsyncGenerator<StreamingGeometryEvent> {
     const releaseWasmOperation = this.isNative
       ? null
       : acquireWasmStreamingOperation('processStreaming');
 
     try {
-      yield* this.processStreamingUnlocked(buffer, _entityIndex, batchConfig, sharedRtcOffset);
+      yield* this.processStreamingUnlocked(buffer, batchConfig, sharedRtcOffset, signal);
     } finally {
       releaseWasmOperation?.();
     }
@@ -375,9 +418,9 @@ export class GeometryProcessor {
 
   private async *processStreamingUnlocked(
     buffer: Uint8Array,
-    _entityIndex?: ReadonlyMap<number, unknown>,
-    batchConfig: number | DynamicBatchConfig = 25,
+    batchConfig: number | DynamicBatchConfig,
     sharedRtcOffset?: { x: number; y: number; z: number },
+    signal?: AbortSignal,
   ): AsyncGenerator<StreamingGeometryEvent> {
     // Initialize if needed
     if (this.isNative) {
@@ -424,6 +467,7 @@ export class GeometryProcessor {
 
       // Yield to main thread before heavy processing begins
       await yieldForPaint();
+      if (signal?.aborted) return;
 
       // WASM PATH — single-threaded fallback (no SAB / Worker). Route ALL
       // sizes through the Family-A pre-pass + job-batch streamer; the old
@@ -486,8 +530,34 @@ export class GeometryProcessor {
     );
   }
 
+  private async *streamWithoutPool(
+    buffer: Uint8Array,
+    options: Pick<ProcessParallelOptions, 'file' | 'signal' | 'trace'> & {
+      entityIndex?: ReadonlyMap<number, unknown>;
+      batchSize?: number | DynamicBatchConfig;
+      sharedRtcOffset?: { x: number; y: number; z: number };
+    },
+  ): AsyncGenerator<StreamingGeometryEvent> {
+    options.trace?.milestone('geometry.noWorkerPool');
+    if (options.signal?.aborted) return;
+    // A file:// caller may have no fetchable engine URL. Seed wasm-bindgen
+    // through the same single-flight loader the streaming bridge uses.
+    if (this.workerOptions.workerWasm && !this.isNative && !this.bridge?.isInitialized()) {
+      await initMainThreadEngine(snapshotWorkerWasm(this.workerOptions.workerWasm));
+      if (options.signal?.aborted) return;
+    }
+    const source = options.file && buffer.length === 0
+      ? new Uint8Array(await options.file.arrayBuffer())
+      : buffer;
+    if (options.signal?.aborted) return;
+    yield* this.processStreaming(
+      source, options.entityIndex, options.batchSize ?? 25, options.sharedRtcOffset, options.signal,
+    );
+  }
+
   /**
-   * Process IFC file in parallel using Web Workers.
+   * Process IFC file in parallel using Web Workers. Stream on the main thread
+   * if the private pre-pass and one geometry worker cannot both fit.
    * Each worker gets its own WASM instance and processes a disjoint slice
    * of the geometry entity list. Batches are yielded as they arrive from
    * any worker, enabling progressive rendering while utilizing multiple cores.
@@ -507,6 +577,10 @@ export class GeometryProcessor {
     stallPhaseHandle?: StallPhaseHandle, trace?: ProcessParallelOptions['trace'], // #6956
     fileOptions?: Pick<ProcessParallelOptions, 'file' | 'onBlockedSource'>,
   ): AsyncGenerator<StreamingGeometryEvent> {
+    if (!hasWorkerMemory(buffer.byteLength || fileOptions?.file?.size || 0)) {
+      yield* this.streamWithoutPool(buffer, { file: fileOptions?.file, sharedRtcOffset, signal, trace });
+      return;
+    }
     // Initialize main-thread bridge unless caller explicitly opted into deferring it.
     if (!this.deferMainThreadInit && !this.bridge?.isInitialized()) await this.init();
     yield* processParallel(buffer, this.coordinateHandler, sharedRtcOffset, existingSab, {
@@ -517,7 +591,7 @@ export class GeometryProcessor {
       stallPhaseHandle, trace, outOfCore: this.outOfCore, onOutOfCoreDecision: this.onOutOfCoreDecision,
       ...this.meshingSettings(),
       compactCellSize: this.compactCellSize, globalInstancing: this.globalInstancing, onGlobalInstancingDecision: this.onGlobalInstancingDecision,
-      wasmUrls, workerCountOverride,
+      ...this.workerOptions, wasmUrls, workerCountOverride,
       ...fileOptions,
     });
   }
@@ -565,7 +639,7 @@ export class GeometryProcessor {
        * Geometry output is unaffected by the count.
        */
       workerCountOverride?: number;
-      /** Terminates the parallel worker pool; see `ProcessParallelOptions.signal` (#4884). */
+      /** Stops worker processing or closes the fallback stream between batches. */
       signal?: AbortSignal;
       /** Opt in to hung-call recovery on the parallel path (#4884). */
       hungJobTimeoutMs?: number;
@@ -575,10 +649,13 @@ export class GeometryProcessor {
     } = {}
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
-    const batchConfig = options.batchSize ?? 25;
     // A streamed File load passes an empty buffer: size it by the file (#13015).
     const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
-    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool();
+    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool(effectiveBytes, this.workerOptions.workerFactory);
+    if (effectiveBytes >= sizeThreshold && !useParallel) {
+      yield* this.streamWithoutPool(buffer, options);
+      return;
+    }
 
     // Initialize main-thread bridge unless delegating straight to workers with deferMainThreadInit.
     if (this.isNative) {
@@ -632,28 +709,19 @@ export class GeometryProcessor {
 
       yield { type: 'complete', totalMeshes: allMeshes.length, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
     } else {
-      // Large files: parallel or streaming
-      if (!useParallel) options.trace?.milestone('geometry.noWorkerPool');
-      if (useParallel) {
-        yield* this.processParallel(
-          buffer,
-          options.sharedRtcOffset,
-          options.existingSab,
-          options.onEntityIndex,
-          options.wasmUrls,
-          options.workerCountOverride,
-          options.sourceFingerprint,
-          options.signal,
-          options.hungJobTimeoutMs,
-          options.stallPhaseHandle, options.trace,
-          options.file ? { file: options.file, onBlockedSource: options.onBlockedSource } : undefined,
-        );
-      } else {
-        const streamBuffer = options.file && buffer.length === 0
-          ? new Uint8Array(await options.file.arrayBuffer())
-          : buffer;
-        yield* this.processStreaming(streamBuffer, options.entityIndex, batchConfig, options.sharedRtcOffset);
-      }
+      yield* this.processParallel(
+        buffer,
+        options.sharedRtcOffset,
+        options.existingSab,
+        options.onEntityIndex,
+        options.wasmUrls,
+        options.workerCountOverride,
+        options.sourceFingerprint,
+        options.signal,
+        options.hungJobTimeoutMs,
+        options.stallPhaseHandle, options.trace,
+        options.file ? { file: options.file, onBlockedSource: options.onBlockedSource } : undefined,
+      );
     }
   }
 

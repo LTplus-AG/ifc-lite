@@ -193,6 +193,96 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
     }
   });
 
+  it('skips the fallback pre-pass on abort during the paint after start (#13916)', async () => {
+    vi.stubGlobal('SharedArrayBuffer', undefined);
+    vi.stubGlobal('navigator', { deviceMemory: 1, hardwareConcurrency: 8 });
+    const controller = new AbortController();
+    const processor = new GeometryProcessor({ preferNative: false });
+    const stream = processor.processParallel(
+      Uint8Array.of(65), undefined, undefined, undefined, undefined, 8, undefined, controller.signal,
+    );
+    try {
+      expect(await stream.next()).toMatchObject({ done: false, value: { type: 'start' } });
+      const pending = stream.next();
+      controller.abort();
+      expect((await pending).done).toBe(true);
+      expect(wasmMocks.buildPrePassOnce).not.toHaveBeenCalled();
+      expect(wasmMocks.processGeometryBatch).not.toHaveBeenCalled();
+    } finally {
+      await stream.return(undefined);
+      processor.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['adaptive', 'parallel'])('closes a paused %s fallback on abort before meshing the next batch (#13916)', async route => {
+    vi.stubGlobal('SharedArrayBuffer', undefined);
+    vi.stubGlobal('navigator', { deviceMemory: 1, hardwareConcurrency: 8 });
+    const controller = new AbortController();
+    const processor = new GeometryProcessor({
+      preferNative: false,
+      workerFactory: () => { throw new Error('private pool exceeds memory budget'); },
+    });
+    // Both routes use 25 jobs per batch. Leave a real second slice pending.
+    const source = Uint8Array.of(65, 66);
+    wasmMocks.buildPrePassOnce.mockReturnValue({
+      ...makePrePass(26), jobs: Uint32Array.from({ length: 26 * 3 }, (_, i) => i + 1),
+    });
+    const meshFree = vi.fn();
+    const collectionFree = vi.fn();
+    wasmMocks.processGeometryBatch.mockImplementation(() => makeBatchCollection(meshFree, collectionFree));
+    const stream = route === 'adaptive'
+      ? processor.processAdaptive(source, { sizeThreshold: 0, signal: controller.signal })
+      : processor.processParallel(source, undefined, undefined, undefined, undefined, 8, undefined, controller.signal);
+    try {
+      for (const type of ['start', 'model-open', 'rtcOffset', 'batch']) {
+        expect(await stream.next()).toMatchObject({ done: false, value: { type } });
+      }
+      expect(wasmMocks.clearPrePassCache).not.toHaveBeenCalled();
+      controller.abort();
+      // No further next()/return() from the consumer is needed for cleanup.
+      await vi.waitFor(() => expect(wasmMocks.clearPrePassCache).toHaveBeenCalledOnce());
+      const replacement = processor.processStreaming(source);
+      try {
+        expect(await replacement.next()).toMatchObject({ done: false, value: { type: 'start' } });
+      } finally {
+        await replacement.return(undefined);
+      }
+      expect((await stream.next()).done).toBe(true);
+      expect(wasmMocks.processGeometryBatch).toHaveBeenCalledOnce();
+      expect(meshFree).toHaveBeenCalledOnce();
+      expect(collectionFree).toHaveBeenCalledOnce();
+      expect(wasmMocks.clearPrePassCache).toHaveBeenCalledOnce();
+    } finally {
+      await stream.return(undefined);
+      processor.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('drops a fallback batch if aborted during the pending pull (#13916)', async () => {
+    const controller = new AbortController();
+    const processor = new GeometryProcessor({ preferNative: false });
+    vi.stubGlobal('Worker', undefined);
+    wasmMocks.buildPrePassOnce.mockReturnValue(makePrePass());
+    wasmMocks.processGeometryBatch.mockImplementationOnce(() => {
+      controller.abort();
+      return makeBatchCollection(vi.fn(), vi.fn());
+    });
+    try {
+      const events: string[] = [];
+      for await (const event of processor.processAdaptive(Uint8Array.of(65), {
+        sizeThreshold: 0, signal: controller.signal,
+      })) events.push(event.type);
+      expect(events).toEqual(['start', 'model-open', 'rtcOffset']);
+      expect(wasmMocks.processGeometryBatch).toHaveBeenCalledOnce();
+      expect(wasmMocks.clearPrePassCache).toHaveBeenCalledOnce();
+    } finally {
+      processor.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('scopes setGpuParametricEnabled strictly around processGeometryBatch even on throws', async () => {
     wasmMocks.buildPrePassOnce.mockImplementation(() => makePrePass(1));
     wasmMocks.processGeometryBatch.mockImplementationOnce(() => makeBatchCollection(vi.fn(), vi.fn()));

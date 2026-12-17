@@ -1321,7 +1321,9 @@ export function useIfcLoader() {
       geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); configureOutOfCore(geometryProcessor, { primary: target.kind === 'primary', retry: isResourceRetryLoad || options?.tierOverride !== undefined, isCurrent }); // out-of-core incl. its PostHog ramp, for this load's pool only
       if (streamingFileOoc) { geometryProcessor.outOfCore = true; geometryProcessor.globalInstancing = false; } // a streamed load read no whole file: keep the arm it streamed under
       loadStage = 'engine-init';
-      const willUseWorkerPool = canRunWorkerPool() && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024) && geometryKernel.kind === 'exact';
+      // Preserve the File-based prewarm threshold. Charge private copies for the unwrapped source.
+      const willUseWorkerPool = geometryKernel.kind === 'exact' && fileSize >= ADAPTIVE_SYNC_THRESHOLD_BYTES
+        && canRunWorkerPool(loadedBufferByteLength);
       // Fetch load-only parser code beside the engine. A failed chunk load
       // still leaves the main-thread parser available for this request.
       const [, , parserBrowser] = await trace.span('engine.init', () => Promise.all([
@@ -1424,13 +1426,10 @@ export function useIfcLoader() {
       const parserWaitBudgetMs = Math.min(10_000, Math.max(1_000, fileSizeMB * 8));
       // File geometry can publish an index before it hands over the shared source.
       const parserEntityIndexHandoff = forwardEntityIndexTo(() => workerParserInstance, streamingFileOoc || (useParserWorker && fileSizeMB >= 32), streamingFileOoc ? null : parserWaitBudgetMs);
-      const ADAPTIVE_SYNC_THRESHOLD_MB = ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024);
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
       const fastRun = geometryKernel.kind === 'exact' && !streamingFileOoc ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
       if (fastRun) trace.milestone('geometry.fastPathClaim'); // the benchmark's fast-path wait starts here
-      const geometryWillEmitEntityIndex =
-        !fastRun && useParserWorker && canRunWorkerPool()
-        && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
+      const geometryWillEmitEntityIndex = !fastRun && useParserWorker && willUseWorkerPool;
 
       const startDataModelParsing = () => {
         if (metadataAbort.signal.aborted || isStale()) { geometryHandle?.parseSettled(); return; }

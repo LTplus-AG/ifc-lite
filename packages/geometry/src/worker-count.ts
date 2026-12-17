@@ -16,6 +16,7 @@
  * headroom and the main-thread budget.
  */
 
+import type { GeometryWorkerOptions } from './geometry-worker-options.js';
 import { DEFAULT_WORKER_BLOCK_CACHE_BYTES, SHARD_WINDOW_MAX_BYTES } from './ooc-limits.js';
 
 /** What an out-of-core worker holds beyond its arena: the largest shard-scan window and its block cache, in MiB. */
@@ -233,6 +234,7 @@ export function pickWorkerCount(inputs: WorkerCountInputs): number {
  * memory cap keeps an over-estimate harmless and still bounds an explicit
  * `workerCountOverride`, so the A/B knob cannot OOM the tab). Shared by the
  * load and by the warm pool's prewarm (#7036) so both plan the same count.
+ * A zero count means the private copies do not fit. Stream on the main thread.
  */
 export function planLoadWorkerCount(
   fileSizeMB: number,
@@ -242,22 +244,45 @@ export function planLoadWorkerCount(
 ): WorkerCountResult & { cores: number } {
   const nav = typeof navigator !== 'undefined' ? navigator as Navigator & { deviceMemory?: number } : undefined;
   const cores = nav?.hardwareConcurrency ?? 2;
+  // A non-isolated page may expose a SAB constructor yet refuse to post one.
+  const copy = !canShareGeometrySource();
   const result = computeWorkerCount({
     fileSizeMB,
     cores,
     deviceMemoryGB: nav?.deviceMemory ?? 8,
     totalJobs: Math.max(1, Math.ceil(fileSizeMB * 100)),
     workerCountOverride,
-    outOfCore,
+    outOfCore: !copy && outOfCore,
     oocArenaBudgetMB,
   });
+  if (copy) {
+    // Include the main snapshot, a separate pre-pass, and one JS source
+    // clone per worker in addition to the WASM heaps. Never infer extra
+    // memory from core count here, even for a workerCountOverride.
+    const ram = (nav?.deviceMemory ?? 4) * 1024;
+    const size = Math.max(0, fileSizeMB);
+    const available = ram - Math.max(1024, ram * 0.25) - size * 2.5;
+    const instance = Math.max(64, size * 1.5) + size;
+    const cap = Math.max(0, Math.floor(available / instance) - 1);
+    if (cap < result.count) return { count: cap, reason: 'memory', cores };
+  }
   return { ...result, cores };
 }
 
-/** Whether this environment can run the geometry worker pool at all: shared memory, workers and more than one core. */
-export function canRunWorkerPool(): boolean {
-  return typeof SharedArrayBuffer !== 'undefined'
-    && typeof Worker !== 'undefined'
+/** Check before allocating a private snapshot. Shared loads have their own sparse/whole-file plan. */
+export function hasWorkerMemory(byteLength: number): boolean {
+  return canShareGeometrySource() || planLoadWorkerCount(byteLength / (1024 * 1024)).count > 0;
+}
+
+/** Some non-isolated contexts expose the constructor but forbid posting shared buffers. */
+export function canShareGeometrySource(): boolean {
+  return typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated !== false;
+}
+
+/** Check worker support. Pass the source length to also check the private-copy budget. */
+export function canRunWorkerPool(byteLength?: number, factory?: GeometryWorkerOptions['workerFactory']): boolean {
+  return (typeof factory === 'function' || typeof Worker !== 'undefined')
     && typeof navigator !== 'undefined'
-    && (navigator.hardwareConcurrency ?? 1) > 1;
+    && (navigator.hardwareConcurrency ?? 1) > 1
+    && (byteLength === undefined || hasWorkerMemory(byteLength));
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { GeometryWorkerOptions } from './geometry-worker-options.js';
 import type { TessellationQuality } from './types.js';
 
-export interface GeometryProcessorOptions {
+export interface GeometryProcessorOptions extends GeometryWorkerOptions {
   preferNative?: boolean; // Default: true in Tauri
   /**
    * When true, the underlying IFC-Lite WASM API merges Revit-style
@@ -45,10 +46,9 @@ export interface GeometryProcessorOptions {
   skipVoids?: boolean;
   /**
    * Skip eager main-thread WASM `init()` inside `processParallel` and the
-   * parallel arm of `processAdaptive` (workers compile/share the module via
-   * `compileSharedWasmModule`). Default `false` keeps `getApi()` and other
-   * bridge-backed methods ready immediately after a parallel load; callers
-   * opting in must call `init()` before using main-thread bridge methods.
+   * parallel arm of `processAdaptive`. Defaults to true when `workerWasm`
+   * is supplied and false otherwise. When deferred, call `init()` before
+   * using `getApi()` or other main-thread bridge methods.
    */
   deferMainThreadInit?: boolean;
 }

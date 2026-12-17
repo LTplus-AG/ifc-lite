@@ -166,19 +166,13 @@ function applySourceBytesToApi(): void {
   sourceBytesApplied = true;
 }
 
-/**
- * Build a Uint8Array view over the shared buffer. Modern wasm-bindgen accepts
- * SAB-backed views directly and copies them into linear memory itself, so an
- * extra JS-side `.set()` copy is wasted memory (was N × file_size in the old
- * code path). If the WASM call rejects the SAB view on a given runtime, the
- * caller catches the error and retries with `materialiseSharedBytes`.
- */
-function viewSharedBytes(sharedBuffer: SharedArrayBuffer): Uint8Array {
+// Serial scans and batches already receive private bytes on non-isolated hosts.
+function viewSharedBytes(sharedBuffer: ArrayBufferLike): Uint8Array {
   return new Uint8Array(sharedBuffer);
 }
 
 /** Fallback path: copy SAB into a fresh ArrayBuffer-backed Uint8Array. */
-function materialiseSharedBytes(sharedBuffer: SharedArrayBuffer): Uint8Array {
+function materialiseSharedBytes(sharedBuffer: ArrayBufferLike): Uint8Array {
   const local = new Uint8Array(sharedBuffer.byteLength);
   local.set(countCopy('source.materialise', new Uint8Array(sharedBuffer)));
   return local;
@@ -235,7 +229,7 @@ function prepareSabViewRetry(context: string, err: unknown): void {
  * the per-mesh accumulators between successive `stream-chunk` calls.
  */
 interface ProcessingSession {
-  sharedBuffer?: SharedArrayBuffer;
+  sharedBuffer?: ArrayBufferLike;
   localBytes: Uint8Array;
   sabFallbackTaken: boolean;
   unitScale: number;
@@ -290,7 +284,7 @@ const inCallHeartbeat = createInCallHeartbeat(postWorkerHeartbeat);
 let pendingFallbackSourceBuffer: SharedArrayBuffer | null = null;
 
 function startSession(input: {
-  sharedBuffer?: SharedArrayBuffer;
+  sharedBuffer?: ArrayBufferLike;
   unitScale: number;
   rtcX: number; rtcY: number; rtcZ: number;
   needsShift: boolean;
@@ -716,7 +710,10 @@ self.onmessage = (rawEvent: MessageEvent<GeometryWorkerRequest>) => {
   });
 };
 
+// A rejected offline binary must not let queued work fetch a different engine.
+let initFailed = false;
 async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<void> {
+  if (e.data.type === 'init') initFailed = false; else if (initFailed) return;
   try {
     if (e.data.type === 'resolve-styles-shard') {
       // Sharded pre-pass: resolve this worker's styled-item slice against the
@@ -774,7 +771,9 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       const chunkSize = e.data.chunkSize ?? 50_000;
       const disabledTypes = e.data.disabledTypes ?? undefined;
       const skipTypeGeometry = e.data.skipTypeGeometry === true;
+      let emitted = false;
       const onEvent = (event: unknown) => {
+        emitted = true;
         annotatePrepassComplete(ifcApi, event);
         publishPrepassFingerprint(sourceFingerprint, sharedBuffer.byteLength, event);
         postPrepassEvent(event);
@@ -789,7 +788,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
         run(viewSharedBytes(sharedBuffer), indexIds, indexStarts, indexLengths, indexClasses);
       } catch (err) {
         if (isColumnLengthRefusal(err)) throw err;
-        if (isWasmRuntimeTrap(err)) throw largeFilePrepassError(err, sharedBuffer.byteLength) ?? err;
+        if (emitted || isWasmRuntimeTrap(err)) throw largeFilePrepassError(err, sharedBuffer.byteLength) ?? err;
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[Worker] Sharded streaming prepass with SAB view failed (${msg}), retrying with copy`);
         try {
@@ -854,11 +853,11 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       const skipTypeGeometry = e.data.skipTypeGeometry === true;
       applyEmitSparseFacts(ifcApi, e.data.emitSparseFacts === true);
 
-      // Forward Rust events 1:1 — the host (`geometry-parallel.ts`) treats
-      // them as the streaming-prepass protocol. SAB-decode fallback: try the
-      // zero-copy view first, fall back to a materialised copy only if
-      // wasm-bindgen rejects the view.
+      // Retry only a shared view refused before any output. Replaying
+      // callbacks would duplicate jobs already sent to the host.
+      let emitted = false;
       const onEvent = (event: unknown) => {
+        emitted = true;
         annotatePrepassComplete(ifcApi, event);
         publishPrepassFingerprint(sourceFingerprint, sharedBuffer.byteLength, event);
         postPrepassEvent(event);
@@ -868,7 +867,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       try {
         runPrepass(viewSharedBytes(sharedBuffer));
       } catch (err) {
-        if (isWasmRuntimeTrap(err)) throw largeFilePrepassError(err, sharedBuffer.byteLength) ?? err;
+        if (emitted || sharedBuffer instanceof ArrayBuffer || isWasmRuntimeTrap(err)) throw largeFilePrepassError(err, sharedBuffer.byteLength) ?? err;
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[Worker] Streaming prepass with SAB view failed (${msg}), retrying with copy`);
         try {
@@ -1103,6 +1102,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       return;
     }
   } catch (caught) {
+    if (e.data.type === 'init') initFailed = true;
     const err = e.data.type === 'scan-shard' ? largeFilePrepassError(caught, e.data.sharedBuffer.byteLength) ?? caught : caught;
     // Same #2527 follow-up forward as the top-level catch above.
     const panic = takeWasmPanicStash(self);

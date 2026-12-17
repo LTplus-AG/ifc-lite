@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import type { useScanTransfer } from './useScanTransfer';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { mutationDenialKey } from '@/store/mutation-permission';
@@ -33,13 +35,43 @@ export function ScanTransferFields({ transfer, targetModelId, disabled }: { tran
     <p className="text-xs text-muted-foreground">{t('appearance.scanTransfer.description')}</p>
     <fieldset disabled={disabled || transfer.busy || transfer.ready} className="space-y-3">
       <Button size="sm" variant="outline" disabled={!transfer.selectedCount} onClick={transfer.chooseSelection}>{t('appearance.scanTransfer.useSelected', { count: transfer.selectedCount })}</Button>
-      <details><summary className="cursor-pointer text-xs">{t('appearance.scanTransfer.chooseByName')}</summary><input aria-label={t('appearance.scanTransfer.findTargetAriaLabel')} value={search} onChange={event => setSearch(event.target.value)} placeholder={t('appearance.scanTransfer.findPlaceholder')} className="my-2 w-full rounded border bg-background p-2 text-xs" /><div className="max-h-40 space-y-1 overflow-y-auto">{targets.slice(0, 100).map(target => <label key={target.id} className="flex gap-2 text-xs"><input type="checkbox" aria-label={t('appearance.scanTransfer.transferToTarget', { name: target.name, id: target.id })} checked={transfer.productIds.includes(target.id)} onChange={event => transfer.setProductIds(previous => event.target.checked ? [...previous, target.id] : previous.filter(id => id !== target.id))} />{target.name} #{target.id}</label>)}</div>{targets.length > 100 && <p className="text-xs">{t('appearance.scanTransfer.showingFirst100')}</p>}</details>
+      <details>
+        <summary className="cursor-pointer text-xs">{t('appearance.scanTransfer.chooseByName')}</summary>
+        <Input aria-label={t('appearance.scanTransfer.findTargetAriaLabel')} value={search}
+          onChange={event => setSearch(event.target.value)} placeholder={t('appearance.scanTransfer.findPlaceholder')}
+          className="my-2 bg-background px-2 text-xs" />
+        <div className="max-h-40 space-y-1 overflow-y-auto">
+          {targets.slice(0, 100).map(target => <label key={target.id} className="flex min-h-6 items-center gap-2 text-xs">
+            <Checkbox aria-label={t('appearance.scanTransfer.transferToTarget', { name: target.name, id: target.id })}
+              checked={transfer.productIds.includes(target.id)}
+              onCheckedChange={checked => transfer.setProductIds(previous =>
+                checked ? [...previous, target.id] : previous.filter(id => id !== target.id))} />
+            <span className="min-w-0 break-all">{target.name} #{target.id}</span>
+          </label>)}
+        </div>
+        {targets.length > 100 && <p className="text-xs">{t('appearance.scanTransfer.showingFirst100')}</p>}
+      </details>
       <p className="text-xs">{transfer.productIds.length ? t('appearance.scanTransfer.targetsChosen', { count: transfer.productIds.length, ids: transfer.productIds.map(id => `#${id}`).join(', ') }) : t('appearance.scanTransfer.noTargets')}</p>
-      <label className="block text-xs">{t('appearance.scanTransfer.toleranceLabel')}<input aria-label={t('appearance.scanTransfer.toleranceAriaLabel')} className="mt-1 w-full rounded border bg-background p-2" type="number" min="0.000001" step="0.001" value={settings.toleranceMetres} onChange={event => update('toleranceMetres', event.target.value)} /></label>
-      <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={settings.reviewed} onChange={event => transfer.setSettings(previous => ({ ...previous, reviewed: event.target.checked }))} />{t('appearance.scanTransfer.reviewedLabel')}</label>
-      <details><summary className="cursor-pointer text-xs">{t('appearance.scanTransfer.samplingControls')}</summary><div className="mt-2 space-y-2">{SAMPLING_FIELDS.map(([key, labelKey, step]) => <label key={key} className="block text-xs">{t(labelKey)}<input aria-label={t(labelKey)} type="number" step={step} className="ml-2 w-24 rounded border bg-background p-1" value={settings[key]} onChange={event => update(key, event.target.value)} /></label>)}
-      {transfer.pointSource && <>{POINT_SAMPLING_FIELDS.map(([key, labelKey, step]) => <label key={key} className="block text-xs">{t(labelKey)}<input aria-label={t(labelKey)} type="number" step={step} className="ml-2 w-24 rounded border bg-background p-1" value={settings[key]} onChange={event => update(key, event.target.value)} /></label>)}
-      <p className="text-xs text-muted-foreground">{t('appearance.scanTransfer.pointColourNote')}</p></>}</div></details>
+      <label className="block text-xs">{t('appearance.scanTransfer.toleranceLabel')}
+        <Input aria-label={t('appearance.scanTransfer.toleranceAriaLabel')} className="mt-1 bg-background px-2 text-xs"
+          type="number" min="0.000001" step="0.001" value={settings.toleranceMetres}
+          onChange={event => update('toleranceMetres', event.target.value)} />
+      </label>
+      <label className="flex min-h-6 items-start gap-2 text-xs">
+        <Checkbox checked={settings.reviewed} onCheckedChange={reviewed => transfer.setSettings(previous => ({ ...previous, reviewed }))} />
+        {t('appearance.scanTransfer.reviewedLabel')}
+      </label>
+      <details>
+        <summary className="cursor-pointer text-xs">{t('appearance.scanTransfer.samplingControls')}</summary>
+        <div className="mt-2 space-y-2">
+          {(transfer.pointSource ? [...SAMPLING_FIELDS, ...POINT_SAMPLING_FIELDS] : SAMPLING_FIELDS).map(([key, labelKey, step]) =>
+            <label key={key} className="flex flex-wrap items-center gap-2 text-xs">{t(labelKey)}
+              <Input aria-label={t(labelKey)} type="number" step={step} className="h-7 w-24 bg-background p-1 text-xs"
+                value={settings[key]} onChange={event => update(key, event.target.value)} />
+            </label>)}
+          {transfer.pointSource && <p className="text-xs text-muted-foreground">{t('appearance.scanTransfer.pointColourNote')}</p>}
+        </div>
+      </details>
     </fieldset>
     {coverage && <div className="space-y-1 rounded border p-2 text-xs" aria-label={t('appearance.scanTransfer.coverageAriaLabel')}><p>{t('appearance.scanTransfer.estimatedObservedArea', { percent: formatLocaleNumber(locale, total ? 100 * coverage.coverage.observedAreaEstimateM2 / total : 0, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</p><p>{t('appearance.scanTransfer.interiorTexels', { observed: formatLocaleNumber(locale, coverage.coverage.observedRasterInteriorTexels), total: formatLocaleNumber(locale, coverage.coverage.rasterInteriorTexels) })}</p><p>{t('appearance.scanTransfer.observedSamples', { observed: formatLocaleNumber(locale, coverage.coverage.observedSamples), total: formatLocaleNumber(locale, coverage.coverage.samples) })}</p><p>{t(coverage.source.kind === 'points' ? 'appearance.scanTransfer.unknownPointSummary' : 'appearance.scanTransfer.unknownSummary', {
       tooFar: formatLocaleNumber(locale, coverage.coverage.unknownDistanceSamples),

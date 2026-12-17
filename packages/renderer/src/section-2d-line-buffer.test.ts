@@ -222,6 +222,37 @@ describe('WorldLineBuffer & Section2DOverlayRenderer RTE partition scaling (#130
     assert.equal(gpu.live.size, 0);
   });
 
+  it('releases a failed overflow allocation and reuses the successful retry across frames (#13378)', (t) => {
+    const gpu = makeMockGpu();
+    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm', 4);
+    const count = SECTION_2D_MAX_LINE_PARTITIONS + 1;
+    const step = MAX_RTE_LOCAL_METRES * 3;
+    const lines: AnchoredLineVertices[] = Array.from({ length: count }, (_, i) => ({
+      origin: [(i % 17) * step, 0, Math.floor(i / 17) * step],
+      localVertices: new Float32Array([0, 0, 0, 1, 0, 0]),
+    }));
+    renderer.setLineOverlay('dxf', lines);
+    const before = new Set(gpu.live);
+    const draw = () => {
+      const { pass, draws } = makeMockPass();
+      renderer.drawLineOverlay(pass, new Float32Array(16), 'dxf', new Float32Array(16), [0, 0, 0]);
+      return draws;
+    };
+    t.mock.method(gpu.device, 'createBindGroup', () => {
+      throw new Error('overflow binding failed');
+    }, { times: 1 });
+    assert.throws(draw, /overflow binding failed/);
+    assert.deepStrictEqual(gpu.live, before, 'no leaked uniform or lost vertex buffers');
+
+    const retry = draw();
+    assert.equal(retry.length, count);
+    const overflow = retry[count - 1].bindGroup0;
+    assert.notEqual(overflow.buffer, retry[0].bindGroup0.buffer);
+    assert.equal(draw()[count - 1].bindGroup0, overflow, 'reuse the overflow binding on the next frame');
+    renderer.dispose();
+    assert.equal(gpu.live.size, 0);
+  });
+
   it('uploads and draws > 256 genuinely far-apart partitions without RangeError using overflow uniforms', () => {
     const gpu = makeMockGpu();
     const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm' as GPUTextureFormat, 4);

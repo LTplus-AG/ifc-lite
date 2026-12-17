@@ -20,7 +20,9 @@
  * `clearPrePassCache` each move `contentGeneration`; `clearPrePassCache` drops
  * the held file but keeps the diagnostics; a pre-pass keeps the held file but
  * resets the diagnostics, and so does `setSourceBytes`; a `FromSource` batch
- * with no held file returns nothing rather than throwing.
+ * with no held file returns nothing rather than throwing. It also records whose
+ * pre-pass state (index, finishes) each batch ran against: a pre-pass installs
+ * it and `clearPrePassCache` drops it.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -72,15 +74,19 @@ function fakeApi(options: FakeOptions = {}) {
   const calls: string[] = [];
   /** The bytes each batch meshed; `null` for a `FromSource` batch with no held file. */
   const meshed: (Uint8Array | null)[] = [];
+  /** Whose pre-pass state each batch ran against; `null` once cleared. */
+  const installedFor: (Uint8Array | null)[] = [];
   let batches = 0;
   let gen = 0;
   let held: Uint8Array | null = null;
+  let installed: Uint8Array | null = null;
   let diagnostics: { omittedTypeRecords?: number } | undefined;
   const run = (name: string, bytes: Uint8Array | null) => {
     calls.push(name);
     batches += 1;
     if (batches === failOnBatch) throw new Error('batch failed');
     meshed.push(bytes);
+    installedFor.push(installed);
     return collection(bytes !== null);
   };
   const api: Record<string, unknown> = {
@@ -88,12 +94,13 @@ function fakeApi(options: FakeOptions = {}) {
       calls.push('buildPrePassOnce');
       gen += 1;
       if (failPrePass) throw new Error('pre-pass failed');
+      installed = bytes;
       diagnostics = { omittedTypeRecords: bytes === MODEL_A ? 2 : 5 };
       return prePass(totalJobs);
     }),
     getPipelineDiagnostics: () => diagnostics,
     processGeometryBatch: vi.fn((bytes: Uint8Array, ..._args: unknown[]) => run('processGeometryBatch', bytes)),
-    clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); gen += 1; held = null; }),
+    clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); gen += 1; held = null; installed = null; }),
   };
   if (sourceHeld) {
     api.setSourceBytes = vi.fn((bytes: Uint8Array) => {
@@ -107,7 +114,7 @@ function fakeApi(options: FakeOptions = {}) {
   }
   if (generation) api.contentGeneration = () => gen;
   const bridge = { getApi: () => api } as unknown as IfcLiteBridge;
-  return { api, bridge, calls, meshed };
+  return { api, bridge, calls, meshed, installedFor };
 }
 
 function stream(bridge: IfcLiteBridge, model = MODEL_A) {
@@ -133,6 +140,13 @@ async function streamWith(options: FakeOptions, between: (fake: ReturnType<typeo
 }
 
 const batchCount = (events: StreamingGeometryEvent[]) => events.filter((event) => event.type === 'batch').length;
+
+/** Pull events until one of `type` arrives (or the stream ends). */
+async function advanceTo(generator: AsyncGenerator<StreamingGeometryEvent>, type: StreamingGeometryEvent['type']) {
+  let result = await generator.next();
+  while (!result.done && result.value.type !== type) result = await generator.next();
+  return result;
+}
 
 describe('processStreamingBytes hands wasm the source once (#13914)', () => {
   it('installs the source once, before the pre-pass, and meshes every batch from it', async () => {
@@ -267,5 +281,44 @@ describe('content changed under a held source falls back to the per-call copy (#
     const { calls } = await streamWith({}, ({ api }) => { (api.getPipelineDiagnostics as () => unknown)(); });
 
     expect(calls.filter((call) => call === 'processGeometryBatch')).toHaveLength(0);
+  });
+});
+
+describe('two streams on one IfcAPI (#13914)', () => {
+  it('an older stream that completes leaves the newer running load installed', async () => {
+    const fake = fakeApi();
+    const older = stream(fake.bridge, MODEL_A);
+    const newer = stream(fake.bridge, MODEL_B);
+    await advanceTo(older, 'batch');
+    await advanceTo(newer, 'batch');
+
+    // The older stream runs to `complete` and its consumer stops there.
+    await advanceTo(older, 'complete');
+    expect(fake.calls).not.toContain('clearPrePassCache');
+
+    const events = await drain(newer);
+
+    // Every batch of the newer stream read its own file against its own pre-pass state.
+    expect(batchCount(events)).toBe(2);
+    expect(fake.meshed.slice(-2)).toEqual([MODEL_B, MODEL_B]);
+    expect(fake.installedFor.slice(-2)).toEqual([MODEL_B, MODEL_B]);
+    expect(fake.calls.slice(-3)).toEqual(['processGeometryBatchFromSource', 'processGeometryBatchFromSource', 'clearPrePassCache']);
+    // The older one resuming later clears nothing more.
+    expect(await older.next()).toEqual({ done: true, value: undefined });
+    expect(fake.calls.filter((call) => call === 'clearPrePassCache')).toHaveLength(1);
+  });
+
+  it('the newest stream clears when it ends, even while an older one still runs', async () => {
+    const fake = fakeApi();
+    const older = stream(fake.bridge, MODEL_A);
+    await advanceTo(older, 'batch');
+
+    await drain(stream(fake.bridge, MODEL_B));
+
+    expect(fake.calls.at(-1)).toBe('clearPrePassCache');
+    // The older stream then copies its own file per call, as base did.
+    await drain(older);
+    expect(fake.meshed.slice(-2)).toEqual([MODEL_A, MODEL_A]);
+    expect(fake.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
   });
 });

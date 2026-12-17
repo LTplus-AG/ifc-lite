@@ -410,6 +410,16 @@ stash, and expires production snapshots. It preserves completed diagnostics
 for reading after `finally` cleanup. Tessellation, layer merging, small-cut and
 geometry-hash settings persist across both installation and cleanup.
 
+`contentGeneration(): number` changes whenever installed content is replaced
+or cleared, and never during a batch. That covers `setSourceBytes`, every
+prepass and `setEntityIndex` install, an out-of-core session start and
+`clearPrePassCache`. A caller that holds a source across awaits reads it after
+its own prepass, and compares it before each `*FromSource` batch. A different
+value means someone else replaced or dropped that source or its index; it says
+nothing about who now owns the installed content. The main-thread
+`processStreamingBytes` path uses it to fall back to the `data`-taking batch
+(#13914).
+
 Internally, C4-11b groups derived caches in `ContentSlots`/`ContentState`
 (`rust/wasm-bindings/src/api/content_caches.rs`); `LazySlot::get_or_init` holds
 one lock across lookup, construction and publication. Slot declarations generate

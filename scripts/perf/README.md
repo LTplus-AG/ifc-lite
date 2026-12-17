@@ -42,9 +42,11 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
   - **What works:** compare `contentGeneration()`, the production model's
     source epoch, before each batch, and on any change copy per call, exactly
     as base did.
-- **Release before the last event.** A generator's `finally` only runs when
-  the consumer resumes it. Release the held file before yielding `complete`,
-  so a consumer that stops there does not keep it.
+- **Release before the last event, but only your own load.** A generator's
+  `finally` only runs when the consumer resumes it, so release the held file
+  before yielding `complete`. `clearPrePassCache` drops whatever load is
+  installed, though. A stream that ends while a newer stream still runs must
+  leave that load alone, or the newer stream loses its finishes.
 
 ## Local STEP streaming (#13165)
 

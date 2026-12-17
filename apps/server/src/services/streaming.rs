@@ -25,10 +25,7 @@ use ifc_lite_processing::style::SpecularMaterial;
 use async_stream::stream;
 use bytes::Bytes;
 use super::worker_stream::WorkerStream;
-use ifc_lite_processing::{
-    process, Batching, FrameEvent, MeshData,
-    ProcessingRequest, ProcessingSink,
-};
+use ifc_lite_processing::{process, Batching, FrameEvent, MeshData, ProcessingRequest, ProcessingSink};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,79 +77,9 @@ pub fn process_streaming(
                 () = tx.closed() => return,
             }
         };
-        // On task cancellation close the worker before releasing unsent credit.
-        let mut pending_credit;
-        let mut worker = match started {
-            Ok(worker) => worker,
-            Err(e) => {
-                let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
-                return;
-            }
-        };
-        let mut data_model = data_model;
-        // `None` once the response has ended: the client went away, or it has
-        // its final event and only the data model is still coming.
-        let mut client = Some(tx);
-        loop {
-            // A client that leaves while the worker is silent is noticed now.
-            let next = match &client {
-                Some(tx) => tokio::select! {
-                    next = worker.next_frame() => Some(next),
-                    () = tx.closed() => None,
-                },
-                None => Some(worker.next_frame().await),
-            };
-            let Some(next) = next else {
-                client = None;
-                worker.close_input();
-                if data_model.is_none() {
-                    return;
-                }
-                continue;
-            };
-            // The credit goes with the event: the next frame waits for the client.
-            let (frame, credit) = match next {
-                Ok(Some(next)) => next,
-                Ok(None) => break,
-                Err(e) => {
-                    let error = worker.stop().await.unwrap_or(e);
-                    if let Some(tx) = &client {
-                        let _ = tx.send((StreamEvent::failed(&error), FrameCredit::default())).await;
-                    }
-                    return;
-                }
-            };
-            let event = match read_frame(frame, &mut data_model) {
-                Ok(event) => event,
-                Err(error) => {
-                    // Corrupt frames end both the client stream and the pending fill.
-                    data_model = None;
-                    Some(StreamEvent::failed(&error))
-                }
-            };
-            if let (Some(event), Some(tx)) = (event, &client) {
-                let terminal = matches!(event, StreamEvent::Complete { .. } | StreamEvent::Error { .. });
-                if terminal && data_model.is_none() {
-                    drop(worker);
-                    drop(credit);
-                    let _ = tx.send((event, FrameCredit::default())).await;
-                    return;
-                }
-                pending_credit = if terminal { drop(credit); FrameCredit::default() } else { credit };
-                let sent = match tx.reserve().await {
-                    Ok(slot) => { slot.send((event, pending_credit)); true }
-                    Err(_) if data_model.is_none() => return,
-                    Err(_) => { drop(pending_credit); worker.close_input(); false }
-                };
-                if terminal || !sent { client = None; }
-            } else if client.is_none() && data_model.is_none() {
-                drop(worker);
-                return;
-            }
-        }
-        let ended = worker.finish().await;
-        if let (Err(e), Some(tx)) = (ended, &client) {
-            let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
+        match started {
+            Ok(worker) => pump_frames(worker, tx, data_model).await,
+            Err(e) => { let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await; }
         }
     });
 
@@ -164,6 +91,100 @@ pub fn process_streaming(
             drop(credit);
         }
     })
+}
+
+/// Frame stream driven by [`pump_frames`]: [`Worker`] in production, or a
+/// controlled source in tests that observe drop and close ordering.
+pub(crate) trait FrameSource: Send {
+    fn next_frame(&mut self) -> impl std::future::Future<Output = Result<Option<(Frame, FrameCredit)>, ApiError>> + Send;
+    fn close_input(&mut self);
+    fn stop(&mut self) -> impl std::future::Future<Output = Option<ApiError>> + Send;
+    fn finish(&mut self) -> impl std::future::Future<Output = Result<(), ApiError>> + Send;
+}
+
+impl<H: Send + 'static> FrameSource for Worker<H> {
+    fn next_frame(&mut self) -> impl std::future::Future<Output = Result<Option<(Frame, FrameCredit)>, ApiError>> + Send { Worker::next_frame(self) }
+    fn close_input(&mut self) { Worker::close_input(self); }
+    fn stop(&mut self) -> impl std::future::Future<Output = Option<ApiError>> + Send { Worker::stop(self) }
+    fn finish(&mut self) -> impl std::future::Future<Output = Result<(), ApiError>> + Send { Worker::finish(self) }
+}
+
+/// Forward frames from `worker` to `tx` and `data_model`, holding each frame's
+/// credit until delivered or after closing the worker.
+pub(crate) async fn pump_frames(
+    worker: impl FrameSource,
+    tx: mpsc::Sender<(StreamEvent, FrameCredit)>,
+    data_model: Option<DataModelFill>,
+) {
+    // On task cancellation close the worker before releasing unsent credit.
+    let mut pending_credit;
+    let mut worker = worker;
+    let mut data_model = data_model;
+    // `None` once the response has ended: the client went away, or it has
+    // its final event and only the data model is still coming.
+    let mut client = Some(tx);
+    loop {
+        // A client that leaves while the worker is silent is noticed now.
+        let next = match &client {
+            Some(tx) => tokio::select! {
+                next = worker.next_frame() => Some(next),
+                () = tx.closed() => None,
+            },
+            None => Some(worker.next_frame().await),
+        };
+        let Some(next) = next else {
+            client = None;
+            worker.close_input();
+            if data_model.is_none() {
+                return;
+            }
+            continue;
+        };
+        // The credit goes with the event: the next frame waits for the client.
+        let (frame, credit) = match next {
+            Ok(Some(next)) => next,
+            Ok(None) => break,
+            Err(e) => {
+                let error = worker.stop().await.unwrap_or(e);
+                if let Some(tx) = &client {
+                    let _ = tx.send((StreamEvent::failed(&error), FrameCredit::default())).await;
+                }
+                return;
+            }
+        };
+        let event = match read_frame(frame, &mut data_model) {
+            Ok(event) => event,
+            Err(error) => {
+                // Corrupt frames end both the client stream and the pending fill.
+                data_model = None;
+                Some(StreamEvent::failed(&error))
+            }
+        };
+        if let (Some(event), Some(tx)) = (event, &client) {
+            let terminal = matches!(event, StreamEvent::Complete { .. } | StreamEvent::Error { .. });
+            if terminal && data_model.is_none() {
+                drop(worker);
+                drop(credit);
+                let _ = tx.send((event, FrameCredit::default())).await;
+                return;
+            }
+            pending_credit = credit;
+            let sent = match tx.reserve().await {
+                Ok(slot) if terminal => { slot.send((event, FrameCredit::default())); drop(pending_credit); true }
+                Ok(slot) => { slot.send((event, pending_credit)); true }
+                Err(_) if data_model.is_none() => return,
+                Err(_) => { worker.close_input(); drop(pending_credit); false }
+            };
+            if terminal || !sent { client = None; }
+        } else if client.is_none() && data_model.is_none() {
+            drop(worker);
+            return;
+        }
+    }
+    let ended = worker.finish().await;
+    if let (Err(e), Some(tx)) = (ended, &client) {
+        let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
+    }
 }
 
 /// One worker frame: an event for the client, or the data model for the cache.
@@ -179,16 +200,12 @@ fn read_frame(frame: Frame, data_model: &mut Option<DataModelFill>) -> Result<Op
             Ok(Some(StreamEvent::Batch { meshes, batch_number, baked_basis }))
         }
         Tag::DataModel => {
-            if let Some(fill) = data_model.take() {
-                fill.store(Ok(frame.payload));
-            }
+            if let Some(fill) = data_model.take() { fill.store(Ok(frame.payload)); }
             Ok(None)
         }
         Tag::DataModelRefused => {
             let reason = String::from_utf8_lossy(&frame.payload).into_owned();
-            if let Some(fill) = data_model.take() {
-                fill.store(Err(DataModelParquetError::Refused(reason)));
-            }
+            if let Some(fill) = data_model.take() { fill.store(Err(DataModelParquetError::Refused(reason))); }
             Ok(None)
         }
         Tag::Error => Err(crate::parse_worker::decode_error(&frame.payload)),
@@ -210,10 +227,7 @@ pub(crate) fn stream_job(
     let request = with_finishes(
         query
             .processing_request(ProcessingRequest::default(), cancel)?
-            .batching(Batching::new(
-                job.initial_batch_size.max(1),
-                job.max_batch_size.max(1),
-            ))
+            .batching(Batching::new(job.initial_batch_size.max(1), job.max_batch_size.max(1)))
             // Batches are forwarded as they are emitted - retaining them in
             // the ProcessingResult would double peak memory.
             .retain_meshes(false),
@@ -255,14 +269,8 @@ fn stream_geometry(
     cancel: &Arc<AtomicBool>,
 ) -> bool {
     let mut sink = FrameSink {
-        emit,
-        frame_bytes,
-        finishes: Vec::new(),
-        baked_basis: None,
-        started: false,
-        batch_number: 0,
-        last_type: String::new(),
-        broken: false,
+        emit, frame_bytes, finishes: Vec::new(), baked_basis: None,
+        started: false, batch_number: 0, last_type: String::new(), broken: false,
     };
     let result = process(content, request, &mut sink);
     let (started, broken) = (sink.started, sink.broken);
@@ -283,17 +291,14 @@ fn stream_geometry(
     // Whether the stream's ending went out: the server takes a worker that
     // exits without one as a parse that ended cleanly.
     opened && match symbolic {
-        Ok(symbolic_data) => event(
-            emit,
-            &StreamEvent::Complete {
-                stats: result.stats,
-                metadata: result.metadata,
-                mesh_coordinate_space: Some(result.mesh_coordinate_space),
-                site_transform: result.site_transform,
-                building_transform: result.building_transform,
-                symbolic_data,
-            },
-        ),
+        Ok(symbolic_data) => event(emit, &StreamEvent::Complete {
+            stats: result.stats,
+            metadata: result.metadata,
+            mesh_coordinate_space: Some(result.mesh_coordinate_space),
+            site_transform: result.site_transform,
+            building_transform: result.building_transform,
+            symbolic_data,
+        }),
         // The message as before the code was added; the code as the route's.
         Err(error) => {
             let message = error.to_string();
@@ -338,14 +343,8 @@ impl ProcessingSink for FrameSink<'_> {
         }
         if !self.started {
             self.started = true;
-            let start = StreamEvent::Start {
-                total_estimate: total,
-            };
-            let indexing = StreamEvent::Progress {
-                processed: 0,
-                total,
-                current_type: "indexing".into(),
-            };
+            let start = StreamEvent::Start { total_estimate: total };
+            let indexing = StreamEvent::Progress { processed: 0, total, current_type: "indexing".into() };
             self.broken |= !event(self.emit, &start) || !event(self.emit, &indexing);
         }
         if let Some(mesh) = meshes.last() {
@@ -376,17 +375,10 @@ pub(crate) fn test_stream(
     max_batch_size: usize,
     layer_slicing: bool,
 ) -> WorkerStream {
+    let query = if layer_slicing { "layer_slicing=true".into() } else { String::new() };
     let job = Job {
-        kind: JobKind::Stream,
-        query: if layer_slicing {
-            "layer_slicing=true".into()
-        } else {
-            String::new()
-        },
-        cache_key: String::new(),
-        worker_threads: 1,
-        initial_batch_size,
-        max_batch_size,
+        kind: JobKind::Stream, query, cache_key: String::new(), worker_threads: 1,
+        initial_batch_size, max_batch_size,
         frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
     };
     process_streaming(&Mode::Inline, job, content, 0, None, None, None)

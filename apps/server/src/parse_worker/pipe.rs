@@ -114,6 +114,13 @@ pub(crate) struct FrameCredit(
     Option<OwnedSemaphorePermit>,
 );
 
+#[cfg(test)]
+impl FrameCredit {
+    pub(super) fn from_permit(permit: OwnedSemaphorePermit) -> Self {
+        Self(Some(permit))
+    }
+}
+
 /// A frame's declared length, refused past what the worker could have held:
 /// a frame is written from the worker's heap, so it is at most its limit.
 pub(super) fn frame_len(len: u64, limit: u64) -> Result<usize, ApiError> {

@@ -10,6 +10,10 @@
  * lives in its `⋯` menu.
  */
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { IconButton } from '@/components/ui/icon-button';
+import { sectionField, sectionFieldKey } from './sectionControls';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { useViewerStore } from '@/store';
@@ -43,7 +47,7 @@ const DIRECTIONS: ReadonlyArray<{
 ];
 
 // A long name ends in an ellipsis (the whole name is the tooltip) instead of widening the bar.
-const CHIP = 'inline-flex max-w-[8.5rem] items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs transition-colors';
+const CHIP = 'h-6 max-w-34 gap-1 rounded-sm px-1.5 font-normal';
 
 /** Tell the user a removal can be taken back; the record lives in the store until the set changes again. */
 function offerUndo(t: ReturnType<typeof useTranslation>['t']): void {
@@ -74,18 +78,14 @@ function RenameInput({ plane, onDone }: { plane: SectionPlane; onDone: () => voi
     onDone();
   };
   return (
-    <input
+    <Input
       ref={ref}
       defaultValue={plane.name}
       maxLength={24}
       aria-label={t('sectionPlanes.rename.aria')}
-      className="h-5 w-20 rounded-sm border border-border bg-background px-1 text-xs text-foreground"
+      className={cn(sectionField, 'w-20')}
       onBlur={commit}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter') commit();
-        else if (e.key === 'Escape') cancel();
-      }}
+      onKeyDown={(e) => sectionFieldKey(e, commit, cancel)}
     />
   );
 }
@@ -99,15 +99,14 @@ export function SectionPlaneMenu({ plane, onRename }: { plane: SectionPlane; onR
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={t('sectionPlanes.menu.aria', { name: plane.name })}
-          title={t('sectionPlanes.menu.aria', { name: plane.name })}
-          className="rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent"
+        <IconButton
+          size="icon-xs"
+          label={t('sectionPlanes.menu.aria', { name: plane.name })}
+          className="h-6 w-6 rounded-sm text-muted-foreground [&_svg]:size-3.5 data-[state=open]:bg-accent"
           data-testid={triggerTestId}
         >
           <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
-        </button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" data-testid={contentTestId}>
         <DropdownMenuItem onSelect={onRename}>{t('common.rename')}</DropdownMenuItem>
@@ -179,7 +178,9 @@ export function SectionPlaneChips() {
               {renaming === plane.id ? (
                 <RenameInput plane={plane} onDone={() => setRenaming(null)} />
               ) : (
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   role="tab"
                   aria-selected={selected}
@@ -189,11 +190,11 @@ export function SectionPlaneChips() {
                   onClick={() => activate(plane.id)}
                   onDoubleClick={() => setRenaming(plane.id)}
                   onKeyDown={(e) => onKeyDown(e, index)}
-                  className={cn(CHIP, selected ? 'bg-overlay-accent-soft text-overlay-accent' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
+                  className={cn(CHIP, selected ? 'bg-overlay-accent-soft text-overlay-accent hover:bg-overlay-accent-soft hover:text-overlay-accent' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
                 >
                   <span aria-hidden className={cn('inline-block h-2 w-2 shrink-0 rounded-full border', plane.enabled ? 'border-current bg-current' : 'border-current')} />
                   <span className="truncate">{plane.name}</span>
-                </button>
+                </Button>
               )}
             </span>
           );

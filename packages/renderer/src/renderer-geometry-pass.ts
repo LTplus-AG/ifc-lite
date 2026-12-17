@@ -43,7 +43,6 @@ import {
     encodeBatchedMeshDraw,
     initBatchUniformTemplate,
     resolveBatchPipeline,
-    type BatchDrawCounters,
     type ClassifyFrameBatchesInput,
     type InitBatchUniformTemplateInput,
 } from './renderer-batch-pass.js';
@@ -238,9 +237,9 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         emphasizeOverrides: options.emphasizeOverrides === true,
         lodBatches, fullDetail, choosePart,
     };
-    const batchStats: BatchDrawCounters = { drawCalls: 0, batchesDrawn: 0, batchesAtLod1: 0, batchesContributionCulled: 0 };
+    // The frame counters are a superset of BatchDrawCounters; draws add to them directly.
     const renderBatch = (batch: BatchedMesh, transparent: boolean) => {
-        encodeBatchedMeshDraw(batch, transparent, batchDrawCtx, batchStats);
+        encodeBatchedMeshDraw(batch, transparent, batchDrawCtx, counters);
     };
 
     // Quantized batches (issue #1682 phase 6) draw through the quantized
@@ -327,7 +326,8 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         });
     }
 
-    // Transparent BATCHED meshes, after opaque batches and selections.
+    // Transparent BATCHED meshes, after every opaque draw and the instanced
+    // transparent sub-pass; the selection highlight follows below.
     for (const batch of transparentBatches) {
         main.bind(pipeFor(batch, 'transparent'));
         renderBatch(batch, true);
@@ -348,10 +348,6 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         viewProj: f.viewProj, section: f.sectionPlaneData, sectionFlipped, clipBit: tplClipBit, clipBox: options.clipBox, extraPlanes: f.extraClipPlanes,
         relativeToEyeFrame, onBatchDrawn: (batch) => scene.recordBatchDrawn(batch) });
     overrideU32.fill(0);
-    counters.drawCalls += batchStats.drawCalls;
-    counters.batchesDrawn += batchStats.batchesDrawn;
-    counters.batchesAtLod1 += batchStats.batchesAtLod1;
-    counters.batchesContributionCulled += batchStats.batchesContributionCulled;
     return { selectedMeshesForMask: f.selectedMeshes, stream };
 }
 

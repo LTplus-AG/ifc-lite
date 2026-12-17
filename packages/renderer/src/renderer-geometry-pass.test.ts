@@ -73,6 +73,17 @@ describe('MainPassState', () => {
         assert.deepEqual(log.slice(2), ['glass.begin(true)', 'glass.setPipeline(transparent)']);
     });
 
+    it('holds the group on the spliced pass when a splat frame also splices the external layer', () => {
+        const log: PassLog = [];
+        const original = fakePass('main', log);
+        const resumed = fakePass('resumed', log);
+        const glass = fakeGlass(log, true);
+        const state = new MainPassState(original, pipe('opaque'), glass, () => resumed);
+        state.holdGlass(true, 0.5);
+        assert.equal(state.mainPass, resumed, 'the pass the splice resumed, never the ended original');
+        assert.equal(state.pass, glass.pass);
+    });
+
     it('stays on the main pass when the recorder does not defer the group', () => {
         const log: PassLog = [];
         const main = fakePass('main', log);

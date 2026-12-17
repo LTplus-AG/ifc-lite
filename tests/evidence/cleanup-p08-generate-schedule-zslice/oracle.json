@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Use minY instead of (minY + maxY) * 0.5 in collectZSliceContainers so a spanning vertical mesh lands in the wrong Z bin and fails generate-schedule.helpers.test.ts.",
+  "key": "apps/viewer/src/components/viewer/schedule/z-slice-schedule-containers.ts",
+  "mutation": "tests/evidence/cleanup-p08-generate-schedule-zslice/z-slice-centroid.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/schedule/generate-schedule.helpers.test.ts"
+}

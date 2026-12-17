@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/schedule/generate-schedule-helpers.ts
++++ b/apps/viewer/src/components/viewer/schedule/generate-schedule-helpers.ts
+@@ -78,5 +78,5 @@
+   }
+-  if (models.size >= 1) {
++  if (models.size === 1) {
+     return models.values().next().value?.ifcDataStore ?? null;
+   }
+   return null;

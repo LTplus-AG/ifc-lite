@@ -60,7 +60,6 @@
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
    522 apps/viewer/src/components/viewer/properties/BsddCard.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
-   648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts

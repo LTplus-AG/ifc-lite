@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import type { IssueResolution, ReportCorrelation, VerifiedIssueTarget } from '@ifc-lite/report-contract';
 import { Button } from '@/components/ui/button';
+import { Radio } from '@/components/ui/radio';
 import { useTranslation } from '@/i18n';
 import { ReportClient, safeIssueUrl } from '@/services/error-reports/client';
 export interface IssueChoice { reviewed: boolean; target?: VerifiedIssueTarget }
@@ -32,8 +33,8 @@ export function ReportIssueDestination({ correlation, enabled, client, value, on
       <Button variant="outline" disabled={state === 'checking'} onClick={() => { void check(); }}>{t(state === 'checking' ? 'errorReport.checkingIssue' : 'errorReport.checkIssue')}</Button>
       {state === 'unmatched' && <p>{t('errorReport.issueUnmatched')}</p>}
       {state === 'unavailable' && <p role="alert">{t('errorReport.issueUnavailable')}</p>}
-      {target && <label className="block"><input type="radio" name="issue-destination" checked={value.target?.issueUrl === target.issueUrl} onChange={() => onChange({ reviewed: true, target })} /> {t('errorReport.addToIssue')} <a href={safeIssueUrl(target.issueUrl)} target="_blank" rel="noreferrer">{target.title}</a></label>}
+      {target && <label className="block"><Radio name="issue-destination" checked={value.target?.issueUrl === target.issueUrl} onChange={() => onChange({ reviewed: true, target })} /> {t('errorReport.addToIssue')} <a href={safeIssueUrl(target.issueUrl)} target="_blank" rel="noreferrer">{target.title}</a></label>}
     </>}
-    <label className="block"><input type="radio" name="issue-destination" checked={value.reviewed && !value.target} disabled={state === 'checking'} onChange={() => onChange({ reviewed: true })} /> {t('errorReport.newIssue')}</label>
+    <label className="block"><Radio name="issue-destination" checked={value.reviewed && !value.target} disabled={state === 'checking'} onChange={() => onChange({ reviewed: true })} /> {t('errorReport.newIssue')}</label>
   </div>;
 }

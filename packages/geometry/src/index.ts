@@ -362,19 +362,55 @@ export class GeometryProcessor {
    * @param buffer IFC file buffer
    * @param entityIndex Optional entity index for priority-based loading
    * @param batchConfig Dynamic batch configuration or fixed batch size
+   * @param signal Close the stream on abort, including while paused at a batch.
    */
   async *processStreaming(
     buffer: Uint8Array,
     _entityIndex?: ReadonlyMap<number, unknown>,
     batchConfig: number | DynamicBatchConfig = 25,
     sharedRtcOffset?: { x: number; y: number; z: number },
+    signal?: AbortSignal,
+  ): AsyncGenerator<StreamingGeometryEvent> {
+    if (signal?.aborted) return;
+    const stream = this.processStreamingGuarded(buffer, batchConfig, sharedRtcOffset, signal);
+    if (!signal) {
+      yield* stream;
+      return;
+    }
+
+    // A consumer can pause at a batch indefinitely. Close the inner stream on
+    // abort so its pre-pass cache and single-flight guard are released even
+    // if nobody pulls the outer generator again.
+    let closing: ReturnType<typeof stream.return> | undefined;
+    const onAbort = () => {
+      closing = stream.return(undefined);
+      void closing.catch(error => console.warn('[GeometryProcessor] Fallback cleanup failed', error));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      while (!signal.aborted) {
+        const next = await stream.next();
+        if (next.done || signal.aborted) return;
+        yield next.value;
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      await (closing ?? stream.return(undefined));
+    }
+  }
+
+  private async *processStreamingGuarded(
+    buffer: Uint8Array,
+    batchConfig: number | DynamicBatchConfig,
+    sharedRtcOffset?: { x: number; y: number; z: number },
+    signal?: AbortSignal,
   ): AsyncGenerator<StreamingGeometryEvent> {
     const releaseWasmOperation = this.isNative
       ? null
       : acquireWasmStreamingOperation('processStreaming');
 
     try {
-      yield* this.processStreamingUnlocked(buffer, _entityIndex, batchConfig, sharedRtcOffset);
+      yield* this.processStreamingUnlocked(buffer, batchConfig, sharedRtcOffset, signal);
     } finally {
       releaseWasmOperation?.();
     }
@@ -382,9 +418,9 @@ export class GeometryProcessor {
 
   private async *processStreamingUnlocked(
     buffer: Uint8Array,
-    _entityIndex?: ReadonlyMap<number, unknown>,
-    batchConfig: number | DynamicBatchConfig = 25,
+    batchConfig: number | DynamicBatchConfig,
     sharedRtcOffset?: { x: number; y: number; z: number },
+    signal?: AbortSignal,
   ): AsyncGenerator<StreamingGeometryEvent> {
     // Initialize if needed
     if (this.isNative) {
@@ -431,6 +467,7 @@ export class GeometryProcessor {
 
       // Yield to main thread before heavy processing begins
       await yieldForPaint();
+      if (signal?.aborted) return;
 
       // WASM PATH — single-threaded fallback (no SAB / Worker). Route ALL
       // sizes through the Family-A pre-pass + job-batch streamer; the old
@@ -512,33 +549,10 @@ export class GeometryProcessor {
     const source = options.file && buffer.length === 0
       ? new Uint8Array(await options.file.arrayBuffer())
       : buffer;
-    const { signal } = options;
-    if (signal?.aborted) return;
-    const stream = this.processStreaming(source, options.entityIndex, options.batchSize ?? 25, options.sharedRtcOffset);
-    if (!signal) {
-      yield* stream;
-      return;
-    }
-
-    // A consumer can pause at a batch indefinitely. Close the inner stream on
-    // abort so its pre-pass cache and single-flight guard are released even
-    // if nobody pulls the outer generator again.
-    let closing: ReturnType<typeof stream.return> | undefined;
-    const onAbort = () => {
-      closing = stream.return(undefined);
-      void closing.catch(error => console.warn('[GeometryProcessor] Fallback cleanup failed', error));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    try {
-      while (!signal.aborted) {
-        const next = await stream.next();
-        if (next.done || signal.aborted) return;
-        yield next.value;
-      }
-    } finally {
-      signal.removeEventListener('abort', onAbort);
-      await (closing ?? stream.return(undefined));
-    }
+    if (options.signal?.aborted) return;
+    yield* this.processStreaming(
+      source, options.entityIndex, options.batchSize ?? 25, options.sharedRtcOffset, options.signal,
+    );
   }
 
   /**

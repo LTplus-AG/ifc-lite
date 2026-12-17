@@ -193,6 +193,28 @@ describe('GeometryProcessor main-thread WASM streaming and axis decoding', () =>
     }
   });
 
+  it('skips the fallback pre-pass on abort during the paint after start (#13916)', async () => {
+    vi.stubGlobal('SharedArrayBuffer', undefined);
+    vi.stubGlobal('navigator', { deviceMemory: 1, hardwareConcurrency: 8 });
+    const controller = new AbortController();
+    const processor = new GeometryProcessor({ preferNative: false });
+    const stream = processor.processParallel(
+      Uint8Array.of(65), undefined, undefined, undefined, undefined, 8, undefined, controller.signal,
+    );
+    try {
+      expect(await stream.next()).toMatchObject({ done: false, value: { type: 'start' } });
+      const pending = stream.next();
+      controller.abort();
+      expect((await pending).done).toBe(true);
+      expect(wasmMocks.buildPrePassOnce).not.toHaveBeenCalled();
+      expect(wasmMocks.processGeometryBatch).not.toHaveBeenCalled();
+    } finally {
+      await stream.return(undefined);
+      processor.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(['adaptive', 'parallel'])('closes a paused %s fallback on abort before meshing the next batch (#13916)', async route => {
     vi.stubGlobal('SharedArrayBuffer', undefined);
     vi.stubGlobal('navigator', { deviceMemory: 1, hardwareConcurrency: 8 });

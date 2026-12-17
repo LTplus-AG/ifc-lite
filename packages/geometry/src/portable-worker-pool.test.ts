@@ -84,14 +84,15 @@ describe('portable worker pool (#13916)', () => {
     const read = vi.spyOn(file, 'arrayBuffer');
     const index = new Map([[1, {}]]);
     const rtc = { x: 1000, y: 2, z: 3 };
+    const { signal } = new AbortController();
     const stream = vi.spyOn(processor, 'processStreaming').mockImplementation(async function* (source) {
       yield { type: 'start', totalEstimate: source.byteLength / 1000 };
     });
     try {
       await drain(processor.processAdaptive(new Uint8Array(), {
-        file, workerCountOverride: 8, entityIndex: index, batchSize: 7, sharedRtcOffset: rtc,
+        file, workerCountOverride: 8, entityIndex: index, batchSize: 7, sharedRtcOffset: rtc, signal,
       }));
-      expect(stream).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode('#1=IFCWALL();'), index, 7, rtc);
+      expect(stream).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode('#1=IFCWALL();'), index, 7, rtc, signal);
       expect(read).toHaveBeenCalledTimes(1);
       expect(workers).toHaveLength(0);
     } finally {

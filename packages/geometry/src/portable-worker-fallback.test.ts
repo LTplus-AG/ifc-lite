@@ -2,6 +2,7 @@
 // #13916: a file:// pool client has no engine URL when the load has to stream.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GeometryProcessor } from './index.js';
+import { initMainThreadEngine } from './main-engine-init.js';
 
 const engine = vi.hoisted(() => ({
   init: vi.fn(async (_options?: { module_or_path?: unknown }) => undefined),
@@ -44,6 +45,50 @@ it.each(['bytes', 'module'])('starts the streaming bridge offline with supplied 
     processor.dispose();
   }
   expect(engine.free).toHaveBeenCalledOnce();
+});
+
+it('recovers offline when a concurrent default initialization fails (#13916)', async () => {
+  const failure = new Error('No default engine URL');
+  engine.init.mockRejectedValueOnce(failure);
+  const processor = new GeometryProcessor({ workerFactory, workerWasm: bytes });
+  const stream = processor.processParallel(Uint8Array.of(1));
+  try {
+    const attempt = initMainThreadEngine();
+    expect(initMainThreadEngine()).toBe(attempt);
+    const [original, offline] = await Promise.allSettled([attempt, stream.next()]);
+    expect(original).toEqual({ status: 'rejected', reason: failure });
+    expect(offline).toMatchObject({ status: 'fulfilled', value: { done: false, value: { type: 'start' } } });
+    expect(engine.init).toHaveBeenNthCalledWith(2, { module_or_path: bytes });
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    await stream.return(undefined);
+    processor.dispose();
+  }
+});
+
+it('serializes offline callers behind one retry after a default failure (#13916)', async () => {
+  const unavailable = new Error('No default engine URL');
+  engine.init.mockRejectedValueOnce(unavailable);
+  const outcomes = await Promise.allSettled([
+    initMainThreadEngine(), initMainThreadEngine(bytes), initMainThreadEngine(bytes),
+  ]);
+  expect(outcomes.map(outcome => outcome.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
+  expect(engine.init).toHaveBeenCalledTimes(2);
+  expect(engine.init).toHaveBeenLastCalledWith({ module_or_path: bytes });
+});
+
+it('surfaces a bad binary without looping after a failed default attempt (#13916)', async () => {
+  const unavailable = new Error('No default engine URL');
+  const invalid = new WebAssembly.CompileError('Invalid offline binary');
+  engine.init.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(invalid);
+  const attempt = initMainThreadEngine();
+  const retry = initMainThreadEngine(bytes);
+  const outcomes = await Promise.allSettled([attempt, retry]);
+  expect(outcomes).toEqual([
+    { status: 'rejected', reason: unavailable },
+    { status: 'rejected', reason: invalid },
+  ]);
+  expect(engine.init).toHaveBeenCalledTimes(2);
 });
 
 it('stops before reading the File if cancelled during offline init', async () => {

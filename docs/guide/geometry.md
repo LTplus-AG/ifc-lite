@@ -475,7 +475,8 @@ async function loadOffline(ifc: Uint8Array, workerScript: string, binary: ArrayB
 or `Uint8Array`, or a compiled `WebAssembly.Module` if the host can clone it.
 It takes priority over `wasmUrls.wasm` and defaults `deferMainThreadInit` to
 true. The streaming fallback can initialize the main engine from the
-supplied binary offline. The small-file arm of `processAdaptive` and other
+supplied binary offline. If a concurrent default initialization fails, the
+fallback retries with the supplied binary. The small-file arm of `processAdaptive` and other
 main-thread methods use the normal main engine configuration.
 Pass the factory to `canRunWorkerPool(byteLength, factory)` to check adaptive eligibility
 when the host supplies workers without a global `Worker` constructor.
@@ -588,9 +589,12 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer), {
 
 For `GeometryProcessor.processParallel`, pass `signal` and `hungJobTimeoutMs`
 immediately after `sourceFingerprint`. Both entry points also honor `signal`
-when a load falls back to main-thread streaming. Aborting closes the stream
-even if the caller pauses after a batch. An in-flight WASM call can finish,
-but the stream emits no further batches or completion event.
+when a load falls back to main-thread streaming. Direct `processStreaming`
+calls take the same optional signal as the fifth argument, after `sharedRtcOffset`.
+Aborting after `start` skips the pre-pass if it hasn't begun. Aborting while
+paused at a batch closes the stream without waiting for another request.
+A batch request already in progress can finish internally, but the stream
+emits no further batches or completion event.
 
 ## Coordinate Handling
 

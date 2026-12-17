@@ -17,7 +17,12 @@ let pending: Promise<void> | null = null;
 
 /** Initialize (or join the initialization of) the main-thread engine. */
 export function initMainThreadEngine(binary?: SyncInitInput): Promise<void> {
-  if (pending) return pending;
+  if (pending) {
+    // A failed default fetch says nothing about a caller's bundled binary.
+    // Re-enter after finally clears the failed attempt so concurrent waiters
+    // still share one initialization. An attempt we start ourselves can fail.
+    return binary ? pending.catch(() => initMainThreadEngine(binary)) : pending;
+  }
   const attempt: Promise<void> = initWasmWithRetry(
     // A bundled fetch starts only when cold public init reads its options.
     // Acquisition remains inside the existing delayed transport retry.

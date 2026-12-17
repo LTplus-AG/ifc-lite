@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/sectionPickHover.ts
++++ b/apps/viewer/src/components/viewer/sectionPickHover.ts
+@@ -115,5 +115,5 @@
+       const cam = renderer.getCamera().getPosition();
+       const vx = cam.x - px, vy = cam.y - py, vz = cam.z - pz;
+-      const sign = 1;
++      const sign = (vx * nx + vy * ny + vz * nz) < 0 ? -1 : 1;
+       setSectionPickPreview({
+         normal: [sign * nx, sign * ny, sign * nz],

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the rectSize >= 4 guard in finalizeRectSelection (mouseControlHelpers.ts) so a 2px Ctrl-click twitch calls pickRect and fails useMouseControls.extracted.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/mouseControlHelpers.ts",
+  "mutation": "tests/evidence/cleanup-p08-mouse-rect-select/rect-min-size.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/useMouseControls.extracted.test.tsx"
+}

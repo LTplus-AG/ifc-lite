@@ -13,8 +13,8 @@ const name = 'Custom:Common';
 const base = ['bad', 'good'].map((globalId, i) => ({
   name, globalId, properties: [{ name: 'Rating', type: 0, value: i ? 'EI60' : '' }],
 }));
-function fixture() {
-  const view = new MutablePropertyView(null, 'test');
+function fixture(modelId = 'test') {
+  const view = new MutablePropertyView(null, modelId);
   view.setOnDemandExtractor(() => base);
   view.setQuantityExtractor(() => base.map(({ globalId }) => ({
     name, globalId, quantities: [{ name: 'Count', type: 0, value: 1 }],
@@ -121,6 +121,34 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     }
   });
 
+  it.each(['property', 'quantity'] as const)('rejects a retained %s redo that could erase another mask (#13912)', kind => {
+    const left = fixture();
+    const right = fixture('other');
+    const detach = (view: MutablePropertyView, globalId: string) => kind === 'property'
+      ? view.deletePropertySet(1, name, { globalId })
+      : view.deleteQuantitySet(1, name, { globalId });
+    const undone = detach(left, 'bad');
+    left.restoreSetOverlay(undone.setOverlay!.before);
+    detach(right, 'good');
+    expect(() => prepareMutationViewMerge(left, [right])).toThrow(/Conflicting overlay edits/);
+    expect(() => prepareMutationViewMerge(right, [left])).toThrow(/Conflicting overlay edits/);
+    left.restoreSetOverlay(undone.setOverlay!.after);
+    const index = kind === 'property' ? 0 : 1;
+    expect(ids(left)[index]).toEqual(['good']);
+    expect(ids(right)[index]).toEqual(['bad']);
+  });
+
+  it('keeps redo available when the other view detaches a different kind (#13912)', () => {
+    const left = fixture();
+    const right = fixture('other');
+    const undone = left.deletePropertySet(1, name, { globalId: 'bad' });
+    left.restoreSetOverlay(undone.setOverlay!.before);
+    right.deleteQuantitySet(1, name, { globalId: 'good' });
+    prepareMutationViewMerge(left, [right]).commit();
+    left.restoreSetOverlay(undone.setOverlay!.after);
+    expect(ids(left)).toEqual([['good'], ['bad']]);
+  });
+
   it('refuses only the selected predefined set, leaving an ordinary namesake editable', () => {
     const view = fixture();
     view.setOnDemandExtractor(() => [{ ...base[0], predefined: true }, base[1]]);
@@ -161,6 +189,25 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     replay.importMutations(view.exportMutations());
     expect(view.getForEntity(1)).toEqual([]);
     expect(replay.getForEntity(1)).toEqual([]);
+  });
+
+  it.each(['property', 'quantity'] as const)('includes a hidden final %s detach in compound undo (#13912)', kind => {
+    const view = fixture();
+    const last = recordCompoundMutation(view, draft => {
+      draft.setProperty(2, name, 'Width', 10);
+      return kind === 'property'
+        ? draft.deletePropertySet(1, name, { globalId: 'bad' })
+        : draft.deleteQuantitySet(1, name, { globalId: 'bad' });
+    });
+    view.restoreSetOverlay(last.setOverlay!.before);
+    expect(view.getMutations()).toHaveLength(1);
+    const later = view.deletePropertySet(3, name, { globalId: 'good' });
+    view.restoreSetOverlay(later.setOverlay!.before);
+    expect(undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected compound undo'); })).toBe(2);
+    expect(view.getForEntity(2)).toEqual(fixture().getForEntity(2));
+    expect(view.getMutations()).toEqual([]);
+    view.restoreSetOverlay(later.setOverlay!.after);
+    expect(view.getMutations().map(row => row.id)).toEqual([later.id]);
   });
 
   it('undoes compound edits across hidden detach rows without losing prior checkpoints', () => {

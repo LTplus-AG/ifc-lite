@@ -53,7 +53,7 @@
 # 400 (or gone), or a row kept for a file this change shrank under 400 or
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
-  1317 apps/viewer/src/components/mcp/McpLanding.tsx
+   757 apps/viewer/src/components/mcp/McpLanding.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts

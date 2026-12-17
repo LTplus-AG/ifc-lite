@@ -34,12 +34,6 @@ import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 
 /** localStorage key of the clash panel's "list only" preference, namespaced like the other `ifc-lite:` panel preferences. */
 export const CLASH_LIST_ONLY_KEY = 'ifc-lite:clash:list-only';
-/** The saved list-only choice, or null when storage holds none (or is unavailable). */
-export function savedClashListOnly(): boolean | null {
-  const raw = safeStorageGet(CLASH_LIST_ONLY_KEY);
-  return raw === '1' ? true : raw === '0' ? false : null;
-}
-
 export type { ClashSlice, ClashFocusMode, ClashPreset } from './clashSlice.types';
 
 /**
@@ -166,6 +160,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     clashFocusMode: 'ghost',
     clashOpenSection: null,
     clashListOnly: safeStorageGet(CLASH_LIST_ONLY_KEY) === '1',
+    clashListOnlyChoice: null,
     clashPresets: buildInitialPresets(),
     clashHostRules: null,
     clashReviews: loadReviews(),
@@ -254,8 +249,15 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     setClashFocusMode: (clashFocusMode) => set({ clashFocusMode }),
     setClashOpenSection: (clashOpenSection) => set({ clashOpenSection }),
     setClashListOnly: (clashListOnly, options) => {
-      if (options?.persist !== false) safeStorageSet(CLASH_LIST_ONLY_KEY, clashListOnly ? '1' : '0');
-      set({ clashListOnly });
+      if (options?.persist === false) {
+        set({ clashListOnly });
+        return;
+      }
+      safeStorageSet(CLASH_LIST_ONLY_KEY, clashListOnly ? '1' : '0');
+      set((state) => ({
+        clashListOnly,
+        clashListOnlyChoice: { value: clashListOnly, revision: (state.clashListOnlyChoice?.revision ?? 0) + 1 },
+      }));
     },
     resetClashSettings: () => {
       const state = get();

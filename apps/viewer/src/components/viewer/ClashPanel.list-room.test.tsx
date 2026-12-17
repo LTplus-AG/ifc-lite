@@ -84,7 +84,7 @@ const button = (root: ParentNode, label: RegExp) =>
 
 const listOnlyButton = (ui: ParentNode) => ui.querySelector<HTMLButtonElement>('[data-panel-action="clash-list-only"]');
 const gateLabel = (ui: ParentNode) => [...ui.querySelectorAll<HTMLInputElement>('input[aria-label]')]
-  .find((i) => shown(i) && /Category name 1$/.test(i.getAttribute('aria-label') ?? ''));
+  .find((i) => shown(i) && i.getAttribute('aria-label')?.endsWith('Category name 1'));
 /** Type into the first gate label the way a user would, without saving. */
 async function typeGateLabel(ui: ParentNode, value: string): Promise<void> {
   const input = gateLabel(ui);
@@ -138,8 +138,7 @@ describe('Clash panel keeps the list roomy once results exist', () => {
   it('keeps an unsaved quality gate edit when another section is opened and closed', async () => {
     const ui = await mount();
     click(toggle(ui, /Quality gates/)!);
-    const label = () => [...ui.querySelectorAll<HTMLInputElement>('input[aria-label]')]
-      .find((i) => shown(i) && /Category name 1$/.test(i.getAttribute('aria-label') ?? ''));
+    const label = () => gateLabel(ui);
     assert.ok(label(), 'setup: the first gate label is editable');
     await act(async () => {
       const input = label()!;
@@ -382,10 +381,36 @@ describe('Clash tour reaches controls the panel folds', () => {
     globalThis.localStorage.setItem('ifc-lite:clash:list-only', '0');
     useViewerStore.setState({ clashResult: RESULT, clashListOnly: false, clashOpenSection: null });
     const snapshot = captureUiSnapshot(useViewerStore);
+    await step('read-summary')?.prepare?.(useViewerStore);
     useViewerStore.getState().setClashListOnly(true);
+    await step('focus-mode')?.prepare?.(useViewerStore);
+    assert.equal(useViewerStore.getState().clashListOnly, false, 'a later step temporarily opens the controls');
     restoreUiSnapshot(useViewerStore, snapshot);
     assert.equal(useViewerStore.getState().clashListOnly, true, 'the live value matches the choice');
     assert.equal(globalThis.localStorage.getItem('ifc-lite:clash:list-only'), '1', 'and the saved preference agrees');
+  });
+
+  it('keeps a session list-only choice when storage rejects the write (#13340)', async (t) => {
+    const key = 'ifc-lite:clash:list-only';
+    localStorage.setItem(key, '0');
+    useViewerStore.setState({ clashResult: RESULT, clashListOnly: false, clashOpenSection: null });
+    const snapshot = captureUiSnapshot(useViewerStore);
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+    const blocked = t.mock.fn(() => {
+      throw new Error('Storage unavailable');
+    });
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { setItem: blocked } });
+    try {
+      useViewerStore.getState().setClashListOnly(true);
+      assert.equal(blocked.mock.callCount(), 1);
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', original);
+    }
+    await step('focus-mode')?.prepare?.(useViewerStore);
+    assert.equal(useViewerStore.getState().clashListOnly, false);
+    restoreUiSnapshot(useViewerStore, snapshot);
+    assert.equal(useViewerStore.getState().clashListOnly, true);
+    assert.equal(localStorage.getItem(key), '0', 'tour restoration does not write the preference');
   });
 
   it('puts the open section back when the tour ends', async () => {

@@ -124,6 +124,8 @@ export interface ClashSlice {
   /** "List only": everything between the panel header and the result list folds
    *  into one line. A per-user preference, persisted (`CLASH_LIST_ONLY_KEY`). */
   clashListOnly: boolean;
+  /** Last explicit choice in this session, independent of storage and temporary tour changes. */
+  clashListOnlyChoice: { value: boolean; revision: number } | null;
   /** Built-in + custom rule presets (persisted). */
   clashPresets: ClashPreset[];
   /**

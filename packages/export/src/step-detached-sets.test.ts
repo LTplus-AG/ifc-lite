@@ -98,32 +98,58 @@ describe('shared namesakes (#13829)', () => {
     expect(extractPropertiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([good]);
   });
 
-  it('matches the original set when a native identity edit follows the detach', async () => {
+  it('exports selective detaches of empty set names (#13912)', async () => {
+    const { view, write } = await fixture(source.replaceAll('Pset_WallCommon', '').replaceAll('Qto_WallBaseQuantities', ''));
+    view.deletePropertySet(1, '', { globalId: junk });
+    view.deleteQuantitySet(1, '', { globalId: qJunk });
+    const result = await parse(write());
+    expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good]);
+    expect(extractQuantitiesOnDemand(result, 1).map(s => s.globalId)).toEqual([qGood]);
+    expect(extractPropertiesOnDemand(result, 2).map(s => s.globalId)).toEqual([good, junk]);
+    expect(extractQuantitiesOnDemand(result, 2).map(s => s.globalId)).toEqual([qGood, qJunk]);
+  });
+
+  it.each(['Name', 'GlobalId'])('keeps a shared property set detached after a native %s edit (#13912)', async field => {
     const { view, write, store } = await fixture();
     view.setOnDemandExtractor((id, current, owner) => extractPropertiesOnDemand(store, id, current, owner));
     view.deletePropertySet(1, 'Pset_WallCommon', { globalId: junk });
-    view.setAttribute(32, 'Name', 'Renamed');
-    expect(view.getForEntity(1).map(s => s.globalId)).toEqual([good]);
-    expect(view.getForEntity(2).find(s => s.globalId === junk)?.name).toBe('Renamed');
-    // Both walls share the same source sets. Use the unmasked owner's live
-    // records as a parser-provided base for the detached owner (#13912).
-    expect(view.getForEntity(1, () => view.getBasePropertiesForEntity(2)).map(s => s.globalId)).toEqual([good]);
+    const globalId = field === 'Name' ? junk : '1NNNNNNNNNNNNNNNNNNNNN';
+    const name = field === 'Name' ? 'Renamed' : 'Pset_WallCommon';
+    if (field === 'Name') view.setAttribute(32, 'Name', name);
+    else view.setPositionalAttribute(32, 0, globalId);
     const result = await parse(write());
-    expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good]);
-    expect(extractPropertiesOnDemand(result, 2).find(s => s.globalId === junk)?.name).toBe('Renamed');
+    for (const sets of [
+      view.getForEntity(1),
+      view.getForEntity(1, () => view.getBasePropertiesForEntity(2)),
+      extractPropertiesOnDemand(result, 1),
+    ]) {
+      expect(sets.map(s => s.globalId)).toEqual([good]);
+      expect(sets[0].properties.map(p => [p.name, p.value])).toEqual([['FireRating', 'EI60'], ['Width', 200]]);
+    }
+    for (const sets of [view.getForEntity(2), extractPropertiesOnDemand(result, 2)]) {
+      expect(sets.map(s => s.globalId)).toEqual([good, globalId]);
+      expect(sets[1].name).toBe(name);
+    }
   });
 
-  it('keeps live quantity renames detached without widening wrong-name selectors', async () => {
+  it.each(['Name', 'GlobalId'])('keeps quantity values and owners after a native %s edit (#13912)', async field => {
     const { view, write, store } = await fixture();
     view.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, current));
     view.deleteQuantitySet(1, 'Other', { globalId: qGood });
     view.deleteQuantitySet(1, 'Qto_WallBaseQuantities', { globalId: qJunk });
-    view.setAttribute(51, 'Name', 'Renamed');
-    expect(view.getQuantitiesForEntity(1).map(s => s.globalId)).toEqual([qGood]);
-    expect(view.getQuantitiesForEntity(2).find(s => s.globalId === qJunk)?.name).toBe('Renamed');
+    const globalId = field === 'Name' ? qJunk : '1NNNNNNNNNNNNNNNNNNNNN';
+    const name = field === 'Name' ? 'Renamed' : 'Qto_WallBaseQuantities';
+    if (field === 'Name') view.setAttribute(51, 'Name', name);
+    else view.setPositionalAttribute(51, 0, globalId);
     const live = (id: number) => extractQuantitiesOnDemand(store, id, view);
-    expect(view.getQuantitiesForEntity(1, live).map(s => s.globalId)).toEqual([qGood]);
-    expect(extractQuantitiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([qGood]);
+    const result = await parse(write());
+    const retained = { globalId: qGood, quantities: [{ name: 'Length', value: 2 }] };
+    for (const sets of [view.getQuantitiesForEntity(1), view.getQuantitiesForEntity(1, live), extractQuantitiesOnDemand(result, 1)]) {
+      expect(sets).toMatchObject([retained]);
+    }
+    for (const sets of [view.getQuantitiesForEntity(2), extractQuantitiesOnDemand(result, 2)]) {
+      expect(sets).toMatchObject([retained, { name, globalId, quantities: [{ name: 'Length', value: 0 }] }]);
+    }
   });
 
   it('matches the edited identity when a live extractor observes a native rename first', async () => {

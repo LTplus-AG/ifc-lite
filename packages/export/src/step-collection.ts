@@ -245,7 +245,7 @@ function collectEffectiveSetChanges(
   };
   let setsByEntity: Map<number, ReturnType<MutablePropertyView['getForEntity']>> | undefined;
   for (const change of mutationView.getEffectiveChanges()) {
-    if (!change.setName) continue;
+    if (change.setName === undefined) continue;
     if (change.setGlobalId !== undefined) {
       detachedSets.push(change);
       continue;

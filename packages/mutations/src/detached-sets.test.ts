@@ -26,6 +26,16 @@ const ids = (view: MutablePropertyView) => [
 ];
 
 describe('deleting one occurrence by GlobalId (#13829)', () => {
+  it('rejects a generated overlay identifier without publishing a detach (#13912)', () => {
+    const view = fixture();
+    view.createPropertySet(1, 'Local', [{ name: 'Note', value: 'keep' }]);
+    const local = view.getForEntity(1).find(set => set.name === 'Local')!;
+    const before = view.getMutations().map(row => row.id);
+    expect(() => view.deletePropertySet(1, 'Local', { globalId: local.globalId })).toThrow(/source sets/);
+    expect(view.getMutations().map(row => row.id)).toEqual(before);
+    expect(view.getPropertyValue(1, 'Local', 'Note')).toBe('keep');
+  });
+
   it('isolates kind, owner and name through undo, redo and whole-set deletion', () => {
     const view = fixture();
     const mutation = view.deletePropertySet(1, name, { globalId: 'bad' });

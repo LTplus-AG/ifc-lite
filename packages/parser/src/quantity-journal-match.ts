@@ -50,15 +50,19 @@ export function createQuantityJournalIndex() {
     const nativeMembers = new WeakMap<object, CollectedQuantity>();
     return {
         toJournalSets(sets: readonly CollectedQuantitySet[]): QuantitySet[] {
-            return sets.map(set => ({
-                name: set.name,
-                globalId: set.globalId,
-                quantities: set.quantities.map(q => {
-                    const member = { ...q, unit: q.explicitUnit };
-                    nativeMembers.set(member, q);
-                    return member;
-                }),
-            }));
+            return sets.map(set => {
+                const projected = {
+                    name: set.name,
+                    globalId: set.globalId,
+                    quantities: set.quantities.map(q => {
+                        const member = { ...q, unit: q.explicitUnit };
+                        nativeMembers.set(member, q);
+                        return member;
+                    }),
+                };
+                if ('expressId' in set) Object.defineProperty(projected, 'expressId', { value: set.expressId });
+                return projected;
+            });
         },
         matchSet(native: CollectedQuantitySet | undefined, projected: readonly QuantitySet['quantities'][number][]) {
             if (!native) return () => undefined as CollectedQuantity | undefined;

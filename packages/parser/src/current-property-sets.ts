@@ -101,7 +101,11 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
 }
 
 function baseSets(sets: Sets): PropertySet[] {
-  return sets.map(set => ({ ...set, globalId: set.globalId ?? '', properties: set.properties.map(prop => ({ ...prop, type: prop.type as PropertyValueType })) }));
+  return sets.map(set => {
+    const out = { ...set, globalId: set.globalId ?? '', properties: set.properties.map(prop => ({ ...prop, type: prop.type as PropertyValueType })) };
+    if ('expressId' in set) Object.defineProperty(out, 'expressId', { value: set.expressId });
+    return out;
+  });
 }
 
 /** Current assignment, raw HasPropertySets, and ordinary property edits share one read. */

@@ -8,15 +8,22 @@
  * `processStreamingBytes` used to pass the whole file to `processGeometryBatch`
  * on every batch, and wasm-bindgen copies a `data` argument into the wasm heap
  * on each call, so a ~30-batch load copied the file ~30 times. It now installs
- * the file once with `setSourceBytes` and meshes every batch with
- * `processGeometryBatchFromSource`. The `finally` that already ran
+ * the file once with `setSourceBytes`, before the pre-pass so the setter's
+ * diagnostics reset cannot erase the pre-pass report, and meshes every batch
+ * with `processGeometryBatchFromSource`. The `finally` that already ran
  * `clearPrePassCache` drops the held copy with the rest of the load state, on
  * every way out: completion, an empty model, a throw, and a consumer that
- * stops reading.
+ * stops reading. A `process()` that clears the same IfcAPI between two batches
+ * makes the stream install its file again rather than mesh an empty source.
+ *
+ * The fake IfcAPI follows the Rust contract: `clearPrePassCache` drops the held
+ * file but keeps the diagnostics, a pre-pass keeps the held file but resets
+ * the diagnostics, `setSourceBytes` resets them too, and a `FromSource` batch
+ * with no held file returns nothing rather than throwing.
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { processStreamingBytes } from './geometry-wasm-streaming.js';
+import { collectMeshesViaPrePass, processStreamingBytes } from './geometry-wasm-streaming.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { IfcLiteBridge } from './ifc-lite-bridge.js';
 import type { StreamingGeometryEvent } from './geometry-processor-events.js';
@@ -39,6 +46,11 @@ function prePass(totalJobs = 3) {
   };
 }
 
+/** An empty batch result: what a `FromSource` batch returns with no held file. */
+function emptyCollection() {
+  return { length: 0, get: () => undefined, free: vi.fn() };
+}
+
 /** A collection with one GPU-parametric item, so every batch yields an event. */
 function collection() {
   const blob = new Uint8Array(12);
@@ -47,31 +59,32 @@ function collection() {
 }
 
 /** The IfcAPI surface the streaming path touches, recording the call order. */
-function fakeApi(options: { sourceHeld?: boolean; totalJobs?: number; failOnBatch?: number } = {}) {
-  const { sourceHeld = true, totalJobs = 3, failOnBatch } = options;
+function fakeApi(options: { sourceHeld?: boolean; totalJobs?: number; failOnBatch?: number; failPrePass?: boolean } = {}) {
+  const { sourceHeld = true, totalJobs = 3, failOnBatch, failPrePass = false } = options;
   const calls: string[] = [];
   let batches = 0;
+  let held: Uint8Array | null = null;
   let diagnostics: { omittedTypeRecords?: number } | undefined;
-  const batch = (name: string) => vi.fn((..._args: unknown[]) => {
+  const batch = (name: string, fromSource: boolean) => vi.fn((..._args: unknown[]) => {
     calls.push(name);
     batches += 1;
     if (batches === failOnBatch) throw new Error('batch failed');
-    return collection();
+    return fromSource && !held ? emptyCollection() : collection();
   });
   const api: Record<string, unknown> = {
     buildPrePassOnce: vi.fn(() => {
       calls.push('buildPrePassOnce');
+      if (failPrePass) throw new Error('pre-pass failed');
       diagnostics = { omittedTypeRecords: 2 };
       return prePass(totalJobs);
     }),
     getPipelineDiagnostics: () => diagnostics,
-    processGeometryBatch: batch('processGeometryBatch'),
-    clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); }),
+    processGeometryBatch: batch('processGeometryBatch', false),
+    clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); held = null; }),
   };
   if (sourceHeld) {
-    // Like the Rust setter, installing a source resets the diagnostics report.
-    api.setSourceBytes = vi.fn(() => { calls.push('setSourceBytes'); diagnostics = undefined; });
-    api.processGeometryBatchFromSource = batch('processGeometryBatchFromSource');
+    api.setSourceBytes = vi.fn((bytes: Uint8Array) => { calls.push('setSourceBytes'); held = bytes; diagnostics = undefined; });
+    api.processGeometryBatchFromSource = batch('processGeometryBatchFromSource', true);
   }
   const bridge = { getApi: () => api } as unknown as IfcLiteBridge;
   return { api, bridge, calls };
@@ -95,8 +108,8 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     const events = await drain(stream(bridge));
 
     expect(calls).toEqual([
-      'buildPrePassOnce',
       'setSourceBytes',
+      'buildPrePassOnce',
       'processGeometryBatchFromSource',
       'processGeometryBatchFromSource',
       'processGeometryBatchFromSource',
@@ -139,23 +152,60 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     ]);
   });
 
-  it('reads the omitted type records before the source install resets them', async () => {
-    const { bridge } = fakeApi();
+  it('keeps the pre-pass diagnostics on the event and on the IfcAPI after the load', async () => {
+    const { api, bridge } = fakeApi();
 
     const events = await drain(stream(bridge));
 
     const complete = events.find((event) => event.type === 'complete');
     expect(complete).toMatchObject({ omittedTypeRecords: 2 });
+    expect((api.getPipelineDiagnostics as () => unknown)()).toEqual({ omittedTypeRecords: 2 });
   });
 
-  it('installs nothing for a model with no geometry jobs, and still clears', async () => {
-    const { api, bridge, calls } = fakeApi({ totalJobs: 0 });
+  it('drops the held source for a model with no geometry jobs', async () => {
+    const { bridge, calls } = fakeApi({ totalJobs: 0 });
 
     const events = await drain(stream(bridge));
 
-    expect(api.setSourceBytes).not.toHaveBeenCalled();
-    expect(calls).toEqual(['buildPrePassOnce', 'clearPrePassCache']);
+    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnce', 'clearPrePassCache']);
     expect(events.at(-1)?.type).toBe('complete');
+  });
+
+  it('drops the held source when the pre-pass throws', async () => {
+    const { bridge, calls } = fakeApi({ failPrePass: true });
+
+    await expect(drain(stream(bridge))).rejects.toThrow('pre-pass failed');
+
+    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnce', 'clearPrePassCache']);
+  });
+
+  it('installs the source again when a process() clears it between batches', async () => {
+    const { api, bridge, calls } = fakeApi();
+    const generator = stream(bridge);
+    const events: StreamingGeometryEvent[] = [];
+
+    for await (const event of generator) {
+      events.push(event);
+      // A synchronous load on the same IfcAPI, as GeometryProcessor.process() runs it.
+      if (event.type === 'batch' && events.filter((e) => e.type === 'batch').length === 1) {
+        collectMeshesViaPrePass(bridge, new CoordinateHandler(), BUFFER);
+      }
+    }
+
+    expect(events.filter((event) => event.type === 'batch')).toHaveLength(3);
+    expect(calls).toEqual([
+      'setSourceBytes',
+      'buildPrePassOnce',
+      'processGeometryBatchFromSource',
+      'buildPrePassOnce',
+      'processGeometryBatch',
+      'clearPrePassCache',
+      'setSourceBytes',
+      'processGeometryBatchFromSource',
+      'processGeometryBatchFromSource',
+      'clearPrePassCache',
+    ]);
+    expect(api.setSourceBytes).toHaveBeenLastCalledWith(BUFFER);
   });
 
   it('drops the held source when a batch throws', async () => {
@@ -164,8 +214,8 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     await expect(drain(stream(bridge))).rejects.toThrow('batch failed');
 
     expect(calls).toEqual([
-      'buildPrePassOnce',
       'setSourceBytes',
+      'buildPrePassOnce',
       'processGeometryBatchFromSource',
       'processGeometryBatchFromSource',
       'clearPrePassCache',
@@ -181,8 +231,8 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     }
 
     expect(calls).toEqual([
-      'buildPrePassOnce',
       'setSourceBytes',
+      'buildPrePassOnce',
       'processGeometryBatchFromSource',
       'clearPrePassCache',
     ]);

@@ -13,9 +13,13 @@ bundles left the tree in #9054.
 The main-thread streaming path, `processStreamingBytes`, is the fallback used
 without SharedArrayBuffer or workers. It used to pass the whole file to
 `processGeometryBatch` on every batch. Large models run about 30 batches, and
-wasm-bindgen copies a `data` argument into the wasm heap on every call. The
-path now installs the file once with `setSourceBytes` and meshes each batch
-with `processGeometryBatchFromSource`. The worker pool already did this.
+wasm-bindgen copies a `data` argument into the wasm heap on every call.
+
+The path now installs the file once with `setSourceBytes`, before the
+pre-pass, and meshes every batch with `processGeometryBatchFromSource`. The
+worker pool already did this. The pre-pass still takes its own transient copy.
+If another load clears the same `IfcAPI` between two batches, the stream
+installs the file again.
 
 **Method.**
 
@@ -28,7 +32,7 @@ with `processGeometryBatchFromSource`. The worker pool already did this.
   mesh, triangle, byte and batch counts.
 - It ran on an Apple M5 Pro with a shared load average of 25–47.
 
-**Results.** Every sample matched within each model.
+**Time.** Every sample matched within each model.
 
 | Model | Size | Samples per side | Base median | Branch median | Meshes / triangles |
 |---|---|---|---|---|---|
@@ -37,19 +41,40 @@ with `processGeometryBatchFromSource`. The worker pool already did this.
 | advanced_model | 34 MB | 5 | 4.65 s (3.99–6.48) | 4.44 s (4.07–5.60) | 11 472 / 1 359 830 |
 | schependomlaan | 47 MB | 5 | 1.47 s (1.09–3.13) | 1.45 s (1.28–1.90) | 6 062 / 261 044 |
 
-On every model, base made 30 `processGeometryBatch` calls, each copying the
-file. The branch made one `setSourceBytes` call and 30 batch calls with no copy.
+- On every model, base made 30 copying `processGeometryBatch` calls. The
+  branch made one `setSourceBytes` call and 30 batch calls with no copy.
+- A second Holter set, 3 samples per side, was run on the final code. It
+  had a base median of 4.65 s and a branch median of 3.93 s.
+
+**Memory.** This is the final wasm heap size; the heap never shrinks.
+
+- **Holter, streaming alone:** 424.4 MiB on base, 443.9 MiB on the branch
+  (+19.5 MiB, +4.6 %).
+- **Holter, parser scan after the first batch:** this is the shared-`IfcAPI`
+  `scanEntitiesFastBytes` call that the viewer's no-SharedArrayBuffer parser
+  fallback makes. The heap stayed at 424.4 MiB on base and 443.9 MiB on the
+  branch.
+- **Worst case:** the held file can cost up to one more file-sized block while
+  a whole-file allocation overlaps the stream. A 16 MiB synthetic file in the
+  review grew from 28.5 to 44.6 MiB.
 
 **Verdict.**
 
-- **Parity:** byte-identical output on all four models.
-- **Holter Tower (169 MB):** a win. The branch was faster in all 3 rounds,
-  with no overlap between the two ranges. The first batch also arrived sooner,
-  1.05 s down to 0.90 s.
-- **34–68 MB models:** neutral within noise. Under this load, the saved copies
-  are smaller than the spread between runs.
-- **Issue report:** this matches the issue's 176 MB browser measurement, about
-  25 % faster.
+- **Parity:** byte-identical output on all four models. A `process()` that
+  runs between two batches gives the same output on both sides.
+- **Post-load diagnostics:** `getPipelineDiagnostics()` still reports the
+  pre-pass omitted-type-record count after the load.
+- **Holter Tower (169 MB):** a win.
+  - Faster in every round, about 15 % at the median.
+  - The issue reporter measured about 25 % on a 176 MB model in Edge and
+    Firefox workers. This run is Node, so it confirms the direction, not
+    that figure.
+- **34–68 MB models:** neutral within noise.
+- **Memory:** a bounded cost, at most one extra file copy.
+  - It would only go away with a scan entry point that reads the held file,
+    which needs Rust and parser changes.
+- **Transient failures:** two base samples failed once (SIGTRAP and an empty
+  result) and passed on rerun.
 
 ## Local STEP streaming (#13165)
 

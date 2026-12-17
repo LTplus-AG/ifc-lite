@@ -24,6 +24,15 @@ import { configureGpuParametric, extractCollectionGpuParametric } from './worker
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
 
 /**
+ * The stream whose file each main-thread IfcAPI holds (#13914). Both load
+ * paths below end in `clearPrePassCache`, which also drops the held file, and
+ * forget the owner there. A `process()` that runs between two of a stream's
+ * batches therefore leaves the stream unowned, and the stream installs its
+ * file again before the next batch instead of meshing an empty source.
+ */
+const heldSourceOwner = new WeakMap<object, object>();
+
+/**
  * Surface the world→render metadata (unit scale + applied RTC offset) from
  * a pre-pass result onto the coordinate handler (issue #945). Used by the
  * sync WASM mesh path and the streaming path; the federation-override rule
@@ -98,6 +107,7 @@ export function collectMeshesViaPrePass(
   } finally {
     // Always release the pre-pass cache — even if processGeometryBatch throws.
     api.clearPrePassCache?.();
+    heldSourceOwner.delete(api);
   }
 }
 
@@ -115,12 +125,25 @@ export async function* processStreamingBytes(
   }
 
   const api = bridge.getApi();
-  // try/finally releases the pre-pass cache, and with it the source held for
-  // the batches, on every exit: metadata setup throw, totalJobs===0 early
-  // return, a streaming throw, or consumer abandonment.
+  // #13914: hand wasm the file once for all batches rather than once per batch
+  // (wasm-bindgen copies a `data` argument on every call); a build without the
+  // setter keeps the per-call copy. Installed before the pre-pass, which keeps
+  // an installed file, so the setter's diagnostics reset cannot erase the
+  // pre-pass report.
+  const owner = {};
+  const sourceHeld = typeof api.setSourceBytes === 'function'
+    && typeof api.processGeometryBatchFromSource === 'function';
+  const holdSource = () => {
+    if (!sourceHeld || heldSourceOwner.get(api) === owner) return;
+    api.setSourceBytes(buffer);
+    heldSourceOwner.set(api, owner);
+  };
+  // try/finally releases the pre-pass cache, and with it the held file, on
+  // every exit: metadata setup throw, totalJobs===0 early return, a streaming
+  // throw, or consumer abandonment.
   try {
+    holdSource();
     const prePass = buildPrePassWithFinishes(api, buffer);
-    // Read before `setSourceBytes`, which resets the pipeline diagnostics.
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
     const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
 
@@ -145,17 +168,12 @@ export async function* processStreamingBytes(
     const maxBatches = 30;
     const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
     let totalMeshes = 0;
-    // #13914: hand wasm the file once rather than once per batch (wasm-bindgen
-    // copies a `data` argument on every call). Same bytes, same output; a wasm
-    // build without the setter keeps the per-call copy.
-    const sourceHeld = typeof api.setSourceBytes === 'function'
-      && typeof api.processGeometryBatchFromSource === 'function';
-    if (sourceHeld) api.setSourceBytes(buffer);
 
     for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
       const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
       const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
       let collection: ReturnType<typeof api.processGeometryBatch>;
+      holdSource(); // again only if another load cleared it across a yield
       // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
       // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
       if (gpuParametric) configureGpuParametric(api, gpuParametric);
@@ -189,6 +207,7 @@ export async function* processStreamingBytes(
     yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
   } finally {
     api.clearPrePassCache?.();
+    heldSourceOwner.delete(api);
   }
 }
 

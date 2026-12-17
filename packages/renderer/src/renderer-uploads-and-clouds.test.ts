@@ -34,6 +34,7 @@ function fakeMeshData(extra: Partial<MeshData> = {}): MeshData {
 describe('renderer-uploads-and-clouds', () => {
     it('loadRendererGeometry and addRendererMeshes enforce device-lost guard, init checks, and live bounds sync', () => {
         const events: string[] = [];
+        const appendedIds: number[][] = [];
         let bounds: ModelBoundsBox | null = null;
         let seenBounds: ModelBoundsBox | null = null;
         let lost = true;
@@ -47,6 +48,7 @@ describe('renderer-uploads-and-clouds', () => {
             getPipeline: () => (initialized ? fakePipeline : null),
             scene: {
                 appendToBatches: (meshes, _dev, _pipe, isStreaming) => {
+                    appendedIds.push(meshes.map((m) => m.expressId));
                     events.push(`append:${meshes.length}:${isStreaming}`);
                 },
                 getModelTranslation: () => [1, 2, 3],
@@ -72,8 +74,16 @@ describe('renderer-uploads-and-clouds', () => {
         assert.deepEqual(loadRendererGeometry(host, []), { ok: false, reason: 'device-lost' });
         assert.deepEqual(addRendererMeshes(host, []), { ok: false, reason: 'device-lost' });
 
+        // Zombie-initialized device with a nonempty batch must also return device-lost without appending.
+        initialized = true;
+        assert.deepEqual(loadRendererGeometry(host, [fakeMeshData({ expressId: 7 })]), { ok: false, reason: 'device-lost' });
+        assert.deepEqual(addRendererMeshes(host, [fakeMeshData({ expressId: 8 })]), { ok: false, reason: 'device-lost' });
+        assert.deepEqual(events, []);
+        assert.deepEqual(appendedIds, []);
+
         // Uninitialized renderer throws once device is not lost.
         lost = false;
+        initialized = false;
         assert.throws(() => loadRendererGeometry(host, [fakeMeshData()]), /Renderer not initialized/);
         assert.throws(() => addRendererMeshes(host, [fakeMeshData()]), /Renderer not initialized/);
 
@@ -82,14 +92,18 @@ describe('renderer-uploads-and-clouds', () => {
         assert.deepEqual(loadRendererGeometry(host, []), { ok: true, value: undefined });
         assert.deepEqual(addRendererMeshes(host, []), { ok: true, value: undefined });
         assert.deepEqual(events, []);
+        assert.deepEqual(appendedIds, []);
 
         assert.deepEqual(loadRendererGeometry(host, [fakeMeshData()]), { ok: true, value: undefined });
         assert.deepEqual(events, ['append:1:false', 'updateFromMeshes', 'setSceneBounds']);
+        assert.deepEqual(appendedIds, [[1]]);
         assert.deepEqual(seenBounds, { min: { x: 1, y: 2, z: 3 }, max: { x: 2, y: 10, z: 10 } });
 
         events.length = 0;
+        appendedIds.length = 0;
         assert.deepEqual(addRendererMeshes(host, [fakeMeshData(), fakeMeshData({ expressId: 2 })], true), { ok: true, value: undefined });
         assert.deepEqual(events, ['append:2:true', 'updateFromMeshes', 'setSceneBounds']);
+        assert.deepEqual(appendedIds, [[1, 2]]);
         assert.deepEqual(seenBounds, { min: { x: 1, y: 2, z: 3 }, max: { x: 3, y: 10, z: 10 } });
     });
 

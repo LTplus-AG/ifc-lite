@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/lib/analytics-noise-loopback.ts
++++ b/apps/viewer/src/lib/analytics-noise-loopback.ts
+@@ -62,3 +62,3 @@
+ const EMBEDDED_URL = '[/\\\\][/\\\\]|\\b[Hh][Tt][Tt][Pp][Ss]?:';
+-const CHUNK_GUARD = `(?!${EMBEDDED_URL}| failed\\.[ \\n])`;
++const CHUNK_GUARD = `(?!${EMBEDDED_URL}| failed\\.\\W)`;
+ const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;

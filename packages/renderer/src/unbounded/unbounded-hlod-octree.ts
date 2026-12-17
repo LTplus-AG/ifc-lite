@@ -20,6 +20,11 @@ const MAX_OCTREE_DEPTH = 8;
 const MIN_SPLIT_LEAVES = 4;
 const MIN_SPLIT_SPAN = 1e-3;
 
+export interface HlodBoundsBox {
+  readonly boundsMin: readonly [number, number, number];
+  readonly boundsMax: readonly [number, number, number];
+}
+
 export interface HlodCameraView {
   readonly eye: readonly [number, number, number];
   readonly fovYRadians: number;
@@ -30,37 +35,20 @@ export interface HlodCameraView {
 
 export interface HlodOctreeNode {
   readonly level: number;
-  readonly minX: number;
-  readonly minY: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxY: number;
-  readonly maxZ: number;
-  readonly diagonal: number;
-  readonly rgba8: number;
-  readonly sampleProductId: number;
-  readonly modelIndex: number;
-  readonly leafCount: number;
-  readonly tileId: number;
-  readonly parent: number;
-  readonly childStart: number;
-  readonly childCount: number;
+  readonly minX: number; readonly minY: number; readonly minZ: number;
+  readonly maxX: number; readonly maxY: number; readonly maxZ: number;
+  readonly diagonal: number; readonly rgba8: number;
+  readonly sampleProductId: number; readonly modelIndex: number;
+  readonly leafCount: number; readonly tileId: number;
+  readonly parent: number; readonly childStart: number; readonly childCount: number;
 }
 
 interface LeafItem {
-  tileId: number;
-  minX: number; minY: number; minZ: number;
-  maxX: number; maxY: number; maxZ: number;
-  cx: number; cy: number; cz: number;
-  rgba8: number;
-  sampleProductId: number;
-  modelIndex: number;
+  tileId: number; minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number;
+  cx: number; cy: number; cz: number; rgba8: number; sampleProductId: number; modelIndex: number;
 }
 
-function pointToAabbDist(
-  ex: number, ey: number, ez: number,
-  node: HlodOctreeNode,
-): number {
+function pointToAabbDist(ex: number, ey: number, ez: number, node: HlodOctreeNode): number {
   const dx = ex < node.minX ? node.minX - ex : (ex > node.maxX ? ex - node.maxX : 0);
   const dy = ey < node.minY ? node.minY - ey : (ey > node.maxY ? ey - node.maxY : 0);
   const dz = ez < node.minZ ? node.minZ - ez : (ez > node.maxZ ? ez - node.maxZ : 0);
@@ -105,6 +93,7 @@ export class UnboundedHlodOctree {
   private readonly hiddenCounts: Uint32Array;
   private readonly touchedResident: number[] = [];
   private readonly touchedHidden: number[] = [];
+  private readonly overlapBoxes: number[] = [];
 
   constructor(boxes: readonly UnboundedHlodBoxRecord[], defaultModelIndex = 0) {
     const defModel = defaultModelIndex >>> 0;
@@ -140,18 +129,11 @@ export class UnboundedHlodOctree {
   private pushLeaf(leaf: LeafItem, parent: number): number {
     const idx = this.nodes.length;
     this.nodes.push({
-      level: 0,
-      minX: leaf.minX, minY: leaf.minY, minZ: leaf.minZ,
+      level: 0, minX: leaf.minX, minY: leaf.minY, minZ: leaf.minZ,
       maxX: leaf.maxX, maxY: leaf.maxY, maxZ: leaf.maxZ,
       diagonal: Math.hypot(leaf.maxX - leaf.minX, leaf.maxY - leaf.minY, leaf.maxZ - leaf.minZ),
-      rgba8: leaf.rgba8,
-      sampleProductId: leaf.sampleProductId,
-      modelIndex: leaf.modelIndex,
-      leafCount: 1,
-      tileId: leaf.tileId,
-      parent,
-      childStart: 0,
-      childCount: 0,
+      rgba8: leaf.rgba8, sampleProductId: leaf.sampleProductId, modelIndex: leaf.modelIndex,
+      leafCount: 1, tileId: leaf.tileId, parent, childStart: 0, childCount: 0,
     });
     let tileList = this.tileIdToNodes.get(leaf.tileId);
     if (!tileList) { tileList = []; this.tileIdToNodes.set(leaf.tileId, tileList); }
@@ -164,14 +146,7 @@ export class UnboundedHlodOctree {
     return idx;
   }
 
-  private buildSubtree(
-    leaves: LeafItem[],
-    scratch: LeafItem[],
-    start: number,
-    end: number,
-    depth: number,
-    parent: number,
-  ): number {
+  private buildSubtree(leaves: LeafItem[], scratch: LeafItem[], start: number, end: number, depth: number, parent: number): number {
     const count = end - start;
     if (count === 1) return this.pushLeaf(leaves[start]!, parent);
 
@@ -251,26 +226,15 @@ export class UnboundedHlodOctree {
     }
 
     this.nodes[nodeIdx] = {
-      level: maxChildLevel + 1,
-      minX, minY, minZ, maxX, maxY, maxZ,
+      level: maxChildLevel + 1, minX, minY, minZ, maxX, maxY, maxZ,
       diagonal: Math.hypot(maxX - minX, maxY - minY, maxZ - minZ),
-      rgba8: blendChildrenRgba8(childNodes),
-      sampleProductId: 0,
-      modelIndex: 0,
-      leafCount: count,
-      tileId: 0,
-      parent,
-      childStart,
-      childCount: childIndices.length,
+      rgba8: blendChildrenRgba8(childNodes), sampleProductId: 0, modelIndex: 0,
+      leafCount: count, tileId: 0, parent, childStart, childCount: childIndices.length,
     };
     return nodeIdx;
   }
 
-  private markAncestors(
-    counts: Uint32Array,
-    touched: number[],
-    leafIdx: number,
-  ): void {
+  private markAncestors(counts: Uint32Array, touched: number[], leafIdx: number): void {
     let cur = leafIdx;
     while (cur >= 0) {
       if (counts[cur] === 0) touched.push(cur);
@@ -297,26 +261,65 @@ export class UnboundedHlodOctree {
     forPick: boolean;
     maxOutputBoxes: number;
     targetSsePx?: number;
+    residentBounds?: readonly HlodBoundsBox[];
   }): number[] {
     if (this.rootIndex < 0) return [];
     this.clearMarks();
+
+    const boxes = this.overlapBoxes;
+    boxes.length = 0;
+    let uMinX = Infinity, uMinY = Infinity, uMinZ = Infinity;
+    let uMaxX = -Infinity, uMaxY = -Infinity, uMaxZ = -Infinity;
+    const pushOverlap = (minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number) => {
+      if (
+        !Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(minZ)
+        || !Number.isFinite(maxX) || !Number.isFinite(maxY) || !Number.isFinite(maxZ)
+        || minX > maxX || minY > maxY || minZ > maxZ
+      ) return;
+      boxes.push(minX, minY, minZ, maxX, maxY, maxZ);
+      if (minX < uMinX) uMinX = minX; if (minY < uMinY) uMinY = minY; if (minZ < uMinZ) uMinZ = minZ;
+      if (maxX > uMaxX) uMaxX = maxX; if (maxY > uMaxY) uMaxY = maxY; if (maxZ > uMaxZ) uMaxZ = maxZ;
+    };
 
     for (const tileId of opts.residentTileIds) {
       const list = this.tileIdToNodes.get(tileId >>> 0);
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
-        this.markAncestors(this.residentCounts, this.touchedResident, list[i]!);
+        const li = list[i]!;
+        this.markAncestors(this.residentCounts, this.touchedResident, li);
+        if (!opts.forPick) {
+          const lf = this.nodes[li]!;
+          pushOverlap(lf.minX, lf.minY, lf.minZ, lf.maxX, lf.maxY, lf.maxZ);
+        }
+      }
+    }
+    if (!opts.forPick && opts.residentBounds) {
+      for (let i = 0; i < opts.residentBounds.length; i++) {
+        const b = opts.residentBounds[i]!;
+        pushOverlap(b.boundsMin[0], b.boundsMin[1], b.boundsMin[2], b.boundsMax[0], b.boundsMax[1], b.boundsMax[2]);
       }
     }
     if (opts.hiddenIds && opts.hiddenIds.size > 0) {
       for (const hid of opts.hiddenIds) {
         const list = this.sampleIdToNodes.get(hid >>> 0);
         if (!list) continue;
-        for (let i = 0; i < list.length; i++) {
-          this.markAncestors(this.hiddenCounts, this.touchedHidden, list[i]!);
-        }
+        for (let i = 0; i < list.length; i++) this.markAncestors(this.hiddenCounts, this.touchedHidden, list[i]!);
       }
     }
+
+    const overlapsResident = (n: HlodOctreeNode): boolean => {
+      if (boxes.length === 0 || n.maxX < uMinX || n.minX > uMaxX || n.maxY < uMinY || n.minY > uMaxY || n.maxZ < uMinZ || n.minZ > uMaxZ) {
+        return false;
+      }
+      for (let i = 0; i < boxes.length; i += 6) {
+        if (
+          n.minX <= boxes[i + 3]! && n.maxX >= boxes[i]!
+          && n.minY <= boxes[i + 4]! && n.maxY >= boxes[i + 1]!
+          && n.minZ <= boxes[i + 5]! && n.maxZ >= boxes[i + 2]!
+        ) return true;
+      }
+      return false;
+    };
 
     const cam = opts.camera ?? null;
     const validCam = cam !== null
@@ -349,14 +352,14 @@ export class UnboundedHlodOctree {
         continue;
       }
 
-      // Never collapse internal nodes during picking: every leaf carries its own
-      // product ID and spatial bounds, so collapsing would return the wrong product
-      // or false-hit empty gaps between tiles.
+      // Never collapse during picking, and never collapse an internal node whose
+      // union AABB overlaps resident geometry in another subtree or across a gap.
       const canCollapse = !opts.forPick
         && validCam
         && node.leafCount > MIN_SPLIT_LEAVES
         && resCount === 0
-        && this.hiddenCounts[idx]! === 0;
+        && this.hiddenCounts[idx]! === 0
+        && !overlapsResident(node);
       if (canCollapse) {
         let sse: number;
         if (isOrtho) {

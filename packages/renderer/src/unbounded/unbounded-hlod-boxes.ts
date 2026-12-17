@@ -11,7 +11,7 @@
  * cut in ONE instanced WebGPU draw call (32 B/box, <= 4.0 MiB per buffer).
  */
 
-import { UnboundedHlodOctree, type HlodCameraView } from './unbounded-hlod-octree.js';
+import { UnboundedHlodOctree, type HlodBoundsBox, type HlodCameraView } from './unbounded-hlod-octree.js';
 import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
 
 const BOX_STRIDE_BYTES = 32; // min f32x3 (12) + max f32x3 (12) + rgba8 u32 (4) + sampleProductId u32 (4)
@@ -58,6 +58,7 @@ export class UnboundedHlodBoxes {
   private singleModelIndex: number | null = null;
   private lastSyncedIds = new Set<number>();
   private lastHiddenIds: Set<number> | null = null;
+  private lastResidentBounds: number[] = [];
   private lastColorCam: HlodCameraView | null = null;
   private lastColorNodes: number[] = [];
   private lastPickNodes: number[] = [];
@@ -97,6 +98,7 @@ export class UnboundedHlodBoxes {
     this.lastColorCam = null;
     this.lastColorNodes = [];
     this.lastPickNodes = [];
+    this.lastResidentBounds = [];
     if (!this.octree || this.octree.rootIndex < 0) {
       this.drawCount = 0;
       this.pickDrawCount = 0;
@@ -142,6 +144,21 @@ export class UnboundedHlodBoxes {
     return true;
   }
 
+  private sameResidentBounds(next?: readonly HlodBoundsBox[]): boolean {
+    const count = next?.length ?? 0;
+    if (this.lastResidentBounds.length !== count * 6) return false;
+    for (let i = 0; i < count; i++) {
+      const b = next![i]!;
+      const o = i * 6;
+      if (
+        this.lastResidentBounds[o] !== b.boundsMin[0] || this.lastResidentBounds[o + 1] !== b.boundsMin[1]
+        || this.lastResidentBounds[o + 2] !== b.boundsMin[2] || this.lastResidentBounds[o + 3] !== b.boundsMax[0]
+        || this.lastResidentBounds[o + 4] !== b.boundsMax[1] || this.lastResidentBounds[o + 5] !== b.boundsMax[2]
+      ) return false;
+    }
+    return true;
+  }
+
   private sameCamera(next: HlodCameraView | null): boolean {
     const prev = this.lastColorCam;
     if (prev === next) return true;
@@ -160,6 +177,7 @@ export class UnboundedHlodBoxes {
     residentTileIds: ReadonlySet<number>,
     hiddenIds: ReadonlySet<number> | null = null,
     camera: HlodCameraView | null = null,
+    residentBounds?: readonly HlodBoundsBox[],
   ): number {
     if (this.destroyed) return 0;
     const effHidden = hiddenIds && hiddenIds.size > 0 ? hiddenIds : null;
@@ -167,6 +185,7 @@ export class UnboundedHlodBoxes {
       !this.dirty
       && this.sameIdSet(residentTileIds, this.lastSyncedIds)
       && this.sameIdSet(effHidden, this.lastHiddenIds)
+      && this.sameResidentBounds(residentBounds)
       && this.sameCamera(camera)
     ) {
       return this.drawCount;
@@ -175,6 +194,16 @@ export class UnboundedHlodBoxes {
     this.dirty = false;
     this.lastSyncedIds = new Set(residentTileIds);
     this.lastHiddenIds = effHidden ? new Set(effHidden) : null;
+    this.lastResidentBounds.length = 0;
+    if (residentBounds) {
+      for (let i = 0; i < residentBounds.length; i++) {
+        const b = residentBounds[i]!;
+        this.lastResidentBounds.push(
+          b.boundsMin[0], b.boundsMin[1], b.boundsMin[2],
+          b.boundsMax[0], b.boundsMax[1], b.boundsMax[2],
+        );
+      }
+    }
     this.lastColorCam = camera
       ? {
           eye: [camera.eye[0], camera.eye[1], camera.eye[2]],
@@ -197,6 +226,7 @@ export class UnboundedHlodBoxes {
       camera,
       forPick: false,
       maxOutputBoxes: MAX_HLOD_BOXES,
+      residentBounds,
     });
     if (!wasDirty && this.sameNodeList(selected, this.lastColorNodes)) {
       return this.drawCount;
@@ -354,6 +384,7 @@ export class UnboundedHlodBoxes {
     this.lastColorCam = null;
     this.lastColorNodes = [];
     this.lastPickNodes = [];
+    this.lastResidentBounds = [];
     this.singleModelIndex = null;
   }
 }

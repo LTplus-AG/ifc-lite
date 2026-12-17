@@ -52,7 +52,8 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
   `UnboundedHlodOctree` builds a bounded hierarchy over finite tile AABBs and
   selects an active screen-space-error cut in one instanced draw call (supporting
   both perspective and orthographic projection), collapsing distant clusters while
-  always descending around resident WASM tiles and hidden entities, and descending
+  always descending around resident WASM tiles (including any cross-subtree or gap
+  overlap against resident tile bounds) and hidden entities, and descending
   to individual leaf proxies during picking so point/rectangle picks never return
   a collapsed cluster's surrogate ID or hit empty gaps. Stationary-camera caching
   and active-cut equality checks skip redundant `queue.writeBuffer` uploads when

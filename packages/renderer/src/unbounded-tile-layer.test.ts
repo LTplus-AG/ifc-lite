@@ -2982,6 +2982,82 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       );
       encodeAt(2);
       assert.equal(layer.getStats().hlodDrawnBoxes, 6, 'moving from 40 m to 2 m must immediately subdivide the 1 m cluster to all 5 leaves + outlier');
+
+      // 4. Cross-subtree / gap overlap guard (PR #14039 review):
+      //    5 unloaded boxes at x=16..20 form a collapsible cluster spanning [16.0, 20.2] with a gap at x=16.5;
+      //    a separate cluster of 5 unloaded boxes at x=200..204 does not overlap x=16.5.
+      //    Uploading resident geometry at x=16.5 (not a descendant of the [16..20] cluster) must prevent
+      //    [16..20] from collapsing across the gap while keeping the distant [200..204] cluster collapsed.
+      layer.setHlodBoxes([
+        { tileId: 11, min: [16.0, 0, 0], max: [16.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 801, modelIndex: 0 },
+        { tileId: 12, min: [17.0, 0, 0], max: [17.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 802, modelIndex: 0 },
+        { tileId: 13, min: [18.0, 0, 0], max: [18.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 803, modelIndex: 0 },
+        { tileId: 14, min: [19.0, 0, 0], max: [19.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 804, modelIndex: 0 },
+        { tileId: 15, min: [20.0, 0, 0], max: [20.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 805, modelIndex: 0 },
+        { tileId: 21, min: [200.0, 0, 0], max: [200.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 811, modelIndex: 0 },
+        { tileId: 22, min: [201.0, 0, 0], max: [201.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 812, modelIndex: 0 },
+        { tileId: 23, min: [202.0, 0, 0], max: [202.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 813, modelIndex: 0 },
+        { tileId: 24, min: [203.0, 0, 0], max: [203.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 814, modelIndex: 0 },
+        { tileId: 25, min: [204.0, 0, 0], max: [204.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 815, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const encodeGapOverview = () => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: false,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        frame: makeCameraFrame([100, 0, 1_500]),
+      });
+      encodeGapOverview();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 2, 'without resident geometry, both distant clusters collapse to 1 box each');
+
+      // Upload a resident tile whose geometry sits in the gap at x=16.5 (bounds [16.4, 16.6]), not matching any HLOD tileId in [11..15].
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(99, { originYup: [16.5, 0.1, 0.1], productIds: [899] }),
+        boundsMin: [16.4, 0, 0],
+        boundsMax: [16.6, 0.2, 0.2],
+      }), true);
+      encodeGapOverview();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        6,
+        'resident geometry at x=16.5 must subdivide the [16..20] cluster into 5 leaves so no collapsed box occludes it, while [200..204] stays collapsed',
+      );
+
+      // Also verify a resident HLOD leaf in a DIFFERENT octree subtree (centroid at x=-40, AABB reaching x=16.5) prevents [16..20] from collapsing.
+      layer.evictTile(99);
+      layer.setHlodBoxes([
+        { tileId: 10, min: [-96.5, 0, 0], max: [16.5, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 800, modelIndex: 0 },
+        { tileId: 11, min: [16.0, 0, 0], max: [16.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 801, modelIndex: 0 },
+        { tileId: 12, min: [17.0, 0, 0], max: [17.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 802, modelIndex: 0 },
+        { tileId: 13, min: [18.0, 0, 0], max: [18.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 803, modelIndex: 0 },
+        { tileId: 14, min: [19.0, 0, 0], max: [19.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 804, modelIndex: 0 },
+        { tileId: 15, min: [20.0, 0, 0], max: [20.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 805, modelIndex: 0 },
+        { tileId: 21, min: [200.0, 0, 0], max: [200.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 811, modelIndex: 0 },
+        { tileId: 22, min: [201.0, 0, 0], max: [201.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 812, modelIndex: 0 },
+        { tileId: 23, min: [202.0, 0, 0], max: [202.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 813, modelIndex: 0 },
+        { tileId: 24, min: [203.0, 0, 0], max: [203.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 814, modelIndex: 0 },
+        { tileId: 25, min: [204.0, 0, 0], max: [204.2, 0.2, 0.2], rgba8: 0xff808080, sampleProductId: 815, modelIndex: 0 },
+      ], [0, 0, 0]);
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(10, { originYup: [-40, 0.1, 0.1], productIds: [800] }),
+        boundsMin: [-96.5, 0, 0],
+        boundsMax: [16.5, 0.2, 0.2],
+      }), true);
+      encodeGapOverview();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        6,
+        'resident HLOD leaf #10 in another octree subtree reaching x=16.5 must subdivide [16..20] into 5 leaves while [200..204] stays collapsed',
+      );
     } finally {
       layer.destroy();
     }

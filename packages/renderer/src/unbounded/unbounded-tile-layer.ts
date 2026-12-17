@@ -313,7 +313,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
     const { readyTiles, readyIds } = this.collectReadyTilesForCurrentVis();
     const allowHlod = this.baseVis.isolatedIds === null && stage !== 'transparent';
-    const hlodDrawn = allowHlod ? this.hlodBoxes.sync(readyIds, this.baseVis.hiddenIds, camView) : 0;
+    const hlodDrawn = allowHlod ? this.hlodBoxes.sync(readyIds, this.baseVis.hiddenIds, camView, readyTiles) : 0;
     if (stage !== 'transparent') this.lastColorHlodDrawn = hlodDrawn;
     const hasStageWork = stage === 'transparent'
       ? hasTransparentTileInRange(readyTiles, input.frame.getCameraWorld(), input.frame.getViewProjection().m, input.transparentDepthRange)

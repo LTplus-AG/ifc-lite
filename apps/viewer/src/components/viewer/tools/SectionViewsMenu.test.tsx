@@ -11,8 +11,10 @@ import { useViewerStore } from '@/store';
 import { useSavedSectionCuts } from '@/store/savedSectionCutsStore';
 import { SectionViewsMenu } from './SectionViewsMenu';
 
-function enter(field: HTMLInputElement, isComposing = false) {
-  const event = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing });
+const safariConfirmation = { isComposing: false, keyCode: 229 };
+
+function enter(field: HTMLInputElement, init: KeyboardEventInit = {}) {
+  const event = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
   act(() => { field.dispatchEvent(event); });
   return event.defaultPrevented;
 }
@@ -31,7 +33,10 @@ it('saves and renames only committed text, reapplies the cut and removes it (#13
     act(() => useViewerStore.setState({ sectionPlane: { ...viewer.sectionPlane, enabled: true, name: 'Floor' } }));
     assert.ok(!save.disabled);
     type(field, '  Lobby  ');
-    enter(field, true);
+    assert.equal(enter(field, { isComposing: true }), false);
+    assert.equal(useSavedSectionCuts.getState().cuts.length, 0);
+    assert.equal(enter(field, safariConfirmation), false);
+    assert.equal(field.value, '  Lobby  ');
     assert.equal(useSavedSectionCuts.getState().cuts.length, 0);
     assert.ok(enter(field));
     assert.equal(field.value, '');
@@ -41,6 +46,9 @@ it('saves and renames only committed text, reapplies the cut and removes it (#13
     assert.ok(edit instanceof HTMLInputElement);
     assert.equal(document.activeElement, edit);
     type(edit, 'Entry');
+    assert.equal(enter(edit, safariConfirmation), false);
+    assert.equal(document.activeElement, edit);
+    assert.equal(useSavedSectionCuts.getState().cuts[0].name, 'Lobby');
     assert.ok(enter(edit));
     const apply = menu().querySelector('button[aria-current="true"]')!;
     assert.ok(apply.textContent?.includes('Entry'));

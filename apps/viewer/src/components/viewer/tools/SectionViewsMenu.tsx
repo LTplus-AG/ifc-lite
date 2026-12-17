@@ -33,7 +33,8 @@ const NAME_FIELD = 'h-6 min-w-0 flex-1 rounded-sm border-border bg-background px
 
 function handleNameKey(event: KeyboardEvent<HTMLInputElement>, commit: () => void, cancel?: () => void) {
   event.stopPropagation();
-  if (event.nativeEvent.isComposing) return;
+  // Safari can clear isComposing before the IME confirmation keydown.
+  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     commit();

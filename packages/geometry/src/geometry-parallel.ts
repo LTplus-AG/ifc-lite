@@ -137,11 +137,11 @@ export async function* processParallel(
   const instancing = options?.enableInstancing !== false;
   const globalPlan = instancing && globalInstancingApplies(sourceTotalBytes, options?.globalInstancing);
   if (instancing && !globalPlan) options?.onGlobalInstancingDecision?.(false);
-  // Keep a frozen pre-pass phase until startup owns the cleanup, including
-  // during File reads and allocations that may fail before any workers exist.
+  // Bind only the tracker so the handle never retains the generator's source.
+  // The outer finally covers File reads and allocations before any workers exist.
   const gateTracker = new GateTracker();
-  const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
-  freezeStallPhase();
+  if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = gateTracker.getStallPhase.bind(gateTracker);
+  try {
   if (options?.signal?.aborted) return;
   // Keep an exact snapshot for the pre-pass, process workers and replacement
   // workers. Posting without a transfer list clones it without detaching it.
@@ -471,11 +471,10 @@ export async function* processParallel(
   let sharedWasmModule: WorkerWasm | null = null;
   let prepassWorker: Worker;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
-  const abortInit = () => { freezeStallPhase(); for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
+  const abortInit = () => { for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
   let initDone = false;
   options?.signal?.addEventListener('abort', abortInit, { once: true });
   try {
-    if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = () => gateTracker.getStallPhase();
     if (options?.signal?.aborted) return;
     for (let i = 0; i < workerCount; i++) {
       const worker = makeGeometryWorker();
@@ -1351,11 +1350,6 @@ export async function* processParallel(
   } finally {
     trace.end(poolSpan);
     phaseBoundTimers.clearAll();
-    // Re-seat the caller's handle to a frozen snapshot (#4979 review): the
-    // live reader closes over `gateTracker`, and transitively this whole
-    // generator's scope (including `sharedBuffer`) — the caller may still
-    // hold the handle long after this teardown runs.
-    freezeStallPhase();
     stopHungJobMonitor();
     hungReadSource = null; aborted = true; // closed: async setup still pending (a File fallback read) stops as on abort
     options?.signal?.removeEventListener('abort', onAbort);
@@ -1363,5 +1357,8 @@ export async function* processParallel(
       terminateWorkerQuietly(w, 'process worker');
     }
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker');
+  }
+  } finally {
+    if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase());
   }
 }

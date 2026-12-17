@@ -188,6 +188,29 @@ describe('portable worker pool (#13916)', () => {
     processor.dispose();
   });
 
+  it('freezes the active pre-pass handle when the private file read fails', async () => {
+    const processor = new GeometryProcessor({ workerFactory: factory, workerWasm: wasm });
+    const file = new File(['#1=IFCWALL();'], 'unreadable.ifc');
+    const phase: StallPhaseHandle = {};
+    let live: StallPhaseHandle['getStallPhase'];
+    const read = vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => {
+      live = phase.getStallPhase;
+      throw new Error('file unavailable');
+    });
+    try {
+      await expect(drain(processor.processAdaptive(new Uint8Array(), {
+        file, sizeThreshold: 0, stallPhaseHandle: phase,
+      }))).rejects.toThrow('file unavailable');
+      expect(live?.()).toBe('prepass');
+      expect(phase.getStallPhase).not.toBe(live);
+      expect(phase.getStallPhase?.()).toBe('prepass');
+      expect(workers).toHaveLength(0);
+    } finally {
+      read.mockRestore();
+      processor.dispose();
+    }
+  });
+
   it('stops a private File load during the snapshot without starting a pool', async () => {
     const processor = new GeometryProcessor({ workerFactory: factory, workerWasm: wasm });
     const controller = new AbortController();

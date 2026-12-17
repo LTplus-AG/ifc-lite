@@ -62,7 +62,8 @@ beforeEach(async () => {
   originalPostMessage = g.postMessage;
   g.self = globalThis;
   g.postMessage = () => undefined;
-  await import('./geometry.worker.js?reinit=' + ++importCounter);
+  importCounter += 1;
+  await import('./geometry.worker.js?reinit=' + importCounter);
 });
 
 afterEach(() => {

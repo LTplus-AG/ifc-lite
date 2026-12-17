@@ -210,36 +210,44 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // the error name where the wording has one: the bare sentence needs
 // `entry.type` to be that name, any other type needs the explicit `<Name>:`
 // prefix (group 1), the same split as the PostHog timeout arm above. Group 2 is
-// the URL; the new arms exclude parentheses from it, so a trailing `(...)` of
-// ours cannot ride along as part of the path.
+// the URL. For the #13763 arms it must also name the asset the loader fetches
+// (its pathname ends in that extension, so query and hash are free), and its
+// parentheses must balance: a real route segment like `/(auth)/` passes, while
+// a trailing `(note)` of ours, which leaves the URL ending `.js)(note`, does not.
 interface LoopbackChunkArm {
   readonly wording: RegExp;
   /** The error name the bare wording requires; absent for the #13718 arm. */
   readonly name?: string;
+  /** The URL pathname the loader fetches; absent for the #13718 arm. */
+  readonly asset?: RegExp;
   /** No URL in the message: the page origin stands in for the chunk's. */
   readonly keyedOnPage?: true;
 }
 
-const CHUNK_URL = '([^\\s()]{1,2048})';
-const CHUNK_ID = '[^\\s()]{1,256}';
+const CHUNK_URL = '(\\S{1,2048})';
+const CHUNK_ID = '\\S{1,256}';
+const CSS_ASSET = /\.css$/;
 
 const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
   // Chromium / Gecko dynamic imports (two wordings in ./chunk-load-error.ts).
   { wording: /^(TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/ },
   // Vite's CSS preload, `new Error(`Unable to preload CSS for ${dep}`)`. Vite 8
-  // builds `dep` with `import.meta.resolve`, so it is always an absolute URL.
-  { wording: new RegExp(`^(Error:[ \\t]*)?Unable to preload CSS for ${CHUNK_URL}$`), name: 'Error' },
+  // builds `dep` with `import.meta.resolve`, so it is always an absolute URL,
+  // and raises this only for a dependency whose pathname ends in `.css`.
+  { wording: new RegExp(`^(Error:[ \\t]*)?Unable to preload CSS for ${CHUNK_URL}$`), name: 'Error', asset: CSS_ASSET },
   // webpack's JS `ChunkLoadError`: `Loading chunk <id> failed.`, a newline, then
   // `(<type>: <url>)`, where webpack always writes `missing`, `error` or `timeout`.
   {
     wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading chunk ${CHUNK_ID} failed\\.\\n\\((?:missing|error|timeout): ${CHUNK_URL}\\)$`),
     name: 'ChunkLoadError',
+    asset: /\.m?js$/,
   },
   // mini-css-extract's CSS `ChunkLoadError`: `(error: <url>)`, or `(<url>)` in
   // its older releases. It has no timeout.
   {
     wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading CSS chunk ${CHUNK_ID} failed\\.\\n\\((?:error: )?${CHUNK_URL}\\)$`),
     name: 'ChunkLoadError',
+    asset: CSS_ASSET,
   },
   // WebKit's dynamic-import failure carries no URL at all, so the page origin
   // stands in for the chunk's: the viewer serves its chunks same-origin, and a
@@ -249,10 +257,21 @@ const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
   { wording: /^(TypeError:[ \t]*)?Importing a module script failed\.$/, name: 'TypeError', keyedOnPage: true },
 ];
 
-const isLoopbackUrl = (raw: unknown): boolean => {
+const hasBalancedParentheses = (text: string): boolean => {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '(') depth++;
+    else if (ch === ')' && --depth < 0) return false;
+  }
+  return depth === 0;
+};
+
+const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
   if (typeof raw !== 'string') return false;
+  if (asset && !hasBalancedParentheses(raw)) return false;
   try {
-    return isLoopbackHostname(new URL(raw).hostname);
+    const url = new URL(raw);
+    return isLoopbackHostname(url.hostname) && (!asset || asset.test(url.pathname));
   } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
     return false;
   }
@@ -261,11 +280,11 @@ const isLoopbackUrl = (raw: unknown): boolean => {
 const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown): boolean => {
   const trimmed = value.trim();
   const type = (entry as { type?: unknown } | null)?.type;
-  for (const { wording, name, keyedOnPage } of LOOPBACK_CHUNK_ARMS) {
+  for (const { wording, name, asset, keyedOnPage } of LOOPBACK_CHUNK_ARMS) {
     const match = wording.exec(trimmed);
     if (!match) continue;
     if (name !== undefined && match[1] === undefined && type !== name) return false;
-    return isLoopbackUrl(keyedOnPage ? pageUrl : match[2]);
+    return keyedOnPage ? isLoopbackUrl(pageUrl) : isLoopbackUrl(match[2], asset);
   }
   return false;
 };

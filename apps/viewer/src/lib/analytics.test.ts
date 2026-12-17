@@ -622,6 +622,16 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     currentUrl: 'http://localhost:8123/?model=local',
   },
   {
+    // Next.js-style route groups put parentheses in chunk ids and asset paths.
+    label: 'ChunkLoadError for a parenthesised route chunk (#13763 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk app/(auth)/page failed.\n(error: http://localhost:3000/_next/static/chunks/app/(auth)/page-742.js)',
+  },
+  {
+    label: 'vite css preload under a parenthesised path with a query (#13763 review)',
+    value: 'Unable to preload CSS for http://localhost/assets/(auth)/app.css?v=1',
+  },
+  {
     label: 'webkit module script failure, TypeError-prefixed on a coerced type, on a loopback page (#13763 review)',
     type: 'Error',
     value: 'TypeError: Importing a module script failed.',
@@ -807,6 +817,21 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
   {
     label: 'vite css preload with our own parenthesised note after the URL (#13763 review)',
     value: 'Unable to preload CSS for http://localhost/app.css(retry-exhausted)',
+  },
+  {
+    label: 'vite css preload with our own bracketed note after the URL (#13763 review)',
+    value: 'Unable to preload CSS for http://localhost/assets/app.css[retry-exhausted]',
+  },
+  {
+    // Vite raises this only for a `.css` dependency.
+    label: 'vite css preload wording naming a script (#13763 review)',
+    value: 'Unable to preload CSS for http://localhost/assets/app.js',
+  },
+  {
+    // The note itself ends in `.js`, so only the parenthesis balance rejects it.
+    label: 'ChunkLoadError with a parenthesised note that ends like a script (#13763 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\n(error: http://localhost/7.js)(retry.js)',
   },
   {
     label: 'webkit module script failure, TypeError-prefixed, on the production page (#13763 review)',

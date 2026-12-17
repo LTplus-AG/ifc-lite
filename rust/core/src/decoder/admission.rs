@@ -9,6 +9,19 @@ use crate::error::{Error, Result};
 use crate::schema_gen::{AttributeValue, DecodedEntity};
 
 impl EntityDecoder<'_> {
+    #[cold]
+    #[inline(never)]
+    fn refuse_record_in(
+        refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+        id: u32,
+    ) -> Error {
+        refused_records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id);
+        Error::UnrepresentableReal(id)
+    }
+
     /// Standalone token admission borrowing only `strict_reals` and
     /// `refused_records`, so callers can hold a `HashMap::entry` on `self.cache`
     /// across admission without a second hash probe.
@@ -29,11 +42,7 @@ impl EntityDecoder<'_> {
             && strict_reals
             && !ifc_type.is_subtype_of(crate::IfcType::IfcObjectDefinition)
         {
-            refused_records
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(id);
-            return Err(Error::UnrepresentableReal(id));
+            return Err(Self::refuse_record_in(refused_records, id));
         }
         Ok((DecodedEntity::new(id, ifc_type, attributes), unrepresentable))
     }

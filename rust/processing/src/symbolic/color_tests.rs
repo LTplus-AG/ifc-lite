@@ -39,10 +39,11 @@ fn wrappers_unwrap_in_either_file_order_and_items_keep_file_order() {
     assert_eq!(styled.len(), 3);
 }
 
-/// A malformed file that authors `#1` twice now decodes each scanner span as
-/// its own record (#13690), so the typed slot accessors in
-/// `build_styled_item_index` read the `IfcStyledItem` without tripping the
-/// debug-build slot owner assertion (#13659).
+/// A malformed file that authors `#1` twice resolves each id canonically
+/// through the active index (#13690), so the typed slot accessors in
+/// `build_styled_item_index` read the canonical `IfcStyledItem` without
+/// tripping the debug-build slot owner assertion (#13659) and never index
+/// overwritten styled items or overwritten style-assignment wrappers.
 #[test]
 fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
     const STEP: &str = concat!(
@@ -54,10 +55,52 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         .expect("a duplicate-id file still completes symbolic extraction");
     assert!(data.is_empty(), "nothing is drawn from the skipped item");
 
-    // When the duplicate-id styled item names a real item, it is indexed cleanly.
+    // When the duplicate-id styled item is canonical and names a real item, it is indexed cleanly.
     const STEP_WITH_ITEM: &str = concat!(
         "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
         "#1=IFCSTYLEDITEM(#100,(#2),$);",
     );
     assert_eq!(index(STEP_WITH_ITEM).get(&100), Some(&vec![2]));
+
+    // Overwritten styled item: canonical #1 is IfcWall, so the earlier IfcStyledItem must not be indexed
+    // (both with a fresh decoder and when the canonical wall is already cached).
+    const OVERWRITTEN_STYLED: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+        "#1=IFCWALL('w',$,'Wall',$,$,$,$,$,$);",
+    );
+    assert!(
+        index(OVERWRITTEN_STYLED).is_empty(),
+        "overwritten IfcStyledItem must not be indexed"
+    );
+    let content = OVERWRITTEN_STYLED.as_bytes();
+    let mut cached_wall = EntityDecoder::with_index(content, build_entity_index(content));
+    assert_eq!(cached_wall.decode_by_id(1).unwrap().ifc_type, ifc_lite_core::IfcType::IfcWall);
+    assert!(
+        build_styled_item_index(content, &mut cached_wall).is_empty(),
+        "overwritten IfcStyledItem must not be indexed when canonical IfcWall is cached"
+    );
+
+    // Overwritten wrapper: canonical #2 is IfcFillAreaStyle, so #1 must keep direct ref #2
+    // rather than expanding the overwritten wrapper's #10.
+    const OVERWRITTEN_WRAPPER: &str = concat!(
+        "#2=IFCPRESENTATIONSTYLEASSIGNMENT((#10));",
+        "#2=IFCFILLAREASTYLE('s',(#11));",
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+    );
+    assert_eq!(
+        index(OVERWRITTEN_WRAPPER).get(&100),
+        Some(&vec![2]),
+        "overwritten wrapper must not expand stale inner refs"
+    );
+
+    // Duplicate IfcStyledItem ids index only the canonical record once.
+    const DUP_STYLED: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+        "#1=IFCSTYLEDITEM(#100,(#3),$);",
+    );
+    assert_eq!(
+        index(DUP_STYLED).get(&100),
+        Some(&vec![3]),
+        "duplicate IfcStyledItem id must index only the canonical record once"
+    );
 }

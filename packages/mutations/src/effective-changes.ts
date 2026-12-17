@@ -41,7 +41,7 @@ export interface EffectiveChangesSnapshot {
   positionalAttrMutations: ReadonlyMap<number, ReadonlyMap<number, IfcAttributeValue>>;
   typeMutations: ReadonlyMap<number, EntityTypeMutation>;
   newPsets: ReadonlyMap<number, ReadonlyMap<string, PropertySet>>;
-  detachedSets: DetachedSets;
+  detachedSets?: DetachedSets;
   deletedPsets: ReadonlySet<string>;
   newQsets: ReadonlyMap<number, ReadonlyMap<string, QuantitySet>>;
   deletedQsets: ReadonlySet<string>;
@@ -142,7 +142,7 @@ function collectAttributeAndTypeChanges(
 
 /** Whole-pset / whole-qset add-or-delete overlay entries. */
 function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, changes: EffectiveChange[]): void {
-  for (const [entityId, rows] of snapshot.detachedSets) {
+  for (const [entityId, rows] of snapshot.detachedSets ?? []) {
     for (const { kind, name, globalId } of rows.values()) {
       changes.push({ entityId, kind: kind === 'property' ? 'pset-deleted' : 'qset-deleted', setName: name, setGlobalId: globalId });
     }

@@ -108,9 +108,9 @@ function wrapWithCapabilityGate(
   extensionId: string,
 ): BimContext {
   const nsCache = new Map<string, unknown>();
-  return new Proxy(sdk as object, {
+  return new Proxy<BimContext>(sdk, {
     get(target, prop) {
-      const value = (target as Record<string | symbol, unknown>)[prop];
+      const value: unknown = Reflect.get(target, prop, target);
       if (typeof prop !== 'string') return value;
       // #7172 SDK factories must not read private namespaces through this proxy.
       // Cache bound methods, preserving identity and the SDK's native receiver.
@@ -122,9 +122,9 @@ function wrapWithCapabilityGate(
       if (value === null || typeof value !== 'object') return value;
       let wrapped = nsCache.get(prop);
       if (!wrapped) {
-        wrapped = new Proxy(value as object, {
+        wrapped = new Proxy(value, {
           get(nsTarget, method) {
-            const m = (nsTarget as Record<string | symbol, unknown>)[method];
+            const m: unknown = Reflect.get(nsTarget, method, nsTarget);
             if (typeof m !== 'function' || typeof method !== 'string') return m;
             return function gated(this: unknown, ...args: unknown[]) {
               try {
@@ -143,7 +143,7 @@ function wrapWithCapabilityGate(
       }
       return wrapped;
     },
-  }) as unknown as BimContext;
+  });
 }
 
 /** Exported for tests — production callers only reach it via `create()`. */

@@ -36,6 +36,9 @@ class MockWorker implements RegexWorker {
       data: { id, matched },
     } as MessageEvent);
   }
+  respondRaw(data: unknown) {
+    this.onmessage?.({ data } as MessageEvent);
+  }
 }
 
 test('resolves { matched } from a normal worker response', async () => {
@@ -189,4 +192,21 @@ test('a factory that throws (e.g. no Worker support) rejects rather than throwin
     },
   });
   await assert.rejects(client.evaluate('a', 'a'), /Cannot start regex worker/);
+});
+
+test('rejects malformed worker responses carrying the in-flight request id', async () => {
+  for (const payload of [
+    (id: number) => ({ id, matched: 'yes' }),
+    (id: number) => ({ id }),
+    (id: number) => ({ id, error: 42 }),
+    (id: number) => ({ id, error: 'boom', invalidPattern: 'yes' }),
+    (id: number) => Object.assign([], { id }),
+  ]) {
+    const worker = new MockWorker();
+    const client = createRegexWorkerClient({ workerFactory: () => worker });
+    const pending = client.evaluate('a', 'a');
+    worker.respondRaw(payload(worker.message!.id));
+    await assert.rejects(pending, /invalid response/i);
+    assert.equal(worker.terminated, 1);
+  }
 });

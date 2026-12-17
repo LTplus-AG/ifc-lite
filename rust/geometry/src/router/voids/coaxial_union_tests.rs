@@ -756,3 +756,16 @@ fn a_pier_wider_than_a_snap_cell_between_boxes_is_kept() {
         "both pier faces must remain"
     );
 }
+
+#[test]
+fn reversing_penetration_negates_and_swaps_depth_limits_13373() {
+    let mesh = box_mesh([1., 0.25, 2.], [3., 1.5, 3.]);
+    for (axis, lo, hi) in [(Vector3::y(), 0.25, 1.5), (-Vector3::y(), -1.5, -0.25)] {
+        let (u, v, d) = super::ortho_frame(&axis).expect("orthogonal frame");
+        let fp = super::cutter_footprint(&mesh, &u, &v, &d).expect("rectangular prism");
+        assert_eq!((fp.z_lo, fp.z_hi), (lo, hi));
+        let shapes = union_contours_to_shapes(&fp.contours);
+        assert_eq!(shapes.len(), 1);
+        assert!((compute_signed_area(&shapes[0].outer).abs() - 2.0).abs() < 1e-6);
+    }
+}

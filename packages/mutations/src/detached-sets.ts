@@ -18,23 +18,29 @@ export function attached<T extends { name: string; globalId?: string; predefined
   if (!rows) return sets;
   if (![...rows.values()].some(row => row.kind === kind)) return sets;
   const sourceIds = new Set<number>();
-  const sourceGuids = new Set<string>();
+  const sourceGuids = new Map<string, number | undefined>();
   const seen = new Set<string>();
   // The parser preserves the native record id even if both editable fields
   // change. Extractors without ids can only follow an unambiguous GlobalId.
   for (const set of readOriginal()) {
     if (!set.globalId) continue;
     const match = !set.predefined && rows.has(detachKey({ kind, name: set.name, globalId: set.globalId }));
-    if (match && 'expressId' in set && typeof set.expressId === 'number') sourceIds.add(set.expressId);
+    const recordId = 'expressId' in set && typeof set.expressId === 'number' ? set.expressId : undefined;
+    if (match && recordId !== undefined) sourceIds.add(recordId);
     if (seen.has(set.globalId)) sourceGuids.delete(set.globalId);
-    else if (match) sourceGuids.add(set.globalId);
+    else if (match) sourceGuids.set(set.globalId, recordId);
     seen.add(set.globalId);
   }
   return sets.filter(set => {
     if (set.predefined) return true;
     const { name, globalId } = set;
     if (globalId && rows.has(detachKey({ kind, name, globalId }))) return false;
-    if ('expressId' in set && typeof set.expressId === 'number') return !sourceIds.has(set.expressId);
+    if ('expressId' in set && typeof set.expressId === 'number') {
+      if (sourceIds.has(set.expressId)) return false;
+      // A known, different record wins over a reused GlobalId. Table rows
+      // without a record id still need the unique GlobalId fallback below.
+      if (globalId && sourceGuids.get(globalId) !== undefined) return true;
+    }
     return !globalId || !sourceGuids.has(globalId);
   });
 }

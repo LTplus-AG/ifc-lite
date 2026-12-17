@@ -45,7 +45,7 @@ export function collectDetachedSets(
       identity = [...lines].flatMap(line => line ? [decodeNativeSetLine(line, id).attributes.slice(0, 3)] : []);
       identities.set(id, identity);
     }
-    return identity.some(row => row[0] === change.setGlobalId && row[2] === change.setName);
+    return identity.some(row => row[0] === change.setGlobalId && (typeof row[2] === 'string' ? row[2] : '') === change.setName);
   }
 
   for (const change of groups.detachedSets) {

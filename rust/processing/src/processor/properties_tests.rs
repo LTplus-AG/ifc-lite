@@ -225,3 +225,35 @@ fn space_zone_bounded_range_reads_lower_first_and_reference_reads_its_label() {
         "a reference target is read losslessly"
     );
 }
+
+// #13374: malformed records must not turn Name/Description into references
+// or a nominal value into a fabricated property name. Each malformed row has
+// all the other inputs needed for the old fallback to succeed.
+#[test]
+fn ignore_misplaced_property_fields_13374() {
+    let content = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+        #1=IFCPROPERTYSINGLEVALUE($,$,IFCLABEL('East'),$);\n\
+        #2=IFCPROPERTYSINGLEVALUE('Side',$,IFCLABEL('East'),$);\n\
+        #20=IFCPROPERTYSET('short',$,(#2));\n\
+        #21=IFCPROPERTYSET('ok',$,'Pset_A',$,(#1,#2));\n\
+        #40=IFCRELDEFINESBYPROPERTIES('bad1',$,$,#21,(#50),$);\n\
+        #41=IFCRELDEFINESBYPROPERTIES('bad2',$,(#50),$,$,#21);\n\
+        #42=IFCRELDEFINESBYPROPERTIES('ok',$,$,$,(#50),#21);\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let index = build_entity_index(content);
+    let spans = [index[&42]];
+    let mut decoder = EntityDecoder::with_index(content, index);
+    let set = decoder.decode_by_id(20).unwrap();
+    assert!(collect_property_set_definition(&set).is_none());
+    for id in [40, 41] {
+        let rel = decoder.decode_by_id(id).unwrap();
+        assert!(collect_rel_defines_by_properties_link(&rel).is_none(), "#{id}");
+    }
+    let mut jobs = [EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
+    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
+    let expected = BTreeMap::from([
+        ("Side".to_owned(), "East".to_owned()),
+        ("Pset_A.Side".to_owned(), "East".to_owned()),
+    ]);
+    assert_eq!(jobs[0].space_zone_properties.as_ref(), Some(&expected));
+}

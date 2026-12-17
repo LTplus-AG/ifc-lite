@@ -26,5 +26,4 @@
 7 rust/geometry/src/router/voids/probe.rs
 5 rust/geometry/src/trimmed_curve.rs
 1 rust/geometry/src/void_index.rs
-4 rust/processing/src/processor/properties.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

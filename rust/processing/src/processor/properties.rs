@@ -37,9 +37,6 @@ fn is_space_or_zone_type(ifc_type: &IfcType) -> bool {
 pub(super) fn collect_property_set_definition(property_set: &DecodedEntity) -> Option<PropertySetDefinition> {
     let property_ids = property_set
         .get_list(slot::IfcPropertySet::HAS_PROPERTIES.index())
-        // Positional fallback of undetermined origin (no bundled schema puts a
-        // list at IfcPropertySet attr 2); kept as-is, like the rel fallbacks below.
-        .or_else(|| property_set.get_list(2))
         .map(|items| {
             items
                 .iter()
@@ -65,16 +62,11 @@ pub(super) fn collect_rel_defines_by_properties_link(
     // a grouped SET, written inline as `(#20,#22)`; get_ref only recognises a
     // bare ref and silently dropped the whole relationship for that shape.
     // get_refs accepts both, like TS/WASM and #4773's server fix, plus the
-    // typed `IFCPROPERTYSETDEFINITIONSET((…))` (#7681). The `get_refs(3)` /
-    // `get_list(2)` fallbacks predate this fix; their origin is undetermined
-    // (index 3 isn't RelatingPropertyDefinition in any bundled schema, no
-    // fixture exercises them) — preserved conservatively on both branches.
+    // typed `IFCPROPERTYSETDEFINITIONSET((…))` (#7681).
     let property_set_ids = rel_defines
-        .get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())
-        .or_else(|| rel_defines.get_refs(3))?;
+        .get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())?;
     let related_object_ids = rel_defines
         .get_list(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index())
-        .or_else(|| rel_defines.get_list(2))
         .map(|items| {
             items
                 .iter()
@@ -123,10 +115,7 @@ pub(super) fn extract_property_name_and_value(
     property_entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<(String, String)> {
-    let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))
-        // Positional fallback of undetermined origin: attr 2 is NominalValue,
-        // EnumerationValues, UsageName, ... depending on the subtype. Kept as-is.
-        .or_else(|| normalize_ifc_property_name(property_entity.get_string(2)))?;
+    let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))?;
     let property_type = property_entity.ifc_type.name();
     let value = match property_type {
         "IfcPropertySingleValue" => property_entity.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index()).and_then(attribute_value_to_string),

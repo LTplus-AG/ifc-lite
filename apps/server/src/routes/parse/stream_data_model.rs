@@ -9,59 +9,76 @@
 use super::cache_keys::data_model_refusal_key;
 use crate::services::parquet_data_model::DataModelParquetError;
 use crate::services::cache::DiskCache;
-use crate::services::{extract_data_model_with, serialize_data_model_to_parquet, DataModelOptions};
+use crate::services::DataModelEntities;
 use std::sync::Arc;
 
-/// Extract the data model and write it to its cache entry, off the stream.
-///
-/// Holds `_in_flight` for the task's whole lifetime (#5129) and `_admission`
-/// for the request's (#7676, SERVER-8) -- see the call site in
-/// `parquet_stream.rs` for why each must outlive the cache write.
-pub(super) async fn fill_data_model_cache(
-    content: bytes::Bytes,
-    options: DataModelOptions,
+/// Where a streamed parse's data model goes: its cache entry, marked
+/// in-flight from before the stream starts until the write has resolved
+/// (#5129), so `get_data_model` answers 202 rather than 404 meanwhile. The
+/// worker extracts the model beside the stream (`services::streaming`).
+pub(crate) struct DataModelFill {
     cache: Arc<DiskCache>,
     dm_key: String,
-    _in_flight: crate::in_flight::InFlightGuard,
-    _admission: Arc<crate::admission::AdmissionGuard>,
-) {
-    // The extraction applies the entities variant itself (#9582): this fill
-    // runs beside the stream it was spawned from, so its peak is the one with
-    // a ceiling.
-    let dm_result = tokio::task::spawn_blocking(move || extract_data_model_with(&content, options).model).await;
+    in_flight: crate::in_flight::InFlightGuard,
+    /// The stream's admission, held until the write has resolved: the
+    /// data model is in memory until then (#7676, SERVER-8).
+    admission: Option<Arc<crate::admission::AdmissionGuard>>,
+}
 
-    if let Ok(data_model) = dm_result {
-        let serialize_result =
-            tokio::task::spawn_blocking(move || serialize_data_model_to_parquet(&data_model)).await;
-        cache_streamed_data_model(&cache, &dm_key, serialize_result).await;
+impl DataModelFill {
+    /// Mark the entry for `cache_key`'s `entities` variant in flight. Keyed by
+    /// the data-model ENTRY the fill writes, as `get_data_model` asks (#6034).
+    pub(crate) fn begin(
+        state: &crate::AppState,
+        cache_key: &str,
+        entities: DataModelEntities,
+    ) -> Self {
+        let dm_key = super::cache_keys::data_model_cache_key(cache_key, entities);
+        let in_flight = state.data_model_in_flight.begin(dm_key.clone());
+        Self {
+            cache: state.cache.clone(),
+            dm_key,
+            in_flight,
+            admission: None,
+        }
     }
-    // `_in_flight` drops here, clearing the marker only after the cache write
-    // (success or failure) is fully resolved.
+
+    /// Hold `admission` until the write has resolved.
+    pub(crate) fn holding(self, admission: Option<Arc<crate::admission::AdmissionGuard>>) -> Self {
+        Self { admission, ..self }
+    }
+
+    /// Write the worker's result, clearing the marker once it has resolved.
+    pub(crate) fn store(self, serialized: Result<bytes::Bytes, DataModelParquetError>) {
+        tokio::spawn(async move {
+            cache_streamed_data_model(&self.cache, &self.dm_key, serialized).await;
+            drop((self.in_flight, self.admission));
+        });
+    }
 }
 
 /// Cache a serialized data model under `dm_key`, or record why it was refused
 /// so `GET /parse/data-model` answers 400 with the reason instead of a 404
 /// (#7675). Any other failure is logged, never dropped.
-pub(super) async fn cache_streamed_data_model(
+async fn cache_streamed_data_model(
     cache: &DiskCache,
     dm_key: &str,
-    serialized: Result<Result<Vec<u8>, DataModelParquetError>, tokio::task::JoinError>,
+    serialized: Result<bytes::Bytes, DataModelParquetError>,
 ) {
     match serialized {
-        Ok(Ok(parquet_data)) => {
+        Ok(parquet_data) => {
             if let Err(e) = cache.set_bytes(dm_key, &parquet_data).await {
                 tracing::error!(error = %e, "Failed to cache data model from stream");
             } else {
                 tracing::info!(cache_key = %dm_key, size = parquet_data.len(), "Data model cached from stream");
             }
         }
-        Ok(Err(DataModelParquetError::Refused(reason))) => {
+        Err(DataModelParquetError::Refused(reason)) => {
             tracing::warn!(cache_key = %dm_key, %reason, "Data model refused from stream");
             if let Err(e) = cache.set_bytes(&data_model_refusal_key(dm_key), reason.as_bytes()).await {
                 tracing::error!(error = %e, "Failed to record the data model refusal");
             }
         }
-        Ok(Err(e)) => tracing::error!(error = %e, "Failed to serialize data model from stream"),
-        Err(e) => tracing::error!(error = %e, "Data model serialization task failed"),
+        Err(e) => tracing::error!(error = %e, "Failed to serialize data model from stream"),
     }
 }

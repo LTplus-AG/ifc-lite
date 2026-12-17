@@ -9,31 +9,24 @@ use super::cache_keys::{
     parquet_metadata_key, stored_size,
 };
 use super::cache_read::{resident_body, Replay};
-use super::cancellation::{refuse_cancelled, CancelBlockingParseOnDrop};
 use super::replay_header::mark_header_from_cache;
 use super::{
-    admit_upload, begin_symbolic_fill, cache_symbolic_data_off_runtime, request_cache_key_off_runtime, ParseQuery,
+    admit_upload, begin_symbolic_fill, cache_symbolic_json, parse_in_worker,
+    request_cache_key_off_runtime, ParseQuery,
 };
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
-use crate::services::baked_basis_zup;
+use crate::parse_worker::JobKind;
 use crate::services::cache::DiskCache;
-use crate::services::parquet::serialize_combined_for_layout;
-use crate::services::{
-    extract_data_model_with, serialize_data_model_to_parquet, DataModelExtraction, DataModelOptions,
-    ParquetLayout,
-};
-use crate::types::{with_finishes, CollectedFinishes, ModelMetadata, ProcessingStats};
+use crate::services::ParquetLayout;
+use crate::types::{ModelMetadata, ProcessingStats};
 use crate::AppState;
 use axum::{
-    extract::{Multipart, Query, State},
+    extract::{Multipart, Query, RawQuery, State},
     http::{header, StatusCode},
     response::Response,
 };
-use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process, MeshCoordinateSpace,
-    ProcessingRequest, ProcessingResult, SymbolicDataWithProvenance, TessellationQuality,
-};
+use ifc_lite_processing::MeshCoordinateSpace;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -73,6 +66,7 @@ pub struct DataModelStats {
 pub async fn parse_parquet(
     State(state): State<AppState>,
     Query(query): Query<ParseQuery>,
+    RawQuery(raw_query): RawQuery,
     mut multipart: Multipart,
 ) -> Result<Response, ApiError> {
     // Extract file from multipart
@@ -100,38 +94,22 @@ pub async fn parse_parquet(
         "Parquet cache MISS - processing file"
     );
 
-    let serialize_start = tokio::time::Instant::now();
-    let mut cancel_on_drop = CancelBlockingParseOnDrop::new();
-    let parsed = run_parquet_parse_blocking(
-        data,
-        &query,
-        tessellation_quality,
-        cancel_on_drop.token(),
-        admission_guard,
-    )
-    .await?;
-    cancel_on_drop.disarm();
-    let serialize_time = serialize_start.elapsed();
-    tracing::info!(
-        meshes = parsed.mesh_count,
-        geometry_parquet_size = parsed.combined_parquet.len(),
-        data_model_parquet_size = parsed.data_model_parquet.len(),
-        total_serialize_time_ms = serialize_time.as_millis(),
-        "Geometry and data model serialization complete (parallel)"
-    );
+    let (outputs, admission) =
+        parse_in_worker(&state, JobKind::Parquet, raw_query, &cache_key, data, admission_guard).await?;
+    let parsed = ParquetOutputs::from_outputs(outputs)?;
 
     // Cache data model IMMEDIATELY (not in background) so it's ready when client polls
     let data_model_cache_key = data_model_cache_key(&cache_key, query.data_model_entities);
     if let Err(e) = state
         .cache
-        .set_bytes(&data_model_cache_key, &parsed.data_model_parquet)
+        .set_bytes(&data_model_cache_key, &parsed.data_model)
         .await
     {
         tracing::error!(error = %e, "Failed to cache data model");
     } else {
         tracing::info!(
             cache_key = %data_model_cache_key,
-            size = parsed.data_model_parquet.len(),
+            size = parsed.data_model.len(),
             "Data model cached (ready for client)"
         );
     }
@@ -139,31 +117,18 @@ pub async fn parse_parquet(
     // Cache the symbolic stream immediately so it's ready when the client
     // fetches `GET /api/v1/parse/symbolic/{cache_key}` (issue #900).
     let symbolic_fill = begin_symbolic_fill(&state, &cache_key);
-    cache_symbolic_data_off_runtime(
-        state.cache.clone(),
-        symbolic_fill,
-        cache_key.clone(),
-        parsed.symbolic_data,
-    )
-    .await;
+    cache_symbolic_json(&state.cache, symbolic_fill, &cache_key, &parsed.symbolic).await;
 
-    let metadata_header = ParquetMetadataHeader {
-        cache_key: cache_key.clone(),
-        metadata: parsed.geometry_result.metadata,
-        stats: parsed.geometry_result.stats,
-        mesh_coordinate_space: Some(parsed.geometry_result.mesh_coordinate_space),
-        site_transform: parsed.geometry_result.site_transform,
-        building_transform: parsed.geometry_result.building_transform,
-        data_model_stats: Some(parsed.data_model_stats),
-    };
-    let metadata_json = serde_json::to_string(&metadata_header)?;
-
+    let metadata_json = parsed.metadata_json;
+    // The write shares the body's bytes, so it holds their reservation too.
+    let resident = admission.into_resident();
     spawn_parquet_cache_fill(
         state.cache.clone(),
         cache_key,
         query.parquet_layout,
-        parsed.combined_parquet.clone(),
+        parsed.body.clone(),
         metadata_json.clone(),
+        resident.clone(),
     );
 
     // Build response with binary body and metadata header
@@ -171,8 +136,8 @@ pub async fn parse_parquet(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/x-parquet-geometry")
         .header("X-IFC-Metadata", metadata_json)
-        .header(header::CONTENT_LENGTH, parsed.combined_parquet.len())
-        .body(resident_body(parsed.combined_parquet, parsed.admission.into_resident()))
+        .header(header::CONTENT_LENGTH, parsed.body.len())
+        .body(resident_body(parsed.body, resident))
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
     Ok(response)
@@ -246,120 +211,28 @@ async fn try_cached_parquet_response(
     Ok(Replay::Miss(admission_guard))
 }
 
-struct ParquetParseOutput {
-    geometry_result: ProcessingResult,
-    mesh_count: usize,
-    combined_parquet: bytes::Bytes,
-    data_model_stats: DataModelStats,
-    data_model_parquet: Vec<u8>,
-    symbolic_data: SymbolicDataWithProvenance,
-    admission: AdmissionGuard,
+/// What a `Parquet` or `Optimized` worker job answers (see `jobs.rs`).
+pub(super) struct ParquetOutputs {
+    /// The `X-IFC-Metadata` header.
+    pub metadata_json: String,
+    pub body: bytes::Bytes,
+    pub data_model: bytes::Bytes,
+    /// The symbolic sidecar, as JSON.
+    pub symbolic: bytes::Bytes,
 }
 
-async fn run_parquet_parse_blocking(
-    content: bytes::Bytes,
-    query: &ParseQuery,
-    tessellation_quality: TessellationQuality,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-    admission_guard: AdmissionGuard,
-) -> Result<ParquetParseOutput, ApiError> {
-    // Process geometry and data model extraction + serialization ALL in parallel.
-    // rayon::join works correctly here because rayon has its own thread pool
-    // that's independent of tokio's blocking thread pool.
-    let opening_filter = query.opening_filter;
-    let data_model_entities = query.data_model_entities;
-    let layer_slicing = query.layer_slicing;
-    let layout = query.parquet_layout;
-    // Guard rides the blocking task (see parse_full): a cancelled handler
-    // future must not release the admission slot while the work runs on.
-    tokio::task::spawn_blocking(move || -> Result<ParquetParseOutput, ApiError> {
-        // First: extract geometry and the data model in parallel.
-        // #5984: the pass joins each mesh's finish itself (`with_finishes`).
-        let mut finishes = CollectedFinishes::default();
-        let (mut geometry_result, DataModelExtraction { model: data_model, total_entities, .. }) =
-            rayon::join(
-                || {
-                    process(
-                        &content,
-                        &with_finishes(
-                            ProcessingRequest::full_pass()
-                                .opening_filter(opening_filter)
-                                .quality(tessellation_quality)
-                                .layer_slicing(layer_slicing)
-                                .cancel(Arc::clone(&cancel)),
-                        ),
-                        &mut finishes,
-                    )
-                },
-                || {
-                    extract_data_model_with(
-                        &content,
-                        DataModelOptions::for_entities(data_model_entities),
-                    )
-                },
-            );
-        refuse_cancelled(&cancel)?;
-        let meshes = finishes.attach(std::mem::take(&mut geometry_result.meshes));
-
-        // Capture stats before moving data_model. They describe the MODEL
-        // (#6034), so the header both variants share carries `total_entities`,
-        // not the served variant's row count (#9582).
-        let data_model_stats = DataModelStats {
-            entity_count: total_entities,
-            property_set_count: data_model.property_sets.len(),
-            relationship_count: data_model.relationships.len(),
-            spatial_node_count: data_model.spatial_hierarchy.nodes.len(),
-        };
-
-        // Second: the 2D symbol stream (IfcAnnotation + IfcGrid, endpoint
-        // parity, issue #900) alongside serializing BOTH geometry and data
-        // model, so the data model is ready by the time the client needs it.
-        //
-        // Symbolic extraction used to run in the join ABOVE, beside the
-        // parse. It cannot: it needs the frame the parse selected, or a
-        // site-local model's symbols keep the site translation and rotation
-        // its meshes dropped (#4706). Moved down beside the serialization
-        // instead of made sequential, so it still overlaps other work.
-        let (symbolic_data, (geo_parquet, dm_parquet)) = rayon::join(
-            || {
-                ifc_lite_geometry::resource::with_cancellation(Some(Arc::clone(&cancel)), || {
-                    extract_symbolic_data_with_provenance_in_frame(&content, geometry_result.frame)
-                })
-            },
-            || {
-                rayon::join(
-                    || {
-                        // The frame `geometry_result`'s vertices were baked in
-                        // (#4118). Without it a site-rotated model's repeated
-                        // shapes fail the residual check and silently keep
-                        // their per-occurrence geometry.
-                        let basis = baked_basis_zup(
-                            Some(geometry_result.mesh_coordinate_space),
-                            geometry_result.site_transform.as_deref(),
-                            geometry_result.metadata.coordinate_info.origin_shift,
-                        );
-                        serialize_combined_for_layout(&meshes, layout, Some(&basis))
-                    },
-                    || serialize_data_model_to_parquet(&data_model),
-                )
-            },
-        );
-
-        refuse_cancelled(&cancel)?;
-        let symbolic_data = symbolic_data?;
-        let combined_parquet = geo_parquet?;
-        let data_model_parquet = dm_parquet?;
-        Ok(ParquetParseOutput {
-            geometry_result,
-            mesh_count: meshes.len(),
-            combined_parquet,
-            data_model_stats,
-            data_model_parquet,
-            symbolic_data,
-            admission: admission_guard,
+impl ParquetOutputs {
+    pub(super) fn from_outputs(outputs: [bytes::Bytes; 4]) -> Result<Self, ApiError> {
+        let [metadata_json, body, data_model, symbolic] = outputs;
+        Ok(Self {
+            metadata_json: String::from_utf8(metadata_json.to_vec()).map_err(|e| {
+                ApiError::Internal(format!("parse worker sent a non-UTF-8 header: {e}"))
+            })?,
+            body,
+            data_model,
+            symbolic,
         })
-    })
-    .await?
+    }
 }
 
 /// Cache the serialized geometry and metadata in the background so the
@@ -372,6 +245,7 @@ fn spawn_parquet_cache_fill(
     layout: ParquetLayout,
     combined_parquet: bytes::Bytes,
     metadata_json: String,
+    resident: crate::admission::ResidentBytes,
 ) {
     let parquet_cache_key = parquet_geometry_key(&cache_key, layout);
     let metadata_cache_key = parquet_metadata_key(&cache_key);
@@ -393,5 +267,6 @@ fn spawn_parquet_cache_fill(
             parquet_size = combined_parquet.len(),
             "Cached Parquet response"
         );
+        drop((combined_parquet, resident));
     });
 }

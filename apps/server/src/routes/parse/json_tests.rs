@@ -11,7 +11,7 @@
 use super::cache_keys::{json_response_cache_key, request_cache_key, symbolic_cache_key};
 use super::worker_thread_tests::{
     assert_off_the_worker, await_threads_that_logged, record_event_threads, threads_that_logged,
-    SYMBOLIC_CACHED,
+    SYMBOLIC_ENCODED,
 };
 use super::ParseQuery;
 use crate::config::Config;
@@ -288,7 +288,7 @@ async fn parse_full_encodes_off_the_async_worker() {
     assert_eq!(miss["stats"]["from_cache"], false);
 
     let symbolic =
-        await_threads_that_logged(SYMBOLIC_CACHED, &symbolic_cache_key(&cache_key)).await;
+        await_threads_that_logged(SYMBOLIC_ENCODED, &symbolic_cache_key(&cache_key)).await;
     assert_off_the_worker(&symbolic, "the symbolic sidecar encode");
 
     // The response entry is written after the sidecar, by the same detached

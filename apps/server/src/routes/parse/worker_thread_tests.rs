@@ -23,6 +23,10 @@ use tracing_subscriber::layer::SubscriberExt;
 /// the stream it encoded has been written.
 pub(super) const SYMBOLIC_CACHED: &str = "Symbolic data cached";
 
+/// What a parse job (`jobs::symbolic_json`) logs, under the sidecar's key,
+/// once it has encoded the stream the route then writes as is.
+pub(super) const SYMBOLIC_ENCODED: &str = "Symbolic data encoded";
+
 /// `(message, cache_key, thread)` for every event that carries a `cache_key`.
 type EventThreads = Arc<Mutex<Vec<(String, String, ThreadId)>>>;
 

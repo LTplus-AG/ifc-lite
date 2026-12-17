@@ -15,6 +15,7 @@ pub mod parquet_data_model;
 mod parquet_instancing;
 mod parquet_layout;
 pub mod parquet_mesh_tables;
+mod parquet_chunked;
 mod parquet_shape_plan;
 pub mod parquet_stream_shapes;
 mod parquet_schema;

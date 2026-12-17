@@ -11,6 +11,7 @@ use super::super::parquet::ParquetMetadataHeader;
 use super::super::stream_batch;
 use super::super::stream_event::ParquetStreamEvent;
 use super::super::stream_progress::{cache_stream_progress, StreamProgress, StreamProgressRecorder};
+use crate::admission::AdmissionGuard;
 use crate::in_flight::InFlightGuard;
 use crate::services::cache::DiskCache;
 use crate::services::parquet_stream_shapes::StreamShapePlanner;
@@ -47,6 +48,9 @@ pub(super) struct LiveStreamState {
     // Marked before the response goes out, written at Complete (#7676,
     // SERVER-21): `GET /parse/symbolic` answers 202, not 404, meanwhile.
     symbolic_fill: Option<InFlightGuard>,
+    // The request's admission: each background cache write at Complete holds
+    // a clone, so the bytes it keeps alive stay charged until it ends.
+    admission: Arc<AdmissionGuard>,
 }
 
 struct CompleteCacheJob {
@@ -60,6 +64,8 @@ struct CompleteCacheJob {
     mesh_coordinate_space: Option<MeshCoordinateSpace>,
     site_transform: Option<Vec<f64>>,
     building_transform: Option<Vec<f64>>,
+    /// Held until the job ends: the writer's bytes stay charged.
+    _admission: Arc<AdmissionGuard>,
 }
 
 impl LiveStreamState {
@@ -69,8 +75,13 @@ impl LiveStreamState {
         stream_shapes: StreamShapes,
         cache: Arc<DiskCache>,
         symbolic_fill: InFlightGuard,
+        admission: Arc<AdmissionGuard>,
+        limit: u64,
     ) -> Self {
-        let writer = match StreamingParquetCacheWriter::new(layout) {
+        // The fill sits in the server beside the worker: it gets its share
+        // of the stream's reserve.
+        let fill = crate::parse_worker::stream_limits(limit).fill;
+        let writer = match StreamingParquetCacheWriter::within(layout, fill) {
             Ok(w) => Some(w),
             Err(e) => {
                 tracing::error!(error = %e, "Failed to create streaming cache writer");
@@ -87,6 +98,7 @@ impl LiveStreamState {
             planner,
             progress_recorder: StreamProgressRecorder::default(),
             symbolic_fill: Some(symbolic_fill),
+            admission,
         }
     }
 
@@ -121,12 +133,17 @@ impl LiveStreamState {
                 // Reuses the value already computed inside `process_streaming` —
                 // no re-extraction.
                 if let Some(fill) = self.symbolic_fill.take() {
-                    tokio::spawn(cache_symbolic_data_off_runtime(
+                    let write = cache_symbolic_data_off_runtime(
                         self.cache.clone(),
                         fill,
                         self.cache_key.clone(),
                         symbolic_data.clone(),
-                    ));
+                    );
+                    let held = self.admission.clone();
+                    tokio::spawn(async move {
+                        write.await;
+                        drop(held);
+                    });
                 }
 
                 // Finish the incremental writer: the cache blob was built row
@@ -143,6 +160,7 @@ impl LiveStreamState {
                     mesh_coordinate_space,
                     site_transform,
                     building_transform,
+                    _admission: self.admission.clone(),
                 }));
 
                 ParquetStreamEvent::Complete {
@@ -151,12 +169,13 @@ impl LiveStreamState {
                     symbolic_data,
                 }
             }
-            StreamEvent::Error { message } => ParquetStreamEvent::Error { message },
+            StreamEvent::Error { message, code } => ParquetStreamEvent::Error { message, code },
         };
 
         let json = serde_json::to_string(&sse_event).unwrap_or_else(|e| {
             serde_json::to_string(&ParquetStreamEvent::Error {
                 message: e.to_string(),
+                code: None,
             })
             .unwrap()
         });
@@ -196,6 +215,7 @@ impl LiveStreamState {
             }
             Err(e) => ParquetStreamEvent::Error {
                 message: format!("Failed to serialize batch: {}", e),
+                code: None,
             },
         }
     }
@@ -231,9 +251,16 @@ async fn finalize_stream_cache(job: CompleteCacheJob) {
     // then copying it a second time into an outer buffer.
     let finish_result = tokio::task::spawn_blocking(move || writer.finish_combined()).await;
 
-    let Ok(Ok(combined_parquet)) = finish_result else {
-        tracing::error!("Failed to serialize accumulated meshes for caching");
-        return;
+    let combined_parquet = match finish_result {
+        Ok(Ok(Some(combined))) => combined,
+        Ok(Ok(None)) => {
+            tracing::warn!("{}", stream_batch::FILL_DROPPED);
+            return;
+        }
+        _ => {
+            tracing::error!("Failed to serialize accumulated meshes for caching");
+            return;
+        }
     };
 
     // Cache geometry (same format as non-streaming)
@@ -270,3 +297,7 @@ async fn finalize_stream_cache(job: CompleteCacheJob) {
     // The job-unit progress a replay must reproduce.
     cache_stream_progress(&job.cache, &job.cache_key, &job.recorded_progress).await;
 }
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;

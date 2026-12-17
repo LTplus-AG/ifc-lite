@@ -9,6 +9,7 @@
 //! - JSON: ~30KB per mesh with ~500 vertices
 //! - Parquet: ~2KB per mesh (15x smaller)
 
+use crate::services::parquet_chunked::{ChunkedBuf, FillBudget};
 use crate::services::parquet_layout::{ParquetLayout, StreamShapes};
 use crate::services::parquet_mesh_tables::build_mesh_tables;
 use crate::services::parquet_schema::{index_schema, mesh_schema, vertex_schema};
@@ -102,7 +103,7 @@ pub(crate) fn serialize_combined_for_layout(
         ParquetLayout::Flat => ShapePlan::Identity,
     };
     let (mesh, vertex, index) = write_sections(meshes, &plan, layout)?;
-    frame_combined_sections(&mesh, &vertex, &index)
+    frame_combined_sections([&[&mesh], &[&vertex], &[&index]])
 }
 
 fn serialize_with_plan(
@@ -171,20 +172,19 @@ pub(super) fn frame_sections(mesh: &[u8], vertex: &[u8], index: &[u8]) -> Result
 /// `[geo_len]...[dm_len=0]` wrapper. Writing both frames into one
 /// pre-sized allocation skips that second copy; the resulting bytes are
 /// identical to the old two-copy path.
-fn frame_combined_sections(mesh: &[u8], vertex: &[u8], index: &[u8]) -> Result<Bytes, ParquetError> {
-    check_u32_len("mesh", mesh.len())?;
-    check_u32_len("vertex", vertex.len())?;
-    check_u32_len("index", index.len())?;
-    let inner_len = 12 + mesh.len() + vertex.len() + index.len();
+fn frame_combined_sections(sections: [&[&[u8]]; 3]) -> Result<Bytes, ParquetError> {
+    let lens = sections.map(|pieces| pieces.iter().map(|piece| piece.len()).sum::<usize>());
+    for (name, len) in ["mesh", "vertex", "index"].into_iter().zip(lens) {
+        check_u32_len(name, len)?;
+    }
+    let inner_len = 12 + lens.iter().sum::<usize>();
     check_u32_len("geometry", inner_len)?;
     let mut output = Vec::with_capacity(4 + inner_len + 4);
     output.extend_from_slice(&(inner_len as u32).to_le_bytes());
-    output.extend_from_slice(&(mesh.len() as u32).to_le_bytes());
-    output.extend_from_slice(mesh);
-    output.extend_from_slice(&(vertex.len() as u32).to_le_bytes());
-    output.extend_from_slice(vertex);
-    output.extend_from_slice(&(index.len() as u32).to_le_bytes());
-    output.extend_from_slice(index);
+    for (pieces, len) in sections.into_iter().zip(lens) {
+        output.extend_from_slice(&(len as u32).to_le_bytes());
+        pieces.iter().for_each(|piece| output.extend_from_slice(piece));
+    }
     output.extend_from_slice(&0u32.to_le_bytes());
     Ok(Bytes::from(output))
 }
@@ -201,15 +201,26 @@ pub struct StreamingParquetCacheWriter {
     /// cross-batch stream plans with its own planner and hands the result to
     /// [`Self::append_planned`], so this one is then never advanced.
     planner: StreamShapePlanner,
-    mesh_w: ArrowWriter<Vec<u8>>,
-    vert_w: ArrowWriter<Vec<u8>>,
-    idx_w: ArrowWriter<Vec<u8>>,
+    mesh_w: ArrowWriter<ChunkedBuf>,
+    vert_w: ArrowWriter<ChunkedBuf>,
+    idx_w: ArrowWriter<ChunkedBuf>,
+    /// What the three tables may allocate together, footers included.
+    budget: Arc<FillBudget>,
     mesh_count: usize,
 }
 
 impl StreamingParquetCacheWriter {
+    /// A writer with no budget.
+    #[cfg(test)]
     pub fn new(layout: ParquetLayout) -> Result<Self, ParquetError> {
-        fn writer(schema: Arc<Schema>) -> Result<ArrowWriter<Vec<u8>>, ParquetError> {
+        Self::within(layout, u64::MAX)
+    }
+
+    /// A writer whose tables may allocate `cap` bytes together: past it a
+    /// write fails ([`Self::past_cap`]) and the fill is to be dropped.
+    pub fn within(layout: ParquetLayout, cap: u64) -> Result<Self, ParquetError> {
+        let budget = FillBudget::new(cap);
+        let writer = |schema: Arc<Schema>| -> Result<ArrowWriter<ChunkedBuf>, ParquetError> {
             // One `append` must produce exactly ONE row group per table, or
             // the cached blob loses the batch boundaries
             // `parquet_replay_batches` recovers on a cache hit (#3895):
@@ -219,13 +230,14 @@ impl StreamingParquetCacheWriter {
                 .into_builder()
                 .set_max_row_group_row_count(None)
                 .build();
-            Ok(ArrowWriter::try_new(Vec::new(), schema, Some(props))?)
-        }
+            Ok(ArrowWriter::try_new(ChunkedBuf::new(budget.clone()), schema, Some(props))?)
+        };
         Ok(Self {
             planner: StreamShapePlanner::new(layout, StreamShapes::BatchLocal),
             mesh_w: writer(mesh_schema(layout.has_rotation()))?,
             vert_w: writer(vertex_schema())?,
             idx_w: writer(index_schema())?,
+            budget,
             mesh_count: 0,
         })
     }
@@ -264,6 +276,18 @@ impl StreamingParquetCacheWriter {
         self.mesh_count
     }
 
+    /// The bytes the three tables have allocated. Their buffers grow without
+    /// copying ([`ChunkedBuf`]), so this is also the most they have held.
+    #[cfg(test)]
+    pub fn allocated(&self) -> usize {
+        self.budget.used()
+    }
+
+    /// Whether a write was refused for passing the budget.
+    pub fn past_cap(&self) -> bool {
+        self.budget.spent()
+    }
+
     /// Close all three writers and assemble the `[len][mesh][len][vert][len][idx]`
     /// section blob, identical in framing to `serialize_to_parquet`.
     ///
@@ -275,9 +299,9 @@ impl StreamingParquetCacheWriter {
     /// incremental writer's decode-equivalence independent of the outer frame.
     #[cfg(test)]
     pub fn finish(self) -> Result<Bytes, ParquetError> {
-        let mesh = self.mesh_w.into_inner()?;
-        let vertex = self.vert_w.into_inner()?;
-        let index = self.idx_w.into_inner()?;
+        let mesh = self.mesh_w.into_inner()?.into_vec();
+        let vertex = self.vert_w.into_inner()?.into_vec();
+        let index = self.idx_w.into_inner()?.into_vec();
         frame_sections(&mesh, &vertex, &index)
     }
 
@@ -285,12 +309,18 @@ impl StreamingParquetCacheWriter {
     /// `[geo_len][geo_bytes][data_model_len=0]` blob the parquet-stream route
     /// caches, in one allocation. Equivalent to wrapping `finish()`'s output
     /// with the route's `[geo_len]...[dm_len=0]` framing, but without
-    /// copying the inner geometry blob a second time to do it.
-    pub fn finish_combined(self) -> Result<Bytes, ParquetError> {
-        let mesh = self.mesh_w.into_inner()?;
-        let vertex = self.vert_w.into_inner()?;
-        let index = self.idx_w.into_inner()?;
-        frame_combined_sections(&mesh, &vertex, &index)
+    /// copying the inner geometry blob a second time to do it. The footers
+    /// are written within the budget, and the blob is copied straight from
+    /// the tables' chunks, so the finish holds at most twice the budget.
+    /// `None`: the footers passed the budget.
+    pub fn finish_combined(self) -> Result<Option<Bytes>, ParquetError> {
+        let [mesh, vertex, index] = [self.mesh_w, self.vert_w, self.idx_w].map(ArrowWriter::into_inner);
+        if self.budget.spent() {
+            return Ok(None);
+        }
+        let tables = [mesh?, vertex?, index?];
+        let pieces = tables.each_ref().map(|t| t.chunks().collect::<Vec<_>>());
+        frame_combined_sections(pieces.each_ref().map(Vec::as_slice)).map(Some)
     }
 }
 

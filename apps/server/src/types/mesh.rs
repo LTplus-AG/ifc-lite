@@ -103,7 +103,7 @@ impl CollectedFinishes {
 }
 
 /// Mesh `i` with finish `i`; a mesh past the end of `finishes` has none.
-pub fn pair(
+fn pair(
     meshes: impl IntoIterator<Item = ifc_lite_processing::MeshData>,
     finishes: Vec<Option<SpecularMaterial>>,
 ) -> Vec<MeshData> {

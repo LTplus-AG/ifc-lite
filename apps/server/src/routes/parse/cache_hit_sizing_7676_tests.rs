@@ -52,8 +52,11 @@ async fn pad(state: &AppState, key: &str, extra: u64, fill: u8) {
 }
 
 /// A warm cache whose entries are big next to a tiny upload, and an admission
-/// whose budget is `10 MiB` with `MAX_FILE_SIZE_MB` at 4, so the upload's
-/// own charge (one permit) says nothing about what a hit holds.
+/// whose budget is `14 MiB` with `MAX_FILE_SIZE_MB` at 4, so the upload's
+/// own charge (one permit) says nothing about what a hit holds. The budget
+/// holds the largest hit (the JSON route decodes three copies of a 4 MiB+
+/// entry), so no hit is clamped to it. A parse is charged its model plus a
+/// 1 MiB worker limit.
 async fn big_entries(label: &str) -> (AppState, String) {
     let mut state = test_state(label).await;
     let (_, key) = warm_everything(&state).await;
@@ -64,10 +67,14 @@ async fn big_entries(label: &str) -> (AppState, String) {
     ] {
         pad(&state, &entry, 4 * MIB, fill).await;
     }
-    state.config = Arc::new(Config { max_file_size_mb: 4, ..(*state.config).clone() });
+    state.config = Arc::new(Config {
+        max_file_size_mb: 4,
+        parse_mem_floor_bytes: MIB,
+        ..(*state.config).clone()
+    });
     state.admission = Arc::new(Admission::new(AdmissionCfg {
         max_concurrent_parses: 4,
-        mem_budget_bytes: 10 * MIB,
+        mem_budget_bytes: 14 * MIB,
         queue_depth: 0,
         queue_timeout: Duration::from_millis(50),
         shed_pct: 0,
@@ -83,10 +90,17 @@ async fn an_upload_route_hit_holds_the_stored_size_until_drained() {
     for uri in ["/api/v1/parse", "/api/v1/parse/parquet", "/api/v1/parse/parquet/optimized"] {
         let hit = send(&state, "POST", uri, Some(JOBS_NE_MESHES_FIXTURE)).await;
         assert_eq!(hit.status(), StatusCode::OK, "POST {uri}");
-        let rest = state.admission.acquire_resident(7 * MIB).await;
-        assert!(rest.is_err(), "POST {uri}: a hit on 4 MiB+ of stored entries held only the upload's charge");
+        let rest = state.admission.acquire_resident(11 * MIB).await;
+        assert!(
+            rest.is_err(),
+            "POST {uri}: a hit on 4 MiB+ of stored entries held only the upload's charge"
+        );
         drain(hit).await;
-        assert!(state.admission.acquire_resident(7 * MIB).await.is_ok(), "POST {uri}: the charge outlived the body");
+        // The whole budget: free only once every permit is back.
+        assert!(
+            state.admission.acquire_resident(14 * MIB).await.is_ok(),
+            "POST {uri}: the charge outlived the body"
+        );
     }
 }
 
@@ -120,10 +134,16 @@ async fn a_hit_that_misses_gives_the_bytes_back_to_the_parse() {
     let reparsed = send(&state, "POST", "/api/v1/parse", Some(JOBS_NE_MESHES_FIXTURE)).await;
     assert_eq!(reparsed.status(), StatusCode::OK);
     drain(reparsed).await;
-    assert!(
-        state.admission.acquire(9 * MIB).await.is_ok(),
-        "the re-parse's reservation was not given back after the response"
-    );
+    // The background cache writes hold the reservation until they end
+    // (#13710), so wait for them to end.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while state.admission.acquire(14 * MIB).await.is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the re-parse's reservation was not given back after the response"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 /// A replay that is not a hit (here: the symbolic sidecar is gone, so the

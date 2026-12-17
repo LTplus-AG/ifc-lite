@@ -138,6 +138,27 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     expect(ids(right)[index]).toEqual(['bad']);
   });
 
+  it.each(['property', 'quantity'] as const)('protects detach masks from whole-%s-set redo (#13912)', kind => {
+    const left = fixture();
+    const right = fixture('other');
+    const undone = kind === 'property' ? left.deletePropertySet(1, name) : left.deleteQuantitySet(1, name);
+    left.restoreSetOverlay(undone.setOverlay!.before);
+    if (kind === 'property') right.deletePropertySet(1, name, { globalId: 'good' });
+    else right.deleteQuantitySet(1, name, { globalId: 'good' });
+    expect(() => prepareMutationViewMerge(left, [right])).toThrow(/Conflicting overlay edits/);
+    expect(() => prepareMutationViewMerge(right, [left])).toThrow(/Conflicting overlay edits/);
+  });
+
+  it('rejects a retained detach redo against removal of its owner (#13912)', () => {
+    const left = fixture();
+    const right = fixture('other');
+    const undone = left.deletePropertySet(1, name, { globalId: 'bad' });
+    left.restoreSetOverlay(undone.setOverlay!.before);
+    right.deleteEntity(1);
+    expect(() => prepareMutationViewMerge(left, [right])).toThrow(/Conflicting overlay edits on entity #1/);
+    expect(() => prepareMutationViewMerge(right, [left])).toThrow(/Conflicting overlay edits on entity #1/);
+  });
+
   it('keeps redo available when the other view detaches a different kind (#13912)', () => {
     const left = fixture();
     const right = fixture('other');

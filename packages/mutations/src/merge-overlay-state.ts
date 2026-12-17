@@ -51,8 +51,8 @@ function editedIds(state: OverlaySnapshot): Set<number> {
   return new Set([
     ...structuralIds(state), ...state.attributeKeysByEntity.keys(),
     ...state.propertyKeysByEntity.keys(), ...state.quantityKeysByEntity.keys(),
-    ...state.detachedSets.keys(), ...state.newPsets.keys(), ...state.newQsets.keys(),
-    ...Array.from(state.deletedPsets, setTarget), ...Array.from(state.deletedQsets, setTarget),
+    ...Array.from(changedSets(state, 'property'), setTarget),
+    ...Array.from(changedSets(state, 'quantity'), setTarget),
   ]);
 }
 
@@ -66,7 +66,9 @@ function changedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Set
   // masks. An undone selector still owns that target in the merged journal.
   const detach = property ? 'DETACH_PROPERTY_SET' : 'DETACH_QUANTITY_SET';
   for (const row of state.mutationHistory) {
-    if (row.type === detach && row.psetName !== undefined) result.add(row.entityId + ':' + row.psetName);
+    const snapshot = row.setOverlay?.after;
+    if (snapshot?.kind === kind) result.add(snapshot.entityId + ':' + snapshot.setName);
+    else if (row.type === detach && row.psetName !== undefined) result.add(row.entityId + ':' + row.psetName);
   }
   for (const [id, sets] of property ? state.newPsets : state.newQsets) {
     for (const name of sets.keys()) result.add(id + ':' + name);

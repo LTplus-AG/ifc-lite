@@ -216,7 +216,7 @@ impl<'r> MergeRun<'r> {
         }
         self.checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
         out.end(plan.shared_remap);
-        if i + 1 < models.len() && !self.upgrade.omitted.is_empty() { warnings::forget_omitted_guids(&out.last_model(), schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
+        if i + 1 < models.len() && !self.upgrade.omitted.is_empty() { warnings::forget_omitted_guids(out.last_model(), schema, &self.upgrade.omitted, &mut self.upgrade_omissions, &mut self.guid_to_final, &mut self.emitted_guids, &mut self.parents, &mut self.kept_apart); }
         self.offset = next;
         Ok(true)
     }
@@ -224,7 +224,7 @@ impl<'r> MergeRun<'r> {
     /// Push the merge warnings and run the deferred passes over the whole
     /// output, once every model is written.
     pub(super) fn finish(
-        mut self, schema: &str, mut header: String, mut stats: MergedStats,
+        mut self, schema: &str, header: String, mut stats: MergedStats,
         mut body: super::output::Body<'_>, out: super::output::Destination<'_>,
     ) -> std::io::Result<MergedStats> {
         warnings::push_merge_warnings(&mut stats, self.refused_refs_total, self.unrepresented_types_kept, schema);
@@ -232,24 +232,29 @@ impl<'r> MergeRun<'r> {
         // before allocating the ownership graph or the conversion buffer.
         drop(self.guid_to_final);
         drop(self.emitted_guids);
-        let data = header.len();
-        let deferred = self.checks.typed_properties.defers() || self.checks.forms.defers_temporal_values()
-            || !self.upgrade.omitted.is_empty() || !self.upgrade.varying.is_empty()
-            || (crate::schema_convert::targets_ifc2x3(schema) && body.needs_placement_repair());
-        if deferred {
-            body.append(&mut header);
-            drop(body);
-            let retyped = warnings::finish_merged_output(&mut header, &mut stats, schema, &self.slot_fill, &mut self.checks, self.parents, &mut self.kept_apart, &self.upgrade, &self.dropped_shapes, self.offset, data)?;
-            stats.warnings.extend(self.kept_apart.warnings([&header[data..]], &retyped));
-            out.publish(header, None)?;
-        } else {
-            stats.warnings.extend(self.slot_fill.warnings());
-            let retyped = body.repair_relationships(&self.parents, &mut stats);
-            stats.written = stats.written.saturating_sub(orphan_shape::prune_body(&mut body, &self.dropped_shapes));
-            stats.warnings.extend(self.checks.warnings());
-            stats.warnings.extend(self.kept_apart.warnings(body.lines(), &retyped));
-            out.publish(header, Some(&body))?;
+        body.typed(&mut self.checks, self.offset, &mut stats);
+        stats.warnings.extend(self.slot_fill.warnings());
+        body.temporal(&mut self.checks, &mut stats);
+        // Folding can save a relationship from omission. Retyping must wait
+        // until the surviving owners are known.
+        body.relationships(&self.parents, |text| stats.warnings.extend(self.parents.apply_folds(text, 0)));
+        if crate::schema_convert::targets_ifc2x3(schema) {
+            body.placements(&mut stats);
         }
+        if let Some(dropped) = body.omissions(schema, &self.upgrade.omitted, &mut stats) {
+            self.parents.release_omitted(&dropped);
+            self.kept_apart.release_omitted(&dropped);
+        }
+        let retyped = body.relationships(&self.parents, |text| self.parents.apply_retypes(text, 0, &mut stats.written));
+        body.varying(&mut self.checks, &self.upgrade.varying, &mut stats)?;
+        stats.written = stats.written.saturating_sub(orphan_shape::prune_body(&mut body, &self.dropped_shapes));
+        stats.warnings.extend(self.checks.warnings());
+        stats.warnings.extend(self.kept_apart.warnings(body.lines(), &retyped));
+        out.publish(header, &body)?;
         Ok(stats)
     }
 }
+
+#[cfg(test)]
+#[path = "repair_tests.rs"]
+mod repair_tests;

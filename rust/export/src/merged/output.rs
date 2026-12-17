@@ -19,21 +19,17 @@ pub(super) enum Destination<'a> {
 }
 
 impl Destination<'_> {
-    pub(super) fn publish(self, mut text: String, body: Option<&Body<'_>>) -> io::Result<()> {
+    pub(super) fn publish(self, mut text: String, body: &Body<'_>) -> io::Result<()> {
         match self {
             Self::Text(target) => {
-                if let Some(body) = body {
-                    body.append(&mut text);
-                    text.push_str(END);
-                }
+                body.append(&mut text);
+                text.push_str(END);
                 *target = text;
             }
             Self::Writer(out) => {
                 out.write_all(text.as_bytes())?;
-                if let Some(body) = body {
-                    body.write(out)?;
-                    out.write_all(END.as_bytes())?;
-                }
+                body.write(out)?;
+                out.write_all(END.as_bytes())?;
             }
         }
         Ok(())
@@ -85,12 +81,14 @@ impl<'a> Body<'a> {
         self.models.last_mut().expect("begin precedes end").remap = remap;
     }
 
-    pub(super) fn last_model(&self) -> String {
-        let mut text = String::new();
-        if let Some(section) = self.models.last() {
-            section.append(&mut text);
-        }
-        text
+    pub(super) fn last_model(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        self.models.last().into_iter().flat_map(|section| {
+            (0..section.records.len()).map(|row| section.line(row))
+        })
+    }
+
+    pub(super) fn generated(&mut self, line: String) {
+        self.push(&[], Some(line));
     }
 
     pub(super) fn append(&self, out: &mut String) {
@@ -119,58 +117,6 @@ impl<'a> Body<'a> {
 
     pub(super) fn lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
         self.rows().map(|(_, line)| line)
-    }
-
-    /// Fold and retype only relationships that the planner marked. A later
-    /// model can change an earlier owner or remove it entirely (#5774, #12741).
-    pub(super) fn repair_relationships(
-        &mut self,
-        parents: &super::single_parents::ParentClaims,
-        stats: &mut super::MergedStats,
-    ) -> Vec<(u32, u32, u32)> {
-        use ifc_lite_core::EntityScanner;
-        let mut positions = HashMap::new();
-        let mut subset = String::new();
-        let mut pending = parents.pending_relationships();
-        if !pending.is_empty() {
-            for (position, line) in self.rows() {
-                let Some((id, _, _, _)) = EntityScanner::new_at(line.as_bytes(), 0).next_entity()
-                else {
-                    continue;
-                };
-                if pending.remove(&id) {
-                    positions.insert(id, position);
-                    subset.push_str(&line);
-                    subset.push('\n');
-                    if pending.is_empty() {
-                        break;
-                    }
-                }
-            }
-        }
-        stats.warnings.extend(parents.apply_folds(&mut subset, 0));
-        let retyped = parents.apply_retypes(&mut subset, 0, &mut stats.written);
-        let mut scanner = EntityScanner::new_at(subset.as_bytes(), 0);
-        while let Some((id, _, start, end)) = scanner.next_entity() {
-            if let Some((model, row)) = positions.remove(&id) {
-                self.replace(model, row, subset[start..end].to_owned());
-            }
-        }
-        for (model, row) in positions.into_values() {
-            self.replace(model, row, String::new());
-        }
-        retyped
-    }
-
-    pub(super) fn needs_placement_repair(&self) -> bool {
-        crate::schema_ifc2x3_placements::users_from_records(|visit| {
-            for line in self.lines() {
-                crate::schema_ifc2x3_records::each_record(&line)
-                    .flatten()
-                    .for_each(&mut *visit);
-            }
-        })
-        .has_work()
     }
 
     fn write(&self, out: &mut dyn Write) -> io::Result<()> {

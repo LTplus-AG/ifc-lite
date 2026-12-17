@@ -7,7 +7,7 @@
 //! while its `IfcProductDefinitionShape`, representations, items and
 //! `IfcLocalPlacement` were still emitted with nothing owning them.
 //!
-//! [`withhold_orphaned_shapes`] runs once on the finished DATA section:
+//! [`prune_body`] runs once on the finished DATA section:
 //! 1. The forward closure of the dropped products' placement and representation
 //!    roots forms `candidates`.
 //! 2. Any non-pointer record outside `candidates` that names a candidate keeps
@@ -293,6 +293,7 @@ pub(super) fn prune_body(body: &mut super::output::Body<'_>, roots: &HashSet<u32
 /// Remove, in place, the records in `&out[data..]` only dropped products
 /// reached, and repair pointer records naming them. Returns the count of
 /// removed records (pointers that dropped included).
+#[cfg(test)]
 pub(super) fn withhold_orphaned_shapes(out: &mut String, data: usize, roots: &HashSet<u32>) -> usize {
     if roots.is_empty() {
         return 0;

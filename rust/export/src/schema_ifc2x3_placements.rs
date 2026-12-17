@@ -36,6 +36,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[path = "schema_ifc2x3_style_assignments.rs"]
 mod style_assignments;
+
 #[path = "schema_ifc2x3_users.rs"]
 mod users;
 
@@ -149,12 +150,13 @@ pub(crate) struct Placed {
 /// first byte (each followed by its separator, anything between them kept),
 /// with every object placement placing one product; `None` when nothing
 /// changes. See the module comment.
+#[cfg(test)]
 #[inline(never)]
 pub(crate) fn place_each_object_once(body: &str) -> Option<Placed> {
     place_found(body, users(&[body]))
 }
 
-/// [`place_each_object_once`] with who names what in `body` already read.
+/// Adapt placements using the previously collected users of each record.
 /// Read first, holding nothing per record: most files need no change, and
 /// the record table costs several times the text. `found` must be read from
 /// `body` as [`users`] reads it, or products are matched to records they are
@@ -168,10 +170,17 @@ pub(crate) fn place_found(body: &str, found: Users) -> Option<Placed> {
 
 /// The pass itself, whether or not `found` shows work.
 fn adapt(body: &str, found: Users) -> Option<Placed> {
+    place_subset(body, found, 0, 0)
+}
+
+/// For a replayed merge the allocation and exhaustion checks still cover
+/// every original record, including those outside the placement graph.
+pub(crate) fn place_subset(body: &str, found: Users, maximum: u32, count: usize) -> Option<Placed> {
     let records = Records::scan(body);
+    let maximum = maximum.max(records.max_id);
     // A record adds at most four (a freed child's point, two directions and
     // axes); a file whose ids leave no room for them is left as it was.
-    if u64::from(records.max_id) + 4 * records.list.len() as u64 >= u64::from(u32::MAX) {
+    if u64::from(maximum) + 4 * count.max(records.list.len()) as u64 >= u64::from(u32::MAX) {
         return None;
     }
     let Users { children, products, others, crossings, .. } = found;
@@ -179,7 +188,7 @@ fn adapt(body: &str, found: Users) -> Option<Placed> {
     // New records, in id order: written after the last record, where a re-read writes them back.
     let mut added: Vec<String> = Vec::new();
     let mut drops: HashSet<u32> = HashSet::new();
-    let mut next = records.max_id + 1;
+    let mut next = maximum + 1;
     // A grid placement not written, and the intersections only it named.
     let drop = |drops: &mut HashSet<u32>, id: u32, g: &[&str]| {
         drops.insert(id);
@@ -308,6 +317,7 @@ fn adapt(body: &str, found: Users) -> Option<Placed> {
 /// [`place_each_object_once`] when `schema` is IFC2X3 and left as it is
 /// otherwise: the change in record count. The pass reads a DATA section from
 /// its first byte, so it is handed what follows `data`; the header stays as written.
+#[cfg(test)]
 pub(crate) fn place_text_for_schema(schema: &str, text: &mut String, data: usize) -> isize {
     if !crate::schema_convert::targets_ifc2x3(schema) {
         return 0;

@@ -312,7 +312,7 @@ impl ConversionChecks {
                 .map(|(text, ids)| { varying_ids.replace(ids); text });
             let added = varying_ids.borrow().len() as isize;
             let source = varying.as_deref().unwrap_or(text);
-            Ok(match self.forms.finish_temporal_values(source, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+            Ok(match self.forms.finish_temporal_values(source, 0, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
                 Some((body, delta)) => Some((body, added + delta)),
                 None => varying.map(|body| (body, added)),
             })
@@ -333,8 +333,8 @@ impl ConversionChecks {
     }
 
     /// Rewrite the DATA section of `text`, a whole file whose records start at `data`.
-    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize) -> isize {
-        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize, id_floor: u32) -> isize {
+        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], id_floor, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
             crate::step_text::put_data_section(text, data, rewritten);
             delta
         } else {

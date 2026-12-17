@@ -141,6 +141,10 @@ impl TypedPropertyUpgrade {
         !self.drafts.is_empty()
     }
 
+    pub(crate) fn pending(&self, id: u32) -> bool {
+        self.drafts.contains_key(&id)
+    }
+
     pub(crate) fn finish(
         &mut self, text: &[u8], ids: impl FnOnce() -> IdAllocator, slots: &mut Ifc4SlotCheck, dropped: &mut usize,
         structural: &mut StructuralDiagnostics,

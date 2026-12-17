@@ -71,6 +71,10 @@ impl WorkControlDurations {
         !self.controls.is_empty()
     }
 
+    pub(super) fn pending(&self, id: u32) -> bool {
+        self.by_id.contains_key(&id)
+    }
+
     pub(super) fn finish(&mut self, text: &str) -> Option<String> {
         if !self.defers() {
             return None;

@@ -1662,3 +1662,27 @@ fn merged_writer_propagates_io_errors_and_refuses_before_writing_13837() {
     assert!(err.to_string().contains("WR22"));
     assert!(out.is_empty());
 }
+
+// Keep this witness reachable even when the production changes are reverted.
+#[test]
+fn deferred_calendar_conversion_uses_bounded_writes_13905() {
+    #[derive(Default)]
+    struct Writes { largest: usize, total: usize }
+    impl std::io::Write for Writes {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.largest = self.largest.max(buf.len());
+            self.total += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let payload = "x".repeat(48 * 1024);
+    let padding: String = (1000..1024).map(|id| format!("#{id}=IFCMATERIAL('{payload}');\n")).collect();
+    let source = include_str!("../../tests/fixtures/schema_calendar_dates.ifc")
+        .replace("DATA;\n", &format!("DATA;\n{padding}"));
+    let mut sink = Writes::default();
+    let opts = MergedOptions { schema: Some("IFC4".into()), ..Default::default() };
+    export_merged_models_to_writer(&[MergedModel::new(source.as_bytes())], &opts, &mut sink).unwrap();
+    assert!(sink.total > 1 << 20);
+    assert!(sink.largest <= 1 << 20, "whole DATA section in one write");
+}

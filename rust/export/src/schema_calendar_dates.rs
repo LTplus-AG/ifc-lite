@@ -74,15 +74,23 @@ impl CalendarDates {
         self.enabled && (!self.pending.is_empty() || self.carriers_written)
     }
 
-    pub(super) fn finish(&mut self, text: &str, mut loss: impl FnMut(bool, DateLoss, String), pruned: impl FnMut(&str)) -> Option<(String, isize)> {
+    pub(super) fn needs_carriers(&self) -> bool {
+        self.carriers_written || self.pending.values().any(|dates| dates.iter().any(|date| date.up))
+    }
+
+    pub(super) fn pending(&self, id: u32) -> bool {
+        self.pending.contains_key(&id)
+    }
+
+    pub(super) fn finish(&mut self, text: &str, id_floor: u32, mut loss: impl FnMut(bool, DateLoss, String), pruned: impl FnMut(&str)) -> Option<(String, isize)> {
         if !self.defers() {
             return None;
         }
-        let upgrade = self.carriers_written || self.pending.values().any(|dates| dates.iter().any(|date| date.up));
+        let upgrade = self.needs_carriers();
         let (carriers, maximum) = collect_carriers(text, upgrade);
         // Mask failed upgrades when counting references that carried a value.
         let mut discarded = HashMap::new();
-        let mut ids = IdAllocator::after(maximum);
+        let mut ids = IdAllocator::after(maximum.max(id_floor));
         let mut appended = Vec::new();
         let mut rewrites = HashMap::new();
         let mut scanner = crate::step_text::data_scanner(text);

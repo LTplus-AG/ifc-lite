@@ -39,18 +39,25 @@ fn wrappers_unwrap_in_either_file_order_and_items_keep_file_order() {
     assert_eq!(styled.len(), 3);
 }
 
-/// A malformed file that authors `#1` twice makes the decoder hand the styled
-/// item the cached `IfcPresentationStyleAssignment`. That wrong-type record
-/// must be skipped, as before the typed-slot migration, not panic on the
-/// debug-build slot owner assertion (#13659 review).
+/// A malformed file that authors `#1` twice now decodes each scanner span as
+/// its own record (#13690), so the typed slot accessors in
+/// `build_styled_item_index` read the `IfcStyledItem` without tripping the
+/// debug-build slot owner assertion (#13659).
 #[test]
 fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
     const STEP: &str = concat!(
         "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
         "#1=IFCSTYLEDITEM($,(#2),$);",
     );
-    assert!(index(STEP).is_empty(), "the wrong-type styled item contributes no styles");
+    assert!(index(STEP).is_empty(), "the null-item styled item contributes no styles");
     let data = crate::symbolic::extract_symbolic_data(STEP)
         .expect("a duplicate-id file still completes symbolic extraction");
     assert!(data.is_empty(), "nothing is drawn from the skipped item");
+
+    // When the duplicate-id styled item names a real item, it is indexed cleanly.
+    const STEP_WITH_ITEM: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));",
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+    );
+    assert_eq!(index(STEP_WITH_ITEM).get(&100), Some(&vec![2]));
 }

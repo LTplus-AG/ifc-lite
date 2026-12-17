@@ -135,6 +135,7 @@ impl EntityDecoder<'_> {
     /// all entries, reducing both peak memory spikes and timing variance.
     pub fn reserve_cache(&mut self, additional: usize) {
         self.cache.reserve(additional);
+        self.cache_spans.reserve(additional);
     }
 
     /// Inject a pre-warmed Arc-shared cache into this decoder's local cache.
@@ -159,6 +160,9 @@ impl EntityDecoder<'_> {
         self.cache.reserve(shared.len());
         for (&id, entity) in shared.iter() {
             self.cache.insert(id, Arc::clone(entity));
+            if !self.cache_spans.is_empty() {
+                self.remove_cache_span(id);
+            }
         }
     }
 
@@ -172,10 +176,27 @@ impl EntityDecoder<'_> {
         end: usize,
     ) -> Result<Arc<DecodedEntity>> {
         if let Some(arc) = self.cache.get(&id) {
-            return Ok(Arc::clone(arc));
+            if self
+                .cache_spans
+                .get(&id)
+                .is_none_or(|span| span.matches(start, end))
+            {
+                return Ok(Arc::clone(arc));
+            }
         }
         let entity = self.decode_at(start, end)?;
-        // A lossless read of a refused record is deliberately left uncached.
-        Ok(self.cache.get(&id).map(Arc::clone).unwrap_or_else(|| Arc::new(entity)))
+        // Reuse the cached Arc only when it matches this exact span (not a
+        // different duplicate's canonical entry, and not when admission left
+        // an unrepresentable record uncached).
+        if let Some(arc) = self.cache.get(&id) {
+            if self
+                .cache_spans
+                .get(&id)
+                .is_some_and(|span| span.matches(start, end))
+            {
+                return Ok(Arc::clone(arc));
+            }
+        }
+        Ok(Arc::new(entity))
     }
 }

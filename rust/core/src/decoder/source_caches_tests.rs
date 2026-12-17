@@ -36,8 +36,8 @@ fn direct_duplicate_reads_cannot_override_canonical_id_cache() {
     let mut borrowed = EntityDecoder::new(source.bytes());
     borrowed.decode_at(start, end).unwrap();
     assert!(!source.bind_decoder(&mut borrowed));
-    // A1 source review of 3e23a20bb8: the known-ID fast path is cache-first;
-    // only decode_at promises the supplied earlier span after canonical warmup.
+    // #13690: both `decode_at` and `decode_at_with_id` honor the caller's span
+    // even after canonical warmup, without seeding or overwriting the canonical cache.
     for known_id in [false, true] {
         for warm in [false, true] {
             let mut bound = source.decoder();
@@ -49,14 +49,7 @@ fn direct_duplicate_reads_cannot_override_canonical_id_cache() {
             } else {
                 bound.decode_at(start, end).unwrap()
             };
-            assert_eq!(
-                earlier.ifc_type.as_str(),
-                if known_id && warm {
-                    "IFCBEAM"
-                } else {
-                    "IFCWALL"
-                }
-            );
+            assert_eq!(earlier.ifc_type.as_str(), "IFCWALL");
             assert_eq!(
                 bound.cache_size(),
                 usize::from(warm),
@@ -73,7 +66,7 @@ fn direct_duplicate_reads_cannot_override_canonical_id_cache() {
                     .unwrap()
                     .ifc_type
                     .as_str(),
-                "IFCBEAM"
+                "IFCWALL"
             );
             assert!(source.owns_decoder(&bound));
         }
@@ -262,4 +255,55 @@ fn raw_entity_index_install_revokes_like_the_other_raw_setters() {
     decoder.set_entity_index(Arc::new(crate::EntityIndex::default()));
     assert_ne!(decoder.cache_revision, 0);
     assert!(!decoder.can_bind_source());
+}
+
+/// Regression for #13690 review finding 1: unbound `drain_source_cache` ->
+/// `inject_source_cache` must preserve per-entry byte-span provenance so an
+/// earlier duplicate warmed on an unindexed donor cannot override canonical
+/// `decode_by_id`, `decode_at_with_id`, `decode_and_cache`, or strict refusal.
+#[test]
+fn unbound_source_cache_transfer_preserves_span_provenance_and_strict_refusal_13690() {
+    let bytes = b"DATA;#1=IFCWALL();#1=IFCBEAM();";
+    let mut scanner = EntityScanner::new(bytes);
+    let (_, _, wall_s, wall_e) = scanner.next_entity().unwrap();
+    let (_, _, beam_s, beam_e) = scanner.next_entity().unwrap();
+
+    let mut donor = EntityDecoder::new(bytes);
+    assert_eq!(donor.decode_at(wall_s, wall_e).unwrap().ifc_type.as_str(), "IFCWALL");
+    let cache = donor.drain_source_cache();
+
+    let mut receiver = EntityDecoder::with_index(bytes, crate::build_entity_index(bytes));
+    assert!(receiver.inject_source_cache(&cache));
+    assert_eq!(receiver.cache_size(), 0, "noncanonical earlier span must be skipped");
+    assert_eq!(receiver.decode_by_id(1).unwrap().ifc_type.as_str(), "IFCBEAM");
+    assert_eq!(
+        receiver.decode_at_with_id(1, beam_s, beam_e).unwrap().ifc_type.as_str(),
+        "IFCBEAM"
+    );
+    assert_eq!(
+        receiver.decode_and_cache(1, beam_s, beam_e).unwrap().ifc_type.as_str(),
+        "IFCBEAM"
+    );
+    assert_eq!(
+        receiver.decode_at_with_id(1, wall_s, wall_e).unwrap().ifc_type.as_str(),
+        "IFCWALL"
+    );
+
+    // Same unbound transfer must not bypass strict refusal when canonical #1 overflows.
+    let overflow_bytes = b"DATA;#1=IFCWALL();#1=IFCCARTESIANPOINT((1.E400,0.,0.));";
+    let (_, _, w_s, w_e) = EntityScanner::new(overflow_bytes).next_entity().unwrap();
+    let mut overflow_donor = EntityDecoder::new(overflow_bytes);
+    assert_eq!(overflow_donor.decode_at(w_s, w_e).unwrap().ifc_type.as_str(), "IFCWALL");
+    let overflow_cache = overflow_donor.drain_source_cache();
+
+    let mut strict = EntityDecoder::with_index(
+        overflow_bytes,
+        crate::build_entity_index(overflow_bytes),
+    )
+    .with_strict_reals();
+    assert!(strict.inject_source_cache(&overflow_cache));
+    assert!(matches!(
+        strict.decode_by_id(1),
+        Err(crate::Error::UnrepresentableReal(1))
+    ));
 }

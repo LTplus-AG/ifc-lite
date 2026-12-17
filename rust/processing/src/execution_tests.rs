@@ -19,14 +19,21 @@ fn c4_10b_decode_policy_preserves_warm_span_and_scanned_keyword_7782() {
     };
     let mut decoder = EntityDecoder::new(source);
     let entity = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch).unwrap();
+    let warm = decode_job(&mut decoder, span, SchedulerPolicy::PerBatch).unwrap();
+    assert!(matches!(entity, JobEntity::Cached(_)));
+    assert!(matches!(warm, JobEntity::Cached(_)));
+    assert!(Arc::ptr_eq(&entity.attributes, &warm.attributes));
     let invalid_span = JobSpan {
         start: usize::MAX,
         end: usize::MAX,
         ..span
     };
-    let warm = decode_job(&mut decoder, invalid_span, SchedulerPolicy::PerBatch).unwrap();
-    assert!(Arc::ptr_eq(&entity.attributes, &warm.attributes));
+    assert!(decode_job(&mut decoder, invalid_span, SchedulerPolicy::PerBatch).is_err());
     assert!(decode_job(&mut decoder, invalid_span, SchedulerPolicy::PerJob).is_err());
+    assert!(matches!(
+        decode_job(&mut decoder, span, SchedulerPolicy::PerJob).unwrap(),
+        JobEntity::Owned(_)
+    ));
     assert_eq!(job_type(&entity, source, span, None), IfcType::IfcWall);
     assert_eq!(
         job_type(&entity, source, invalid_span, Some(&IfcType::IfcSlab)),

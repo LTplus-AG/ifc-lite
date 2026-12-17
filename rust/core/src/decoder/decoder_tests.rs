@@ -859,3 +859,238 @@ fn every_float_reader_refuses_an_overflowing_literal_and_keeps_negative_zero() {
     assert!(list[0] == 0.0 && list[0].is_sign_negative(), "{list:?}");
     assert_eq!(list[3], 1.0e38);
 }
+
+/// Regression tests for #13690: a malformed STEP file authoring one express id
+/// twice must honor the caller's span on `decode_at` / `decode_at_with_id` /
+/// `decode_and_cache` and follow the index's last-occurrence-wins rule on
+/// `decode_by_id` regardless of cache warm order.
+#[test]
+fn duplicate_express_id_honors_caller_span_and_last_wins_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));\n",
+        "#1=IFCSTYLEDITEM($,(#2),$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (id1, _, s1, e1) = scanner.next_entity().expect("first #1");
+    let (id2, _, s2, e2) = scanner.next_entity().expect("second #1");
+    assert_eq!((id1, id2), (1, 1));
+
+    // Order 1: fresh unindexed decoder -> decode_by_id(1) keeps the last record.
+    let mut fresh = EntityDecoder::new(CONTENT);
+    assert_eq!(fresh.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    assert_eq!(
+        fresh.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        fresh.decode_at(s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        fresh.decode_and_cache(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        fresh.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem,
+        "earlier duplicate reads must never overwrite the canonical cache entry"
+    );
+
+    // Order 2: unindexed decoder warms span 1 first, then queries span 2 and decode_by_id.
+    let mut first_then_second = EntityDecoder::new(CONTENT);
+    assert_eq!(
+        first_then_second.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        first_then_second.decode_at_with_id(1, s2, e2).unwrap().ifc_type,
+        IfcType::IfcStyledItem
+    );
+    assert_eq!(
+        first_then_second.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        first_then_second.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem
+    );
+
+    // Order 3: unindexed decoder warms span 1 ONLY, then calls decode_by_id(1) directly.
+    let mut first_then_by_id = EntityDecoder::new(CONTENT);
+    assert_eq!(
+        first_then_by_id.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(
+        first_then_by_id.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem,
+        "decode_by_id must match the index's last-occurrence-wins rule even after warming span 1"
+    );
+    assert_eq!(
+        first_then_by_id.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+
+    // Order 4: pre-indexed decoder (hash + columnar) in both span orders and decode_and_cache.
+    let hash_index = Arc::new(build_entity_index(CONTENT));
+    let columnar_index = Arc::new(crate::ColumnarEntityIndex::from_scan(CONTENT.as_bytes()).unwrap());
+    for mut decoder in [
+        EntityDecoder::with_arc_index(CONTENT, Arc::clone(&hash_index)),
+        EntityDecoder::with_arc_columnar_index(CONTENT, Arc::clone(&columnar_index)),
+    ] {
+        // Earlier span first: must return span 1 and NOT seed the canonical cache.
+        assert_eq!(
+            decoder.decode_and_cache(1, s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(decoder.cache_size(), 0);
+        // Canonical span second: returns span 2 and caches it.
+        assert_eq!(
+            decoder.decode_and_cache(1, s2, e2).unwrap().ifc_type,
+            IfcType::IfcStyledItem
+        );
+        assert_eq!(decoder.cache_size(), 1);
+        // Re-reading span 1 via decode_and_cache / decode_at_with_id / decode_at still returns span 1.
+        assert_eq!(
+            decoder.decode_and_cache(1, s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(
+            decoder.decode_at_with_id(1, s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(
+            decoder.decode_at(s1, e1).unwrap().ifc_type,
+            IfcType::IfcPresentationStyleAssignment
+        );
+        assert_eq!(decoder.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    }
+}
+
+/// Regression for #13690 review finding 3: an explicit canonical `decode_at`
+/// on an indexed decoder must not overwrite an override installed via
+/// `inject_shared_cache`.
+#[test]
+fn indexed_decode_at_does_not_overwrite_injected_override_13690() {
+    let source = b"DATA;#1=IFCWALL();";
+    let (_, _, start, end) = EntityScanner::new(source).next_entity().unwrap();
+    let mut foreign = EntityDecoder::new(b"DATA;#1=IFCBEAM();");
+    let beam = foreign.decode_by_id(1).unwrap();
+    let mut overrides = FxHashMap::default();
+    overrides.insert(1, Arc::new(beam));
+
+    let mut decoder = EntityDecoder::with_index(source, build_entity_index(source));
+    decoder.inject_shared_cache(&overrides);
+    assert_eq!(decoder.decode_by_id(1).unwrap().ifc_type, IfcType::IfcBeam);
+    assert_eq!(decoder.decode_at(start, end).unwrap().ifc_type, IfcType::IfcWall);
+    assert_eq!(
+        decoder.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcBeam,
+        "explicit canonical decode_at must preserve the injected override"
+    );
+}
+
+/// Additional #13690 edge cases: index replacement after canonical caching,
+/// dense and sparse index variants, and strict refusal on duplicate IDs.
+#[test]
+fn duplicate_express_id_index_replacement_dense_sparse_and_strict_refusal_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));\n",
+        "#1=IFCSTYLEDITEM($,(#2),$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, s1, e1) = scanner.next_entity().unwrap();
+    let (_, _, s2, e2) = scanner.next_entity().unwrap();
+
+    // 1. Canonical entry followed by set_entity_index replacing #1's span.
+    let mut idx_first = EntityIndex::default();
+    idx_first.insert(1, (s1, e1));
+    let mut idx_second = EntityIndex::default();
+    idx_second.insert(1, (s2, e2));
+
+    let mut decoder = EntityDecoder::with_index(CONTENT, idx_first);
+    assert_eq!(
+        decoder.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    decoder.set_entity_index(Arc::new(idx_second));
+    assert_eq!(
+        decoder.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcStyledItem,
+        "index replacement must revalidate previously canonical entries"
+    );
+
+    // 2. DenseEntityIndex variant (needs >= 4 dense ids to satisfy the dense-array budget).
+    let dense_content = concat!(
+        "#0=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#1=IFCPRESENTATIONSTYLEASSIGNMENT((#2));\n",
+        "#1=IFCSTYLEDITEM($,(#2),$);\n",
+        "#2=IFCWALL();\n",
+        "#3=IFCBEAM();\n",
+    );
+    let mut ds = EntityScanner::new(dense_content.as_bytes());
+    let _ = ds.next_entity().unwrap(); // #0
+    let (_, _, ds1, de1) = ds.next_entity().unwrap(); // first #1
+    let col = crate::ColumnarEntityIndex::from_scan(dense_content.as_bytes()).unwrap();
+    let dense = Arc::new(
+        crate::DenseEntityIndex::try_from_columns(col.ids(), col.starts(), col.lengths()).unwrap(),
+    );
+    let mut dense_dec = EntityDecoder::new(dense_content);
+    dense_dec.set_dense_index(dense);
+    assert_eq!(
+        dense_dec.decode_at_with_id(1, ds1, de1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(dense_dec.cache_size(), 0);
+    assert_eq!(dense_dec.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    assert_eq!(
+        dense_dec.decode_at_with_id(1, ds1, de1).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+
+    // 3. SparseSource variant: preamble holds both #1 records; SparseIndex keeps last-wins (s2..e2).
+    let sparse = crate::SparseSource::new(CONTENT.as_bytes().to_vec());
+    let (sp1_s, sp1_e) = (s1, e1);
+    let arena = sparse.bytes();
+    let sparse_idx = sparse.index();
+    let (sp2_s, sp2_e) = sparse_idx.peek(1).unwrap();
+    let mut sparse_dec = EntityDecoder::with_sparse_index(arena.as_slice(), sparse_idx);
+    assert_eq!(
+        sparse_dec.decode_at_with_id(1, sp1_s, sp1_e).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+    assert_eq!(sparse_dec.cache_size(), 0);
+    assert_eq!(sparse_dec.decode_by_id(1).unwrap().ifc_type, IfcType::IfcStyledItem);
+    assert_eq!(
+        sparse_dec.decode_at_with_id(1, sp2_s, sp2_e).unwrap().ifc_type,
+        IfcType::IfcStyledItem
+    );
+    assert_eq!(
+        sparse_dec.decode_at_with_id(1, sp1_s, sp1_e).unwrap().ifc_type,
+        IfcType::IfcPresentationStyleAssignment
+    );
+
+    // 4. Unindexed strict decoder: warming earlier valid #1 cannot bypass
+    // strict refusal of a canonical overflowing #1, and evicts the earlier #1.
+    const OVERFLOW: &str = concat!(
+        "#1=IFCWALL();\n",
+        "#1=IFCCARTESIANPOINT((1.E400,0.,0.));\n",
+    );
+    let (_, _, os1, oe1) = EntityScanner::new(OVERFLOW.as_bytes()).next_entity().unwrap();
+    let mut strict = EntityDecoder::new(OVERFLOW).with_strict_reals();
+    assert_eq!(strict.decode_at_with_id(1, os1, oe1).unwrap().ifc_type, IfcType::IfcWall);
+    assert_eq!(strict.cache_size(), 1);
+    assert!(matches!(
+        strict.decode_by_id(1),
+        Err(Error::UnrepresentableReal(1))
+    ));
+    assert_eq!(
+        strict.cache_size(),
+        0,
+        "stale earlier duplicate must be evicted once canonical span is known"
+    );
+    assert!(matches!(
+        strict.decode_by_id(1),
+        Err(Error::UnrepresentableReal(1))
+    ));
+}

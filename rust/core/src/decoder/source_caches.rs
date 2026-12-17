@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Opaque cache moves carry the provenance of their producing decoder. Raw
 //! compatibility imports are trusted inputs, never proof of source identity.
-use super::EntityDecoder;
+use super::{CachedSpan, EntityDecoder};
 use crate::{DecodedEntity, SourceBundle};
 use rustc_hash::FxHashMap;
 use std::sync::{
@@ -15,6 +15,11 @@ pub struct SourceCache<T> {
     source: Option<Arc<SourceBundle>>,
     revision: u64,
     entries: FxHashMap<u32, T>,
+    /// Span provenance for `SourceCache<Arc<DecodedEntity>>` (empty for point
+    /// and placement caches). Entries present in `entries` and `spans` carry
+    /// their originating byte span so the receiver revalidates them against its
+    /// own index; entries absent from `spans` were installed via `inject_shared_cache`.
+    spans: FxHashMap<u32, CachedSpan>,
 }
 impl<T> Default for SourceCache<T> {
     fn default() -> Self {
@@ -22,6 +27,7 @@ impl<T> Default for SourceCache<T> {
             source: None,
             revision: 0,
             entries: Default::default(),
+            spans: Default::default(),
         }
     }
 }
@@ -103,6 +109,7 @@ impl EntityDecoder<'_> {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
             entries: self.take_point_cache(),
+            spans: Default::default(),
         }
     }
     /// False leaves this decoder unchanged; the foreign cache is not installed.
@@ -120,6 +127,7 @@ impl EntityDecoder<'_> {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
             entries: self.take_placement_transform_cache(),
+            spans: Default::default(),
         }
     }
     /// The memo writer retains its documented canonical-transform precondition;
@@ -134,10 +142,12 @@ impl EntityDecoder<'_> {
         true
     }
     pub fn drain_source_cache(&mut self) -> SourceCache<Arc<DecodedEntity>> {
+        let spans = std::mem::take(&mut self.cache_spans);
         SourceCache {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
             entries: self.drain_cache(),
+            spans,
         }
     }
     /// Share canonically prewarmed records without a source/index scan. The
@@ -148,12 +158,46 @@ impl EntityDecoder<'_> {
         }
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
-        self.cache.extend(
-            cache
-                .entries
-                .iter()
-                .map(|(&id, entity)| (id, Arc::clone(entity))),
-        );
+        // Every accepted entity-cache import invalidates derived representation-context
+        // sharing (including unbound imports and revoked-authority bundle round-trips).
+        self.clear_derived_state();
+        self.cache.reserve(cache.entries.len());
+        self.cache_spans.reserve(cache.spans.len());
+        for (&id, entity) in &cache.entries {
+            if let Some(&donor_span) = cache.spans.get(&id) {
+                let (start, end) = donor_span.bounds();
+                // Never overwrite an already-installed spanless override.
+                let is_injected =
+                    self.cache.contains_key(&id) && !self.cache_spans.contains_key(&id);
+                if is_injected {
+                    continue;
+                }
+                if let Some(index) = self.entity_index.as_ref() {
+                    // Only import span-backed entries that match this decoder's
+                    // canonical index; noncanonical earlier duplicates are skipped.
+                    if index.lookup(id) == Some((start, end)) {
+                        self.cache.insert(id, Arc::clone(entity));
+                        self.set_cache_span(id, CachedSpan::Canonical(start, end));
+                    }
+                } else {
+                    let should_cache = match self.cache_spans.get(&id) {
+                        None => true,
+                        Some(existing) => start > existing.start(),
+                    };
+                    if should_cache {
+                        self.cache.insert(id, Arc::clone(entity));
+                        self.set_cache_span(id, CachedSpan::Unverified(start, end));
+                    }
+                }
+            } else {
+                // Genuinely spanless override (installed via `inject_shared_cache`
+                // on the donor): preserve spanless authority on the receiver.
+                self.cache.insert(id, Arc::clone(entity));
+                if !self.cache_spans.is_empty() {
+                    self.remove_cache_span(id);
+                }
+            }
+        }
         true
     }
 }

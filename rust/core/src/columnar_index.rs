@@ -379,6 +379,7 @@ impl<'a> crate::EntityDecoder<'a> {
         self.source_bundle = None;
         self.set_grid_axis_index(index.grid_axis_index.clone());
         self.entity_index = Some(EntityIndexStore::Columnar(index));
+        self.invalidate_canonical_cache();
         self.clear_derived_state();
     }
 }

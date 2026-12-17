@@ -12,7 +12,7 @@
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use super::EntityDecoder;
+use super::{CachedSpan, EntityDecoder};
 use crate::DecodedEntity;
 
 impl EntityDecoder<'_> {
@@ -23,7 +23,14 @@ impl EntityDecoder<'_> {
         &mut self, id: u32, attribute: usize,
     ) -> crate::Result<Option<String>> {
         if let Some(entity) = self.cache.get(&id) {
-            return Ok(entity.get_string(attribute).map(str::to_owned));
+            if self.unverified_cache_count == 0
+                || self
+                    .cache_spans
+                    .get(&id)
+                    .is_none_or(|span| span.is_canonical())
+            {
+                return Ok(entity.get_string(attribute).map(str::to_owned));
+            }
         }
         self.build_index();
         let (start, end) = self.entity_index.as_ref().and_then(|index| index.lookup(id))
@@ -31,11 +38,25 @@ impl EntityDecoder<'_> {
                 self.note_missing(id);
                 crate::Error::parse(0, format!("Entity #{} not found", id))
             })?;
+        if let Some(&span) = self.cache_spans.get(&id) {
+            if span.matches(start, end) {
+                self.set_cache_span(id, CachedSpan::Canonical(start, end));
+                if let Some(entity) = self.cache.get(&id) {
+                    return Ok(entity.get_string(attribute).map(str::to_owned));
+                }
+            }
+        }
         // The SAME parser checks unused fields too. A malformed tail must fail
         // even when Name was already readable or the parsed id is memoized.
         let (parsed_id, _, tokens) = self.parse_at(start, end, "decode_at_uncached")?;
-        if let Some(entity) = self.cache.get(&parsed_id) {
-            return Ok(entity.get_string(attribute).map(str::to_owned));
+        if self
+            .cache_spans
+            .get(&parsed_id)
+            .is_some_and(|span| span.matches(start, end))
+        {
+            if let Some(entity) = self.cache.get(&parsed_id) {
+                return Ok(entity.get_string(attribute).map(str::to_owned));
+            }
         }
         // A literal string, or a typed one (`IFCLABEL('x')`) that `get_string`
         // sees through (F3c); every other token is no string, unbuilt.
@@ -47,13 +68,50 @@ impl EntityDecoder<'_> {
         })
     }
 
+    #[inline]
+    pub(crate) fn set_cache_span(&mut self, id: u32, new_span: CachedSpan) {
+        let prev = self.cache_spans.insert(id, new_span);
+        if matches!(prev, Some(CachedSpan::Unverified(..))) {
+            self.unverified_cache_count -= 1;
+        }
+        if matches!(new_span, CachedSpan::Unverified(..)) {
+            self.unverified_cache_count += 1;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove_cache_span(&mut self, id: u32) {
+        if matches!(self.cache_spans.remove(&id), Some(CachedSpan::Unverified(..))) {
+            self.unverified_cache_count -= 1;
+        }
+    }
+
+    /// Downgrade span-backed `Canonical` cache entries to `Unverified` when the
+    /// active entity index is replaced, so `decode_by_id` re-checks against the
+    /// new index while preserving injected entries (absent from `cache_spans`).
+    pub(crate) fn invalidate_canonical_cache(&mut self) {
+        for span in self.cache_spans.values_mut() {
+            if let CachedSpan::Canonical(start, end) = *span {
+                *span = CachedSpan::Unverified(start, end);
+                self.unverified_cache_count += 1;
+            }
+        }
+    }
+
     /// Drain the populated cache out of this decoder for sharing across
     /// rayon tasks. After calling this, the decoder is empty (cache
     /// moved out); callers typically then drop the decoder.
+    ///
+    /// Note: this raw drain discards per-entry byte-span provenance, and
+    /// reinjecting the map via [`Self::inject_shared_cache`] grants spanless
+    /// override authority. Use [`Self::drain_source_cache`] /
+    /// [`Self::inject_source_cache`] to preserve span provenance.
     pub fn drain_cache(&mut self) -> FxHashMap<u32, Arc<DecodedEntity>> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.clear_derived_state();
+        self.cache_spans.clear();
+        self.unverified_cache_count = 0;
         std::mem::take(&mut self.cache)
     }
 
@@ -62,6 +120,8 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
+        self.cache_spans.clear();
+        self.unverified_cache_count = 0;
         self.point_cache.clear();
         self.placement_transform_cache.clear();
         self.linear_basis_cache.clear();
@@ -82,6 +142,8 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
+        self.cache_spans.clear();
+        self.unverified_cache_count = 0;
         self.clear_derived_state();
     }
 

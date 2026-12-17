@@ -128,14 +128,12 @@ impl EntityDecoder<'_> {
     /// caller that decodes a face only to learn whether it is an
     /// `IfcAdvancedFace` may skip that decode on `true`. The skipped decode would
     /// only have filled the entity memo. `false` for anything else (a comment,
-    /// another keyword or spelling, an empty list) and for an id this decoder
-    /// already holds decoded, whose memo the decode would have returned: those
-    /// decode as before.
+    /// another keyword or spelling, an empty list) and conservatively for any id
+    /// present in this decoder's entity cache, so callers fall back to `decode_by_id`.
     ///
     /// The record must also DECLARE `id`. Under a supplied index that maps `id`
-    /// onto a record declaring another id, the decode answers from that other
-    /// id's memo (`decode_at`), so only when the two ids agree is the memo slot
-    /// the decode would consult the one checked empty here.
+    /// onto a record declaring another id, returning `false` keeps the fast path
+    /// conservative and delegates to `decode_by_id`.
     pub fn is_plain_face(&mut self, id: u32) -> bool {
         !self.cache.contains_key(&id) && self.get_raw_bytes(id).and_then(plain_face_declared_id) == Some(id)
     }
@@ -193,22 +191,30 @@ mod plain_face_tests {
     /// The byte proof behind skipping a face decode: every record it accepts
     /// decodes, uncached, to an `IfcFace`; every variant it refuses still decodes
     /// (or fails) exactly as before because the caller then decodes it.
-    /// Independent review (#9632): with a supplied index that maps a requested
-    /// id onto a record DECLARING another id, `decode_by_id` answers from the
-    /// memo of the declared id (`decode_at`). The proof must never disagree:
-    /// here `#2` is memoised as an `IfcAdvancedFace` while id 9 is indexed onto
-    /// a plain-looking `#2=IFCFACE((#10));` record.
+    /// Independent review (#9632) + #13690: under a supplied index that maps a
+    /// requested id onto a record declaring another id, `is_plain_face` stays
+    /// conservative (`false`), and `decode_by_id` decodes the indexed span
+    /// rather than returning a different span's cached entry for the declared id.
+    /// An injected cache override for the requested id itself still defers to
+    /// the memo.
     #[test]
     fn plain_face_proof_must_preserve_parsed_id_cache_precedence() {
         let source = "#2=IFCADVANCEDFACE((#10),#99,.T.);#2=IFCFACE((#10));";
         let split = source.find(';').unwrap() + 1;
         let mut decoder = EntityDecoder::new(source);
-        decoder.decode_at(0, split).unwrap();
+        let advanced = decoder.decode_at(0, split).unwrap();
         let mut index = crate::EntityIndex::default();
         index.insert(9, (split, source.len()));
         decoder.set_entity_index(std::sync::Arc::new(index));
         assert!(decoder.get_cached(9).is_none());
-        assert!(!decoder.is_plain_face(9), "the proof must defer to the declared id's memo");
+        assert!(!decoder.is_plain_face(9), "mismatched declared id stays conservative");
+        assert_eq!(decoder.decode_by_id(9).unwrap().ifc_type, crate::IfcType::IfcFace);
+
+        // An injected memo entry for the requested id itself still takes precedence.
+        let mut injected = rustc_hash::FxHashMap::default();
+        injected.insert(9, std::sync::Arc::new(advanced));
+        decoder.inject_shared_cache(&injected);
+        assert!(!decoder.is_plain_face(9), "the proof must defer to the requested id's memo");
         assert_eq!(decoder.decode_by_id(9).unwrap().ifc_type, crate::IfcType::IfcAdvancedFace);
     }
 

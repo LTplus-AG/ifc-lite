@@ -38,12 +38,8 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
     let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
     for (id, start, end) in styled_items {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else { continue };
-        // Untyped reads on purpose: the scanner keyword is not proof of the
-        // record's type. A malformed file that authors one id twice gets the
-        // decoder's cached first record back here, and a wrong-type record must
-        // be skipped, not trip the debug-build slot owner assertion (#13659).
-        let Some(item_ref) = entity.get_ref(slot::IfcStyledItem::ITEM.index()) else { continue };
-        let Some(styles) = entity.get_refs(slot::IfcStyledItem::STYLES.index()) else { continue };
+        let Some(item_ref) = entity.ref_at(slot::IfcStyledItem::ITEM) else { continue };
+        let Some(styles) = entity.ref_list_at(slot::IfcStyledItem::STYLES) else { continue };
         let mut final_refs: Vec<u32> = Vec::new();
         for raw_ref in styles {
             if let Some(inner) = wrappers.get(&raw_ref) {

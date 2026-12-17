@@ -73,6 +73,10 @@ describe('Scene ephemeral finish, CPU release, color updates, and batch creation
     const newBucketKey = scene.meshDataBucket.get(storedAfter)?.key;
     assert.ok(newBucketKey && newBucketKey !== oldBucketKey);
     assert.equal(scene.dirtyBuckets.has(newBucketKey), true);
+    const destBatch = scene.getBatchedMeshes().find((batch) => batch.colorKey === newBucketKey);
+    assert.ok(destBatch, 'rebuilt destination batch must be published in batchedMeshes');
+    assert.deepEqual([...destBatch.color], [0, 0, 1, 1]);
+    assert.equal(destBatch.expressIds.includes(42), true);
   });
 
   it('releases CPU geometry, caches AABBs, notifies eviction listeners, and guards pending work', () => {

@@ -259,8 +259,9 @@ export function planLoadWorkerCount(
     // clone per worker in addition to the WASM heaps. Never infer extra
     // memory from core count here, even for a workerCountOverride.
     const ram = (nav?.deviceMemory ?? 4) * 1024;
-    const available = ram - Math.max(1024, ram * 0.25) - fileSizeMB * 2.5;
-    const instance = Math.max(64, fileSizeMB * 1.5) + fileSizeMB;
+    const size = Math.max(0, fileSizeMB);
+    const available = ram - Math.max(1024, ram * 0.25) - size * 2.5;
+    const instance = Math.max(64, size * 1.5) + size;
     const cap = Math.max(1, Math.floor(available / instance) - 1);
     if (cap < result.count) return { count: cap, reason: 'memory', cores };
   }

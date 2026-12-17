@@ -137,18 +137,17 @@ export async function* processParallel(
   const instancing = options?.enableInstancing !== false;
   const globalPlan = instancing && globalInstancingApplies(sourceTotalBytes, options?.globalInstancing);
   if (instancing && !globalPlan) options?.onGlobalInstancingDecision?.(false);
-  // Include the source read in the pre-pass stall phase, even on early cancellation.
+  // Keep a frozen pre-pass phase until startup owns the cleanup, including
+  // during File reads and allocations that may fail before any workers exist.
   const gateTracker = new GateTracker();
-  if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = () => gateTracker.getStallPhase();
   const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
+  freezeStallPhase();
+  if (options?.signal?.aborted) return;
   // Keep an exact snapshot for the pre-pass, process workers and replacement
   // workers. Posting without a transfer list clones it without detaching it.
   const shared = canShareGeometrySource();
-  let snapshot: ArrayBuffer | undefined;
-  try {
-    if (!shared && !options?.signal?.aborted) snapshot = fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
-  } catch (error) { freezeStallPhase(); throw error; }
-  if (options?.signal?.aborted) { freezeStallPhase(); return; }
+  const snapshot = shared ? undefined : fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
+  if (options?.signal?.aborted) return;
   const wasmModulePromise = poolWasm(options);
 
   let sharedBuffer: SharedArrayBuffer | null = null;
@@ -476,6 +475,7 @@ export async function* processParallel(
   let initDone = false;
   options?.signal?.addEventListener('abort', abortInit, { once: true });
   try {
+    if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = () => gateTracker.getStallPhase();
     if (options?.signal?.aborted) return;
     for (let i = 0; i < workerCount; i++) {
       const worker = makeGeometryWorker();

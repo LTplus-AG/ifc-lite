@@ -13,5 +13,5 @@ export interface GeometryWorkerOptions {
    * worker. Takes precedence over wasmUrls.wasm and defers main-thread init by
    * default. Bytes are cloned, so the caller retains ownership.
    */
-  workerWasm?: Uint8Array<ArrayBuffer> | ArrayBuffer | WebAssembly.Module;
+  workerWasm?: Uint8Array | ArrayBuffer | WebAssembly.Module;
 }

@@ -8,7 +8,8 @@ import { isCompactCellSize } from './compact-geometry.js';
 import { compactGeometryLoaded } from './compact-mesh.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 
-export type WorkerWasm = NonNullable<ProcessParallelOptions['workerWasm']>;
+/** Worker messages carry private bytes even if the supplied view used shared memory. */
+export type WorkerWasm = Uint8Array<ArrayBuffer> | ArrayBuffer | WebAssembly.Module;
 
 /** The geometry worker bundle, freshly instantiated for each load. */
 export function spawnGeometryWorker(): Worker {
@@ -130,6 +131,7 @@ export function poolWasm(options?: ProcessParallelOptions): Promise<WorkerWasm |
   if (ArrayBuffer.isView(binary)) {
     return Promise.resolve(new Uint8Array(binary.buffer, binary.byteOffset, binary.byteLength).slice());
   }
-  if (binary instanceof ArrayBuffer) return Promise.resolve(binary.slice(0));
-  return Promise.resolve(binary);
+  // An iframe's ArrayBuffer has a different constructor. Only a compiled
+  // module lacks a byteLength and can safely be reused as-is.
+  return Promise.resolve('byteLength' in binary ? binary.slice(0) : binary);
 }

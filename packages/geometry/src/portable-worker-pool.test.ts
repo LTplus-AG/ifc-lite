@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // #13916: the browser clones messages and transfers job slices, even on a non-isolated page.
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canRunWorkerPool, GeometryProcessor, planLoadWorkerCount, type StallPhaseHandle, type StreamingGeometryEvent } from './index.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
@@ -105,6 +106,25 @@ describe('portable worker pool (#13916)', () => {
       expect(new Uint8Array(b, 0, 26)).toEqual(source.subarray(0, 26));
     }
     processor.dispose();
+  });
+
+  it('keeps the original WASM bytes when a host reuses a buffer from another realm', async () => {
+    const foreign: ArrayBuffer = runInNewContext('new ArrayBuffer(size)', { size: wasm.length });
+    expect(foreign).not.toBeInstanceOf(ArrayBuffer);
+    new Uint8Array(foreign).set(wasm);
+    const processor = new GeometryProcessor({ workerWasm: foreign, workerFactory(role) {
+      new Uint8Array(foreign).fill(0);
+      return factory(role);
+    } });
+    try {
+      await drain(processor.processParallel(new Uint8Array(128)));
+      expect(workers.length).toBeGreaterThan(1);
+      for (const worker of workers) {
+        expect(worker.received[0]).toEqual({ type: 'init', wasmModule: wasm.buffer });
+      }
+    } finally {
+      processor.dispose();
+    }
   });
 
   it('passes a compiled module with a File and terminates all workers on consumer abandonment', async () => {

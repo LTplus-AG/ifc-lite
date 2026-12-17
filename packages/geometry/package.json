@@ -21,6 +21,7 @@
     },
     "./worker": {
       "types": "./dist/worker-entry.d.ts",
+      "import": "./dist/worker-entry.js",
       "default": "./dist/worker-entry.js"
     },
     "./compact": {

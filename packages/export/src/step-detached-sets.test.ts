@@ -98,8 +98,8 @@ describe('shared namesakes (#13829)', () => {
     expect(extractPropertiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([good]);
   });
 
-  it('exports selective detaches of empty set names (#13912)', async () => {
-    const { view, write } = await fixture(source.replaceAll('Pset_WallCommon', '').replaceAll('Qto_WallBaseQuantities', ''));
+  it.each(["''", '$'])('exports selective detaches of empty set names encoded as %s (#13912)', async token => {
+    const { view, write } = await fixture(source.replaceAll("'Pset_WallCommon'", token).replaceAll("'Qto_WallBaseQuantities'", token));
     view.deletePropertySet(1, '', { globalId: junk });
     view.deleteQuantitySet(1, '', { globalId: qJunk });
     const result = await parse(write());

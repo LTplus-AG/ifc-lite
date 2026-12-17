@@ -506,12 +506,32 @@ const release = workflow('release.yml');
 const nightlyJob = release.jobs.nightly;
 const step = (name) => nightlyJob.steps.find((s) => s.name === name);
 
+test('#13830 denied manual runs fail before checkout instead of skipping the route job', () => {
+  const { route } = release.jobs;
+  assert.equal(route.if, undefined);
+  const [guard, checkout] = route.steps;
+  assert.match(checkout.uses, /^actions\/checkout@/);
+  assert.equal(guard.if, undefined);
+  assert.equal(guard['continue-on-error'], undefined);
+  const run = (env) => spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], { env, encoding: 'utf8' });
+  const owner = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_ACTOR: 'louistrue',
+    GITHUB_ACTOR_ID: '78563314', GITHUB_TRIGGERING_ACTOR: 'louistrue' };
+  for (const key of ['GITHUB_ACTOR', 'GITHUB_ACTOR_ID', 'GITHUB_TRIGGERING_ACTOR']) {
+    for (const value of ['other', '']) {
+      const denied = run({ ...owner, [key]: value });
+      assert.equal(denied.status, 1, key);
+      assert.match(denied.stderr, /::error::/);
+    }
+  }
+  assert.equal(run(owner).status, 0);
+  for (const event of ['push', 'schedule']) assert.equal(run({ GITHUB_EVENT_NAME: event }).status, 0);
+});
+
 test('WIRING: the nightly runs in release.yml, in release-publish, on schedule and dispatch only', () => {
   assert.ok(release.on.schedule?.length === 1, 'one nightly cron');
   assert.equal(release.on.workflow_dispatch.inputs.dry_run.type, 'boolean');
   assert.deepEqual(release.on.push.branches, ['main']);
   // npm trusted publishing matches on this file and this environment.
-  assert.equal(release.jobs.route.if, "github.event_name != 'workflow_dispatch' || (github.actor == 'louistrue' && github.actor_id == '78563314' && github.triggering_actor == 'louistrue')");
   assert.equal(nightlyJob.environment, 'release-publish');
   assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', checks: 'read', 'id-token': 'write' });
   assert.equal(nightlyJob.if, "needs.route.outputs.mode == 'nightly' && github.ref == 'refs/heads/main'");

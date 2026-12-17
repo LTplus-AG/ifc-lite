@@ -122,7 +122,7 @@ export async function approveFlowHosts(doc: FlowDocument, signal: AbortSignal, c
   }
   const approved = new Map<string, Capability>();
   for (const cap of requests) {
-    const host = cap.target?.raw;
+    const host = cap.target?.raw.toLowerCase();
     if (!host || !confirm) throw new Error('Flow network access requires viewer approval.');
     if (approved.has(host)) continue;
     signal.throwIfAborted();

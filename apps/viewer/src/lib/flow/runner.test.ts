@@ -12,6 +12,7 @@
 
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
+import { fixtureModel } from '@/test/store-fixture';
 import { openFlowSample } from '@/test/flow-sample-fixture';
 import { useViewerStore } from '@/store';
 import { NativeFlowRunner } from './native-runner.js';
@@ -82,6 +83,22 @@ describe('viewer Flow network approval (#13715)', () => {
       controller.abort();
       return true;
     }), { name: 'AbortError' });
+  });
+
+  it('stops a panel run if the active model changes during host approval', async t => {
+    const model = await openFlowSample();
+    const { models, activeModelId } = useViewerStore.getState();
+    t.after(() => useViewerStore.setState({ models, activeModelId }));
+    useViewerStore.setState({ flowDoc: request, models: new Map(models).set('other', fixtureModel('other')) });
+    const http = t.mock.method(globalThis, 'fetch', async () => new Response('unexpected'));
+    const runner = new NativeFlowRunner(model.bim, async () => assert.fail('no additional models'), async () => {
+      useViewerStore.setState({ activeModelId: 'other' });
+      return true;
+    });
+    const outcome = await runner.run();
+    assert.equal(outcome.state, 'failed');
+    assert.match(outcome.error ?? '', /default model changed during network approval/);
+    assert.equal(http.mock.callCount(), 0);
   });
 
   it('requires a fresh exact host approval on every run and never prompts for wildcards', async t => {

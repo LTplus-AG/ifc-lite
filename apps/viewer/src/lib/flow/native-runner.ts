@@ -100,9 +100,9 @@ export class NativeFlowRunner {
     // ...and the session it started in is still the one on screen: a drained
     // run must not land its result or its AbortError in the next session (A2).
     const owned = (): boolean => stillOpen() && guard.isCurrent();
-    const { resume, expectedDefaultModelId } = options;
-    const defaultModelChanged = () =>
-      expectedDefaultModelId !== undefined && useViewerStore.getState().activeModelId !== expectedDefaultModelId;
+    // Panel runs omit the explicit expectation. Keep their tracking pin and execution model aligned.
+    const { resume, expectedDefaultModelId = activeModelId } = options;
+    const defaultModelChanged = () => useViewerStore.getState().activeModelId !== expectedDefaultModelId;
     let finalized: FlowCheckpoint | null = null, paused: FlowCheckpoint | null = null, finalizeFailed = false;
     let claimed: FlowCheckpoint | null = null, terminal: RunResult | null = null, failure: string | null = null;
     try {

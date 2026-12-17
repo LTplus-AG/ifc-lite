@@ -13,6 +13,12 @@ function p(raw: string) {
 }
 
 describe('diffCapabilities', () => {
+  it('keeps DNS case changes out of re-consent (#13715)', () => {
+    const diff = diffCapabilities([p('network.fetch:API.example.COM')], [p('network.fetch:api.example.com')]);
+    expect(diff.unchanged).toHaveLength(1);
+    expect(requiresReconsent(diff)).toBe(false);
+  });
+
   it('empty diff for identical sets', () => {
     const set = [p('model.read'), p('viewer.read')];
     const d = diffCapabilities(set, set);

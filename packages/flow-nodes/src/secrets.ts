@@ -36,7 +36,7 @@
  */
 
 import { referencedSecrets, replaceSecretRefs, type FlowDocument, type FlowNode } from '@ifc-lite/flow';
-import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
+import { matchCapability, parseCapabilities, type Capability } from '@ifc-lite/extensions';
 
 export { referencedSecrets };
 
@@ -81,7 +81,7 @@ export function isExactExternalCapability(cap: Capability): boolean {
  */
 export function missingExternalGrants(requested: readonly Capability[], granted: readonly Capability[]): Capability[] {
   return requested.filter((cap) => isExternalCapability(cap)
-    && !granted.some((grant) => isExactExternalCapability(grant) && grant.scope === cap.scope && grant.target?.raw === cap.target?.raw));
+    && !granted.some((grant) => isExactExternalCapability(grant) && matchCapability(grant, cap)));
 }
 
 /** Every `secret:NAME` the graph's capabilities declare (from `secret.read:<NAME>` grants). */

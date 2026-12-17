@@ -4,6 +4,36 @@
 
 import { inflateSync } from 'node:zlib';
 
+// jsPDF may put a nested /DecodeParms dictionary after /Length. Track
+// each dictionary separately so its entries cannot change the outer size.
+function* streamBodies(raw: string) {
+  const lengths: (number | undefined)[] = [];
+  const tokens = /<<|>>(?:\s*stream\r?\n)?|\/Length\s+(\d+)(?=\s*(?:\/|>>))|%[^\r\n]*|<[\da-fA-F\s]*>|\(/g;
+  for (let token = tokens.exec(raw); token; token = tokens.exec(raw)) {
+    if (token[0] === '(') {
+      // Literal strings may contain delimiters and escaped parentheses.
+      let depth = 1;
+      while (depth && tokens.lastIndex < raw.length) {
+        const c = raw[tokens.lastIndex++];
+        if (c === '\\') tokens.lastIndex++;
+        else if (c === '(') depth++;
+        else if (c === ')') depth--;
+      }
+    } else if (token[0] === '<<') lengths.push(undefined);
+    else if (token[0].startsWith('>>')) {
+      const length = lengths.pop();
+      if (token[0] === '>>') continue;
+      const start = tokens.lastIndex;
+      const end = length === undefined ? raw.indexOf('\nendstream', start) : start + length;
+      if (end < start || !(raw.startsWith('\nendstream', end) || raw.startsWith('\r\nendstream', end))) continue;
+      tokens.lastIndex = end;
+      yield { start, end };
+    } else if (token[1] && lengths.length) {
+      lengths[lengths.length - 1] = Number(token[1]);
+    }
+  }
+}
+
 /**
  * A PDF as latin1 text with every Flate-compressed stream replaced by its
  * inflated content, so tests can read operators (`m`, `l`, `S`, `w`, `Tj`) off
@@ -12,11 +42,18 @@ import { inflateSync } from 'node:zlib';
  */
 export function pdfPlainText(bytes: Uint8Array): string {
   const raw = Buffer.from(bytes).toString('latin1');
-  return raw.replace(/stream\r?\n([\s\S]*?)\r?\nendstream/g, (whole, body: string) => {
+  // jsPDF writes a direct byte length. Latin1 maps each byte to one code
+  // unit, including a final checksum byte that happens to be CR (#13963).
+  let result = '';
+  let copied = 0;
+  for (const { start, end } of streamBodies(raw)) {
     try {
-      return `stream\n${inflateSync(Buffer.from(body, 'latin1')).toString('latin1')}\nendstream`;
+      const text = inflateSync(bytes.subarray(start, end)).toString('latin1');
+      result += raw.slice(copied, start) + text;
+      copied = end;
     } catch {
-      return whole;
+      // swallow-ok: leave non-Flate data in the original byte range.
     }
-  });
+  }
+  return result + raw.slice(copied);
 }

@@ -8,6 +8,38 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Main-thread WASM streaming holds the source once (#13914, closed)
+
+**Rejected: holding the source file in wasm across the main-thread stream's
+batches, instead of letting wasm-bindgen copy it per call, cannot be made to
+never fail where the per-call copy fits.** The gain was real but small: a few
+per cent on a 169 MB model, nothing at 34-68 MB, byte-identical output, on the
+fallback path used without workers or SharedArrayBuffer. PR #14027 has the
+A/B figures and every review round.
+
+Lessons:
+
+- **A held file costs heap while its stream is suspended.** The per-call copy
+  is freed before each yield, so between batches base has no file in wasm. A
+  held one is there whenever any other load runs.
+- **Hold one copy, never two.** Holding the file while the pre-pass marshalled
+  its own copy needed both at once. A pre-pass over the held file
+  (`buildPrePassOnceFromSource`) fixed that for one stream.
+- **JS-side rules cannot bound the heap.** A registry of holders missed a third
+  stream and every direct call, and no headroom factor bounds what the next
+  load allocates.
+- **Eviction does not restore the heap either.** An allocator that drops held
+  files when an allocation fails and then retries still failed where base
+  fitted. Two holders sit in two regions; base's transient copies reuse one.
+  Freeing both leaves interior holes, not the contiguous space base had.
+- **Ownership comes first.** `getApi()` shares one `IfcAPI`, so other loads
+  and direct calls can replace, clear or reuse its source, index and finishes
+  between batches. A holder needs an identity for its own file, not just a
+  content generation, and must never take a file it did not install.
+- **Where holding pays:** the geometry workers already hold one copy each
+  (`setSourceBytes`), each in its own worker's wasm heap. The main-thread
+  fallback shares one heap with every load, so it keeps the per-call copy.
+
 ## Local STEP streaming (#13165)
 
 The exact engine streams standalone local STEP files at the whole-source

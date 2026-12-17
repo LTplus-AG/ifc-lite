@@ -9,19 +9,23 @@ use std::sync::{
     Arc,
 };
 
+enum CacheEntryOrigin {
+    Span(usize, usize, Box<[u8]>),
+    Override,
+}
+
 /// A cache produced by a decoder. Entries and authority cannot be supplied
 /// independently. Moving a worker cache moves only a map header and Arc.
 pub struct SourceCache<T> {
     source: Option<Arc<SourceBundle>>,
     revision: u64,
     entries: FxHashMap<u32, T>,
-    /// Span provenance for `SourceCache<Arc<DecodedEntity>>` (empty for point
-    /// and placement caches, and empty on unrevoked `SourceBundle` transfers
-    /// whose entries are authenticated canonical by the shared bundle).
-    /// Otherwise entries present in `entries` and `spans` carry their
-    /// originating byte span so the receiver revalidates them against its own
-    /// index; entries absent from `spans` were installed via `inject_shared_cache`.
-    spans: FxHashMap<u32, (usize, usize)>,
+    /// Per-entry provenance for `SourceCache<Arc<DecodedEntity>>` (empty for
+    /// point/placement caches and unrevoked `SourceBundle` transfers whose
+    /// entries are authenticated canonical by the shared bundle).
+    /// Span-backed entries store `(start, end, exact_source_bytes)` so unbound
+    /// receivers verify both span match and source-byte identity before import.
+    origins: FxHashMap<u32, CacheEntryOrigin>,
 }
 impl<T> Default for SourceCache<T> {
     fn default() -> Self {
@@ -29,7 +33,7 @@ impl<T> Default for SourceCache<T> {
             source: None,
             revision: 0,
             entries: Default::default(),
-            spans: Default::default(),
+            origins: Default::default(),
         }
     }
 }
@@ -112,7 +116,7 @@ impl EntityDecoder<'_> {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
             entries: self.take_point_cache(),
-            spans: Default::default(),
+            origins: Default::default(),
         }
     }
     /// False leaves this decoder unchanged; the foreign cache is not installed.
@@ -130,7 +134,7 @@ impl EntityDecoder<'_> {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
             entries: self.take_placement_transform_cache(),
-            spans: Default::default(),
+            origins: Default::default(),
         }
     }
     /// The memo writer retains its documented canonical-transform precondition;
@@ -147,29 +151,33 @@ impl EntityDecoder<'_> {
     pub fn drain_source_cache(&mut self) -> SourceCache<Arc<DecodedEntity>> {
         let source = self.source_bundle.clone();
         let revision = self.cache_revision;
-        let spans = if (source.is_some() && revision == 0) || self.cache.is_empty() {
+        let origins = if (source.is_some() && revision == 0) || self.cache.is_empty() {
             FxHashMap::default()
-        } else if let Some(index) = self.entity_index.as_ref() {
+        } else {
             let mut out = FxHashMap::with_capacity_and_hasher(self.cache.len(), Default::default());
             for &id in self.cache.keys() {
-                if !self.is_injected_override(id) {
-                    if let Some(span) = index.lookup(id) {
-                        out.insert(id, span);
+                if self.is_injected_override(id) {
+                    out.insert(id, CacheEntryOrigin::Override);
+                    continue;
+                }
+                let span = self
+                    .entity_index
+                    .as_ref()
+                    .and_then(|index| index.lookup(id))
+                    .or_else(|| self.unverified_span(id));
+                if let Some((start, end)) = span {
+                    if let Some(bytes) = self.content.get(start..end) {
+                        out.insert(id, CacheEntryOrigin::Span(start, end, bytes.into()));
                     }
                 }
             }
             out
-        } else {
-            self.cache_provenance
-                .as_mut()
-                .map(|prov| std::mem::take(&mut prov.unverified_spans))
-                .unwrap_or_default()
         };
         SourceCache {
             source,
             revision,
             entries: self.drain_cache(),
-            spans,
+            origins,
         }
     }
     /// Share canonically prewarmed records without a source/index scan. The
@@ -196,39 +204,46 @@ impl EntityDecoder<'_> {
             return true;
         }
         for (&id, entity) in &cache.entries {
-            if let Some(&(start, end)) = cache.spans.get(&id) {
-                // Never overwrite an already-installed spanless override.
-                if self.is_injected_override(id) {
-                    continue;
-                }
-                if let Some(index) = self.entity_index.as_ref() {
-                    // Only import span-backed entries that match this decoder's
-                    // canonical index; noncanonical earlier duplicates are skipped.
-                    if index.lookup(id) == Some((start, end)) {
-                        self.cache.insert(id, Arc::clone(entity));
+            match cache.origins.get(&id) {
+                Some(CacheEntryOrigin::Span(start, end, bytes)) => {
+                    // Never overwrite an already-installed spanless override, and
+                    // verify both span and exact source bytes before admitting an
+                    // unbound entry so foreign sources with matching offsets cannot
+                    // poison the receiver (#13690).
+                    if self.is_injected_override(id)
+                        || self.content.get(*start..*end) != Some(bytes.as_ref())
+                    {
+                        continue;
                     }
-                } else {
-                    let should_cache = match self.unverified_span(id) {
-                        None => true,
-                        Some((existing_start, _)) => start > existing_start,
-                    };
-                    if should_cache {
-                        self.cache.insert(id, Arc::clone(entity));
-                        self.cache_provenance
-                            .get_or_insert_with(Default::default)
-                            .unverified_spans
-                            .insert(id, (start, end));
+                    if let Some(index) = self.entity_index.as_ref() {
+                        if index.lookup(id) == Some((*start, *end)) {
+                            self.cache.insert(id, Arc::clone(entity));
+                        }
+                    } else {
+                        let should_cache = match self.unverified_span(id) {
+                            None => true,
+                            Some((existing_start, _)) => *start > existing_start,
+                        };
+                        if should_cache {
+                            self.cache.insert(id, Arc::clone(entity));
+                            self.cache_provenance
+                                .get_or_insert_with(Default::default)
+                                .unverified_spans
+                                .insert(id, (*start, *end));
+                        }
                     }
                 }
-            } else {
-                // Genuinely spanless override (installed via `inject_shared_cache`
-                // on the donor): preserve spanless authority on the receiver.
-                self.cache.insert(id, Arc::clone(entity));
-                let prov = self.cache_provenance.get_or_insert_with(Default::default);
-                prov.injected_ids.insert(id);
-                if !prov.unverified_spans.is_empty() {
-                    prov.unverified_spans.remove(&id);
+                Some(CacheEntryOrigin::Override) => {
+                    // Genuinely spanless override (installed via `inject_shared_cache`
+                    // on the donor): preserve spanless authority on the receiver.
+                    self.cache.insert(id, Arc::clone(entity));
+                    let prov = self.cache_provenance.get_or_insert_with(Default::default);
+                    prov.injected_ids.insert(id);
+                    if !prov.unverified_spans.is_empty() {
+                        prov.unverified_spans.remove(&id);
+                    }
                 }
+                None => {}
             }
         }
         true

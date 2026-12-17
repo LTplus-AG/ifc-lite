@@ -231,7 +231,7 @@ impl<'a> EntityDecoder<'a> {
             return; // Already built
         }
         self.entity_index = Some(EntityIndexStore::Hash(Arc::new(build_entity_index(self.content))));
-        self.reconcile_cache_on_index_change(None);
+        self.invalidate_on_lazy_index_build();
     }
 
     /// Decode the entity in `[start, end)` **without** touching the cache.
@@ -304,7 +304,8 @@ impl<'a> EntityDecoder<'a> {
         }
     }
 
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline)]
     fn decode_by_id_indexed(&mut self, entity_id: u32) -> Result<DecodedEntity> {
         // Every entry in `self.cache` is guaranteed canonical for
         // `entity_index` or an explicit injected override. Holding the entry

@@ -307,3 +307,40 @@ fn unbound_source_cache_transfer_preserves_span_provenance_and_strict_refusal_13
         Err(crate::Error::UnrepresentableReal(1))
     ));
 }
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fkmh5`): matching byte offsets alone
+/// cannot establish source identity on an unbound transfer; a foreign donor's
+/// `#1=IFCWALL();` must not poison an indexed or unindexed receiver's
+/// `#1=IFCBEAM();` at the exact same offsets.
+#[test]
+fn unbound_source_cache_transfer_rejects_foreign_bytes_with_identical_offsets_13690() {
+    let wall_bytes = b"DATA;#1=IFCWALL();";
+    let beam_bytes = b"DATA;#1=IFCBEAM();";
+    assert_eq!(wall_bytes.len(), beam_bytes.len());
+
+    let (_, _, wall_s, wall_e) = EntityScanner::new(wall_bytes).next_entity().unwrap();
+    let (_, _, beam_s, beam_e) = EntityScanner::new(beam_bytes).next_entity().unwrap();
+    assert_eq!((wall_s, wall_e), (beam_s, beam_e));
+
+    let mut donor = EntityDecoder::new(wall_bytes);
+    assert_eq!(donor.decode_at(wall_s, wall_e).unwrap().ifc_type.as_str(), "IFCWALL");
+    let cache = donor.drain_source_cache();
+
+    // Indexed receiver over different bytes at identical offsets.
+    let mut indexed_receiver = EntityDecoder::with_index(beam_bytes, crate::build_entity_index(beam_bytes));
+    assert!(indexed_receiver.inject_source_cache(&cache));
+    assert_eq!(indexed_receiver.cache_size(), 0);
+    assert_eq!(indexed_receiver.decode_by_id(1).unwrap().ifc_type.as_str(), "IFCBEAM");
+
+    // Unindexed receiver over different bytes at identical offsets.
+    let mut unindexed_receiver = EntityDecoder::new(beam_bytes);
+    assert!(unindexed_receiver.inject_source_cache(&cache));
+    assert_eq!(unindexed_receiver.cache_size(), 0);
+    assert_eq!(unindexed_receiver.decode_by_id(1).unwrap().ifc_type.as_str(), "IFCBEAM");
+
+    // Same-source unbound transfer with matching bytes still warms the cache.
+    let mut same_receiver = EntityDecoder::with_index(wall_bytes, crate::build_entity_index(wall_bytes));
+    assert!(same_receiver.inject_source_cache(&cache));
+    assert_eq!(same_receiver.cache_size(), 1);
+    assert_eq!(same_receiver.decode_by_id(1).unwrap().ifc_type.as_str(), "IFCWALL");
+}

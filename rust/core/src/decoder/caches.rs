@@ -130,6 +130,27 @@ impl EntityDecoder<'_> {
         self.drop_provenance_if_empty();
     }
 
+    /// Reconcile cached entities and clear derived memos that may have been
+    /// populated from earlier duplicate spans before lazy `build_index()`.
+    /// Preserves `point_cache`, which cannot be populated before an index
+    /// exists except via explicit worker cache hoisting (`set_point_cache`).
+    #[inline]
+    pub(crate) fn invalidate_on_lazy_index_build(&mut self) {
+        if self.cache.is_empty()
+            && self.cache_provenance.is_none()
+            && self.placement_transform_cache.is_empty()
+            && self.linear_basis_cache.is_empty()
+            && self.project_id_cache.is_none()
+            && self.length_unit_scale_cache.is_none()
+            && self.plane_angle_to_radians_cache.is_none()
+            && self.styled_item_index.get().is_none()
+            && self.representation_contexts.is_empty()
+        {
+            return;
+        }
+        self.invalidate_on_index_change_slow(None, false);
+    }
+
     /// Reconcile cached entities and clear id-keyed point, placement,
     /// linear-basis, project/unit-scale, and local styled-item memos that may
     /// reference replaced spans.
@@ -148,26 +169,31 @@ impl EntityDecoder<'_> {
             && self.length_unit_scale_cache.is_none()
             && self.plane_angle_to_radians_cache.is_none()
             && self.styled_item_index.get().is_none()
+            && self.representation_contexts.is_empty()
         {
             return;
         }
-        self.invalidate_on_index_replace_slow(prev_index);
+        self.invalidate_on_index_change_slow(prev_index, true);
     }
 
     #[cold]
     #[inline(never)]
-    fn invalidate_on_index_replace_slow(
+    fn invalidate_on_index_change_slow(
         &mut self,
         prev_index: Option<EntityIndexStore>,
+        clear_point_cache: bool,
     ) {
         self.reconcile_cache_on_index_change(prev_index);
-        self.point_cache.clear();
+        if clear_point_cache {
+            self.point_cache.clear();
+        }
         self.placement_transform_cache.clear();
         self.linear_basis_cache.clear();
         self.project_id_cache = None;
         self.length_unit_scale_cache = None;
         self.plane_angle_to_radians_cache = None;
         self.styled_item_index = std::sync::OnceLock::new();
+        self.clear_derived_state();
     }
 
     /// Drain the populated cache out of this decoder for sharing across

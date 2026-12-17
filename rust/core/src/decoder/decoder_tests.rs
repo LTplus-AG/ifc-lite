@@ -1579,3 +1579,45 @@ fn injected_override_does_not_bypass_invalid_or_duplicate_spans_13690() {
         "decode_and_cache must refuse an out-of-bounds span even if it matches the index"
     );
 }
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fkmj8`): lazy `build_index()` must
+/// invalidate placement and linear-basis memos populated from earlier duplicate
+/// spans before the first ID lookup builds the canonical index.
+#[test]
+fn lazy_build_index_invalidates_derived_memos_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCCARTESIANPOINT((1.,0.,0.));\n",
+        "#1=IFCCARTESIANPOINT((9.,0.,0.));\n",
+        "#2=IFCLOCALPLACEMENT($,#3);\n",
+        "#2=IFCLOCALPLACEMENT($,#4);\n",
+        "#3=IFCAXIS2PLACEMENT3D(#1,$,$);\n",
+        "#4=IFCAXIS2PLACEMENT3D(#1,$,$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, p1_s, p1_e) = scanner.next_entity().unwrap();
+    let _ = scanner.next_entity().unwrap();
+    let (_, _, plc1_s, plc1_e) = scanner.next_entity().unwrap();
+
+    let mut decoder = EntityDecoder::new(CONTENT);
+    // Warm earlier duplicate #1 and #2 via explicit spans before lazy index build.
+    assert_eq!(decoder.decode_at(p1_s, p1_e).unwrap().id, 1);
+    assert_eq!(decoder.decode_at(plc1_s, plc1_e).unwrap().id, 2);
+    decoder.cache_placement_transform(2, [1.0; 16]);
+    decoder.cache_linear_basis(2, Arc::new(42u32));
+    assert_eq!(decoder.get_placement_transform_cached(2), Some([1.0; 16]));
+    assert!(decoder.get_linear_basis_cached(2).is_some());
+
+    // First ID lookup triggers lazy `build_index()`, switching #2 to its last
+    // occurrence and clearing derived placement/linear-basis memos.
+    let canonical_plc = decoder.decode_by_id(2).unwrap();
+    assert_eq!(canonical_plc.get_ref(1), Some(4));
+    assert_eq!(
+        decoder.get_placement_transform_cached(2),
+        None,
+        "lazy build_index must invalidate pre-index placement transform memo"
+    );
+    assert!(
+        decoder.get_linear_basis_cached(2).is_none(),
+        "lazy build_index must invalidate pre-index linear basis memo"
+    );
+}

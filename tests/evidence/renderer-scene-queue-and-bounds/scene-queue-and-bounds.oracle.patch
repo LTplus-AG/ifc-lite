@@ -1,0 +1,9 @@
+--- a/packages/renderer/src/scene-queue-and-bounds.ts
++++ b/packages/renderer/src/scene-queue-and-bounds.ts
+@@ -106,5 +106,5 @@ export function getSceneBounds(
+ ): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
+   const base = scene.geometryReleased
+-    ? null
++    ? bridge.deps.unionOfBoxes(scene.boundingBoxes.values())
+     : bridge.deps.worldAabbOfPieceLists(scene.meshDataMap.values());
+   return bridge.gpuBatches.unionSceneBounds(base);

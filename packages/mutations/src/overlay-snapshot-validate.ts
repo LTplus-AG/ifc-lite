@@ -17,6 +17,7 @@ function optionalEnum(value: unknown): void { if (value !== undefined) id(value,
 function detached(value: unknown): void {
   const row = record(value);
   text(row.name); text(row.globalId);
+  if (row.expressId !== undefined) id(row.expressId);
   if (!row.globalId.trim() || (row.kind !== 'property' && row.kind !== 'quantity')) throw new TypeError('Invalid detached set.');
 }
 function edit(value: unknown): void {
@@ -79,6 +80,7 @@ function journal(value: unknown): void {
   const ids = new Set<string>();
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
+    if (row.setExpressId !== undefined) id(row.setExpressId);
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');
     ids.add(row.id);
   }

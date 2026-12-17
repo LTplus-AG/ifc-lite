@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
 const source = `ISO-10303-21;
@@ -150,6 +150,56 @@ describe('shared namesakes (#13829)', () => {
     for (const sets of [view.getQuantitiesForEntity(2), extractQuantitiesOnDemand(result, 2)]) {
       expect(sets).toMatchObject([retained, { name, globalId, quantities: [{ name: 'Length', value: 0 }] }]);
     }
+  });
+
+  it.each([false, true])('pins the selected records across rename, detach and GlobalId edit (reuse=%s, #13912)', async reuse => {
+    const { view, store, write } = await fixture();
+    const configure = (target: MutablePropertyView) => {
+      target.setOnDemandExtractor((id, current, owner) => extractPropertiesOnDemand(store, id, current, owner));
+      target.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, current));
+    };
+    configure(view);
+    view.setAttribute(32, 'Name', 'Renamed');
+    view.setAttribute(51, 'Name', 'Measured');
+    const prop = view.deletePropertySet(1, 'Renamed', { globalId: junk });
+    const qty = view.deleteQuantitySet(1, 'Measured', { globalId: qJunk });
+    const changed = '1NNNNNNNNNNNNNNNNNNNNN', measured = '1OOOOOOOOOOOOOOOOOOOOO';
+    view.setPositionalAttribute(32, 0, changed);
+    view.setPositionalAttribute(51, 0, measured);
+    if (reuse) {
+      view.setAttribute(12, 'Name', 'Renamed');
+      view.setPositionalAttribute(12, 0, junk);
+      view.setAttribute(41, 'Name', 'Measured');
+      view.setPositionalAttribute(41, 0, qJunk);
+    }
+    const property = { globalId: reuse ? junk : good, properties: [{ value: 'EI60' }, { value: 200 }] };
+    const quantity = { globalId: reuse ? qJunk : qGood, quantities: [{ value: 2 }] };
+    const check = (target: MutablePropertyView) => {
+      expect(target.getForEntity(1)).toMatchObject([property]);
+      expect(target.getQuantitiesForEntity(1)).toMatchObject([quantity]);
+    };
+    check(view);
+    const replay = new MutablePropertyView(null, 'test');
+    replay.importMutations(view.exportMutations());
+    configure(replay);
+    check(replay);
+    const options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) };
+    const restored = new MutablePropertyView(null, 'test');
+    restoreOverlay(restored, snapshotOverlay(view, options), options);
+    configure(restored);
+    check(restored);
+    view.restoreSetOverlay(prop.setOverlay!.before);
+    view.restoreSetOverlay(qty.setOverlay!.before);
+    expect(view.getForEntity(1)).toHaveLength(2);
+    expect(view.getQuantitiesForEntity(1)).toHaveLength(2);
+    view.restoreSetOverlay(prop.setOverlay!.after);
+    view.restoreSetOverlay(qty.setOverlay!.after);
+    check(view);
+    const result = await parse(write());
+    expect(extractPropertiesOnDemand(result, 1)).toMatchObject([property]);
+    expect(extractQuantitiesOnDemand(result, 1)).toMatchObject([quantity]);
+    expect(extractPropertiesOnDemand(result, 2)).toMatchObject([property, { name: 'Renamed', globalId: changed }]);
+    expect(extractQuantitiesOnDemand(result, 2)).toMatchObject([quantity, { name: 'Measured', globalId: measured }]);
   });
 
   it('matches the edited identity when a live extractor observes a native rename first', async () => {

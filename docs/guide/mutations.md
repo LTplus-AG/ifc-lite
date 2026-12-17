@@ -87,7 +87,11 @@ Undo removes the selector from the replayable mutations while retaining its undo
 history. Predefined property sets remain read-only.
 
 The journal and effective changes expose the selected identifier as
-`setGlobalId`. Use a full STEP export for this operation. Name-based layer
+`setGlobalId`. When the extractor exposes a unique native record, `setExpressId`
+binds the selection to that record in the source model. Editing its Name or
+GlobalId later leaves it detached even if another set takes the old values.
+Readers without native record IDs rely on the selector and cannot follow
+arbitrary identity edits. Use a full STEP export for this operation. Name-based layer
 components cannot express a selective removal, so `changeSetToOps` rejects it.
 
 ### Changing a property's declared IFC type

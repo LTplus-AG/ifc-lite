@@ -11,11 +11,8 @@
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs
 14 rust/geometry/src/processors/texture/mod.rs
-10 rust/geometry/src/profiles/curves_2d.rs
 8 rust/geometry/src/profiles/curves_3d.rs
-4 rust/geometry/src/profiles/directrix.rs
 16 rust/geometry/src/profiles/mod.rs
-1 rust/geometry/src/profiles/placement.rs
 2 rust/geometry/src/profiles/regions.rs
 4 rust/geometry/src/router/annotation.rs
 2 rust/geometry/src/router/instancing.rs

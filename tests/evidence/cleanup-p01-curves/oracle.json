@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reading SelfIntersect instead of Segments loses the explicit path through the point list and rejects curves with omitted segments (#13373).",
+  "key": "rust/geometry/src/profiles/curves_2d/indexed.rs",
+  "mutation": "tests/evidence/cleanup-p01-curves/indexed-order.oracle.patch",
+  "test": "rust/geometry/src/profiles/leaf_reader_tests.rs"
+}

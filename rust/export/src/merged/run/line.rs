@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use super::super::guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidRecord};
-use super::super::line_edit::{self, rewrite_refs, LineDecision};
+use super::super::line_edit::{self, LineDecision};
 use super::super::plan::{self, ModelIndex, ModelPlan};
 use super::super::MergedStats;
 use super::{MergeRun, MergeSetup};
@@ -55,11 +55,12 @@ impl<'r> MergeRun<'r> {
         setup: &'r MergeSetup<'_, '_>,
         pass: &mut ModelPass<'_, 'r>,
         id: u32,
-        out: &mut String,
+        out: &mut super::super::output::Body<'r>,
         stats: &mut MergedStats,
     ) -> Result<(), UnrepresentedEntityError> {
         let (schema, offset, index) = (setup.schema, self.offset, pass.index);
         let Some(bytes) = index.line_bytes(id) else { return Ok(()) };
+        let source = bytes;
         let source_text = pass.preserve_latin1.then(|| crate::schema_typed_properties::source_text(bytes, true));
         let bytes = source_text.as_deref().map_or(bytes, str::as_bytes);
         // A dropped container is never written, and any line naming one is
@@ -86,11 +87,7 @@ impl<'r> MergeRun<'r> {
         }
         let bytes: &[u8] = pruned.as_deref().map_or(bytes, str::as_bytes);
         let plan = pass.plan;
-        let remapped = if offset == 0 && plan.shared_remap.is_empty() {
-            String::from_utf8_lossy(bytes).into_owned()
-        } else {
-            rewrite_refs(bytes, offset, &|n| plan.shared_remap.get(&n).copied())
-        };
+        let remapped = super::super::output::renumber(bytes, offset, &plan.shared_remap).into_owned();
         let final_text = if pass.converting {
             // Pass the remapped id so a proxy that needs a generated GlobalId
             // has a distinct seed even when two models share the same local id.
@@ -127,8 +124,12 @@ impl<'r> MergeRun<'r> {
         let final_text = self.reconcile_guid(setup, pass, id, ty, final_text);
 
         self.upgrade.note(pass.upgrading, schema, ty, id.saturating_add(offset), &final_text);
-        out.push_str(&final_text);
-        out.push('\n');
+        // claim can narrow a relationship, and reconcile_guid can restamp
+        // a root. Plain geometry needs no second comparison or owned copy.
+        let may_change = pass.converting || pruned.is_some() || source_text.is_some()
+            || plan.local_guids.contains_key(&id) || !super::single_parents::rules_of(ty, crate::schema_convert::canon(schema)).is_empty();
+        let changed = may_change && super::super::output::renumber(source, offset, &plan.shared_remap) != final_text;
+        out.push(source, changed.then_some(final_text));
         stats.written += 1;
         Ok(())
     }

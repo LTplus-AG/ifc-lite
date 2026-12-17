@@ -113,7 +113,7 @@ pub(super) fn push_merge_warnings(
 #[derive(Default)]
 pub(super) struct MergedUpgrade {
     pub(super) omitted: std::collections::HashSet<u32>,
-    varying: std::collections::HashSet<u32>,
+    pub(super) varying: std::collections::HashSet<u32>,
 }
 
 impl MergedUpgrade {

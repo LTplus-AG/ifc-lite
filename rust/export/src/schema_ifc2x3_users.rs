@@ -51,10 +51,15 @@ pub(crate) fn users<T: AsRef<[u8]>>(chunks: &[T]) -> Users {
     // Read as [`text_of`] reads the joined section: one char per byte
     // throughout when any of it is not UTF-8, which moves every offset after.
     let widen = chunks.iter().any(|chunk| std::str::from_utf8(chunk.as_ref()).is_err());
+    users_from_records(|visit| each_rec(chunks, widen, visit))
+}
+
+/// Same two passes over replayable UTF-8 records in the merged exporter.
+pub(crate) fn users_from_records(mut scan: impl FnMut(&mut dyn FnMut(Rec<'_>))) -> Users {
     let mut found = Users::default();
     let mut placements = HashSet::new();
     let mut styled = Styled::default();
-    each_rec(chunks, widen, |rec| {
+    scan(&mut |rec| {
         if rec.ty == LOCAL || rec.ty == GRID_PLACEMENT {
             placements.insert(rec.id);
             if rec.ty == GRID_PLACEMENT {
@@ -76,7 +81,7 @@ pub(crate) fn users<T: AsRef<[u8]>>(chunks: &[T]) -> Users {
     }
     // The last record read for each member's id, as `Records::get` finds it.
     let mut kinds: HashMap<u32, Option<bool>> = HashMap::new();
-    each_rec(chunks, widen, |rec| {
+    scan(&mut |rec| {
         if wanted.contains(&rec.id) {
             kinds.insert(rec.id, member_kind(&rec.ty));
         }

@@ -45,7 +45,7 @@ fn summary(count: usize, head: &str, entries: &BTreeSet<String>) -> Option<Strin
 /// occurrence with the copy and the rel that types it, by final id; the model named is the rel's, as a
 /// third model's rel can name the second's copy. `models` is each model's id offset and label, in merge order.
 pub(super) fn kept_apart_warnings(
-    out: &str,
+    chunks: impl IntoIterator<Item = impl AsRef<str>>,
     kept_apart_by_id: &HashMap<u32, String>,
     retyped: &[(u32, u32, u32)],
     models: &[(u32, String)],
@@ -55,22 +55,29 @@ pub(super) fn kept_apart_warnings(
     }
     let (mut names, mut sets_of, mut line_of) = (HashMap::new(), HashMap::<u32, Vec<u32>>::new(), HashMap::new());
     let (mut objects, mut sets) = (Vec::new(), Vec::new());
-    let mut scanner = EntityScanner::new(out);
-    while let Some((id, keyword, start, end)) = scanner.next_entity() {
-        let line = &out[start..end];
-        let Some(record) = StepRecord::parse(line.as_bytes()) else { continue };
-        line_of.insert(id, (keyword, line));
-        if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition) {
-            if let Some(name) = record.attr(slot::IfcRoot::NAME.index()).and_then(decode_step_literal) {
-                names.insert(id, name.into_owned());
+    let occurrences: HashSet<_> = retyped.iter().map(|r| r.0).collect();
+    for chunk in chunks {
+        let out = chunk.as_ref();
+        let mut scanner = EntityScanner::new_at(out.as_bytes(), 0);
+        while let Some((id, keyword, start, end)) = scanner.next_entity() {
+            let line = &out[start..end];
+            let Some(record) = StepRecord::parse(line.as_bytes()) else { continue };
+            let guid = read_leading_guid(line);
+            if guid.is_some() || kept_apart_by_id.contains_key(&id) || occurrences.contains(&id) {
+                line_of.insert(id, (keyword.to_owned(), guid));
             }
-        } else if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES") {
-            // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
-            sets.clear();
-            sets.extend(record.attr(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).into_iter().flat_map(ref_spans).filter_map(|s| s.id));
-            if !sets.is_empty() && record.ref_list_at(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index(), &mut objects).is_some() {
-                for &object in &objects {
-                    sets_of.entry(object).or_default().extend(&sets);
+            if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition) {
+                if let Some(name) = record.attr(slot::IfcRoot::NAME.index()).and_then(decode_step_literal) {
+                    names.insert(id, name.into_owned());
+                }
+            } else if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES") {
+                // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
+                sets.clear();
+                sets.extend(record.attr(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).into_iter().flat_map(ref_spans).filter_map(|s| s.id));
+                if !sets.is_empty() && record.ref_list_at(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index(), &mut objects).is_some() {
+                    for &object in &objects {
+                        sets_of.entry(object).or_default().extend(&sets);
+                    }
                 }
             }
         }
@@ -93,7 +100,7 @@ pub(super) fn kept_apart_warnings(
         named_guids.join(", "),
     );
     let guid = |id: u32| {
-        line_of.get(&id).and_then(|(_, line)| read_leading_guid(line)).unwrap_or_else(|| format!("#{id}"))
+        line_of.get(&id).and_then(|(_, guid)| guid.clone()).unwrap_or_else(|| format!("#{id}"))
     };
     let (mut entries, mut elements) = (BTreeSet::new(), HashSet::new());
     for (&object, sets) in &sets_of {
@@ -176,10 +183,10 @@ impl KeptApart {
     }
 
     /// Merge content warnings: kept-apart records, duplicate sets/types (#12648), and unified container diffs (#12661).
-    pub(in crate::merged) fn warnings(&self, out: &str, retyped: &[(u32, u32, u32)]) -> Vec<String> {
+    pub(in crate::merged) fn warnings(&self, chunks: impl IntoIterator<Item = impl AsRef<str>>, retyped: &[(u32, u32, u32)]) -> Vec<String> {
         let mut out_warnings = Vec::new();
         if !self.by_id.is_empty() {
-            out_warnings.extend(kept_apart_warnings(out, &self.by_id, retyped, &self.models));
+            out_warnings.extend(kept_apart_warnings(chunks, &self.by_id, retyped, &self.models));
         }
         if self.container_diffs_count > 0 {
             let named: Vec<&str> = self.container_diffs.iter().map(String::as_str).collect();

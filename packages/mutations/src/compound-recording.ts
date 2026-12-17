@@ -77,12 +77,18 @@ export function undoRecordedMutationOperations(
       if (record) {
         // A later raw operation must be undone first, never erased by a
         // checkpoint. Matching the current tail establishes this order.
-        const suffix = history.slice(-record.written.length).map(m => m.id);
+        const state = access.capture();
+        // Only hidden detach rows can follow the last visible mutation.
+        // Keep them for redo, outside the checkpoint the inverse validates.
+        const end = state.mutationHistory.findIndex(row => row.id === last.id) + 1;
+        const suffix = state.mutationHistory.slice(Math.max(0, end - record.written.length), end).map(m => m.id);
         if (suffix.length !== record.written.length || suffix.some((id, i) => id !== record.written[i])) {
           throw new Error('Compound history changed; refusing to erase intervening mutations');
         }
-        const state = access.capture();
+        const hidden = state.mutationHistory.slice(end);
+        state.mutationHistory = state.mutationHistory.slice(0, end);
         restoreCompoundInverse(state, record.inverse, record.written.length);
+        for (const row of hidden) state.mutationHistory.push(row);
         access.publish(state);
         consumed.add(record);
         reverted += record.written.length;

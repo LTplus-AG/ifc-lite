@@ -37,12 +37,25 @@ export function restoreDetached(masks: DetachedSets, snapshot: SetOverlaySnapsho
 // Keep the indexed journal intact for undo/redo, but do not replay or publish
 // a selector that has since been undone. The cursor still indexes the journal.
 export function liveJournal(rows: Mutation[], masks: DetachedSets): Mutation[] {
-  return rows.filter(row => {
-    if (row.type !== 'DETACH_PROPERTY_SET' && row.type !== 'DETACH_QUANTITY_SET') return true;
-    const kind = row.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity';
-    return row.psetName !== undefined && row.setGlobalId !== undefined && masks.get(row.entityId)?.has(
-      detachKey({ kind, name: row.psetName, globalId: row.setGlobalId }));
-  });
+  // Work backwards to the operation that established each live mask. A
+  // repeated call already saw the mask, whereas a fresh detach after undo
+  // starts a new sequence. Earlier sequences must stay out of replay.
+  const started = new Set<string>();
+  const live: Mutation[] = [];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
+      const kind = row.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity';
+      const { entityId, psetName: name, setGlobalId: globalId } = row;
+      if (name === undefined || globalId === undefined) continue;
+      const key = detachKey({ kind, name, globalId });
+      const selector = entityId + ':' + key;
+      if (started.has(selector) || !masks.get(entityId)?.has(key)) continue;
+      if (!row.setOverlay?.before.detachedGlobalIds?.includes(globalId)) started.add(selector);
+    }
+    live.push(row);
+  }
+  return live.reverse();
 }
 
 export interface DetachContext {

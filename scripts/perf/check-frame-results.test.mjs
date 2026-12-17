@@ -209,7 +209,7 @@ test('#6975 workflow CLI fails missing and partial evidence and admits full redu
 
 // #13350: a delayed calibration reply can shift every presentation into a
 // skipped slot. Drive the real collector with a deterministic CDP clock.
-async function clockRig(t, replyDelays, present, timestampShift = 0) {
+async function clockRig(t, replyDelays, present, timestampShift = 0, keepOpen = false) {
   const { BeginFrameDriver } = await tsImport('../../tests/benchmark/frames/begin-frame-driver.ts', import.meta.url);
   let now = 1000;
   t.mock.method(process.hrtime, 'bigint', () => BigInt(now * 1e6));
@@ -226,7 +226,7 @@ async function clockRig(t, replyDelays, present, timestampShift = 0) {
   };
   const driver = await BeginFrameDriver.attach({ newCDPSession: async () => cdp }, {
     async evaluate(fn) {
-      if (!String(fn).includes('performance.now')) return records.splice(0);
+      if (!String(fn).includes('performance.now')) return records.splice(0, keepOpen ? records.length - 1 : records.length);
       const sample = now - 900;
       now += replyDelays.shift() ?? 0;
       return sample;
@@ -266,6 +266,21 @@ test('#13694 only idle frames after finalization count, and a late presentation 
   const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 50, maxFrames: 100 });
   assert.equal(frames.length, 100);
   assert.equal(frames[65].page.presents, 1);
+});
+
+test('#13694 a presentation on the last open frame restarts the full idle window', async (t) => {
+  // Like the browser probe, take() only returns records closed by the next rAF.
+  let issued = 0;
+  const driver = await clockRig(t, [1], i => {
+    issued++;
+    return i === 0 || i === 39;
+  }, 0, true);
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => issued >= 10, maxFrames: 70 });
+  assert.equal(frames[39].page.presents, 1);
+  assert.equal(frames.length, 70);
+  assert.ok(frames.slice(40).every(frame => frame.page?.presents === 0));
+  assert.equal(issued, 71, 'only the final closing frame is outside the recording');
 });
 
 test('#13694 a never-finalized load cannot pass on idle frames alone', async (t) => {

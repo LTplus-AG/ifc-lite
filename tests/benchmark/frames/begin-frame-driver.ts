@@ -221,6 +221,7 @@ export class BeginFrameDriver {
       for (const record of await this.take()) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
     };
     let settled = until === undefined;
+    let lookahead: CdpFrame | undefined;
     const step = async (inputs: readonly CdpInput[] = []) => {
       if (cdpFrames.length >= maxFrames) {
         // Report only already collected records. No extra browser commands
@@ -232,7 +233,8 @@ export class BeginFrameDriver {
           ` (settled=${settled}, collectedSlots=${bySlot.size}, collectedPresented=${collectedPresented},` +
           ` joined=${joined.length}, presented=${presented.length})`);
       }
-      cdpFrames.push(await this.frame(inputs));
+      cdpFrames.push(lookahead ?? await this.frame(inputs));
+      lookahead = undefined;
     };
     until?.then(() => { settled = true; }, () => { settled = true; });
     this.lockstep = clock === 'lockstep';
@@ -250,18 +252,30 @@ export class BeginFrameDriver {
         }
         idleStart = cdpFrames.length;
       }
+      const idle = () => {
+        for (let i = cdpFrames.length - 1; i >= 0; i--) {
+          if ((bySlot.get(cdpFrames[i]!.slot)?.presents ?? 0) > 0) {
+            return cdpFrames.length - Math.max(idleStart, i + 1) >= settleIdleFrames;
+          }
+        }
+        return false; // no presentation yet
+      };
       while (settleIdleFrames > 0) {
         for (let i = 0; i < 10; i++) await step();
         await collect();
-        const presented = cdpFrames.map((frame) => (bySlot.get(frame.slot)?.presents ?? 0) > 0);
-        const last = presented.lastIndexOf(true);
-        if (last !== -1 && presented.length - Math.max(idleStart, last + 1) >= settleIdleFrames) break;
+        if (!idle()) continue;
+        // take() omits the open rAF. Close it before accepting the window.
+        // If it presented or hasn't closed, keep the lookahead as the first
+        // measured frame of the next batch, subject to the same frame cap.
+        lookahead = await this.frame();
+        await collect();
+        if (bySlot.has(cdpFrames[cdpFrames.length - 1]!.slot) && idle()) break;
       }
-      await this.frame(); // closes the last recorded frame's page record
+      if (!lookahead) await this.frame(); // scripted scenario without idle settling
     } finally {
       this.lockstep = false;
     }
-    await collect();
+    if (!lookahead) await collect();
     return cdpFrames.map((frame) => ({
       mainThreadMs: frame.mainThreadMs,
       scriptMs: frame.scriptMs,

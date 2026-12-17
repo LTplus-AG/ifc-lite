@@ -1144,6 +1144,22 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'ChunkLoadError',
     value: 'Loading chunk 7 failed.\n(error: http://localhost/7.js;https://cdn.example.com/../../../7.js)',
   },
+  ...([',', ';'] as const).flatMap((join) => [
+    {
+      // `String([first, second])` joins two failures with a comma; the first
+      // has no loopback provenance, so its sentence ends the id.
+      label: `ChunkLoadError whose id would absorb an earlier failure joined by ${JSON.stringify(join)} (#13983 review)`,
+      type: 'Error',
+      synthetic: true,
+      value: `ChunkLoadError: Loading chunk 7 failed.${join}ChunkLoadError: Loading chunk 8 failed.\n(error: http://localhost:3000/8.js)`,
+    },
+    {
+      label: `CSS ChunkLoadError whose id would absorb an earlier failure joined by ${JSON.stringify(join)} (#13983 review)`,
+      type: 'Error',
+      synthetic: true,
+      value: `ChunkLoadError: Loading CSS chunk 7 failed.${join}ChunkLoadError: Loading CSS chunk 8 failed.\n(error: http://localhost:3000/8.css)`,
+    },
+  ] as const),
   {
     label: 'ChunkLoadError whose id holds a combining grapheme joiner (#13983 review)',
     type: 'ChunkLoadError',

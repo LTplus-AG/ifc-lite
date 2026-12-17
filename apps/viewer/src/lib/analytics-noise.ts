@@ -239,14 +239,16 @@ const INVISIBLE = '\\s\\p{C}\\p{Default_Ignorable_Code_Point}';
 // an earlier failure ahead of the one webpack wrote, its characters are
 // visible (no line break or control character), joined only by plain spaces,
 // and it never holds an EMBEDDED_URL or runs across a ` failed.` that ends a
-// sentence. Every position but the last is guarded; none of these can start
-// at the last, which precedes ` failed.`.
+// sentence, whatever follows it but a word character (a space, a line, the
+// comma of a joined list): `payment failed.page` is still one name. Every
+// position but the last is guarded; none of these can start at the last,
+// which precedes ` failed.`.
 const CHUNK_CHAR = `[^${INVISIBLE}]`;
 // The start of another URL: two adjacent slashes of either kind (`//`, `/\`,
 // which a browser resolves as protocol-relative) or an `http:` or `https:`
 // word in any case (even a page-relative `https:host/x`).
 const EMBEDDED_URL = '[/\\\\][/\\\\]|\\b[Hh][Tt][Tt][Pp][Ss]?:';
-const CHUNK_GUARD = `(?!${EMBEDDED_URL}| failed\\.[ \\n])`;
+const CHUNK_GUARD = `(?!${EMBEDDED_URL}| failed\\.\\W)`;
 const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
 

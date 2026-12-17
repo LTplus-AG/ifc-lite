@@ -44,6 +44,7 @@ export interface StepResult {
   actions: Action[];
   memory: DoMemory;
   deferred: number[]; // command comment ids left unseen: a later tick reads them again
+  refused: number[]; // accepted command ids refused at execution time (#13786)
 }
 
 type Display = { status: QueueCheckStatus; title: string };
@@ -108,7 +109,7 @@ export function step(world: World): StepResult {
 
   postChecks(ctx, display);
   cleanup(ctx);
-  return { actions: ctx.actions, memory: mem, deferred: ctx.deferred };
+  return { actions: ctx.actions, memory: mem, deferred: ctx.deferred, refused: ctx.refused };
 }
 
 /**

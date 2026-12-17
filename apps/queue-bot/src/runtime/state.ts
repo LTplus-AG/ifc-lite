@@ -22,12 +22,12 @@
  * which Cloudflare applies atomically.
  */
 
-import { commandLines, grokRunOf, orderCommands } from '../core/commands.js';
+import { commandLines, commandVerb, grokRunOf, orderCommands } from '../core/commands.js';
 import { emptyMemory, type Command, type DoMemory, type Millis, type PrState, type World } from '../core/world.js';
 import type { OutcomeStatus, PreparedAction } from '../github/apply-types.js';
 import { appliedRelativeTo, conflictGroup, EVICTED_RANGES_MAX, hasIdInRanges, hasNewSafeguard, isPromotedHoldContinuous, mergeIdRanges, removeIdFromRanges, snapshotSafeguards } from '../github/comment-cursor.js';
 import { FLOORS_MAX, type CommandCursor, type PendingCommand } from '../github/comment-read.js';
-import type { HoldLabelInfo } from '../github/hold-continuity.js';
+import { applyHoldAddToHeldAt, applyHoldRemoveToHeldAt, clearAwaitingHoldOnHeldAt, invalidateAwaitingHoldOnHeldAt, type HoldLabelInfo } from '../github/hold-continuity.js';
 import type { DoStorage } from './cf.js';
 
 export type ItemState = 'pending' | 'started' | OutcomeStatus;
@@ -38,6 +38,8 @@ export interface JournalItem {
   detail?: string;
   /** `appliedOrder` entry recorded once a journaled label mutation succeeds or ends ambiguously (#13786). */
   order?: { key: string; at: Millis; id: number };
+  recoveryResumeUrl?: string;
+  outcomeUnknown?: true;
 }
 
 export interface Journal {
@@ -91,10 +93,7 @@ export interface RuntimeState {
   overrides: Overrides;
 }
 
-export const LEDGER_TTL_MS = 7 * 24 * 3600 * 1000;
-export const LEDGER_MAX = 400;
-export const CURSOR_MAX = 500;
-export const PENDING_MAX = 50;
+export const LEDGER_TTL_MS = 7 * 24 * 3600 * 1000, LEDGER_MAX = 400, CURSOR_MAX = 500, PENDING_MAX = 50;
 
 export async function loadState(storage: DoStorage, now: Millis): Promise<RuntimeState> {
   const [memory, journal, ledger, cursor, status, overrides] = await Promise.all([
@@ -137,7 +136,7 @@ export interface AdvanceSafeguardContext {
   prs: readonly PrState[];
   holdLabel: string;
   labelsComplete?: ReadonlySet<number>;
-  addedHoldPrs?: ReadonlySet<number>;
+  addedHoldIdxByCmd?: ReadonlyMap<number, number>;
   controlIssue?: number;
   retiredIds?: readonly number[];
   pendingLabelIds?: readonly number[];
@@ -180,20 +179,24 @@ export function advanceCursor(
         const snap = snapshotSafeguards(safeguards.preMemory, c.target, safeguards.prs, safeguards.holdLabel, safeguards.labelsComplete, safeguards.controlIssue, safeguards.holdInfo);
         const targetApplied = appliedByTarget.get(c.target);
         if (typeof c.target === 'number') {
-          const rel = appliedRelativeTo(targetApplied, 'hold', c.createdAt, c.commentId);
-          if (rel.lastBeforeVerb === 'hold' && !rel.hasAfter && (safeguards.addedHoldPrs === undefined || safeguards.addedHoldPrs.has(c.target))) {
+          let addIdx: number | undefined;
+          let hasOlderHold = false;
+          for (const a of targetApplied ?? []) {
+            if (a.createdAt > c.createdAt || (a.createdAt === c.createdAt && a.commentId >= c.commentId)) continue;
+            if (commandVerb(a.body) !== 'hold') continue;
+            hasOlderHold = true;
+            const idx = safeguards.addedHoldIdxByCmd?.get(a.commentId);
+            if (idx !== undefined) addIdx = idx;
+          }
+          if (hasOlderHold && (safeguards.addedHoldIdxByCmd === undefined || addIdx !== undefined)) {
             snap.awaitingHoldAdd = true;
+            if (addIdx !== undefined) snap.awaitingHoldAddIdx = addIdx;
             const info = safeguards.holdInfo?.get(c.target);
-            if (info?.applyCount !== undefined) { snap.holdCountBeforeAdd = info.applyCount; snap.holdUnlabeledBeforeAdd = info.unlabeledCount ?? 0; }
-            if (info?.filteredCount !== undefined) snap.holdFilteredBeforeAdd = info.filteredCount;
+            if (snap.holdLabel !== undefined && info?.applyCount !== undefined) { snap.holdCountBeforeAdd = info.applyCount; snap.holdUnlabeledBeforeAdd = info.unlabeledCount ?? 0; }
+            if (snap.holdLabel !== undefined && info?.filteredCount !== undefined) snap.holdFilteredBeforeAdd = info.filteredCount;
           }
         }
-        const newManual =
-          c.target === 'control' &&
-          safeguards.postMemory.pause.manual !== null &&
-          safeguards.postMemory.pause.manual.since !== safeguards.preMemory.pause.manual?.since
-            ? safeguards.postMemory.pause.manual.since
-            : undefined;
+        const newManual = c.target === 'control' && safeguards.postMemory.pause.manual !== null && safeguards.postMemory.pause.manual.since !== safeguards.preMemory.pause.manual?.since ? safeguards.postMemory.pause.manual.since : undefined;
         if (newManual !== undefined) {
           const rel = appliedRelativeTo(targetApplied, 'pause-manual', c.createdAt, c.commentId);
           if (rel.lastBeforeVerb === 'pause' && !rel.hasAfter) { snap.manual = newManual; snap.manualFromOlderCmd = true; }
@@ -201,14 +204,14 @@ export function advanceCursor(
         const unknownPrLabels = typeof c.target === 'number' && safeguards.labelsComplete !== undefined && !safeguards.labelsComplete.has(c.target);
         if (heldAt !== undefined) {
           if (heldAt.holdLabel !== false && snap.holdLabel === false) {
-            const { holdToken: _t, promotedHoldAdd: _p, holdFromOlderCmd: _o, holdCountBeforeAdd: _c, holdUnlabeledBeforeAdd: _u, holdFilteredBeforeAdd: _f, ...rest } = heldAt;
+            const { holdToken: _t, promotedHoldAdd: _p, holdFromOlderCmd: _o, holdCountBeforeAdd: _c, holdUnlabeledBeforeAdd: _u, holdFilteredBeforeAdd: _f, awaitingRestHold: _a, ...rest } = heldAt;
             heldAt = { ...rest, holdLabel: false };
           } else if (heldAt.promotedHoldAdd && snap.holdLabel === true && snap.holdToken !== undefined && typeof c.target === 'number' && isPromotedHoldContinuous(heldAt, safeguards.holdInfo?.get(c.target))) {
             const { promotedHoldAdd: _p, holdCountBeforeAdd: _c, holdUnlabeledBeforeAdd: _u, holdFilteredBeforeAdd: _f, ...rest } = heldAt;
             heldAt = { ...rest, holdToken: snap.holdToken, holdFromOlderCmd: true };
           }
           if (snap.awaitingHoldAdd) {
-            heldAt = { ...heldAt, awaitingHoldAdd: true, ...(snap.holdCountBeforeAdd !== undefined ? { holdCountBeforeAdd: snap.holdCountBeforeAdd, holdUnlabeledBeforeAdd: snap.holdUnlabeledBeforeAdd } : {}), ...(snap.holdFilteredBeforeAdd !== undefined ? { holdFilteredBeforeAdd: snap.holdFilteredBeforeAdd } : {}) };
+            heldAt = { ...heldAt, awaitingHoldAdd: true, ...(snap.awaitingHoldAddIdx !== undefined ? { awaitingHoldAddIdx: snap.awaitingHoldAddIdx } : {}), ...(snap.holdCountBeforeAdd !== undefined ? { holdCountBeforeAdd: snap.holdCountBeforeAdd, holdUnlabeledBeforeAdd: snap.holdUnlabeledBeforeAdd } : {}), ...(snap.holdFilteredBeforeAdd !== undefined ? { holdFilteredBeforeAdd: snap.holdFilteredBeforeAdd } : {}) };
           }
           if (snap.manualFromOlderCmd && snap.manual !== undefined) heldAt = { ...heldAt, manual: snap.manual, manualFromOlderCmd: true };
         } else if (isHeld || unknownPrLabels || Object.keys(snap).length > 0 || hasNewSafeguard(safeguards.preMemory, safeguards.postMemory, c.target)) {
@@ -317,37 +320,41 @@ export function advanceCursor(
 export function dropPendingReply(state: RuntimeState, inReplyTo: number): boolean {
   const list = state.cursor.pendingReplies;
   if (!list?.some((g) => hasIdInRanges(g.ids, inReplyTo))) return false;
-  const next = list
-    .map((g) => ({ ...g, ids: removeIdFromRanges(g.ids, inReplyTo) }))
-    .filter((g) => g.ids.length > 0);
+  const next = list.map((g) => ({ ...g, ids: removeIdFromRanges(g.ids, inReplyTo) })).filter((g) => g.ids.length > 0);
   state.cursor = next.length > 0 ? { ...state.cursor, pendingReplies: next } : (({ pendingReplies: _p, ...rest }) => rest)(state.cursor);
   return true;
 }
 
-export function recordConfirmedHoldRemove(state: RuntimeState, pr: number): boolean {
+export function recordConfirmedHoldRemove(state: RuntimeState, pr: number, confirmedRemoved = true): boolean {
   const pending = state.cursor.pending;
-  if (!pending?.some((c) => c.target === pr && c.heldAt !== undefined && c.heldAt.holdLabel !== false)) return false;
+  if (!pending?.some((c) => c.target === pr && c.heldAt !== undefined && (c.heldAt.holdLabel !== false || c.heldAt.awaitingHoldAdd))) return false;
   state.cursor = {
     ...state.cursor,
-    pending: pending.map((c) => {
-      if (c.target !== pr || c.heldAt === undefined || c.heldAt.holdLabel === false) return c;
-      const { holdToken: _t, promotedHoldAdd: _p, holdFromOlderCmd: _o, holdCountBeforeAdd: _c, holdUnlabeledBeforeAdd: _u, holdFilteredBeforeAdd: _f, ...rest } = c.heldAt;
-      return { ...c, heldAt: { ...rest, holdLabel: false } };
-    }),
+    pending: pending.map((c) =>
+      c.target !== pr || c.heldAt === undefined || (c.heldAt.holdLabel === false && !c.heldAt.awaitingHoldAdd)
+        ? c
+        : { ...c, heldAt: applyHoldRemoveToHeldAt(c.heldAt, confirmedRemoved) },
+    ),
   };
   return true;
 }
 
-export function promoteConfirmedHoldAdd(state: RuntimeState, pr: number): boolean {
+export function promoteConfirmedHoldAdd(state: RuntimeState, pr: number, itemIdx?: number): boolean {
   const pending = state.cursor.pending;
   if (!pending?.some((c) => c.target === pr && c.heldAt?.awaitingHoldAdd)) return false;
   state.cursor = {
     ...state.cursor,
-    pending: pending.map((c) => {
-      if (c.target !== pr || !c.heldAt?.awaitingHoldAdd) return c;
-      const { awaitingHoldAdd: _a, ...rest } = c.heldAt;
-      return { ...c, heldAt: { ...rest, holdLabel: true, promotedHoldAdd: true } };
-    }),
+    pending: pending.map((c) => (c.target !== pr || !c.heldAt?.awaitingHoldAdd ? c : { ...c, heldAt: applyHoldAddToHeldAt(c.heldAt, itemIdx) })),
+  };
+  return true;
+}
+
+export function invalidateAwaitingHoldBaseline(state: RuntimeState, pr: number): boolean {
+  const pending = state.cursor.pending;
+  if (!pending?.some((c) => c.target === pr && c.heldAt?.awaitingHoldAdd)) return false;
+  state.cursor = {
+    ...state.cursor,
+    pending: pending.map((c) => (c.target !== pr || !c.heldAt?.awaitingHoldAdd ? c : { ...c, heldAt: invalidateAwaitingHoldOnHeldAt(c.heldAt) })),
   };
   return true;
 }
@@ -366,11 +373,7 @@ export function clearAwaitingHoldAdds(state: RuntimeState): boolean {
   if (!pending?.some((c) => c.heldAt?.awaitingHoldAdd)) return false;
   state.cursor = {
     ...state.cursor,
-    pending: pending.map((c) => {
-      if (!c.heldAt?.awaitingHoldAdd) return c;
-      const { awaitingHoldAdd: _a, holdCountBeforeAdd: _c, holdUnlabeledBeforeAdd: _u, holdFilteredBeforeAdd: _f, ...rest } = c.heldAt;
-      return { ...c, heldAt: rest };
-    }),
+    pending: pending.map((c) => (!c.heldAt?.awaitingHoldAdd ? c : { ...c, heldAt: clearAwaitingHoldOnHeldAt(c.heldAt) })),
   };
   return true;
 }
@@ -391,9 +394,6 @@ export function snapshot(memory: DoMemory, at: Millis, extra: Pick<StatusSnapsho
 /** Work that warrants the 5 s cadence: active batches, admitted PRs, or open decisions with deadlines. */
 export function hasPendingWork(memory: DoMemory): boolean {
   if (memory.pause.safety) return false;
-  // Manually paused: running batches still finish and merge, nothing new starts.
   if (memory.pause.manual) return memory.batches.length > 0;
-  if (memory.batches.length > 0) return true;
-  if (Object.values(memory.entries).some((e) => e.admitted)) return true;
-  return memory.decisions.some((d) => d.answer === null && d.deadline !== null);
+  return memory.batches.length > 0 || Object.values(memory.entries).some((e) => e.admitted) || memory.decisions.some((d) => d.answer === null && d.deadline !== null);
 }

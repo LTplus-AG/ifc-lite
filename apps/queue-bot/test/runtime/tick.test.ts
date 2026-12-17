@@ -517,8 +517,12 @@ describe('runTick', () => {
       expect(report.actions.find((a) => a.kind === 'label')).toMatchObject({ status: 'failed' });
       expect(replies).toHaveLength(1);
       expect(replies[0]).not.toContain('released from hold');
-      expect(replies[0]).toContain('`/queue release` did not take effect');
+      expect(replies[0]).toContain('`/queue release` outcome could not be verified');
       expect(replies[0]).toContain('502');
+
+      const rejected = await releaseTick({ status: 422, body: { message: 'Validation Failed' } });
+      expect(rejected.replies[0]).toContain('`/queue release` did not take effect');
+      expect(rejected.replies[0]).toContain('422');
     });
 
     it('a command whose action a pause kept from starting does not claim it started', async () => {

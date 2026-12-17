@@ -8,13 +8,13 @@
  * A failed or capped control-issue REST read stops the tick; a capped PR is marked read-in-part so its commands wait.
  */
 
-import { commandLines, commandVerb, orderCommands } from '../core/commands.js';
+import { commandVerb, orderCommands } from '../core/commands.js';
 import type { Command, DoMemory, Millis, PrState } from '../core/world.js';
 import type { GitHubClient } from './client.js';
-import { hasIdInRanges, isSuperseded, isSupersededBySafeguard, type HeldSafeguards, type IdRange, type PendingReplyGroup } from './comment-cursor.js';
+import { boundFloors, FLOORS_MAX, hasIdInRanges, isSuperseded, isSupersededBySafeguard, READ_HORIZON_MS, type HeldSafeguards, type IdRange, type PendingReplyGroup } from './comment-cursor.js';
 import { absentAcrossCompleteWindows, isUneditedApproval, mergeComment, reconcileCommentWindows, type CommentConflict } from './comment-windows.js';
-import type { HoldLabelInfo } from './hold-continuity.js';
-import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
+import { makeIncompleteHoldReleaseCheck, type HoldLabelInfo, type ReleaseHoldVerdict } from './hold-continuity.js';
+import { BudgetExceededError, GitHubApiError, isTokenAcquisitionError, RateLimitError } from './errors.js';
 import type { LabelEventCache } from './label-provenance.js';
 import { byCreation } from './null-nodes.js';
 import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
@@ -25,29 +25,7 @@ const REST_PAGES = 10;
 const HOUR_MS = 3_600_000;
 /** A comment made this long before a read may still have been missing from it (clock skew, replication). */
 export const READ_SKEW_MS = 5 * 60_000;
-/** How far back a REST read reaches, however long ticks failed: older commands past the window are lost (#13724 review). */
-export const READ_HORIZON_MS = 3_600_000;
-/** Maximum per-PR floors kept in `CommandCursor.floors`, bounding DO storage even under prolonged partial reads (#13786). */
-export const FLOORS_MAX = 200;
-
-/** Keeps floors for capped PRs plus unread prior floors within the horizon (or while PR list is incomplete), capped at `FLOORS_MAX`. */
-export function boundFloors(
-  prior: Record<string, Millis> | undefined,
-  read: Pick<CommentRead, 'comments' | 'capped'>,
-  floorOf: (n: number) => Millis,
-  incomplete: boolean,
-  now: Millis,
-): Record<string, Millis> {
-  const notRead = Object.entries(prior ?? {})
-    .filter(([k, at]) => !read.comments.has(Number(k)) && (incomplete || at > now - READ_HORIZON_MS))
-    .map(([k]) => Number(k));
-  const entries = [...new Set([...notRead, ...read.capped])].map((n) => [n, floorOf(n)] as const);
-  if (entries.length > FLOORS_MAX) {
-    entries.sort(([a, atA], [b, atB]) => Number(read.capped.has(b)) - Number(read.capped.has(a)) || atB - atA || b - a);
-    entries.length = FLOORS_MAX;
-  }
-  return Object.fromEntries(entries.map(([n, at]) => [String(n), at]));
-}
+export { boundFloors, FLOORS_MAX, READ_HORIZON_MS };
 
 /** Every comment on `target` created at or after this must be read: the last read's `readAt` (or the target's own held floor), at most `READ_HORIZON_MS` back. */
 export function commentFloor(cursor: CommandCursor, now: Millis, target?: number | 'control'): Millis {
@@ -56,6 +34,8 @@ export function commentFloor(cursor: CommandCursor, now: Millis, target?: number
 
 /** A command stored in `CommandCursor.pending`; `held` distinguishes unreadable-fetch/permission holds from PR-wait deferrals (#13786). */
 export type PendingCommand = Command & { held?: true; heldAt?: HeldSafeguards };
+/** Expired or unproven-hold-refused command returned by `collectCommands` for one-time reply queueing (#13786). */
+export type ExpiredCommand = Command & { replyKind?: 'unproven-hold' };
 
 /** Which `/queue` comments were already handed to a tick. */
 export interface CommandCursor {
@@ -237,7 +217,7 @@ async function commentById(client: GitHubClient, api: string, id: number): Promi
     return fromRest((await client.get<RestComment>(`${api}/issues/comments/${id}`)).data);
   } catch (error) {
     if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
-    if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410)) return null;
+    if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410) && !isTokenAcquisitionError(error)) return null;
     /* swallow-ok: the command stays pending, unapplied, and is fetched again next tick */
     return 'unread';
   }
@@ -267,7 +247,7 @@ export async function collectCommands(
   held: PendingCommand[],
   ask: WriteAccess,
   now: Millis,
-  expired: Command[],
+  expired: ExpiredCommand[],
   memory: DoMemory,
   prStates: ReadonlyMap<number, PrState>,
   holdLabelName: string,
@@ -292,20 +272,37 @@ export async function collectCommands(
     if (c.createdAt < now - READ_HORIZON_MS) expired.push(strip(c));
     else held.push(keepHeld(c));
   };
-  const expire = (c: PendingCommand): void => {
-    expired.push(strip(c));
+  const expire = (c: PendingCommand, replyKind?: 'unproven-hold'): void => {
+    expired.push(replyKind ? { ...strip(c), replyKind } : strip(c));
   };
   const hasHoldNow = (target: number | 'control'): boolean =>
     typeof target === 'number' && (prStates.get(target)?.labels.includes(holdLabelName) ?? false);
   const holdOf = (target: number | 'control'): HoldLabelInfo | undefined => (typeof target === 'number' ? holdInfo?.get(target) : undefined);
-  const superseded = (c: PendingCommand, body: string): boolean =>
-    isSuperseded(cursor.appliedOrder, c.target, body, c.createdAt, c.commentId) ||
-    isSupersededBySafeguard(memory, c.target, body, c.createdAt, c.heldAt, skewMs, hasHoldNow(c.target), holdOf(c.target));
-  const applyRefreshed = (c: PendingCommand, pr: RawPr | undefined, next: RefreshedPending): void => {
-    if (next.kind === 'gone') retired.push(c.commentId);
-    else if (next.kind === 'unread') { if (superseded(c, next.command.body)) expire(next.command); else holdOrExpire(next.command); }
-    else if (superseded(c, next.command.body)) expire(next.command);
-    else out.push(pr ? { ...next.command, prHeadSha: headAtComment(pr, next.command.createdAt, seenAt(pr)) } : next.command);
+  const checkIncompleteHold = makeIncompleteHoldReleaseCheck(client, api, holdLabelName);
+  const withRestHold = (c: PendingCommand): PendingCommand => {
+    const budget = typeof c.target === 'number' ? memory.grok?.budgetHolds[String(c.target)]?.since : undefined;
+    return { ...c, heldAt: { ...c.heldAt, awaitingRestHold: true, ...(budget !== undefined ? { budget } : {}) } };
+  };
+  const checkSafeguard = async (c: PendingCommand, body: string, authorCanWrite: boolean): Promise<ReleaseHoldVerdict> => {
+    if (isSuperseded(cursor.appliedOrder, c.target, body, c.createdAt, c.commentId)) return 'expire';
+    const hasHold = hasHoldNow(c.target);
+    const info = holdOf(c.target);
+    if (commandVerb(body) === 'release' && typeof c.target === 'number' && hasHold && (c.heldAt === undefined || c.heldAt.awaitingRestHold) && (info === undefined || info.unprovenHoldTime === true || info.token === undefined)) {
+      if (isSupersededBySafeguard(memory, c.target, body, c.createdAt, c.heldAt, skewMs, false)) return 'expire';
+      return checkIncompleteHold(c.target, c.createdAt, info, authorCanWrite);
+    }
+    return isSupersededBySafeguard(memory, c.target, body, c.createdAt, c.heldAt, skewMs, hasHold, info) ? 'expire' : 'allow';
+  };
+  const hasBudgetHold = (target: number | 'control'): boolean => typeof target === 'number' && Boolean(memory.grok?.budgetHolds[String(target)]);
+  const applyRefreshed = async (c: PendingCommand, pr: RawPr | undefined, next: RefreshedPending): Promise<void> => {
+    if (next.kind === 'gone') { retired.push(c.commentId); return; }
+    if (next.kind === 'unread' && read.conflictedIds.has(c.commentId)) { holdOrExpire(next.command); return; }
+    const v = await checkSafeguard(c, next.command.body, next.kind === 'ok' && next.command.authorCanWrite);
+    if (v === 'expire') expire(next.command);
+    else if (v === 'unproven-hold' && !hasBudgetHold(c.target)) expire(next.command, v);
+    else if (next.kind === 'unread') holdOrExpire(next.command);
+    else if (v === 'hold-rest') holdOrExpire(withRestHold({ ...next.command, heldAt: c.heldAt }));
+    else out.push({ ...(pr ? { ...next.command, prHeadSha: headAtComment(pr, next.command.createdAt, seenAt(pr)) } : next.command), ...(v === 'unproven-hold' ? { holdLabelUnproven: true as const } : {}) });
   };
   for (const c of stored) {
     if (c.target === 'control' && (controlIssue <= 0 || (c.heldAt?.controlIssue !== undefined && c.heldAt.controlIssue !== controlIssue))) {
@@ -320,14 +317,14 @@ export async function collectCommands(
     if (isHeld) {
       if (c.createdAt < now - READ_HORIZON_MS) { expire(c); continue; }
       if (n !== null && waits(n) && verb !== 'decide') { held.push(keepHeld(c)); continue; }
-      applyRefreshed(c, pr, await refreshPending(client, api, c, read, ask, unverified));
+      await applyRefreshed(c, pr, await refreshPending(client, api, c, read, ask, unverified));
       continue;
     }
     if (n !== null && waits(n)) {
       out.push(pr ? { ...keepHeld(c), prHeadSha: headAtComment(pr, c.createdAt, seenAt(pr)) } : keepHeld(c));
       continue;
     }
-    applyRefreshed(c, pr, await refreshPending(client, api, c, read, ask, unverified));
+    await applyRefreshed(c, pr, await refreshPending(client, api, c, read, ask, unverified));
   }
   for (const [target, list] of read.comments) {
     for (const comment of list) {
@@ -358,10 +355,15 @@ export async function collectCommands(
         prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
       };
       const conflicted = read.conflictedIds.has(comment.databaseId);
-      if ((writes === 'unread' || conflicted) && commandVerb(comment.body) !== 'status' && commandLines(comment.body).length > 0) holdOrExpire(cmd);
+      if (conflicted || (writes === 'unread' && commandVerb(comment.body) !== 'status')) holdOrExpire(cmd);
       else if (typeof target === 'number' && waits(target) && commandVerb(comment.body) !== 'decide') out.push(cmd);
-      else if (isSupersededBySafeguard(memory, target, comment.body, createdAt, undefined, skewMs, hasHoldNow(target), holdOf(target))) expire(cmd);
-      else out.push(cmd);
+      else {
+        const v = await checkSafeguard(cmd, comment.body, writes === true);
+        if (v === 'expire') expire(cmd);
+        else if (v === 'unproven-hold' && !hasBudgetHold(target)) expire(cmd, v);
+        else if (v === 'hold-rest') holdOrExpire(withRestHold(cmd));
+        else out.push(v === 'unproven-hold' ? { ...cmd, holdLabelUnproven: true } : cmd);
+      }
     }
   }
   return orderCommands(out);
@@ -390,6 +392,6 @@ async function canWrite(client: GitHubClient, api: string, login: string): Promi
   } catch (error) {
     if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
     /* swallow-ok: commands stay held until permission reads; approvals keep their anchor fail-closed (#13768, #13786) */
-    return error instanceof GitHubApiError && error.status === 404 ? false : 'unread';
+    return error instanceof GitHubApiError && error.status === 404 && !isTokenAcquisitionError(error) ? false : 'unread';
   }
 }

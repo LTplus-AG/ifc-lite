@@ -142,8 +142,9 @@ export async function resolveWorkflowApproval(
     .filter((c): c is RawComment => c !== null && isSyntaxCandidate(c))
     .sort((a, b) => byCreation(b, a));
   if (!approvalMatters(state, policy)) {
-    const best = candidates.find((c) => c.databaseId !== null && !isUnverified(c)) ?? null;
-    const blocked = hasUnverifiedAtOrAfter(best);
+    const best = candidates.find((c) => c.databaseId !== null && c.restOnly !== true && !isUnverified(c)) ?? null;
+    const isUngatedQualifying = (c: RawComment): boolean => isSyntaxCandidate(c) && !isUnverified(c);
+    const blocked = hasUnverifiedAtOrAfter(best, undefined, isUngatedQualifying);
     const unread = approvalUnread(raw.comments.nodes, isSyntaxCandidate) || blocked;
     if (unread) state.approvalUnread = true;
     else delete state.approvalUnread;

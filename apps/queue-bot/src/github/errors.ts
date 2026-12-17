@@ -84,3 +84,11 @@ export class GitHubTransportError extends Error {
     this.path = path;
   }
 }
+
+/** True when `error` failed while fetching an App installation token before the intended API call was sent (#13786). */
+export function isTokenAcquisitionError(error: unknown): boolean {
+  return (
+    (error instanceof GitHubApiError || error instanceof GitHubTransportError) &&
+    /^\/app\/installations\/[^/]+\/access_tokens$/.test(error.path)
+  );
+}

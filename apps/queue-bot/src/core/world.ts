@@ -120,9 +120,9 @@ export interface Command {
   grokRun: string | null;
   createdAt: Millis;
   updatedAt?: Millis; // last edit; a decision answer counts when this is before the deadline (#13724)
-  /** PR head sha when the comment was made (GitHub layer, from the timeline). `/queue approve-workflows` needs it:
-   * the approval binds to that head. Null or missing for the control issue or when unknown. */
+  /** PR head sha when the comment was made (GitHub layer; null/missing for control issue or when unknown). */
   prHeadSha?: string | null;
+  holdLabelUnproven?: true; // active hold timestamp could not be verified: acknowledge budget holds only, do not remove label (#13786)
 }
 
 export type Hook =

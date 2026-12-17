@@ -30,8 +30,13 @@ export function safeReply(text: string): string {
     .join('\n');
 }
 
+/** Appends a hidden comment-id tag so crash recovery verifies reply delivery uniquely (#13786). */
+export function tagReply(body: string, inReplyTo: number): string {
+  return `${body}\n<!-- queue-bot:reply-to=${inReplyTo} -->`;
+}
+
 function reply(ctx: PlanContext, cmd: Command, text: string, confirms?: Extract<Action, { kind: 'comment' }>['confirms']): void {
-  ctx.emit({ kind: 'comment', target: cmd.target, inReplyTo: cmd.commentId, body: safeReply(text), confirms });
+  ctx.emit({ kind: 'comment', target: cmd.target, inReplyTo: cmd.commentId, body: tagReply(safeReply(text), cmd.commentId), confirms });
 }
 
 function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
@@ -43,6 +48,7 @@ function setHoldLabel(ctx: PlanContext, pr: PrState, on: boolean): void {
 
 /** Applies every unprocessed command, oldest first. Each gets at most one reply. */
 export function applyCommands(ctx: PlanContext): void {
+  const lastHoldRange = new Map<number, { from: number; to: number }>();
   for (const cmd of orderCommands(ctx.world.commands)) {
     const auth = authorize(cmd, { policy: ctx.policy, killSwitchOn: !ctx.grokAvailable });
     if (auth.kind === 'ignore') continue;
@@ -61,9 +67,19 @@ export function applyCommands(ctx: PlanContext): void {
     let text = run(ctx, cmd, auth.command, auth.grokRun);
     if (!ctx.enabled && auth.command.verb !== 'status') text += '\n\n(Report-only mode: the queue bot is not acting yet.)';
     if (auth.note) text += `\n\n${auth.note}`;
-    // The reply reports what this command changed; if a change fails, the runtime says so instead.
+    // The reply reports what this command changed; if a change (or an earlier hold write a no-op depends on) fails, the runtime says so instead.
     const to = ctx.actions.length;
-    reply(ctx, cmd, text, to > from ? { from, to, command: commandLabel(auth.command) } : undefined);
+    const isHoldVerb = auth.command.verb === 'hold' || auth.command.verb === 'release';
+    let confirms = to > from ? { from, to, command: commandLabel(auth.command) } : undefined;
+    const refused = ctx.refused.includes(cmd.commentId);
+    if (isHoldVerb && typeof cmd.target === 'number') {
+      if (to > from) lastHoldRange.set(cmd.target, { from, to });
+      else if (ctx.prs.has(cmd.target) && !cmd.holdLabelUnproven && !refused) {
+        const dep = lastHoldRange.get(cmd.target);
+        if (dep) confirms = { ...dep, command: commandLabel(auth.command) };
+      }
+    }
+    reply(ctx, cmd, text, confirms);
   }
 }
 
@@ -90,9 +106,18 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       const g = grokMem(ctx);
       const key = String(pr.number);
       if (g.budgetHolds[key]) {
-        if (grokRun !== null) return `#${pr.number} is on a Grok Bot budget hold; only a comment without the Grok Bot marker can release it.`;
+        if (grokRun !== null) {
+          ctx.refused.push(cmd.commentId);
+          return `#${pr.number} is on a Grok Bot budget hold; only a comment without the Grok Bot marker can release it.`;
+        }
         delete g.budgetHolds[key];
         g.budgetAcks[key] = world.now;
+        if (cmd.holdLabelUnproven) {
+          return `#${pr.number} Grok Bot budget hold acknowledged, but the hold label was not removed because GitHub's label history could not verify when it was applied. Remove the hold label directly to release.`;
+        }
+      }
+      if (cmd.holdLabelUnproven) {
+        return `No action was taken: could not verify when the hold label was applied from GitHub's label history. Remove the hold label directly to release.`;
       }
       if (!pr.labels.includes(policy.labels.hold)) return `#${pr.number} is not on hold.`;
       setHoldLabel(ctx, pr, false);

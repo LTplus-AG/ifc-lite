@@ -23,6 +23,8 @@ export class PlanContext {
   readonly notes = new Map<number, string>();
   /** Commands left unapplied and unseen, so a later tick reads them again. */
   readonly deferred: number[] = [];
+  /** Accepted commands refused at execution time (e.g. Grok release on a budget hold), never superseding pending commands (#13786). */
+  readonly refused: number[] = [];
   private readonly deletedRefs = new Set<string>();
   private readonly cancelledRuns = new Set<string>();
 

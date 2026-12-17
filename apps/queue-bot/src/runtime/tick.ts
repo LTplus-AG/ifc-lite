@@ -9,31 +9,22 @@
  */
 
 import { step } from '../core/plan.js';
-import { safeReply } from '../core/plan-commands.js';
+import { safeReply, tagReply } from '../core/plan-commands.js';
 import { activePause, type Action, type ActionKind, type Millis, type RunState, type World } from '../core/world.js';
 import { executeAction, prepareActions, type ExecuteContext } from '../github/apply.js';
 import { recoverAction } from '../github/apply-recover.js';
 import { applyEffect, type ApplyOutcome, type OutcomeFact, type PreparedAction } from '../github/apply-types.js';
 import type { GitHubClient } from '../github/client.js';
-import { addPendingReplies, appliedCommandIds, takePendingReplies } from '../github/comment-cursor.js';
+import { addPendingReplies, appliedCommandIds, hasPendingReply, pendingReplyText, takePendingReplies, type PendingReplyKind } from '../github/comment-cursor.js';
 import type { RepoRef } from '../github/commit-message.js';
-import { BudgetExceededError, GitHubApiError, RateLimitError } from '../github/errors.js';
+import { BudgetExceededError, GitHubApiError, isTokenAcquisitionError, RateLimitError } from '../github/errors.js';
 import { readWorld as defaultReadWorld, type ReadWorldResult } from '../github/read-world.js';
 import type { DoStorage } from './cf.js';
 import { trackStop } from './stop-alert.js';
 import {
-  advanceCursor,
-  clearAwaitingHoldAdds,
-  dropPendingReply,
-  hasPendingWork,
-  loadState,
-  promoteConfirmedHoldAdd,
-  pruneLedger,
-  recordAppliedOrder,
-  recordConfirmedHoldRemove,
-  snapshot,
-  type Journal,
-  type RuntimeState,
+  advanceCursor, clearAwaitingHoldAdds, dropPendingReply, hasPendingWork, invalidateAwaitingHoldBaseline, loadState,
+  promoteConfirmedHoldAdd, pruneLedger, recordAppliedOrder, recordConfirmedHoldRemove, snapshot,
+  type Journal, type RuntimeState,
 } from './state.js';
 
 export interface TickReport {
@@ -77,22 +68,12 @@ export interface TickDeps {
   telemetry?: TelemetrySink;
   readWorld?: typeof defaultReadWorld;
   newId?: () => string;
-  /**
-   * True once a `/control` pause has been accepted (it waits for this tick to
-   * end before it is written). Checked before every action: from then on no
-   * action a pause forbids is started.
-   */
+  /** True once a `/control` pause has been accepted; checked before every action so no pause-forbidden action starts. */
   pauseRequested?: () => boolean;
 }
 
-/**
- * Actions a pause forbids from starting. A manual pause stops new batches and
- * trains; running batches still finish and merge. A safety pause also stops
- * merges, which `haltMerges` and the planner already cover.
- */
+/** Actions a pause forbids from starting (running batches still finish and merge under manual pause). */
 export const STARTS_NEW_WORK: ReadonlySet<ActionKind> = new Set<ActionKind>(['buildBatch', 'startTrain']);
-const EXPIRED_REPLY = safeReply('No action was taken: this command could not be verified before it expired. Post a fresh comment to retry.');
-const EVICTED_REPLY = safeReply('No action was taken: the pending command queue is full. Post a fresh comment to retry.');
 
 export interface TickResult {
   report: TickReport;
@@ -181,37 +162,32 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
   report.runs = world.runs;
   report.grokCommits = read.grokCommits;
 
-  const { actions, memory, deferred } = step(world);
+  const { actions, memory, deferred, refused } = step(world);
   report.commands = world.commands.filter((c) => !deferred.includes(c.commentId)); // a deferred command is reported once it applies
   const held = read.held ?? [];
   const expired = read.expired ?? [];
   const heldIds = held.map((c) => c.commentId);
   const expiredIds = expired.map((c) => c.commentId);
-  const applied = appliedCommandIds(world, state.memory, memory, actions, deferred);
-  const addedHoldPrs = new Set(
-    actions
-      .filter((a): a is Extract<Action, { kind: 'label' }> => a.kind === 'label' && a.add.includes(world.policy.labels.hold))
-      .map((a) => a.pr),
-  );
+  const applied = appliedCommandIds(world, memory, actions, deferred, refused);
   const advanced = advanceCursor(state.cursor, [...world.commands, ...held, ...expired], [...deferred, ...heldIds], heldIds, expiredIds, applied.immediate, {
     preMemory: state.memory,
     postMemory: memory,
     prs: world.prs,
     holdLabel: world.policy.labels.hold,
     labelsComplete: read.labelsComplete,
-    addedHoldPrs,
+    addedHoldIdxByCmd: applied.addedHoldIdxByCmd,
     controlIssue: world.policy.controlIssue,
     retiredIds: read.retired,
     pendingLabelIds: applied.pendingLabel,
     holdInfo: read.holdInfo,
   });
-  const toReply = (c: { target: number | 'control'; commentId: number }, kind: 'expired' | 'evicted') => {
+  const toReply = (c: { target: number | 'control'; commentId: number }, kind: PendingReplyKind) => {
     const target = c.target === 'control' ? world.policy.controlIssue : c.target;
     return target > 0 ? [{ target, inReplyTo: c.commentId, kind }] : [];
   };
   const priorReplies = world.policy.controlIssue <= 0 ? state.cursor.pendingReplies?.filter((g) => g.target !== 'control') : state.cursor.pendingReplies;
   const queuedReplies = addPendingReplies(priorReplies, [
-    ...expired.flatMap((c) => toReply(c, 'expired')),
+    ...expired.flatMap((c) => toReply(c, c.replyKind ?? 'expired')),
     ...advanced.evicted.flatMap((c) => toReply(c, 'evicted')),
   ]);
   // Prepare at most this tick's request budget of oldest queued replies; the rest stay range-compressed in `pendingReplies` (#13786).
@@ -219,7 +195,7 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
     kind: 'comment',
     target: r.target,
     inReplyTo: r.inReplyTo,
-    body: r.kind === 'expired' ? EXPIRED_REPLY : EVICTED_REPLY,
+    body: safeReply(pendingReplyText(r.kind, r.inReplyTo)),
   }));
   const prepared = prepareActions([...actions, ...replies], world, read.meta, memory);
   const journal: Journal = {
@@ -250,12 +226,13 @@ async function planAndApply(state: RuntimeState, deps: TickDeps, report: TickRep
 
 /** Applies every unfinished journal item in order, persisting after each, then folds the journal into `memory`. */
 async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDeps, report: TickReport, recovering: boolean): Promise<void> {
-  const ctx: ExecuteContext = { client: deps.client, repo: deps.repo, controlIssue: journal.controlIssue };
+  const ctx: ExecuteContext = { client: deps.client, repo: deps.repo, controlIssue: journal.controlIssue, journalStartedAt: journal.startedAt, botLogin: deps.botLogin, holdLabel: journal.holdLabel };
   const isHoldRemove = (a: Action): a is Extract<Action, { kind: 'label' }> =>
     a.kind === 'label' && (journal.holdLabel ? a.remove.includes(journal.holdLabel) : a.remove.length > 0);
   // Reconstruct failed/unverified hold removals from persisted items so dependent merges/builds stay blocked across restarts (#13786).
   const failedHoldPrs = new Set(journal.items.flatMap((it) => (it.state === 'failed' && isHoldRemove(it.prepared.action) ? [it.prepared.action.pr] : [])));
   const batchBlockedByHold = (batchId: string): boolean =>
+    (journal.memory.batches.find((b) => b.id === batchId)?.entries.some((e) => !e.merged && failedHoldPrs.has(e.pr)) ?? false) ||
     journal.items.some((it) => it.prepared.action.kind === 'mergeEntry' && it.prepared.action.batchId === batchId && failedHoldPrs.has(it.prepared.action.pr));
   let haltMerges = false;
   for (let i = 0; i < journal.items.length; i++) {
@@ -291,6 +268,10 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
       await skipBlocked('queue paused after this tick was planned: not started', p.action.kind === 'buildBatch' ? p.action.batchId : undefined);
       continue;
     }
+    if (recovering && item.state === 'pending' && p.action.kind === 'mergeEntry') {
+      await skipBlocked(`merge of #${p.action.pr} was pending across a restart; deferred to fresh planning`);
+      continue;
+    }
     if (recovering && item.state === 'pending' && p.action.kind === 'label' && p.action.remove.length > 0) {
       if (isHoldRemove(p.action)) failedHoldPrs.add(p.action.pr);
       item.state = 'failed';
@@ -306,25 +287,39 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     await deps.storage.put({ journal, ledger: state.ledger });
 
     let outcome: ApplyOutcome;
-    let retryable = false;
-    let keepPendingReply = false;
-    let definitelyNotApplied = false;
+    let retryable = false, keepPendingReply = false, definitelyNotApplied = false, recoveryDefer = false, ordinaryUnsent = false;
     try {
       const run = reportFailures(p, journal.items);
-      outcome = resuming ? await recoverAction(run, ctx) : await executeAction(run, ctx);
+      const beforeReplyPost = item.recoveryResumeUrl ? async () => { delete item.recoveryResumeUrl; await deps.storage.put({ journal }); } : undefined;
+      const mergeAct = p.action.kind === 'mergeEntry' ? p.action : null;
+      const siblingPrs = mergeAct
+        ? journal.memory.batches.find((b) => b.id === mergeAct.batchId)?.entries.filter((e) => !e.merged && e.pr !== mergeAct.pr).map((e) => ({ pr: e.pr, headSha: e.headSha }))
+        : undefined;
+      const deferMultiPrMerge = (siblingPrs?.length ?? 0) > 0;
+      outcome = resuming
+        ? await recoverAction(run, { ...ctx, recoveryResumeUrl: item.recoveryResumeUrl, beforeReplyPost, deferMultiPrMerge, siblingPrs })
+        : await executeAction(run, siblingPrs?.length ? { ...ctx, siblingPrs } : ctx);
     } catch (error) {
-      // Only budget/rate-limit/429 are definitively unsent; 502/503 and transport drops fail closed (#13786).
-      const definitelyUnsent =
-        error instanceof BudgetExceededError ||
-        error instanceof RateLimitError ||
-        (error instanceof GitHubApiError && error.status === 429);
-      const isReplyComment = p.action.kind === 'comment' && p.action.inReplyTo !== null;
+      // Budget/rate-limit/429/token errors fail before the write is sent; 502/503 and transport drops on the write fail closed (#13786).
+      const definitelyUnsent = error instanceof BudgetExceededError || error instanceof RateLimitError || (error instanceof GitHubApiError && error.status === 429) || isTokenAcquisitionError(error);
+      const replyTo = p.action.kind === 'comment' ? p.action.inReplyTo : null;
+      const isReplyComment = replyTo !== null;
+      const permanent4xx = !isTokenAcquisitionError(error) && error instanceof GitHubApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
+      if (resuming && isReplyComment && !permanent4xx) recoveryDefer = true;
+      else if (!resuming && replyTo !== null && definitelyUnsent && !hasPendingReply(state.cursor.pendingReplies, replyTo)) ordinaryUnsent = true;
       retryable = !isReplyComment || definitelyUnsent;
       keepPendingReply = isReplyComment && definitelyUnsent;
       definitelyNotApplied = definitelyUnsent || (error instanceof GitHubApiError && error.status >= 400 && error.status < 500 && (p.action.kind !== 'label' || p.action.remove.length === 0 || error.status !== 404));
-      outcome = { status: 'failed', detail: `${p.action.kind} failed: ${error instanceof Error ? error.message : String(error)}` };
+      outcome = { status: 'failed', ...(p.action.kind === 'label' && !definitelyNotApplied ? { outcomeUnknown: true as const } : {}), detail: `${p.action.kind} failed: ${error instanceof Error ? error.message : String(error)}` };
     }
-
+    if ((ordinaryUnsent || recoveryDefer || (resuming && outcome.retryable === true)) && p.action.kind === 'comment' && p.action.inReplyTo !== null) {
+      if (ordinaryUnsent) { item.state = 'pending'; if (p.key) delete state.ledger[p.key]; }
+      if (!recoveryDefer && !ordinaryUnsent && outcome.recoveryResumeUrl) item.recoveryResumeUrl = outcome.recoveryResumeUrl; else delete item.recoveryResumeUrl;
+      await deps.storage.put({ journal, ledger: state.ledger });
+      record(report, p, 'failed', outcome.detail);
+      throw new Error(outcome.detail);
+    }
+    delete item.recoveryResumeUrl;
     for (const effect of outcome.effects ?? []) {
       journal.memory = applyEffect(journal.memory, effect, deps.now());
       if (effect.kind === 'pause') {
@@ -340,6 +335,7 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     retryable ||= outcome.retryable === true;
     item.state = outcome.status;
     item.detail = outcome.detail;
+    if (outcome.outcomeUnknown) item.outcomeUnknown = true;
     if (p.key) {
       if (retryable) delete state.ledger[p.key];
       else state.ledger[p.key] = { status: outcome.status, at: deps.now(), detail: outcome.detail.slice(0, 200) };
@@ -347,17 +343,19 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     let cursorDirty = false;
     if (p.action.kind === 'label') {
       if (outcome.status === 'failed' && isHoldRemove(p.action)) failedHoldPrs.add(p.action.pr);
-      if (journal.holdLabel && p.action.remove.includes(journal.holdLabel) && (outcome.status === 'done' || (outcome.status === 'failed' && !definitelyNotApplied))) {
-        cursorDirty = recordConfirmedHoldRemove(state, p.action.pr) || cursorDirty;
-      }
-      if (journal.holdLabel && p.action.add.includes(journal.holdLabel) && outcome.status === 'done') {
-        cursorDirty = promoteConfirmedHoldAdd(state, p.action.pr) || cursorDirty;
+      if (journal.holdLabel && outcome.status === 'done') {
+        if (p.action.add.includes(journal.holdLabel)) cursorDirty = promoteConfirmedHoldAdd(state, p.action.pr, i) || cursorDirty;
+        if (p.action.remove.includes(journal.holdLabel)) {
+          cursorDirty = recordConfirmedHoldRemove(state, p.action.pr, !outcome.absentRemovals?.includes(journal.holdLabel)) || cursorDirty;
+        }
+      } else if (journal.holdLabel && outcome.status === 'failed' && outcome.outcomeUnknown && (p.action.add.includes(journal.holdLabel) || p.action.remove.includes(journal.holdLabel))) {
+        cursorDirty = invalidateAwaitingHoldBaseline(state, p.action.pr) || cursorDirty;
       }
       if (item.order && (outcome.status === 'done' || (outcome.status === 'failed' && !definitelyNotApplied))) {
         cursorDirty = recordAppliedOrder(state, item.order) || cursorDirty;
       }
     }
-    if (p.action.kind === 'comment' && p.action.inReplyTo !== null && !keepPendingReply) {
+    if (p.action.kind === 'comment' && p.action.inReplyTo !== null && !keepPendingReply && !retryable) {
       cursorDirty = dropPendingReply(state, p.action.inReplyTo) || cursorDirty;
     }
     record(report, p, item.state, outcome.detail);
@@ -376,11 +374,15 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
 function reportFailures(p: PreparedAction, items: Journal['items']): PreparedAction {
   const a = p.action;
   if (a.kind !== 'comment' || !a.confirms) return p;
-  const notApplied = (it: Journal['items'][number]): boolean =>
-    it.state === 'failed' || (it.state === 'skipped' && it.prepared.action.kind !== 'shadow');
-  const errors = items.slice(a.confirms.from, a.confirms.to).filter(notApplied).map((it) => it.detail ?? it.state);
-  if (errors.length === 0) return p;
-  return { ...p, action: { ...a, body: safeReply(`\`${a.confirms.command}\` did not take effect: ${errors.join('; ')}\n\nComment again to retry.`) } };
+  const confirmed = items.slice(a.confirms.from, a.confirms.to);
+  const failed = confirmed.filter((it) => it.state === 'failed' || (it.state === 'skipped' && it.prepared.action.kind !== 'shadow'));
+  if (failed.length === 0) return p;
+  const errors = failed.map((it) => it.detail ?? it.state).join('; ');
+  const text = failed.some((it) => it.outcomeUnknown)
+    ? `\`${a.confirms.command}\` outcome could not be verified: ${errors}\n\nCheck the PR labels and comment again if needed.`
+    : `\`${a.confirms.command}\` did not take effect: ${errors}\n\nComment again to retry.`;
+  const hasTag = a.inReplyTo !== null && a.body.includes(`<!-- queue-bot:reply-to=${a.inReplyTo} -->`);
+  return { ...p, action: { ...a, body: hasTag ? tagReply(safeReply(text), a.inReplyTo!) : safeReply(text) } };
 }
 
 function followUp(action: Extract<Action, { kind: 'alert' }>): Journal['items'][number] {

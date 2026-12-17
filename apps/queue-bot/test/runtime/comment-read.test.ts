@@ -8,17 +8,18 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory, type Command } from '../../src/core/world.js';
 import { step } from '../../src/core/plan.js';
-import { BudgetExceededError, RateLimitError } from '../../src/github/errors.js';
+import { BudgetExceededError, GitHubApiError, RateLimitError } from '../../src/github/errors.js';
+import { hasIdInRanges } from '../../src/github/comment-cursor.js';
 import { readWorld, type CommandCursor } from '../../src/github/read-world.js';
-import { advanceCursor, PENDING_MAX } from '../../src/runtime/state.js';
+import { advanceCursor, PENDING_MAX, type Journal } from '../../src/runtime/state.js';
 import { runTick } from '../../src/runtime/tick.js';
 import type { RawComment, RawPr } from '../../src/github/read-world-query.js';
 import { parsePolicy } from '../../src/core/policy.js';
 import { needsWorkflowApproval } from '../../src/core/readiness.js';
-import { POLICY_TEXT } from '../helpers.js';
+import { POLICY, POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness } from '../github/fake-github.js';
 import { MemoryStorage } from './doubles.js';
-import { buildingBatch, rawPr, scriptRepo } from './github-fixture.js';
+import { buildingBatch, MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 /** The last read that handed its commands over: comments before it were read then. */
@@ -125,12 +126,12 @@ describe('comment windows (#13724)', () => {
     expect((await read(client)).world.commands.map((c) => c.commentId)).toEqual([13]);
   });
 
-  it('binds the approval the REST read finds behind a null node', async () => {
+  it('blocks stale approval without binding a REST-only approval behind a null node', async () => {
     const older = gql(4, '/queue approve-workflows', NOW - 120_000, 'louistrue');
     const { client } = setup({ prs: [rawPr(1, { comments: { nodes: [older, null] } })] }, { 1: [rest(5, '/queue approve-workflows', NOW - 60_000, 'User', 'louistrue')] });
     const pr = (await read(client)).world.prs[0];
-    expect(pr.approvalUnread).toBeUndefined();
-    expect(pr.workflowApproval?.commentId).toBe(5);
+    expect(pr.approvalUnread).toBe(true);
+    expect(pr.workflowApproval).toBeNull();
   });
 
   describe('a pending command', () => {
@@ -1065,6 +1066,10 @@ describe('comment-read hardening (#13786)', () => {
     scriptRepo(b1.gh, { main: movedMain, policy: { status: 200, body: POLICY_TEXT }, queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, control: null });
     b1.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
     await runTick({ storage: backlog, client: b1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 15 });
+    const cAfterDisable = backlog.data.get('cursor') as CommandCursor;
+    expect((cAfterDisable.pending ?? []).map((c) => c.commentId)).not.toContain(911);
+    expect(hasIdInRanges(cAfterDisable.evictedIds, 911)).toBe(true);
+    expect((cAfterDisable.pendingReplies ?? []).some((g) => g.target === 'control' || hasIdInRanges(g.ids, 911))).toBe(false);
     const b2 = harness();
     scriptRepo(b2.gh, { main: movedMain, policy: { status: 200, body: POLICY_TEXT.replace('control_issue: 0', 'control_issue: 99') }, queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, control: [] });
     b2.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
@@ -1113,6 +1118,151 @@ describe('comment-read hardening (#13786)', () => {
     await runTick({ storage: refStore, client: b2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: true, budget: 200 });
     expect((refStore.data.get('memory') as ReturnType<typeof emptyMemory>).grok?.budgetHolds['1']).toBeUndefined();
     expect(b2.gh.calls('DELETE', /\/issues\/1\/labels\//)).toHaveLength(1);
+
+    // Astra R7 #1: preceding /queue hold (#300) + held human /queue release (#301) + refused Grok /queue release (#302)
+    // must NOT attach #300's label write confirmation range to #302 or supersede #301 on the next tick.
+    const refHoldStore = new MemoryStorage();
+    const bm2 = emptyMemory();
+    bm2.grok = { budgetHolds: { '1': { reason: 'cap', since: NOW - 120_000 } }, budgetAcks: {}, retries: {} };
+    refHoldStore.data.set('memory', bm2);
+    refHoldStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const tripleNodes = [gql(300, '/queue hold', NOW - 90_000, 'bob'), ...pairNodes];
+    const noHoldTl = {
+      filteredCount: 1,
+      pageInfo: { hasPreviousPage: false, hasNextPage: false },
+      nodes: [{ __typename: 'LabeledEvent' as const, label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } }],
+    };
+    const b3 = harness();
+    scriptRepo(b3.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['bob'], prs: [rawPr(1, { timelineItems: noHoldTl, commits, comments: { nodes: tripleNodes } })] });
+    b3.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'Bad Gateway' } });
+    b3.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    b3.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    b3.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: refHoldStore, client: b3.client, repo: REPO, now: () => NOW, grokManagerEnabled: true, budget: 200, botLogin: 'queue-bot' });
+    const botHoldTl = {
+      filteredCount: 2,
+      pageInfo: { hasPreviousPage: false, hasNextPage: false },
+      nodes: [
+        { __typename: 'LabeledEvent' as const, label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } },
+        { __typename: 'LabeledEvent' as const, id: 'H-bot300', createdAt: iso(NOW), label: { name: 'queue:hold' }, actor: { login: 'queue-bot', __typename: 'Bot' } },
+      ],
+    };
+    const b4 = harness();
+    scriptRepo(b4.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['alice', 'bob'], prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, timelineItems: botHoldTl, commits, comments: { nodes: tripleNodes } })] });
+    b4.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 200, body: [] });
+    b4.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    b4.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: refHoldStore, client: b4.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: true, budget: 200, botLogin: 'queue-bot' });
+    const afterB4 = refHoldStore.data.get('memory') as ReturnType<typeof emptyMemory>;
+    expect([afterB4.grok?.budgetHolds['1'], afterB4.grok?.budgetAcks['1'] !== undefined, b4.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([undefined, true, 1]);
+
+    // Astra R8 #1a: pending human `/queue hold` + refused Grok `/queue release` followed by `applyBudgets` clearing the
+    // stale budget hold (no commits over budget) must NOT supersede the pending hold -> next tick sends 1 label ADD.
+    const r8aStore = new MemoryStorage();
+    const bm8a = emptyMemory();
+    bm8a.grok = { budgetHolds: { '1': { reason: 'cap', since: NOW - 120_000 } }, budgetAcks: {}, retries: {} };
+    r8aStore.data.set('memory', bm8a);
+    r8aStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const r8aNodes = [gql(310, '/queue hold', NOW - 60_000, 'alice'), gql(311, '/queue release\n<!-- grok-bot-run: r-8a -->', NOW - 30_000, 'bob')];
+    const h8a1 = harness();
+    scriptRepo(h8a1.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['bob'], prs: [rawPr(1, { timelineItems: noHoldTl, commits: { nodes: [] }, comments: { nodes: r8aNodes } })] });
+    h8a1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'Bad Gateway' } });
+    h8a1.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h8a1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r8aStore, client: h8a1.client, repo: REPO, now: () => NOW, grokManagerEnabled: true, budget: 200 });
+    expect((r8aStore.data.get('memory') as ReturnType<typeof emptyMemory>).grok?.budgetHolds['1']).toBeUndefined();
+    const h8a2 = harness();
+    scriptRepo(h8a2.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['alice', 'bob'], prs: [rawPr(1, { timelineItems: noHoldTl, commits: { nodes: [] }, comments: { nodes: r8aNodes } })] });
+    h8a2.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    h8a2.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h8a2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r8aStore, client: h8a2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: true, budget: 200 });
+    expect(h8a2.gh.calls('POST', `${API}/issues/1/labels`)).toHaveLength(1);
+
+    // Astra R8 #1b: pending human `/queue release` + refused Grok `/queue release` + later human `/queue release` whose
+    // DELETE returns 422 (clearing `budgetHolds['1']` in `postMemory`) must NOT record the refused Grok release as applied -> next tick sends 1 DELETE.
+    const r8bStore = new MemoryStorage();
+    const bm8b = emptyMemory();
+    bm8b.grok = { budgetHolds: { '1': { reason: 'cap', since: NOW - 120_000 } }, budgetAcks: {}, retries: {} };
+    r8bStore.data.set('memory', bm8b);
+    r8bStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const r8bNodes = [
+      gql(320, '/queue release', NOW - 60_000, 'alice'),
+      gql(321, '/queue release\n<!-- grok-bot-run: r-8b -->', NOW - 40_000, 'bob'),
+      gql(322, '/queue release', NOW - 20_000, 'bob'),
+    ];
+    const h8b1 = harness();
+    scriptRepo(h8b1.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['bob'], prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, timelineItems: priorHoldTl, commits, comments: { nodes: r8bNodes } })] });
+    h8b1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'Bad Gateway' } });
+    h8b1.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 422, body: { message: 'rejected' } });
+    h8b1.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h8b1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r8bStore, client: h8b1.client, repo: REPO, now: () => NOW, grokManagerEnabled: true, budget: 200 });
+    const h8b2 = harness();
+    scriptRepo(h8b2.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['alice', 'bob'], prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, timelineItems: priorHoldTl, commits, comments: { nodes: r8bNodes } })] });
+    h8b2.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 200, body: [] });
+    h8b2.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h8b2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r8bStore, client: h8b2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: true, budget: 200 });
+    expect(h8b2.gh.calls('DELETE', /\/issues\/1\/labels\//)).toHaveLength(1);
+
+    // Astra R9 #1: human `/queue hold` (200) + pending human `/queue release` (perm 502) + refused Grok `/queue release`
+    // + later human `/queue release` (422) preserves continuity for the earlier hold ADD -> next tick sends 1 DELETE.
+    const r9Store = new MemoryStorage();
+    const bm9 = emptyMemory();
+    bm9.grok = { budgetHolds: { '1': { reason: 'cap', since: NOW - 120_000 } }, budgetAcks: {}, retries: {} };
+    r9Store.data.set('memory', bm9);
+    r9Store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const r9Nodes = [
+      gql(330, '/queue hold', NOW - 90_000, 'bob'),
+      gql(331, '/queue release', NOW - 60_000, 'alice'),
+      gql(332, '/queue release\n<!-- grok-bot-run: r-9 -->', NOW - 40_000, 'bob'),
+      gql(333, '/queue release', NOW - 20_000, 'bob'),
+    ];
+    const h9a = harness();
+    scriptRepo(h9a.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['bob'], prs: [rawPr(1, { timelineItems: noHoldTl, commits, comments: { nodes: r9Nodes } })] });
+    h9a.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'Bad Gateway' } });
+    h9a.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    h9a.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 422, body: { message: 'rejected' } });
+    h9a.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h9a.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r9Store, client: h9a.client, repo: REPO, now: () => NOW, grokManagerEnabled: true, budget: 200, botLogin: 'queue-bot' });
+    const h9b = harness();
+    scriptRepo(h9b.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['alice', 'bob'], prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, timelineItems: botHoldTl, commits, comments: { nodes: r9Nodes } })] });
+    h9b.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 200, body: [] });
+    h9b.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h9b.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r9Store, client: h9b.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: true, budget: 200, botLogin: 'queue-bot' });
+    expect(h9b.gh.calls('DELETE', /\/issues\/1\/labels\//)).toHaveLength(1);
+
+    // Astra R10 #1: reordered sequence — human `/queue hold` (200) -> refused Grok `/queue release` -> human `/queue release` (422)
+    // -> pending human `/queue release` (#334, perm 502) preserves continuity for the earlier hold ADD -> next tick sends 1 DELETE.
+    const r10Store = new MemoryStorage();
+    const bm10 = emptyMemory();
+    bm10.grok = { budgetHolds: { '1': { reason: 'cap', since: NOW - 120_000 } }, budgetAcks: {}, retries: {} };
+    r10Store.data.set('memory', bm10);
+    r10Store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const r10Nodes = [
+      gql(330, '/queue hold', NOW - 90_000, 'bob'),
+      gql(332, '/queue release\n<!-- grok-bot-run: r-10 -->', NOW - 60_000, 'bob'),
+      gql(333, '/queue release', NOW - 40_000, 'bob'),
+      gql(334, '/queue release', NOW - 20_000, 'alice'),
+    ];
+    const h10a = harness();
+    scriptRepo(h10a.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['bob'], prs: [rawPr(1, { timelineItems: noHoldTl, commits, comments: { nodes: r10Nodes } })] });
+    h10a.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'Bad Gateway' } });
+    h10a.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    h10a.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 422, body: { message: 'rejected' } });
+    h10a.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h10a.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r10Store, client: h10a.client, repo: REPO, now: () => NOW, grokManagerEnabled: true, budget: 200, botLogin: 'queue-bot' });
+    const h10b = harness();
+    scriptRepo(h10b.gh, { queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } }, killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } }, writers: ['alice', 'bob'], prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, timelineItems: botHoldTl, commits, comments: { nodes: r10Nodes } })] });
+    h10b.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 200, body: [] });
+    h10b.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    h10b.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: r10Store, client: h10b.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: true, budget: 200, botLogin: 'queue-bot' });
+    expect(h10b.gh.calls('DELETE', /\/issues\/1\/labels\//)).toHaveLength(1);
   });
 
   it('prevents an older /queue resume safety from clearing a newer safety pause even when the control issue read as null first', async () => {
@@ -1283,7 +1433,7 @@ describe('comment-read hardening (#13786)', () => {
     const cr2 = await runPair(crashRem, NOW + 5_000, { prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, comments: { nodes: twoReleases } })] }, false);
     expect([cr2.report.recovered, cr2.report.ok, cr2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, true, 0]);
     expect(cr2.gh.calls('POST', `${API}/issues/1/comments`).map((c) => (c.body as { body: string }).body)).toContainEqual(
-      expect.stringContaining('`/queue release` did not take effect'),
+      expect.stringContaining('`/queue release` outcome could not be verified'),
     );
 
     for (const delReply of [() => { throw new Error('connection reset after delete'); }, { status: 502, body: { message: 'Bad Gateway' } }] as const) {
@@ -1368,8 +1518,13 @@ describe('comment-read hardening (#13786)', () => {
     c1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
     await runTick({ storage: crashStore, client: c1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50 });
     expect(c1.gh.calls('POST', `${API}/issues/1/comments`)).toHaveLength(1);
+    const postedBeforeCrash = (c1.gh.calls('POST', `${API}/issues/1/comments`)[0].body as { body: string }).body;
     const c2 = harness();
     scriptRepo(c2.gh, { prs: [] });
+    c2.gh.on('GET', `${API}/issues/1/comments`, {
+      status: 200,
+      body: [{ id: 999, body: postedBeforeCrash, created_at: iso(NOW), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
     c2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
     const cRes2 = await runTick({ storage: crashStore, client: c2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 50 });
     expect([cRes2.report.recovered, cRes2.report.ok, c2.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 0]);
@@ -1822,6 +1977,7 @@ describe('comment-read hardening (#13786)', () => {
     await run(NOW, [gql(850, '/queue release', NOW - 120_000, 'alice')], 502);
     // Tick 2: alice edits #850 to priority hotfix while bob posts a newer hold, and alice's permission STILL returns 502.
     await run(NOW + 5_000, [{ ...gql(850, '/queue priority hotfix', NOW - 120_000, 'alice'), updatedAt: iso(NOW - 30_000) }, gql(851, '/queue hold', NOW - 20_000, 'bob')], 502, [{ name: 'queue' }]);
+    expect((storage.data.get('cursor') as CommandCursor).pending?.find((c) => c.commentId === 850)?.body).toBe('/queue priority hotfix');
     // Tick 3: alice's permission recovers -> edited priority hotfix must still apply.
     const r3 = await run(NOW + 10_000, [{ ...gql(850, '/queue priority hotfix', NOW - 120_000, 'alice'), updatedAt: iso(NOW - 30_000) }, gql(851, '/queue hold', NOW - 20_000, 'bob')], 200);
     expect(r3.report.ok).toBe(true);
@@ -1831,12 +1987,14 @@ describe('comment-read hardening (#13786)', () => {
   it('skips dependent mergeEntry during recovery and subsequent restarts when hold removal fails', async () => {
     const storage = new MemoryStorage();
     const mem = emptyMemory();
+    mem.baseSha = MAIN_SHA;
     const prHead = rawPr(1).headRefOid;
+    mem.entries['1'] = { readySince: NOW - 500_000, headSha: prHead, admitted: true, admitDecisionId: null, ejectedHead: null };
     const batchTree = 'btre'.padEnd(40, '0');
     mem.batches.push({
       id: 'b-0001',
       ref: 'queue/main/b-0001',
-      baseSha: 'main'.padEnd(40, '0'),
+      baseSha: MAIN_SHA,
       status: 'testing',
       entries: [{ pr: 1, headSha: prHead, tree: batchTree, merged: false }],
       refSha: 'bsha'.padEnd(40, '0'),
@@ -1849,21 +2007,29 @@ describe('comment-read hardening (#13786)', () => {
     storage.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
     // Put 1 writes the journal with [label remove, reply, mergeEntry] all pending; crash on put 2 before label starts.
     storage.crashOnPut(2);
+    const holdBefore860 = {
+      filteredCount: 2,
+      pageInfo: { hasPreviousPage: false, hasNextPage: false },
+      nodes: [
+        { __typename: 'LabeledEvent' as const, id: 'Q860', createdAt: iso(NOW - 300_000), label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } },
+        { __typename: 'LabeledEvent' as const, id: 'H860', createdAt: iso(NOW - 200_000), label: { name: 'queue:hold' }, actor: { login: 'louistrue', __typename: 'User' } },
+      ],
+    };
+    const greenJobs = POLICY.queueRef.requiredChecks.map((name, i) => ({ id: 100 + i, name, status: 'completed', conclusion: 'success', steps: [] }));
     const setupGreen = () => {
       const h = harness();
+      const heldPr1 = rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, timelineItems: holdBefore860, comments: { nodes: [louis(860, '/queue release', NOW - 30_000)] } });
       scriptRepo(h.gh, {
-        prs: [rawPr(1, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] }, comments: { nodes: [louis(860, '/queue release', NOW - 30_000)] } })],
+        prs: [heldPr1],
+        extras: { 1: heldPr1 },
         queueRefs: [{ name: 'queue/main/b-0001', sha: 'bsha'.padEnd(40, '0') }],
         queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
       });
       h.gh.on('GET', `${API}/actions/runs`, {
         status: 200,
-        body: { workflow_runs: [{ id: 1, name: 'CI', head_sha: 'bsha'.padEnd(40, '0'), status: 'completed', conclusion: 'success', html_url: 'https://x/1' }] },
+        body: { workflow_runs: [{ id: 1, name: 'CI', head_sha: 'bsha'.padEnd(40, '0'), head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed', conclusion: 'success', html_url: 'https://x/1' }] },
       });
-      h.gh.on('GET', `${API}/actions/runs/1/jobs`, {
-        status: 200,
-        body: { jobs: [{ id: 11, name: 'Node tests', status: 'completed', conclusion: 'success', steps: [] }, { id: 12, name: 'Rust tests', status: 'completed', conclusion: 'success', steps: [] }] },
-      });
+      h.gh.on('GET', `${API}/actions/runs/1/attempts/1/jobs`, { status: 200, body: { total_count: greenJobs.length, jobs: greenJobs } });
       h.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
       h.gh.on('PUT', `${API}/pulls/1/merge`, { status: 200, body: { merged: true, sha: 'msha'.padEnd(40, '0') } });
       h.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
@@ -1874,6 +2040,9 @@ describe('comment-read hardening (#13786)', () => {
     await runTick({ storage, client: t1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
     expect(t1.gh.calls('DELETE', /\/issues\/1\/labels\//)).toHaveLength(0);
     expect(t1.gh.calls('PUT', /\/pulls\/1\/merge/)).toHaveLength(0);
+    const savedJournal = storage.data.get('journal') as Journal;
+    expect(savedJournal.items.some((it) => it.state === 'pending' && it.prepared.action.kind === 'label' && it.prepared.action.remove.includes('queue:hold'))).toBe(true);
+    expect(savedJournal.items.some((it) => it.state === 'pending' && it.prepared.action.kind === 'mergeEntry' && it.prepared.action.pr === 1)).toBe(true);
 
     // Crash again right after failing the pending hold removal, before reaching mergeEntry, then recover a second time.
     storage.crashOnPut(2);
@@ -2506,12 +2675,20 @@ describe('comment-read hardening (#13786)', () => {
     // Finding 3 (R28): GraphQL edited `/queue release` (`updatedAt === T2`, `lastEditedAt === T2`) vs REST `'withdrawn'` (`updated_at === T2`) -> conflicted and held (0 DELETEs).
     const t2 = t + 10_000;
     const editedRel: RawComment = { ...louis(993, '/queue release', t), updatedAt: iso(t2), lastEditedAt: iso(t2) };
+    const datedHoldBeforeT = {
+      filteredCount: 2,
+      pageInfo: { hasPreviousPage: false, hasNextPage: false },
+      nodes: [
+        { __typename: 'LabeledEvent' as const, id: 'Q993', createdAt: iso(NOW - 300_000), label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } },
+        { __typename: 'LabeledEvent' as const, id: 'H993', createdAt: iso(NOW - 200_000), label: { name: 'queue:hold' }, actor: { login: 'louistrue', __typename: 'User' } },
+      ],
+    };
     const s3 = new MemoryStorage();
     s3.data.set('memory', emptyMemory());
     s3.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
     const h3 = harness();
     scriptRepo(h3.gh, {
-      prs: [rawPr(1, { labels: withHoldLabels, comments: { nodes: [null, editedRel] } })],
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: datedHoldBeforeT, comments: { nodes: [null, editedRel] } })],
       queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
     });
     h3.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [{ ...rest(993, 'withdrawn', t, 'User', 'louistrue'), updated_at: iso(t2) }] });
@@ -2519,7 +2696,8 @@ describe('comment-read hardening (#13786)', () => {
     h3.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
     h3.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
     const r3 = await runTick({ storage: s3, client: h3.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
-    expect([r3.report.ok, h3.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 0]);
+    const c3 = s3.data.get('cursor') as CommandCursor;
+    expect([r3.report.ok, h3.gh.calls('DELETE', /\/issues\/1\/labels\//).length, (c3.pending ?? []).map((c) => c.commentId), hasIdInRanges(c3.evictedIds, 993)]).toEqual([true, 0, [993], false]);
 
     // Finding 4 (R28): approval present in one complete window and deleted from its twin complete window -> unverified, approvalUnread, anchor kept in both orders.
     const beforeC = gql(994, 'before', t - 10_000);
@@ -2624,14 +2802,22 @@ describe('comment-read hardening (#13786)', () => {
 
     // Finding 3 (R30): `[null, release]` vs `[]` with a fresher REST copy of the same ID still detects absence (0 DELETEs in both orders).
     const relGql = louis(1002, '/queue release', t);
+    const holdBefore1002 = {
+      filteredCount: 2,
+      pageInfo: { hasPreviousPage: false, hasNextPage: false },
+      nodes: [
+        { __typename: 'LabeledEvent' as const, id: 'Q1002', createdAt: iso(NOW - 300_000), label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } },
+        { __typename: 'LabeledEvent' as const, id: 'H1002', createdAt: iso(NOW - 200_000), label: { name: 'queue:hold' }, actor: { login: 'louistrue', __typename: 'User' } },
+      ],
+    };
     for (const [listNodes, aliasNodes] of [[[null, relGql], []], [[], [null, relGql]]] as Array<[Array<RawComment | null>, Array<RawComment | null>]>) {
       const s = new MemoryStorage();
       s.data.set('memory', buildingBatch(1, NOW));
       s.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
       const h = harness();
       scriptRepo(h.gh, {
-        prs: [rawPr(1, { labels: withHoldLabels, comments: { nodes: listNodes } })],
-        extras: { 1: rawPr(1, { labels: withHoldLabels, comments: { nodes: aliasNodes } }) },
+        prs: [rawPr(1, { labels: withHoldLabels, timelineItems: holdBefore1002, comments: { nodes: listNodes } })],
+        extras: { 1: rawPr(1, { labels: withHoldLabels, timelineItems: holdBefore1002, comments: { nodes: aliasNodes } }) },
         queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
       });
       h.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [{ ...rest(1002, '/queue release', t, 'User', 'louistrue'), updated_at: iso(t + 10_000) }] });
@@ -2639,7 +2825,8 @@ describe('comment-read hardening (#13786)', () => {
       h.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
       h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
       const r = await runTick({ storage: s, client: h.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
-      expect([r.report.ok, h.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 0]);
+      const cur = s.data.get('cursor') as CommandCursor;
+      expect([r.report.ok, h.gh.calls('DELETE', /\/issues\/1\/labels\//).length, (cur.pending ?? []).map((c) => c.commentId), hasIdInRanges(cur.evictedIds, 1002)]).toEqual([true, 0, [1002], false]);
     }
 
     // Finding 4 (R30): conflicting hold-label presence with identical older hold timeline stays order-independent across ticks (0 DELETEs on tick 2 in both orders).
@@ -2982,5 +3169,819 @@ describe('comment-read hardening (#13786)', () => {
       });
       expect([rPerm2.world.prs[0].workflowApproval, rPerm2.world.prs[0].approvalUnread, rPerm2.heads?.['1'].workflowApproval]).toEqual([null, true, anchor10]);
     }
+  });
+
+  it('handles first-boot same-second commands, REST hold lookup on incomplete timelines, reply crash recovery, and status-vs-train conflicts', async () => {
+    const t = NOW - 60_000;
+    const withHoldLabels = { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] };
+    const filler100 = Array.from({ length: 100 }, (_, i) => ({
+      __typename: 'LabeledEvent' as const,
+      id: `F${i}`,
+      createdAt: iso(NOW - 20_000 + i),
+      label: { name: 'other' },
+      actor: { login: 'louistrue', __typename: 'User' },
+    }));
+    const truncTl = { filteredCount: 101, pageInfo: { hasPreviousPage: true, hasNextPage: false }, nodes: filler100 };
+
+    // 1. First-boot same-second Date header: pre-boot (NOW - 1s) never replays, same-second (NOW) is skipped on tick 1 and runs on tick 2.
+    const bootStore = new MemoryStorage();
+    const b1 = await tickWith(bootStore, NOW, {
+      graphqlHeaders: { date: new Date(NOW).toUTCString() },
+      prs: [rawPr(1, { comments: { nodes: [louis(1101, '/queue hold', NOW - 1_000), louis(1102, '/queue hold', NOW)] } })],
+    });
+    expect(b1.report.commands).toEqual([]);
+    expect((bootStore.data.get('cursor') as CommandCursor).since).toBe(NOW);
+    const b2 = await tickWith(bootStore, NOW + 5_000, {
+      graphqlHeaders: { date: new Date(NOW + 5_000).toUTCString() },
+      prs: [rawPr(1, { comments: { nodes: [louis(1101, '/queue hold', NOW - 1_000), louis(1102, '/queue hold', NOW)] } })],
+    });
+    expect(b2.report.commands.map((c) => c.commentId)).toEqual([1102]);
+
+    // 2a & 2b. Fresh `/queue release` on truncated GraphQL timeline uses REST `/events`: older hold allows DELETE; newer hold expires with 0 DELETEs.
+    for (const [id, holdAt, expectedDeletes] of [[1110, NOW - 600_000, 1], [1111, NOW - 30_000, 0]] as const) {
+      const store = new MemoryStorage();
+      store.data.set('memory', emptyMemory());
+      store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+      const h = harness();
+      scriptRepo(h.gh, {
+        prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, comments: { nodes: [louis(id, '/queue release', t)] } })],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+      });
+      h.gh.on('GET', `${API}/issues/1/events`, { status: 200, body: [{ event: 'labeled', label: { name: 'queue:hold' }, created_at: iso(holdAt) }] });
+      h.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+      h.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+      h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const res = await runTick({ storage: store, client: h.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+      expect([res.report.ok, h.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, expectedDeletes]);
+    }
+
+    // 2c. Transient REST 502 on tick 1 holds the fresh release (does not expire it); tick 2 succeeds once REST dates the older hold.
+    const restRetryStore = new MemoryStorage();
+    restRetryStore.data.set('memory', emptyMemory());
+    restRetryStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const rr1 = harness();
+    scriptRepo(rr1.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, comments: { nodes: [louis(1112, '/queue release', t)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    rr1.gh.on('GET', `${API}/issues/1/events`, { status: 502, body: { message: 'err' } });
+    rr1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rrRes1 = await runTick({ storage: restRetryStore, client: rr1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    expect([rrRes1.report.ok, (restRetryStore.data.get('cursor') as CommandCursor).pending?.map((c) => c.commentId)]).toEqual([true, [1112]]);
+
+    const rr2 = harness();
+    scriptRepo(rr2.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, comments: { nodes: [louis(1112, '/queue release', t)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    rr2.gh.on('GET', `${API}/issues/1/events`, { status: 200, body: [{ event: 'labeled', label: { name: 'queue:hold' }, created_at: iso(NOW - 600_000) }] });
+    rr2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    rr2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    rr2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rrRes2 = await runTick({ storage: restRetryStore, client: rr2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+    expect([rrRes2.report.ok, rr2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // 2d. Clean REST 200 with contradictory `unlabeled` or no hold event refuses honestly without telling the user to post a fresh comment.
+    for (const [id, events] of [[1113, [{ event: 'unlabeled', label: { name: 'queue:hold' }, created_at: iso(NOW - 300_000) }]], [1114, []]] as const) {
+      const store = new MemoryStorage();
+      store.data.set('memory', emptyMemory());
+      store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+      const h = harness();
+      scriptRepo(h.gh, {
+        prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, comments: { nodes: [louis(id, '/queue release', t)] } })],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+      });
+      h.gh.on('GET', `${API}/issues/1/events`, { status: 200, body: events });
+      h.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+      h.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+      h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const res = await runTick({ storage: store, client: h.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+      const replyBody = (h.gh.calls('POST', `${API}/issues/1/comments`)[0]?.body as { body: string } | undefined)?.body ?? '';
+      expect([res.report.ok, h.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 0]);
+      expect(replyBody).toContain('Remove the hold label directly to release.');
+      expect(replyBody).not.toContain('Post a fresh comment to retry');
+    }
+
+    // 3a. Crash after persisting `started` BEFORE reply POST: recovery verifies absence via GET, retries on 502 without dropping `pendingReplies`, and sends once.
+    const crashBeforeStore = new MemoryStorage();
+    crashBeforeStore.data.set('memory', emptyMemory());
+    crashBeforeStore.data.set('cursor', {
+      since: NOW - 7_200_000,
+      seen: [],
+      readAt: READ_AT,
+      pending: [{ commentId: 1120, target: 1, author: 'louistrue', authorCanWrite: false, body: '/queue hold', grokRun: null, createdAt: NOW - 3_601_000, held: true }],
+    });
+    const cb1 = harness();
+    scriptRepo(cb1.gh, { prs: [] });
+    cb1.gh.on('POST', `${API}/issues/1/comments`, () => { throw new Error('worker evicted before request left'); });
+    // Put 1: journal+cursor, Put 2: started+ledger -> throw before POST leaves item `started` with 0 POSTs sent.
+    let putCount = 0;
+    const origPut = crashBeforeStore.put.bind(crashBeforeStore);
+    crashBeforeStore.put = async (entries) => {
+      putCount++;
+      await origPut(entries);
+      if (putCount === 2) throw new Error('worker died after persisting started');
+    };
+    await runTick({ storage: crashBeforeStore, client: cb1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50 });
+    crashBeforeStore.put = origPut;
+    expect(cb1.gh.calls('POST', `${API}/issues/1/comments`)).toHaveLength(0);
+    expect((crashBeforeStore.data.get('cursor') as CommandCursor).pendingReplies).toEqual([{ target: 1, kind: 'expired', ids: [[1120, 1120]] }]);
+
+    // Tick 2: GET comments returns 502 -> recovery fails retryably, keeps journal + pendingReplies, sends 0 POSTs.
+    const cb2 = harness();
+    scriptRepo(cb2.gh, { prs: [] });
+    cb2.gh.on('GET', `${API}/issues/1/comments`, { status: 502, body: { message: 'err' } });
+    cb2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const cbRes2 = await runTick({ storage: crashBeforeStore, client: cb2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 50 });
+    expect([cbRes2.report.recovered, cbRes2.report.ok, cb2.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, false, 0]);
+    expect((crashBeforeStore.data.get('cursor') as CommandCursor).pendingReplies).toEqual([{ target: 1, kind: 'expired', ids: [[1120, 1120]] }]);
+
+    // Tick 3: GET comments returns `[]` -> recovery confirms reply was never sent, POSTs it once, and drops `pendingReplies`.
+    const cb3 = harness();
+    scriptRepo(cb3.gh, { prs: [] });
+    cb3.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [] });
+    cb3.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const cbRes3 = await runTick({ storage: crashBeforeStore, client: cb3.client, repo: REPO, now: () => NOW + 10_000, grokManagerEnabled: false, budget: 50 });
+    expect([cbRes3.report.recovered, cbRes3.report.ok, cb3.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 1]);
+    expect((crashBeforeStore.data.get('cursor') as CommandCursor).pendingReplies).toBeUndefined();
+
+    // 3b. Equal-rank conflict between `/queue status` and `/queue train weekly` is held (not executed as `status`), then runs `/queue train weekly` once settled.
+    const statusTrainStore = new MemoryStorage();
+    statusTrainStore.data.set('memory', emptyMemory());
+    statusTrainStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const st1 = harness();
+    scriptRepo(st1.gh, {
+      policy: CONTROL,
+      prs: [],
+      control: [null, louis(1130, '/queue status', t)],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    st1.gh.on('GET', `${API}/issues/77/comments`, { status: 200, body: [rest(1130, '/queue train weekly', t, 'User', 'louistrue')] });
+    st1.gh.on('POST', `${API}/issues/77/comments`, { status: 201, body: {} });
+    const stRes1 = await runTick({ storage: statusTrainStore, client: st1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 100 });
+    const stCursor1 = statusTrainStore.data.get('cursor') as CommandCursor;
+    expect([stRes1.report.ok, stRes1.report.commands.length, st1.gh.calls('POST', `${API}/issues/77/comments`).length]).toEqual([true, 0, 0]);
+    expect([stCursor1.seen.includes(1130), stCursor1.pending?.map((c) => c.commentId)]).toEqual([false, [1130]]);
+
+    const st2 = harness();
+    scriptRepo(st2.gh, {
+      policy: CONTROL,
+      prs: [],
+      control: [louis(1130, '/queue train weekly', t)],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    st2.gh.on('POST', `${API}/issues/77/comments`, { status: 201, body: {} });
+    const stRes2 = await runTick({ storage: statusTrainStore, client: st2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 100 });
+    expect([stRes2.report.ok, stRes2.report.commands.map((c) => [c.commentId, c.body])]).toEqual([true, [[1130, '/queue train weekly']]]);
+
+    // 4. Permission 502 and equal-rank conflict on tick 1 preserve REST hold fallback on tick 2 (incomplete GraphQL timeline).
+    for (const mode of ['perm502', 'conflict'] as const) {
+      const store = new MemoryStorage();
+      store.data.set('memory', emptyMemory());
+      store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+      const rel = gql(mode === 'perm502' ? 1140 : 1141, '/queue release', t, 'alice');
+      const h1 = harness();
+      scriptRepo(h1.gh, {
+        prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, comments: { nodes: mode === 'conflict' ? [null, rel] : [rel] } })],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+      });
+      h1.gh.on('GET', `${API}/collaborators/alice/permission`, mode === 'perm502' ? { status: 502, body: { message: 'err' } } : { status: 200, body: { permission: 'write' } });
+      if (mode === 'conflict') h1.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(rel.databaseId!, '/queue hold', t, 'User', 'alice')] });
+      h1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const r1 = await runTick({ storage: store, client: h1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+      expect([r1.report.ok, (store.data.get('cursor') as CommandCursor).pending?.map((c) => c.commentId)]).toEqual([true, [rel.databaseId]]);
+
+      const h2 = harness();
+      scriptRepo(h2.gh, {
+        prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, comments: { nodes: [rel] } })],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+      });
+      h2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+      h2.gh.on('GET', `${API}/issues/1/events`, { status: 200, body: [{ event: 'labeled', label: { name: 'queue:hold' }, created_at: iso(NOW - 600_000) }] });
+      h2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+      h2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+      h2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const r2 = await runTick({ storage: store, client: h2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+      expect([r2.report.ok, h2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+    }
+
+    // 5. Unproven hold history on a Grok budget-held PR acknowledges the budget hold for an unmarked writer (0 DELETEs) and refuses Grok-marked releases.
+    for (const [id, body, expectAck] of [
+      [1150, '/queue release', true],
+      [1151, '/queue release\n<!-- grok-bot-run: r-1 -->', false],
+    ] as const) {
+      const store = new MemoryStorage();
+      const mem = emptyMemory();
+      mem.entries['1'] = { readySince: NOW - 500_000, headSha: 'h1', admitted: true, admitDecisionId: null, ejectedHead: null };
+      mem.grok = { budgetHolds: { '1': { reason: '6 Grok Bot commits', since: NOW - 300_000 } }, budgetAcks: {}, retries: {} };
+      store.data.set('memory', mem);
+      store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+      const h = harness();
+      const grokCommits = Array.from({ length: 6 }, (_, i) => ({
+        commit: { oid: `g${i}`, message: `fix: g${i}\n\nGrok-Bot-Run: r-${i}`, committedDate: iso(NOW - 400_000 + i * 1_000) },
+      }));
+      scriptRepo(h.gh, {
+        prs: [rawPr(1, { labels: withHoldLabels, timelineItems: truncTl, commits: { totalCount: 6, nodes: grokCommits }, comments: { nodes: [louis(id, body, t)] } })],
+        queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+        killSwitch: { status: 200, body: { name: 'GROK_BOT_KILL_SWITCH', value: 'off' } },
+      });
+      h.gh.on('GET', `${API}/issues/1/events`, {
+        status: 200,
+        body: [{ event: 'labeled', label: { name: 'queue' }, actor: { login: 'louistrue' }, created_at: iso(NOW - 500_000) }],
+      });
+      h.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+      h.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+      h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const res = await runTick({ storage: store, client: h.client, repo: REPO, now: () => NOW, grokManagerEnabled: true, budget: 200 });
+      const postMem = store.data.get('memory') as ReturnType<typeof emptyMemory>;
+      const replyBody = (h.gh.calls('POST', `${API}/issues/1/comments`)[0]?.body as { body: string } | undefined)?.body ?? '';
+      expect([res.report.ok, h.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 0]);
+      if (expectAck) {
+        expect(postMem.grok?.budgetHolds['1']).toBeUndefined();
+        expect(postMem.grok?.budgetAcks['1']).toBe(NOW);
+        expect(replyBody).toContain('Grok Bot budget hold acknowledged');
+        expect(replyBody).toContain('Remove the hold label directly to release.');
+      } else {
+        expect(postMem.grok?.budgetHolds['1']).toBeDefined();
+        expect(replyBody).toContain('only a comment without the Grok Bot marker can release it');
+      }
+    }
+
+    // 6. Ordinary command replies are tagged uniquely (two identical `/queue hold` comments don't collide) and recovery POST transport/budget failures keep `started`.
+    const ordStore = new MemoryStorage();
+    ordStore.data.set('memory', emptyMemory());
+    ordStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const o1 = harness();
+    scriptRepo(o1.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, comments: { nodes: [louis(1160, '/queue hold', t), louis(1161, '/queue hold', t)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    o1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    o1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    // Put 1: journal, Put 2: started(#1160), Put 3: done(#1160), Put 4: started(#1161) -> die before POST(#1161).
+    let oPut = 0;
+    const oOrigPut = ordStore.put.bind(ordStore);
+    ordStore.put = async (entries) => {
+      oPut++;
+      await oOrigPut(entries);
+      if (oPut === 4) throw new Error('worker died after persisting started for #1161');
+    };
+    await runTick({ storage: ordStore, client: o1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 100, botLogin: 'queue-bot' });
+    ordStore.put = oOrigPut;
+    const reply1160 = (o1.gh.calls('POST', `${API}/issues/1/comments`)[0].body as { body: string }).body;
+    expect(reply1160).toContain('<!-- queue-bot:reply-to=1160 -->');
+
+    // Tick 2: GET returns #1160's reply (same visible text, different tag) and POST throws ECONNREFUSED -> keeps journal `started` (no lost reply!).
+    const o2 = harness();
+    scriptRepo(o2.gh, { prs: [] });
+    o2.gh.on('GET', `${API}/issues/1/comments`, {
+      status: 200,
+      body: [{ id: 1, body: reply1160, created_at: iso(NOW), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    o2.gh.on('POST', `${API}/issues/1/comments`, () => { throw new Error('ECONNREFUSED'); });
+    const oRes2 = await runTick({ storage: ordStore, client: o2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 100, botLogin: 'queue-bot' });
+    expect([oRes2.report.recovered, oRes2.report.ok, ordStore.data.get('journal') !== null]).toEqual([true, false, true]);
+
+    // Tick 3: GET still has only #1160's reply and POST hits budget limit -> still keeps journal `started` (ordinary reply not lost!).
+    const o3Budget = harness();
+    scriptRepo(o3Budget.gh, { prs: [] });
+    o3Budget.gh.on('GET', `${API}/issues/1/comments`, {
+      status: 200,
+      body: [{ id: 1, body: reply1160, created_at: iso(NOW), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    o3Budget.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const oRes3b = await runTick({ storage: ordStore, client: o3Budget.client, repo: REPO, now: () => NOW + 8_000, grokManagerEnabled: false, budget: 1, botLogin: 'queue-bot' });
+    expect([oRes3b.report.recovered, oRes3b.report.ok, ordStore.data.get('journal') !== null]).toEqual([true, false, true]);
+
+    // Tick 4: GET still has only #1160's reply and POST succeeds -> #1161's reply lands cleanly with its own tag and journal clears!
+    const o3 = harness();
+    scriptRepo(o3.gh, { prs: [] });
+    o3.gh.on('GET', `${API}/issues/1/comments`, {
+      status: 200,
+      body: [{ id: 1, body: reply1160, created_at: iso(NOW), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    o3.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const oRes3 = await runTick({ storage: ordStore, client: o3.client, repo: REPO, now: () => NOW + 10_000, grokManagerEnabled: false, budget: 100, botLogin: 'queue-bot' });
+    expect([oRes3.report.recovered, oRes3.report.ok, ordStore.data.get('journal')]).toEqual([true, true, null]);
+    expect((o3.gh.calls('POST', `${API}/issues/1/comments`)[0].body as { body: string }).body).toContain('<!-- queue-bot:reply-to=1161 -->');
+  });
+
+  it('addresses all CodeRabbit review findings (batch hold block, dependent no-op order, unknown removal reply, conflicted unread, ungated REST-only, delete+add continuity, token failure, ambiguous DELETE)', async () => {
+    const t = NOW - 60_000;
+    const withHoldLabels = { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] };
+    const queueEvt = { __typename: 'LabeledEvent' as const, id: 'Q0', createdAt: iso(NOW - 400_000), label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } };
+    const holdEvt = { __typename: 'LabeledEvent' as const, id: 'H0', createdAt: iso(NOW - 300_000), label: { name: 'queue:hold' }, actor: { login: 'louistrue', __typename: 'User' } };
+    const full = (nodes: NonNullable<RawPr['timelineItems']>['nodes']) => ({ filteredCount: nodes.length, pageInfo: { hasPreviousPage: false, hasNextPage: false }, nodes });
+
+    // CR #1: batch [#1, #2] is green; #2's hold DELETE fails (422) -> #1's mergeEntry MUST be skipped even though #2 has no mergeEntry action.
+    const batchStore = new MemoryStorage();
+    const bMem = emptyMemory();
+    bMem.baseSha = MAIN_SHA;
+    const pr1 = rawPr(1);
+    const pr2 = rawPr(2, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [louis(1201, '/queue release', t)] } });
+    bMem.entries['1'] = { readySince: NOW - 500_000, headSha: pr1.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+    bMem.entries['2'] = { readySince: NOW - 500_000, headSha: pr2.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+    bMem.batches.push({
+      id: 'b-0002',
+      ref: 'queue/main/b-0002',
+      baseSha: MAIN_SHA,
+      status: 'testing',
+      entries: [
+        { pr: 1, headSha: pr1.headRefOid, tree: 't1'.padEnd(40, '0'), merged: false },
+        { pr: 2, headSha: pr2.headRefOid, tree: 't2'.padEnd(40, '0'), merged: false },
+      ],
+      refSha: 'bsha2'.padEnd(40, '0'),
+      createdAt: NOW - 120_000,
+      testingSince: NOW - 60_000,
+      singleton: false,
+      conflict: null,
+    });
+    batchStore.data.set('memory', bMem);
+    batchStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const hb = harness();
+    scriptRepo(hb.gh, {
+      prs: [pr1, pr2],
+      extras: { 1: pr1, 2: pr2 },
+      queueRefs: [{ name: 'queue/main/b-0002', sha: 'bsha2'.padEnd(40, '0') }],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    const requiredGreenJobs = POLICY.queueRef.requiredChecks.map((name, i) => ({ id: 200 + i, name, status: 'completed', conclusion: 'success', steps: [] }));
+    hb.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 2, name: 'CI', head_sha: 'bsha2'.padEnd(40, '0'), head_branch: 'queue/main/b-0002', run_attempt: 1, status: 'completed', conclusion: 'success', html_url: 'https://x/2' }] } });
+    hb.gh.on('GET', `${API}/actions/runs/2/attempts/1/jobs`, { status: 200, body: { total_count: requiredGreenJobs.length, jobs: requiredGreenJobs } });
+    hb.gh.on('DELETE', `${API}/issues/2/labels/queue%3Ahold`, { status: 422, body: { message: 'Validation Failed' } });
+    hb.gh.on('PUT', `${API}/pulls/1/merge`, { status: 200, body: { merged: true, sha: 'm1'.padEnd(40, '0') } });
+    hb.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    hb.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rb = await runTick({ storage: batchStore, client: hb.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    expect([rb.report.ok, hb.gh.calls('PUT', `${API}/pulls/1/merge`).length]).toEqual([true, 0]);
+    expect(rb.report.actions.some((a) => a.kind === 'mergeEntry' && a.pr === 1 && a.status === 'skipped')).toBe(true);
+
+    // CR #2: dependent no-op release (#1212) after a refused DELETE (#1211 -> 422) must NOT advance appliedOrder or expire held older release (#1210).
+    const noopStore = new MemoryStorage();
+    noopStore.data.set('memory', emptyMemory());
+    noopStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const n10 = gql(1210, '/queue release', NOW - 120_000, 'alice');
+    const n11 = gql(1211, '/queue release', NOW - 90_000, 'bob');
+    const n12 = gql(1212, '/queue release', NOW - 60_000, 'bob');
+    const hn1 = harness();
+    scriptRepo(hn1.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [n10, n11, n12] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hn1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+    hn1.gh.on('GET', `${API}/collaborators/bob/permission`, { status: 200, body: { permission: 'write' } });
+    hn1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 422, body: { message: 'err' } });
+    hn1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hn1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: noopStore, client: hn1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    expect((noopStore.data.get('cursor') as CommandCursor).appliedOrder).toBeUndefined();
+    const hn2 = harness();
+    scriptRepo(hn2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [n10, n11, n12] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hn2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    hn2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hn2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hn2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rn2 = await runTick({ storage: noopStore, client: hn2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+    expect([rn2.report.ok, hn2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // CR #3: started in-flight hold DELETE recovered after restart replies with "outcome could not be verified after a restart", NOT "did not take effect".
+    const unkStore = new MemoryStorage();
+    unkStore.data.set('memory', emptyMemory());
+    unkStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const hu1 = harness();
+    scriptRepo(hu1.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [louis(1220, '/queue release', t)] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hu1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hu1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hu1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    unkStore.crashOnPut(3); // Put 1 journal, Put 2 started(label), DELETE runs, crash on Put 3 before recording done
+    await runTick({ storage: unkStore, client: hu1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const hu2 = harness();
+    scriptRepo(hu2.gh, { prs: [], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hu2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const ru2 = await runTick({ storage: unkStore, client: hu2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+    const unkReply = (hu2.gh.calls('POST', `${API}/issues/1/comments`)[0]?.body as { body: string } | undefined)?.body ?? '';
+    expect([ru2.report.recovered, ru2.report.ok, hu2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, true, 0]);
+    expect(unkReply).toContain('outcome could not be verified');
+    expect(unkReply).not.toContain('did not take effect');
+
+    // CR #4: conflicted pending command is NOT expired against its stale stored body while conflicted; once settled on edited `/queue priority high`, it runs.
+    const confStore = new MemoryStorage();
+    confStore.data.set('memory', emptyMemory());
+    confStore.data.set('cursor', {
+      since: CURSOR.since,
+      seen: [],
+      readAt: READ_AT,
+      pending: [{ commentId: 1230, target: 1, author: 'alice', authorCanWrite: false, body: '/queue release', grokRun: null, createdAt: NOW - 120_000, held: true, heldAt: { holdLabel: false } }],
+      appliedOrder: { '1:hold': { at: NOW - 30_000, id: 1231 } },
+    });
+    const hc1 = harness();
+    scriptRepo(hc1.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [null, gql(1230, '/queue release', NOW - 120_000, 'alice')] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hc1.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(1230, '/queue priority high', NOW - 120_000, 'User', 'alice')] });
+    hc1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: confStore, client: hc1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const cc1 = confStore.data.get('cursor') as CommandCursor;
+    expect([(cc1.pending ?? []).map((c) => c.commentId), hasIdInRanges(cc1.evictedIds, 1230)]).toEqual([[1230], false]);
+    const hc2 = harness();
+    scriptRepo(hc2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [gql(1230, '/queue priority high', NOW - 120_000, 'alice')] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hc2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    hc2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hc2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: confStore, client: hc2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+    expect((confStore.data.get('memory') as ReturnType<typeof emptyMemory>).priorities['1']).toBe('high');
+
+    // CR #5: ungated PR (no workflow changes) does NOT bind a REST-only `/queue approve-workflows` comment.
+    const hUngated = harness();
+    scriptRepo(hUngated.gh, { prs: [rawPr(1, { comments: { nodes: [null] } })] });
+    hUngated.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [rest(1240, APPROVE, t, 'User', 'louistrue')] });
+    const rUngated = await readWorld({ client: hUngated.client, repo: REPO, memory: emptyMemory(), cursor: HEADS, now: NOW });
+    expect(rUngated.world.prs[0].workflowApproval).toBeNull();
+
+    // CR #6: release (#1250 DELETE) + hold (#1251 POST) + held release (#1252 perm 502) preserves awaited-ADD count baseline accounting for the DELETE so #1252 applies on tick 2.
+    const daStore = new MemoryStorage();
+    daStore.data.set('memory', emptyMemory());
+    daStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const d50 = gql(1250, '/queue release', NOW - 150_000, 'bob');
+    const d51 = gql(1251, '/queue hold', NOW - 120_000, 'bob');
+    const d52 = gql(1252, '/queue release', NOW - 90_000, 'alice');
+    const hd1 = harness();
+    scriptRepo(hd1.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [d50, d51, d52] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hd1.gh.on('GET', `${API}/collaborators/bob/permission`, { status: 200, body: { permission: 'write' } });
+    hd1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+    hd1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hd1.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    hd1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hd1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: daStore, client: hd1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    const unholdEvt = { __typename: 'UnlabeledEvent' as const, label: { name: 'queue:hold' } };
+    const botHoldEvt = { __typename: 'LabeledEvent' as const, id: 'HB', createdAt: iso(NOW), label: { name: 'queue:hold' }, actor: { login: 'queue-bot', __typename: 'Bot' } };
+    const hd2 = harness();
+    scriptRepo(hd2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt, unholdEvt, botHoldEvt]), comments: { nodes: [d50, d51, d52] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hd2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    hd2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hd2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hd2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rd2 = await runTick({ storage: daStore, client: hd2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    expect([rd2.report.ok, hd2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // CR #7: installation token 502 before comment POST preserves queued pendingReplies and clears ledger key so next tick sends the reply.
+    const tokStore = new MemoryStorage();
+    tokStore.data.set('memory', emptyMemory());
+    tokStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT, pendingReplies: [{ target: 1, kind: 'expired', ids: [[1260, 1260]] }] });
+    const ht1 = harness();
+    scriptRepo(ht1.gh, { prs: [] });
+    const origPost = ht1.client.post.bind(ht1.client);
+    ht1.client.post = async (path, body, opts) => {
+      if (path === `${API}/issues/1/comments`) {
+        throw new GitHubApiError({ status: 502, method: 'POST', path: '/app/installations/42/access_tokens', githubMessage: 'Bad Gateway' });
+      }
+      return origPost(path, body, opts);
+    };
+    await runTick({ storage: tokStore, client: ht1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50 });
+    expect((tokStore.data.get('cursor') as CommandCursor).pendingReplies).toEqual([{ target: 1, kind: 'expired', ids: [[1260, 1260]] }]);
+    const ht2 = harness();
+    scriptRepo(ht2.gh, { prs: [] });
+    ht2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    await runTick({ storage: tokStore, client: ht2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 50 });
+    expect([ht2.gh.calls('POST', `${API}/issues/1/comments`).length, (tokStore.data.get('cursor') as CommandCursor).pendingReplies]).toEqual([1, undefined]);
+
+    // CR #8: ambiguous 502 on an older release DELETE (#1270) must NOT mark holdLabel:false on a newer held release (#1271), so #1271 still applies when the hold remained intact.
+    const ambStore = new MemoryStorage();
+    ambStore.data.set('memory', emptyMemory());
+    ambStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const a70 = gql(1270, '/queue release', NOW - 120_000, 'bob');
+    const a71 = gql(1271, '/queue release', NOW - 60_000, 'alice');
+    const ha1 = harness();
+    scriptRepo(ha1.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [a70, a71] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    ha1.gh.on('GET', `${API}/collaborators/bob/permission`, { status: 200, body: { permission: 'write' } });
+    ha1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+    ha1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 502, body: { message: 'Bad Gateway' } });
+    ha1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    ha1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: ambStore, client: ha1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const ha2 = harness();
+    scriptRepo(ha2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [a70, a71] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    ha2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    ha2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    ha2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    ha2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const ra2 = await runTick({ storage: ambStore, client: ha2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+    expect([ra2.report.ok, ha2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // Astra R2 #1: recovered journal with a pending mergeEntry defers merge to fresh planning so a newly added queue:hold blocks merge (0 PUTs).
+    const r2mStore = new MemoryStorage();
+    const r2mMem = emptyMemory();
+    r2mMem.baseSha = MAIN_SHA;
+    const r2Pr1 = rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]) });
+    r2mMem.entries['1'] = { readySince: NOW - 500_000, headSha: r2Pr1.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+    r2mMem.batches.push({
+      id: 'b-0009',
+      ref: 'queue/main/b-0009',
+      baseSha: MAIN_SHA,
+      status: 'testing',
+      entries: [{ pr: 1, headSha: r2Pr1.headRefOid, tree: 't9'.padEnd(40, '0'), merged: false }],
+      refSha: 'bsha9'.padEnd(40, '0'),
+      createdAt: NOW - 120_000,
+      testingSince: NOW - 60_000,
+      singleton: false,
+      conflict: null,
+    });
+    r2mStore.data.set('memory', r2mMem);
+    r2mStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    r2mStore.data.set('journal', {
+      tickId: 't-prev',
+      startedAt: NOW - 5_000,
+      controlIssue: 0,
+      holdLabel: 'queue:hold',
+      memory: r2mMem,
+      items: [
+        { prepared: { key: '-|1|1280|comment', action: { kind: 'comment', target: 1, inReplyTo: 1280, body: 'ok\n<!-- queue-bot:reply-to=1280 -->' } }, state: 'started' },
+        { prepared: { key: 'b-0009|1|h1|mergeEntry', action: { kind: 'mergeEntry', batchId: 'b-0009', pr: 1, headSha: r2Pr1.headRefOid, expectTree: 't9'.padEnd(40, '0') }, expectedBaseSha: MAIN_SHA, ref: 'queue/main/b-0009' }, state: 'pending' },
+      ],
+    } as Journal);
+    const hm = harness();
+    scriptRepo(hm.gh, { prs: [r2Pr1], extras: { 1: r2Pr1 }, queueRefs: [{ name: 'queue/main/b-0009', sha: 'bsha9'.padEnd(40, '0') }], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hm.gh.on('GET', `${API}/issues/1/comments`, { status: 200, body: [] });
+    hm.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 9, name: 'CI', head_sha: 'bsha9'.padEnd(40, '0'), head_branch: 'queue/main/b-0009', run_attempt: 1, status: 'completed', conclusion: 'success', html_url: 'https://x/9' }] } });
+    hm.gh.on('GET', `${API}/actions/runs/9/attempts/1/jobs`, { status: 200, body: { total_count: requiredGreenJobs.length, jobs: requiredGreenJobs } });
+    hm.gh.on('PUT', `${API}/pulls/1/merge`, { status: 200, body: { merged: true, sha: 'm9'.padEnd(40, '0') } });
+    hm.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hm.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rmRes = await runTick({ storage: r2mStore, client: hm.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    expect([rmRes.report.recovered, rmRes.report.ok, hm.gh.calls('PUT', `${API}/pulls/1/merge`).length]).toEqual([true, true, 0]);
+
+    // Astra R2 #3 + #4: ordinary `/queue status` reply encountering installation-token 502 on initial attempt (and 401 on recovery) stays in journal and lands once healthy.
+    const stTokStore = new MemoryStorage();
+    stTokStore.data.set('memory', emptyMemory());
+    stTokStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const hs1 = harness();
+    scriptRepo(hs1.gh, { prs: [rawPr(1, { comments: { nodes: [louis(1285, '/queue status', t)] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hs1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const hs1OrigPost = hs1.client.post.bind(hs1.client);
+    hs1.client.post = async (path, body, opts) => {
+      if (path === `${API}/issues/1/comments`) throw new GitHubApiError({ status: 502, method: 'POST', path: '/app/installations/42/access_tokens', githubMessage: 'Bad Gateway' });
+      return hs1OrigPost(path, body, opts);
+    };
+    const rs1 = await runTick({ storage: stTokStore, client: hs1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 100 });
+    expect([rs1.report.ok, stTokStore.data.get('journal') !== null]).toEqual([false, true]);
+    const hs2 = harness();
+    scriptRepo(hs2.gh, { prs: [rawPr(1, { comments: { nodes: [louis(1285, '/queue status', t)] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hs2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hs2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rs2 = await runTick({ storage: stTokStore, client: hs2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 100 });
+    expect([rs2.report.recovered, rs2.report.ok, hs2.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 1]);
+
+    // Astra R2 #5: two consecutive `/queue release` commands with 422 DELETE -> BOTH replies say `did not take effect` (no false `#1 is not on hold.`).
+    const dupRelStore = new MemoryStorage();
+    dupRelStore.data.set('memory', emptyMemory());
+    dupRelStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const hdr = harness();
+    scriptRepo(hdr.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [louis(1290, '/queue release', t - 5_000), louis(1291, '/queue release', t)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    hdr.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 422, body: { message: 'Validation Failed' } });
+    hdr.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hdr.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: dupRelStore, client: hdr.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const dupReplies = hdr.gh.calls('POST', `${API}/issues/1/comments`).map((c) => (c.body as { body: string }).body);
+    expect(dupReplies).toHaveLength(2);
+    expect(dupReplies.every((b) => b.includes('did not take effect') && !b.includes('not on hold'))).toBe(true);
+
+    // Astra R2 #6: unrelated partial PR read (null file node) + truncated hold timeline + perm 502 still preserves REST hold recovery on tick 2.
+    const filler100 = Array.from({ length: 100 }, (_, i) => ({ __typename: 'LabeledEvent' as const, id: `RF${i}`, createdAt: iso(NOW - 20_000 + i), label: { name: 'other' }, actor: { login: 'louistrue', __typename: 'User' } }));
+    const trunc101 = { filteredCount: 101, pageInfo: { hasPreviousPage: true, hasNextPage: false }, nodes: filler100 };
+    const partStore = new MemoryStorage();
+    partStore.data.set('memory', emptyMemory());
+    partStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const hp1 = harness();
+    scriptRepo(hp1.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: trunc101, files: { pageInfo: { hasNextPage: false }, nodes: [null] }, comments: { nodes: [gql(1295, '/queue release', t, 'alice')] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    hp1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+    hp1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: partStore, client: hp1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const hp2 = harness();
+    scriptRepo(hp2.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: trunc101, comments: { nodes: [gql(1295, '/queue release', t, 'alice')] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    hp2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    hp2.gh.on('GET', `${API}/issues/1/events`, { status: 200, body: [{ event: 'labeled', label: { name: 'queue:hold' }, created_at: iso(NOW - 600_000) }] });
+    hp2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hp2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hp2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rp2 = await runTick({ storage: partStore, client: hp2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200 });
+    expect([rp2.report.ok, hp2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // Astra R2 #7: legacy untagged journal failure reply already posted before upgrade does NOT duplicate after upgrade.
+    const upgStore = new MemoryStorage();
+    upgStore.data.set('memory', emptyMemory());
+    upgStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    upgStore.data.set('journal', {
+      tickId: 't-old',
+      startedAt: NOW - 5_000,
+      controlIssue: 0,
+      holdLabel: 'queue:hold',
+      memory: emptyMemory(),
+      items: [
+        { prepared: { key: null, action: { kind: 'label', pr: 1, add: [], remove: ['queue:hold'] } }, state: 'failed', detail: '422 err' },
+        { prepared: { key: '-|1|1299|comment', action: { kind: 'comment', target: 1, inReplyTo: 1299, body: '#1 is released from hold.', confirms: { from: 0, to: 1, command: '/queue release' } } }, state: 'started' },
+      ],
+    } as Journal);
+    const hu = harness();
+    scriptRepo(hu.gh, { prs: [] });
+    hu.gh.on('GET', `${API}/issues/1/comments`, {
+      status: 200,
+      body: [{ body: '<!-- queue-bot -->\n`/queue release` did not take effect: 422 err\n\nComment again to retry.', created_at: iso(NOW - 4_000), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    hu.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const ru = await runTick({ storage: upgStore, client: hu.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50, botLogin: 'queue-bot' });
+    expect([ru.report.recovered, ru.report.ok, hu.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 0]);
+
+    // Astra R3 #3: starting unheld, `hold -> release -> hold` + newer held `release` (perm 502) tracks final ADD index and counts so tick 2 applies release (1 DELETE).
+    const multiStore = new MemoryStorage();
+    multiStore.data.set('memory', emptyMemory());
+    multiStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const m1 = gql(1300, '/queue hold', NOW - 180_000, 'bob');
+    const m2 = gql(1301, '/queue release', NOW - 150_000, 'bob');
+    const m3 = gql(1302, '/queue hold', NOW - 120_000, 'bob');
+    const m4 = gql(1303, '/queue release', NOW - 90_000, 'alice');
+    const hm1 = harness();
+    scriptRepo(hm1.gh, { prs: [rawPr(1, { timelineItems: full([queueEvt]), comments: { nodes: [m1, m2, m3, m4] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hm1.gh.on('GET', `${API}/collaborators/bob/permission`, { status: 200, body: { permission: 'write' } });
+    hm1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+    hm1.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    hm1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hm1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hm1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: multiStore, client: hm1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    const bHold1 = { __typename: 'LabeledEvent' as const, id: 'BH1', createdAt: iso(NOW), label: { name: 'queue:hold' }, actor: { login: 'queue-bot', __typename: 'Bot' } };
+    const bUnhold = { __typename: 'UnlabeledEvent' as const, label: { name: 'queue:hold' } };
+    const bHold2 = { __typename: 'LabeledEvent' as const, id: 'BH2', createdAt: iso(NOW + 1_000), label: { name: 'queue:hold' }, actor: { login: 'queue-bot', __typename: 'Bot' } };
+    const hm2 = harness();
+    scriptRepo(hm2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, bHold1, bUnhold, bHold2]), comments: { nodes: [m1, m2, m3, m4] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hm2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    hm2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hm2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hm2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rm2 = await runTick({ storage: multiStore, client: hm2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    expect([rm2.report.ok, hm2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // Astra R3 #4: ambiguous transport failure on hold DELETE reports "outcome could not be verified" (not "did not take effect") for both consecutive release replies.
+    const ambReplyStore = new MemoryStorage();
+    ambReplyStore.data.set('memory', emptyMemory());
+    ambReplyStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const har = harness();
+    scriptRepo(har.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, holdEvt]), comments: { nodes: [louis(1310, '/queue release', t - 5_000), louis(1311, '/queue release', t)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    har.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, () => { throw new Error('connection reset after delete'); });
+    har.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    har.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: ambReplyStore, client: har.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const ambReplies = har.gh.calls('POST', `${API}/issues/1/comments`).map((c) => (c.body as { body: string }).body);
+    expect(ambReplies).toHaveLength(2);
+    expect(ambReplies.every((b) => b.includes('outcome could not be verified') && !b.includes('did not take effect'))).toBe(true);
+
+    // Astra R4 #2: `hold -> release -> hold` + delayed `release` preserves continuity across (a) first ADD 422 + DELETE 404 + final ADD 200
+    // and (b) first ADD 200 + DELETE 422 + final redundant ADD 200 (both produce only 1 LabeledEvent / 0 UnlabeledEvent; next tick sends 1 DELETE).
+    for (const mode of ['add422-del404', 'del422-redundantAdd'] as const) {
+      const fStore = new MemoryStorage();
+      fStore.data.set('memory', emptyMemory());
+      fStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+      const hf1 = harness();
+      let addCalls = 0;
+      scriptRepo(hf1.gh, { prs: [rawPr(1, { timelineItems: full([queueEvt]), comments: { nodes: [m1, m2, m3, m4] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+      hf1.gh.on('GET', `${API}/collaborators/bob/permission`, { status: 200, body: { permission: 'write' } });
+      hf1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+      hf1.gh.on('POST', `${API}/issues/1/labels`, () => (mode === 'add422-del404' && ++addCalls === 1 ? { status: 422, body: { message: 'rejected' } } : { status: 200, body: [] }));
+      hf1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, () => (mode === 'add422-del404' ? { status: 404, body: { message: 'Label does not exist' } } : { status: 422, body: { message: 'rejected' } }));
+      hf1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+      hf1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      await runTick({ storage: fStore, client: hf1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+      const hf2 = harness();
+      scriptRepo(hf2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, bHold1]), comments: { nodes: [m1, m2, m3, m4] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+      hf2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+      hf2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+      hf2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+      hf2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+      const rf2 = await runTick({ storage: fStore, client: hf2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+      expect([mode, rf2.report.ok, hf2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([mode, true, 1]);
+    }
+
+    // Pre-tick hold + failed DELETE (422) + redundant ADD (200) preserves the pre-tick holdToken so delayed release still runs on tick 2.
+    const preStore = new MemoryStorage();
+    preStore.data.set('memory', emptyMemory());
+    preStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const preHoldEvt = { __typename: 'LabeledEvent' as const, id: 'PRE_H1', createdAt: iso(NOW - 300_000), label: { name: 'queue:hold' }, actor: { login: 'alice', __typename: 'User' } };
+    const hpre1 = harness();
+    scriptRepo(hpre1.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, preHoldEvt]), comments: { nodes: [m2, m3, m4] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hpre1.gh.on('GET', `${API}/collaborators/bob/permission`, { status: 200, body: { permission: 'write' } });
+    hpre1.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 502, body: { message: 'err' } });
+    hpre1.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 422, body: { message: 'rejected' } });
+    hpre1.gh.on('POST', `${API}/issues/1/labels`, { status: 200, body: [] });
+    hpre1.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hpre1.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    await runTick({ storage: preStore, client: hpre1.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    const hpre2 = harness();
+    scriptRepo(hpre2.gh, { prs: [rawPr(1, { labels: withHoldLabels, timelineItems: full([queueEvt, preHoldEvt]), comments: { nodes: [m2, m3, m4] } })], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hpre2.gh.on('GET', `${API}/collaborators/alice/permission`, { status: 200, body: { permission: 'write' } });
+    hpre2.gh.on('DELETE', `${API}/issues/1/labels/queue%3Ahold`, { status: 200, body: [] });
+    hpre2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    hpre2.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rpre2 = await runTick({ storage: preStore, client: hpre2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 200, botLogin: 'queue-bot' });
+    expect([rpre2.report.ok, hpre2.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1]);
+
+    // Astra R5 #1+#2: full-tick recovery of a legacy journal (no `holdLabel`) defers the `started` merge, then the immediate
+    // replan from a stale GraphQL PR snapshot without `queue:hold` still defers when `mergeEntry`'s final REST read sees `queue:hold` (0 PUTs).
+    const r5Store = new MemoryStorage();
+    const r5Pr = rawPr(1, { timelineItems: full([queueEvt]), comments: { nodes: [] } });
+    const r5Tree = 't5'.padEnd(40, '0');
+    const r5Mem = emptyMemory();
+    r5Mem.baseSha = MAIN_SHA;
+    r5Mem.entries['1'] = { readySince: NOW - 500_000, headSha: r5Pr.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+    r5Mem.batches.push({
+      id: 'b-0005',
+      ref: 'queue/main/b-0005',
+      baseSha: MAIN_SHA,
+      refSha: 'b5'.padEnd(40, '0'),
+      status: 'testing',
+      createdAt: NOW - 30_000,
+      testingSince: NOW - 20_000,
+      singleton: false,
+      conflict: null,
+      tipTree: r5Tree,
+      entries: [{ pr: 1, headSha: r5Pr.headRefOid, tree: r5Tree, merged: false }],
+    });
+    r5Store.data.set('memory', r5Mem);
+    r5Store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    r5Store.data.set('journal', {
+      tickId: 't-legacy',
+      startedAt: NOW - 5_000,
+      controlIssue: 0,
+      memory: r5Mem,
+      items: [{ prepared: { key: `b-0005|1|${r5Pr.headRefOid}|mergeEntry`, action: { kind: 'mergeEntry', batchId: 'b-0005', pr: 1, headSha: r5Pr.headRefOid, expectTree: r5Tree }, expectedBaseSha: MAIN_SHA, ref: 'queue/main/b-0005' }, state: 'started' }],
+    } as Journal);
+    const hr5 = harness();
+    scriptRepo(hr5.gh, { prs: [r5Pr], extras: { 1: r5Pr }, queueRefs: [{ name: 'queue/main/b-0005', sha: 'b5'.padEnd(40, '0') }], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hr5.gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: MAIN_SHA } } });
+    hr5.gh.on('GET', `${API}/pulls/1`, { status: 200, body: { number: 1, state: 'open', merged: false, merge_commit_sha: null, draft: false, title: 'T', body: null, user: { login: 'u' }, head: { sha: r5Pr.headRefOid }, base: { ref: 'main' }, labels: [{ name: 'queue' }, { name: 'queue:hold' }] } });
+    hr5.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 501, name: 'CI', head_sha: 'b5'.padEnd(40, '0'), head_branch: 'queue/main/b-0005', status: 'completed', conclusion: 'success', run_attempt: 1, html_url: 'https://x/501' }] } });
+    hr5.gh.on('GET', `${API}/actions/runs/501/attempts/1/jobs`, { status: 200, body: { total_count: requiredGreenJobs.length, jobs: requiredGreenJobs } });
+    hr5.gh.on('PUT', `${API}/pulls/1/merge`, { status: 200, body: { sha: 'm5'.padEnd(40, '0'), merged: true } });
+    hr5.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rr5 = await runTick({ storage: r5Store, client: hr5.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const r5Merges = rr5.report.actions.filter((a) => a.kind === 'mergeEntry');
+    expect([rr5.report.recovered, rr5.report.ok, r5Merges.length, r5Merges.every((a) => a.status === 'skipped'), hr5.gh.calls('PUT', `${API}/pulls/1/merge`).length]).toEqual([true, true, 2, true, 0]);
+    expect((r5Store.data.get('ledger') as Record<string, unknown>)[`b-0005|1|${r5Pr.headRefOid}|mergeEntry`]).toBeUndefined();
+
+    // Astra R6 #1: green multi-PR batch [#1, #2] recovers `started` merge of #1; GraphQL shows both ready while REST shows `queue:hold` on sibling #2 -> 0 merge PUTs and >=1 REST read of #2.
+    const r6Store = new MemoryStorage();
+    const r6Pr1 = rawPr(1, { timelineItems: full([queueEvt]), comments: { nodes: [] } });
+    const r6Pr2 = rawPr(2, { timelineItems: full([queueEvt]), comments: { nodes: [] } });
+    const r6Tree1 = 't61'.padEnd(40, '0');
+    const r6Tree2 = 't62'.padEnd(40, '0');
+    const r6Mem = emptyMemory();
+    r6Mem.baseSha = MAIN_SHA;
+    r6Mem.entries['1'] = { readySince: NOW - 500_000, headSha: r6Pr1.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+    r6Mem.entries['2'] = { readySince: NOW - 499_000, headSha: r6Pr2.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+    r6Mem.batches.push({
+      id: 'b-0006',
+      ref: 'queue/main/b-0006',
+      baseSha: MAIN_SHA,
+      refSha: 'b6'.padEnd(40, '0'),
+      status: 'testing',
+      createdAt: NOW - 30_000,
+      testingSince: NOW - 20_000,
+      singleton: false,
+      conflict: null,
+      tipTree: r6Tree2,
+      entries: [
+        { pr: 1, headSha: r6Pr1.headRefOid, tree: r6Tree1, merged: false },
+        { pr: 2, headSha: r6Pr2.headRefOid, tree: r6Tree2, merged: false },
+      ],
+    });
+    r6Store.data.set('memory', r6Mem);
+    r6Store.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    r6Store.data.set('journal', {
+      tickId: 't-r6',
+      startedAt: NOW - 5_000,
+      controlIssue: 0,
+      holdLabel: 'queue:hold',
+      memory: r6Mem,
+      items: [{ prepared: { key: `b-0006|1|${r6Pr1.headRefOid}|mergeEntry`, action: { kind: 'mergeEntry', batchId: 'b-0006', pr: 1, headSha: r6Pr1.headRefOid, expectTree: r6Tree1 }, expectedBaseSha: MAIN_SHA, ref: 'queue/main/b-0006' }, state: 'started' }],
+    } as Journal);
+    const hr6 = harness();
+    scriptRepo(hr6.gh, { prs: [r6Pr1, r6Pr2], extras: { 1: r6Pr1, 2: r6Pr2 }, queueRefs: [{ name: 'queue/main/b-0006', sha: 'b6'.padEnd(40, '0') }], queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } } });
+    hr6.gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: MAIN_SHA } } });
+    hr6.gh.on('GET', `${API}/pulls/1`, { status: 200, body: { number: 1, state: 'open', merged: false, merge_commit_sha: null, draft: false, title: 'T1', body: null, user: { login: 'u' }, head: { sha: r6Pr1.headRefOid }, base: { ref: 'main' }, labels: [{ name: 'queue' }] } });
+    hr6.gh.on('GET', `${API}/pulls/2`, { status: 200, body: { number: 2, state: 'open', merged: false, merge_commit_sha: null, draft: false, title: 'T2', body: null, user: { login: 'u' }, head: { sha: r6Pr2.headRefOid }, base: { ref: 'main' }, labels: [{ name: 'queue' }, { name: 'queue:hold' }] } });
+    hr6.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 601, name: 'CI', head_sha: 'b6'.padEnd(40, '0'), head_branch: 'queue/main/b-0006', status: 'completed', conclusion: 'success', run_attempt: 1, html_url: 'https://x/601' }] } });
+    hr6.gh.on('GET', `${API}/actions/runs/601/attempts/1/jobs`, { status: 200, body: { total_count: requiredGreenJobs.length, jobs: requiredGreenJobs } });
+    hr6.gh.on('PUT', `${API}/pulls/1/merge`, { status: 200, body: { sha: 'm6'.padEnd(40, '0'), merged: true } });
+    hr6.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const rr6 = await runTick({ storage: r6Store, client: hr6.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    const r6Merges = rr6.report.actions.filter((a) => a.kind === 'mergeEntry');
+    expect([rr6.report.recovered, rr6.report.ok, r6Merges.length, r6Merges.every((a) => a.status === 'skipped'), hr6.gh.calls('GET', `${API}/pulls/2`).length, hr6.gh.calls('PUT', `${API}/pulls/1/merge`).length]).toEqual([true, true, 2, true, 1, 0]);
+    expect((r6Store.data.get('ledger') as Record<string, unknown>)[`b-0006|1|${r6Pr1.headRefOid}|mergeEntry`]).toBeUndefined();
   });
 });

@@ -356,7 +356,7 @@ export class GitHubClient {
     const jwt = await signAppJwt(await this.keyPromise, appId, fetchedAt);
     const path = `/app/installations/${installationId}/access_tokens`;
     this.counters.tokenRequests++;
-    let res: Response;
+    let res: Response, text: string;
     try {
       res = await this.fetchImpl(`${this.apiBase}${path}`, {
         method: 'POST',
@@ -367,10 +367,11 @@ export class GitHubClient {
           'x-github-api-version': API_VERSION,
         },
       });
+      text = await res.text();
     } catch (error) {
       throw new GitHubTransportError('POST', path, error);
     }
-    const body = parseJson(await res.text());
+    const body = parseJson(text);
     if (!res.ok) throw new GitHubApiError({ status: res.status, method: 'POST', path, githubMessage: messageOf(body) });
     const token = isRecord(body) && typeof body.token === 'string' ? body.token : undefined;
     if (!token) throw new GitHubApiError({ status: res.status, method: 'POST', path, githubMessage: 'response carried no token' });

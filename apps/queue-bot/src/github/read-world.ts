@@ -10,7 +10,7 @@
 import { stagingPrefix } from '../core/plan.js';
 import { readInPart } from '../core/plan-context.js';
 import { parsePolicy } from '../core/policy.js';
-import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
+import type { DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
@@ -27,7 +27,7 @@ import {
 } from './read-world-query.js';
 import { LabelProvenance } from './label-provenance.js';
 import { addPrNode } from './null-nodes.js';
-import { boundFloors, collectCommands, commentFloor, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow, type PendingCommand } from './comment-read.js';
+import { boundFloors, collectCommands, commentFloor, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow, type ExpiredCommand, type PendingCommand } from './comment-read.js';
 import { PrCopyTracker, type HoldLabelInfo } from './hold-continuity.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
@@ -75,8 +75,8 @@ export interface ReadWorldResult {
   floors?: Record<string, Millis>;
   /** Pending commands whose comment or author permission could not be read: not applied, kept pending (#13768, #13786). */
   held?: PendingCommand[];
-  /** Held commands older than `READ_HORIZON_MS`: marked seen and answered with a retry reply (#13786). */
-  expired?: Command[];
+  /** Held commands older than `READ_HORIZON_MS` (or unproven-hold refusals): marked seen and answered once (#13786). */
+  expired?: ExpiredCommand[];
   /** Stored pending command ids confirmed deleted or edited to a non-command: retired in `seen` so re-edits cannot replay (#13786). */
   retired?: number[];
   /** PR numbers whose `labels` connection read without null or truncation (falls back to `!pr.readIncomplete` when omitted). */
@@ -107,9 +107,9 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   for (const b of memory.batches) for (const e of b.entries) if (!e.merged) batchPrs.add(e.pr);
 
   const raws = await queryPrs(client, repo, policy, [...batchPrs], opts);
-  // Earliest GraphQL Date bounds the comment cut fail-closed; on first boot anchor `since` to serverNow + 1s (#13786).
+  // Earliest GraphQL Date bounds the comment cut fail-closed; on first boot anchor `since` to serverNow so same-second comments read next tick (#13786).
   const commentNow = raws.serverNow ?? now;
-  const effectiveSince = opts.cursor.boot && raws.serverNow !== null ? raws.serverNow + 1_000 : opts.cursor.since;
+  const effectiveSince = opts.cursor.boot && raws.serverNow !== null ? raws.serverNow : opts.cursor.since;
   const cursor: CommandCursor = effectiveSince === opts.cursor.since ? opts.cursor : { ...opts.cursor, since: effectiveSince };
   const floorOf = (t: number | 'control') => commentFloor(cursor, commentNow, t);
   const ask = writeAccess(client, api);
@@ -149,7 +149,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   }
   const waits = (n: number) => readInPart(prs.find((x) => x.number === n), n, { prsIncomplete: raws.incomplete, closedPrs: raws.closed });
   const held: PendingCommand[] = [];
-  const expired: Command[] = [];
+  const expired: ExpiredCommand[] = [];
   const retired: number[] = [];
   const unverifiedIds = new Set<number>();
   // HTTP Date truncates sub-seconds down (true GitHub time <= serverNow + 1s), so lower-bounding skew keeps safeguard checks fail-closed (#13786).

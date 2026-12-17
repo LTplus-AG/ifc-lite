@@ -227,6 +227,10 @@ import type { PointCloudAsset } from '@ifc-lite/geometry';
 import type { DeviationComputer, DeviationComputeContext, DeviationComputeOptions, DeviationComputeResult } from './deviation/deviation-computer.js';
 export type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import type { DeviationAssetStats } from './deviation/deviation-readback.js';
+import {
+    awaitRendererReady, createDefaultDepthProbe, createDefaultRenderPipeline, markRendererReady,
+    rejectRendererReadyWaiters, runRendererInitOnce, scheduleRendererInit, subscribeRendererDeviceLost,
+} from './renderer-init-lifecycle.js';
 import type { DeviationDistances } from './deviation/deviation-statistics.js';
 export type { DeviationAssetRange, DeviationAssetSummary, DeviationAsyncOptions, DeviationDistances, DeviationHistogram, DeviationHistogramRange, DeviationStatistics, DeviationStatisticsOptions, DeviationToleranceShare } from './deviation/deviation-statistics.js';
 import { runGuardedGpuUpload, isDeviceLossThrow, type GpuUploadOutcome } from './gpu-upload-guard.js';
@@ -648,232 +652,84 @@ export class Renderer {
      * rather than adding a second, differently-shaped rule.
      */
     async init(): Promise<void> {
-        // Revoke readiness SYNCHRONOUSLY, before the body is queued. Everything
-        // below runs in a later microtask (or, for a queued call, only after the
-        // one ahead of it settles), so leaving `ready` set would let
-        // `renderer.init(); await renderer.whenReady();` resolve immediately
-        // against the GPU objects this init is about to destroy — the very
-        // hazard the re-arm inside `initOnce()` exists to prevent. On a first
-        // init there is nothing to invalidate and this is a no-op.
-        const generation = ++this.initGeneration;
-        this.ready = false;
-        this.scene.setQuantizedBatches(false); // #7655: admission belongs to the retired GPU lifetime.
-        // Re-arm `whenReady()`: this instance is being brought back up, so a
-        // wait requested from here on is "not ready yet" again, not "destroyed".
-        this.destroyed = false;
-        this.canvasCssSize.observe();
-        // A previous init that REJECTED must not block the next one, so the
-        // stored link swallows the outcome. The caller still receives `run`, so
-        // rejections continue to surface exactly as before.
-        const run = this.initChain.then(() => this.initOnce(generation), () => this.initOnce(generation));
-        this.initChain = run.then(() => undefined, () => undefined);
-        return run;
+        return scheduleRendererInit({
+            bumpInitGeneration: () => ++this.initGeneration,
+            setReady: (r) => { this.ready = r; },
+            setQuantizedBatches: (e) => this.scene.setQuantizedBatches(e),
+            setDestroyed: (d) => { this.destroyed = d; },
+            observeCanvasCssSize: () => this.canvasCssSize.observe(),
+            getInitChain: () => this.initChain,
+            setInitChain: (c) => { this.initChain = c; },
+            initOnce: (generation) => this.initOnce(generation),
+        });
     }
 
-    private async initOnce(
+    private initOnce(
         generation: number,
         options: { clearDeviceLost?: boolean; publishReady?: boolean } = {},
     ): Promise<void> {
-        this.recovery.initStartedGeneration = generation; // `pipeline` marks "a previous init() completed": it is
-        // assigned unconditionally there and nulled by destroy().
-        if (this.pipeline !== null) {
-            // Release the previous GPU lifetime and revoke readiness without
-            // invalidating this init's generation (as public destroy would).
-            this.teardown();
-        }
-        // Clear the lost flag so a re-init (destroy()+init() on the same instance)
-        // resumes rendering instead of staying a permanent no-op from an earlier loss.
-        // This also releases `whenReady()`'s rejection for the one case the
-        // generation stamp cannot: a loss that latched between `init()` bumping
-        // the generation and this body running is stamped with the generation
-        // that is clearing it. `deviceLostGeneration` deliberately keeps its
-        // stale value — it is only ever read alongside this flag.
-        if (options.clearDeviceLost !== false) this.deviceLost = false;
-        // Subscribe before init so a loss during the first frames is not missed.
-        const initializingDevice = this.device;
-        initializingDevice.onDeviceLost((info) => {
-            // Ignore a delayed loss from a wrapper recovery already replaced.
-            if (this.device !== initializingDevice) return;
-            this.handleDeviceLost(info, { fromDevicePromise: true });
-        });
-        const resolveModule = this.rasterHdr ? await loadRasterRuntime() : null;
-        if (resolveModule && generation !== this.initGeneration) return;
-        const codecPreload = preloadGpuCodecRuntime();
-        await initializingDevice.init(this.canvas);
-        await codecPreload;
-
-        // A `destroy()` (or a newer `init()`) landed while we were parked on the
-        // device. Everything below allocates a full GPU stack — two pipelines,
-        // the picker, the point-cloud and deviation pipelines, the overlay
-        // glyph atlas — and this aborted
-        // path runs no second teardown, so all of it would be orphaned outright
-        // (#2465). `markReady()`'s generation check is not enough on its own: it
-        // withholds the readiness PUBLICATION, not the allocation. Release the
-        // device we just brought up and stop here; a queued init will bring up
-        // its own.
-        if (generation !== this.initGeneration) {
-            this.device.destroy();
-            return;
-        }
-
-        // Size the buffer to the element's device pixels, the same sizing every
-        // frame applies (#5383); an unlaid-out canvas keeps its attributes. Both
-        // are clamped to the GPU's max 2D texture dimension so the initial
-        // pipeline allocations can't overflow on tall/wide layouts.
-        const maxDim = this.device.getMaxTextureDimension();
-        const measured = measureDrawingBuffer(this.canvas, maxDim, this.maxPixelRatio);
-        this.pixelRatio = measured?.pixelRatio ?? 1;
-        const width = Math.max(1, Math.min(measured?.width ?? this.canvas.width, maxDim));
-        const height = Math.max(1, Math.min(measured?.height ?? this.canvas.height, maxDim));
-
-        // Set pixel dimensions if not already set, or if we clamped them down
-        if (!this.canvas.width || !this.canvas.height || this.canvas.width !== width || this.canvas.height !== height) {
-            this.canvas.width = width;
-            this.canvas.height = height;
-        }
-
-        const canvasFormat = this.device.getFormat();
-        const sceneFormat = resolveModule ? 'rgba16float' : canvasFormat;
-        this.pipeline = new RenderPipeline(this.device, width, height, sceneFormat);
-        this.rasterResolve = resolveModule ? new resolveModule.RasterResolve(this.device.getDevice(), canvasFormat, this.rasterResolveOptions) : null;
-        // Re-apply any theme set before this (re)creation, or set by a prior
-        // init() before a device-loss re-init, so it isn't lost (#5484).
-        this.pipeline.selectionColorUniform.update(this.overlayTheme.selection);
-        this.picker = null; this.pickerReady = true;
-        this.depthProbe?.destroy(); this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), this.pipeline);
-        this.overlays.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
-        this.referenceImages.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
-        this.deviationComputer?.init(this.device.getDevice());
-        this.camera.setAspect(width / height);
-        this.pickingManager.setPickerFactory(() => this.ensurePicker());
-        // Provide a snapshot of pickable point nodes per pick. The
-        // sizing must mirror the live splat shader so click hit-testing
-        // matches what the user actually sees on screen.
-        this.pickingManager.setPointPickProvider((filter) => {
-            const pcr = this.pointCloudRenderer;
-            if (this.parkedPipeline || !pcr || !pcr.hasAssets()) return null;
-            const opts = pcr.getOptions();
-            const sizeMode = opts.sizeMode === 'fixed-px' ? 0 : opts.sizeMode === 'adaptive-world' ? 1 : 2;
-            return {
-                nodes: pcr.getPickNodes(filter),
-                sizing: {
-                    sizeMode: sizeMode as 0 | 1 | 2,
-                    worldRadius: opts.worldRadius,
-                    pointSizePx: opts.pointSize,
-                    clickTolerancePx: 2,
-                },
-            };
-        });
-        // Let the CPU raycast engine (measure tool / snap) query each
-        // point-cloud asset's spatial index (#1860) — a separate concern
-        // from the GPU click-pick provider above, since raycastScene* is
-        // synchronous CPU code while pick() is an async GPU readback.
-        this.raycastEngine.setPointCloudProvider(() => this.parkedPipeline ? [] : this.pointCloudRenderer?.getRayQuerySources() ?? []);
-
-        if (options.publishReady !== false) this.markReady(generation);
+        return runRendererInitOnce({
+            canvas: this.canvas,
+            setInitStartedGeneration: (g) => { this.recovery.initStartedGeneration = g; },
+            getInitGeneration: () => this.initGeneration,
+            getPipeline: () => this.pipeline, setPipeline: (p) => { this.pipeline = p; },
+            getParkedPipeline: () => this.parkedPipeline,
+            teardown: () => this.teardown(),
+            setDeviceLost: (l) => { this.deviceLost = l; },
+            getDevice: () => this.device,
+            handleDeviceLost: (info, opts) => this.handleDeviceLost(info, opts),
+            isRasterHdr: () => this.rasterHdr,
+            loadRasterRuntime, preloadGpuCodecRuntime, measureDrawingBuffer,
+            getMaxPixelRatio: () => this.maxPixelRatio,
+            setPixelRatio: (r) => { this.pixelRatio = r; },
+            getRasterResolveOptions: () => this.rasterResolveOptions,
+            setRasterResolve: (r) => { this.rasterResolve = r; },
+            getOverlayTheme: () => this.overlayTheme,
+            resetPicker: () => { this.picker = null; this.pickerReady = true; },
+            getDepthProbe: () => this.depthProbe, setDepthProbe: (p) => { this.depthProbe = p; },
+            createPipeline: createDefaultRenderPipeline, createDepthProbe: createDefaultDepthProbe,
+            overlays: this.overlays, referenceImages: this.referenceImages,
+            getDeviationComputer: () => this.deviationComputer,
+            camera: this.camera, pickingManager: this.pickingManager,
+            ensurePicker: () => this.ensurePicker(),
+            getPointCloudRenderer: () => this.pointCloudRenderer,
+            raycastEngine: this.raycastEngine,
+            markReady: (g) => this.markReady(g),
+        }, generation, options);
     }
 
-    /**
-     * Resolves once `init()` has finished and the GPU device + point-cloud
-     * renderer are usable. Callers that may run before init completes — e.g.
-     * dropping a point cloud immediately after the viewport mounts, before
-     * the async WebGPU init resolves — should `await renderer.whenReady()`
-     * before `beginPointCloudStream`, which otherwise throws
-     * "Renderer not initialized".
-     *
-     * REJECTS (with an `Error` whose `name` is `RendererDestroyedError`) if
-     * `destroy()` runs while the caller is waiting, or if it already ran and no
-     * `init()` has been started since. It never resolves against a destroyed
-     * renderer — that is what this method exists to prevent — so the only
-     * alternative would be a promise that never settles, which suspends the
-     * caller's async frame permanently and takes everything the frame captured
-     * with it. The viewer reaches that state on an ordinary path: `Viewport`
-     * builds a NEW `Renderer` per mount and destroys the old one in its effect
-     * cleanup, so a `destroy()` there is FINAL for the instance a consumer
-     * captured — a point-cloud drop that straddles a layout swap or a
-     * StrictMode remount would otherwise hang mid-load, with no error, forever.
-     * Callers should handle the rejection as "the target went away", not as a
-     * load failure.
-     *
-     * It also REJECTS (`RendererDeviceLostError`) while the GPU device is lost.
-     * The device is what this method promises, and a lost one cannot serve the
-     * call the caller is waiting to make — `getGPUDevice()` returns null, so
-     * `beginPointCloudStream` throws "Renderer not initialized" the moment the
-     * wait resolves. The third outcome is the one `destroy()` already ruled out:
-     * parking a waiter that only a host-initiated `init()` could ever settle,
-     * and that the viewer's usual response to a loss (drop this renderer, build
-     * a new one) guarantees will never come. Unlike the destroyed case this is
-     * NOT final — a later `init()` on the same instance re-arms the wait
-     * synchronously, so "retry after re-init" is a contract callers can act on,
-     * which is why the two rejections carry different names.
-     */
+    private readinessHost() {
+        return {
+            getInitGeneration: () => this.initGeneration,
+            isDeviceLost: () => this.deviceLost,
+            getDeviceLostGeneration: () => this.deviceLostGeneration,
+            isReady: () => this.ready, setReady: (r: boolean) => { this.ready = r; },
+            isDestroyed: () => this.destroyed,
+            getReadyWaiters: () => this.readyWaiters,
+            setReadyWaiters: (w: Array<{ resolve: () => void; reject: (error: Error) => void }>) => { this.readyWaiters = w; },
+        };
+    }
+
+    /** Resolves once `init()` finishes; rejects on `destroy()` (`RendererDestroyedError`) or device loss (`RendererDeviceLostError`). */
     whenReady(): Promise<void> {
-        // Checked before `ready`, which an init that completed after the loss
-        // latched may well have published (`init()` subscribes to the device's
-        // loss signal before awaiting it, so a loss DURING init leaves both
-        // flags set). Readiness is about the device, and the device is gone.
-        if (this.deviceLost && this.deviceLostGeneration === this.initGeneration) {
-            return Promise.reject(rendererDeviceLostError());
-        }
-        if (this.ready) return Promise.resolve();
-        if (this.destroyed) return Promise.reject(rendererDestroyedError());
-        return new Promise<void>((resolve, reject) => { this.readyWaiters.push({ resolve, reject }); });
+        return awaitRendererReady(this.readinessHost());
     }
 
     private markReady(generation: number): void {
-        // A newer init() is already queued: it will tear all of this down before
-        // building its own, so publishing readiness here would hand callers a
-        // device with a demolition order on it.
-        if (generation !== this.initGeneration) return;
-        this.ready = true;
-        const waiters = this.readyWaiters;
-        this.readyWaiters = [];
-        for (const w of waiters) w.resolve();
+        markRendererReady(this.readinessHost(), generation);
     }
 
-    /**
-     * Fail every parked `whenReady()` waiter with `error`. Called by `destroy()`
-     * and by `handleDeviceLost()` — the two events after which nothing this
-     * instance does on its own can make the wait true. NOT by `teardown()`,
-     * whose waiters belong to the re-init running it and must survive to be
-     * flushed by it.
-     */
     private rejectReadyWaiters(error: Error): void {
-        const waiters = this.readyWaiters;
-        this.readyWaiters = [];
-        for (const w of waiters) w.reject(error);
+        rejectRendererReadyWaiters(this.readinessHost(), error);
     }
 
-    /**
-     * Subscribe to GPU device loss outside owned teardown (including browser
-     * destruction, driver reset or VRAM exhaustion). Fired at most once per
-     * device. After it fires, `render()` is a no-op and the renderer reports
-     * itself un-ready (`isReady()` false, `whenReady()` rejecting with
-     * `RendererDeviceLostError`) until it is re-initialised, so the typical
-     * response is to dispose this renderer and reload the model. Returns an
-     * unsubscribe function.
-     *
-     * Camera and model state live on the CPU (JS) and survive device loss, so a
-     * reload restores the model at its current orientation — the loss is a GPU
-     * event, not a data loss.
-     */
+    /** Subscribe to GPU device loss outside owned teardown; replays an already-latched loss. Returns an unsubscribe function. */
     onDeviceLost(listener: (info: { message: string; reason: string }) => void): () => void {
-        this.deviceLostListeners.add(listener);
-        // Replay a loss that already happened. `init()` subscribes to the
-        // device's own loss signal BEFORE awaiting `device.init()`, so a loss
-        // during initialisation latches while `deviceLostListeners` is still
-        // empty — and the viewer's subscriber cannot register any earlier,
-        // because it needs init() to have resolved. Without this replay that
-        // loss reaches nobody: the renderer correctly goes quiet and the user
-        // sees a viewer that simply stopped, with no toast and no capture.
-        if (this.deviceLost && this.deviceLostInfo !== null) {
-            try {
-                listener(this.deviceLostInfo);
-            } catch (e) {
-                console.error('[Renderer] onDeviceLost listener threw:', e);
-            }
-        }
-        return () => this.deviceLostListeners.delete(listener);
+        return subscribeRendererDeviceLost({
+            deviceLostListeners: this.deviceLostListeners,
+            isDeviceLost: () => this.deviceLost,
+            getDeviceLostInfo: () => this.deviceLostInfo,
+        }, listener);
     }
 
     /**

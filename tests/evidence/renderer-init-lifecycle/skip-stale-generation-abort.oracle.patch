@@ -1,0 +1,13 @@
+--- a/packages/renderer/src/renderer-init-lifecycle.ts
++++ b/packages/renderer/src/renderer-init-lifecycle.ts
+@@ -169,6 +169,10 @@
+     await initializingDevice.init(host.canvas);
+     await codecPreload;
+
++    if (generation !== host.getInitGeneration()) {
++        host.getDevice().destroy();
++        return;
++    }
+
+     const device = host.getDevice();
+     const maxDim = device.getMaxTextureDimension();

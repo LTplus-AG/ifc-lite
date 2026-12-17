@@ -147,9 +147,10 @@ export class MutablePropertyView extends MutableOverlayState {
   // --- Properties ---
   getBasePropertiesForEntity(entityId: number): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
-    if (this.onDemandExtractor) return normalizeExtractedSets(this.onDemandExtractor(baseId, this, entityId));
-    if (this.baseTable) return this.baseTable.getForEntity(baseId);
-    return [];
+    const sets = this.onDemandExtractor ? normalizeExtractedSets(this.onDemandExtractor(baseId, this, entityId))
+      : this.baseTable?.getForEntity(baseId) ?? [];
+    // Predefined guards and native STEP member rebuilding also consume this base directly.
+    return attached(this.detachedSets, entityId, 'property', sets);
   }
 
   getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
@@ -331,7 +332,7 @@ export class MutablePropertyView extends MutableOverlayState {
     return collectEffectiveChanges(entityId === undefined ? state : changesForEntity(state, entityId, this.attributeKeysByEntity.get(entityId) ?? []), {
       attributeExtractor: this.attributeExtractor,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
-      getBasePropertiesForEntity: id => attached(this.detachedSets, id, 'property', this.getBasePropertiesForEntity(id)),
+      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => attached(this.detachedSets, id, 'quantity', this.getBaseQuantitiesForEntity(id)),
     });
   }
@@ -376,7 +377,7 @@ export class MutablePropertyView extends MutableOverlayState {
       ...this.overlayState(),
       modelId: this.modelId,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
-      getBasePropertiesForEntity: id => attached(this.detachedSets, id, 'property', this.getBasePropertiesForEntity(id)),
+      getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => attached(this.detachedSets, id, 'quantity', this.getBaseQuantitiesForEntity(id)),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),

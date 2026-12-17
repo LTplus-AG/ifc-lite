@@ -124,5 +124,18 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     expect(view.hasChanges()).toBe(false);
     view.deletePropertySet(1, name, { globalId: 'good' });
     expect(view.getForEntity(1).map(s => s.globalId)).toEqual(['bad']);
+    expect(() => view.setProperty(1, name, 'NewProp', 1)).toThrow(/predefined/);
+  });
+
+  it('never hides a predefined set when the extractor is installed after replay', () => {
+    const original = fixture();
+    original.deletePropertySet(1, name, { globalId: 'bad' });
+    const replay = new MutablePropertyView(null, 'test');
+    replay.importMutations(original.exportMutations());
+    replay.setOnDemandExtractor(() => [{ ...base[0], predefined: true }]);
+    expect(replay.getForEntity(1).map(s => s.globalId)).toEqual(['bad']);
+    const empty = new MutablePropertyView(null, 'test');
+    empty.setPredefinedSetNames(() => [name]);
+    expect(() => empty.deletePropertySet(1, name, { globalId: 'bad' })).toThrow(/predefined/);
   });
 });

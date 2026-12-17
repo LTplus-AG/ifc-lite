@@ -133,7 +133,8 @@ export function collectModifications(
       // property-set edit.
       if (mutation.type === 'UPDATE_ATTRIBUTE') continue;
 
-      if (!mutation.psetName || mutation.setGlobalId !== undefined) continue;
+      if (!mutation.psetName || mutation.setGlobalId !== undefined
+        || mutation.type === 'DETACH_PROPERTY_SET' || mutation.type === 'DETACH_QUANTITY_SET') continue;
       if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
 
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'

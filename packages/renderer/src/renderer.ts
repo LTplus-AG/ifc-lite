@@ -62,6 +62,7 @@ import type {
     Mesh,
     BatchedMesh,
 } from './types.js';
+import { normalizeFrameClearColor, prepareRendererFramePasses, prepareRendererFrameVisibility } from './renderer-frame-setup.js';
 import { VisualEnhancementResolver, livePostEffects } from './visual-enhancement.js';
 import { resolveSectionPlaneFrames, type SectionFrameInput, type SectionPlaneFrame } from './section-plane-frames.js';
 import {
@@ -1546,143 +1547,31 @@ export class Renderer {
         if (options.restoreEvictedForCapture && this.pipeline) {
             this.scene.restoreAllEvicted(device, this.pipeline);
         }
-        const visualEnhancement = this.visualEnhancementResolver.resolve(options.visualEnhancement);
-        // Post effects during interaction (orbit/pan/zoom) are governed
-        // adaptively: they stay on while the interactive frame cadence holds
-        // (the pass costs well under a ms on discrete/Apple GPUs at CSS
-        // resolution) and degrade to the legacy effects-off behaviour only
-        // on machines that measurably miss frames — integrated GPUs at large
-        // canvases. See InteractionEffectsGovernor.
-        const interacting = options.isInteracting === true;
-        // Frames rendered while geometry is still streaming in carry upload
-        // jank unrelated to steady-state cost — exclude them from the
-        // governor's verdict so early navigation can't degrade a session.
-        const timingUnstable = options.isStreaming === true || this.scene.hasQueuedMeshes();
-        const governorEffectsLive = this.interactionEffects.frame(
-            interacting,
-            performance.now(),
-            timingUnstable,
-            options.interactionFrameIntervalMs ?? 0,
-        );
-
-        const hasHiddenFilter = options.hiddenIds && options.hiddenIds.size > 0;
-        const hasIsolatedFilter = options.isolatedIds !== null && options.isolatedIds !== undefined;
-        const hasVisibilityFiltering = hasHiddenFilter || hasIsolatedFilter;
-
-        // Build the selected-id set once per frame so the X-Ray override paths
-        // can keep highlighted entities at full alpha without per-site checks.
-        // Built BEFORE the epoch bookkeeping below, which consumes it: selection
-        // decides which entities are exempt from fading, so it is an input to the
-        // X-Ray split and must reach the sub-batch cache epoch.
-        const selectedId = options.selectedId;
-        const selectedIds = options.selectedIds;
-        const selectedModelIndex = options.selectedModelIndex;
-        const selectedExpressIds = this._selection.update(selectedId, selectedIds, options.isInteracting === true);
-        const itemFilterExpressId = (options.selectedItemId !== undefined && selectedId !== undefined && selectedId !== null) ? selectedId : undefined; const itemFilterItemId = itemFilterExpressId !== undefined ? options.selectedItemId : undefined; // #4382
-
-        // ─── Visibility / override epoch bookkeeping ────────────────────────
-        // The tracker compares hide/isolate CONTENT against a snapshot, so both
-        // in-place mutation of the caller's Set and a fresh identical Set per
-        // frame behave correctly (see RenderOptions.hiddenIds). Bumping
-        // `_visibilityVersion` invalidates the per-batch visibility cache.
-        //
-        // The partial sub-batch epoch must carry EVERYTHING that decides a
-        // sub-batch's membership — hide/isolate, colour-override promotion, and
-        // the X-Ray split incl. selection (#4129) — because
-        // `getOrCreatePartialBatch`'s fast path returns the cached clone without
-        // ever inspecting the id set it was handed. A missing input therefore
-        // shows up as a stale subset on screen, not as an extra rebuild.
-        const newVisibilityVersion = this._visibilityEpochs.update(options.hiddenIds, options.isolatedIds);
-        const visibilityChanged = newVisibilityVersion !== this._visibilityVersion;
-        this._visibilityVersion = newVisibilityVersion; if (this._markerVisibility.changed(newVisibilityVersion, options.hiddenIds, options.isolatedIds, options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // hide, isolate, model, class and storey all resolve here; a resting pointer runs no pick to retire them (#12126)
-        const colorOverrideGen = this.scene.getColorOverrideGeneration();
-        const xrayVersion = this._xrayEpochs.update(options, selectedExpressIds, this._selection.getVersion());
-        const partialEpochChanged =
-            visibilityChanged || colorOverrideGen !== this._lastColorOverrideGen || xrayVersion !== this._xrayVersion;
-        if (partialEpochChanged) {
-            this._lastColorOverrideGen = colorOverrideGen;
-            this._xrayVersion = xrayVersion;
-            this._partialBatchEpoch++;
-        }
-
-        // Every source of partial sub-batches is off (all-visible AND no X-Ray)
-        // — release the clones wholesale, or ~model-sized VRAM stays pinned till
-        // the next model reload (see `partial-batch-cache.ts`). Slots orphaned
-        // WHILE X-Ray is still on are the narrower `retireUnusedAlphaSlots` case.
-        const xrayActive = (options.transparencyOverrides?.size ?? 0) > 0 || options.ghostExceptIds != null;
-        const hasPartialSources = hasVisibilityFiltering || xrayActive;
-        if (this._lastHadPartialSources && !hasPartialSources) {
-            this.scene.dropAllPartialCaches(true); // keeps evicted parents' last subsets: they may stand in (#9227)
-        }
-        this._lastHadPartialSources = hasPartialSources;
-
-        // Resolve before snapshotting meshes: retire old copies and borrow only live textured buffers.
-        const selectedMeshes = this._selectionHighlight.resolve(this.scene, {
-            selected: selectedExpressIds, selectionVersion: this._selection.getVersion(),
-            hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds, visibilityVersion: newVisibilityVersion,
-            modelIndex: selectedModelIndex, itemFilterExpressId, itemFilterItemId, pool: this.scene.getBatchedMeshes().length > 0 || this.scene.getTexturedMeshes().length > 0,
-        }, (piece) => this.createMeshFromData(piece).ok, (pieces, merged) => this.createMergedMeshes(pieces, merged),
-            { device, pipeline: this.pipeline, get table() { return sectionExclusions(device); }, onTableReady: () => this.requestRender(), onPipelineReady: () => this.requestRender() });
-
-        let meshes = this.scene.getMeshes();
-
-        // Mirror hide/isolate onto the instanced occurrences (the flat path filters
-        // its mesh list by hiddenIds/isolatedIds below; the instanced pass can't, so
-        // it carries a per-instance hidden flag the shader discards on). Diffed → a
-        // no-op when visibility is unchanged.
-        this.scene.setInstancedVisibility(options.hiddenIds, options.isolatedIds);
-
-        // X-Ray *context* mode (`ghostExceptIds`) feeds the same machinery, so it
-        // routes through the transparent pipeline with no extra call sites — and
-        // avoids building a Map over every element just to fade "the rest".
-        const ghostAlpha = options.ghostAlpha ?? DEFAULT_GHOST_ALPHA;
-        // X-Ray reaches the instanced pass too (#2606). Without this, ghosting
-        // stopped at the flat geometry: on a model whose facade is instanced,
-        // the user asked to fade the building and got a solid facade standing
-        // in front of a ghosted interior.
-        this.scene.setInstancedGhosting(options.ghostExceptIds ?? null, selectedExpressIds, ghostAlpha, options.transparencyOverrides);
-        if (this._xrayAlpha === null || this._xrayAlphaEpoch !== this._partialBatchEpoch) {
-            this._xrayAlpha = new XRayAlpha(options, selectedExpressIds);
-            this._xrayAlphaEpoch = this._partialBatchEpoch;
-        }
-        const xray = this._xrayAlpha;
-        const alphaForMesh = (expressId: number, fallback: number): number => xray.forEntity(expressId, fallback);
-        const alphaForBatch = (batch: AlphaBatchLike, fallback: number): number => xray.forBatch(batch, fallback);
-
-        // Lens / Pset color overrides: when an entity has an override, force
-        // its base draw through the opaque pipeline (unless the user faded it,
-        // #13179), where the colour table paints it (#6076), or an entity whose default
-        // pipeline is transparent (IfcSpace, IfcOpeningElement, glass, …)
-        // would never show it. See issue #677. Pure routing decision lives in
-        // overlay-routing.ts and is unit-tested there.
-        const colorOverrides = this.scene.getColorOverrides();
-
-        // Ensure all existing meshes have GPU resources
-        this.ensureMeshResources();
-
-
-        // Frustum culling (if enabled and spatial index available)
-        if (options.enableFrustumCulling && options.spatialIndex) {
-            try {
-                const visibleIds = new Set(options.spatialIndex.queryFrustum(sourceCullFrustum));
-                meshes = meshes.filter(mesh => visibleIds.has(mesh.expressId));
-            } catch (error) {
-                // Fallback: render all meshes if frustum culling fails
-                console.warn('Frustum culling failed:', error);
-            }
-        }
-
-        // Visibility filtering. Shares `isEntityVisible` with the instanced pass
-        // and with the Cesium world view, which renders through its own glTF
-        // pipeline and so cannot inherit this filter for free (#2578).
-        if ((options.hiddenIds && options.hiddenIds.size > 0) || options.isolatedIds != null) {
-            meshes = meshes.filter(mesh => isEntityVisible(mesh.expressId, options.hiddenIds, options.isolatedIds));
-        }
-
-        // Resize depth texture if needed
-        if (this.pipeline.needsResize(this.canvas.width, this.canvas.height)) {
-            this.pipeline.resize(this.canvas.width, this.canvas.height);
-        }
+        const frameVisibility = prepareRendererFrameVisibility(((owner: Renderer) => ({
+            canvas: owner.canvas, scene: owner.scene, visualEnhancementResolver: owner.visualEnhancementResolver,
+            interactionEffects: owner.interactionEffects, selection: owner._selection,
+            visibilityEpochs: owner._visibilityEpochs, markerVisibility: owner._markerVisibility,
+            xrayEpochs: owner._xrayEpochs, selectionHighlight: owner._selectionHighlight,
+            raycastEngine: owner.raycastEngine, defaultGhostAlpha: DEFAULT_GHOST_ALPHA,
+            get pipeline() { return owner.pipeline; },
+            get visibilityVersion() { return owner._visibilityVersion; }, set visibilityVersion(v) { owner._visibilityVersion = v; },
+            get lastColorOverrideGen() { return owner._lastColorOverrideGen; }, set lastColorOverrideGen(v) { owner._lastColorOverrideGen = v; },
+            get xrayVersion() { return owner._xrayVersion; }, set xrayVersion(v) { owner._xrayVersion = v; },
+            get partialBatchEpoch() { return owner._partialBatchEpoch; }, set partialBatchEpoch(v) { owner._partialBatchEpoch = v; },
+            get lastHadPartialSources() { return owner._lastHadPartialSources; }, set lastHadPartialSources(v) { owner._lastHadPartialSources = v; },
+            get xrayAlpha() { return owner._xrayAlpha; }, set xrayAlpha(v) { owner._xrayAlpha = v; },
+            get xrayAlphaEpoch() { return owner._xrayAlphaEpoch; }, set xrayAlphaEpoch(v) { owner._xrayAlphaEpoch = v; },
+            createMeshFromData: (piece) => owner.createMeshFromData(piece),
+            createMergedMeshes: (pieces, merged) => owner.createMergedMeshes(pieces, merged),
+            ensureMeshResources: () => owner.ensureMeshResources(),
+            requestRender: () => owner.requestRender(),
+            getSectionExclusions: sectionExclusions,
+        }))(this), options, device, sourceCullFrustum);
+        const {
+            visualEnhancement, interacting, hasIsolatedFilter, hasVisibilityFiltering,
+            selectedExpressIds, newVisibilityVersion, colorOverrideGen,
+            partialEpochChanged, selectedMeshes, alphaForMesh, alphaForBatch, colorOverrides, xray,
+        } = frameVisibility;
 
         // Push a validation error scope to capture the EXACT error (for mobile debugging)
         // Only do this for the first few renders to avoid performance overhead.
@@ -1711,139 +1600,45 @@ export class Renderer {
         let colorCapture: RendererColorFrameCapture | null = null;
         let colorReadback: ReturnType<typeof encodeRendererColorFrameCapture> | null = null;
         try {
-            const clearColor = options.clearColor
-                ? (Array.isArray(options.clearColor)
-                    ? { r: options.clearColor[0], g: options.clearColor[1], b: options.clearColor[2], a: options.clearColor[3] }
-                    : options.clearColor)
-                : { r: 0.1, g: 0.1, b: 0.1, a: 1 };
-
+            const clearColor = normalizeFrameClearColor(options);
             colorCapture = beginRendererColorFrameCapture(this, currentTexture, this.canvas.width, this.canvas.height, this.device.getFormat());
-            const deferPost = options.deferPostPasses === true && colorCapture === null;
-            const effectsLive = governorEffectsLive && !deferPost;
-            const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges
-                || (!!this.rasterResolve && this.rasterResolveOptions.reflections === true);
-            const canvasView = currentTexture.createView();
-            const sceneColorView = this.rasterResolve?.sceneView(this.canvas.width, this.canvas.height) ?? canvasView;
-            const sceneFormat = this.rasterResolve ? 'rgba16float' : this.device.getFormat();
-            const objectIdView = this.pipeline.getObjectIdTextureView();
-
-            // Separate meshes into opaque and transparent
-            const opaqueMeshes: typeof meshes = [];
-            const transparentMeshes: typeof meshes = [];
-
-            for (const mesh of meshes) {
-                const alpha = alphaForMesh(mesh.expressId, mesh.color[3]);
-                const transparency = mesh.material?.transparency ?? 0.0;
-                const isTransparent = shouldRouteMeshTransparent(
-                    alpha,
-                    transparency,
-                    mesh.expressId,
-                    colorOverrides, xray.fades,
-                );
-
-                if (isTransparent) {
-                    transparentMeshes.push(mesh);
-                } else {
-                    opaqueMeshes.push(mesh);
-                }
-            }
-
-            // Sort transparent meshes back-to-front for proper blending
-            if (transparentMeshes.length > 0) {
-                transparentMeshes.sort((a, b) => {
-                    return b.expressId - a.expressId; // Back to front (simplified)
-                });
-            }
-
-            const allMeshes = [...opaqueMeshes, ...transparentMeshes];
-            const sectionFrame = this.resolveSectionFrame(options, !this._loggedSectionBounds);
-            const sectionPlaneData = sectionFrame.sectionPlaneData;
-            const extraClipPlanes = sectionFrame.extraPlanes;
-            const { bounds: frameBounds } = sectionFrame;
-            this._sectionFrameInput = frameBounds && { primary: options.sectionPlane ?? null, extras: options.extraSectionPlanes ?? [], bounds: frameBounds, buildingRotation: options.buildingRotation };
-            // Keep section bounds frame-local; Gaussian depth and model fitting are independent (#8564).
-            // Snapshot the clip for picking so caller mutations cannot change what was rendered.
-            this._activePickSection = sectionPlaneData?.enabled
-                ? {
-                    normal: [...sectionPlaneData.normal] as [number, number, number],
-                    distance: sectionPlaneData.distance,
-                    flipped: !!options.sectionPlane?.flipped,
-                }
-                : null;
-            this._sectionExcludedIds = new Set(options.sectionExcludedIds);
-            sectionExclusions(device).update(this._sectionExcludedIds);
-            this._gpuVisibility = this._frameVisibility.write(sectionExclusions(device), this._visibilityVersion, options.hiddenIds, options.isolatedIds, () => this.requestRender());
-            this._activePickExtraPlanes = extraClipPlanes.length > 0 ? extraClipPlanes.map((p) => ({ normal: [...p.normal] as [number, number, number], distance: p.distance, flipped: p.flipped })) : null;
-            this._activePickClipBox = options.clipBox?.enabled
-                ? {
-                    enabled: true,
-                    min: [...options.clipBox.min] as [number, number, number],
-                    max: [...options.clipBox.max] as [number, number, number],
-                }
-                : null;
-            if (this._pickClipRevision.note(this.activePickClip(), options.restoreEvictedForCapture === true)) this.raycastEngine.cornerMarkers.set(null); // a capture's clip lasts one frame (#9002); a cut exposes other surfaces
-
-            const outsideEyeEnvelope = packIndividualMeshUniforms({
-                device,
-                meshes: allMeshes,
-                viewProj,
-                relativeToEyeFrame,
-                meshBuf: this.uniformScratch,
-                meshFlags: this.uniformScratchU32,
-                overrideU32: this.uniformOverrideU32,
-                selectedId,
-                selectedIds,
-                selectedModelIndex,
-                alphaForMesh,
-                sectionPlaneData,
-                sectionFlipped: options.sectionPlane?.flipped === true,
-                clipBox: options.clipBox,
-                extraClipPlanes,
+            const framePasses = prepareRendererFramePasses(((owner: Renderer) => ({
+                canvas: owner.canvas, device: owner.device, camera: owner.camera, scene: owner.scene,
+                raycastEngine: owner.raycastEngine, frameVisibility: owner._frameVisibility,
+                pickClipRevision: owner._pickClipRevision, uniformScratch: owner.uniformScratch,
+                uniformScratchU32: owner.uniformScratchU32, uniformOverrideU32: owner.uniformOverrideU32,
+                shadowScratch: owner.shadowScratch,
+                get pipeline() { return owner.pipeline; }, get pixelRatio() { return owner.pixelRatio; },
+                get rasterResolve() { return owner.rasterResolve; }, get rasterResolveOptions() { return owner.rasterResolveOptions; },
+                get loggedSectionBounds() { return owner._loggedSectionBounds; }, get visibilityVersion() { return owner._visibilityVersion; },
+                get sectionFrameInput() { return owner._sectionFrameInput; }, set sectionFrameInput(v) { owner._sectionFrameInput = v; },
+                get activePickSection() { return owner._activePickSection; }, set activePickSection(v) { owner._activePickSection = v; },
+                get sectionExcludedIds() { return owner._sectionExcludedIds; }, set sectionExcludedIds(v) { owner._sectionExcludedIds = v; },
+                get gpuVisibility() { return owner._gpuVisibility; }, set gpuVisibility(v) { owner._gpuVisibility = v; },
+                get activePickExtraPlanes() { return owner._activePickExtraPlanes; }, set activePickExtraPlanes(v) { owner._activePickExtraPlanes = v; },
+                get activePickClipBox() { return owner._activePickClipBox; }, set activePickClipBox(v) { owner._activePickClipBox = v; },
+                get shadowPass() { return owner.shadowPass; }, set shadowPass(v) { owner.shadowPass = v; },
+                get shadowsWired() { return owner.shadowsWired; }, set shadowsWired(v) { owner.shadowsWired = v; },
+                resolveSectionFrame: (opts, log) => owner.resolveSectionFrame(opts, log),
+                activePickClip: () => owner.activePickClip(), getModelBounds: () => owner.getModelBounds(),
+                shadowOccluderBatches: (opts, dev) => owner.shadowOccluderBatches(opts, dev),
+                requestRender: () => owner.requestRender(),
+                livePostEffects, shouldRouteMeshTransparent, packIndividualMeshUniforms,
+                traceColorFrameEncoder: traceRendererColorFrameEncoder,
+                beginGpuTiming: (dev, enc) => beginRendererGpuTiming(owner, dev, enc),
+                poolCullParams, setFrameLeadCommands, encodeSunShadowPass,
+                getSectionExclusions: sectionExclusions,
+            }))(this), {
+                options, device, currentTexture, colorCapture, viewProj, relativeToEyeFrame,
+                rteCullFrustum, rteCullCamera, visibility: frameVisibility,
             });
-
-            // Now record draw commands
-            const encoder = traceRendererColorFrameEncoder(colorCapture, device.createCommandEncoder());
-            beginRendererGpuTiming(this, device, encoder);
-
-            // GPU-driven instancing: upload state edits, then each view culls + compacts on the GPU before the passes that read it.
-            const frameTemplates = this.scene.getInstancedTemplates();
-            const instancePool: GpuInstancePool | null = frameTemplates.length > 0 ? this.scene.getGpuInstancePool() : null;
-            const directTemplates = instancePool ? frameTemplates.filter((template) => template.poolGroup === undefined) : frameTemplates;
-            if (instancePool) { this.scene.setGpuPoolHover(options.hoverOutline?.id ?? null, options.hoverOutline?.modelIndex); instancePool.flush(); }
-            const colourCull = instancePool && poolCullParams(this.camera, rteCullCamera, rteCullFrustum.planes, resolveContributionThresholdPx(options.contributionCull, interacting), this.canvas.height / this.pixelRatio);
-            const orthoPre = instancePool !== null && colourCull !== null && this.camera.getProjectionMode() === 'orthographic'; // its depth prepass is a separate, earlier command buffer
-            if (orthoPre) { const pre = device.createCommandEncoder({ label: 'instance-cull' }); instancePool.cull(pre, colourCull); setFrameLeadCommands(encoder, pre.finish()); }
-
-            const rendererPipeline = this.pipeline;
-            const shadowsThisFrame = encodeSunShadowPass({
-                device,
-                encoder,
-                pipeline: rendererPipeline,
-                camera: this.camera,
-                canvasWidth: this.canvas.width,
-                canvasHeight: this.canvas.height,
-                options,
-                bounds: options.sunShadows?.enabled ? this.getModelBounds() : null,
-                relativeToEyeFrame,
-                sectionPlaneData,
-                sectionExcludedIds: this._sectionExcludedIds,
-                extraClipPlanes,
-                instancePool,
-                getOccluderBatches: () => this.shadowOccluderBatches(options, device),
-                directTemplates,
-                textured: this.scene.getTexturedMeshes(),
-                meshes: this.scene.getMeshes(),
-                state: {
-                    getShadowPass: () => this.shadowPass,
-                    setShadowPass: (shadowPass) => { this.shadowPass = shadowPass; },
-                    getShadowsWired: () => this.shadowsWired,
-                    setShadowsWired: (wired) => { this.shadowsWired = wired; },
-                    shadowScratch: this.shadowScratch,
-                },
-            });
-
-            // Set up MSAA rendering if enabled
-            const msaaView = this.pipeline.getMultisampleTextureView();
+            const {
+                deferPost, effectsLive, needsObjectIdPass, canvasView, sceneColorView, sceneFormat,
+                objectIdView, opaqueMeshes, transparentMeshes, sectionPlaneData, extraClipPlanes, outsideEyeEnvelope,
+                encoder, frameTemplates, directTemplates, colourCull, orthoPre, rendererPipeline,
+                shadowsThisFrame, msaaView,
+            } = framePasses;
+            const instancePool: GpuInstancePool | null = framePasses.instancePool;
             const useMSAA = msaaView !== null && this.pipeline.getSampleCount() > 1;
 
             const splatFrame = this.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA

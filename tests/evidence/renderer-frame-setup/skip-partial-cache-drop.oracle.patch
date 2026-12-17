@@ -1,0 +1,9 @@
+--- a/packages/renderer/src/renderer-frame-setup.ts
++++ b/packages/renderer/src/renderer-frame-setup.ts
+@@ -130,5 +130,5 @@
+     const hasPartialSources = hasVisibilityFiltering || xrayActive;
+     if (host.lastHadPartialSources && !hasPartialSources) {
+-        // oracle mutation: skip partial cache drop
++        host.scene.dropAllPartialCaches(true);
+     }
+     host.lastHadPartialSources = hasPartialSources;

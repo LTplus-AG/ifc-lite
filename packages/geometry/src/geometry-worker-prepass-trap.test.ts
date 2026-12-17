@@ -5,8 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WASM_PANIC_STASH_KEY } from './wasm-panic-forward.js';
 
 const faults = vi.hoisted(() => ({ mode: 'trap', sources: [] as Uint8Array[], frees: 0 }));
-function prepass(bytes: Uint8Array): void {
+function prepass(bytes: Uint8Array, emit?: (event: object) => void): void {
   faults.sources.push(bytes);
+  if (faults.mode === 'partial') {
+    emit?.({ type: 'jobs', jobs: Uint32Array.of(1, 0, 16) });
+    throw new Error('after first event');
+  }
+  if (faults.mode === 'private') throw new Error('invalid data');
   if (faults.mode === 'trap') {
     const first = faults.sources.length === 1;
     (self as unknown as Record<string, unknown>)[WASM_PANIC_STASH_KEY] = {
@@ -22,8 +27,8 @@ vi.mock('@ifc-lite/wasm', () => ({
   initSync: () => undefined,
   setGeometryProgressCallback: () => undefined,
   IfcAPI: class {
-    buildPrePassStreaming(bytes: Uint8Array) { prepass(bytes); }
-    buildPrePassStreamingSharded(bytes: Uint8Array) { prepass(bytes); }
+    buildPrePassStreaming(bytes: Uint8Array, emit: (event: object) => void) { prepass(bytes, emit); }
+    buildPrePassStreamingSharded(bytes: Uint8Array, emit: (event: object) => void) { prepass(bytes, emit); }
     scanEntityIndexShard(bytes: Uint8Array) {
       prepass(bytes);
       return { ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array(),
@@ -90,5 +95,22 @@ describe('streaming prepass trap handling (#6542)', () => {
     expect(faults.sources).toHaveLength(1);
     expect(faults.sources[0].buffer).toBeInstanceOf(SharedArrayBuffer);
     expect(faults.frees).toBe(1);
+  });
+});
+
+describe('pre-pass retry boundary (#13916)', () => {
+  it.each(['prepass-streaming', 'prepass-streaming-sharded'])('%s never replays a published job', async (type) => {
+    faults.mode = 'partial';
+    await send(type);
+    expect(faults.sources).toHaveLength(1);
+    expect(posted.filter(m => m.type === 'prepass-stream')).toHaveLength(1);
+    expect(posted.find(m => m.type === 'error')?.message).toBe('after first event');
+  });
+
+  it('does not allocate or retry a second private copy', async () => {
+    faults.mode = 'private';
+    await send('prepass-streaming', { sharedBuffer: new ArrayBuffer(16) });
+    expect(faults.sources).toHaveLength(1);
+    expect(posted.find(m => m.type === 'error')?.message).toBe('invalid data');
   });
 });

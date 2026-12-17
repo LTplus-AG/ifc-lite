@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { isCompactCellSize } from './compact-geometry.js';
 import { compactGeometryLoaded } from './compact-mesh.js';
@@ -120,4 +121,13 @@ export function acquirePoolWorker(role: 'geometry' | 'prepass', options?: Proces
     if (warm) return warm;
   }
   return spawnGeometryWorker();
+}
+
+/** Snapshot supplied bytes once for identical startup and recovery, including subarray inputs. */
+export function poolWasm(options?: ProcessParallelOptions): Promise<WorkerWasm | null> {
+  const binary = options?.workerWasm;
+  if (binary === undefined) return compileSharedWasmModule(options?.wasmUrls?.wasm);
+  if (ArrayBuffer.isView(binary)) return Promise.resolve(new Uint8Array(binary));
+  if (binary instanceof ArrayBuffer) return Promise.resolve(binary.slice(0));
+  return Promise.resolve(binary);
 }

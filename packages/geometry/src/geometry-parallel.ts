@@ -25,7 +25,7 @@
  */
 
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
-import { postGeometryWorkerInit, acquirePoolWorker, type WorkerWasm } from './geometry-worker-init.js';
+import { postGeometryWorkerInit, acquirePoolWorker, poolWasm, type WorkerWasm } from './geometry-worker-init.js';
 import type { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 import { processBatchBounds, unpackBatchInstancing, unpackBatchMeshes } from './worker-batch-meshes.js';
@@ -43,9 +43,6 @@ import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.j
 import { ShardedPrepass, type ShardedPrepassHost } from './sharded-prepass.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
-// The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
-// (and vice versa) instead of fetching the same binary a second time.
-import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds, prepareWholeFileFallback } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
 import { resolveRtcFrame } from './rtc-frame.js';
@@ -142,11 +139,11 @@ export async function* processParallel(
   if (instancing && !globalPlan) options?.onGlobalInstancingDecision?.(false);
   // Keep an exact snapshot for the pre-pass, process workers and replacement
   // workers. Posting without a transfer list clones it without detaching it.
+  if (options?.signal?.aborted) return;
   const shared = canShareGeometrySource();
   const snapshot = shared ? undefined : fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
   if (options?.signal?.aborted) return;
-  const wasmModulePromise = options?.workerWasm
-    ? Promise.resolve(options.workerWasm) : compileSharedWasmModule(options?.wasmUrls?.wasm);
+  const wasmModulePromise = poolWasm(options);
 
   let sharedBuffer: SharedArrayBuffer | null = null;
   if (shared && !fileSource) {
@@ -890,8 +887,8 @@ export async function* processParallel(
     shardPrepass.start(sourceTotalBytes, () =>
       dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
-  if (options?.signal?.aborted) onAbort();
-  else options?.signal?.addEventListener('abort', onAbort, { once: true });
+  if (options?.signal?.aborted) return;
+  options?.signal?.addEventListener('abort', onAbort, { once: true });
   stopHungJobMonitor = startHungJobMonitor({
     workers, ledger, makeWorker: makeGeometryWorker,
     installHandlers: (w, idx) => { sparseWorkQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },

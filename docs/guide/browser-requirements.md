@@ -116,14 +116,10 @@ IFClite requires ES2022+ features:
 
 ## SharedArrayBuffer (Optional)
 
-`@ifc-lite/geometry` runs its parallel geometry worker pool only when `SharedArrayBuffer` and Web Workers are available and the device has more than one core:
-
-```typescript
-// Check if SharedArrayBuffer is available
-if (typeof SharedArrayBuffer === 'undefined') {
-  console.warn('SharedArrayBuffer not available, using single-threaded mode');
-}
-```
+On devices with multiple cores, `@ifc-lite/geometry` can run its worker pool
+with private copies of the source. Shared memory enables sharded scans and
+out-of-core reads and avoids those copies. Hosts that require classic workers
+can [provide a worker factory and WASM binary](geometry.md#workers-without-cross-origin-isolation).
 
 !!! note "Cross-Origin Isolation"
     SharedArrayBuffer requires cross-origin isolation headers. The hosted

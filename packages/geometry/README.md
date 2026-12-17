@@ -155,7 +155,7 @@ are byte-identical. If you pass `wasmUrls.wasm`, point it at the core binary as 
 
 - **First triangles:** the streaming path emits batches as they are meshed; see the [performance guide](https://ifclite.dev/docs/guide/performance/) for measured load times
 - **Correctness:** exact-arithmetic boolean kernel - openings are cut exactly, verified element-by-element against IfcOpenShell on the public benchmark corpus
-- **Worker support:** `processAdaptive` meshes a file smaller than `sizeThreshold` (default 2 MB) in one go and emits a single batch. A larger file goes to the worker pool when `SharedArrayBuffer` and `Worker` exist and `navigator.hardwareConcurrency` is more than 1, and to `processStreaming` otherwise
+- **Worker support:** `processAdaptive` meshes a file smaller than `sizeThreshold` (default 2 MB) in one go and emits a single batch. A larger file goes to the worker pool when workers are available and `navigator.hardwareConcurrency` is more than 1, and to `processStreaming` otherwise. Without shared memory each worker gets a private copy, with the count bounded by file size and device memory. For classic workers, bundle `@ifc-lite/geometry/worker` and supply `workerFactory` and `workerWasm` to the constructor. The [geometry guide](https://ifclite.dev/docs/guide/geometry/#workers-without-cross-origin-isolation) covers offline loading and sharing a `GeometryPrePass` across a custom pool.
 - **Native (Tauri):** `preferNative: true` enables the native Rust pipeline when running under a Tauri host — an extension point for third parties building their own desktop app (`@tauri-apps/api` is an optional dep; web builds never load it). See the [Building for Desktop](https://ifclite.dev/docs/guide/desktop/) guide.
 
 ## Compact GPU records (opt-in)
@@ -188,7 +188,7 @@ arena resets before a batch predicted to exceed the configured budget (`?perf.oo
 after a batch that leaves it over budget. Resolving a single batch can grow the arena past the
 budget. Contiguous out-of-core meshing preserves mesh and instancing-shard bytes.
 
-It needs `SharedArrayBuffer` (a cross-origin isolated page), as the worker pool does. The pre-pass
+It needs `SharedArrayBuffer` (a cross-origin isolated page). The pre-pass
 stays sharded across the pool: each worker scans its byte range from a window of the shared buffer
 (its range plus a margin of at most 64 MiB, which on a file of a few tens of MiB can reach the end of the
 file), and the pre-pass worker resolves the styles and ships the sparse

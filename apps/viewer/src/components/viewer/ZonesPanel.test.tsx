@@ -92,7 +92,7 @@ describe('ZonesPanel and ZoneRow (#13380)', () => {
     const setId = store.createZoneSet('Footprints');
     const zoneId = store.addZone(setId, {
       name: 'Prism 1',
-      center: [2, 2, 2],
+      center: [2, 5, 2],
       size: [4, 4, 4],
       rotationY: 0,
       footprint: [[0, 0], [4, 0], [4, 4], [0, 4]],
@@ -114,7 +114,7 @@ describe('ZonesPanel and ZoneRow (#13380)', () => {
 
     const updated = useViewerStore.getState().zoneSets[0].zones[0];
     assert.equal(updated.size[1], 6);
-    // Base Y was 2 - 4/2 = 0, so new center Y must be 0 + 6/2 = 3.
-    assert.equal(updated.center[1], 3);
+    // Base Y was 5 - 4/2 = 3 (nonzero, distinguishing base + height/2 from height/2 = 3).
+    assert.equal(updated.center[1], 6);
   });
 });

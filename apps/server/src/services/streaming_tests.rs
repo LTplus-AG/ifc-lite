@@ -5,6 +5,7 @@
 //! Unit tests for `streaming.rs` (ratchet-exempt sibling file).
 
 use super::*;
+use crate::parse_worker::mesh_codec::decode_batch;
 
 /// An IFC4 model of `walls` extruded-solid walls, each its own geometry job,
 /// so `initial_batch_size = 1` turns every wall into one `Batch` frame.

@@ -212,6 +212,7 @@ describe('fs registry over HTTP across a server bounce', () => {
     handle = await startCollabServer({
       port: 0,
       layerRegistry: { store: new FsLayerRegistry(dir) },
+      authorizeRegistry: null,
     });
     const port = (handle.httpServer.address() as { port: number }).port;
     api = `http://127.0.0.1:${port}/api/v1`;

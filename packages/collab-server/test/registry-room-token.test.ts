@@ -9,20 +9,31 @@
  * embedder supplies an independently trusted `authorizeRegistry` policy.
  */
 
+import { createHmac } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createAccessControl,
   signRoomToken,
   startCollabServer,
+  verifyRoomToken,
   type AccessControl,
   type CollabServerHandle,
 } from '../src/index.js';
 
 const SECRET = 'registry-room-token-secret';
 const TRUSTED_REGISTRY_TOKEN = 'trusted-project-membership';
+const defaultAuthenticate = vi.fn(() => ({ userId: 'room-member', role: 'admin' as const }));
+
+function legacyReservedToken(room: string): string {
+  const iat = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256' })).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({ room, role: 'admin', iat, exp: iat + 60, jti: room })).toString('base64url');
+  const input = `${header}.${claims}`;
+  return `${input}.${createHmac('sha256', SECRET).update(input).digest('base64url')}`;
+}
 
 // Security regression acf_dabddd1d555158e26bda0f191cc54d41.
 describe('registry auth with room tokens', () => {
@@ -56,13 +67,11 @@ describe('registry auth with room tokens', () => {
     });
     trustedRegistryApi = `http://127.0.0.1:${(trustedRegistryServer.httpServer.address() as { port: number }).port}/api/v1`;
 
-    // An embedder that drops the deny-all override falls back to the default
-    // authorizer, which asks `authenticate` about the registry pseudo-room.
+    // The general room hook must never be consulted unless explicitly requested.
     defaultRegistryServer = await startCollabServer({
       port: 0,
       layerRegistry: true,
-      ...accessControl.serverOptions,
-      authorizeRegistry: undefined,
+      authenticate: defaultAuthenticate,
     });
     defaultRegistryApi = `http://127.0.0.1:${(defaultRegistryServer.httpServer.address() as { port: number }).port}/api/v1`;
   });
@@ -112,18 +121,43 @@ describe('registry auth with room tokens', () => {
     }
   });
 
-  it('refuses the reserved pseudo-rooms at mint and at authenticate', async () => {
-    for (const roomId of ['__layer_registry__', '__blobs__']) {
-      expect((await postMint(roomId)).status, roomId).toBe(400);
-      const forged = signRoomToken({ secret: SECRET, roomId, role: 'admin' });
-      expect(await accessControl.serverOptions.authenticate!(forged, roomId), roomId).toBeNull();
-      if (roomId !== '__layer_registry__') continue;
-      const put = await request(defaultRegistryApi, forged, '/refs/main', {
-        method: 'PUT',
-        body: JSON.stringify({ layers: [] }),
-      });
-      expect(put.status).toBe(401);
+  it('denies registry access without opting in to the room authenticator (#13705)', async () => {
+    expect((await request(defaultRegistryApi, TRUSTED_REGISTRY_TOKEN, '/layers')).status).toBe(401);
+    expect(defaultAuthenticate).not.toHaveBeenCalled();
+  });
+
+  it('denies derived authorization when no WebSocket hook was configured (#13705)', async () => {
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: 'authenticate' });
+    try {
+      const { port } = server.httpServer.address() as { port: number };
+      expect((await fetch(`http://127.0.0.1:${port}/api/v1/refs`)).status).toBe(401);
+    } finally {
+      await server.stop();
     }
+  });
+
+  it.each(['__layer_registry__', '__blobs__'])('rejects reserved room %s on every room-token path (#13705)', async (roomId) => {
+    expect((await postMint(roomId)).status).toBe(400);
+    expect(() => signRoomToken({ secret: SECRET, roomId, role: 'admin' })).toThrow(/reserved/);
+
+    const legacy = legacyReservedToken(roomId);
+    expect(verifyRoomToken(legacy, { secret: SECRET })).toBeNull();
+    expect(await accessControl.serverOptions.authenticate!(legacy, roomId)).toBeNull();
+    expect((await request(roomTokenOrigin, legacy, '/blobs')).status).toBe(401);
+    for (const operation of ['kick', 'release']) {
+      const response = await fetch(`${roomTokenOrigin}/collab/${operation}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${legacy}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ roomId, clientId: 42 }),
+      });
+      expect(response.status, operation).toBe(403);
+    }
+    const revoke = await fetch(`${roomTokenOrigin}/collab/revoke`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${legacy}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: legacy }),
+    });
+    expect(revoke.status).toBe(400);
   });
 
   it('keeps a fresh-room token valid for its own collaboration room', async () => {

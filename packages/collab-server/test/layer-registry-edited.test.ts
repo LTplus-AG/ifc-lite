@@ -52,7 +52,7 @@ describe('edited resolutions over the merge route', () => {
   let api: string;
 
   beforeAll(async () => {
-    handle = await startCollabServer({ port: 0, layerRegistry: true });
+    handle = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     const port = (handle.httpServer.address() as { port: number }).port;
     api = `http://127.0.0.1:${port}/api/v1`;
   });

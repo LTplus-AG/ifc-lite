@@ -17,7 +17,7 @@ import {
   setProvenance,
 } from '@ifc-lite/ifcx';
 import type { IfcxFile, IfcxNode, ProvenanceBase } from '@ifc-lite/ifcx';
-import { startCollabServer, type CollabServerHandle } from '../src/index.js';
+import { allowAnonymousEditor, startCollabServer, type CollabServerHandle } from '../src/index.js';
 import { MemoryLayerRegistry } from '../src/layer-registry.js';
 
 const FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
@@ -58,7 +58,7 @@ describe('layer registry route', () => {
   let api: string;
 
   beforeAll(async () => {
-    handle = await startCollabServer({ port: 0, layerRegistry: true });
+    handle = await startCollabServer({ port: 0, layerRegistry: true, authenticate: allowAnonymousEditor, authorizeRegistry: 'authenticate' });
     const port = (handle.httpServer.address() as { port: number }).port;
     api = `http://127.0.0.1:${port}/api/v1`;
   });
@@ -257,6 +257,7 @@ describe('layer registry route', () => {
     const server = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       authenticate: () => ({ userId: 'bot-7', role: 'editor' }),
     });
     try {
@@ -363,7 +364,7 @@ describe('layer registry route', () => {
   });
 
   it('derives requireHumanApproval from approved reviews, never from caller input', async () => {
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -463,6 +464,7 @@ describe('layer registry route', () => {
     const denied = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       authenticate: () => null,
     });
     try {
@@ -478,6 +480,7 @@ describe('layer registry route', () => {
     const viewerOnly = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       authenticate: () => ({ userId: 'reader', role: 'viewer' }),
     });
     try {
@@ -525,7 +528,7 @@ describe('layer registry route', () => {
   });
 
   it("a protected ref's policy cannot be changed via PUT", async () => {
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -566,7 +569,7 @@ describe('layer registry route', () => {
   });
 
   it('requireHumanApproval gates every candidate — a claimed-human author cannot skip the review', async () => {
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -625,7 +628,7 @@ describe('layer registry route', () => {
     // approver against, so an unnamed review must not be approvable on a
     // requireHumanApproval ref (a second minted token would otherwise
     // self-approve past the merge gate).
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -669,7 +672,7 @@ describe('layer registry route', () => {
   });
 
   it('empty-reviewer gate only bites protected refs and never exempts the author', async () => {
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -758,7 +761,7 @@ describe('layer registry route', () => {
 
   it('maps registry-full to 507 on ref PUT and review POST (not a bare 500)', async () => {
     const store = new MemoryLayerRegistry({ maxRefs: 1, maxReviews: 1 });
-    const server = await startCollabServer({ port: 0, layerRegistry: { store } });
+    const server = await startCollabServer({ port: 0, layerRegistry: { store }, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -794,6 +797,7 @@ describe('layer registry route', () => {
     const authed = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       authenticate: () => ({ userId: 'mallory', role: 'editor' }),
     });
     try {
@@ -823,7 +827,7 @@ describe('layer registry route', () => {
     // Anonymous registries still accept manifest-less layers, but a
     // requireHumanApproval ref refuses them at merge time: with no author
     // to compare, approver-vs-author separation cannot be verified.
-    const anon = await startCollabServer({ port: 0, layerRegistry: true });
+    const anon = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (anon.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -878,7 +882,7 @@ describe('layer registry route', () => {
   });
 
   it('merges with per-conflict resolutions from the review UI', async () => {
-    const server = await startCollabServer({ port: 0, layerRegistry: true });
+    const server = await startCollabServer({ port: 0, layerRegistry: true, authorizeRegistry: null });
     try {
       const port = (server.httpServer.address() as { port: number }).port;
       const url = `http://127.0.0.1:${port}/api/v1`;
@@ -943,6 +947,7 @@ describe('layer registry route', () => {
     const server = await startCollabServer({
       port: 0,
       layerRegistry: true,
+      authorizeRegistry: 'authenticate',
       authenticate: () => ({ userId: 'mallory', role: 'editor' }),
     });
     try {

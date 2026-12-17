@@ -4,7 +4,7 @@
 
 import { useChanged } from '@/hooks/useChanged';
 import { claimLayerAutomationReview, subscribeLayerAutomationReview } from '@/lib/layers/automation-review';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CheckCircle2, GitMerge, RefreshCw, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -82,26 +82,33 @@ export function LayerMergeSection() {
   }), []);
 
   const registryClient = useMemo(() => LayerRegistryClient.fromCollabConfig(collabToken ?? undefined), [collabToken]);
-  const warnedRegistryClient = useRef<LayerRegistryClient | null>(null);
+  const registryUnavailable = useSyncExternalStore(
+    registryClient?.subscribeDenial ?? subscribeWithoutRegistry,
+    () => registryClient?.authorizationDenied ?? false,
+  );
+  if (useChanged([registryUnavailable, targetKey]) && registryUnavailable) {
+    setRegistryRefs([]);
+    if (targetKey.startsWith('registry:')) setTargetKey(`local:${DEFAULT_LOCAL_REF}`);
+  }
 
   const refresh = useCallback(() => getBrowserLayerStore().then(async store => {
     const refs = Object.keys(store.listRefs());
     setLocalRefs(refs.length > 0 ? refs : [DEFAULT_LOCAL_REF]);
     setCandidates(store.listLayers().map((id) => ({ id, label: candidateLabel(store, id) })));
-    if (registryClient) {
+    const isCurrentRegistry = () =>
+      LayerRegistryClient.fromCollabConfig(useViewerStore.getState().collabSelfToken ?? undefined) === registryClient;
+    if (!isCurrentRegistry()) return;
+    if (registryClient && !registryClient.authorizationDenied) {
       try {
         const remote = await registryClient.listRefs();
-        setRegistryRefs(Object.keys(remote.refs));
+        if (isCurrentRegistry() && !registryClient.authorizationDenied) setRegistryRefs(Object.keys(remote.refs));
       } catch (error) {
-        // On an access-controlled server this is a 401: room tokens never
-        // authorize the registry. Refresh runs on every layer edit; warn once.
-        if (warnedRegistryClient.current !== registryClient) {
-          warnedRegistryClient.current = registryClient;
-          console.warn('[layer merge] Registry refs unavailable', error);
-        }
+        if (!isCurrentRegistry() || registryClient.authorizationDenied) return;
+        console.warn('[layer merge] Registry refs unavailable', error);
         setRegistryRefs([]);
       }
     }
+    if (!registryClient) setRegistryRefs([]);
   }), [registryClient]);
 
   useEffect(() => {
@@ -128,9 +135,9 @@ export function LayerMergeSection() {
     const refName = targetKey.slice(sep + 1);
     if (refName.length === 0) return null;
     if (kind === 'local') return { kind: 'local', refName };
-    if (kind === 'registry' && registryClient) return { kind: 'registry', refName, client: registryClient };
+    if (kind === 'registry' && registryClient && !registryUnavailable) return { kind: 'registry', refName, client: registryClient };
     return null;
-  }, [targetKey, registryClient]);
+  }, [targetKey, registryClient, registryUnavailable]);
 
   const clearChoices = useCallback(() => { setChoices(new Map()); setEditedTexts(new Map()); }, []);
   const { preview, busy: previewing, pairKey, pairRef } = useMergePreview({ candidateId, targetKey, target, onStart: clearChoices, setResult, setRequiredChecks });
@@ -303,6 +310,9 @@ export function LayerMergeSection() {
           </Button>
         </div>
 
+        {registryUnavailable && (
+          <p className="text-2xs text-muted-foreground">{t('layersPanel.registryUnavailable')}</p>
+        )}
         {result && (
           <div className="flex flex-col gap-1">
             <p className="text-2xs text-muted-foreground">{statusLine(t, result)}</p>
@@ -383,4 +393,8 @@ export function LayerMergeSection() {
       </div>
     </div>
   );
+}
+
+function subscribeWithoutRegistry() {
+  return () => undefined;
 }

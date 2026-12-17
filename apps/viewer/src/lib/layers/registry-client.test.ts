@@ -141,3 +141,68 @@ test('getReport throws RegistryError on a non-404 failure', async () => {
     },
   );
 });
+
+test('a registry refusal stops later queries for that client, including raw evidence (#13705)', async () => {
+  let requests = 0;
+  await withMockFetch(
+    async () => {
+      requests++;
+      return new Response(JSON.stringify({ status: 'unauthorized' }), { status: 401 });
+    },
+    async () => {
+      const client = new LayerRegistryClient(BASE, 'room-token');
+      const unauthorized = (err: unknown) => err instanceof RegistryError && err.status === 401;
+      await assert.rejects(client.listRefs(), unauthorized);
+      await assert.rejects(client.getReport('blake3:report'), unauthorized);
+      assert.equal(client.authorizationDenied, true);
+      assert.equal(requests, 1);
+
+      const replacement = new LayerRegistryClient(BASE, 'different-credential');
+      await assert.rejects(replacement.getReport('blake3:report'), unauthorized);
+      await assert.rejects(replacement.listRefs(), unauthorized);
+      assert.equal(requests, 2);
+    },
+  );
+});
+
+test('a refused registry write leaves read access available (#13705)', async () => {
+  const methods: Array<string | undefined> = [];
+  await withMockFetch(
+    async (_, init) => {
+      methods.push(init?.method);
+      return init?.method === 'GET'
+        ? new Response(JSON.stringify({ refs: {} }))
+        : new Response('', { status: 401 });
+    },
+    async () => {
+      const client = new LayerRegistryClient(BASE, 'read-only');
+      let notifications = 0;
+      const unsubscribe = client.subscribeDenial(() => { notifications++; });
+      await assert.rejects(client.putRef('main', { layers: [] }), { status: 401 });
+      unsubscribe();
+      assert.equal(notifications, 0);
+      assert.equal(client.authorizationDenied, false);
+      assert.deepEqual(await client.listRefs(), { refs: {} });
+      assert.deepEqual(methods, ['PUT', 'GET']);
+    },
+  );
+});
+
+test('concurrent read refusals notify active registry subscribers once (#13705)', async () => {
+  await withMockFetch(
+    async () => new Response('', { status: 401 }),
+    async () => {
+      const client = new LayerRegistryClient(BASE);
+      const snapshots: boolean[] = [];
+      const unsubscribe = client.subscribeDenial(() => snapshots.push(client.authorizationDenied));
+      const removed = client.subscribeDenial(() => snapshots.push(false));
+      removed();
+      await Promise.all([
+        assert.rejects(client.listRefs(), { status: 401 }),
+        assert.rejects(client.listLayers(), { status: 401 }),
+      ]);
+      unsubscribe();
+      assert.deepEqual(snapshots, [true]);
+    },
+  );
+});

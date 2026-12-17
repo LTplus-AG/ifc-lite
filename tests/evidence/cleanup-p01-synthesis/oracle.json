@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Omitting the upper Y face shortens the projected span of the wall along a mixed-sign extrusion axis (#13373).",
+  "key": "rust/geometry/src/router/voids/synthesis/extend.rs",
+  "mutation": "tests/evidence/cleanup-p01-synthesis/projection-corners.oracle.patch",
+  "test": "rust/geometry/src/router/voids/synthesis_tests.rs"
+}

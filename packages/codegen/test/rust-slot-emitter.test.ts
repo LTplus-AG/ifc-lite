@@ -210,6 +210,27 @@ describe('classifySlots (synthetic)', () => {
     expect(attr(child, 'Id')?.bySchema).toEqual([0, ABSENT, ABSENT, ABSENT, 1]);
   });
 
+  it('accepts a move followed by a same-position rename in one row (#13806)', () => {
+    const middle = NEW.replace('Identification :', 'Extra : IfcLabel;\n    Middle :');
+    const latest = middle.replace('Middle :', 'Current :');
+    const entities = classifySlots(input('Ifc4x3', latest), [input('Ifc4', middle), input('Ifc2x3', OLD)], {
+      renames: [], moves: [{ name: 'Current', aliases: ['Id', 'Middle'], entities: ['IfcRoot'] }],
+    }, () => true);
+    const root = entities.find((e) => e.name === 'IfcRoot');
+    expect(attr(root, 'Current')?.bySchema).toEqual([0, 1, ABSENT, ABSENT, 1]);
+    expect(attr(root, 'Middle')).toBeUndefined();
+  });
+
+  it('keeps unrelated names separate after an inherited rename (#13806)', () => {
+    const latest = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Extra : IfcLabel;\n    Id : IfcLabel;');
+    const entities = classifySlots(input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] }], moves: [],
+    }, () => true);
+    const child = entities.find((e) => e.name === 'IfcThing');
+    expect(attr(child, 'Identification')?.bySchema).toEqual([0, 0, ABSENT, ABSENT, ABSENT]);
+    expect(attr(child, 'Id')?.bySchema).toEqual([ABSENT, ABSENT, ABSENT, ABSENT, 1]);
+  });
+
   it('the entity filter keeps entities outside the IfcType universe out', () => {
     const only = classifySlots(input('Ifc4x3', NEW), [], NO_RENAMES, (n) => n === 'IfcNewer');
     expect(only.map((e) => e.name)).toEqual(['IfcNewer']);

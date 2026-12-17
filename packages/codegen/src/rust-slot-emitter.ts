@@ -144,9 +144,9 @@ export function classifySlots(
     const declaring = byAge.filter((s) => s.names.has(entity));
     const home = declaring[0];
     const homeKinds = home.kinds.get(entity)!;
-    const aliases = spellings.get(entity);
     const normalised = new Map<SlotSchema, string[]>();
     for (const schema of declaring) {
+      const aliases = spellings(schema, entity);
       const raw = schema.names.get(entity)!;
       const names = raw.map((n) => aliases?.get(n) ?? n);
       assertUnique(entity, schema.version, names);

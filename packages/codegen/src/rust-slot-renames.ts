@@ -55,15 +55,17 @@ function parseRows(section: string, rows: unknown): AttributeRenameRow[] {
   });
 }
 
-/** The set of entities (with subtypes, across every schema) a rename row covers. */
-function renameScope(row: AttributeRenameRow, schemas: readonly Layout[]): Set<string> {
-  const scope = new Set<string>();
+/** A subtype can join or leave the hierarchy between releases. */
+function renameScope(row: AttributeRenameRow, schemas: readonly Layout[]): Map<string, Layout[]> {
+  const scope = new Map<string, Layout[]>();
   const roots = new Set(row.entities);
   for (const schema of schemas) {
     for (const entity of schema.names.keys()) {
       for (let current: string | undefined = entity, depth = 0; current && depth < 64; depth++) {
         if (roots.has(current)) {
-          scope.add(entity);
+          const releases = scope.get(entity) ?? [];
+          releases.push(schema);
+          scope.set(entity, releases);
           break;
         }
         current = schema.parent.get(current);
@@ -82,7 +84,8 @@ interface Layout {
 /** Bind spellings against raw EXPRESS declarations, newest release first.
  * A subtype can leave its hierarchy or disappear before a rename. Keep
  * its own names when it never declared the canonical spelling. */
-export function slotSpellings(table: RenameTable, schemas: readonly Layout[]): Map<string, Map<string, string>> {
+export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
+  const key = (schema: Layout, entity: string) => `${schema.version}:${entity}`;
   const result = new Map<string, Map<string, string>>();
   const scopes = [
     ...table.renames.map((row) => ({ row, moves: false, scope: renameScope(row, schemas) })),
@@ -92,25 +95,29 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]): M
   // spelling in a chain cannot itself be used as a canonical name.
   const claimed = new Map<string, Set<string>>();
   for (const { row, scope } of scopes) {
-    for (const entity of scope) {
-      const seen = claimed.get(entity) ?? new Set<string>();
-      for (const name of [row.name, ...row.aliases]) {
-        if (seen.has(name)) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
-        seen.add(name);
+    for (const [entity, releases] of scope) {
+      for (const schema of releases) {
+        const id = key(schema, entity);
+        const seen = claimed.get(id) ?? new Set<string>();
+        for (const name of [row.name, ...row.aliases]) {
+          if (seen.has(name)) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
+          seen.add(name);
+        }
+        claimed.set(id, seen);
       }
-      claimed.set(entity, seen);
     }
   }
   for (const { row, moves, scope } of scopes) {
     for (const root of row.entities) {
       if (!scope.has(root)) throw new Error(`attribute-renames.json: unknown entity ${root}`);
     }
-    for (const entity of scope) {
-      const canonical = schemas.find((s) => s.names.get(entity)?.includes(row.name));
+    for (const [entity, releases] of scope) {
+      let moved = false;
+      const canonical = releases.find((s) => s.names.get(entity)?.includes(row.name));
       const canonicalAt = canonical?.names.get(entity)?.indexOf(row.name);
       for (const alias of row.aliases) {
         const what = `attribute-renames.json: ${moves ? 'moves' : 'renames'} row ${alias} -> ${row.name}`;
-        const positions = schemas.map((s) => ({ version: s.version, at: s.names.get(entity)?.indexOf(alias) ?? -1 }))
+        const positions = releases.map((schema) => ({ schema, at: schema.names.get(entity)!.indexOf(alias) }))
           .filter(({ at }) => at >= 0);
         if (!canonical || canonicalAt === undefined || !positions.length) {
           if (row.entities.includes(entity)) {
@@ -121,18 +128,22 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]): M
         const different = positions.find(({ at }) => at !== canonicalAt);
         if (!moves && different) {
           throw new Error(
-            `rename ${alias} -> ${row.name} on ${entity}: ${alias} is at ${different.at} in ${different.version} ` +
+            `rename ${alias} -> ${row.name} on ${entity}: ${alias} is at ${different.at} in ${different.schema.version} ` +
               `but ${row.name} is at ${canonicalAt} in ${canonical.version}; a rename must keep the position`,
           );
         }
-        if (moves && !different && row.entities.includes(entity)) {
-          throw new Error(`${what} on ${entity} never moves; a same-position spelling belongs under "renames"`);
+        moved ||= different !== undefined;
+        for (const { schema } of positions) {
+          const id = key(schema, entity);
+          const names = result.get(id) ?? new Map<string, string>();
+          names.set(alias, row.name);
+          result.set(id, names);
         }
-        const names = result.get(entity) ?? new Map<string, string>();
-        names.set(alias, row.name);
-        result.set(entity, names);
+      }
+      if (moves && !moved && row.entities.includes(entity)) {
+        throw new Error(`attribute-renames.json: moves row for ${row.name} on ${entity} never moves; a same-position spelling belongs under "renames"`);
       }
     }
   }
-  return result;
+  return (schema: Layout, entity: string) => result.get(key(schema, entity));
 }

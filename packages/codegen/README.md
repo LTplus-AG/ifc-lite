@@ -46,11 +46,11 @@ every other bundled release with `--rust-slot-schema` and the rename table with
 `Slot<Kind>` consts and positions that move between releases become `SchemaSlot<Kind>`; every
 row of `schemas/attribute-renames.json` is validated against the raw EXPRESS declarations.
 List the older spellings directly under the canonical name. Two rows cannot share a spelling
-in overlapping entity or subtype scopes. Subtypes that never declared the canonical name
+in overlapping entity or subtype scopes. Scope follows the hierarchy in each release.
+Subtypes that never declared the canonical name
 retain their own spelling, such as `IfcExternallyDefinedSymbol.ITEM_REFERENCE`.
-A `renames` row whose
-names sit at different positions fails generation, as does a `moves` row (an older spelling that
-moved, joined into one `SchemaSlot`) whose names never do. `scripts/check-codegen-sync.mjs`
+Use `renames` when all spellings have the same position. Use `moves` when at least one older
+spelling has a different position at each named root. `scripts/check-codegen-sync.mjs`
 regenerates the committed file:
 
 ```bash

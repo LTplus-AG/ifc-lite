@@ -1307,3 +1307,57 @@ use super::outline::trim_polyline;
             }
         }
     }
+
+#[test]
+fn asymmetric_roots_and_invalid_dimensions_13783() {
+    for (schema, width, thickness) in [
+        ("IFC2X3", "OverallWidth", "FlangeThickness"),
+        ("IFC4", "BottomFlangeWidth", "BottomFlangeThickness"),
+    ] {
+        let content = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
+            #1=IFCISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,20.);\n\
+            #2=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,20.,200.,15.,20.);\n\
+            #3=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,20.,150.,15.,$);\n\
+            #4=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,$,300.,10.,15.,$,150.,15.,$);\n\
+            #5=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,$,$,150.,15.,$);\n\
+            #6=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,150.,15.,$,150.,15.,$);\n\
+            #7=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,100.,300.,101.,15.,$,150.,15.,$);\n\
+            #8=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,0.,$,150.,15.,$);\n\
+            #9=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,-1.,$);\n\
+            #10=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,'bad',$);\n\
+            #11=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,-2.);\n\
+            #12=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,20.);\n\
+            #13=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,60.,10.,15.,100.,150.,15.,$);\n\
+            #14=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,-1.,150.,15.,$);\n\
+            #15=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,0.,$);\n\
+            ENDSEC;\nEND-ISO-10303-21;");
+        let rounded = process_content(&content, 2);
+        assert!(rounded.outer.len() > 12);
+        assert_eq!(rounded.outer, process_content(&content, 1).outer);
+        let bottom = process_content(&content, 3);
+        assert!(bottom.outer.contains(&Point2::new(5., 135.)));
+        assert!(!bottom.outer.contains(&Point2::new(5., -135.)));
+        let top = process_content(&content, 12);
+        assert!(!top.outer.contains(&Point2::new(5., 135.)));
+        assert!(top.outer.contains(&Point2::new(5., -135.)));
+        assert_eq!(process_content_at(&content, 2, TessellationQuality::Low).outer.len(), 12);
+
+        // The clear web is 30 units. An oversized bottom root must round
+        // up to the top junction without crossing it or reverting to sharp.
+        let clamped = process_content(&content, 13);
+        assert!(clamped.outer.len() > 12);
+        assert!(!clamped.outer.contains(&Point2::new(5., -15.)));
+        let radius = if schema == "IFC2X3" { "FilletRadius" } else { "BottomFlangeFilletRadius" };
+        let mut decoder = EntityDecoder::new(&content);
+        let processor = ProfileProcessor::new(IfcSchema::new());
+        for (id, name) in [(4, width), (5, thickness), (6, "WebThickness"),
+                           (7, "WebThickness"), (8, thickness), (9, "TopFlangeThickness"),
+                           (10, "TopFlangeThickness"), (11, "TopFlangeFilletRadius"),
+                           (14, radius), (15, "TopFlangeThickness")] {
+            let profile = decoder.decode_by_id(id).unwrap();
+            let err = processor.process(&profile, &mut decoder, TessellationQuality::Medium).unwrap_err();
+            assert!(err.to_string().contains(name), "{schema} #{id}: {err}");
+            assert_eq!(decoder.take_refused_record_ids(), vec![id]);
+        }
+    }
+}

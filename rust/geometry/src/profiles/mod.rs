@@ -2,8 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Profile Processors - Handle all IFC profile types
-//!
 //! Dynamic profile processing for parametric, arbitrary, and composite profiles.
 
 use crate::profile::Profile2D;
@@ -12,6 +10,7 @@ use crate::{math::tol, Error, Point2, Point3, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType, ProfileCategory};
 use std::cell::Cell;
 
+pub(crate) mod asymmetric_i;
 mod curves_2d;
 mod curves_3d;
 pub(crate) mod directrix;

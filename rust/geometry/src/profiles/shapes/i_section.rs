@@ -7,7 +7,7 @@
 use crate::profile::Profile2D;
 use crate::profiles::{outline::fillet_outline, ProfileProcessor};
 use crate::{Error, Point2, Result};
-use ifc_lite_core::slot::IfcAsymmetricIShapeProfileDef as Asymmetric;
+use crate::profiles::asymmetric_i::AsymmetricI;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 impl ProfileProcessor {
@@ -74,51 +74,18 @@ impl ProfileProcessor {
     ///
     /// The bridge fixture in #828 uses independent flange widths. The origin
     /// sits at the centre of the bounding rectangle, as for a symmetric I.
-    /// This outline omits fillets, edge radii and slopes.
+    /// As for symmetric I sections, root fillets follow tessellation quality.
     pub(in crate::profiles) fn process_asymmetric_i_shape(
         &self,
         profile: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Profile2D> {
-        // IFC2X3 inherits OverallWidth and FlangeThickness from IfcIShapeProfileDef.
-        // Choose the name by schema before reading the value, even when it is absent.
-        let bottom_width = decoder
-            .slot(Asymmetric::BOTTOM_FLANGE_WIDTH)
-            .or_else(|| decoder.slot(Asymmetric::OVERALL_WIDTH))
-            .and_then(|width| profile.real_at(width))
-            .ok_or_else(|| Error::geometry("AsymmetricI missing BottomFlangeWidth".to_string()))?;
-        let overall_depth = profile
-            .real_at(Asymmetric::OVERALL_DEPTH)
-            .ok_or_else(|| Error::geometry("AsymmetricI missing OverallDepth".to_string()))?;
-        let web_thickness = profile
-            .real_at(Asymmetric::WEB_THICKNESS)
-            .ok_or_else(|| Error::geometry("AsymmetricI missing WebThickness".to_string()))?;
-        let bottom_flange_thickness = decoder
-            .slot(Asymmetric::BOTTOM_FLANGE_THICKNESS)
-            .or_else(|| decoder.slot(Asymmetric::FLANGE_THICKNESS))
-            .and_then(|thickness| profile.real_at(thickness))
-            .ok_or_else(|| Error::geometry("AsymmetricI missing BottomFlangeThickness".to_string()))?;
-        let top_width = profile
-            .real_at(Asymmetric::TOP_FLANGE_WIDTH)
-            .ok_or_else(|| Error::geometry("AsymmetricI missing TopFlangeWidth".to_string()))?;
-        // TopFlangeThickness is OPTIONAL in IFC4. When omitted, the IFC4
-        // schema rule `IfcAsymmetricIShapeProfileDef.WR3` says the value
-        // equals BottomFlangeThickness — so symmetric flange thicknesses
-        // can be authored by leaving the top one $.
-        let top_flange_thickness = profile
-            .real_at(Asymmetric::TOP_FLANGE_THICKNESS)
-            .unwrap_or(bottom_flange_thickness);
-
-        if overall_depth <= bottom_flange_thickness + top_flange_thickness {
-            return Err(Error::geometry(format!(
-                "AsymmetricI: OverallDepth {} must exceed BottomFlangeThickness + \
-                 TopFlangeThickness ({} + {} = {})",
-                overall_depth,
-                bottom_flange_thickness,
-                top_flange_thickness,
-                bottom_flange_thickness + top_flange_thickness,
-            )));
-        }
+        let AsymmetricI {
+            bottom_width, top_width, overall_depth, web_thickness,
+            bottom_flange_thickness, top_flange_thickness, bottom_radius, top_radius,
+        } = AsymmetricI::read(profile, decoder).inspect_err(|_| {
+            let _counted = decoder.refuse_malformed(profile.id);
+        })?;
 
         let half_depth = overall_depth * 0.5;
         let half_web = web_thickness * 0.5;
@@ -146,6 +113,23 @@ impl ProfileProcessor {
             Point2::new(-half_bottom, -half_depth + bottom_flange_thickness),
         ];
 
-        Ok(Profile2D::new(points))
+        // Limit each root to its own flange overhang. Only reduce the
+        // radii along the web if their combined tangents would overlap.
+        let radius = |r: f64, half_width: f64| {
+            self.quality().profile_fillet_radius(r.clamp(0.0, half_width - half_web))
+        };
+        let bottom = radius(bottom_radius, half_bottom);
+        let top = radius(top_radius, half_top);
+        if bottom == 0.0 && top == 0.0 {
+            return Ok(Profile2D::new(points));
+        }
+        // Match the edge length used by round_corner even at the last bit.
+        let clear = points[4].y - points[3].y;
+        let scale = (clear / (bottom + top)).min(1.0);
+        let (bottom, top) = ((bottom * scale).min(clear), (top * scale).min(clear));
+        let radii = [(3, bottom), (4, top), (9, top), (10, bottom)];
+        Ok(Profile2D::new(fillet_outline(
+            &points, &radii, self.quality().profile_arc_segments(6, 2),
+        )))
     }
 }

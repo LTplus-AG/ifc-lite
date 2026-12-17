@@ -119,8 +119,11 @@ The client sees a truncated stream and should check for `complete`.
 This bound also applies with `IFC_STREAM_IDLE_TIMEOUT_SECS=0`. A shorter
 idle timeout still runs from the start of the blocked write. The rate
 bound covers the final buffered bytes until the socket flush succeeds,
-even if the worker has exited and the response body has ended. A later
-keep-alive request cannot cancel the background fill. Cache replays and
+even if the worker has exited and the response body has ended. For
+pipelined HTTP/1 requests, the oldest unflushed live response keeps its
+remaining allowance and is the only worker targeted by a timeout. A
+successful flush retires completed responses, so a later keep-alive
+request cannot cancel an earlier background fill. Cache replays and
 other responses keep their usual idle timeout.
 
 While the server turns a frame into an event it holds copies of it (the

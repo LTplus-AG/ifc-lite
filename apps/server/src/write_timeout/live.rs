@@ -11,6 +11,7 @@ use super::WriteTimeoutListener;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::serve::IncomingStream;
 use axum::Extension;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::task::AbortHandle;
@@ -18,10 +19,11 @@ use tokio::task::AbortHandle;
 const GRACE: Duration = Duration::from_secs(30);
 const BYTES_PER_SEC: usize = 8 * 1024;
 
-/// One response at a time on HTTP/1. The body can end while Hyper still
-/// has buffered bytes and the child still owes the Parquet data model.
+/// HTTP/1 writes responses in request order. Keep each binding until
+/// its final flush, even if a pipelined handler binds another worker
+/// while Hyper still has bytes buffered for the previous response.
 #[derive(Default, Clone)]
-pub(crate) struct LiveConnection(Arc<Mutex<Option<Rate>>>);
+pub(crate) struct LiveConnection(Arc<Mutex<VecDeque<Rate>>>);
 
 struct Rate {
     body: Weak<AbortHandle>,
@@ -42,7 +44,7 @@ pub(crate) type Connection = Option<Extension<ConnectInfo<LiveConnection>>>;
 impl LiveConnection {
     pub(crate) fn bind(connection: Connection, task: &Arc<AbortHandle>) {
         if let Some(Extension(ConnectInfo(live))) = connection {
-            *live.0.lock().unwrap() = Some(Rate {
+            live.0.lock().unwrap().push_back(Rate {
                 body: Arc::downgrade(task),
                 worker: task.as_ref().clone(),
                 left: GRACE,
@@ -53,12 +55,12 @@ impl LiveConnection {
     pub(super) fn allowance(&self) -> Option<Duration> {
         // Hyper may still have bytes to write after both the worker and
         // body finish. Only a successful final flush retires the bound.
-        self.0.lock().unwrap().as_ref().map(|rate| rate.left)
+        self.0.lock().unwrap().front().map(|rate| rate.left)
     }
 
     pub(super) fn progress(&self, blocked: Duration, bytes: usize) {
         let mut live = self.0.lock().unwrap();
-        if let Some(rate) = live.as_mut() {
+        if let Some(rate) = live.front_mut() {
             let credit = Duration::from_secs_f64(bytes as f64 / BYTES_PER_SEC as f64);
             rate.left = rate
                 .left
@@ -69,19 +71,22 @@ impl LiveConnection {
     }
 
     pub(super) fn flushed(&self) {
-        // A later keep-alive response must not cancel a background fill
-        // whose response has already drained successfully.
+        // One successful transport flush can cover multiple completed
+        // HTTP/1 responses. A still-open body keeps its own allowance.
         let mut live = self.0.lock().unwrap();
-        if live
-            .as_ref()
+        while live
+            .front()
             .is_some_and(|rate| rate.body.strong_count() == 0)
         {
-            *live = None;
+            live.pop_front();
         }
     }
 
     pub(super) fn abort(&self) {
-        if let Some(rate) = self.0.lock().unwrap().take() {
+        // The socket is closing. Only the oldest unflushed response
+        // timed out. Later workers follow the normal disconnect path.
+        let mut live = std::mem::take(&mut *self.0.lock().unwrap());
+        if let Some(rate) = live.pop_front() {
             if !rate.worker.is_finished() {
                 tracing::warn!("Closing slow parse stream and stopping its worker");
                 rate.worker.abort();
@@ -329,6 +334,7 @@ mod tests {
             "buffered-tail",
             &format!("cat '{}'; exec sleep 30", path.display()),
         );
+        let connection = socket.live.clone();
         let mut stream = process_streaming(
             &Mode::Process(worker),
             stream_job(JobKind::StreamWithDataModel),
@@ -355,6 +361,11 @@ mod tests {
         assert!(futures::poll!(&mut write).is_pending());
         advance(GRACE / 2).await;
         drop(stream);
+        // #13752: the next worker binds before the Parquet tail flushes.
+        // The original worker still owns the blocked write.
+        let later = tokio::spawn(std::future::pending::<()>());
+        let later_body = Arc::new(later.abort_handle());
+        LiveConnection::bind(Some(Extension(ConnectInfo(connection))), &later_body);
         assert!(futures::poll!(&mut write).is_pending());
         assert!(state.data_model_in_flight.contains(&key));
         advance(GRACE / 2).await;
@@ -363,10 +374,14 @@ mod tests {
             matches!(result, std::task::Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut)
         );
         tokio::time::resume();
+        yield_now().await;
+        assert!(!later.is_finished(), "tail timeout aborted the next worker");
         assert!(
             released(&weak, Duration::from_secs(5)).await,
             "worker kept admission"
         );
         assert!(!state.data_model_in_flight.contains(&key));
+        assert!(!later.is_finished());
+        later.abort();
     }
 }

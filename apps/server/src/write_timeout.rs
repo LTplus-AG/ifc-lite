@@ -245,3 +245,85 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
 #[cfg(test)]
 #[path = "write_timeout_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::{LiveConnection, WriteTimeoutIo};
+    use axum::extract::ConnectInfo;
+    use axum::Extension;
+    use std::{io::ErrorKind, sync::Arc, time::Duration};
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+    use tokio::time::{advance, timeout};
+
+    /// #13752: binding a second worker cannot restore time spent blocked on
+    /// the first response. Exercise a trickle before the pipelined request.
+    #[tokio::test(start_paused = true)]
+    async fn pipelined_binding_preserves_the_first_workers_budget_and_abort_handle() {
+        let (socket, mut peer) = duplex(1);
+        let mut socket = WriteTimeoutIo::new(socket, None);
+        let connection = Some(Extension(ConnectInfo(socket.live.clone())));
+        let first = tokio::spawn(std::future::pending::<()>());
+        let body = Arc::new(first.abort_handle());
+        LiveConnection::bind(connection.clone(), &body);
+        socket.write_all(b"a").await.unwrap();
+        let write = socket.write_all(b"b");
+        tokio::pin!(write);
+        assert!(futures::poll!(&mut write).is_pending());
+        advance(Duration::from_secs(20)).await;
+        assert_eq!(peer.read_u8().await.unwrap(), b'a');
+        write.await.unwrap();
+        drop(body);
+
+        let next = tokio::spawn(std::future::pending::<()>());
+        let next_body = Arc::new(next.abort_handle());
+        LiveConnection::bind(connection, &next_body);
+        let tail = socket.write_all(b"c");
+        tokio::pin!(tail);
+        assert!(futures::poll!(&mut tail).is_pending());
+        advance(Duration::from_secs(11)).await;
+        assert!(matches!(
+            futures::poll!(&mut tail),
+            std::task::Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut
+        ));
+        assert!(timeout(Duration::from_secs(1), first)
+            .await
+            .expect("first worker still running")
+            .unwrap_err()
+            .is_cancelled());
+        assert!(!next.is_finished());
+        next.abort();
+    }
+
+    /// #13752: a successful flush drains all completed tails and leaves a
+    /// still-open pipelined response responsible for its own next stall.
+    #[tokio::test(start_paused = true)]
+    async fn flush_hands_the_deadline_to_the_next_open_response() {
+        let (socket, _peer) = duplex(1);
+        let mut socket = WriteTimeoutIo::new(socket, None);
+        let connection = Some(Extension(ConnectInfo(socket.live.clone())));
+        let fills = [
+            tokio::spawn(std::future::pending::<()>()),
+            tokio::spawn(std::future::pending::<()>()),
+        ];
+        for fill in &fills {
+            let body = Arc::new(fill.abort_handle());
+            LiveConnection::bind(connection.clone(), &body);
+        }
+        let next = tokio::spawn(std::future::pending::<()>());
+        let next_body = Arc::new(next.abort_handle());
+        LiveConnection::bind(connection, &next_body);
+        socket.write_all(b"a").await.unwrap();
+        socket.flush().await.unwrap();
+        let result = timeout(Duration::from_secs(60), socket.write_all(b"b")).await;
+        assert_eq!(result.unwrap().unwrap_err().kind(), ErrorKind::TimedOut);
+        assert!(timeout(Duration::from_secs(1), next)
+            .await
+            .expect("next worker still running")
+            .unwrap_err()
+            .is_cancelled());
+        for fill in fills {
+            assert!(!fill.is_finished());
+            fill.abort();
+        }
+    }
+}

@@ -7,19 +7,19 @@
  * Replaces web-ifc-bridge.ts with native IFC-Lite implementation (1.9x faster)
  *
  * The handle lifecycle, trap recovery and engine switches live in
- * `IfcLiteBridgeEngine`; this class adds the parse and export operations.
+ * `IfcLiteBridgeEngine`; overlay queries live in `IfcLiteBridgeOverlays`.
+ * This class adds profile extraction and export operations.
  */
 
 import { createLogger } from '@ifc-lite/data';
 import { runDomainExport } from './domain-export-call.js';
 import type { KmzAltitudeMode } from './types.js';
-import type { RtcFrame } from './rtc-frame.js';
 import type { HbjsonStats } from './hbjson-stats.js';
 import * as energyExport from './energy-export-bridge.js';
 import { callExportLandXmlTerrain, type LandXmlTerrainExport, type LandXmlTerrainExportOptions } from './landxml-terrain-export.js';
 import type { GeometryDiagnostics } from './diagnostics.js';
 import type { ExtrusionDefinitions, SweptDiskDescriptions } from './analytic-descriptions.js';
-import { IfcLiteBridgeEngine } from './ifc-lite-bridge-engine.js';
+import { IfcLiteBridgeOverlays } from './ifc-lite-bridge-overlays.js';
 import type {
   IfcAPI,
   SymbolicRepresentationCollection,
@@ -41,123 +41,7 @@ export type {
 
 const log = createLogger('Geometry');
 
-export class IfcLiteBridge extends IfcLiteBridgeEngine {
-  /**
-   * Parse IFC content and return symbolic representations (Plan, Annotation, FootPrint)
-   * These are pre-authored 2D curves for architectural drawings
-   */
-  parseSymbolicRepresentations(content: string, frame?: RtcFrame): SymbolicRepresentationCollection {
-    if (!this.ifcApi) {
-      throw new Error('IFC-Lite not initialized. Call init() first.');
-    }
-    try {
-      const api = this.ifcApi;
-      const collection = frame === undefined
-        ? api.parseSymbolicRepresentations(content)
-        : api.parseSymbolicRepresentationsInFrame(content, { ...frame });
-      log.debug(`Parsed ${collection.totalCount} symbolic items (${collection.polylineCount} polylines, ${collection.circleCount} circles)`, { operation: 'parseSymbolicRepresentations' });
-      return collection;
-    } catch (error) {
-      log.error('Failed to parse symbolic representations', error, {
-        operation: 'parseSymbolicRepresentations',
-        data: { contentLength: content.length },
-      });
-      if (this.isWasmRuntimeError(error)) {
-        this.recordWasmRuntimeTrap();
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * Parse IfcAlignment directrix curves into a flat Float32Array of 3D
-   * line-list vertices `[x0,y0,z0, x1,y1,z1, …]` in renderer Y-up world space
-   * (RTC-subtracted, metres). Feed straight to `renderer.setLineOverlay('alignment', …)`.
-   * Empty when the file has no alignments.
-   */
-  parseAlignmentLines(content: string, frame?: RtcFrame): Float32Array {
-    if (!this.ifcApi) {
-      throw new Error('IFC-Lite not initialized. Call init() first.');
-    }
-    try {
-      const api = this.ifcApi;
-      const vertices = frame === undefined
-        ? api.parseAlignmentLines(content)
-        : api.parseAlignmentLinesInFrame(content, { ...frame });
-      log.debug(`Parsed ${vertices.length / 3} alignment line vertices`, { operation: 'parseAlignmentLines' });
-      return vertices;
-    } catch (error) {
-      log.error('Failed to parse alignment lines', error, {
-        operation: 'parseAlignmentLines',
-        data: { contentLength: content.length },
-      });
-      if (this.isWasmRuntimeError(error)) {
-        this.recordWasmRuntimeTrap();
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * Parse `IfcGrid` / `IfcGridAxis` into a flat Float32Array of 3D line-list
-   * vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per axis) in renderer Y-up
-   * world space (RTC-subtracted, metres) — the same frame the streamed meshes
-   * render in, so grids overlay the model by construction (issue #945). Feed to
-   * `setLineOverlay('grid', …)`, NOT `'annotation'` (it expands bounds, #967).
-   * Empty when the file has no grids.
-   */
-  parseGridLines(content: string, frame?: RtcFrame): Float32Array {
-    if (!this.ifcApi) {
-      throw new Error('IFC-Lite not initialized. Call init() first.');
-    }
-    try {
-      const api = this.ifcApi;
-      const vertices = frame === undefined
-        ? api.parseGridLines(content)
-        : api.parseGridLinesInFrame(content, { ...frame });
-      log.debug(`Parsed ${vertices.length / 3} grid line vertices`, { operation: 'parseGridLines' });
-      return vertices;
-    } catch (error) {
-      log.error('Failed to parse grid lines', error, {
-        operation: 'parseGridLines',
-        data: { contentLength: content.length },
-      });
-      if (this.isWasmRuntimeError(error)) {
-        this.recordWasmRuntimeTrap();
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * Parse `IfcGrid` / `IfcGridAxis` into structured per-axis data
-   * (`{ gridId, axisId, tag, start, end }`) in renderer Y-up world space
-   * (RTC-subtracted, metres). Use this when you also need the axis tags to
-   * render grid bubbles / labels. See issue #945.
-   */
-  parseGridAxes(content: string, frame?: RtcFrame): GridAxisCollection {
-    if (!this.ifcApi) {
-      throw new Error('IFC-Lite not initialized. Call init() first.');
-    }
-    try {
-      const api = this.ifcApi;
-      const collection = frame === undefined
-        ? api.parseGridAxes(content)
-        : api.parseGridAxesInFrame(content, { ...frame });
-      log.debug(`Parsed ${collection.length} grid axes`, { operation: 'parseGridAxes' });
-      return collection;
-    } catch (error) {
-      log.error('Failed to parse grid axes', error, {
-        operation: 'parseGridAxes',
-        data: { contentLength: content.length },
-      });
-      if (this.isWasmRuntimeError(error)) {
-        this.recordWasmRuntimeTrap();
-      }
-      throw error;
-    }
-  }
-
+export class IfcLiteBridge extends IfcLiteBridgeOverlays {
   /**
    * Extract raw profile polygons from all IfcExtrudedAreaSolid building elements.
    *

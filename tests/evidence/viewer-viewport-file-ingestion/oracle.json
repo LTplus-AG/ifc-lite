@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/useViewportFileIngestion.ts",
+  "mutation": "tests/evidence/viewer-viewport-file-ingestion/report-rejected-file-select.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ViewportContainer.decomposed.test.tsx",
+  "why": "useViewportFileIngestion extraction preserves reporting unsupported files picked via the file input; surgical mutation drops reportFileOpenRejected so the witness test observes the regression."
+}

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/useViewportGeoreference.ts",
+  "mutation": "tests/evidence/viewer-viewport-georeference/sync-cesium-source-model.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ViewportContainer.decomposed.test.tsx",
+  "why": "useViewportGeoreference extraction preserves syncing cesiumSourceModelId to the viewer store; surgical mutation sets null unconditionally so the witness test observes the regression."
+}

@@ -1,0 +1,8 @@
+diff --git a/apps/viewer/src/components/viewer/useViewportGeoreference.ts b/apps/viewer/src/components/viewer/useViewportGeoreference.ts
+--- a/apps/viewer/src/components/viewer/useViewportGeoreference.ts
++++ b/apps/viewer/src/components/viewer/useViewportGeoreference.ts
+@@ -131,3 +131,3 @@ export function useViewportGeoreference(
+   useEffect(() => {
+-    setCesiumSourceModelId(null);
++    setCesiumSourceModelId(georef?.sourceModelId ?? null);
+   }, [georef?.sourceModelId, setCesiumSourceModelId]);

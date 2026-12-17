@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, FilePlus, Focus, Pencil, Plus, Trash2, X } f
 import type { Clash } from '@ifc-lite/clash';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 
@@ -19,12 +20,9 @@ function GroupAction({ label, disabled, onClick, children, destructive, stretch 
   stretch?: boolean;
 }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
+    <IconButton
       size="icon-xs"
-      title={label}
-      aria-label={label}
+      label={label}
       disabled={disabled}
       onClick={onClick}
       className={cn(
@@ -34,7 +32,7 @@ function GroupAction({ label, disabled, onClick, children, destructive, stretch 
       )}
     >
       {children}
-    </Button>
+    </IconButton>
   );
 }
 

@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { useState } from 'react';
+import { act, useState } from 'react';
 import { cleanup, click, press, render, type } from '@/test/render.js';
 import { ClashGroupHeader, ClashGroupingCheckbox, RemoveFromClashGroupButton } from './ClashManualGroupControls.js';
 import { ClashManualGroupDialog } from './ClashManualGroupDialog.js';
@@ -26,12 +26,18 @@ it('routes group actions separately from collapse and blocks duplicate BCF creat
   const toggle = ui.querySelector('button[aria-expanded="false"]');
   assert.ok(toggle);
   click(toggle);
-  for (const title of ['Focus', 'Add', 'Create', 'Rename', 'Ungroup']) {
-    const action = ui.querySelector<HTMLButtonElement>(`button[title^="${title}"]`);
-    assert.ok(action);
-    assert.equal(action.getAttribute('aria-label'), action.title);
-    assert.equal(action.disabled, title === 'Create');
-    action.click();
+  for (const label of [
+    'Focus every object in this group',
+    'Add selected clashes to this group',
+    'Create one BCF topic from this group',
+    'Rename this group',
+    'Ungroup these clashes',
+  ]) {
+    const action = ui.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    assert.ok(action, label);
+    assert.equal(action.type, 'button');
+    assert.equal(action.disabled, label === 'Create one BCF topic from this group');
+    act(() => action.click());
   }
   assert.deepEqual(calls, ['section', 'focus group', 'add group', 'group North', 'remove group']);
 });
@@ -57,7 +63,9 @@ it('toggles a clash once per Space press and removes a member without changing s
   assert.equal(box.checked, true);
   press(box, ' ', { repeat: true });
   assert.equal(box.checked, true);
-  click(ui.querySelector('button')!);
+  const remove = ui.querySelector('button[aria-label="Remove this clash from the group"]');
+  assert.ok(remove);
+  click(remove);
   assert.equal(removed, 1);
   assert.equal(box.checked, true);
   click(ui.querySelector('label')!);

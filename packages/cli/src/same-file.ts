@@ -29,7 +29,11 @@ export function isSameFile(a: string, b: string): boolean {
     const second = identity(dirname(right));
     if (!first || !second || !first.ino || first.dev !== second.dev || first.ino !== second.ino) return false;
   }
-  return basename(left) === basename(right) || ignoresCase(parent);
+  if (basename(left) === basename(right)) return true;
+  // On a case-insensitive directory both spellings of an existing leaf
+  // would have resolved. Avoid probing (or needing write access) here.
+  if (Boolean(x) !== Boolean(y)) return false;
+  return ignoresCase(parent);
 }
 
 /** Only needed for two prospective names differing by case. Probe the

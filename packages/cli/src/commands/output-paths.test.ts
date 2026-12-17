@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,6 +120,11 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
   it('allows carry-forward within a format and refuses cross-format paths', () => {
     const options = { basePath: 'a.ifc', headPath: 'b.ifc', identityIn: input, identityOut: linked };
     expect(() => refuseOverwritingAnInput(options)).not.toThrow();
+    const lineage = { basePath: 'a.ifc', headPath: 'b.ifc', lineageIn: input };
+    expect(() => refuseOverwritingAnInput({ ...lineage, lineageOut: linked })).not.toThrow();
+    expect(() => refuseOverwritingAnInput({ ...lineage, identityOut: linked })).toThrow('refused');
+    expect(stderr).toContain('--identity-out');
+    stderr = '';
     expect(() => refuseOverwritingAnInput({ ...options, accept: linked })).toThrow('refused');
     expect(stderr).toContain('--identity-out');
     for (const conflict of [{ identityIn: input }, { identityOut: input }, { accept: input }]) {
@@ -143,6 +148,17 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     expect(stderr).toContain('--csv and --bcf');
     expect(existsSync(report)).toBe(false);
     expect(isSameFile(obj, join(dir, 'report.json'))).toBe(false);
+  });
+
+  it('resolves an existing case variant even in a read-only directory', () => {
+    const variant = join(dir, 'MODEL.IFC');
+    chmodSync(dir, 0o555);
+    try {
+      expect(isSameFile(input, variant)).toBe(existsSync(variant));
+      expect(isSameFile(variant, input)).toBe(existsSync(variant));
+    } finally {
+      chmodSync(dir, 0o700);
+    }
   });
 
   it('honours the actual filesystem case rules for two pending outputs without leaving files', () => {

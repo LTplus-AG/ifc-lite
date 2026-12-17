@@ -46,7 +46,7 @@ impl LiveConnection {
             *rate = None;
             return None;
         }
-        if !rate.as_ref().is_some_and(|r| r.task.ptr_eq(&task)) {
+        if rate.as_ref().is_none_or(|r| !r.task.ptr_eq(&task)) {
             *rate = Some(Rate {
                 task,
                 left: GRACE,
@@ -66,6 +66,10 @@ pub(super) struct Rate {
 }
 
 impl Rate {
+    pub(super) fn is_live(&self) -> bool {
+        self.task.strong_count() != 0
+    }
+
     pub(super) fn progress(&mut self, bytes: usize) {
         if let Some(start) = self.since.take() {
             self.left = self.left.saturating_sub(start.elapsed());
@@ -160,5 +164,74 @@ mod tests {
         write.await.unwrap();
         assert!(!worker.is_finished());
         worker.abort();
+    }
+    /// #13752: a completed body may disappear with its last bytes still
+    /// buffered in Hyper. Only the ordinary idle policy applies from then on.
+    #[tokio::test(start_paused = true)]
+    async fn buffered_tail_does_not_inherit_a_dead_streams_deadline() {
+        for idle in [None, Some(GRACE * 4)] {
+            let (socket, mut peer) = duplex(1);
+            let mut socket = WriteTimeoutIo::new(socket, idle);
+            let worker = tokio::spawn(std::future::pending::<()>());
+            let owner = Arc::new(worker.abort_handle());
+            LiveConnection::bind(Some(Extension(ConnectInfo(socket.live.clone()))), &owner);
+            socket.write_all(b"a").await.unwrap();
+            let write = socket.write_all(b"b");
+            tokio::pin!(write);
+            assert!(futures::poll!(&mut write).is_pending());
+            drop(owner);
+            advance(GRACE * 2).await;
+            assert!(futures::poll!(&mut write).is_pending());
+            assert_eq!(peer.read_u8().await.unwrap(), b'a');
+            write.await.unwrap();
+            assert!(!worker.is_finished());
+            worker.abort();
+        }
+    }
+
+    /// #13752: a normal disconnect lets Parquet finish its data model.
+    /// Expiry must instead stop even a worker that still owes that frame.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn expiry_cancels_the_pending_parquet_fill_and_reaps_its_worker() {
+        use crate::parity_tests::{released, test_state};
+        use crate::parse_worker::{stand_in_worker, stream_job, JobKind};
+        use crate::routes::parse::{cache_keys::data_model_cache_key, DataModelFill};
+        use crate::services::process_streaming;
+
+        let state = test_state("parquet-rate").await;
+        let guard = Arc::new(state.admission.acquire(1).await.unwrap());
+        let weak = Arc::downgrade(&guard);
+        let key = data_model_cache_key("pending", Default::default());
+        let fill = DataModelFill::begin(&state, "pending", Default::default());
+        let (socket, _peer) = duplex(1);
+        let mut socket = WriteTimeoutIo::new(socket, None);
+        let stream = process_streaming(
+            &stand_in_worker(),
+            stream_job(JobKind::StreamWithDataModel),
+            bytes::Bytes::from_static(b"x"),
+            0,
+            None,
+            Some(guard),
+            Some(fill),
+        )
+        .on_connection(Some(Extension(ConnectInfo(socket.live.clone()))));
+        yield_now().await;
+        assert!(state.data_model_in_flight.contains(&key));
+        // Only accelerate the socket clock. Wait for the actual OS child
+        // to be reaped with real time, just as on a real connection.
+        tokio::time::pause();
+        socket.write_all(b"a").await.unwrap();
+        assert_eq!(
+            socket.write_all(b"b").await.unwrap_err().kind(),
+            ErrorKind::TimedOut
+        );
+        tokio::time::resume();
+        drop(stream);
+        assert!(
+            released(&weak, Duration::from_secs(5)).await,
+            "worker kept admission"
+        );
+        assert!(!state.data_model_in_flight.contains(&key));
     }
 }

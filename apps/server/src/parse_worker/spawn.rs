@@ -392,4 +392,4 @@ impl Emit for ChannelEmit {
 
 #[cfg(test)]
 #[path = "spawn_tests.rs"]
-mod tests;
+pub(super) mod tests;

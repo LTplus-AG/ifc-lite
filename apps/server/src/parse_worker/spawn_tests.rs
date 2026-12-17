@@ -299,13 +299,13 @@ fn big_batch_frame(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
 
 /// A worker that never reads its input.
 #[cfg(unix)]
-fn stand_in_worker() -> Mode {
+pub(crate) fn stand_in_worker() -> Mode {
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     Mode::Process(PATH.get_or_init(|| stand_in("sleep", "exec sleep 30")).clone())
 }
 
 #[cfg(unix)]
-fn stream_job(kind: JobKind) -> Job {
+pub(crate) fn stream_job(kind: JobKind) -> Job {
     Job {
         kind,
         query: String::new(),

@@ -108,8 +108,19 @@ impl<T> WriteTimeoutIo<T> {
 
     // When both the timer and the socket become ready on the same poll,
     // do not let a single late byte erase an exhausted allowance.
-    fn rate_expired(&self) -> bool {
-        self.rate.is_some() && self.deadline.as_ref().is_some_and(|d| d.deadline() <= tokio::time::Instant::now())
+    fn rate_expired(&mut self) -> bool {
+        let Some(rate) = &self.rate else { return false };
+        if !rate.is_live() {
+            // Hyper can drop a completed body while flushing buffered data.
+            // Its rate deadline no longer applies to that flush or a later
+            // response. Re-arm only the configured idle timer if still stuck.
+            self.rate = None;
+            self.deadline = None;
+            return false;
+        }
+        self.deadline
+            .as_ref()
+            .is_some_and(|d| d.deadline() <= tokio::time::Instant::now())
     }
 
     fn note_progress(&mut self, bytes: usize) {
@@ -188,6 +199,9 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if self.rate_expired() {
+            return self.expire().map_ok(|_| ());
+        }
         let Some(inner) = self.inner.as_mut() else {
             return Poll::Ready(Err(Self::disconnected()));
         };
@@ -201,6 +215,9 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if self.rate_expired() {
+            return self.expire().map_ok(|_| ());
+        }
         let Some(inner) = self.inner.as_mut() else {
             return Poll::Ready(Ok(()));
         };

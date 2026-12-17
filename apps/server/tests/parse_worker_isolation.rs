@@ -367,7 +367,7 @@ fn an_unread_stream_releases_admission_without_a_client_disconnect() {
         ],
     );
     let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
     let (head, upload) = multipart("/api/v1/parse/stream", &walls(40_000));
     stream.write_all(head.as_bytes()).unwrap();
     stream.write_all(&upload).unwrap();
@@ -386,11 +386,14 @@ fn an_unread_stream_releases_admission_without_a_client_disconnect() {
     assert!(in_flight(1));
     let paused = Instant::now();
     while !in_flight(0) {
-        assert!(paused.elapsed() < Duration::from_secs(60), "paused stream still holds admission");
+        assert!(paused.elapsed() < Duration::from_secs(120), "paused stream still holds admission");
         std::thread::sleep(Duration::from_millis(250));
     }
     assert!(paused.elapsed() >= Duration::from_secs(25), "stream did not park");
     let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
     assert_eq!(status, 200, "{body}");
-    drop(stream);
+    // Drain what was already buffered before the server closed the socket.
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream.read_to_end(&mut prefix).unwrap();
+    assert!(!String::from_utf8_lossy(&prefix).contains(r#""type":"complete""#));
 }

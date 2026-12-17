@@ -33,6 +33,8 @@ pub(crate) mod running;
 mod exit;
 mod pipe;
 mod spawn;
+#[cfg(all(test, unix))]
+pub(crate) use spawn::tests::{stand_in_worker, stream_job};
 mod spool;
 
 pub(crate) use protocol::{Job, JobKind, Tag};

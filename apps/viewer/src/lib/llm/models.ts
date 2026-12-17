@@ -13,8 +13,7 @@
 import type { LLMModel } from './types.js';
 
 function readEnv(key: string): string | undefined {
-  const importMetaEnv = (import.meta as unknown as { env?: Record<string, unknown> }).env;
-  const viteVal = importMetaEnv?.[key];
+  const viteVal: unknown = import.meta.env?.[key];
   const nodeVal = typeof process !== 'undefined' ? process.env[key] : undefined;
   const val = typeof viteVal === 'string' ? viteVal : nodeVal;
   if (typeof val !== 'string') return undefined;

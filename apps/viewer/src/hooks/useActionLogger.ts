@@ -113,10 +113,10 @@ export function useActionLogger(): void {
     // Snapshot the prior state per field so we can detect transitions
     // rather than emit on every render. We use the public subscribe
     // method since the store is a vanilla zustand instance.
-    let prev = useViewerStore.getState() as unknown as ActionLoggerStateShape;
+    let prev: ActionLoggerStateShape = useViewerStore.getState();
 
     const unsubscribe = useViewerStore.subscribe((state) => {
-      const next = state as unknown as ActionLoggerStateShape;
+      const next: ActionLoggerStateShape = state;
       for (const event of detectActions(prev, next)) {
         // TypeScript can't pair `event.intent` (discriminated union)
         // with emitAction's `<K extends ActionIntent>` generic across

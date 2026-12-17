@@ -101,8 +101,16 @@ describe('renderer-lifecycle-helpers', () => {
         assert.deepEqual(gaussianArgs, [true, true]);
         assert.deepEqual(embeddedNoted, []);
         assert.equal(events.at(-1), 'device.destroy', 'device.destroy() must run last');
-        assert.ok(events.indexOf('deviationComputer.destroy') < events.indexOf('device.destroy'));
-        assert.ok(events.indexOf('picker.destroy') < events.indexOf('pickingManager.setPicker'));
+        const deviationDestroyIdx = events.indexOf('deviationComputer.destroy');
+        const deviceDestroyIdx = events.indexOf('device.destroy');
+        const pickerDestroyIdx = events.indexOf('picker.destroy');
+        const pickerClearIdx = events.indexOf('pickingManager.setPicker');
+        assert.ok(deviationDestroyIdx >= 0, 'deviationComputer.destroy must run during teardown');
+        assert.ok(deviceDestroyIdx >= 0, 'device.destroy must run during teardown');
+        assert.ok(deviationDestroyIdx < deviceDestroyIdx, 'deviationComputer.destroy must run before device.destroy');
+        assert.ok(pickerDestroyIdx >= 0, 'picker.destroy must run during teardown');
+        assert.ok(pickerClearIdx >= 0, 'pickingManager.setPicker must run during teardown');
+        assert.ok(pickerDestroyIdx < pickerClearIdx, 'picker.destroy must run before pickingManager.setPicker');
     });
 
     it('teardownRendererResources reads mutable handles lazily across synchronous notifyLiveExit() reentrancy', () => {

@@ -52,8 +52,7 @@ export interface Mutation {
   psetName?: string;
   /** Restrict a set deletion to this source GlobalId (#13829). */
   setGlobalId?: string;
-  /** Native source record selected before subsequent Name or GlobalId edits. */
-  setExpressId?: number;
+  setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;
   /** Previous value (for undo) */
@@ -280,8 +279,7 @@ export interface EffectiveChange {
   /** Pset/Qset name, for 'property' | 'quantity' | 'pset-added' | 'pset-deleted' | 'qset-added' | 'qset-deleted'. */
   setName?: string;
   setGlobalId?: string;
-  /** Native source record selected before subsequent Name or GlobalId edits. */
-  setExpressId?: number;
+  setExpressId?: number; // Native record pinned at detachment.
   /** Attribute / property / quantity name, where applicable. */
   name?: string;
   /**

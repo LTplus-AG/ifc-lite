@@ -106,7 +106,15 @@ export class SpaceMouseDriver {
     const was = this.connected;
     this.connected = false;
     this.resolveWaiters(false);
-    if (was) this.onStatus?.();
+    if (was) this.notifyStatus();
+  }
+
+  private notifyStatus(): void {
+    try {
+      this.onStatus?.();
+    } catch (e) {
+      console.warn('[spacemouse-driver] onStatus callback failed:', e);
+    }
   }
 
   private disposeSdk(lib: SdkInstance, context: string): void {
@@ -151,7 +159,7 @@ export class SpaceMouseDriver {
       this.connected = true;
       this.lastError = undefined;
       this.resolveWaiters(true);
-      this.onStatus?.();
+      this.notifyStatus();
     };
 
     const canvas = this.cam.canvas;
@@ -187,7 +195,7 @@ export class SpaceMouseDriver {
       this.connected = false;
       this.lastError = `3Dconnexion driver disconnected (${String(reason ?? '')})`;
       this.resolveWaiters(false);
-      if (was) this.onStatus?.();
+      if (was) this.notifyStatus();
     };
 
     // The SDK reads this flag when its client object is constructed.
@@ -202,20 +210,20 @@ export class SpaceMouseDriver {
       this.lib = lib;
       lib.connect();
       startupComplete = true;
-      if (createdDuringStartup && live()) markConnected();
     } catch (error) {
       aborted = true;
       const ownedByStart = lib !== undefined && this.lib === lib;
+      const was = gen === this.generation ? this.connected : false;
       if (gen === this.generation) {
         this.detach.splice(0).forEach((f) => f());
         if (ownedByStart) this.lib = undefined;
-        const was = this.connected;
         this.connected = false;
-        if (was) this.onStatus?.();
       }
       if (ownedByStart && lib) this.disposeSdk(lib, 'failed start cleanup');
+      if (was) this.notifyStatus();
       throw error;
     }
+    if (createdDuringStartup && live()) markConnected();
   }
 
   private resolveWaiters(ok: boolean): void {

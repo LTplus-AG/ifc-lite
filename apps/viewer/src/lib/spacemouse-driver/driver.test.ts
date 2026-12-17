@@ -208,4 +208,53 @@ describe('SpaceMouseDriver startup cleanup', () => {
       assert.equal(canvas.tabIndex, -1, 'invalid SDK export must not mutate canvas tabIndex');
     }
   });
+
+  it('keeps connected session intact and disposable when onStatus throws after synchronous creation', async () => {
+    const canvas = document.createElement('canvas');
+    let deleteCalls = 0;
+    let closeCalls = 0;
+    let statusCalls = 0;
+
+    class SyncCreateSdk {
+      private client: { on3dmouseCreated?: () => void };
+      session = {
+        close() {
+          closeCalls++;
+        },
+      };
+      constructor(client: object) {
+        this.client = client as { on3dmouseCreated?: () => void };
+      }
+      connect() {
+        this.client.on3dmouseCreated?.();
+      }
+      create3dmouse() {}
+      delete3dmouse() {
+        deleteCalls++;
+      }
+    }
+
+    const driver = new SpaceMouseDriver(makeCamera(canvas), {
+      appName: 'test-viewer',
+      loadSdk: async () => ({ default: SyncCreateSdk }),
+    });
+    driver.onStatus = () => {
+      statusCalls++;
+      throw new Error('status listener failed');
+    };
+
+    const connected = await driver.connect(200);
+    assert.equal(connected, true, 'connect() must resolve true when SDK connects synchronously');
+    assert.equal(driver.connected, true, 'throwing onStatus must not reset connected state');
+    assert.equal(driver.lastError, undefined, 'throwing onStatus must not record a startup error');
+    assert.equal(statusCalls, 1);
+    assert.equal(deleteCalls, 0);
+    assert.equal(closeCalls, 0);
+
+    driver.disconnect();
+    assert.equal(driver.connected, false);
+    assert.equal(statusCalls, 2);
+    assert.equal(deleteCalls, 1, 'subsequent disconnect() must still dispose the SDK handle');
+    assert.equal(closeCalls, 1, 'subsequent disconnect() must still close the SDK session');
+  });
 });

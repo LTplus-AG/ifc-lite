@@ -1,5 +1,15 @@
 # @ifc-lite/create
 
+## 6.4.2
+
+### Patch Changes
+
+- [#13981](https://github.com/LTplus-AG/ifc-lite/pull/13981) [`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1) Thanks [@louistrue](https://github.com/louistrue)! - Split `@ifc-lite/create` geometry and element type definitions and extract the `@ifc-lite/data` upstream properties parser from `generate-ifc-schema.ts` into bounded sibling modules under 400 lines.
+- Updated dependencies [[`2d56233`](https://github.com/LTplus-AG/ifc-lite/commit/2d5623321da7b4437befe49852b1bf760f8244e8), [`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1), [`93970b8`](https://github.com/LTplus-AG/ifc-lite/commit/93970b8b55702b387bee30f41d8b62ab68a8f580), [`ecc7967`](https://github.com/LTplus-AG/ifc-lite/commit/ecc7967c39e8bc8336c742e607111994ac4cec40)]:
+  - @ifc-lite/export@8.0.2
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/geometry@11.2.0
+
 ## 6.4.1
 
 ### Patch Changes

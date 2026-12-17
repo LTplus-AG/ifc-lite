@@ -1,5 +1,20 @@
 # @ifc-lite/sdk
 
+## 12.0.1
+
+### Patch Changes
+
+- Updated dependencies [[`2b83102`](https://github.com/LTplus-AG/ifc-lite/commit/2b83102f4c0e3f4b962526581d5b7c33b083c8ff), [`f5a8117`](https://github.com/LTplus-AG/ifc-lite/commit/f5a8117160f591ac054bbfb74fd0ef85a31b92bc), [`2d56233`](https://github.com/LTplus-AG/ifc-lite/commit/2d5623321da7b4437befe49852b1bf760f8244e8), [`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1), [`93970b8`](https://github.com/LTplus-AG/ifc-lite/commit/93970b8b55702b387bee30f41d8b62ab68a8f580), [`ecc7967`](https://github.com/LTplus-AG/ifc-lite/commit/ecc7967c39e8bc8336c742e607111994ac4cec40), [`01859c9`](https://github.com/LTplus-AG/ifc-lite/commit/01859c993d05d98973e7e6569d935eadcbe915b2)]:
+  - @ifc-lite/ids@5.0.0
+  - @ifc-lite/export@8.0.2
+  - @ifc-lite/create@6.4.2
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/geometry@11.2.0
+  - @ifc-lite/geo@0.2.2
+  - @ifc-lite/ids-authoring@0.4.2
+  - @ifc-lite/rules@0.8.17
+  - @ifc-lite/lists@3.4.2
+
 ## 12.0.0
 
 ### Major Changes

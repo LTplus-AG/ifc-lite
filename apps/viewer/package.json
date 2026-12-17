@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/viewer",
-  "version": "7.8.1",
+  "version": "7.8.2",
   "description": "IFC-Lite viewer application",
   "private": true,
   "type": "module",

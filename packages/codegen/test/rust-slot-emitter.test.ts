@@ -231,9 +231,16 @@ describe('classifySlots (synthetic)', () => {
     expect(attr(child, 'Id')?.bySchema).toEqual([ABSENT, ABSENT, ABSENT, ABSENT, 1]);
   });
 
-  it('rejects an unrelated canonical name on a reparented subtype (#13806)', () => {
+  it('refuses to widen a published rename to Select (#13806)', () => {
+    const latest = NEW.replace('Identification : IfcLabel', 'Identification : IfcCount');
+    expect(() => classifySlots(input('Ifc4x3', latest), [input('Ifc2x3', OLD)], {
+      renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'], publishedSchemaSlots: true }], moves: [],
+    }, () => true)).toThrow(/published aliases must share the same slot kind/);
+  });
+
+  it.each([OLD, OLD.replace('IfcThing', 'IfcFormer')])('rejects a reused canonical name on a reparented subtype (#13806, case %#)', (old) => {
     const latest = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Identification : IfcLabel;');
-    expect(() => classifySlots(input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', OLD)], {
+    expect(() => classifySlots(input('Ifc4x3', latest), [input('Ifc4', NEW), input('Ifc2x3', old)], {
       renames: [{ name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] }], moves: [],
     }, () => true)).toThrow(/IfcThing also declares Identification outside the rename scope/);
   });

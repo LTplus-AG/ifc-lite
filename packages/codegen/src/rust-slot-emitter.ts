@@ -210,6 +210,9 @@ export function classifySlots(
       if (clash) throw new Error(`${entity}: ${name} and ${clash} both name the slot ${constName}`);
       used.set(constName, name);
       const publishedAliases = published.get(name);
+      if (publishedAliases && kinds.size !== 1) {
+        throw new Error(`${entity}.${name}: published aliases must share the same slot kind`);
+      }
       for (const alias of publishedAliases ?? []) {
         if (used.has(alias)) throw new Error(`${entity}: published alias ${alias} conflicts with another slot`);
         used.set(alias, name);

@@ -118,6 +118,14 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
       let moved = false;
       const canonical = releases.find((s) => s.names.get(entity)?.includes(row.name));
       const canonicalAt = canonical?.names.get(entity)?.indexOf(row.name);
+      // A subtype can appear after the rename and never declare an alias.
+      // Its canonical name still participates in the entity-wide slot union.
+      if (canonical) {
+        const outside = schemas.find((s) => !releases.includes(s) && s.names.get(entity)?.includes(row.name));
+        if (outside) {
+          throw new Error(`attribute-renames.json: ${entity} also declares ${row.name} outside the rename scope in ${outside.version}`);
+        }
+      }
       for (const alias of row.aliases) {
         const what = `attribute-renames.json: ${moves ? 'moves' : 'renames'} row ${alias} -> ${row.name}`;
         const positions = releases.map((schema) => ({ schema, at: schema.names.get(entity)!.indexOf(alias) }))
@@ -127,12 +135,6 @@ export function slotSpellings(table: RenameTable, schemas: readonly Layout[]) {
             throw new Error(`${what} matches no entity that declares both names at root ${entity}`);
           }
           continue;
-        }
-        // The slot union is keyed by entity and name. A reparented subtype
-        // using that canonical name independently cannot share this slot.
-        const outside = schemas.find((s) => !releases.includes(s) && s.names.get(entity)?.includes(row.name));
-        if (outside) {
-          throw new Error(`${what}: ${entity} also declares ${row.name} outside the rename scope in ${outside.version}`);
         }
         const different = positions.find(({ at }) => at !== canonicalAt);
         if (!moves && different) {

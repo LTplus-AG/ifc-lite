@@ -12,7 +12,7 @@ export function detachKey({ kind, name, globalId }: DetachedSet): string {
 }
 
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
-  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal?: () => T[],
+  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => T[],
 ): T[] {
   const rows = masks.get(id);
   if (!rows) return sets;
@@ -23,9 +23,18 @@ export function attached<T extends { name: string; globalId?: string; predefined
     if (rows.has(detachKey({ kind, name, globalId }))) return false;
     // A live extractor can report a native rename after the detach. Like STEP,
     // require the original pair to match before hiding a different name.
-    if (!readOriginal || !selected.has(globalId)) return true;
-    original ??= new Set(readOriginal().flatMap(set => !set.predefined && set.globalId &&
-      rows.has(detachKey({ kind, name: set.name, globalId: set.globalId })) ? [set.globalId] : []));
+    if (!selected.has(globalId)) return true;
+    if (!original) {
+      original = new Set<string>();
+      const seen = new Set<string>();
+      for (const set of readOriginal()) {
+        if (!set.globalId) continue;
+        // Duplicate GlobalIds cannot establish which record was renamed.
+        if (seen.has(set.globalId)) original.delete(set.globalId);
+        else if (!set.predefined && rows.has(detachKey({ kind, name: set.name, globalId: set.globalId }))) original.add(set.globalId);
+        seen.add(set.globalId);
+      }
+    }
     return !original.has(globalId);
   });
 }

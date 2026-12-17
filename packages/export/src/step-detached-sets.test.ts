@@ -105,6 +105,9 @@ describe('shared namesakes (#13829)', () => {
     view.setAttribute(32, 'Name', 'Renamed');
     expect(view.getForEntity(1).map(s => s.globalId)).toEqual([good]);
     expect(view.getForEntity(2).find(s => s.globalId === junk)?.name).toBe('Renamed');
+    // Both walls share the same source sets. Use the unmasked owner's live
+    // records as a parser-provided base for the detached owner (#13912).
+    expect(view.getForEntity(1, () => view.getBasePropertiesForEntity(2)).map(s => s.globalId)).toEqual([good]);
     const result = await parse(write());
     expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good]);
     expect(extractPropertiesOnDemand(result, 2).find(s => s.globalId === junk)?.name).toBe('Renamed');
@@ -118,6 +121,8 @@ describe('shared namesakes (#13829)', () => {
     view.setAttribute(51, 'Name', 'Renamed');
     expect(view.getQuantitiesForEntity(1).map(s => s.globalId)).toEqual([qGood]);
     expect(view.getQuantitiesForEntity(2).find(s => s.globalId === qJunk)?.name).toBe('Renamed');
+    const live = (id: number) => extractQuantitiesOnDemand(store, id, view);
+    expect(view.getQuantitiesForEntity(1, live).map(s => s.globalId)).toEqual([qGood]);
     expect(extractQuantitiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([qGood]);
   });
 

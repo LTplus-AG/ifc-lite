@@ -295,6 +295,7 @@ test('names the specific file when a gate input is outside its trigger', () => {
       assert.equal(status, 1);
       assert.match(out, /unfiltered\/input\.json/);
       assert.match(out, /cannot trigger it/);
+      assert.match(out, /record a reasoned exemption in\s+scripts\/ci-path-coverage-allowlist\.txt/);
     },
   );
 });
@@ -390,12 +391,17 @@ test('an allowlist entry that no longer matches anything fails', () => {
 });
 
 test("the check's own config being outside its own trigger is itself a failure", () => {
-  // The very defect the check detects, aimed at the check: drop `scripts/**`
-  // from the filter, and the check must name its own files.
-  withTree({ filters: "            frontend:\n              - 'src/**'" }, (root) => {
+  // Keep the ordinary gate covered so only the check's own config falls outside the filter.
+  const filters = DEFAULT_FILTERS.replace("'scripts/**'", "'scripts/gate.mjs'");
+  withTree({ filters }, (root) => {
+    // #13376: --root audits this path while the CLI loads its real module from HERE.
+    writeFileSync(join(root, 'scripts/lib/ci-path-coverage-workflows.mjs'), '');
     const { status, out } = run(root);
     assert.equal(status, 1);
     assert.match(out, /scripts\/ci-path-coverage-allowlist\.txt is this check.s own config/);
+    assert.match(out, /scripts\/lib\/ci-path-coverage-workflows\.mjs is this check.s own config/);
+    assert.match(out, /Add scripts\/lib\/ci-path-coverage-workflows\.mjs to frontend or route it to a reachable invocation/);
+    assert.doesNotMatch(out, /record a reasoned exemption/);
   });
 });
 

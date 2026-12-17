@@ -1,0 +1,8 @@
+--- a/packages/renderer/src/renderer-picking-and-view.ts
++++ b/packages/renderer/src/renderer-picking-and-view.ts
+@@ -205,4 +205,5 @@
+         return true;
+     } finally {
++        if (host.getPipeline() !== live) live.destroy();
+     }
+ }

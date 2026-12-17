@@ -72,6 +72,11 @@ import {
 import type { CutPolygon2D, DrawingLine2D, LineOverlayChannel, LineOverlayOptions } from './section-2d-overlay.js';
 import type { SymbolicFillInput, SymbolicTextInput } from './symbolic-overlay-pipelines.js';
 import { RendererOverlays } from './renderer-overlays.js';
+import {
+    activateRendererRasterPipeline, applyRendererRasterResolveOptions, createDefaultLivePipeline,
+    createDefaultPickingDepthProbe, hasRendererActiveClipping, pickRendererAt, pickRendererRect,
+    probeRendererSurface, setRendererLiveRendering,
+} from './renderer-picking-and-view.js';
 import { resolveSectionPlaneFrame } from './render-section-plane.js';
 import type { Intersection } from './raycaster.js';
 import type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from './snap-detector.js';
@@ -1324,76 +1329,45 @@ export class Renderer {
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
     setRasterResolveOptions(options: RasterResolveOptions): void {
-        for (const key of ['temporalAA', 'reflections'] as const) if (options[key] !== undefined) this.rasterResolveOptions[key] = options[key];
-        if (options.toneMapping !== undefined) this.rasterResolveOptions.toneMapping = options.toneMapping;
-        if (options.exposureEv !== undefined) this.rasterResolveOptions.exposureEv = options.exposureEv;
-        this.rasterResolve?.setOptions(options);
-        if (this.rasterResolve) this.requestRender();
+        applyRendererRasterResolveOptions(this.rasterResolveOptions, () => this.rasterResolve, options, () => this.requestRender());
     }
-    /**
-     * Temporarily render IFC in HDR on an SDR viewport. Keep the scene, device,
-     * camera and SDR-only overlays alive. Last request wins during shader warmup.
-     */
-    async setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
-        const ticket = ++this.liveTicket;
-        if (this.rasterHdr || !this.isReady() || !this.pipeline) return false;
-        if (!enabled) {
-            if (this.parkedPipeline) {
-                const live = this.pipeline;
-                this.activateRasterPipeline(this.parkedPipeline);
-                this.parkedPipeline = null;
-                live.destroy();
-                this.rasterResolve?.destroy();
-                this.rasterResolve = null;
-                this.notifyLiveExit();
-            }
-            return true;
-        }
-        if (this.parkedPipeline) {
-            if (onExit) this.liveExit = onExit;
-            return true;
-        }
-        const original = this.pipeline;
-        const valid = () => ticket === this.liveTicket && this.isReady() && original === this.pipeline
-            && !this.externalTileLayer && !this.gaussianLayer.getBounds() && this.getPointCloudPointCount() === 0
-            && !this.referenceImages.hasImages();
-        if (!valid()) return false;
-        const { RasterResolve } = await loadRasterRuntime();
-        if (!valid()) return false;
-        const live = new RenderPipeline(this.device, 1, 1, 'rgba16float');
-        try {
-            // A quantized batch may be uploaded while either pipeline is parked.
-            if (!await live.ensureQuantizedPipelines() || !valid()) return false;
-            if (!await original.ensureQuantizedPipelines() || !valid()) return false;
-            const resolve = new RasterResolve(this.device.getDevice(), this.device.getFormat(), this.rasterResolveOptions);
-            this.parkedPipeline = original;
-            this.rasterResolve = resolve;
-            this.activateRasterPipeline(live);
-            original.resize(1, 1);
-            this.liveExit = onExit;
-            return true;
-        } finally {
-            if (this.pipeline !== live) live.destroy();
-        }
+
+    private liveRenderingHost() {
+        return {
+            canvas: this.canvas, drawStream: this.drawStream, shadowScratch: this.shadowScratch,
+            bumpLiveTicket: () => ++this.liveTicket, getLiveTicket: () => this.liveTicket,
+            isRasterHdr: () => this.rasterHdr, isReady: () => this.isReady(),
+            getPipeline: () => this.pipeline, setPipeline: (p: RenderPipeline) => { this.pipeline = p; },
+            getParkedPipeline: () => this.parkedPipeline, setParkedPipeline: (p: RenderPipeline | null) => { this.parkedPipeline = p; },
+            getRasterResolve: () => this.rasterResolve, setRasterResolve: (r: RasterResolve | null) => { this.rasterResolve = r; },
+            getRasterResolveOptions: () => this.rasterResolveOptions,
+            setLiveExit: (fn: (() => void) | undefined) => { this.liveExit = fn; },
+            notifyLiveExit: () => this.notifyLiveExit(),
+            getExternalTileLayer: () => this.externalTileLayer,
+            getGaussianBounds: () => this.gaussianLayer.getBounds(),
+            getPointCloudPointCount: () => this.getPointCloudPointCount(),
+            hasReferenceImages: () => this.referenceImages.hasImages(),
+            getDevice: () => this.device, loadRasterRuntime,
+            createLivePipeline: createDefaultLivePipeline,
+            activateRasterPipeline: (next: RenderPipeline) => this.activateRasterPipeline(next),
+            getOverlayTheme: () => this.overlayTheme,
+            getSkyPass: () => this.skyPass, clearSkyPass: () => { this.skyPass = null; },
+            isShadowsWired: () => this.shadowsWired, setShadowsWired: (w: boolean) => { this.shadowsWired = w; },
+            getShadowPass: () => this.shadowPass, clearShadowPass: () => { this.shadowPass = null; },
+            getPostPasses: () => this.postPasses, clearPostPasses: () => { this.postPasses = null; },
+            getDepthProbe: () => this.depthProbe, setDepthProbe: (p: FrameDepthProbe) => { this.depthProbe = p; },
+            createDepthProbe: createDefaultPickingDepthProbe,
+            requestRender: () => this.requestRender(),
+        };
+    }
+
+    /** Temporarily render IFC in HDR on an SDR viewport while keeping scene and SDR overlays alive. */
+    setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
+        return setRendererLiveRendering(this.liveRenderingHost(), enabled, onExit);
     }
 
     private activateRasterPipeline(next: RenderPipeline): void {
-        next.resize(this.canvas.width || 1, this.canvas.height || 1);
-        next.selectionColorUniform.update(this.overlayTheme.selection);
-        this.drawStream.destroy();
-        this.skyPass?.destroy(); this.skyPass = null;
-        if (this.shadowsWired && this.pipeline) {
-            this.shadowScratch[17] = 0;
-            this.pipeline.updateShadowUniform(this.shadowScratch);
-            this.pipeline.setShadowDepthView(null);
-            this.shadowsWired = false;
-        }
-        this.shadowPass?.destroy(); this.shadowPass = null;
-        this.postPasses?.destroy(); this.postPasses = null;
-        this.depthProbe?.destroy();
-        this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), next);
-        this.pipeline = next;
-        this.requestRender();
+        activateRendererRasterPipeline(this.liveRenderingHost(), next);
     }
 
     /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
@@ -2094,128 +2068,62 @@ export class Renderer {
         }
     }
 
-    /**
-     * Pick object at screen coordinates
-     *
-     * Note: x, y are CSS pixel coordinates relative to the canvas element.
-     * These are scaled internally to match the actual canvas pixel dimensions.
-     *
-     * Resolves null once the device is gone — see `pickPathAlive()`.
-     */
-    async pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
-        if (!this.pickPathAlive()) return null;
-        if (this.externalTileLayer) { const layer = this.externalTileLayer; return pickWithExternalTileLayer(layer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options, () => this.pickingManager.pick(x, y, options, this.activePickClip()), () => this.externalTileLayer === layer); }
-        return this.pickingManager.pick(x, y, options, this.activePickClip());
+    private pickingHost() {
+        return {
+            pickPathAlive: () => this.pickPathAlive(), activePickClip: () => this.activePickClip(),
+            getExternalTileLayer: () => this.externalTileLayer,
+            device: this.device, canvas: this.canvas, camera: this.camera,
+            pickingManager: this.pickingManager,
+            pickWithExternalTileLayer, pickRectWithExternalTileLayer,
+            getDepthProbe: () => this.depthProbe,
+            readCanvasCssSize: () => this.canvasCssSize.read(),
+        };
     }
 
-    /** The nearest opaque surface the last frame drew under a CSS-px point, or null; renders nothing (#8769, `FrameDepthProbe.probe`). */
-    async probeSurface(x: number, y: number): Promise<{ x: number; y: number; z: number } | null> {
-        return this.pickPathAlive() && this.depthProbe ? this.depthProbe.probe(x, y, this.canvasCssSize.read()) : null;
+    /** Pick object at CSS pixel coordinates; resolves null once the device is gone (#1901). */
+    pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
+        return pickRendererAt(this.pickingHost(), x, y, options);
     }
 
-    /**
-     * Whether the GPU pick path can still run — the same liveness contract
-     * `render()` and `getGPUDevice()` apply, which the pick path used to skip.
-     *
-     * A pick is a full GPU round trip (render pass, `copyTextureToBuffer`,
-     * `mapAsync` readback). Once the device is destroyed or lost, that readback
-     * never completes: Chromium rejects the pending map with an AbortError
-     * ("A valid external Instance reference no longer exists"). Nothing on the
-     * pick path is in a position to handle it — the DOM click/contextmenu
-     * handlers that reach here are `async` listeners whose promise nobody
-     * awaits — so it escapes as an unhandled rejection, once per click, for as
-     * long as the user keeps clicking a frozen viewport (#1901).
-     *
-     * Callers therefore degrade to "no hit" instead of throwing, matching how
-     * `render()` degrades to "skip the frame". This is not a swallow: the GPU
-     * call is never issued, so no error is being hidden. Consumers that want to
-     * react to the loss subscribe to `onDeviceLost()`.
-     */
-    private pickPathAlive(): boolean {
-        return !this.deviceLost && this.device.isInitialized();
+    /** The nearest opaque surface the last frame drew under a CSS-px point, or null; renders nothing (#8769). */
+    probeSurface(x: number, y: number): Promise<{ x: number; y: number; z: number } | null> {
+        return probeRendererSurface(this.pickingHost(), x, y);
     }
 
-    /**
-     * Section plane + clip box from the last render(), so the picker discards the
-     * same fragments and clipped-away geometry can't be selected.
-     */
+    private pickPathAlive(): boolean { return !this.deviceLost && this.device.isInitialized(); }
+
     private activePickClip(): PickClipState {
         return { sectionExcludedIds: this._sectionExcludedIds, sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox };
     }
 
-    /**
-     * GPU-based rectangle pick. Drag-select returns the set of
-     * `expressId`s touched by any pixel inside `[x0,y0]..[x1,y1]`
-     * (CSS pixels, canvas-relative). Both meshes and point clouds
-     * participate.
-     *
-     * See `PickingManager.pickRect` for the visibility-filter +
-     * limitation notes.
-     *
-     * Resolves an empty set once the device is gone — see `pickPathAlive()`.
-     */
-    async pickRect(
-        x0: number,
-        y0: number,
-        x1: number,
-        y1: number,
-        options?: PickOptions,
-    ): Promise<Set<number>> {
-        if (!this.pickPathAlive()) return new Set();
-        if (this.externalTileLayer) { const layer = this.externalTileLayer; return pickRectWithExternalTileLayer(layer, this.device.getDevice(), this.canvas, this.camera, x0, y0, x1, y1, this.activePickClip(), options, (prePass) => this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip(), prePass), () => this.externalTileLayer === layer); }
-        return this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip());
+    /** GPU-based rectangle pick; resolves an empty set once the device is gone (#1901). */
+    pickRect(x0: number, y0: number, x1: number, y1: number, options?: PickOptions): Promise<Set<number>> {
+        return pickRendererRect(this.pickingHost(), x0, y0, x1, y1, options);
     }
 
     /** Bumped when the clip that picks mirror from the last rendered frame changes (#8886). */
     getPickClipRevision(): number { return this._pickClipRevision.revision; }
-    /** Bumped when what a pick can hit changes: an edit or its undo, a move, a stream (#8998), points (#9029), source curves (#9030). */
+    /** Bumped when what a pick can hit changes (#8998, #9029, #9030). */
     getPickGeometryRevision(): number { return this.scene.getPickGeometryRevision() + this.pickSources.revision(); }
     /** Whether the last rendered frame clipped surfaces (section, terrain or box). */
-    hasActiveClipping(): boolean {
-        return this._activePickSection !== null || this._activePickExtraPlanes !== null || this._activePickClipBox !== null;
-    }
+    hasActiveClipping(): boolean { return hasRendererActiveClipping(this._activePickSection, this._activePickExtraPlanes, this._activePickClipBox); }
 
     /** Exact visible-surface raycast in CSS canvas coordinates. */
-    raycastScene(
-        x: number,
-        y: number,
-        options?: PickOptions & { snapOptions?: Partial<SnapOptions> }
-    ): { intersection: Intersection; snap?: SnapTarget } | null {
+    raycastScene(x: number, y: number, options?: PickOptions & { snapOptions?: Partial<SnapOptions> }): { intersection: Intersection; snap?: SnapTarget } | null {
         return this.raycastEngine.raycastScene(x, y, options, this.activePickClip());
     }
 
-    /**
-     * Released CPU geometry read back from local storage for the next raycast
-     * and snap (#10264). `raycastScene` / `raycastSceneMagnetic` test these
-     * pieces beside the resident ones, under the same visibility and section
-     * clip. Pass `null` to clear. Place them in the current model frame first
-     * (`getScene().placeAppearanceSource`); the caller keeps them alive.
-     *
-     * With `at`, the pieces answer only the ray through that canvas point under
-     * the current view (`readbackRaycastCovers`): a neighbourhood is not the
-     * whole scene, so another ray could pass an unfed front surface.
-     */
+    /** Released CPU geometry read back from local storage for the next raycast and snap (#10264). */
     setReadbackRaycastMeshes(meshes: readonly MeshData[] | null, at?: { x: number; y: number }): void { this.raycastEngine.setReadbackMeshes(meshes, at); }
-
     /** Whether the readback pieces were prepared for the ray at (x, y) under the current view. */
     readbackRaycastCovers(x: number, y: number): boolean { return this.raycastEngine.readbackCovers(x, y); }
     /** The view readback coverage is stamped with: capture it before the pick, install only while it is unchanged. */
     readbackRaycastViewKey(): string { return this.raycastEngine.readbackViewKey(); }
-    /** The snap markers (#11504) of the latest magnetic pick whose `screenCornerSnap` set `markers`: `get()` them, `subscribe` to changes. */
+    /** The snap markers (#11504) of the latest magnetic pick whose `screenCornerSnap` set `markers`. */
     get cornerMarkers() { return this.raycastEngine.cornerMarkers; }
 
-    /**
-     * Raycast with magnetic edge snapping: the "stick and slide along edges" experience.
-     *
-     * Note: x, y are CSS pixel coordinates relative to the canvas element.
-     * These are scaled internally to match the actual canvas pixel dimensions.
-     */
-    raycastSceneMagnetic(
-        x: number,
-        y: number,
-        currentEdgeLock: EdgeLockInput,
-        options?: PickOptions & { snapOptions?: Partial<SnapOptions> }
-    ): MagneticSnapResult & { intersection: Intersection | null } {
+    /** Raycast with magnetic edge snapping in CSS canvas coordinates. */
+    raycastSceneMagnetic(x: number, y: number, currentEdgeLock: EdgeLockInput, options?: PickOptions & { snapOptions?: Partial<SnapOptions> }): MagneticSnapResult & { intersection: Intersection | null } {
         return this.raycastEngine.raycastSceneMagnetic(x, y, currentEdgeLock, options, this.activePickClip());
     }
 
@@ -2226,57 +2134,24 @@ export class Renderer {
 
     /** Invalidate BVH cache (call when geometry changes). */
     invalidateBVHCache(): void { this.raycastEngine.invalidateBVHCache(); }
-
     /** True when the flat index is warm; ray-hit instance geometry may still materialize per ray. */
     isRaycastCacheWarm(): boolean { return this.raycastEngine.isCacheWarm(); }
+    /** Clear all caches (call when geometry changes). */
+    clearCaches(): void { this.raycastEngine.clearCaches(); }
 
-    /**
-     * Clear all caches (call when geometry changes)
-     */
-    clearCaches(): void {
-        this.raycastEngine.clearCaches();
-    }
-
-    // ─── Dirty-flag render scheduling ────────────────────────────────────
-    // The animation loop is THE render path.  Everything else (mouse, touch,
-    // keyboard, streaming, visibility changes, theme changes) calls
-    // requestRender() to set the dirty flag.  The loop drains scene queues,
-    // resolves render options via refs, and issues a single render() call.
-
-    /**
-     * Request a render on the next animation frame.
-     * Safe to call many times per frame — only one render will happen.
-     */
-    requestRender(): void {
-        this._renderRequested = true;
-    }
-
-    /**
-     * Check whether a render has been requested without clearing the flag.
-     * Used by the animation loop to test the dirty flag before committing
-     * to render (e.g. when throttling may skip the frame).
-     */
-    peekRenderRequest(): boolean {
-        return this._renderRequested;
-    }
-
-    /**
-     * Consume the render request flag.  Returns true (and resets the flag)
-     * if a render was requested since the last call.  Used by the animation
-     * loop to decide whether to render.
-     */
+    /** Request a render on the next animation frame. */
+    requestRender(): void { this._renderRequested = true; }
+    /** Check whether a render has been requested without clearing the flag. */
+    peekRenderRequest(): boolean { return this._renderRequested; }
+    /** Consume the render request flag. */
     consumeRenderRequest(): boolean {
         if (!this._renderRequested) return false;
         this._renderRequested = false;
         return true;
     }
 
-    /**
-     * Resize canvas
-     */
-    resize(width: number, height: number): void {
-        resizeRendererViewport(this.canvas, this.camera, width, height);
-    }
+    /** Resize canvas. */
+    resize(width: number, height: number): void { resizeRendererViewport(this.canvas, this.camera, width, height); }
 
     /** Cap the drawing buffer's device-pixel ratio, trading sharpness for fill on HiDPI screens; see computeDrawingBufferSize. */
     setMaxPixelRatio(ratio: number): void { this.maxPixelRatio = ratio; this.requestRender(); }

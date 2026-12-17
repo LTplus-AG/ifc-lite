@@ -222,7 +222,8 @@ async function clockRig(t, replyDelays, present, timestampShift = 0, keepOpen = 
     window: { addEventListener() {} }, document: { addEventListener() {} },
     requestAnimationFrame: callback => callbacks.push(callback),
     GPUCanvasContext: class { getCurrentTexture() {} },
-    GPUQueue: class { writeBuffer() {} },
+    GPUQueue: class { writeBuffer() {} submit() {} },
+    GPURenderPassEncoder: class { draw() {} },
   });
   if (keepOpen) runInContext(frameProbeInitScript({ workDone: false, traceUploads: true }), page);
   else page[FRAME_PROBE_GLOBAL] = { take: () => records.splice(0), hasPendingWork: () => false };
@@ -233,9 +234,11 @@ async function clockRig(t, replyDelays, present, timestampShift = 0, keepOpen = 
         const rendered = present(issued++);
         const ts = params.frameTimeTicks - 900 + timestampShift;
         if (keepOpen && rendered !== null) {
+          if (rendered === 'outside-submit') new page.GPUQueue().submit([]);
           page.requestAnimationFrame(() => {
             if (rendered === true) new page.GPUCanvasContext().getCurrentTexture();
-            if (rendered) new page.GPUQueue().writeBuffer({}, 0, new Uint8Array(16));
+            if (rendered === true || rendered === 'upload-only') new page.GPUQueue().writeBuffer({}, 0, new Uint8Array(16));
+            if (rendered === 'draw') new page.GPURenderPassEncoder().draw(3);
           });
           callbacks.shift()(ts);
         } else if (rendered !== null) records.push({ ts, presents: Number(rendered) });
@@ -314,6 +317,16 @@ for (const late of [true, 'upload-only']) {
     assert.equal(frames[40].page.presents, Number(late === true));
     if (late === true) assert.ok(frames.length - 41 >= 30);
     assert.equal(issued, frames.length + 1);
+  });
+}
+
+for (const [work, metric] of [['outside-submit', 'gpu_submits'], ['draw', 'gpu_draws']]) {
+  test(`#13694 count a closing ${work} without a presentation or an upload`, async (t) => {
+    const driver = await clockRig(t, [1], i => i === 40 ? work : i === 0, 0, true);
+    await driver.calibrate();
+    const frames = await driver.record({ settleIdleFrames: 30, maxFrames: 80 });
+    const rows = drivenFrameRows('F', 'streaming-load', frames);
+    assert.equal(rows.find(row => row.metric === metric).value, 1);
   });
 }
 

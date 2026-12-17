@@ -268,8 +268,8 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       for (const frame of out) if (frame.workDoneMs !== null && frame.workDoneMs < 0) frame.workDoneMs = null;
       return out;
     },
-    hasPendingWork: () => Boolean(current?.presents || current?.uploads.writes || current?.submits ||
-      outside.uploads.writes || outside.submits),
+    hasPendingWork: () => Boolean(current?.presents || current?.draws || current?.uploads.writes ||
+      current?.submits || current?.outsideSubmits || outside.uploads.writes || outside.submits),
     timestampQueryRequested: () => timestampQuery,
     beginForegroundGuard() {
       foregroundInterruptions = document.visibilityState === 'visible' && document.hasFocus() ? 0 : 1;

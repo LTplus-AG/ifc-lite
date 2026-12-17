@@ -2052,6 +2052,20 @@ Lesson: an injected column helps only consumers that read the slot. Look for
 drivers that rebuild their own input. The keyword-gated indexed-colour and texture
 fallbacks remain, because the worker wire carries no spans for them.
 
+## Geometry workers without cross-origin isolation (#13916)
+
+Keep the shared source on isolated pages. Elsewhere a single streaming
+pre-pass can feed disjoint jobs to workers with private copies of the same
+source. Budget the copies and the pre-pass alongside the WASM heaps. Each
+worker installs its source once and reuses it for later batches.
+
+In paired Chromium loads the private pool finished ISSUE_129 sooner than
+the previous single-thread path. On FZK the first batch arrived later and
+total times overlapped. The shared path showed no clear change. Classic
+workers on a local file produced the same mesh fingerprints with supplied
+bytes and with a compiled module. Measure time to first batch as well as
+completion before increasing the pool size on small files.
+
 ## C4 default browser worker-pool measurement (#8341)
 
 **Cumulative C4 window neutral within noise; peak memory not strictly at or below base.**

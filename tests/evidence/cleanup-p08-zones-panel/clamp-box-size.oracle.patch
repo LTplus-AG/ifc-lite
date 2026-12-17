@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/viewer/ZoneRow.tsx
++++ b/apps/viewer/src/components/viewer/ZoneRow.tsx
+@@ -185,3 +185,3 @@
+                   const size: [number, number, number] = [...zone.size];
+-                  size[i] = v;
++                  size[i] = Math.max(0.05, v);
+                   onUpdate({ size });

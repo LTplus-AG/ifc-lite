@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/geometry-processor-core.ts",
+  "mutation": "tests/evidence/geometry-processor-core/skip-eager-tessellation-replay.oracle.patch",
+  "test": "packages/geometry/src/geometry-processor-core.test.ts",
+  "why": "GeometryProcessorCore constructor must eagerly cache tessellationQuality on IfcLiteBridge so init() replays it onto IfcAPI (#13378)."
+}

@@ -628,6 +628,17 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading chunk app/(auth)/page failed.\n(error: http://localhost:3000/_next/static/chunks/app/(auth)/page-742.js)',
   },
   {
+    // webpack chunk NAMES may contain spaces (#13983 review).
+    label: 'ChunkLoadError for a named chunk with a space (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk my reports failed.\n(error: http://localhost:3000/my%20reports.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError for a named chunk with a space (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk my reports failed.\n(error: http://localhost:3000/my%20reports.css)',
+  },
+  {
     label: 'vite css preload under a parenthesised path with a query (#13763 review)',
     value: 'Unable to preload CSS for http://localhost/assets/(auth)/app.css?v=1',
   },
@@ -797,6 +808,17 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     label: 'ChunkLoadError with our own parenthesised note after the URL (#13763 review)',
     type: 'ChunkLoadError',
     value: 'Loading chunk 7 failed.\n(error: http://localhost/7.js)(retry-exhausted)',
+  },
+  {
+    label: 'ChunkLoadError for a spaced chunk name from production (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk my reports failed.\n(error: https://www.ifclite.com/my%20reports.js)',
+  },
+  {
+    // A chunk id never spans a line, so our own line cannot pose as one.
+    label: 'ChunkLoadError wording with our own line between id and URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\nwhile retrying failed.\n(error: http://localhost/7.js)',
   },
   {
     // webpack always types a JS chunk failure; an untyped one is not its wording.

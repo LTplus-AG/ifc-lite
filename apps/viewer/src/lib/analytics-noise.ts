@@ -225,7 +225,9 @@ interface LoopbackChunkArm {
 }
 
 const CHUNK_URL = '(\\S{1,2048})';
-const CHUNK_ID = '\\S{1,256}';
+// A webpack chunk id is a number or a chunk NAME, and names may contain
+// spaces. It may not span a line, so it cannot swallow the `failed.` wrapper.
+const CHUNK_ID = '\\S(?:[^\\n]{0,254}\\S)?';
 const CSS_ASSET = /\.css$/;
 
 const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [

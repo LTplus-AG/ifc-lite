@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Remove property column deduplication in buildFilterListDraft (useSearchFilterRowActions.ts) so duplicate FireRating rules emit duplicate columns and fail SearchModal.filter.listDraft.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/useSearchFilterRowActions.ts",
+  "mutation": "tests/evidence/cleanup-p08-search-filter-list-draft/dedupe-columns.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/SearchModal.filter.listDraft.test.tsx"
+}

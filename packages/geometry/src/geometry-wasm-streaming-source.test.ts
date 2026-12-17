@@ -24,7 +24,8 @@
  * resets the diagnostics, and so does `setSourceBytes`; a `FromSource` batch
  * with no held file returns nothing rather than throwing. It also records whose
  * pre-pass state (index, finishes) each batch ran against: a pre-pass installs
- * it and `clearPrePassCache` drops it.
+ * it, a per-call batch with none installed builds an index for its own bytes
+ * without moving the generation, and `clearPrePassCache` drops it.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -83,8 +84,9 @@ function fakeApi(options: FakeOptions = {}) {
   let held: Uint8Array | null = null;
   let installed: Uint8Array | null = null;
   let diagnostics: { omittedTypeRecords?: number } | undefined;
-  const run = (name: string, bytes: Uint8Array | null) => {
+  const run = (name: string, bytes: Uint8Array | null, lazyIndex = false) => {
     calls.push(name);
+    if (lazyIndex && installed === null) installed = bytes;
     batches += 1;
     if (batches === failOnBatch) throw new Error('batch failed');
     meshed.push(bytes);
@@ -101,7 +103,7 @@ function fakeApi(options: FakeOptions = {}) {
       return prePass(totalJobs);
     }),
     getPipelineDiagnostics: () => diagnostics,
-    processGeometryBatch: vi.fn((bytes: Uint8Array, ..._args: unknown[]) => run('processGeometryBatch', bytes)),
+    processGeometryBatch: vi.fn((bytes: Uint8Array, ..._args: unknown[]) => run('processGeometryBatch', bytes, true)),
     clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); gen += 1; held = null; installed = null; }),
   };
   if (sourceHeld) {
@@ -274,10 +276,10 @@ describe('content changed under a held source falls back to the per-call copy (#
     // Same bytes in the same order, and the same diagnostics left behind, as the per-call copy.
     expect(held.meshed).toEqual(copied.meshed);
     expect(held.diagnostics).toEqual(copied.diagnostics);
-    // The first batch read the held file; the rest copied model A per call. The
-    // content was no longer this stream's, so it cleared nothing at the end.
+    // The first batch read the held file; the rest copied model A per call and
+    // cleaned up as the per-call copy does.
     expect(held.calls.slice(0, 3)).toEqual(['setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource']);
-    expect(held.calls.slice(-2)).toEqual(['processGeometryBatch', 'processGeometryBatch']);
+    expect(held.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
   });
 
   it('keeps the held source when nothing changed the content between batches', async () => {
@@ -306,9 +308,9 @@ describe('two streams on one IfcAPI (#13914)', () => {
     expect(fake.meshed.slice(-2)).toEqual([MODEL_B, MODEL_B]);
     expect(fake.installedFor.slice(-2)).toEqual([MODEL_B, MODEL_B]);
     expect(fake.calls.slice(-3)).toEqual(['processGeometryBatchFromSource', 'processGeometryBatchFromSource', 'clearPrePassCache']);
-    // The older one resuming later clears nothing more.
+    // The older one fell back to the per-call copy, so it clears when resumed, as base did.
     expect(await older.next()).toEqual({ done: true, value: undefined });
-    expect(fake.calls.filter((call) => call === 'clearPrePassCache')).toHaveLength(1);
+    expect(fake.calls.filter((call) => call === 'clearPrePassCache')).toHaveLength(2);
   });
 
   it('the newest stream clears when it ends, even while an older one still runs', async () => {
@@ -319,12 +321,27 @@ describe('two streams on one IfcAPI (#13914)', () => {
     await drain(stream(fake.bridge, MODEL_B));
 
     expect(fake.calls.at(-1)).toBe('clearPrePassCache');
-    // The older stream then copies its own file per call, as base did, and
-    // has nothing of its own left to clear.
+    // The older stream then copies its own file per call, and cleans up, as base did.
     await drain(older);
     expect(fake.meshed.slice(-2)).toEqual([MODEL_A, MODEL_A]);
-    expect(fake.calls.slice(-2)).toEqual(['processGeometryBatch', 'processGeometryBatch']);
-    expect(fake.calls.filter((call) => call === 'clearPrePassCache')).toHaveLength(1);
+    expect(fake.installedFor.slice(-2)).toEqual([MODEL_A, MODEL_A]);
+    expect(fake.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
+  });
+
+  it('a stream that fell back clears the index its batches built, so the other stream builds its own', async () => {
+    const fake = fakeApi();
+    const a = stream(fake.bridge, MODEL_A);
+    const b = stream(fake.bridge, MODEL_B);
+    await advanceTo(a, 'batch');
+    await advanceTo(b, 'batch');
+    (fake.api.clearPrePassCache as () => void)();
+
+    await drain(a);
+    await drain(b);
+
+    // Each stream's remaining batches copied its own file and ran against an index of its own.
+    expect(fake.meshed.slice(-4)).toEqual([MODEL_A, MODEL_A, MODEL_B, MODEL_B]);
+    expect(fake.installedFor.slice(-4)).toEqual([MODEL_A, MODEL_A, MODEL_B, MODEL_B]);
   });
 });
 

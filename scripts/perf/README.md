@@ -50,6 +50,10 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
   `getApi()` caller. Clear only while the generation still equals the one read
   after your own pre-pass. A JS count of running streams cannot see direct
   callers, and an abandoned iterator never leaves it.
+- **A stream that fell back is base, cleanup included.** Per-call batches can
+  build an index lazily without moving the generation, so a stream that copied
+  per call must clear unconditionally from `finally`, as before, or the next
+  stream meshes its own bytes against that index.
 
 ## Local STEP streaming (#13165)
 

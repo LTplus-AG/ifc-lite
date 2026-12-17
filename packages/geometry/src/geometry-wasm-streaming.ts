@@ -120,29 +120,31 @@ export async function* processStreamingBytes(
   // before the pre-pass, which keeps an installed file, so the setter's
   // diagnostics reset cannot erase the pre-pass report. A build without these
   // calls keeps the per-batch copy.
-  const tracked = typeof api.contentGeneration === 'function';
-  let held = tracked
-    && typeof api.setSourceBytes === 'function'
-    && typeof api.processGeometryBatchFromSource === 'function';
+  let held = typeof api.setSourceBytes === 'function'
+    && typeof api.processGeometryBatchFromSource === 'function'
+    && typeof api.contentGeneration === 'function';
+  // Copying per call is the behaviour before #13914, cleanup included: its
+  // batches may build an index lazily, and only the unconditional clear from
+  // `finally` removes it.
+  let copying = !held;
   // The content generation right after this stream's pre-pass; NaN until then.
   let generation = Number.NaN;
-  // Releases the pre-pass cache, and with it the held file, at most once: right
-  // before `complete`, so a consumer that stops reading there does not keep the
-  // file, and from `finally` on a throw, an empty model or `return()`. Once the
-  // generation has moved, someone else (another load, another stream, a direct
-  // `getApi()` caller) replaced or cleared this stream's content, and what is
-  // installed now is theirs: leave it. Before the pre-pass finished, and on a
-  // build without the generation, clear as before #13914.
+  // Releases the pre-pass cache, and with it the held file, at most once. A
+  // stream that held its file throughout releases right before `complete`, so a
+  // consumer that stops reading there does not keep the file, and otherwise
+  // from `finally`. It clears only while the generation is still its own: once
+  // it moved, another load, stream or direct `getApi()` caller replaced or
+  // cleared the content, and what is installed now is theirs.
   let released = false;
-  const release = () => {
-    if (released) return;
+  const release = (beforeComplete: boolean) => {
+    if (released || (beforeComplete && copying)) return;
     released = true;
-    if (Number.isNaN(generation) || api.contentGeneration() === generation) api.clearPrePassCache?.();
+    if (copying || Number.isNaN(generation) || api.contentGeneration() === generation) api.clearPrePassCache?.();
   };
   try {
     if (held) api.setSourceBytes(buffer);
     const prePass = buildPrePassWithFinishes(api, buffer);
-    if (tracked) generation = api.contentGeneration();
+    if (held) generation = api.contentGeneration();
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
     const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
 
@@ -158,7 +160,7 @@ export async function* processStreamingBytes(
         coordinateHandler.getFinalCoordinateInfo(),
         buildingRotation,
       );
-      if (tracked) release();
+      release(true);
       yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omitted };
       return;
     }
@@ -176,7 +178,7 @@ export async function* processStreamingBytes(
       // Whoever replaced or cleared this IfcAPI's content across a yield (another
       // load, or a caller of `getApi()`) also replaced or dropped the held file,
       // and its index: copy per batch from here on, exactly as before #13914.
-      if (held && api.contentGeneration() !== generation) held = false;
+      if (held && api.contentGeneration() !== generation) { held = false; copying = true; }
       // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
       // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
       if (gpuParametric) configureGpuParametric(api, gpuParametric);
@@ -207,10 +209,10 @@ export async function* processStreamingBytes(
       coordinateHandler.getFinalCoordinateInfo(),
       buildingRotation,
     );
-    if (tracked) release();
+    release(true);
     yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
   } finally {
-    release();
+    release(false);
   }
 }
 

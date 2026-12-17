@@ -66,11 +66,47 @@ describe('layerReviewArtifact viewpoint validation', () => {
     assert.equal(decoded.components?.coloring?.[0]?.color, 'FFFF0000');
   });
 
+  it('treats a JSON-null optional topic viewpoint as absent', async () => {
+    const base = reviewWithViewpoint({ guid: '11111111-2222-4333-8444-555555555555' });
+    const serialized = JSON.stringify({
+      ...base,
+      topics: [{ ...base.topics![0], viewpoint: null }],
+    });
+    const review: RegistryReviewSummary = JSON.parse(serialized);
+    const { data } = await layerReviewArtifact(review);
+    const project = await readBCF(data);
+    const topic = [...project.topics.values()][0];
+    assert.ok(topic);
+    assert.equal(topic.viewpoints.length, 0);
+  });
+
+  it('decodes JSON-serialized snapshotData byte maps and byte arrays into Uint8Array snapshots', async () => {
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const serializedViewpoint: Record<string, unknown> = JSON.parse(JSON.stringify({
+      guid: '22222222-2222-4333-8444-555555555555',
+      snapshotData: pngHeader,
+    }));
+    const arrayViewpoint: Record<string, unknown> = {
+      guid: '33333333-2222-4333-8444-555555555555',
+      snapshotData: Array.from(pngHeader),
+    };
+    for (const viewpoint of [serializedViewpoint, arrayViewpoint]) {
+      const { data } = await layerReviewArtifact(reviewWithViewpoint(viewpoint));
+      const project = await readBCF(data);
+      const topic = [...project.topics.values()][0];
+      assert.ok(topic);
+      assert.equal(topic.viewpoints.length, 1);
+      assert.deepEqual(topic.viewpoints[0]?.snapshotData, pngHeader);
+    }
+  });
+
   it('rejects malformed viewpoints before BCF serialization', async () => {
     const sparseLines = Array(1);
     const badViewpoints: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
       ['missing guid', { perspectiveCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, fieldOfView: 60 } }],
       ['non-string snapshot', { guid: '11111111-2222-4333-8444-555555555555', snapshot: 42 }],
+      ['out-of-range snapshotData byte map', { guid: '11111111-2222-4333-8444-555555555555', snapshotData: { 0: 256 } }],
+      ['sparse snapshotData byte map', { guid: '11111111-2222-4333-8444-555555555555', snapshotData: { 0: 1, 2: 3 } }],
       ['non-boolean defaultVisibility', { guid: '11111111-2222-4333-8444-555555555555', components: { visibility: { defaultVisibility: 'yes' } } }],
       ['sparse lines array', { guid: '11111111-2222-4333-8444-555555555555', lines: sparseLines }],
       ['invalid bitmap format', { guid: '11111111-2222-4333-8444-555555555555', bitmaps: [{ format: 'GIF', reference: 'a.gif', location: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, up: { x: 0, y: 1, z: 0 }, height: 1 }] }],

@@ -158,17 +158,48 @@ function parseComponents(value: unknown): BCFComponents | null {
   };
 }
 
+function isByte(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255;
+}
+
+/** Decode `snapshotData` from an in-memory Uint8Array, byte array, or JSON-serialized Uint8Array (`{"0": b0, ...}`). */
+function parseSnapshotData(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) {
+    const out = new Uint8Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      if (!(i in value) || !isByte(value[i])) return null;
+      out[i] = value[i];
+    }
+    return out;
+  }
+  if (!isPlainRecord(value)) return null;
+  const keys = Object.keys(value);
+  const out = new Uint8Array(keys.length);
+  for (let i = 0; i < keys.length; i++) {
+    const key = String(i);
+    if (!Object.hasOwn(value, key)) return null;
+    const byte = value[key];
+    if (!isByte(byte)) return null;
+    out[i] = byte;
+  }
+  return out;
+}
+
 function parseRegistryViewpoint(value: unknown): BCFViewpoint | null {
   if (!isPlainRecord(value) || typeof value.guid !== 'string') return null;
   if (value.snapshot !== undefined && typeof value.snapshot !== 'string') return null;
-  if (value.snapshotData !== undefined && !(value.snapshotData instanceof Uint8Array)) return null;
+  const snapshotData = parseOptional(value.snapshotData, parseSnapshotData);
   const perspectiveCamera = parseOptional(value.perspectiveCamera, parsePerspectiveCamera);
   const orthogonalCamera = parseOptional(value.orthogonalCamera, parseOrthogonalCamera);
   const lines = parseOptional(value.lines, (arr) => parseArray(arr, parseLine));
   const clippingPlanes = parseOptional(value.clippingPlanes, (arr) => parseArray(arr, parseClippingPlane));
   const bitmaps = parseOptional(value.bitmaps, (arr) => parseArray(arr, parseBitmap));
   const components = parseOptional(value.components, parseComponents);
-  if (!perspectiveCamera.ok || !orthogonalCamera.ok || !lines.ok || !clippingPlanes.ok || !bitmaps.ok || !components.ok) {
+  if (
+    !snapshotData.ok || !perspectiveCamera.ok || !orthogonalCamera.ok
+    || !lines.ok || !clippingPlanes.ok || !bitmaps.ok || !components.ok
+  ) {
     return null;
   }
   return {
@@ -179,7 +210,7 @@ function parseRegistryViewpoint(value: unknown): BCFViewpoint | null {
     ...(clippingPlanes.value !== undefined ? { clippingPlanes: clippingPlanes.value } : {}),
     ...(bitmaps.value !== undefined ? { bitmaps: bitmaps.value } : {}),
     ...(value.snapshot !== undefined ? { snapshot: value.snapshot } : {}),
-    ...(value.snapshotData !== undefined ? { snapshotData: value.snapshotData } : {}),
+    ...(snapshotData.value !== undefined ? { snapshotData: snapshotData.value } : {}),
     ...(components.value !== undefined ? { components: components.value } : {}),
   };
 }
@@ -191,7 +222,7 @@ export async function layerReviewArtifact(review: RegistryReviewSummary) {
   for (const item of review.topics) {
     const topic = createBCFTopic({ title: item.title, ...(item.description !== undefined ? { description: item.description } : {}), author: namesAuthor(item.author) ? item.author : 'anonymous' });
     topic.guid = item.guid; topic.creationDate = item.createdAt; addTopicToProject(project, topic);
-    if (item.viewpoint !== undefined) {
+    if (item.viewpoint != null) {
       const viewpoint = parseRegistryViewpoint(item.viewpoint);
       if (!viewpoint) throw new Error('Invalid viewpoint in native layer review topic.');
       addViewpointToTopic(topic, viewpoint);

@@ -14,15 +14,17 @@ bundles left the tree in #9054.
 no-SharedArrayBuffer fallback. It used to pass the whole file to
 `processGeometryBatch` on every batch, and wasm-bindgen copies that argument
 into the wasm heap per call. It now installs the file once, before the
-pre-pass, with `setSourceBytes`, and meshes every batch with
+pre-pass, with `setSourceBytes`, runs the pre-pass over it
+(`buildPrePassOnceFromSource`), and meshes every batch with
 `processGeometryBatchFromSource`, as the worker pool already did. It does so
-only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
+only while neither `IfcAPI.contentGeneration()` nor `IfcAPI.sourceToken()`
+moved since its own install.
 
 **Verdict: shipped.**
 
 - **Output:** byte-identical to base.
-- **Large models:** faster at the Holter Tower scale. Re-measured on the
-  final code; PR #14027 names the revision.
+- **Large models:** faster at the Holter Tower scale. PR #14027 names each
+  measured revision.
 - **Mid-size models:** neutral within noise.
 - **Measurements:** the main-thread Node A/B and its numbers are in PR #14027.
 
@@ -31,12 +33,13 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
 - **The saving scales with file size times batch count.** The copy is a
   memcpy, so it only shows once the file is large. The pre-pass still takes
   its own transient copy.
-- **A held source costs heap.** The wasm heap never shrinks. While the file is
-  held, a whole-file allocation can need one more file-sized block, for
-  example a parser scan on the same `IfcAPI`. Per-call copies were freed
-  between calls. The pre-pass also takes its own copy beside the held one, so
-  hold only files small enough for two copies to stay far below the 4 GiB
-  wasm32 heap (`HELD_SOURCE_MAX_BYTES`); larger files keep the per-call copy.
+- **A held source must replace a copy, never add one.** The wasm heap never
+  shrinks, and wasm32 caps it at 4 GiB. Holding the file while the pre-pass
+  marshalled its own copy needed two at once, and trapped under heap pressure
+  where base fit. Running the pre-pass over the held file
+  (`buildPrePassOnceFromSource`) keeps the peak at one copy; only an unrelated
+  whole-file allocation on the same `IfcAPI` while the file is held, such as
+  a parser scan, can still need one more block.
 - **A source held across yields needs a generation check.** `getApi()` hands
   out the same `IfcAPI`, so any other load or caller can replace or clear the
   content between two batches. A JS-side owner record cannot see a direct

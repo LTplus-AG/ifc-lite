@@ -3,7 +3,7 @@
 '@ifc-lite/wasm': patch
 ---
 
-The main-thread WASM streaming path now copies the source file into WASM once for all of its geometry batches, not once per batch. It installs the file with `setSourceBytes` before the pre-pass and meshes each batch with `processGeometryBatchFromSource`. The pre-pass still takes its own copy, as before. A stream that finds a file already installed on the `IfcAPI` leaves it alone and copies per batch, as before. So does a file above 512 MiB: the pre-pass still takes its own whole-file copy while the held one exists, and two copies of a larger file could exceed wasm32's 4 GiB heap.
+The main-thread WASM streaming path now copies the source file into WASM once for the pre-pass and all of its geometry batches, not once per call. It installs the file with `setSourceBytes`, runs the pre-pass over it with the new `IfcAPI.buildPrePassOnceFromSource()`, and meshes each batch with `processGeometryBatchFromSource`. WASM never holds two copies of the file, so peak memory stays that of the old single pre-pass copy. A stream that finds a file already installed on the `IfcAPI` leaves it alone and copies per call, as before.
 
 `IfcAPI.contentGeneration()` is new. It changes whenever installed content is replaced or cleared, and never during a batch. `IfcAPI.sourceToken()` and `IfcAPI.hasSourceBytes()` are new too: the token identifies the held file and changes whenever that file is replaced, released or cleared. The stream checks both before each batch. If anything changed either in between, such as another load on the same `IfcAPI`, a direct pre-pass or a direct `clearPrePassCache()`, the stream copies per batch for the rest of the load, exactly as before.
 

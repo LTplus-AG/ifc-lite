@@ -153,3 +153,18 @@ fn release_source_bytes_ignores_tokens_that_never_identified_the_file() {
     }
     assert_eq!(api.source_token(), held, "an ignored release leaves the token");
 }
+
+#[test]
+fn a_pre_pass_over_the_held_file_needs_no_second_copy_and_keeps_it() {
+    let api = IfcAPI::new();
+    assert_eq!(api.build_prepass_once_from_source_data().simple_jobs.len(), 0, "no held file, no jobs");
+
+    api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let (token, generation) = (api.source_token(), api.content_generation());
+    let pre = api.build_prepass_once_from_source_data();
+    let jobs = pre.simple_jobs.len() + pre.complex_jobs.len();
+    assert_eq!(jobs, 1, "the held column is the one geometry job");
+    assert_ne!(api.content_generation(), generation, "it installs content like any pre-pass");
+    assert_eq!(api.source_token(), token, "and keeps the held file it read");
+    assert_eq!(mesh_from_source(&api), 1);
+}

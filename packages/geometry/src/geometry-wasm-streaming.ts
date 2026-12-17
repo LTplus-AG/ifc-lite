@@ -101,15 +101,6 @@ export function collectMeshesViaPrePass(
   }
 }
 
-/**
- * Largest file the main-thread stream holds in wasm across its batches (#13914).
- * The pre-pass still takes its own whole-file copy while the held one exists, and
- * one copy plus pre-pass state already traps around 1.6 GB in wasm32's 4 GiB
- * heap (see huge-file-error.ts); larger files keep the per-batch copy, which is
- * freed between calls.
- */
-export const HELD_SOURCE_MAX_BYTES = 512 << 20;
-
 /** Stream job batches on the main thread via the Family-A pre-pass + batch WASM entry points. */
 export async function* processStreamingBytes(
   bridge: IfcLiteBridge | null,
@@ -124,15 +115,15 @@ export async function* processStreamingBytes(
   }
 
   const api = bridge.getApi();
-  // #13914: hand wasm the file once for all batches rather than once per batch
-  // (wasm-bindgen copies a `data` argument on every call). It is installed
-  // before the pre-pass, which keeps an installed file, so the setter's
+  // #13914: hand wasm the file once for the pre-pass and all batches rather
+  // than once per call (wasm-bindgen copies a `data` argument on every call).
+  // The pre-pass reads the installed file, so wasm never holds two copies, and
+  // it keeps the file installed; installing first also means the setter's
   // diagnostics reset cannot erase the pre-pass report. A build without these
-  // calls keeps the per-batch copy, and so does a stream that finds a file
-  // already held (that one is someone else's) or a file above
-  // HELD_SOURCE_MAX_BYTES.
-  let held = buffer.byteLength <= HELD_SOURCE_MAX_BYTES
-    && typeof api.setSourceBytes === 'function'
+  // calls keeps the per-call copy, and so does a stream that finds a file
+  // already held: that one is someone else's.
+  let held = typeof api.setSourceBytes === 'function'
+    && typeof api.buildPrePassOnceFromSource === 'function'
     && typeof api.processGeometryBatchFromSource === 'function'
     && typeof api.contentGeneration === 'function'
     && typeof api.sourceToken === 'function'
@@ -161,7 +152,7 @@ export async function* processStreamingBytes(
       api.setSourceBytes(buffer);
       token = api.sourceToken();
     }
-    const prePass = buildPrePassWithFinishes(api, buffer);
+    const prePass = buildPrePassWithFinishes(api, buffer, held);
     if (held) generation = api.contentGeneration();
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
     const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);

@@ -21,6 +21,15 @@ impl IfcAPI {
         self.build_prepass_once_data(data).into_js()
     }
 
+    /// Like [`Self::build_pre_pass_once`], but over the file held by
+    /// `setSourceBytes` (#13914). A holder then never has a second whole-file
+    /// copy in wasm: the pre-pass reads the held one, which it keeps installed.
+    /// With no held file it scans an empty source and finds no jobs.
+    #[wasm_bindgen(js_name = buildPrePassOnceFromSource)]
+    pub fn build_pre_pass_once_from_source(&self) -> JsValue {
+        self.build_prepass_once_from_source_data().into_js()
+    }
+
     /// Streaming pre-pass: emits geometry jobs in chunks via a JS callback
     /// instead of waiting for the full file scan to complete.
     ///
@@ -84,6 +93,14 @@ impl IfcAPI {
         }
         crate::js_catch::call1(on_event, &JsValue::NULL, &done.into())?;
         Ok(JsValue::UNDEFINED)
+    }
+}
+
+impl IfcAPI {
+    /// The pre-FFI result of [`Self::build_pre_pass_once_from_source`].
+    pub(super) fn build_prepass_once_from_source_data(&self) -> super::prepass_once::PrepassOnceData {
+        let source = self.source_bytes_arc();
+        self.build_prepass_once_data(&source)
     }
 }
 

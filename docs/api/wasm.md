@@ -420,6 +420,9 @@ nothing about who now owns the installed content. The main-thread
 `processStreamingBytes` path uses it to fall back to the `data`-taking batch
 (#13914).
 
+`buildPrePassOnceFromSource()` is `buildPrePassOnce` over the file
+`setSourceBytes` holds, so a holder never puts a second copy of it in wasm.
+
 `sourceToken(): number` identifies the file `setSourceBytes` holds, and
 `hasSourceBytes(): boolean` says whether one is held. The token changes whenever
 the held file is replaced (`setSourceBytes`), released (`releaseSourceBytes`) or

@@ -51,13 +51,20 @@ export function forgetAppliedFinishes(api: object): void {
   appliedFinishes.delete(api);
 }
 
-/** `buildPrePassOnce`, then hand its finishes to the same instance. */
+/**
+ * `buildPrePassOnce`, then hand its finishes to the same instance. With
+ * `fromHeldSource`, the pre-pass reads the file `setSourceBytes` holds
+ * (`buildPrePassOnceFromSource`), so wasm never takes a second copy of it.
+ */
 export function buildPrePassWithFinishes(
-  api: { buildPrePassOnce(data: Uint8Array): unknown },
+  api: { buildPrePassOnce(data: Uint8Array): unknown; buildPrePassOnceFromSource?(): unknown },
   buffer: Uint8Array,
+  fromHeldSource = false,
 ): ByteStreamingPrePassResult {
   forgetAppliedFinishes(api); // cleared in Rust even if the prepass throws
-  const prePass = api.buildPrePassOnce(buffer) as ByteStreamingPrePassResult;
+  const prePass = (fromHeldSource && api.buildPrePassOnceFromSource
+    ? api.buildPrePassOnceFromSource()
+    : api.buildPrePassOnce(buffer)) as ByteStreamingPrePassResult;
   applyStyleFinishes(api, prePass.styleIds, prePass.styleFinishes);
   return prePass;
 }

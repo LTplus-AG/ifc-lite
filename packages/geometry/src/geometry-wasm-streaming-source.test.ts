@@ -7,7 +7,8 @@
  *
  * `processStreamingBytes` used to pass the whole file to `processGeometryBatch`
  * on every batch (wasm-bindgen copies it per call). It now installs the file
- * once with `setSourceBytes` before the pre-pass and meshes with
+ * once with `setSourceBytes`, runs the pre-pass over it
+ * (`buildPrePassOnceFromSource`, no second copy) and meshes with
  * `processGeometryBatchFromSource` while neither `contentGeneration` nor the
  * file's `sourceToken` moved; otherwise it copies per call, as before. It hands
  * back only its own file (`releaseSourceBytes(token)`) once it stops reading it,
@@ -22,7 +23,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { HELD_SOURCE_MAX_BYTES, collectMeshesViaPrePass, processStreamingBytes } from './geometry-wasm-streaming.js';
+import { collectMeshesViaPrePass, processStreamingBytes } from './geometry-wasm-streaming.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { IfcLiteBridge } from './ifc-lite-bridge.js';
 import type { StreamingGeometryEvent } from './geometry-processor-events.js';
@@ -77,15 +78,16 @@ function fakeApi(options: FakeOptions = {}) {
     installedFor.push(installed);
     return collection(bytes !== null);
   };
+  const preparePass = (name: string, bytes: Uint8Array | null) => {
+    calls.push(name);
+    gen += 1;
+    if (failPrePass) throw new Error('pre-pass failed');
+    installed = `${letter(bytes)}+finishes`;
+    diagnostics = { omittedTypeRecords: bytes?.[0] === 65 ? 2 : 5 };
+    return prePass(totalJobs);
+  };
   const api: Record<string, unknown> = {
-    buildPrePassOnce: vi.fn((bytes: Uint8Array) => {
-      calls.push('buildPrePassOnce');
-      gen += 1;
-      if (failPrePass) throw new Error('pre-pass failed');
-      installed = `${letter(bytes)}+finishes`;
-      diagnostics = { omittedTypeRecords: bytes[0] === 65 ? 2 : 5 };
-      return prePass(totalJobs);
-    }),
+    buildPrePassOnce: vi.fn((bytes: Uint8Array) => preparePass('buildPrePassOnce', bytes)),
     getPipelineDiagnostics: () => diagnostics,
     processGeometryBatch: vi.fn((bytes: Uint8Array, ..._args: unknown[]) => run('processGeometryBatch', bytes, true)),
     clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); gen += 1; token += 1; held = null; installed = null; }),
@@ -99,6 +101,7 @@ function fakeApi(options: FakeOptions = {}) {
       diagnostics = undefined;
       if (failInstall) throw new Error('install failed'); // after the file landed
     });
+    api.buildPrePassOnceFromSource = () => preparePass('buildPrePassOnceFromSource', held);
     api.processGeometryBatchFromSource = vi.fn((..._args: unknown[]) => run('processGeometryBatchFromSource', held));
   }
   if (generation) api.contentGeneration = () => gen;
@@ -164,9 +167,10 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
 
     const events = await drain(stream(bridge));
 
-    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnce', ...Array(3).fill('processGeometryBatchFromSource'),
+    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnceFromSource', ...Array(3).fill('processGeometryBatchFromSource'),
       'releaseSourceBytes', 'clearPrePassCache']);
     expect(api.setSourceBytes).toHaveBeenCalledWith(MODEL_A);
+    expect(api.buildPrePassOnce).not.toHaveBeenCalled(); // the pre-pass read the held file: no second copy
     expect(meshed).toEqual(['A', 'A', 'A']);
     const fromSource = api.processGeometryBatchFromSource as ReturnType<typeof vi.fn>;
     expect(fromSource.mock.calls.map((args) => Array.from(args[0] as Uint32Array))).toEqual([[11, 0, 2], [12, 2, 4], [13, 4, 6]]);
@@ -190,8 +194,6 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     ['a wasm build without the source setter', { sourceHeld: false }, MODEL_A],
     ['a wasm build without contentGeneration', { generation: false }, MODEL_A],
     ['a wasm build without the source token', { releasable: false }, MODEL_A],
-    // Too large to hold beside the pre-pass's own copy in wasm32's 4 GiB heap.
-    ['a file above HELD_SOURCE_MAX_BYTES', {}, Object.defineProperty(new Uint8Array(MODEL_A), 'byteLength', { value: HELD_SOURCE_MAX_BYTES + 1 })],
   ])('keeps the per-call copy on %s', async (_name, options: FakeOptions, model) => {
     const { bridge, calls, meshed } = fakeApi(options);
 
@@ -227,9 +229,9 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
 
   it.each([
     ['the install throws', { failInstall: true }, 'install failed', ['setSourceBytes', 'clearPrePassCache']],
-    ['the pre-pass throws', { failPrePass: true }, 'pre-pass failed', ['setSourceBytes', 'buildPrePassOnce', 'clearPrePassCache']],
+    ['the pre-pass throws', { failPrePass: true }, 'pre-pass failed', ['setSourceBytes', 'buildPrePassOnceFromSource', 'clearPrePassCache']],
     ['a batch throws', { failOnBatch: 2 }, 'batch failed', [
-      'setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource', 'processGeometryBatchFromSource', 'clearPrePassCache',
+      'setSourceBytes', 'buildPrePassOnceFromSource', 'processGeometryBatchFromSource', 'processGeometryBatchFromSource', 'clearPrePassCache',
     ]],
   ])('drops the held source when %s', async (_name, options: FakeOptions, message, expected) => {
     const fake = fakeApi(options);
@@ -247,7 +249,7 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
       if (event.type === 'batch') break; // calls generator.return()
     }
 
-    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource', 'clearPrePassCache']);
+    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnceFromSource', 'processGeometryBatchFromSource', 'clearPrePassCache']);
   });
 });
 
@@ -274,7 +276,7 @@ describe('content changed under a held source falls back to the per-call copy (#
     expect(held.installedFor).toEqual(copied.installedFor);
     expect(held.diagnostics).toEqual(copied.diagnostics);
     // The first batch read the held file; the rest copied model A per call.
-    expect(held.calls.slice(0, 3)).toEqual(['setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource']);
+    expect(held.calls.slice(0, 3)).toEqual(['setSourceBytes', 'buildPrePassOnceFromSource', 'processGeometryBatchFromSource']);
     expect(held.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
   });
 

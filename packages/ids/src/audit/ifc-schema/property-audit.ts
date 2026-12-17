@@ -120,7 +120,7 @@ export async function auditPropertyFacet(
         const detail = { key: 'psetNotApplicable', pset: pset.name, entity: label, version };
         issues.push({
           severity: 'error',
-          code: 'E_IFC_PROP_NOT_IN_PSET',
+          code: 'E_IFC_PSET_NOT_APPLICABLE',
           message: formatAuditMessage('psetNotApplicable', detail),
           path: `${path}.propertySet`,
           facetType: 'property',

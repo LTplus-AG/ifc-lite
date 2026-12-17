@@ -112,7 +112,7 @@ export function runXsdAudit(doc: IDSDocument): IDSAuditIssue[] {
     // XML (#10542).
     issues.push({
       severity: 'warning',
-      code: 'E_XSD_REQUIRED_ATTR',
+      code: 'W_XSD_MISSING_TITLE',
       message: formatAuditMessage('missingDocumentTitle'),
       path: 'info.title',
       detail: { key: 'missingDocumentTitle' },
@@ -250,7 +250,7 @@ function auditSpecification(
     // positive. (#1444)
     issues.push({
       severity: 'warning',
-      code: 'E_XSD_STRUCTURE',
+      code: 'W_XSD_NO_REQUIREMENTS',
       message: formatAuditMessage('noRequirements'),
       path: `${path}.requirements`,
       detail: { key: 'noRequirements' },

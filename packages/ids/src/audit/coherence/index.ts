@@ -138,7 +138,7 @@ function check(
       if (c.values.length === 0) {
         issues.push({ severity: 'error', code: 'E_RESTRICTION_EMPTY', message: formatAuditMessage('enumerationEmpty'), path, facetType, detail: { key: 'enumerationEmpty' } });
       } else if (c.values.some((v) => v === '' || v == null)) {
-        issues.push({ severity: 'warning', code: 'E_RESTRICTION_EMPTY', message: formatAuditMessage('enumerationBlankEntry'), path, facetType, detail: { key: 'enumerationBlankEntry' } });
+        issues.push({ severity: 'warning', code: 'W_RESTRICTION_EMPTY_ENTRY', message: formatAuditMessage('enumerationBlankEntry'), path, facetType, detail: { key: 'enumerationBlankEntry' } });
       }
       // When the restriction base is a typed primitive
       // (`xs:double`/`xs:integer`/`xs:boolean`/…), every enumeration
@@ -201,7 +201,7 @@ function checkBounds(
     issues.push({ severity: 'error', code: 'E_RESTRICTION_RANGE', message: formatAuditMessage('lengthsInverted', detail), path, facetType, detail });
   }
   if (typeof c.length === 'number' && (typeof c.minLength === 'number' || typeof c.maxLength === 'number')) {
-    issues.push({ severity: 'warning', code: 'E_RESTRICTION_RANGE', message: formatAuditMessage('lengthMutuallyExclusive'), path, facetType, detail: { key: 'lengthMutuallyExclusive' } });
+    issues.push({ severity: 'warning', code: 'W_RESTRICTION_LENGTH_CONFLICT', message: formatAuditMessage('lengthMutuallyExclusive'), path, facetType, detail: { key: 'lengthMutuallyExclusive' } });
   }
   if (c.unparseableFacets !== undefined && c.unparseableFacets.length > 0) {
     for (const f of c.unparseableFacets) {

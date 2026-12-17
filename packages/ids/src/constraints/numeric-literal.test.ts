@@ -451,7 +451,7 @@ describe('the same shape elsewhere in @ifc-lite/ids', () => {
       const out = new Set<string>();
       for (const a of alpha) for (const b of alpha) for (const c of alpha) out.add(a + b + c);
       for (const w of ['NaN', '+INF', '-INF', 'INF', 'nan', '1.2e3', '1e+', '12,0']) out.add(w);
-      out.delete(''); // the empty entry is a different check (E_RESTRICTION_EMPTY)
+      out.delete(''); // the empty entry is a different check (W_RESTRICTION_EMPTY_ENTRY)
       return [...out];
     })();
 

@@ -126,6 +126,6 @@ test('the native audit blocks a draft whose property is not in its standard prop
   const draft = buildIdsDraft(parseIdsProposal(answer({ ...SAMPLE_PROPOSAL, specifications: [{ ...SAMPLE_PROPOSAL.specifications[1],
     requirements: [{ type: 'property', propertySet: 'Pset_WallCommon', baseName: 'IsExternal', dataType: 'IFCLABEL', value: 'true' }] }] })));
   const issues = await auditIdsDraft(draft);
-  assert.ok(issues.some(issue => issue.severity === 'error' && issue.code === 'W_IFC_DATATYPE_MISMATCH'), JSON.stringify(issues));
+  assert.ok(issues.some(issue => issue.severity === 'error' && issue.code === 'E_IFC_DATATYPE_MISMATCH'), JSON.stringify(issues));
   assert.equal(auditBlocks(issues), true);
 });

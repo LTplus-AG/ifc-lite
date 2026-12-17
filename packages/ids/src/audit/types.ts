@@ -30,56 +30,68 @@ export type IDSAuditSeverity = 'error' | 'warning' | 'info';
 /**
  * Stable string-literal codes for every audit issue the library can raise.
  *
+ * The leading prefix always matches `IDSAuditIssue.severity`:
+ * - `E_*` — `error`
+ * - `W_*` — `warning`
+ * - `I_*` — `info`
+ *
  * Codes are grouped by source: `E_PARSE_*` (parser shim), `E_XSD_*` /
  * `W_XSD_*` (XSD-level checks), `E_IFC_*` / `W_IFC_*` (IFC schema cross-
- * checks), `E_RESTRICTION_*` / `W_REGEX_*` / `E_CARDINALITY_*` /
- * `W_CARDINALITY_*` (coherence checks).
+ * checks), `E_RESTRICTION_*` / `W_RESTRICTION_*` / `W_REGEX_*` /
+ * `E_REGEX_*` / `E_CARDINALITY_*` / `W_CARDINALITY_*` (coherence checks).
  *
  * Stable across minor versions — additions are backwards-compatible.
  */
 export type IDSAuditCode =
   // Parser
-  | 'E_PARSE_XML'
-  | 'E_PARSE_ROOT'
-  | 'E_PARSE_FACET'
-  | 'E_PARSE_UNKNOWN'
+  | 'E_PARSE_XML' // error
+  | 'E_PARSE_ROOT' // error
+  | 'E_PARSE_FACET' // error
+  | 'E_PARSE_UNKNOWN' // error
   // XSD
-  | 'E_XSD_REQUIRED_ATTR'
-  | 'E_XSD_ENUM'
-  | 'E_XSD_PATTERN'
-  | 'E_XSD_STRUCTURE'
-  | 'E_XSD_SCHEMA_LOCATION'
-  | 'W_XSD_DEPRECATED'
+  | 'E_XSD_REQUIRED_ATTR' // error
+  | 'W_XSD_MISSING_TITLE' // warning: <info><title> missing or empty
+  | 'E_XSD_ENUM' // error
+  | 'E_XSD_PATTERN' // error
+  | 'E_XSD_STRUCTURE' // error
+  | 'W_XSD_NO_REQUIREMENTS' // warning: specification has no <requirements>
+  | 'E_XSD_SCHEMA_LOCATION' // error
+  | 'W_XSD_DEPRECATED' // warning
   // IFC schema cross-checks
-  | 'E_IFC_ENTITY_UNKNOWN'
-  | 'E_IFC_PREDEF_TYPE_INVALID'
-  | 'E_IFC_PSET_UNKNOWN'
-  | 'W_IFC_PSET_RESERVED_PREFIX'
-  | 'E_IFC_PROP_NOT_IN_PSET'
-  | 'W_IFC_DATATYPE_MISMATCH'
-  | 'E_IFC_ATTR_UNKNOWN_FOR_ENTITY'
-  | 'E_IFC_PARTOF_RELATION'
-  | 'E_IFC_PARTOF_ENTITY'
+  | 'E_IFC_ENTITY_UNKNOWN' // error
+  | 'E_IFC_PREDEF_TYPE_INVALID' // error
+  | 'E_IFC_PSET_UNKNOWN' // error
+  | 'W_IFC_PSET_RESERVED_PREFIX' // warning
+  | 'E_IFC_PSET_NOT_APPLICABLE' // error: standard property set does not apply to the target entity
+  | 'E_IFC_PROP_NOT_IN_PSET' // error: property is not part of the standard property set
+  | 'E_IFC_DATATYPE_MISMATCH' // error: declared @dataType disagrees with the standard property type
+  /** @deprecated Replaced by `E_IFC_DATATYPE_MISMATCH`; never emitted. Kept for type compatibility. */
+  | 'W_IFC_DATATYPE_MISMATCH' // warning (deprecated alias, never emitted)
+  | 'E_IFC_ATTR_UNKNOWN_FOR_ENTITY' // error
+  | 'E_IFC_PARTOF_RELATION' // error
+  | 'E_IFC_PARTOF_ENTITY' // error
   // Restriction & cardinality coherence
-  | 'E_RESTRICTION_EMPTY'
-  | 'E_RESTRICTION_RANGE'
-  | 'E_RESTRICTION_BASE_MISMATCH'
-  | 'E_RESTRICTION_VALUE_MISMATCH'
-  | 'E_RESTRICTION_FACET_UNPARSEABLE'
-  | 'W_REGEX_UNVERIFIED'
-  | 'E_REGEX_UNSAFE'
-  | 'E_CARDINALITY_INVALID'
-  | 'W_CARDINALITY_PROHIBITED_APPLICABILITY'
+  | 'E_RESTRICTION_EMPTY' // error
+  | 'W_RESTRICTION_EMPTY_ENTRY' // warning: xs:enumeration contains an empty entry
+  | 'E_RESTRICTION_RANGE' // error
+  | 'W_RESTRICTION_LENGTH_CONFLICT' // warning: xs:length combined with xs:minLength/xs:maxLength
+  | 'E_RESTRICTION_BASE_MISMATCH' // error
+  | 'E_RESTRICTION_VALUE_MISMATCH' // error
+  | 'E_RESTRICTION_FACET_UNPARSEABLE' // error
+  | 'W_REGEX_UNVERIFIED' // warning
+  | 'E_REGEX_UNSAFE' // error
+  | 'E_CARDINALITY_INVALID' // error
+  | 'W_CARDINALITY_PROHIBITED_APPLICABILITY' // warning
   // IFC dataType
-  | 'E_IFC_DATATYPE_UNKNOWN'
+  | 'E_IFC_DATATYPE_UNKNOWN' // error
   // Entity requirements (IDS-007): an entity name not in upper case, and a
   // requirement entity no applicable entity can ever be
-  | 'E_IFC_ENTITY_CASE'
-  | 'E_IFC_ENTITY_IMPOSSIBLE'
+  | 'E_IFC_ENTITY_CASE' // error
+  | 'E_IFC_ENTITY_IMPOSSIBLE' // error
   // IDS 1.1 PREVIEW only (raised only with `preview: { ids11: true }`): a
   // 1.1 candidate feature in use, and duplicate specification identifiers (#339)
-  | 'I_IDS11_PREVIEW_FEATURE'
-  | 'W_IDS11_IDENTIFIER_DUPLICATE';
+  | 'I_IDS11_PREVIEW_FEATURE' // info
+  | 'W_IDS11_IDENTIFIER_DUPLICATE'; // warning
 
 /** A single audit finding. */
 export interface IDSAuditIssue {

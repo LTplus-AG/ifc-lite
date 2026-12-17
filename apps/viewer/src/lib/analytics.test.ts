@@ -527,7 +527,11 @@ describe('scrubEvent — noise filter + PII guard (regression)', () => {
 // message; "verbatim" is only pinned by comparing the message to the input.
 // Three findings in this PR's reviews were all this same substitution — the
 // assertion checked that something was present rather than what it was.
-const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?: string }> = [
+// `currentUrl` is the raw `$current_url` the sample is captured on, for the arm
+// that keys on the page origin rather than on a URL in the message (#13763).
+type NoiseSample = { label: string; value: string; type?: string; currentUrl?: string };
+
+const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
   {
     label: 'cesium request error (#1175)',
     value: "'D_' captured as exception with keys: response, responseHeaders, statusCode",
@@ -581,6 +585,35 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?
     type: 'TypeError',
     value: 'Failed to fetch dynamically imported module: http://[::1]:8123/assets/BLweBx53.js',
   },
+  {
+    label: 'vite css preload from a local copy (#13763)',
+    value: 'Unable to preload CSS for http://localhost:8123/assets/app.css',
+  },
+  {
+    label: 'vite css preload, Error-prefixed, from a loopback address (#13763)',
+    value: 'Error: Unable to preload CSS for http://127.0.0.1:8123/assets/app-BLweBx53.css',
+  },
+  {
+    label: 'webpack ChunkLoadError with a typed loopback URL (#13763)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 742 failed.\n(error: http://localhost:3000/static/js/742.chunk.js)',
+  },
+  {
+    label: 'webpack CSS ChunkLoadError with a bare loopback URL (#13763)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk vendors-main failed.\n(http://127.0.0.1:3000/static/css/vendors-main.css)',
+  },
+  {
+    label: 'ChunkLoadError-prefixed value on a coerced type (#13763)',
+    type: 'Error',
+    value: 'ChunkLoadError: Loading chunk 742 failed.\n(timeout: http://[::1]:3000/static/js/742.chunk.js)',
+  },
+  {
+    label: 'webkit module script failure on a loopback page (#13763)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'http://localhost:8123/?model=local',
+  },
 ];
 
 // The mirror of the list above: values that LOOK like registered noise and must
@@ -592,7 +625,7 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?
 // about shape and vague about identity: "carries these three key names among
 // its keys" is a generic HTTP-ish shape, so a throwable of ours with those
 // fields plus its own was deleted as Cesium noise (#2402 review).
-const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?: string }> = [
+const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
   {
     // Cesium's three own properties AND one of ours. Not Cesium's object, so
     // not ours to delete — the arm now requires the own-property set EXACTLY.
@@ -665,6 +698,59 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string; type
     type: 'TypeError',
     value: 'Failed to fetch dynamically imported module: https://www.ifclite.com/localhost/F6qrZo1V.js',
   },
+  {
+    label: 'vite css preload from production (#13763)',
+    value: 'Unable to preload CSS for https://www.ifclite.com/assets/app.css',
+  },
+  {
+    label: 'vite css preload from a host that only starts with localhost (#13763)',
+    value: 'Unable to preload CSS for https://localhost.example.com/assets/app.css',
+  },
+  {
+    // A relative or otherwise unparseable URL is not evidence of a local copy.
+    label: 'vite css preload with a path-only URL (#13763)',
+    value: 'Unable to preload CSS for /assets/app.css',
+  },
+  {
+    label: 'webpack ChunkLoadError from production (#13763)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 742 failed.\n(error: https://www.ifclite.com/static/js/742.chunk.js)',
+  },
+  {
+    // ChunkLoadError's wording without its name is not webpack's error.
+    label: 'chunk-load wording on a plain Error without the ChunkLoadError prefix (#13763)',
+    type: 'Error',
+    value: 'Loading chunk 742 failed.\n(error: http://localhost:3000/static/js/742.chunk.js)',
+  },
+  {
+    label: 'ChunkLoadError with our own sentence after the URL (#13763)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 742 failed.\n(error: http://localhost:3000/static/js/742.chunk.js)\nwhile our uploader retried',
+  },
+  {
+    label: 'webkit module script failure on the production page (#13763)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'https://www.ifclite.com/?model=secret',
+  },
+  {
+    label: 'webkit module script failure on a host that only starts with localhost (#13763)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'https://localhost.example.com/',
+  },
+  {
+    // No page origin, no evidence: the event stays.
+    label: 'webkit module script failure without a page URL (#13763)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+  },
+  {
+    label: 'webkit module script failure with an unparseable page URL (#13763)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'not a url',
+  },
 ];
 
 // THREE carriers, because one is blind. Each catches a different half-anchored
@@ -697,19 +783,20 @@ const CARRIERS: ReadonlyArray<{ label: string; wrap: (value: string) => string }
 
 describe('scrubEvent — the noise filter never drops on a substring', () => {
   /** An autocaptured (uncaught) exception, error-level, with no frames. */
-  const autocaptured = (value: string, type = 'Error'): CaptureEvent => ({
+  const autocaptured = (value: string, type = 'Error', currentUrl?: string): CaptureEvent => ({
     event: '$exception',
     properties: {
       $exception_list: [{ type, value, mechanism: { handled: false, synthetic: false, type: 'generic' } }],
       $exception_level: 'error',
+      ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
     },
   });
 
   it('drops every genuine noise sample (the control for the test below)', () => {
     // Runs first on purpose: without it, the quoted-in-context test could pass
     // vacuously against a matcher that had stopped matching anything at all.
-    for (const { label, value, type } of DROPPED_NOISE_SAMPLES) {
-      assert.equal(scrubEvent(autocaptured(value, type)), null, label);
+    for (const { label, value, type, currentUrl } of DROPPED_NOISE_SAMPLES) {
+      assert.equal(scrubEvent(autocaptured(value, type, currentUrl)), null, label);
     }
   });
 
@@ -724,10 +811,10 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // can survive and still be relabelled benign, fingerprinted into someone
     // else's issue and downgraded off the error list, which buries it just as
     // effectively. Assert the classification, not just the survival.
-    for (const { label, value, type } of DROPPED_NOISE_SAMPLES) {
+    for (const { label, value, type, currentUrl } of DROPPED_NOISE_SAMPLES) {
       for (const carrier of CARRIERS) {
         const where = `${label} / ${carrier.label}`;
-        const out = scrubEvent(autocaptured(carrier.wrap(value), type));
+        const out = scrubEvent(autocaptured(carrier.wrap(value), type, currentUrl));
         assert.notEqual(out, null, where);
         assert.equal(out?.properties?.error_kind, undefined, where);
         assert.equal(out?.properties?.$exception_fingerprint, undefined, where);
@@ -743,6 +830,43 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     });
     assert.equal(scrubEvent(handled('Failed to fetch dynamically imported module: http://localhost:8123/assets/X.js')), null);
     assert.notEqual(scrubEvent(handled('Failed to fetch dynamically imported module: https://www.ifclite.com/assets/X.js')), null);
+  });
+
+  it('drops handled loopback CSS-preload, ChunkLoadError and WebKit reports and keeps production ones (#13763)', () => {
+    const handled = (value: string, type: string, currentUrl?: string): CaptureEvent => ({
+      event: '$exception',
+      properties: {
+        $exception_list: [{ type, value, mechanism: { handled: true } }],
+        ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
+      },
+    });
+    assert.equal(scrubEvent(handled('Unable to preload CSS for http://localhost:8123/assets/a.css', 'Error')), null);
+    assert.notEqual(scrubEvent(handled('Unable to preload CSS for https://www.ifclite.com/assets/a.css', 'Error')), null);
+    assert.equal(scrubEvent(handled('Loading chunk 7 failed.\n(missing: http://localhost:3000/7.js)', 'ChunkLoadError')), null);
+    assert.notEqual(scrubEvent(handled('Loading chunk 7 failed.\n(missing: https://www.ifclite.com/7.js)', 'ChunkLoadError')), null);
+    assert.equal(scrubEvent(handled('Importing a module script failed.', 'TypeError', 'http://127.0.0.1:8123/')), null);
+    assert.notEqual(scrubEvent(handled('Importing a module script failed.', 'TypeError', 'https://www.ifclite.com/')), null);
+  });
+
+  it('reads the page origin raw, before the property walk strips $current_url (#13763)', () => {
+    // A loopback page whose query carries a model id: the drop decision must
+    // not depend on scrubbing having run, and a kept production event still
+    // has its $current_url stripped of query and hash afterwards.
+    const kept = scrubEvent({
+      event: '$exception',
+      properties: {
+        $exception_list: [{ type: 'TypeError', value: 'Importing a module script failed.', mechanism: { handled: false } }],
+        $current_url: 'https://www.ifclite.com/viewer?model=secret#x',
+      },
+    });
+    assert.equal(kept?.properties?.$current_url, 'https://www.ifclite.com/viewer');
+    assert.equal(scrubEvent({
+      event: '$exception',
+      properties: {
+        $exception_list: [{ type: 'TypeError', value: 'Importing a module script failed.', mechanism: { handled: false } }],
+        $current_url: 'http://localhost:5173/viewer?model=secret#x',
+      },
+    }), null);
   });
 
   it('KEEPS the reported repro verbatim (#2402)', () => {
@@ -765,8 +889,8 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // Same assertions as the carrier loop, different axis: these are not the
     // registered noise wrapped in text, they are values whose SHAPE resembles
     // it closely enough that a matcher vague about identity would delete them.
-    for (const { label, value, type } of KEPT_LOOKALIKE_SAMPLES) {
-      const out = scrubEvent(autocaptured(value, type));
+    for (const { label, value, type, currentUrl } of KEPT_LOOKALIKE_SAMPLES) {
+      const out = scrubEvent(autocaptured(value, type, currentUrl));
       assert.notEqual(out, null, label);
       assert.equal(out?.properties?.error_kind, undefined, label);
       assert.equal(out?.properties?.$exception_fingerprint, undefined, label);

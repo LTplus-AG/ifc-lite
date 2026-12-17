@@ -193,28 +193,62 @@ const POSTHOG_REQUEST_TIMEOUT_BARE =
 const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
   /^AbortError:[ \t]*PostHog request timed out(?: after \d+ms)?$/;
 
-// A lazy chunk that failed to load from a loopback host (#13718, #13719). The
-// PostHog key ships only in Vercel builds, so a chunk URL on localhost means a
-// copy of a production bundle served or proxied locally, whose asset serving we
-// do not control. A real production chunk failure names the production URL and
-// still reaches us. WebKit's wording carries no URL, so it is never matched.
-// Handled reports (ChunkErrorBoundary's) drop too: keyed on where the chunk
-// lives, not on whether anyone caught it, both come from the same local copy.
+// A lazy chunk that failed to load from a loopback host (#13718, #13719,
+// #13763). The PostHog key ships only in Vercel builds, so a chunk URL on
+// localhost means a copy of a production bundle served or proxied locally,
+// whose asset serving we do not control. A real production chunk failure names
+// the production URL and still reaches us. Handled reports (ChunkErrorBoundary's)
+// drop too: keyed on where the chunk lives, not on whether anyone caught it,
+// both come from the same local copy.
 //
-// Whole value: Chromium's or Gecko's sentence (two of the wordings in
-// ./chunk-load-error.ts), then exactly one URL. The URL must parse, and its
-// hostname must be loopback, so `localhost.example.com` stays.
-const LOOPBACK_CHUNK_FAILURE =
-  /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/;
+// Whole value, one engine or loader sentence, then exactly one URL that must
+// parse with a loopback hostname, so `localhost.example.com` stays:
+// - Chromium / Gecko dynamic imports (two wordings in ./chunk-load-error.ts).
+// - Vite's CSS preload, `Unable to preload CSS for ${dep}`. Vite 8 builds `dep`
+//   with `import.meta.resolve`, so it is always an absolute URL.
+const LOOPBACK_CHUNK_URL_FAILURES: ReadonlyArray<RegExp> = [
+  /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/,
+  /^(?:Error:[ \t]*)?Unable to preload CSS for (\S{1,2048})$/,
+];
 
-const isLoopbackChunkFailure = (value: string): boolean => {
-  const match = LOOPBACK_CHUNK_FAILURE.exec(value.trim());
-  if (!match) return false;
+// webpack's `ChunkLoadError` (JS) and mini-css-extract's (CSS): `Loading chunk
+// <id> failed.` / `Loading CSS chunk <id> failed.`, a newline, then the URL in
+// parentheses, optionally led by the failure type (`missing`, `timeout`, ...).
+// Identity is the error NAME: bare wording requires `entry.type ===
+// 'ChunkLoadError'`; any other type requires the explicit `ChunkLoadError:`
+// prefix, the same split as the PostHog timeout arm above.
+const CHUNK_LOAD_ERROR_BARE =
+  /^(?:ChunkLoadError:[ \t]*)?Loading (?:CSS )?chunk [^\s()]{1,256} failed\.\n\((?:[a-z]{1,16}:[ \t]+)?(\S{1,2048})\)$/;
+const CHUNK_LOAD_ERROR_PREFIXED =
+  /^ChunkLoadError:[ \t]*Loading (?:CSS )?chunk [^\s()]{1,256} failed\.\n\((?:[a-z]{1,16}:[ \t]+)?(\S{1,2048})\)$/;
+
+// WebKit's dynamic-import failure carries no URL at all, so the page origin
+// stands in for the chunk's: the viewer serves its chunks same-origin, and a
+// page on loopback is the same local copy the URL arms key on. `$current_url`
+// is read raw, because this filter runs before `scrubProperties` strips it.
+// No page URL, or an unparseable one, keeps the event.
+const WEBKIT_MODULE_SCRIPT_FAILURE = /^(?:TypeError:[ \t]*)?Importing a module script failed\.?$/;
+
+const isLoopbackUrl = (raw: string | undefined): boolean => {
+  if (raw === undefined) return false;
   try {
-    return isLoopbackHostname(new URL(match[1]).hostname);
+    return isLoopbackHostname(new URL(raw).hostname);
   } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
     return false;
   }
+};
+
+const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown): boolean => {
+  const trimmed = value.trim();
+  for (const wording of LOOPBACK_CHUNK_URL_FAILURES) {
+    const match = wording.exec(trimmed);
+    if (match) return isLoopbackUrl(match[1]);
+  }
+  const type = (entry as { type?: unknown } | null)?.type;
+  const chunk = (type === 'ChunkLoadError' ? CHUNK_LOAD_ERROR_BARE : CHUNK_LOAD_ERROR_PREFIXED).exec(trimmed);
+  if (chunk) return isLoopbackUrl(chunk[1]);
+  return WEBKIT_MODULE_SCRIPT_FAILURE.test(trimmed)
+    && isLoopbackUrl(typeof pageUrl === 'string' ? pageUrl : undefined);
 };
 
 export const frameCount = (e: unknown): number => {
@@ -258,7 +292,7 @@ export const isUnactionableThirdPartyException = (
     // this rule would blind us to the very condition it exists to de-noise.
     if (isMapWebglInitFailureMessage(value) && isUnhandled(entry)) return true;
     if (isPostHogRequestTimeout(entry, value)) return true;
-    if (isLoopbackChunkFailure(value)) return true;
+    if (isLoopbackChunkFailure(entry, value, event.properties?.$current_url)) return true;
     if (OPAQUE_CROSS_ORIGIN.test(value.trim()) && frameCount(entry) === 0) return true;
     if (RESIZE_OBSERVER_LOOP.test(value.trim()) && frameCount(entry) === 0) return true;
     return false;

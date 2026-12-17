@@ -1,0 +1,11 @@
+--- a/packages/server-client/src/data-model-tail.ts
++++ b/packages/server-client/src/data-model-tail.ts
+@@ -240,7 +240,7 @@
+     documents,
+     spatialHierarchy: {
+       nodes: spatialNodes,
+-      project_id: 0,
++      project_id: projectId,
+       element_to_storey: elementToStorey,
+       element_to_building: elementToBuilding,
+       element_to_site: elementToSite,

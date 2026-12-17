@@ -1134,6 +1134,17 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Unable to preload CSS for http://localhost:3000/app.css;https://www.ifclite.com/app.css',
   },
   {
+    // Dot segments erase the joined URL from the normalized pathname.
+    label: 'vite css preload of a loopback URL joined to a production one that dot segments erase (#13983 review)',
+    type: 'Error',
+    value: 'Unable to preload CSS for http://localhost/app.css;https://cdn.example.com/../../../assets/app.css',
+  },
+  {
+    label: 'ChunkLoadError of a loopback URL joined to a production one that dot segments erase (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\n(error: http://localhost/7.js;https://cdn.example.com/../../../7.js)',
+  },
+  {
     label: 'ChunkLoadError whose id holds a combining grapheme joiner (#13983 review)',
     type: 'ChunkLoadError',
     value: 'Loading chunk 7\u034f failed.\n(error: http://localhost/7.js)',

@@ -315,19 +315,22 @@ const HTTP_AUTHORITY = new RegExp(
 
 // `new URL()` folds a second URL joined on (`a.css,https://prod/a.css`, an
 // array's `toString()`) into the first one's pathname, or its query or hash
-// after one (`a.css?v=1,https://prod/a.css`). The path may not hold the start
-// of another URL at all, the query and hash not right after a comma: an
-// ordinary `?next=https://…` parameter stays part of the one URL.
+// after one (`a.css?v=1,https://prod/a.css`), and its dot segments can erase it
+// from the pathname altogether (`a.css;https://cdn/../../x.css`). So the path
+// is read RAW, as written between the authority and the query or hash: it may
+// not hold the start of another URL at all, the query and hash not right after
+// a comma. An ordinary `?next=https://…` parameter stays part of the one URL.
 const URL_IN_PATH = new RegExp(EMBEDDED_URL, 'u');
 const JOINED_URL = new RegExp(`,(?:${EMBEDDED_URL})`, 'u');
+const rawPathOf = (url: string): string => url.replace(/^[^:]+:\/\/[^/?#]*/, '').split(/[?#]/, 1)[0];
 
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
   if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw) || JOINED_URL.test(raw)) return false;
-  if (asset && !hasBalancedParentheses(raw.split(/[?#]/, 1)[0])) return false;
+  const rawPath = rawPathOf(raw);
+  if (URL_IN_PATH.test(rawPath) || (asset && !hasBalancedParentheses(rawPath))) return false;
   try {
     const url = new URL(raw);
-    return isLoopbackHostname(url.hostname) && !URL_IN_PATH.test(url.pathname)
-      && (!asset || asset.test(url.pathname));
+    return isLoopbackHostname(url.hostname) && (!asset || asset.test(url.pathname));
   } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
     return false;
   }

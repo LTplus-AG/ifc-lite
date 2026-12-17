@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/store/slices/mutationSlice.types.ts b/apps/viewer/src/store/slices/mutationSlice.types.ts
+--- a/apps/viewer/src/store/slices/mutationSlice.types.ts
++++ b/apps/viewer/src/store/slices/mutationSlice.types.ts
+@@ -326,7 +326,7 @@ export function createMutationSliceState(): MutationSliceState {
+     mutationBatchTags: new Map(),
+     mutationMeshTranslations: new Map(),
+     dirtyModels: new Set(),
+-    mutationVersion: 1,
++    mutationVersion: 0,
+     georefMutations: new Map(),
+   };
+ }

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/geometry-processor.ts",
+  "mutation": "tests/evidence/geometry-processor-exports/drop-grid-lines-frame.oracle.patch",
+  "test": "packages/geometry/src/geometry-processor-exports.test.ts",
+  "why": "GeometryProcessor.parseGridLines must forward the caller's explicit RtcFrame to IfcLiteBridge (#13378)."
+}

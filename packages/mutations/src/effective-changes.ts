@@ -144,7 +144,8 @@ function collectAttributeAndTypeChanges(
 function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, changes: EffectiveChange[]): void {
   for (const [entityId, rows] of snapshot.detachedSets ?? []) {
     for (const { kind, name, globalId, expressId } of rows.values()) {
-      changes.push({ entityId, kind: kind === 'property' ? 'pset-deleted' : 'qset-deleted', setName: name, setGlobalId: globalId, setExpressId: expressId });
+      changes.push({ entityId, kind: kind === 'property' ? 'pset-deleted' : 'qset-deleted', setName: name, setGlobalId: globalId,
+        ...(expressId !== undefined && { setExpressId: expressId }) });
     }
   }
   for (const [entityId, entityPsets] of snapshot.newPsets) {

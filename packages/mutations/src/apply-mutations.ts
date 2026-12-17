@@ -96,7 +96,7 @@ export function applyMutationsBatch(
       if (!detach || typeof row.psetName !== 'string' || typeof row.setGlobalId !== 'string' || !row.setGlobalId.trim()) {
         throw new Error('Selective set replay requires a detach handler, set name and GlobalId.');
       }
-    } else if (row.setGlobalId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
+    } else if (row.setGlobalId !== undefined || row.setExpressId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
   }
   // CREATE_ENTITY records are skipped (callers must restore the
   // payload via restoreNewEntity). Track the ids we've skipped so a

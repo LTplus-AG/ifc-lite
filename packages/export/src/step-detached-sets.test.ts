@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { IfcParser, extractTypeEntityOwnQuantities, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { MutablePropertyView, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
@@ -200,6 +200,40 @@ describe('shared namesakes (#13829)', () => {
     expect(extractQuantitiesOnDemand(result, 1)).toMatchObject([quantity]);
     expect(extractPropertiesOnDemand(result, 2)).toMatchObject([property, { name: 'Renamed', globalId: changed }]);
     expect(extractQuantitiesOnDemand(result, 2)).toMatchObject([quantity, { name: 'Measured', globalId: measured }]);
+  });
+
+  it('regenerates edits to the surviving record after it takes the detached pair (#13912)', async () => {
+    const { view, store, write } = await fixture();
+    view.setOnDemandExtractor((id, current, owner) => extractPropertiesOnDemand(store, id, current, owner));
+    view.setAttribute(32, 'Name', 'Renamed');
+    view.deletePropertySet(1, 'Renamed', { globalId: junk });
+    view.setPositionalAttribute(32, 0, '1NNNNNNNNNNNNNNNNNNNNN');
+    view.setAttribute(12, 'Name', 'Renamed');
+    view.setPositionalAttribute(12, 0, junk);
+    view.deleteEntity(11);
+    view.setProperty(1, 'Renamed', 'FireRating', 'EI90');
+    const result = await parse(write());
+    expect(extractPropertiesOnDemand(result, 1)).toMatchObject([
+      { name: 'Renamed', properties: [{ name: 'FireRating', value: 'EI90' }] },
+    ]);
+  });
+
+  it('preserves native identity when projecting a surviving type quantity edit (#13912)', async () => {
+    const { view, store, write } = await fixture(source.replace('DATA;', `DATA;
+#60=IFCWALLTYPE('1NNNNNNNNNNNNNNNNNNNNN',$,'Type',$,$,(#41,#51),$,$,$,.STANDARD.);`));
+    view.setQuantityExtractor((id, current) => extractTypeEntityOwnQuantities(store, id, current));
+    view.setAttribute(51, 'Name', 'Measured');
+    view.deleteQuantitySet(60, 'Measured', { globalId: qJunk });
+    view.setPositionalAttribute(51, 0, '1OOOOOOOOOOOOOOOOOOOOO');
+    view.setAttribute(41, 'Name', 'Measured');
+    view.setPositionalAttribute(41, 0, qJunk);
+    const retained = view.getQuantitiesForEntity(60);
+    expect(retained).toMatchObject([{ globalId: qJunk, quantities: [{ value: 2 }] }]);
+    view.setQuantity(60, 'Measured', 'Length', 7, retained[0].quantities[0].type);
+    const result = await parse(write());
+    expect(extractTypeEntityOwnQuantities(result, 60)).toMatchObject([
+      { name: 'Measured', quantities: [{ name: 'Length', value: 7 }] },
+    ]);
   });
 
   it('matches the edited identity when a live extractor observes a native rename first', async () => {

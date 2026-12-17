@@ -11,6 +11,7 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
 import { generateQuantityAtom } from './step-property-set-generators.js';
+import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
@@ -31,7 +32,7 @@ export function projectTypeQuantityEdits(
 ): { qsets: QuantitySet[] } {
   const mutationView = ctx.mutationView!;
   const ownIds = new Set(pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
-  const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => ({
+  const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => copySetIdentity(set, {
     name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })),
   }));
   const sourceBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId);
@@ -71,8 +72,8 @@ export function projectTypeQuantityEdits(
       ].includes(parent))))) {
       throw new Error('Relationship-attached Type quantity edits are unsupported');
     }
-    relatedBase.push({ name: source.name, globalId: source.globalId,
-      quantities: source.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) });
+    relatedBase.push(copySetIdentity(source, { name: source.name, globalId: source.globalId,
+      quantities: source.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) }));
   }
   const projected = mutationView.getQuantitiesForEntity(entityId, () => [...ownBase, ...relatedBase], true);
   for (const set of relatedBase) {

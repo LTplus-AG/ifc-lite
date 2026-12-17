@@ -379,10 +379,14 @@ impl SpatialMaps {
 // a no-op there) closes this the same way the recursive walker already
 // closes it for its own descent.
 fn drop_dangling_children(nodes_map: &mut FxHashMap<u32, SpatialNode>) {
-    let all_node_ids: FxHashSet<u32> = nodes_map.keys().copied().collect();
+    let parent_by_id: FxHashMap<u32, u32> = nodes_map
+        .iter()
+        .map(|(&id, node)| (id, node.parent_id))
+        .collect();
     for node in nodes_map.values_mut() {
+        let node_id = node.entity_id;
         node.children_ids
-            .retain(|child_id| all_node_ids.contains(child_id));
+            .retain(|child_id| parent_by_id.get(child_id) == Some(&node_id));
     }
 }
 

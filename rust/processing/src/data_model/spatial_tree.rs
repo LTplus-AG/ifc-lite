@@ -91,7 +91,7 @@ pub(super) fn build_spatial_nodes_recursive(
         extract_elevation_if_storey(&entity.type_name, entity_id, decoder, length_unit_scale);
 
     // Get children and elements
-    let children_ids = spatial_children_map
+    let mut children_ids = spatial_children_map
         .get(&entity_id)
         .cloned()
         .unwrap_or_default();
@@ -108,7 +108,7 @@ pub(super) fn build_spatial_nodes_recursive(
         type_name: entity.type_name.clone(),
         name: entity.name.clone(),
         elevation,
-        children_ids: children_ids.clone(),
+        children_ids: Vec::new(),
         element_ids,
     };
 
@@ -131,20 +131,14 @@ pub(super) fn build_spatial_nodes_recursive(
         );
     }
 
-    // A child that hit the depth cap (or, in principle, any other early
-    // return above) is `visited` but was never inserted into `nodes_map`, so
-    // it must not remain in this node's own `children_ids` - otherwise this
-    // node would point at a child with no SpatialNode of its own, the exact
-    // dangling-reference shape the orphan-fill skip above exists to avoid.
-    // Two passes (read then write) rather than `retain` because the check
-    // needs `nodes_map` immutably while updating this node's own entry in it.
-    if let Some(existing_children) = nodes_map.get(&entity_id).map(|n| n.children_ids.clone()) {
-        let filtered: Vec<u32> = existing_children
-            .into_iter()
-            .filter(|child_id| nodes_map.contains_key(child_id))
-            .collect();
-        if let Some(node) = nodes_map.get_mut(&entity_id) {
-            node.children_ids = filtered;
-        }
+    // Depth-capped children have no node. A back edge to an ancestor (or any
+    // already-visited node, e.g. a cycle back to IfcProject) has a node, but
+    // its parent_id is the one assigned on the first visit (#3973). Keep only
+    // children whose final parent_id matches this node so parent/child links
+    // stay reciprocal.
+    children_ids
+        .retain(|id| nodes_map.get(id).is_some_and(|child| child.parent_id == entity_id));
+    if let Some(node) = nodes_map.get_mut(&entity_id) {
+        node.children_ids = children_ids;
     }
 }

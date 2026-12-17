@@ -40,8 +40,13 @@ fn process(path: &str, element_id: u32) -> Option<Mesh> {
     let entity_index = build_entity_index(&content);
     let mut decoder = EntityDecoder::with_index(&content, entity_index);
     let router = GeometryRouter::with_units(&content, &mut decoder);
-    let entity = decoder.decode_by_id(element_id).ok()?;
-    router.process_element(&entity, &mut decoder).ok()
+    let entity = decoder
+        .decode_by_id(element_id)
+        .unwrap_or_else(|err| panic!("{path}: failed to decode #{element_id}: {err:?}"));
+    let mesh = router
+        .process_element(&entity, &mut decoder)
+        .unwrap_or_else(|err| panic!("{path}: failed to mesh #{element_id}: {err:?}"));
+    Some(mesh)
 }
 
 /// Count edges shared by exactly N triangles. A watertight mesh has every

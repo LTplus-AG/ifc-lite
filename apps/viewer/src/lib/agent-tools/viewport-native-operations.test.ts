@@ -94,3 +94,24 @@ test('section.customDistance enforces [-1e9, 1e9] on both ends and refuses NaN',
     assert.match(result.text, /custom plane/, String(distance));
   }
 });
+test('section.capStyle validates patches, rejects null fields, and preserves fields when patch keys are undefined', async () => {
+  const before = useViewerStore.getState().sectionPlane.capStyle;
+  const nullRes = await execute('section.capStyle', { spacingPx: null });
+  assert.equal(nullRes.isError, true);
+  assert.match(nullRes.text, /Cap fields cannot be null/);
+  const applied = await execute('section.capStyle', { pattern: undefined, spacingPx: 12, fillColor: [0.2, 0.4, 0.6, 1] });
+  assert.equal(applied.isError, false, applied.text);
+  const after = useViewerStore.getState().sectionPlane.capStyle;
+  assert.equal(after.pattern, before.pattern, 'explicit undefined patch key must not overwrite existing pattern');
+  assert.equal(after.spacingPx, 12);
+  assert.deepEqual(after.fillColor, [0.2, 0.4, 0.6, 1]);
+});
+test('preferences.theme and preferences.unitOverride validate schema inputs and preserve clearable null option_id', async () => {
+  const themed = await execute('preferences.theme', { value: 'dark' });
+  assert.equal(themed.isError, false, themed.text);
+  assert.equal(useViewerStore.getState().themePreference, 'dark');
+  assert.equal((await execute('preferences.theme', { value: 'sepia' })).isError, true);
+  const overridden = await execute('preferences.unitOverride', { unit_type: 'LENGTHUNIT', option_id: null });
+  assert.equal(overridden.isError, false, overridden.text);
+  assert.equal((await execute('preferences.unitOverride', { unit_type: 'LENGTHUNIT', option_id: 42 })).isError, true);
+});

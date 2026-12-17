@@ -22,11 +22,30 @@ interface Options {
   schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
   include_geometry: boolean; apply_mutations: boolean; visible_only: boolean; section_mode: 'trim' | 'whole';
 }
-const properties = {
+type MergedOptions = Options & {
+  model_ids: string[];
+  unit_reconciliation: 'auto' | 'normalize' | 'assume-shared';
+};
+const properties: JSONSchemaType<Options>['properties'] = {
   schema: { type: 'string', enum: ['IFC2X3', 'IFC4', 'IFC4X3'] }, include_geometry: { type: 'boolean' },
   apply_mutations: { type: 'boolean' }, visible_only: { type: 'boolean' }, section_mode: { type: 'string', enum: ['trim', 'whole'] },
-} as const;
-const schema = { type: 'object', properties, required: Object.keys(properties), additionalProperties: false } as unknown as JSONSchemaType<Options>;
+};
+const requiredOptions: Array<keyof Options> = [
+  'schema', 'include_geometry', 'apply_mutations', 'visible_only', 'section_mode',
+];
+const schema: JSONSchemaType<Options> = {
+  type: 'object', properties, required: requiredOptions, additionalProperties: false,
+};
+const mergedSchema: JSONSchemaType<MergedOptions> = {
+  type: 'object',
+  properties: {
+    ...properties,
+    model_ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 } },
+    unit_reconciliation: { type: 'string', enum: ['auto', 'normalize', 'assume-shared'] },
+  },
+  required: [...requiredOptions, 'model_ids', 'unit_reconciliation'],
+  additionalProperties: false,
+};
 function retainedGuard(ids: Iterable<string>, visible: boolean, geometry: boolean) {
   const state = useViewerStore.getState();
   if (hasUnboundedStreamingModel(state.models)) {
@@ -61,9 +80,7 @@ export const stepExportOperations = [
     current();
     return { artifact: await c.artifacts.create({ data: file.content, filename: modelExportFilename(c.model.name, file.ext), mimeType: file.mime }), diagnostics_json: JSON.stringify(result.stats) };
   }),
-  viewerOperation<Options & { model_ids: string[]; unit_reconciliation: 'auto' | 'normalize' | 'assume-shared' }>(exportMetadata('exports.mergedStep', 'Produce an explicit set of native merged STEP models, using the Export dialog merge-input, room visibility, unit reconciliation and section-cropping services. Skipped sources remain explicit diagnostics. Captures are rejected as inputs; no implicit active-model target and no download.'), {
-    type: 'object', properties: { ...properties, model_ids: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 } }, unit_reconciliation: { type: 'string', enum: ['auto', 'normalize', 'assume-shared'] } }, required: [...Object.keys(properties), 'model_ids', 'unit_reconciliation'], additionalProperties: false,
-  } as unknown as JSONSchemaType<Options & { model_ids: string[]; unit_reconciliation: 'auto' | 'normalize' | 'assume-shared' }>, async (i, c) => {
+  viewerOperation<MergedOptions>(exportMetadata('exports.mergedStep', 'Produce an explicit set of native merged STEP models, using the Export dialog merge-input, room visibility, unit reconciliation and section-cropping services. Skipped sources remain explicit diagnostics. Captures are rejected as inputs; no implicit active-model target and no download.'), mergedSchema, async (i, c) => {
     if (!i.include_geometry) throw invalidInput('conflict', 'The native merged STEP workflow always includes its source geometry; use the single-model geometry option instead.');
     const current = exportGuard(c, i.model_ids, i.visible_only); current();
     const state = useViewerStore.getState();

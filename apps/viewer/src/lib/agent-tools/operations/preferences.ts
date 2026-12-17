@@ -4,8 +4,9 @@
 import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
 import { UNIT_ALTERNATIVES } from '@/lib/units/alternatives';
-import { viewerOperation, emptySchema } from './contract';
+import { viewerOperation, schemaViewerOperation, emptySchema } from './contract';
 import { invalidInput } from './refusals';
+import { parseUnitOverrideInput } from './schema-parsers';
 
 function inspect() {
   const s = useViewerStore.getState();
@@ -26,8 +27,18 @@ const outputSchema = { type: 'object', properties: {
 const metadata = (id: string, description: string) => ({ id, owner: 'preferences', description,
   effects: ['configuration'] as const, capability: 'commands-and-edits' as const, implementation: 'native-store' as const, synchronous: true, outputSchema });
 function choice<T extends string>(id: string, description: string, values: readonly T[], set: (value: T) => void) {
-  const schema = { type: 'object', properties: { value: { type: 'string', enum: values } }, required: ['value'], additionalProperties: false } as unknown as JSONSchemaType<{ value: T }>;
-  return viewerOperation(metadata(id, description), schema, i => { set(i.value); return inspect(); });
+  const schema: JSONSchemaType<{ value: string }> = {
+    type: 'object',
+    properties: { value: { type: 'string', enum: values } },
+    required: ['value'],
+    additionalProperties: false,
+  };
+  return viewerOperation(metadata(id, description), schema, i => {
+    const matched = values.find(candidate => candidate === i.value);
+    if (matched === undefined) throw invalidInput('invalid-value', `Unsupported preference value for ${id}.`);
+    set(matched);
+    return inspect();
+  });
 }
 function flag(id: string, description: string, set: (value: boolean) => void) {
   return viewerOperation<{ value: boolean }>(metadata(id, description), {
@@ -50,9 +61,9 @@ export const preferenceOperations = [
     const s = useViewerStore.getState(); if (s.hoverTooltipsEnabled !== v) s.toggleHoverTooltips();
   }),
   viewerOperation({ ...metadata('preferences.unitOptions', 'Read the same curated IFC unit-type alternatives offered by native property display controls.'), effects: ['read'], capability: 'read', outputSchema: { type: 'object', additionalProperties: { type: 'array', items: { type: 'object' } } } }, emptySchema, () => UNIT_ALTERNATIVES),
-  viewerOperation<{ unit_type: string; option_id: string | null }>(metadata('preferences.unitOverride', 'Set or clear a curated display-unit override. Does not change model values.'), {
+  schemaViewerOperation(metadata('preferences.unitOverride', 'Set or clear a curated display-unit override. Does not change model values.'), {
     type: 'object', properties: { unit_type: { type: 'string', enum: Object.keys(UNIT_ALTERNATIVES) }, option_id: { anyOf: [{ type: 'string' }, { type: 'null', nullable: true }] } }, required: ['unit_type', 'option_id'], additionalProperties: false,
-  } as unknown as JSONSchemaType<{ unit_type: string; option_id: string | null }>, i => {
+  }, parseUnitOverrideInput, i => {
     if (i.option_id !== null && !UNIT_ALTERNATIVES[i.unit_type].some(option => option.id === i.option_id)) throw invalidInput('invalid-value', 'The display unit is not an alternative for this IFC unit type.');
     useViewerStore.getState().setUnitDisplayOverride(i.unit_type, i.option_id); return inspect();
   }),

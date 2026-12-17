@@ -58,7 +58,13 @@ export interface Operation {
 }
 type Metadata = Omit<Operation, 'version' | 'inputSchema' | 'validate' | 'execute' | 'result' | 'validateResult' | 'needs'>;
 
-function define<T>(metadata: Metadata, needs: Operation['needs'], schema: JSONSchemaType<T>, handler: (input: T, context: OperationExecutionContext) => unknown | Promise<unknown>): Operation {
+function define<T>(
+  metadata: Metadata,
+  needs: Operation['needs'],
+  schema: Record<string, unknown>,
+  parse: (input: unknown) => T,
+  handler: (input: T, context: OperationExecutionContext) => unknown | Promise<unknown>,
+): Operation {
   if (metadata.effects.length === 0) throw internal(`Missing effect policy: ${metadata.id}`);
   const writes = metadata.effects.some(effect => effect !== 'read');
   if ((writes ? 'commands-and-edits' : 'read') !== metadata.capability) throw internal(`Inconsistent effect permission: ${metadata.id}`);
@@ -68,21 +74,42 @@ function define<T>(metadata: Metadata, needs: Operation['needs'], schema: JSONSc
     ...validators,
     async execute(input, context) {
       validators.validate(input);
-      const validated = input as T;
+      const validated = parse(input);
       return metadata.synchronous && writes ? context.commit(() => handler(validated, context)) : handler(validated, context);
     },
   };
 }
 /** One validated contract around the native model service, with an explicit target. */
 export function operation<T>(metadata: Metadata, schema: JSONSchemaType<T>, handler: (input: T, context: OperationContext) => unknown | Promise<unknown>): Operation {
-  return define(metadata, 'model', schema, (input, context) => {
+  return define(metadata, 'model', schema, input => input as T, (input, context) => {
     if (!context.model) throw invalidInput('invalid-value', `Operation ${metadata.id} requires an explicit ready model.`);
     return handler(input, { ...context, model: context.model });
   });
 }
 /** Viewer/session operations must also work before an IFC model is loaded. */
 export function viewerOperation<T>(metadata: Metadata, schema: JSONSchemaType<T>, handler: (input: T, context: ViewerOperationContext) => unknown | Promise<unknown>): Operation {
-  return define(metadata, 'viewer', schema, handler);
+  return define(metadata, 'viewer', schema, input => input as T, handler);
+}
+/** Model operation validated by a runtime JSON Schema and narrowed explicitly before execution. */
+export function schemaOperation<T>(
+  metadata: Metadata,
+  schema: Record<string, unknown>,
+  parse: (input: unknown) => T,
+  handler: (input: T, context: OperationContext) => unknown | Promise<unknown>,
+): Operation {
+  return define(metadata, 'model', schema, parse, (input, context) => {
+    if (!context.model) throw invalidInput('invalid-value', `Operation ${metadata.id} requires an explicit ready model.`);
+    return handler(input, { ...context, model: context.model });
+  });
+}
+/** Viewer/session operation validated by a runtime JSON Schema and narrowed explicitly before execution. */
+export function schemaViewerOperation<T>(
+  metadata: Metadata,
+  schema: Record<string, unknown>,
+  parse: (input: unknown) => T,
+  handler: (input: T, context: ViewerOperationContext) => unknown | Promise<unknown>,
+): Operation {
+  return define(metadata, 'viewer', schema, parse, handler);
 }
 export const emptySchema: JSONSchemaType<Record<string, never>> = { type: 'object', properties: {}, required: [], additionalProperties: false };
 export const pointSchema: JSONSchemaType<[number, number, number]> = {

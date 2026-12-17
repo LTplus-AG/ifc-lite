@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
+import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAG_SELECTED, INSTANCE_FLAGS_OFFSET } from './instanced-render.js';
 import { Scene } from './scene.js';
 import type { TexturedMesh } from './textured-drawable.js';
 import type { Mesh } from './types.js';
@@ -46,7 +47,13 @@ function fakeDevice(): { device: GPUDevice; created: FakeBuffer[]; writes: numbe
       return buf;
     },
     createBindGroup: () => ({}),
-    queue: { writeBuffer: () => { state.writes++; } },
+    queue: {
+      writeBuffer: (buffer: FakeBuffer, offset: number, data: ArrayBufferView) => {
+        state.writes++;
+        new Uint8Array(buffer.getMappedRange(), offset, data.byteLength)
+          .set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      },
+    },
   };
   return {
     device: device as unknown as GPUDevice,
@@ -192,8 +199,18 @@ describe('Scene instanced lifecycle and flat clear helpers', () => {
     scene.addInstancedShard(fake.device, makeShard([{ entityId: 101, x: 4 }]), 0);
 
     assert.ok(fake.writes > writesBeforeLateShard);
-    assert.equal(scene.getInstancedTemplatesOf(101, 0).length, 1);
+    const templates101 = scene.getInstancedTemplatesOf(101, 0);
+    assert.equal(templates101.length, 1);
     assert.equal(scene.getInstancedTemplatesOf(101, 1).length, 0);
+
+    const instanceView = new DataView((templates101[0].instanceBuffer as unknown as FakeBuffer).getMappedRange());
+    assert.equal(instanceView.getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_SELECTED, INSTANCE_FLAG_SELECTED);
+    assert.deepEqual([
+      instanceView.getFloat32(INSTANCE_COLOR_OFFSET, true),
+      instanceView.getFloat32(INSTANCE_COLOR_OFFSET + 4, true),
+      instanceView.getFloat32(INSTANCE_COLOR_OFFSET + 8, true),
+      instanceView.getFloat32(INSTANCE_COLOR_OFFSET + 12, true),
+    ], [1, 0, 0, 0.5]);
 
     const pieces = scene.getInstancedMeshDataPieces(101);
     assert.equal(pieces?.length, 1);

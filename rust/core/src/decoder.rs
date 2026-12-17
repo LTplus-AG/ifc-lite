@@ -304,7 +304,7 @@ impl<'a> EntityDecoder<'a> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn decode_by_id_indexed(&mut self, entity_id: u32) -> Result<DecodedEntity> {
         // Every entry in `self.cache` is guaranteed canonical for
         // `entity_index` or an explicit injected override. Holding the entry

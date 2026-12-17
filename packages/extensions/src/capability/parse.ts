@@ -121,7 +121,10 @@ export function parseCapability(raw: string): ValidationResult<Capability> {
 
   let target: CapabilityTarget | undefined;
   if (tail !== undefined) {
-    const parsedTarget = parseTarget(tail);
+    // URL.hostname folds ASCII case. Only fetch targets can start DNS labels
+    // with a digit, and numeric IP literals retain their separate policy.
+    const host = head === 'network.fetch' && /^[A-Za-z0-9_.*-]+$/.test(tail);
+    const parsedTarget = parseTarget(tail, host);
     if (!parsedTarget.ok) {
       // Map nested error to the capability path.
       return {
@@ -166,7 +169,7 @@ export function parseCapability(raw: string): ValidationResult<Capability> {
   };
 }
 
-function parseTarget(raw: string): ValidationResult<CapabilityTarget> {
+function parseTarget(raw: string, host: boolean): ValidationResult<CapabilityTarget> {
   if (raw === '*') {
     return {
       ok: true,
@@ -178,7 +181,9 @@ function parseTarget(raw: string): ValidationResult<CapabilityTarget> {
     };
   }
 
-  const parts = raw.split('.');
+  // Compile DNS labels for matching while preserving the caller's original spelling.
+  const parts = (host ? raw.toLowerCase() : raw).split('.');
+  const dnsName = host && !/^(?:0x[0-9a-f]*|[0-9]+)$/.test(parts.at(-1) ?? '');
   const segments: CapabilityTargetSegment[] = [];
   for (let i = 0; i < parts.length; i += 1) {
     const seg = parts[i];
@@ -190,7 +195,7 @@ function parseTarget(raw: string): ValidationResult<CapabilityTarget> {
         'Targets must not contain consecutive dots or leading/trailing dots.',
       );
     }
-    if (!SEGMENT_RE.test(seg)) {
+    if (!SEGMENT_RE.test(seg) && !(dnsName && /^[0-9][a-z0-9-]*$/.test(seg))) {
       return fail(
         '',
         'invalid_capability',

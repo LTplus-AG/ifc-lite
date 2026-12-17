@@ -76,8 +76,7 @@ export interface FlowHost {
   /**
    * Effective network capabilities. Headless entry points populate this only
    * after every graph request is covered by an independent invocation/host
-   * grant. The viewer still uses the graph's declared capabilities: it has no
-   * environment secrets and its fetch is CORS-bound. `HttpRequest` and
+   * grant. The viewer asks for each exact host on each interactive run. `HttpRequest` and
    * `bim.network.fetch` always check the actual destination against this list,
    * independently of the general node gate above.
    */

@@ -5,8 +5,7 @@
 /**
  * Running a graph inside the viewer.
  *
- * - The graph's declared `capabilities` are the grants (the author declared
- *   them; a consent step for installed graphs is the `.iflx` channel's job).
+ * - External capabilities require independent host approval for this run.
  * - Every write lands in the viewer change set inside ONE undo batch
  *   (`bim.mutate.batchAsync`), so Ctrl+Z reverts the whole run.
  * - Tracked element sets live in `BrowserTrackingStore`, pinned to the
@@ -18,9 +17,9 @@
  */
 
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
-import { parseCapabilities } from '@ifc-lite/extensions';
+import { parseCapabilities, type Capability } from '@ifc-lite/extensions';
 import { runFlow, checkAvailability, type FlowData, type HostFeatures, type FlowDocument, type MemoCache, type RunResult } from '@ifc-lite/flow';
-import { BROWSER_FEATURES, AUTOMATION_FEATURES, createStandardRegistry, invalidateGlobalIdIndex, referencedSecrets, type FlowHost } from '@ifc-lite/flow-nodes';
+import { BROWSER_FEATURES, AUTOMATION_FEATURES, createStandardRegistry, isExactExternalCapability, isExternalCapability, missingExternalGrants, invalidateGlobalIdIndex, referencedSecrets, type FlowHost } from '@ifc-lite/flow-nodes';
 import { NativeReviewCaptures, readPortableReview } from '@ifc-lite/sdk/review';
 import { liveReviewModels } from '../review/collect.js';
 import { useViewerStore } from '@/store/index.js';
@@ -61,6 +60,8 @@ export function ensureFlowAiNodes(): Promise<void> {
 
 export interface ViewerRunInput {
   readonly doc: FlowDocument;
+  /** Exact hosts approved by the viewer for this invocation only. */
+  readonly networkGrants?: readonly Capability[];
   readonly bim: BimContext;
   /** Model content hash the tracked sets are pinned to (`sourceContentHash`), or the model id. */
   readonly pin: string;
@@ -103,20 +104,48 @@ export class FlowSecretUnavailableError extends Error {
   }
 }
 
+function rejectViewerSecrets(doc: FlowDocument): void {
+  const names = [...new Set(referencedSecrets(doc).map((r) => r.name))];
+  if (names.length > 0) throw new FlowSecretUnavailableError(names);
+}
+
+export type ConfirmFlowHost = (hostname: string, signal: AbortSignal) => Promise<boolean>;
+
+/** Called on the cloned run document before claiming a review checkpoint (#13715). */
+export async function approveFlowHosts(doc: FlowDocument, signal: AbortSignal, confirm?: ConfirmFlowHost): Promise<Capability[]> {
+  const parsed = parseCapabilities(doc.capabilities);
+  if (!parsed.ok) throw new FlowCapabilityError(parsed.errors.map((e) => e.message));
+  const requests = parsed.value.filter(isExternalCapability);
+  if (requests.length) rejectViewerSecrets(doc);
+  if (requests.some(cap => cap.scope !== 'network' || !isExactExternalCapability(cap))) {
+    throw new Error('The viewer can only approve exact network.fetch hostnames. Run flows requiring secrets via CLI or MCP.');
+  }
+  const approved = new Map<string, Capability>();
+  for (const cap of requests) {
+    const host = cap.target?.raw.toLowerCase();
+    if (!host || !confirm) throw new Error('Flow network access requires viewer approval.');
+    if (approved.has(host)) continue;
+    signal.throwIfAborted();
+    if (!await confirm(host, signal)) throw new Error(`Flow network access denied for ${host}`);
+    signal.throwIfAborted();
+    approved.set(host, cap);
+  }
+  return [...approved.values()];
+}
+
 export async function runFlowInViewer(input: ViewerRunInput): Promise<RunResult> {
   const parsed = parseCapabilities(input.doc.capabilities);
   if (!parsed.ok) throw new FlowCapabilityError(parsed.errors.map((e) => e.message));
-  const secretNames = [...new Set(referencedSecrets(input.doc).map((r) => r.name))];
-  if (secretNames.length > 0) throw new FlowSecretUnavailableError(secretNames);
-  // `networkGrants` is the SAME parsed capability list as `grants` here: the
-  // viewer always gates on the author's declared capabilities (there is no
-  // "trusted, no gate" mode in the browser). A CORS-blocked `http.request`
-  // surfaces its own explicit error (see `network-request.ts`'s
-  // `describeFetchFailure`) rather than an empty success.
+  rejectViewerSecrets(input.doc);
+  const approved = (input.networkGrants ?? []).filter(cap => cap.scope === 'network' && isExactExternalCapability(cap));
+  const missing = missingExternalGrants(parsed.value, approved);
+  if (missing.length) throw new Error(`Flow capability denied: ${missing.map(cap => cap.raw).join(', ')}`);
+
   const captures = new NativeReviewCaptures();
   const host: FlowHost = {
     bim: input.bim,
     grants: parsed.value,
+    // External requests are approved above. Keep network.ai for the separate AI service.
     networkGrants: parsed.value,
     defaultModelId: input.bim.model.activeId() ?? undefined,
     bcfWrites,

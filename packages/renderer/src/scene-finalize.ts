@@ -1,0 +1,267 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The streaming finalize (#13378): re-group the meshes streamed since the last
+ * finalize and rebuild their buckets' batches, either in one synchronous pass
+ * (`finalizeStreamingInner`) or time-sliced across event-loop turns
+ * (`finalizeStreamingAsync`). Both keep the old fragments and batches drawing
+ * until the replacements exist, and roll back to them if the rebuild throws.
+ */
+
+import { yieldToTask } from '@ifc-lite/data/yield';
+import { perfCount, perfCounters, perfTally, type LoadTrace } from '@ifc-lite/load-trace';
+import type { Scene } from './scene.js';
+import type { RenderPipeline } from './pipeline.js';
+import type { BatchedMesh } from './types.js';
+import type { PrecisionBucket } from './scene-bucket-routing.js';
+import { destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
+import { regroupStreamedBuckets, type FinalizeRegroup } from './scene-finalize-regroup.js';
+
+/** The scene state a finalize reads and swaps. */
+export type FinalizeScene = Pick<Scene,
+  | 'buckets' | 'meshDataBucket' | 'activeBucketKey' | 'coldBuckets' | 'pendingBatchKeys' | 'streamedBucketKeys'
+  | 'bucketBaseKey' | 'resolveActiveBucket' | 'sharedFrame' | 'fragmentPieces' | 'streamWork' | 'lastDrawnFrame'
+  | 'dropPartialCacheForBatch' | 'streamingFragments' | 'batchedMeshes' | 'bumpPickGeometryRevision'
+  | 'rebuildAndPublishBatches' | 'createBatchedMesh' | 'ephemeralStreamingMode' | 'finishEphemeralStreaming'
+  | 'compact' | 'snapshots' | 'instancePool' | 'hasStreamingFragments' | 'finalizeInProgress'
+  | 'streamingFragmentIndexBudget'
+>;
+
+function regroupStreamed(scene: FinalizeScene): FinalizeRegroup {
+  return regroupStreamedBuckets<PrecisionBucket>({
+    buckets: scene.buckets,
+    meshDataBucket: scene.meshDataBucket,
+    activeBucketKey: scene.activeBucketKey,
+    coldBuckets: scene.coldBuckets,
+    pendingBatchKeys: scene.pendingBatchKeys,
+    streamedBucketKeys: scene.streamedBucketKeys,
+    bucketBaseKey: (md) => scene.bucketBaseKey(md),
+    resolveActiveBucket: (base, md) => scene.resolveActiveBucket(base, md, scene.streamWork.topology ?? undefined),
+    createBucket: (key) => ({ key, meshData: [], batchedMesh: null, vertexBytes: 0 }),
+    beforeJoin: (bucket) => scene.fragmentPieces.recordBuilt(bucket),
+    freshFrameOrigin: (md) => {
+      const modelIndex = md.modelIndex ?? 0;
+      return topologySafeBatchOrigin([md], undefined,
+        scene.sharedFrame(modelIndex, [md]),
+        undefined, scene.streamWork.topology ?? undefined);
+    },
+  });
+}
+
+/** Free batches the finalize swap replaced, with their per-batch caches. */
+function retireFinalizedBatches(scene: FinalizeScene, batches: Iterable<BatchedMesh>): void {
+  for (const batch of batches) {
+    scene.dropPartialCacheForBatch(batch);
+    scene.lastDrawnFrame.delete(batch.id);
+    destroyGpuResources(batch);
+  }
+}
+
+/** The synchronous finalize body; `Scene.finalizeStreaming` owns the in-progress flag and codec release. */
+export function finalizeStreamingInner(scene: FinalizeScene, device: GPUDevice, pipeline: RenderPipeline): void {
+  // Save references to old fragments/batches — keep them rendering
+  // until the new proper batches are fully built (no visual gap).
+  const oldFragments = scene.streamingFragments;
+  perfTally('render.finalize', oldFragments.length, 'fragments'); // #6957 fragment rebuilds
+  scene.streamWork.beginFinalize(oldFragments);
+  const oldBatches = scene.batchedMeshes;
+  const fragmentSet = new Set(oldFragments);
+  const oldBatchSet = new Set(oldBatches);
+  // The re-group detaches the streamed buckets BEFORE the replacement GPU
+  // buffers exist. If a createBuffer fails part-way through, callers that
+  // CONTAIN the throw to keep the canvas alive would otherwise be left
+  // rendering a half-built scene, turning a crash into a silently blank model.
+  let regroup: FinalizeRegroup | null = null;
+  let rebuilt = false;
+  try {
+    scene.streamingFragments = [];
+    regroup = regroupStreamed(scene);
+    scene.batchedMeshes = []; scene.bumpPickGeometryRevision(); // meshes past the fragment budget become pickable here
+    scene.rebuildAndPublishBatches(device, pipeline); // publishes untouched batches too, even with no key pending (#9154)
+    rebuilt = true;
+  } finally {
+    if (!rebuilt) {
+      // Free ONLY what this attempt created: anything live before the
+      // rebuild is what the restored arrays point back at.
+      for (const created of scene.batchedMeshes) {
+        if (!oldBatchSet.has(created) && !fragmentSet.has(created)) {
+          destroyGpuResources(created);
+        }
+      }
+      regroup?.rollback();
+      scene.streamingFragments = oldFragments;
+      scene.batchedMeshes = oldBatches;
+    }
+  }
+
+  // NOW free the fragments and the dissolved buckets' batches (the
+  // replacements are live). Batches of rebuilt surviving buckets were
+  // already retired by rebuildAndPublishBatches.
+  retireFinalizedBatches(scene, oldFragments);
+  retireFinalizedBatches(scene, regroup?.retired ?? []);
+  scene.fragmentPieces.retainOnly(scene.streamingFragments);
+  // #6957: same batch tally as the time-sliced path (only reached when the rebuild succeeded).
+  if (perfCounters.enabled) perfCount('render.finalize.batches', scene.batchedMeshes.filter((b) => !oldBatchSet.has(b)).length);
+}
+
+/** `Scene.finalizeStreamingAsync`; `freeCodec` releases the scene's GPU codec on every settle. */
+export function finalizeStreamingAsync(
+  scene: FinalizeScene,
+  device: GPUDevice,
+  pipeline: RenderPipeline,
+  freeCodec: () => void,
+  budgetMs: number = 8,
+  trace?: LoadTrace,
+): Promise<void> {
+  const span = trace?.enabled ? trace.begin('scene.finalize', { fragments: scene.streamingFragments.length, ephemeral: scene.ephemeralStreamingMode }) : -1;
+  if (scene.ephemeralStreamingMode) {
+    scene.finishEphemeralStreaming();
+    trace?.end(span);
+    return Promise.resolve();
+  }
+  scene.compact?.settle(device, pipeline); if (!scene.snapshots.hydrating && scene.compact && !scene.compact.unsettled && (scene.compact.took || scene.compact.size > 0)) scene.snapshots.clearAdoptedCompactBatches();
+  scene.instancePool.trim();
+  // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
+  if (!scene.hasStreamingFragments()) { freeCodec(); if (scene.compact?.took) scene.snapshots.completeCapture(scene.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
+  // Mark the rebuild as in-flight: the preamble empties streamingFragments
+  // synchronously, so settle-sensitive consumers need this flag until the
+  // time-sliced rebuild swaps the new batch array in.
+  scene.finalizeInProgress = true;
+
+  const oldFragments = scene.streamingFragments;
+  const claimed = scene.snapshots.beginFinalize(oldFragments.length); // the capture armed before this finalize, if any
+  const assembling = scene.streamWork.beginFinalize(oldFragments); // retired by this finalize's own end
+  const oldBatches = scene.batchedMeshes;
+  const fragmentSet = new Set(oldFragments);
+  const oldBatchSet = new Set(oldBatches);
+
+  // The chunked rebuild spans multiple event-loop turns via setTimeout, so a
+  // throw inside a LATER chunk is a distinct macrotask — it does NOT reject
+  // the promise below just because that code sits inside its executor (only
+  // a SYNCHRONOUS throw during the executor's own call frame does that per
+  // spec). Every entry point that can fail — the synchronous preamble AND
+  // each chunked continuation — must therefore run under its own try/catch
+  // that explicitly calls `reject`, mirroring finalizeStreamingInner's
+  // try/finally contract: restore oldFragments/oldBatches and the bucket
+  // map, free only what this attempt created, and always clear
+  // finalizeInProgress.
+  return new Promise<void>((resolve, reject) => {
+    // Every batch this attempt creates, paired with the bucket that now owns
+    // it and the value it displaced. processChunk publishes each batch into
+    // `bucket.batchedMesh`, so a rollback must repair the owner before the
+    // free (no bucket may point at destroyed GPU resources). `previous` is
+    // null for a freshly built bucket and, for a surviving bucket the
+    // re-group added meshes to, the batch still drawn from the old array —
+    // put back on failure, retired on success.
+    type Owned = { bucket: PrecisionBucket; previous: BatchedMesh | null; previousFrameOrigin?: [number, number, number]; batch: BatchedMesh | null };
+    const createdOwned: Owned[] = [];
+    // Pending keys whose bucket ended up empty: deleted (and their batch
+    // retired) at the swap, exactly as rebuildPendingBatches would.
+    const emptied: string[] = [];
+    let regroup: FinalizeRegroup | null = null;
+    let pendingKeys: string[] = [];
+    let keyIdx = 0;
+    let chunks = 0;
+
+    function rollback(): void {
+      for (const { bucket, previous, previousFrameOrigin, batch } of createdOwned) {
+        // Repair the owner BEFORE the free, so no bucket is ever observable
+        // holding a destroyed batch; its frame origin (what a later
+        // createBatchedMesh seeds from) must describe the restored batch.
+        if (bucket.batchedMesh === batch) {
+          bucket.batchedMesh = previous;
+          bucket.frameOrigin = previousFrameOrigin;
+        }
+        if (batch && !oldBatchSet.has(batch) && !fragmentSet.has(batch)) {
+          destroyGpuResources(batch);
+        }
+      }
+      regroup?.rollback();
+      scene.streamingFragments = [...oldFragments, ...scene.streamingFragments]; // + any streamed in meanwhile
+      scene.batchedMeshes = oldBatches;
+      scene.finalizeInProgress = false;
+      scene.streamWork.endFinalize(assembling); freeCodec();
+    }
+
+    function processChunk(): void {
+      try {
+        const chunkStart = performance.now();
+        chunks++;
+        while (keyIdx < pendingKeys.length) {
+          const key = pendingKeys[keyIdx++];
+          const bucket = scene.buckets.get(key);
+          if (!bucket || bucket.meshData.length === 0) {
+            emptied.push(key);
+            continue;
+          }
+          const previous = bucket.batchedMesh;
+          const previousFrameOrigin = bucket.frameOrigin;
+          const own = scene.fragmentPieces.unclaimed(bucket.meshData, scene.streamingFragments); // a window append stays its fragment's (#9270)
+          const batchedMesh = own.meshes.length ? scene.createBatchedMesh(own.meshes, own.meshes[0].color, device, pipeline, key) : null;
+          if (batchedMesh) own.held(batchedMesh);
+          bucket.batchedMesh = batchedMesh;
+          bucket.frameOrigin = batchedMesh?.origin ?? previousFrameOrigin;
+          createdOwned.push({ bucket, previous, previousFrameOrigin, batch: batchedMesh });
+
+          // Check time budget — yield if exceeded. A MessageChannel task, not
+          // setTimeout(0): nested timers clamp to >= 4 ms, idling a third of
+          // every 8 ms slice; rAF and input still run between slices.
+          if (performance.now() - chunkStart >= budgetMs) {
+            void yieldToTask().then(processChunk).catch(reject); // a throw from its own catch still settles
+            return;
+          }
+        }
+
+        const retired: BatchedMesh[] = [...oldFragments, ...(regroup?.retired ?? [])];
+        for (const { previous } of createdOwned) if (previous) retired.push(previous);
+        for (const key of emptied) {
+          const batch = scene.buckets.get(key)?.batchedMesh;
+          if (batch) retired.push(batch);
+          scene.buckets.delete(key);
+        }
+        // Atomic swap so the renderer never sees an empty array: every
+        // bucket's live batch (untouched models included, evicted shells
+        // too — the draw loop skips gpuResident === false and the restore
+        // path revives them) plus any fragment streamed in meanwhile.
+        scene.batchedMeshes = [
+          ...[...scene.buckets.values()].flatMap((b) => (b.batchedMesh ? [b.batchedMesh] : [])),
+          ...scene.streamingFragments,
+        ];
+        retireFinalizedBatches(scene, retired); scene.bumpPickGeometryRevision();
+        scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
+        perfCount('render.finalize.batches', createdOwned.length);
+        scene.finalizeInProgress = false;
+        scene.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+        scene.streamWork.endFinalize(assembling); freeCodec();
+        scene.snapshots.completeCapture(claimed, trace, span);
+        trace?.end(span, { batches: createdOwned.length, chunks });
+        resolve();
+      } catch (err) {
+        rollback();
+        trace?.end(span, { error: true });
+        reject(err);
+      }
+    }
+
+    try {
+      // --- Synchronous preamble: re-group the streamed meshes only ---
+      scene.streamingFragments = [];
+      const regroupStart = performance.now();
+      regroup = regroupStreamed(scene);
+      if (trace?.enabled) trace.record('scene.finalize.regroup', regroupStart, performance.now(), undefined, span);
+      pendingKeys = Array.from(scene.pendingBatchKeys);
+      scene.pendingBatchKeys.clear();
+    } catch (err) {
+      rollback();
+      trace?.end(span, { error: true });
+      reject(err);
+      return;
+    }
+
+    // --- Async: rebuild batches in time-sliced chunks ---
+    // Start first chunk immediately (no setTimeout delay)
+    processChunk();
+  });
+}

@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::tessellation::TessellationQuality;
 
 fn triangle_brep(width: f64) -> String {
     format!("#1=IFCCARTESIANPOINT((0.,0.,0.));\n\

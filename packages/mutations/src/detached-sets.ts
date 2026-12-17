@@ -45,9 +45,9 @@ export function liveJournal(rows: Mutation[], masks: DetachedSets): Mutation[] {
   });
 }
 
-interface DetachContext {
+export interface DetachContext {
   refusePredefinedSet(id: number, name: string, action: string): void;
-  getBasePropertiesForEntity(id: number): { name: string; globalId?: string; predefined?: boolean }[];
+  sourcePropertySets(id: number): { name: string; globalId?: string; predefined?: boolean }[];
   modelId: string;
   detachedSets: DetachedSets;
   captureSetOverlay(kind: Kind, id: number, name: string): SetOverlaySnapshot;
@@ -60,7 +60,8 @@ interface DetachContext {
 export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
   if (kind === 'property') {
-    const matches = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === name && set.globalId === globalId);
+    // A repeated selector must still identify a masked ordinary namesake during replay.
+    const matches = ctx.sourcePropertySets(entityId).filter(set => set.name === name && set.globalId === globalId);
     // An unset predefined record may only be known to the name lookup.
     if (!matches.length || matches.some(set => set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }

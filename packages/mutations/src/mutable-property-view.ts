@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { attached, detachSet, liveJournal } from './detached-sets.js';
+import { attached, detachSet, liveJournal, type DetachContext } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
@@ -145,11 +145,12 @@ export class MutablePropertyView extends MutableOverlayState {
   setAttributeExtractor(extractor: AttributeExtractor): void { this.attributeExtractor = extractor; }
   // --- Properties ---
   getBasePropertiesForEntity(entityId: number): PropertySet[] {
+    return attached(this.detachedSets, entityId, 'property', this.sourcePropertySets(entityId));
+  }
+  private sourcePropertySets(entityId: number): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
-    const sets = this.onDemandExtractor ? normalizeExtractedSets(this.onDemandExtractor(baseId, this, entityId))
+    return this.onDemandExtractor ? normalizeExtractedSets(this.onDemandExtractor(baseId, this, entityId))
       : this.baseTable?.getForEntity(baseId) ?? [];
-    // Predefined guards and native STEP member rebuilding also consume this base directly.
-    return attached(this.detachedSets, entityId, 'property', sets);
   }
 
   getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
@@ -372,7 +373,7 @@ export class MutablePropertyView extends MutableOverlayState {
     if (refusal) throw new Error(refusal);
   }
 
-  private overlayContext(): PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
+  private overlayContext(): Pick<DetachContext, 'sourcePropertySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
       modelId: this.modelId,
@@ -381,6 +382,7 @@ export class MutablePropertyView extends MutableOverlayState {
       getBaseQuantitiesForEntity: id => attached(this.detachedSets, id, 'quantity', this.getBaseQuantitiesForEntity(id)),
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
+      sourcePropertySets: id => this.sourcePropertySets(id),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),

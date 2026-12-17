@@ -6,7 +6,7 @@
  * In-page frame probe shared by both frame-time rigs (#6960).
  *
  * Installed with `page.addInitScript(installFrameProbe, config)` BEFORE the
- * viewer boots, so it is app-agnostic: no viewer code knows it exists. It
+ * viewer boots. The viewer exposes a pipeline preparation hook to the rig. The probe
  * wraps `requestAnimationFrame` (every rAF callback of one frame is folded
  * into one record keyed by the frame timestamp) and patches the WebGPU
  * prototypes the renderer calls, so a frame record says how much JS ran in
@@ -39,6 +39,15 @@
 export interface FrameProbeConfig {
   /** Measure `onSubmittedWorkDone` latency per submitting frame (real GPU only). */
   workDone: boolean;
+  /** Diagnostic only. Capturing JS stacks changes the measured workload. */
+  traceUploads?: boolean;
+}
+
+export interface BufferWrite {
+  kind: 'vertex' | 'index' | 'uniform' | 'storage' | 'other';
+  bytes: number;
+  label: string;
+  caller: string;
 }
 
 /** Upload bytes by destination (#13694). A buffer with several usages counts once, as the first of vertex, index, uniform, storage. */
@@ -73,6 +82,7 @@ export interface FrameRecord {
   outsideWriteBytes: number;
   /** This frame's uploads, including those made outside rAF since the previous frame. */
   uploads: UploadBreakdown;
+  bufferWrites?: BufferWrite[];
   /** `onSubmittedWorkDone` latency (ms) when measured and resolved, else null. */
   workDoneMs: number | null;
 }
@@ -81,6 +91,8 @@ export interface FrameRecord {
 export interface FrameProbeHandle {
   /** Drain and return every completed frame record since the last take(). */
   take(): FrameRecord[];
+  /** Presentations or GPU work still outside the drained records. */
+  hasPendingWork(): boolean;
   /** Whether the page saw a WebGPU device being requested with 'timestamp-query'. */
   timestampQueryRequested(): boolean;
   /** Start a new foreground admission interval after boot/settling (#6975). */
@@ -89,6 +101,21 @@ export interface FrameProbeHandle {
 }
 
 export const FRAME_PROBE_GLOBAL = '__ifc_lite_frame_probe__';
+
+/** Serialized by Playwright. A pending renderer must synchronously yield
+ * null so waitForFunction polls again (#13694). Once installed, run exactly
+ * one validation and report failure even if a different viewport took over. */
+export function prepareFramePipelines(): Promise<{ ready: boolean }> | null {
+  const host = globalThis as {
+    __ifc_lite_prepare_frame_pipelines__?: () => Promise<boolean>;
+    __ifc_lite_render_frame__?: () => unknown;
+  };
+  const prepare = host.__ifc_lite_prepare_frame_pipelines__;
+  // The viewport installs both hooks synchronously. Once it exposes frame
+  // stats, missing preparation is a contract failure, not a slow mount.
+  if (!prepare) return host.__ifc_lite_render_frame__ ? Promise.resolve({ ready: false }) : null;
+  return prepare().then(ready => ({ ready: ready && prepare === host.__ifc_lite_prepare_frame_pipelines__ }));
+}
 
 export function installFrameProbe(config: FrameProbeConfig): void {
   type Fn = (...args: unknown[]) => unknown;
@@ -101,6 +128,7 @@ export function installFrameProbe(config: FrameProbeConfig): void {
   let inCallback = false;
   const noUploads = (): UploadBreakdown => ({ vertex: 0, index: 0, uniform: 0, storage: 0, other: 0, texture: 0, writes: 0, largest: 0 });
   const outside = { submits: 0, writeBytes: 0, uploads: noUploads() };
+  let pendingWrites: BufferWrite[] = [];
   let workDoneQueue: { onSubmittedWorkDone(): Promise<void> } | null = null;
   let timestampQuery = false;
   let foregroundInterruptions = 0;
@@ -150,7 +178,16 @@ export function installFrameProbe(config: FrameProbeConfig): void {
     const bytes = typeof args[4] === 'number' ? args[4] * element
       : Math.max(0, (data?.byteLength ?? 0) - (typeof args[3] === 'number' ? args[3] : 0) * element);
     bump('writeBytes', bytes);
-    upload(bufferKind(args[0]), bytes);
+    const kind = bufferKind(args[0]);
+    upload(kind, bytes);
+    if (config.traceUploads) {
+      // Omit the probe and its patch wrapper. Keep callers above shared
+      // upload helpers too, even when the production bundle is minified.
+      const caller = new Error().stack?.split('\n').slice(3, 8).map(line => line.trim()).join('\n') || '(unknown)';
+      const label = (args[0] as { label?: string } | undefined)?.label ?? '';
+      const writes = inCallback && current ? current.bufferWrites! : pendingWrites;
+      writes.push({ kind, bytes, label, caller });
+    }
   });
   // Bytes per texel of the colour formats the viewer can write (as in the
   // renderer's render-target-bytes.ts); any other format counts the bytes passed.
@@ -194,6 +231,10 @@ export function installFrameProbe(config: FrameProbeConfig): void {
         ts, callbacks: 0, cbMs: 0, presents: 0, submits: 0, draws: 0, writeBytes: 0,
         outsideSubmits: outside.submits, outsideWriteBytes: outside.writeBytes, uploads: outside.uploads, workDoneMs: null,
       };
+      if (config.traceUploads) {
+        current.bufferWrites = pendingWrites;
+        pendingWrites = [];
+      }
       outside.uploads = noUploads();
       outside.submits = 0;
       outside.writeBytes = 0;
@@ -227,6 +268,8 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       for (const frame of out) if (frame.workDoneMs !== null && frame.workDoneMs < 0) frame.workDoneMs = null;
       return out;
     },
+    hasPendingWork: () => Boolean(current?.presents || current?.draws || current?.uploads.writes ||
+      current?.submits || current?.outsideSubmits || outside.uploads.writes || outside.submits),
     timestampQueryRequested: () => timestampQuery,
     beginForegroundGuard() {
       foregroundInterruptions = document.visibilityState === 'visible' && document.hasFocus() ? 0 : 1;

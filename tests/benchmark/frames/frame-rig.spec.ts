@@ -27,9 +27,9 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { BeginFrameDriver } from './begin-frame-driver.js';
-import { frameProbeInitScript } from './frame-probe.js';
+import { frameProbeInitScript, prepareFramePipelines } from './frame-probe.js';
 import { instanceDiagnosticsInitScript } from './instance-diagnostics.js';
-import { drivenFrameRows, FRAME_BUDGET_MS, type BrowserFramesRow, type DrivenFrame } from './frame-stats.js';
+import { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, type BrowserFramesRow, type DrivenFrame } from './frame-stats.js';
 import { readGpuHealth, type GpuHealth } from '../gpu-health.js';
 import { probeMetadataRenderTrace, waitForMetadataRenderReadiness, type LoadTraceProbe } from '../metadata-render-readiness.js';
 import { FRAME_FIXTURES, MAX_ATTEMPTS } from './frame-evidence.js';
@@ -40,6 +40,7 @@ const FIXTURES = FRAME_FIXTURES;
 const OUT = resolve(ROOT, process.env.FRAME_RIG_OUT ?? 'test-results/browser-frames.json');
 // Pair with DEBUG=pw:browser for browser/GPU-process stderr (#7655).
 const INSTANCE_DIAGNOSTICS = process.env.FRAME_INSTANCE_DIAGNOSTICS === '1';
+const TRACE_UPLOADS = INSTANCE_DIAGNOSTICS || process.env.FRAME_UPLOAD_TRACE === '1';
 const ORBIT_FRAMES = 120, INERTIA_FRAMES = 90, HOVER_FRAMES = 120, TAIL_FRAMES = 30, IDLE_FRAMES = 30;
 
 const rows: BrowserFramesRow[] = [];
@@ -51,6 +52,7 @@ interface FrameSample {
   fixture: string; attempt: number; completed: boolean; error: string | null;
   readiness: LoadTraceProbe | null; readinessError: string | null; pageErrors: string[]; gpuHealth: GpuHealth | null;
   instanceDiagnostics?: string;
+  quantizedReady?: boolean;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -78,19 +80,48 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
       page.on('crash', () => diagnosticEvents.push({ wallMs: Date.now(), kind: 'page-crash', text: 'Page crashed' }));
       await context.addInitScript({ content: instanceDiagnosticsInitScript() });
     }
-    await context.addInitScript({ content: frameProbeInitScript({ workDone: false }) });
+    await context.addInitScript({ content: frameProbeInitScript({ workDone: false, traceUploads: TRACE_UPLOADS }) });
     const driver = await BeginFrameDriver.attach(context, page);
 
     await driver.during(page.goto('/?perfTrace=1'));
     await driver.during(page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 60_000 }));
+    // #13694: racing initial fragments against pipeline validation sometimes
+    // forces a second upload at finalize. Prepare the empty viewport first.
+    // A negative result is terminal, never a reason to try another encoding.
+    const preparation = await driver.during(page.waitForFunction(prepareFramePipelines, undefined, { timeout: 60_000 }));
+    sample.quantizedReady = (await preparation.jsonValue())?.ready === true;
+    expect(sample.quantizedReady, 'quantized pipelines ready before file input').toBe(true);
     await driver.settle();
     await driver.calibrate();
 
+    const readyPage = page;
     // 1. Streaming load: from the file-input change through stream complete
     //    until the scene has rendered and gone idle (the whole J1 frame cost).
     const streamed = page.waitForEvent('console', { predicate: (m) => m.text().includes('Stream complete for'), timeout: 240_000 });
     const loading = Promise.all([page.locator('input[type="file"]').first().setInputFiles(file), streamed]);
-    const load = await driver.record({ until: loading, settleIdleFrames: IDLE_FRAMES });
+    // Both modes must include deferred uploads even if the stream goes idle
+    // first. Check the trace after streaming, before counting idle frames.
+    const load = await driver.record({
+      until: loading,
+      settleIdleFrames: IDLE_FRAMES,
+      settleReady: async () => {
+        const trace = await probeMetadataRenderTrace(readyPage);
+        if (trace?.invalid || trace?.failed.length) throw new Error(`Failed load trace: ${JSON.stringify(trace)}`);
+        return trace?.done.includes('scene.finalize') === true;
+      },
+    });
+
+    if (TRACE_UPLOADS) {
+      const finalize = await page.evaluate(() => {
+        const counters: { read(): Record<string, number> } | undefined = Reflect.get(globalThis, Symbol.for('ifc-lite.perf-counters'));
+        return Object.fromEntries(Object.entries(counters?.read() ?? {}).filter(([name]) => name.startsWith('render.finalize.')));
+      });
+      const path = `${OUT}.${fixture.name}.attempt-${attempt}.uploads.json`;
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify({
+        fixture: fixture.name, attempt, performanceEligible: false, finalize, ...uploadTrace(load),
+      }));
+    }
 
     // 2. Orbit: Home, settle, then a scripted left-drag and its inertia.
     for (const step of homeKey()) await driver.frame(step);
@@ -127,11 +158,8 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     // slow, which is the app's real behaviour on a slow device.
     expect(orbitFrames.filter((frame) => (frame.page?.presents ?? 0) > 0).length, 'orbit rendered frames').toBeGreaterThan(ORBIT_FRAMES / 8);
     expect(load.some((frame) => (frame.page?.presents ?? 0) > 0), 'streaming load rendered').toBe(true);
-    // Qualification is outside every recorded scenario: keep frame windows
-    // unchanged while refusing late parser/finalization failures or timeout.
-    const readyPage = page;
-    for (const completionMode of ['metadata-render', 'load-root'] as const) {
-      await driver.during(waitForMetadataRenderReadiness({
+    const waitForCompletion = (completionMode: 'metadata-render' | 'load-root') =>
+      waitForMetadataRenderReadiness({
         trace: () => probeMetadataRenderTrace(readyPage), logs: () => logs,
         canvasReady: () => readyPage.evaluate(() => {
           const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]');
@@ -139,7 +167,10 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
         }),
         now: () => performance.now(), pause: () => readyPage.waitForTimeout(50),
         timeoutMs: 120_000, completionMode,
-      }));
+      });
+    // Qualify metadata and the load root after gestures to catch late failures.
+    for (const mode of ['metadata-render', 'load-root'] as const) {
+      await driver.during(waitForCompletion(mode));
     }
     sample.completed = true;
   } catch (error) {
@@ -201,8 +232,9 @@ test.afterAll(async ({ browser }) => {
   writeFileSync(OUT, JSON.stringify({
     family: 'browser-frames',
     rig: 'deterministic-begin-frame',
-    schema: 2,
+    schema: 3,
     ...(INSTANCE_DIAGNOSTICS ? { instanceDiagnostics: true, performanceEligible: false } : {}),
+    ...(TRACE_UPLOADS ? { uploadTrace: true, performanceEligible: false } : {}),
     frameBudgetMs: FRAME_BUDGET_MS,
     browser: `chrome-headless-shell ${browser.version()}`,
     gpuTime: 'excluded: WebGPU runs on SwiftShader (CPU rasteriser); no metric here measures GPU execution',

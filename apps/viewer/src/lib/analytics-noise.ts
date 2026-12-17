@@ -203,7 +203,10 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 //
 // EVERY entry of `$exception_list` must be one of these failures, unlike the
 // other arms: an AggregateError or `cause` chain that also carries a production
-// chunk failure, or an error of ours, is not wholly local and has to survive.
+// chunk failure, or an error of ours, is not wholly local, so this arm leaves
+// it alone. The arms below keep their any-entry rule: an entry one of them
+// matches (a frameless `Script error.`, say) drops the event whatever else it
+// carries, with or without a loopback entry beside it.
 //
 // Whole value: one engine or loader sentence, then exactly one URL that must
 // parse with a loopback hostname, so `localhost.example.com` stays. IDENTITY is

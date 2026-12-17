@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/ifc-lite-bridge-overlays.ts",
+  "mutation": "tests/evidence/geometry-bridge-overlays/retain-trapped-api.oracle.patch",
+  "test": "packages/geometry/src/ifc-lite-bridge.test.ts",
+  "why": "A grid parse trap must release the failed API before a subsequent init can rebuild the bridge (#13378)."
+}

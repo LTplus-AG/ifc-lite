@@ -1,0 +1,13 @@
+--- a/packages/geometry/src/ifc-lite-bridge-overlays.ts
++++ b/packages/geometry/src/ifc-lite-bridge-overlays.ts
+@@ -95,9 +95,9 @@
+         operation: 'parseGridLines',
+         data: { contentLength: content.length },
+       });
+       if (this.isWasmRuntimeError(error)) {
+-        throw error;
++        this.recordWasmRuntimeTrap();
+       }
+       throw error;
+     }
+   }

@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/native_memory_probe/products.rs
++++ b/rust/processing/examples/native_memory_probe/products.rs
+@@ -37,7 +37,7 @@
+         }
+         self.meshes += meshes.len();
+         self.array_bytes += bytes;
+-        self.largest_batch_bytes = self.array_bytes;
++        self.largest_batch_bytes = self.largest_batch_bytes.max(bytes);
+         self.batches += 1;
+     }
+ }

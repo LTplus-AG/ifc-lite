@@ -181,3 +181,29 @@ it('#7040 refuses a denied later concrete property target before any earlier wri
   assertSceneUnchanged(before);
   assert.deepEqual(await preflightWorkflow(run, { ...doc, capabilities: [...doc.capabilities, 'model.mutate:Pset_B'] }, {}, viewerFlowFeatures(true)), {});
 });
+
+it('rejects sparse document result mappings and malformed document templates in report.buildDocument preflight', async () => {
+  const sparseMappings = Array(1);
+  const docWith = (config: unknown): FlowDocument => ({
+    flowVersion: 2,
+    id: 'doc-preflight',
+    name: 'Report document preflight',
+    capabilities: ['storage.write:documents'],
+    nodes: [{ id: 'doc', type: 'report.buildDocument', params: { config } }],
+    edges: [],
+    inputs: [],
+    outputs: [],
+  });
+  await assert.rejects(
+    preflightWorkflow(run, docWith({ mappings: sparseMappings }), {}, viewerFlowFeatures(true)),
+    /Invalid document result mappings/,
+  );
+  await assert.rejects(
+    preflightWorkflow(run, docWith({ mappings: [{ blockId: 'b1', jobId: 'j1', resultId: 123 }] }), {}, viewerFlowFeatures(true)),
+    /Invalid document result mappings/,
+  );
+  await assert.rejects(
+    preflightWorkflow(run, docWith({ template: { version: 999 } }), {}, viewerFlowFeatures(true)),
+    /document version 999/,
+  );
+});

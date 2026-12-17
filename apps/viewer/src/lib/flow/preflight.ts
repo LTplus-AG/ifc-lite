@@ -6,7 +6,6 @@ import { checkAvailability, validateFlowWiring, type FlowDocument, type HostFeat
 import { parseCapabilities, parseCapability, hasCapability, type Capability } from '@ifc-lite/extensions';
 import { isModelSelector, parseTagRules } from '@ifc-lite/flow-nodes';
 import { validateReportDocumentTemplate, type DocumentMappingJob, type DocumentResultMapping } from '@/lib/document/build-report-document';
-import type { DocumentSpec } from '@/lib/document/types';
 import { validateFileSlots } from './file-values';
 import { jobsWithFiles, prepareCheck, readHistorical, historicalJobId } from './check-resources';
 import type { WorkflowRun } from './run-session';
@@ -33,6 +32,20 @@ export function isAutomationGraph(doc: FlowDocument): boolean {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function parseDocumentResultMappings(value: unknown): DocumentResultMapping[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: DocumentResultMapping[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const m = value[i];
+    if (!isRecord(m) || typeof m.blockId !== 'string' || typeof m.jobId !== 'string'
+      || (m.resultId !== undefined && typeof m.resultId !== 'string')) {
+      return null;
+    }
+    out.push({ blockId: m.blockId, jobId: m.jobId, ...(m.resultId !== undefined ? { resultId: m.resultId } : {}) });
+  }
+  return out;
+}
 
 /**
  * Validate every selected definition and capability before side effects.
@@ -164,14 +177,14 @@ export async function preflightWorkflow(
     const config = params(node).config;
     if (config === undefined) continue;
     if (!isRecord(config)) throw new Error('Invalid report document configuration');
-    if (config.mappings !== undefined && (!Array.isArray(config.mappings) || !config.mappings.every((m: unknown) => isRecord(m)
-      && typeof m.blockId === 'string' && typeof m.jobId === 'string' && (m.resultId === undefined || typeof m.resultId === 'string')))) throw new Error('Invalid document result mappings');
+    const mappings = config.mappings === undefined ? [] : parseDocumentResultMappings(config.mappings);
+    if (!mappings) throw new Error('Invalid document result mappings');
     if (config.template !== undefined) {
       if (!isRecord(config.template)) throw new Error('Invalid native document template');
       const ancestors = withUpstream(doc, [node.id]);
       ancestors.delete(node.id);
       const documentJobs = [...ancestors].flatMap((id) => jobsByNode.get(id) ?? []);
-      const errors = validateReportDocumentTemplate(config.template as unknown as DocumentSpec, (config.mappings ?? []) as DocumentResultMapping[], documentJobs);
+      const errors = validateReportDocumentTemplate(config.template, mappings, documentJobs);
       if (errors.length) throw new Error(errors.join('; '));
     }
   }

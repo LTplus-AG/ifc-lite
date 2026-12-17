@@ -860,6 +860,36 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     currentUrl: 'https://www.ifclite.com/viewer/',
   },
   {
+    // A protocol-relative production URL is not part of a chunk id either.
+    label: 'ChunkLoadError whose id would absorb a protocol-relative URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 from //cdn.example.com/7.js, retry failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError whose id would absorb a protocol-relative URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk 7 from //cdn.example.com/7.css, retry failed.\n(error: http://localhost/7.css)',
+  },
+  {
+    // Neither a colon nor a URL: only the sentence guard keeps this.
+    label: 'ChunkLoadError whose id would run across an earlier failed sentence (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed. retry failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    // `new URL()` drops a trailing NUL, but the loader never wrote one.
+    label: 'CSS preload of a loopback URL with a control character (#13983 review)',
+    type: 'Error',
+    value: 'Unable to preload CSS for http://localhost/a.css\u0000',
+  },
+  {
+    // `new URL()` removes a tab anywhere, which would make this host loopback.
+    label: 'WebKit module failure on a page URL with a control character (#13983 review)',
+    type: 'TypeError',
+    value: 'Importing a module script failed.',
+    currentUrl: 'http://local\thost:5173/',
+  },
+  {
     // A production failure earlier on the line is not part of a chunk id.
     label: 'ChunkLoadError whose id would absorb an earlier production failure (#13983 review)',
     type: 'ChunkLoadError',

@@ -225,13 +225,18 @@ interface LoopbackChunkArm {
 }
 
 const CHUNK_URL = '(\\S{1,2048})';
+// Whitespace and control characters, which `new URL()` strips or skips: a URL
+// or chunk id carrying one is not what the loader wrote.
+const INVISIBLE = '\\s\\x00-\\x1f\\x7f-\\x9f';
 // A webpack chunk id is a number or a chunk NAME, and names may contain
 // spaces. So it may not swallow a line, a URL or an earlier failure ahead of
-// the one webpack wrote, its characters are visible and colon-free (no control
-// character, line break or `scheme:`), joined only by plain spaces, and it
-// never runs across a ` failed.` that ends a sentence.
-const CHUNK_CHAR = '[^\\s\\x00-\\x1f\\x7f-\\x9f:]';
-const CHUNK_ID = `${CHUNK_CHAR}(?:(?:(?! failed\\.[ \\n])(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
+// the one webpack wrote, its characters are visible and colon-free (no line
+// break or `scheme:`), joined only by plain spaces, and it never holds a `//`
+// or runs across a ` failed.` that ends a sentence. Every position but the
+// last is guarded; neither can start at the last, which precedes ` failed.`.
+const CHUNK_CHAR = `[^${INVISIBLE}:]`;
+const CHUNK_GUARD = '(?!//| failed\\.[ \\n])';
+const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
 
 const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
@@ -273,8 +278,9 @@ const hasBalancedParentheses = (text: string): boolean => {
 };
 
 // An explicit `http(s)://` authority: `https:localhost/app.css` parses alone
-// with a loopback host, but a browser resolves it against the page.
-const HTTP_AUTHORITY = /^https?:\/\/(?![/\\])/i;
+// with a loopback host, but a browser resolves it against the page. Visible
+// characters only, for the page URL too: `new URL()` would drop the rest.
+const HTTP_AUTHORITY = new RegExp(`^https?://(?![/\\\\])[^${INVISIBLE}]+$`, 'i');
 
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
   if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;

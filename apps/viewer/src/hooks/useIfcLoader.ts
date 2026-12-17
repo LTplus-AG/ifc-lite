@@ -1321,7 +1321,8 @@ export function useIfcLoader() {
       geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); configureOutOfCore(geometryProcessor, { primary: target.kind === 'primary', retry: isResourceRetryLoad || options?.tierOverride !== undefined, isCurrent }); // out-of-core incl. its PostHog ramp, for this load's pool only
       if (streamingFileOoc) { geometryProcessor.outOfCore = true; geometryProcessor.globalInstancing = false; } // a streamed load read no whole file: keep the arm it streamed under
       loadStage = 'engine-init';
-      const willUseWorkerPool = geometryKernel.kind === 'exact' && loadedBufferByteLength >= ADAPTIVE_SYNC_THRESHOLD_BYTES
+      // Preserve the File-based prewarm threshold. Charge private copies for the unwrapped source.
+      const willUseWorkerPool = geometryKernel.kind === 'exact' && fileSize >= ADAPTIVE_SYNC_THRESHOLD_BYTES
         && canRunWorkerPool(loadedBufferByteLength);
       // Fetch load-only parser code beside the engine. A failed chunk load
       // still leaves the main-thread parser available for this request.

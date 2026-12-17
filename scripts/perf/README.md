@@ -21,8 +21,8 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
 **Verdict: shipped.**
 
 - **Output:** byte-identical to base.
-- **Large models:** faster at the Holter Tower scale, measured on the final
-  code, generation checks and ownership-scoped release included.
+- **Large models:** faster at the Holter Tower scale. Re-measured on the
+  final code; PR #14027 names the revision.
 - **Mid-size models:** neutral within noise.
 - **Measurements:** the main-thread Node A/B and its numbers are in PR #14027.
 
@@ -43,17 +43,16 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
   - **What works:** compare `contentGeneration()`, the production model's
     source epoch, before each batch, and on any change copy per call, exactly
     as base did.
-- **Release before the last event, but only your own load.** A generator's
-  `finally` only runs when the consumer resumes it, so release the held file
-  before yielding `complete`. `clearPrePassCache` drops whatever load is
-  installed, though, whoever installed it: a newer stream, or a direct
-  `getApi()` caller. Clear only while the generation still equals the one read
-  after your own pre-pass. A JS count of running streams cannot see direct
-  callers, and an abandoned iterator never leaves it.
-- **A stream that fell back is base, cleanup included.** Per-call batches can
-  build an index lazily without moving the generation, so a stream that copied
-  per call must clear unconditionally from `finally`, as before, or the next
-  stream meshes its own bytes against that index.
+- **Release only what you own, and only the file.** A generator's `finally`
+  only runs when the consumer resumes it, so hand the held file back before
+  yielding `complete`, and only while the generation is still your own.
+  Clearing the whole pre-pass cache there instead broke other loads on the
+  same `IfcAPI`: a newer stream lost its finishes, and a stream of the same
+  model lost the finishes it was meshing against. Skipping the clear because
+  the generation moved left a foreign index behind for an older stream.
+  - **What works:** `releaseSourceBytes()` drops the file alone. The
+    `clearPrePassCache()` stays in `finally`, unconditional and at the same
+    points as before.
 
 ## Local STEP streaming (#13165)
 

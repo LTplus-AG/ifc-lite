@@ -69,3 +69,44 @@ fn content_generation_moves_on_every_replace_or_clear_and_never_on_a_batch() {
     moved(&api, seen, "clearPrePassCache");
     assert_eq!(mesh_from_source(&api), 0, "a cleared source meshes nothing, which is what the stream must detect");
 }
+
+fn mesh_with_data(api: &IfcAPI) -> usize {
+    api.process_geometry_batch(
+        COLUMN_IFC.as_bytes(), &column_job(), 1.0, 0.0, 0.0, 0.0, false,
+        &[], &[], &[], &[], &[], None, None, None, None,
+    ).len()
+}
+
+/// The real entity index of `COLUMN_IFC`: id, start and length of every record.
+fn column_index() -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let (mut ids, mut starts, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
+    let mut offset = 0;
+    for line in COLUMN_IFC.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix('#') {
+            let id = rest[..rest.find('=').expect("record")].parse().expect("id");
+            ids.push(id);
+            starts.push(offset as u32);
+            lengths.push((line.find(';').expect("semicolon") + 1) as u32);
+        }
+        offset += line.len();
+    }
+    (ids, starts, lengths)
+}
+
+#[test]
+fn release_source_bytes_drops_only_the_held_file() {
+    let api = IfcAPI::new();
+    api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let (ids, starts, lengths) = column_index();
+    api.set_entity_index(&ids, &starts, &lengths).expect("matching columns");
+    assert_eq!(mesh_with_data(&api), 1, "the installed index resolves the column");
+    let seen = api.content_generation();
+
+    api.release_source_bytes();
+
+    // Every derived clear (index, finishes) moves the generation, so an
+    // unchanged one shows the release touched nothing but the file.
+    assert_eq!(api.content_generation(), seen, "the owner's release clears nothing derived");
+    assert_eq!(mesh_from_source(&api), 0, "the held file is gone");
+    assert_eq!(mesh_with_data(&api), 1, "a data-taking batch still meshes against the kept index");
+}

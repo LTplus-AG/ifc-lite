@@ -264,7 +264,8 @@ export class IfcAPI {
      * A number that changes whenever this instance's installed content is
      * replaced or cleared: `setSourceBytes`, any pre-pass or entity-index
      * install, an out-of-core session start and `clearPrePassCache`. It never
-     * changes during a batch (#13914). A caller that holds a source across
+     * changes during a batch, nor on `releaseSourceBytes`, which only the
+     * current holder calls (#13914). A caller that holds a source across
      * yields compares it before each `*FromSource` batch, and falls back to the
      * `data`-taking batch when someone else changed the content in between.
      */
@@ -463,6 +464,16 @@ export class IfcAPI {
      * there). Flat indices preserve source order through this proper rotation.
      */
     processGeometryBatch(data: Uint8Array | number[], jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): MeshCollection;
+    /**
+     * Drop only the file held by [`IfcAPI::set_source_bytes`] (#13914).
+     *
+     * The index, style finishes, diagnostics and `contentGeneration` stay as
+     * they are, so a `data`-taking batch of another load still meshes against
+     * them exactly as before. A holder calls it after its last `*FromSource`
+     * batch, and only while `contentGeneration` still shows its own install.
+     * `clearPrePassCache` drops the file too, together with everything else.
+     */
+    releaseSourceBytes(): void;
     /**
      * Resolve styled-item spans against the installed source and entity index.
      */
@@ -2076,6 +2087,7 @@ export interface InitOutput {
     readonly ifcapi_processGeometryBatchPartitionedFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number) => number;
     readonly ifcapi_processGeometryBatchPartitionedSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
     readonly ifcapi_processGeometryBatchSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
+    readonly ifcapi_releaseSourceBytes: (a: number) => void;
     readonly ifcapi_resolveStyledItemsShard: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_resolveStyledItemsShardFromSource: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;

@@ -122,25 +122,21 @@ export async function* processStreamingBytes(
   // calls keeps the per-batch copy.
   let held = typeof api.setSourceBytes === 'function'
     && typeof api.processGeometryBatchFromSource === 'function'
-    && typeof api.contentGeneration === 'function';
-  // Copying per call is the behaviour before #13914, cleanup included: its
-  // batches may build an index lazily, and only the unconditional clear from
-  // `finally` removes it.
-  let copying = !held;
-  // The content generation right after this stream's pre-pass; NaN until then.
+    && typeof api.contentGeneration === 'function'
+    && typeof api.releaseSourceBytes === 'function';
+  // The content generation right after this stream's pre-pass.
   let generation = Number.NaN;
-  // Releases the pre-pass cache, and with it the held file, at most once. A
-  // stream that held its file throughout releases right before `complete`, so a
-  // consumer that stops reading there does not keep the file, and otherwise
-  // from `finally`. It clears only while the generation is still its own: once
-  // it moved, another load, stream or direct `getApi()` caller replaced or
-  // cleared the content, and what is installed now is theirs.
-  let released = false;
-  const release = (beforeComplete: boolean) => {
-    if (released || (beforeComplete && copying)) return;
-    released = true;
-    if (copying || Number.isNaN(generation) || api.contentGeneration() === generation) api.clearPrePassCache?.();
+  // Hand back the held file before `complete`, so a consumer that stops reading
+  // there does not keep it. Only the file: the index and finishes stay until
+  // `finally`, exactly as before, because another load may be meshing against
+  // them. And only while the generation is still this stream's own; otherwise
+  // what is installed now belongs to someone else.
+  const releaseHeldFile = () => {
+    if (held && api.contentGeneration() === generation) api.releaseSourceBytes();
+    held = false;
   };
+  // try/finally releases the pre-pass cache on every exit: metadata setup throw,
+  // totalJobs===0 early return, a streaming throw, or consumer abandonment.
   try {
     if (held) api.setSourceBytes(buffer);
     const prePass = buildPrePassWithFinishes(api, buffer);
@@ -160,7 +156,7 @@ export async function* processStreamingBytes(
         coordinateHandler.getFinalCoordinateInfo(),
         buildingRotation,
       );
-      release(true);
+      releaseHeldFile();
       yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omitted };
       return;
     }
@@ -178,7 +174,7 @@ export async function* processStreamingBytes(
       // Whoever replaced or cleared this IfcAPI's content across a yield (another
       // load, or a caller of `getApi()`) also replaced or dropped the held file,
       // and its index: copy per batch from here on, exactly as before #13914.
-      if (held && api.contentGeneration() !== generation) { held = false; copying = true; }
+      if (held && api.contentGeneration() !== generation) held = false;
       // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
       // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
       if (gpuParametric) configureGpuParametric(api, gpuParametric);
@@ -209,10 +205,10 @@ export async function* processStreamingBytes(
       coordinateHandler.getFinalCoordinateInfo(),
       buildingRotation,
     );
-    release(true);
+    releaseHeldFile();
     yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
   } finally {
-    release(false);
+    api.clearPrePassCache?.();
   }
 }
 

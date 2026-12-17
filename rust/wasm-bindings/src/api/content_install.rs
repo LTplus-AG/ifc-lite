@@ -11,7 +11,8 @@ impl IfcAPI {
     /// A number that changes whenever this instance's installed content is
     /// replaced or cleared: `setSourceBytes`, any pre-pass or entity-index
     /// install, an out-of-core session start and `clearPrePassCache`. It never
-    /// changes during a batch (#13914). A caller that holds a source across
+    /// changes during a batch, nor on `releaseSourceBytes`, which only the
+    /// current holder calls (#13914). A caller that holds a source across
     /// yields compares it before each `*FromSource` batch, and falls back to the
     /// `data`-taking batch when someone else changed the content in between.
     #[wasm_bindgen(js_name = contentGeneration)]

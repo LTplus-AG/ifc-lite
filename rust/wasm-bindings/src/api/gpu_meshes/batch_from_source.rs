@@ -70,6 +70,18 @@ impl IfcAPI {
         *slot = Some(std::sync::Arc::new(data));
     }
 
+    /// Drop only the file held by [`IfcAPI::set_source_bytes`] (#13914).
+    ///
+    /// The index, style finishes, diagnostics and `contentGeneration` stay as
+    /// they are, so a `data`-taking batch of another load still meshes against
+    /// them exactly as before. A holder calls it after its last `*FromSource`
+    /// batch, and only while `contentGeneration` still shows its own install.
+    /// `clearPrePassCache` drops the file too, together with everything else.
+    #[wasm_bindgen(js_name = releaseSourceBytes)]
+    pub fn release_source_bytes(&self) {
+        super::super::content_lifetime::discard(&self.content.cached_source_bytes);
+    }
+
     /// Like [`IfcAPI::process_geometry_batch`] but reads the source bytes held by
     /// [`IfcAPI::set_source_bytes`] instead of taking `data`. Byte-for-byte
     /// identical output — it delegates to the legacy twin with the held slice.

@@ -1425,3 +1425,103 @@ fn index_replacement_invalidates_unit_scales_styled_items_and_site_placements_13
         }
     }
 }
+
+#[test]
+fn injected_override_does_not_bypass_invalid_or_duplicate_spans_13690() {
+    const CONTENT: &str = concat!(
+        "#1=IFCWALL('w',$,'Wall',$,$,$,$,$,$);\n",
+        "#1=IFCBEAM('b',$,'Beam',$,$,$,$,$,$);\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, wall_s, wall_e) = scanner.next_entity().unwrap();
+    let (_, _, beam_s, beam_e) = scanner.next_entity().unwrap();
+
+    // Synthesize an override (IfcSlab) installed for indexed id #1 and for
+    // cache-only authored id #104 (absent from the index).
+    const OVERRIDE_SRC: &str = "#1=IFCSLAB('s',$,'Override',$,$,$,$,$,$);#104=IFCCOLUMN('c',$,'Authored',$,$,$,$,$,$);";
+    let mut donor = EntityDecoder::new(OVERRIDE_SRC);
+    let slab_override = donor.decode_by_id(1).unwrap();
+    let authored_override = donor.decode_by_id(104).unwrap();
+    let mut injected = FxHashMap::default();
+    injected.insert(1, Arc::new(slab_override));
+    injected.insert(104, Arc::new(authored_override));
+
+    // Indexed decoder: invalid spans reject, earlier duplicate reads its own
+    // record without overwriting the override, and cache-only (0, 0) resolves.
+    let mut indexed = EntityDecoder::with_index(CONTENT, build_entity_index(CONTENT));
+    indexed.inject_shared_cache(&injected);
+
+    assert!(
+        indexed.decode_at_with_id(1, usize::MAX, usize::MAX).is_err(),
+        "decode_at_with_id must reject invalid spans even when an override is installed"
+    );
+    assert!(
+        indexed.decode_and_cache(1, usize::MAX, usize::MAX).is_err(),
+        "decode_and_cache must reject invalid spans even when an override is installed"
+    );
+    assert!(
+        indexed.decode_at_with_id(1, 0, 0).is_err(),
+        "indexed id with override must not treat synthetic (0, 0) as a hit"
+    );
+    assert_eq!(
+        indexed.decode_at_with_id(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall,
+        "decode_at_with_id on earlier duplicate span must read its own record"
+    );
+    assert_eq!(
+        indexed.decode_and_cache(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall,
+        "decode_and_cache on earlier duplicate span must read its own record"
+    );
+    assert_eq!(
+        indexed.decode_by_id(1).unwrap().ifc_type,
+        IfcType::IfcSlab,
+        "explicit duplicate reads must preserve the injected override for decode_by_id"
+    );
+    assert_eq!(
+        indexed.decode_at_with_id(1, beam_s, beam_e).unwrap().ifc_type,
+        IfcType::IfcSlab,
+        "canonical span lookup reuses the injected pre-warmed entry"
+    );
+    assert_eq!(
+        indexed.decode_at_with_id(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "cache-only authored id resolves through synthetic (0, 0) span"
+    );
+    assert_eq!(
+        indexed.decode_and_cache(104, 0, 0).unwrap().ifc_type,
+        IfcType::IfcColumn,
+        "decode_and_cache resolves cache-only authored id through synthetic (0, 0) span"
+    );
+
+    // Unindexed decoder: same invalid-span refusal and explicit-span reading.
+    let mut unindexed = EntityDecoder::new(CONTENT);
+    unindexed.inject_shared_cache(&injected);
+    assert!(unindexed.decode_at_with_id(1, usize::MAX, usize::MAX).is_err());
+    assert!(unindexed.decode_and_cache(1, usize::MAX, usize::MAX).is_err());
+    assert_eq!(
+        unindexed.decode_at_with_id(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall
+    );
+    assert_eq!(
+        unindexed.decode_and_cache(1, wall_s, wall_e).unwrap().ifc_type,
+        IfcType::IfcWall
+    );
+    assert_eq!(unindexed.decode_at_with_id(104, 0, 0).unwrap().ifc_type, IfcType::IfcColumn);
+    assert_eq!(unindexed.decode_by_id(1).unwrap().ifc_type, IfcType::IfcSlab);
+
+    // Malformed index entry matching the requested span must still be refused
+    // even when an injected override is installed for that id (#4697).
+    let mut bad_index = EntityIndex::default();
+    bad_index.insert(1, (0, CONTENT.len() + 1));
+    let mut bad_indexed = EntityDecoder::with_index(CONTENT, bad_index);
+    bad_indexed.inject_shared_cache(&injected);
+    assert!(
+        bad_indexed.decode_at_with_id(1, 0, CONTENT.len() + 1).is_err(),
+        "decode_at_with_id must refuse an out-of-bounds span even if it matches the index"
+    );
+    assert!(
+        bad_indexed.decode_and_cache(1, 0, CONTENT.len() + 1).is_err(),
+        "decode_and_cache must refuse an out-of-bounds span even if it matches the index"
+    );
+}

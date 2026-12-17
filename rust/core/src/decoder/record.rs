@@ -31,13 +31,24 @@ impl EntityDecoder<'_> {
         let Some(index) = self.entity_index.as_ref() else {
             return self.decode_at_with_id_unindexed(id, start, end);
         };
-        let is_injected = self
-            .cache_provenance
-            .as_deref()
-            .is_some_and(|prov| prov.injected_ids.contains(&id));
         match self.cache.entry(id) {
             Entry::Occupied(entry) => {
-                if is_injected || index.lookup(id) == Some((start, end)) {
+                let canonical = index.lookup(id);
+                // Serve from cache only when `(start, end)` is an in-bounds
+                // non-empty span matching the canonical indexed span, or when
+                // a cache-only authored override (absent from `entity_index`)
+                // is queried with the synthetic empty span `(0, 0)`. Invalid
+                // spans (including malformed index entries) and earlier
+                // duplicate spans always parse their explicit byte range.
+                if (start < end && end <= self.content.len() && canonical == Some((start, end)))
+                    || (canonical.is_none()
+                        && start == 0
+                        && end == 0
+                        && self
+                            .cache_provenance
+                            .as_deref()
+                            .is_some_and(|prov| prov.injected_ids.contains(&id)))
+                {
                     return Ok(entry.get().as_ref().clone());
                 }
                 // Cached entry came from another span (canonical duplicate or
@@ -87,7 +98,9 @@ impl EntityDecoder<'_> {
         end: usize,
     ) -> Result<DecodedEntity> {
         if let Some(entity_arc) = self.cache.get(&id) {
-            if self.is_injected_override(id) || self.unverified_span(id) == Some((start, end)) {
+            if self.unverified_span(id) == Some((start, end))
+                || (start == 0 && end == 0 && self.is_injected_override(id))
+            {
                 return Ok(entity_arc.as_ref().clone());
             }
         }

@@ -182,10 +182,15 @@ impl EntityDecoder<'_> {
     ) -> Result<Arc<DecodedEntity>> {
         if let Some(arc) = self.cache.get(&id) {
             let span_matches = if let Some(index) = self.entity_index.as_ref() {
-                self.is_injected_override(id) || index.lookup(id) == Some((start, end))
+                let canonical = index.lookup(id);
+                (start < end && end <= self.content.len() && canonical == Some((start, end)))
+                    || (canonical.is_none()
+                        && start == 0
+                        && end == 0
+                        && self.is_injected_override(id))
             } else {
-                self.is_injected_override(id)
-                    || self.unverified_span(id) == Some((start, end))
+                self.unverified_span(id) == Some((start, end))
+                    || (start == 0 && end == 0 && self.is_injected_override(id))
             };
             if span_matches {
                 return Ok(Arc::clone(arc));

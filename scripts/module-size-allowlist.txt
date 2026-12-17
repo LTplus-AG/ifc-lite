@@ -64,7 +64,6 @@
    578 apps/viewer/src/components/viewer/SearchInline.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
-   880 apps/viewer/src/components/viewer/useMouseControls.ts
   1480 apps/viewer/src/components/viewer/Viewport.tsx
    846 apps/viewer/src/components/viewer/ViewportContainer.tsx
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts

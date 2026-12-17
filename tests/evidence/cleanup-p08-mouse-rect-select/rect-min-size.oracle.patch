@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/mouseControlHelpers.ts
++++ b/apps/viewer/src/components/viewer/mouseControlHelpers.ts
+@@ -170,5 +170,5 @@
+   const rectSize = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+   // Nor ids through a capture's frame (#9137): the selection stays as it is.
+-  if (!refuseCaptureHeldPick(renderer)) {
++  if (rectSize >= 4 && !refuseCaptureHeldPick(renderer)) {
+     // pickRect can reject on WebGPU validation / device-loss paths — swallow
+     // the error so the pointer event doesn't surface an unhandled rejection.

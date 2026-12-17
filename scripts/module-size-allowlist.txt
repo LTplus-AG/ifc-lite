@@ -55,7 +55,7 @@
 # stays a note, and so does slack left on a row this change only lowered.
   1317 apps/viewer/src/components/mcp/McpLanding.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
-   939 apps/viewer/src/components/viewer/DataConnector.tsx
+   450 apps/viewer/src/components/viewer/DataConnector.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    711 apps/viewer/src/components/viewer/HierarchyPanel.tsx
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx

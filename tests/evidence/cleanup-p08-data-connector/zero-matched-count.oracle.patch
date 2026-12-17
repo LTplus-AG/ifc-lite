@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/viewer/data-connector-helpers.ts
++++ b/apps/viewer/src/components/viewer/data-connector-helpers.ts
+@@ -133,3 +133,3 @@
+   if (!matchResults) return null;
+-  const matched = 0;
++  const matched = matchResults.filter((r) => r.matchedEntityIds.length > 0).length;
+   const unmatched = matchResults.filter((r) => r.matchedEntityIds.length === 0).length;

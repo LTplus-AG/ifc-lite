@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The #13380 DataConnector extraction must keep computing matched entity counts in computeMatchStats for status alerts and the footer import CTA.",
+  "key": "apps/viewer/src/components/viewer/data-connector-helpers.ts",
+  "mutation": "tests/evidence/cleanup-p08-data-connector/zero-matched-count.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/DataConnector.preview.test.tsx"
+}

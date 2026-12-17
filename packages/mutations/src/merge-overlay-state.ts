@@ -62,6 +62,12 @@ function changedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Set
   for (const [id, rows] of state.detachedSets) {
     for (const row of rows.values()) if (row.kind === kind) result.add(id + ':' + row.name);
   }
+  // Redo restores the whole matching set snapshot, including its detach
+  // masks. An undone selector still owns that target in the merged journal.
+  const detach = property ? 'DETACH_PROPERTY_SET' : 'DETACH_QUANTITY_SET';
+  for (const row of state.mutationHistory) {
+    if (row.type === detach && row.psetName !== undefined) result.add(row.entityId + ':' + row.psetName);
+  }
   for (const [id, sets] of property ? state.newPsets : state.newQsets) {
     for (const name of sets.keys()) result.add(id + ':' + name);
   }

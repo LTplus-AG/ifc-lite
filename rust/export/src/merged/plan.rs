@@ -162,7 +162,9 @@ pub fn resolve_included(
         }
         Some(roots) => {
             let mut keep: HashSet<u32> = HashSet::new();
-            let mut stack: Vec<u32> = roots.clone();
+            // Missing selection roots emit nothing. Only actual records and their
+            // references (including dangling ones) need space in the merged output.
+            let mut stack: Vec<u32> = roots.iter().copied().filter(|id| index.line_of.contains_key(id)).collect();
             let mut refs = Vec::new();
             while let Some(id) = stack.pop() {
                 if !keep.insert(id) {

@@ -173,6 +173,35 @@ fn zero_ids_do_not_reuse_the_previous_models_last_id() {
 }
 
 #[test]
+fn missing_selection_roots_leave_the_last_id_available_14047() {
+    use crate::{export_merged_models, MergedModel, MergedOptions, UnitReconciliation};
+    let first = step_model("#4294967294=IFCCARTESIANPOINT((0.,0.,0.));");
+    let middle = step_model("#1=IFCCARTESIANPOINT((1.,0.,0.));");
+    let last = step_model("#1=IFCCARTESIANPOINT((2.,0.,0.));");
+    for drop_empty_containers in [false, true] {
+        let opts = MergedOptions {
+            drop_empty_containers,
+            unit_reconciliation: UnitReconciliation::AssumeShared,
+            ..Default::default()
+        };
+        for missing in [0, 42] {
+            let models = [
+                MergedModel { content: first.as_bytes(), id: "a".into(), included: None },
+                MergedModel { content: middle.as_bytes(), id: "b".into(), included: Some(vec![missing]) },
+                MergedModel { content: last.as_bytes(), id: "c".into(), included: None },
+            ];
+            let (out, stats) = export_merged_models(&models, &opts);
+            assert_eq!(stats.unmerged_model_count, 0, "{out}");
+            assert_eq!(stats.written, 2);
+            assert_eq!(entity_rows(&out), [
+                ("4294967294", "IFCCARTESIANPOINT((0.,0.,0.));"),
+                ("4294967295", "IFCCARTESIANPOINT((2.,0.,0.));"),
+            ]);
+        }
+    }
+}
+
+#[test]
 fn dangling_zero_ref_and_zero_model_after_dangling_ref_stay_disjoint() {
     use crate::{export_merged_models, MergedModel, MergedOptions, UnitReconciliation};
     let opts = MergedOptions {

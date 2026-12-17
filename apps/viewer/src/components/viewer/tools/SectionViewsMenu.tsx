@@ -9,9 +9,12 @@
  * delete. The same list the Drawing panel's header menu shows.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type KeyboardEvent } from 'react';
 import { Bookmark, ChevronDown, Pencil, Trash2 } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useLiveTestId } from './SectionBarMeasure';
 import { useViewerStore } from '@/store';
@@ -25,7 +28,19 @@ import {
   useSavedSectionCuts,
 } from '@/store/savedSectionCutsStore';
 
-const ICON_BUTTON = 'rounded-sm p-1 text-muted-foreground hover:text-foreground';
+const ICON_BUTTON = 'h-6 w-6 shrink-0 rounded-sm text-muted-foreground hover:text-foreground [&_svg]:size-3';
+const NAME_FIELD = 'h-6 min-w-0 flex-1 rounded-sm border-border bg-background px-1.5 py-0.5 text-xs text-foreground';
+
+function handleNameKey(event: KeyboardEvent<HTMLInputElement>, commit: () => void, cancel?: () => void) {
+  event.stopPropagation();
+  if (event.nativeEvent.isComposing) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    commit();
+  } else if (event.key === 'Escape') {
+    cancel?.();
+  }
+}
 
 export function SectionViewsMenu({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation();
@@ -52,38 +67,42 @@ export function SectionViewsMenu({ compact = false }: { compact?: boolean }) {
   return (
     <HudPopover open={open} onOpenChange={setOpen}>
       <HudPopoverTrigger asChild>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           title={t('sectionPlanes.views.title')}
           aria-label={t('sectionPlanes.views.label')}
           data-testid={triggerTestId}
-          className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent"
+          className="h-6 gap-1 rounded-sm px-1.5 font-normal text-muted-foreground [&_svg]:size-3.5 data-[state=open]:bg-accent"
         >
           <Bookmark aria-hidden className="h-3.5 w-3.5" />
           {!compact && t('sectionPlanes.views.label')}
           <ChevronDown aria-hidden className="h-3 w-3 opacity-70" />
-        </button>
+        </Button>
       </HudPopoverTrigger>
       <HudPopoverContent align="end" side="bottom" className="w-64 space-y-1.5 p-2" data-testid="section-views-menu" aria-label={t('sectionPlanes.views.label')}>
         <div className="flex items-center gap-1">
-          <input
+          <Input
             type="text"
             value={name}
             placeholder={t('sectionPlanes.views.defaultName', { n: cuts.length + 1 })}
             aria-label={t('sectionPlanes.views.nameAria')}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') save(); }}
-            className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground"
+            onKeyDown={(e) => handleNameKey(e, save)}
+            className={NAME_FIELD}
           />
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             onClick={save}
             disabled={!canSave}
             title={canSave ? undefined : t('sectionPlanes.views.nothingToSave')}
-            className="rounded-sm bg-overlay-accent-soft px-2 py-1 text-xs font-medium text-overlay-accent disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-6 rounded-sm bg-overlay-accent-soft px-2 text-overlay-accent disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-overlay-accent-soft"
           >
             {t('sectionPlanes.views.save')}
-          </button>
+          </Button>
         </div>
         {cuts.length === 0 ? (
           <p className="px-1 text-2xs text-muted-foreground">{t('sectionPlanes.views.empty')}</p>
@@ -92,34 +111,36 @@ export function SectionViewsMenu({ compact = false }: { compact?: boolean }) {
             {cuts.map((cut) => (
               <li key={cut.id} data-testid="section-view-row" className="flex items-center gap-1 rounded-sm px-0.5 hover:bg-accent">
                 {renaming?.id === cut.id ? (
-                  <input
+                  <Input
                     ref={focusOnMount}
                     type="text"
                     value={renaming.text}
                     aria-label={t('sectionPlanes.views.renameAria')}
                     onChange={(e) => setRenaming({ id: cut.id, text: e.target.value })}
-                    onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null); }}
+                    onKeyDown={(e) => handleNameKey(e, commitRename, () => setRenaming(null))}
                     onBlur={commitRename}
-                    className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground"
+                    className={NAME_FIELD}
                   />
                 ) : (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     type="button"
                     title={t('sectionPlanes.views.applyTitle', { count: cut.planes.length })}
                     aria-current={activeCutId === cut.id ? 'true' : undefined}
                     onClick={() => { applySavedSectionCut(cut.id); setOpen(false); }}
-                    className={cn('min-w-0 flex-1 truncate rounded-sm px-1 py-1 text-left text-xs', activeCutId === cut.id && 'text-overlay-accent')}
+                    className={cn('block h-6 min-w-0 flex-1 truncate rounded-sm px-1 text-left font-normal', activeCutId === cut.id && 'text-overlay-accent')}
                   >
                     {cut.name}
                     <span className="ml-1 text-2xs text-muted-foreground">{t('sectionPlanes.views.planeCount', { count: cut.planes.length })}</span>
-                  </button>
+                  </Button>
                 )}
-                <button type="button" title={t('common.rename')} aria-label={t('common.rename')} onClick={() => setRenaming({ id: cut.id, text: cut.name })} className={ICON_BUTTON}>
+                <IconButton size="icon-xs" label={t('common.rename')} onClick={() => setRenaming({ id: cut.id, text: cut.name })} className={ICON_BUTTON}>
                   <Pencil aria-hidden className="h-3 w-3" />
-                </button>
-                <button type="button" title={t('common.delete')} aria-label={t('common.delete')} onClick={() => removeSavedSectionCut(cut.id)} className={ICON_BUTTON}>
+                </IconButton>
+                <IconButton size="icon-xs" label={t('common.delete')} onClick={() => removeSavedSectionCut(cut.id)} className={ICON_BUTTON}>
                   <Trash2 aria-hidden className="h-3 w-3" />
-                </button>
+                </IconButton>
               </li>
             ))}
           </ul>

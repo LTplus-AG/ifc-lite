@@ -73,10 +73,13 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
 
   it('protects any merge input, georef source and flow model', async () => {
     const graph = fileURLToPath(new URL('../__fixtures__/flows/columns-along-x.flow.json', import.meta.url));
+    mkdirSync(join(dir, 'other', 'child'), { recursive: true });
+    symlinkSync('other/child', join(dir, 'jump'));
     for (const run of [
       () => mergeCommand(['other.ifc', input, '--out', linked]),
       () => georefCommand(['remove', input, '--out', linked]),
       () => flowCommand(['run', graph, input, '--out', linked]),
+      () => flowCommand(['run', graph, input, '--tracking', `${dir}/jump/../model.ifc`]),
       () => storeyCommand(['--out', input, input, 'list']),
       () => extractEntitiesCommand(['--out', input, input]),
     ]) {
@@ -117,7 +120,9 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
   it('allows carry-forward within a format and refuses cross-format paths', () => {
     const options = { basePath: 'a.ifc', headPath: 'b.ifc', identityIn: input, identityOut: linked };
     expect(() => refuseOverwritingAnInput(options)).not.toThrow();
-    for (const conflict of [{ identityIn: input }, { identityOut: input }]) {
+    expect(() => refuseOverwritingAnInput({ ...options, accept: linked })).toThrow('refused');
+    expect(stderr).toContain('--identity-out');
+    for (const conflict of [{ identityIn: input }, { identityOut: input }, { accept: input }]) {
       stderr = '';
       expect(() => refuseOverwritingAnInput({ ...options, identityIn: undefined, identityOut: undefined,
         ...conflict, lineageOut: linked })).toThrow('refused');

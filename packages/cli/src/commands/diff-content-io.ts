@@ -37,9 +37,10 @@ export function refuseOverwritingAnInput(options: {
   identityOut?: string;
   lineageOut?: string;
 }): void {
-  // Allow carry-forward within a single sidecar format only.
+  // Only the corresponding -in file is carried forward. --accept is a
+  // reviewed input to lineage and its claims do not feed --identity-out.
   guardOutputs([options.identityIn, options.accept], { '--lineage-out': options.lineageOut });
-  guardOutputs([options.lineageIn], { '--identity-out': options.identityOut });
+  guardOutputs([options.lineageIn, options.accept], { '--identity-out': options.identityOut });
   guardOutputs([], { '--identity-out': options.identityOut, '--lineage-out': options.lineageOut });
   for (const [flag, target] of [
     ['--identity-out', options.identityOut],

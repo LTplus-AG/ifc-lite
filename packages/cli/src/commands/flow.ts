@@ -44,6 +44,7 @@
 
 import { guardOutputs } from '../same-file.js';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import {
   checkAvailability, declaredInputKeys, describeFlowIO, parseFlowDocument, resolveDeclaredParam, runFlow,
@@ -289,9 +290,10 @@ export async function flowCommand(args: string[]): Promise<void> {
   if (reviewsAhead && nextCheckpoint) {
     try { await checkPauseDestination(nextCheckpoint); } catch (error) { fatal((error as Error).message); }
   }
+  // FileTrackingStore resolves its path lexically before following links.
   const destinations = {
     '--checkpoint': checkpointPath, '--next-checkpoint': sub === 'resume' ? nextCheckpoint : undefined,
-    '--out': out, '--tracking': hasFlag(args, '--no-tracking') ? undefined : trackingPath,
+    '--out': out, '--tracking': hasFlag(args, '--no-tracking') ? undefined : resolve(trackingPath),
   };
   guardOutputs([graphPath, modelPath], destinations);
   try { await checkDestinationParents(Object.values(destinations)); } catch (error) { fatal((error as Error).message); }

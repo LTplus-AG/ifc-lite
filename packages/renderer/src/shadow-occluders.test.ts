@@ -390,6 +390,32 @@ describe('ShadowPass.render', () => {
     assert.deepEqual(rec.dynamicOffsets, [0, 256, 512, 768]);
   });
 
+  it('keeps distinct sub-float translations for textured and individual shadow casters (#13378)', () => {
+    const camera = 5_000_000;
+    const textured = texturedMesh();
+    textured.origin = [camera + 0.03125, 0, 0];
+    const world: [number, number, number] = [camera + 0.015625, 0, 0];
+    const mesh: Mesh = {
+      expressId: 501, color: [1, 1, 1, 1], indexCount: 3,
+      vertexBuffer: buf('v'), indexBuffer: buf('i'),
+      transform: { m: originModelMatrix(world) }, rteOrigin: world,
+    };
+    const draws = collectShadowOccluders({
+      batches: [], instanced: [], textured: [textured], meshes: [mesh],
+    });
+    assert.deepStrictEqual(draws.map(draw => draw.entityIdAnchor), [900, 501]);
+    const dev: DeviceRecord = { pipelines: [], clipWrite: null, drawWrite: null, lightWrite: null };
+    const pass = new ShadowPass(mockShadowDevice(dev), 1024);
+    pass.render(mockEncoder(emptyRecord()), { m: new Float32Array(16) }, draws, null, { cameraWorld: [camera, 0, 0] });
+    const data = dev.drawWrite;
+    assert.ok(data);
+    // Both f32 translations round to the camera position. The two eye-relative offsets must survive.
+    const stride = 256 / Float32Array.BYTES_PER_ELEMENT;
+    assert.strictEqual(data[20] + data[24], 0.03125);
+    assert.strictEqual(data[stride + 20] + data[stride + 24], 0.015625);
+    pass.destroy();
+  });
+
   it('packs a 5,000-km origin as a centimetre eye-relative residual (#5049)', () => {
     const dev: DeviceRecord = { pipelines: [], clipWrite: null, drawWrite: null, lightWrite: null };
     const pass = new ShadowPass(mockShadowDevice(dev), 1024);

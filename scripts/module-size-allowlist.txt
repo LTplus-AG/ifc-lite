@@ -66,5 +66,5 @@
   1431 apps/viewer/src/store/slices/mutationSlice.ts
   1371 packages/geometry/src/geometry-parallel.ts
   1117 packages/geometry/src/geometry.worker.ts
-  3589 packages/renderer/src/renderer.ts
+  2185 packages/renderer/src/renderer.ts
   3646 packages/renderer/src/scene.ts

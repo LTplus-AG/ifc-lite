@@ -42,7 +42,7 @@ export async function toPdf(model: ExportModel): Promise<Blob> {
     for (const g of model.groups) {
       body.push(model.columns.map((c, i) => ({
         content: pdfText(i === 0 ? groupHeaderLabel(g) : (c.summed ? displayCell(g.sums[c.id]) : '')),
-        styles: { fontStyle: 'bold', fillColor: [226, 232, 240] as unknown as number[] },
+        styles: { fontStyle: 'bold', fillColor: [226, 232, 240] },
       })));
       for (const r of g.rows) body.push(model.columns.map((_, i) => cell(r, i)));
     }

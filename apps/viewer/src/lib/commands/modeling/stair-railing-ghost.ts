@@ -67,7 +67,7 @@ const BOX_FACES: readonly (readonly [number, number, number, number])[] = [
 
 /** A flat-shaded box from eight render-space corners; faces point away from its centre. */
 function boxMesh(corners: readonly Vec3[], expressId: number): MeshData {
-  const centre = [0, 0, 0];
+  const centre: [number, number, number] = [0, 0, 0];
   for (const c of corners) { centre[0] += c[0] / 8; centre[1] += c[1] / 8; centre[2] += c[2] / 8; }
   const positions = new Float32Array(BOX_FACES.length * 12);
   const normals = new Float32Array(BOX_FACES.length * 12);
@@ -75,7 +75,7 @@ function boxMesh(corners: readonly Vec3[], expressId: number): MeshData {
   BOX_FACES.forEach((face, f) => {
     let quad = face.map((i) => corners[i]);
     let n = cross(sub(quad[1], quad[0]), sub(quad[2], quad[0]));
-    const outward = sub(quad[0], centre as unknown as Vec3);
+    const outward = sub(quad[0], centre);
     if (n[0] * outward[0] + n[1] * outward[1] + n[2] * outward[2] < 0) {
       quad = [quad[0], quad[3], quad[2], quad[1]];
       n = [-n[0], -n[1], -n[2]];

@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/mcp/McpLandingCatalog.tsx
++++ b/apps/viewer/src/components/mcp/McpLandingCatalog.tsx
+@@ -134,3 +134,3 @@
+       </button>
+-      {false && <CatalogToolDetail tool={tool} signature={signature} params={params} example={example} />}
++      {open && <CatalogToolDetail tool={tool} signature={signature} params={params} example={example} />}
+     </li>

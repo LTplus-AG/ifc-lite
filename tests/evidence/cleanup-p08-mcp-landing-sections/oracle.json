@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The #13380 McpLanding catalog extraction must keep revealing CatalogToolDetail when a tool row is expanded.",
+  "key": "apps/viewer/src/components/mcp/McpLandingCatalog.tsx",
+  "mutation": "tests/evidence/cleanup-p08-mcp-landing-sections/hide-tool-detail.oracle.patch",
+  "test": "apps/viewer/src/components/mcp/McpLanding.sections.test.tsx"
+}

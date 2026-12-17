@@ -52,10 +52,27 @@ function collectClassNames(root: HTMLElement): string[] {
   return classes;
 }
 
-function hasGutterColor(rule: CssRule, gutter: string): boolean {
-  return rule.selector.includes('.cm-activeLineGutter') && rule.nodes.some((node) =>
-    node.type === 'decl' && node.prop === 'color' && node.value.trim() === `var(${gutter})`,
-  );
+function activeEditorStyles(css: string, editor: Element) {
+  const activeRules: CssRule[] = [];
+  let gutterColor: string | undefined;
+  postcss.parse(css).walkRules((rule) => {
+    for (let parent = rule.parent; parent && parent.type !== 'root'; parent = parent.parent) {
+      if (parent.type === 'atrule' && parent.name !== 'layer') return;
+    }
+    const activeSelectors = rule.selectors.filter((selector) => {
+      const scopes = [...selector.matchAll(/\.(ͼ[\w]+)/g)];
+      return scopes.length > 0 && scopes.every(([, name]) => editor.classList.contains(name));
+    });
+    if (!activeSelectors.length) return;
+    rule.selectors = activeSelectors;
+    activeRules.push(rule);
+    if (activeSelectors.some((selector) => selector.endsWith('.cm-activeLineGutter'))) {
+      for (const node of rule.nodes) {
+        if (node.type === 'decl' && node.prop === 'color') gutterColor = node.value.trim();
+      }
+    }
+  });
+  return { activeRules, gutterColor };
 }
 
 const hostBrowser = resolveHostContrastBrowser(process.env);
@@ -94,10 +111,26 @@ async function invalidDeclarations(css: string, theme: string, rules: CssRule[])
   }
 }
 
-it('rejects a background-only gutter (#13934)', () => {
-  const rule = postcss.parse('.cm-activeLineGutter { background-color: var(--color-foreground) }').first;
-  assert.ok(rule?.type === 'rule');
-  assert.equal(hasGutterColor(rule, '--color-foreground'), false);
+it('uses the last gutter foreground from selectors matching every editor scope (#13934)', () => {
+  const editor = document.createElement('div');
+  editor.className = 'ͼ1 ͼ2';
+  const inactive = '.ͼ1.ͼ3 .cm-activeLineGutter';
+  assert.equal(activeEditorStyles(`${inactive} { color: red }`, editor).gutterColor, undefined);
+  const mixed = activeEditorStyles(`${inactive}, .ͼ1 .cm-content { color: red }`, editor);
+  assert.equal(mixed.gutterColor, undefined);
+  assert.deepEqual(mixed.activeRules.map((rule) => rule.selector), ['.ͼ1 .cm-content']);
+  const active = '.ͼ1.ͼ2 .cm-activeLineGutter';
+  assert.equal(activeEditorStyles(`${active} { background-color: red }`, editor).gutterColor, undefined);
+  const styles = activeEditorStyles(`
+    @layer theme {
+      ${active} { color: red }
+      ${active} { color: green; color: blue }
+    }
+    @media print { @layer theme { ${active} { color: yellow } } }
+    .cm-activeLineGutter { color: purple }
+    ${inactive} { color: orange }
+  `, editor);
+  assert.equal(styles.gutterColor, 'blue');
 });
 
 it('checks the winning token and every operand of each editor declaration (#13934)', browserOptions, async () => {
@@ -471,14 +504,10 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
           ...[...document.querySelectorAll('style')].map((style) => style.textContent ?? ''),
           ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
         ].join('\n');
-        const activeRules: CssRule[] = [];
-        postcss.parse(injectedStyles).walkRules((rule) => {
-          const scopedClasses = [...rule.selector.matchAll(/\.(ͼ[\w]+)/g)].map((match) => match[1]);
-          if (scopedClasses.some((name) => editor.classList.contains(name))) activeRules.push(rule);
-        });
+        const { activeRules, gutterColor } = activeEditorStyles(injectedStyles, editor);
         const css = activeRules.join('\n');
         const gutter = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
-        assert.ok(activeRules.some((rule) => hasGutterColor(rule, gutter)));
+        assert.equal(gutterColor, `var(${gutter})`, `${theme} active line gutter foreground`);
         assert.match(css, /var\(--color-foreground\)/);
         assert.match(css, /var\(--color-popover\)/);
         assert.match(css, /var\(--ifl-ink-3\)/);

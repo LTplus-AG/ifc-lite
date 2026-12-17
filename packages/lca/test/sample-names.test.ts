@@ -27,6 +27,457 @@ describe('sample material names (#13669, #13691)', () => {
     expect(await assigned(['Sand limestone'])).not.toEqual({ 'Sand limestone': '02.002' });
   });
 
+  it('leaves a slab with a conflicting thickness unassigned (#13751)', async () => {
+    const unresolved = [
+      'Granite slab 150 mm', 'Granite slab 20 mm', 'Granitplatte 2 m',
+      'Granitplatte 2 m x 3 m, d=30 mm', 'Granitplatte ep 3 cm',
+    ];
+    expect(await assigned(unresolved)).toEqual(all(unresolved, null));
+    const compatible = [
+      'Granite slab 15 mm', 'Granite slab 1,5 cm', 'Granitplatte 60 cm x 60 cm', 'Granitplatte Breite 60 cm',
+    ];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('keeps a sole slab length beside detached bare numbers without inferring a chain axis (#13751)', async () => {
+    const conflicts = ['Granitplatte 30 mm 175', 'Granitplatte 175 30 mm', 'Granitplatte 30 mm, 175'];
+    const compatible = ['Granitplatte 15 mm 175', 'Granitplatte 175 15 mm', 'Granitplatte 175',
+      'Granitplatte 30 mm 175 mm', 'Granitplatte 30 x 175 mm', 'Granitplatte 30 mm x 175'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('ignores slab level metadata and retains measurements in separate clauses (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm:Level 2', 'Granite slab 150 mm:123456', 'Granite slab:Level 2:150 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granite slab 15 mm:Level 2', 'Granite slab:150 mm:Level 2:60 cm', 'Granitplatte 2 × 3 m:Level 2'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('keeps a label connected across metadata while retaining the clause boundary (#13751)', async () => {
+    const conflicts = [
+      'Granitplatte 2 m x 3 m, Dicke:Level 2:30 mm',
+      'Granitplatte 2 m x 3 m, Dicke:Level 2:OG:30 mm',
+      'Granitplatte 2 m x 3 m, Dicke:Level 2:15',
+    ];
+    const compatible = ['Granitplatte 2 m x 3 m, Dicke:Level 2:15 mm', 'Granitplatte Breite:Level 2:60 cm',
+      'Granite slab 2 m x 3 m x 30 mm:Level 2:thick'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('reads a trailing thickness label alongside slab dimensions (#13751)', async () => {
+    const conflicts = ['Granitplatte 2 × 3 m, 30 mm dick', 'Granitplatte 2 m x 3 m, Dicke 30 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granitplatte 2 × 3 m, 15 mm dick', 'Granitplatte 2 m x 3 m, Dicke 15 mm'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('keeps colon-separated slab measurements attached to their labels (#13751)', async () => {
+    const conflicts = [
+      'Granite slab 2 m x 3 m, thickness:30 mm',
+      'Granite slab 2 m x 3 m, thickness=30 mm',
+      'Granite slab ohne Mörtel:thickness:30 mm',
+    ];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Granite slab 2 m x 3 m, thickness:15 mm'])).toEqual({ 'Granite slab 2 m x 3 m, thickness:15 mm': '11.015' });
+  });
+
+  it('recognizes a colon-separated slab width as a separate dimension (#13751)', async () => {
+    expect(await assigned(['Granitplatte Breite:60 cm'])).toEqual({ 'Granitplatte Breite:60 cm': '11.015' });
+  });
+
+  it('leaves lone width, length and height adjectives outside thickness matching (#13751)', async () => {
+    const measurements = ['wide', 'long', 'high'].flatMap((word) => [
+      `Granite slab 600 mm ${word}`, `Granite slab >600 mm ${word}`,
+    ]);
+    expect(await assigned(measurements)).toEqual(all(measurements, '11.015'));
+  });
+
+  it('keeps a slab measurement when its name also contains fire-class digits (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm B-s1, d0', 'Granite slab 150 mm A2-s1,d0', 'Granite slab 150 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Granite slab 15 mm B-s1, d0'])).toEqual({ 'Granite slab 15 mm B-s1, d0': '11.015' });
+  });
+
+  it('keeps a lone slab measurement alongside a type number (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm type 1', 'Granite slab type 30 ± 15 mm', 'Granite slab type 30 mm ± 15'];
+    const compatible = ['Granite slab 15 mm type 1', 'Granite slab type 15 ± 1 mm', 'Granite slab type 15 mm ± 1'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('keeps a slab measurement alongside an authored type mark (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm T-01', 'Granite slab T-30 mm', 'Granite slab T-30 MM', 'Granite slab T-30 ± 1 mm'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Granite slab 15 mm T-01'])).toEqual({ 'Granite slab 15 mm T-01': '11.015' });
+  });
+
+  it('reads trailing French slab thickness after either apostrophe (#13751)', async () => {
+    const conflicts = ["Dalle en pierre naturelle 2 m x 3 m, 30 mm d'épaisseur", 'Dalle en pierre naturelle 2 m x 3 m, 30 mm d’épaisseur'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ["Dalle en pierre naturelle 2 m x 3 m, 15 mm d'épaisseur", 'Dalle en pierre naturelle 2 m x 3 m, 15 mm d’épaisseur'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('ranks an authored slab chain without guessing its thickness axis (#13751)', async () => {
+    const chains = ['Granite slab 600 x 600 x 150 mm', 'Granite slab 600 x 600 x 150 mm B-s1, d0', 'Granite slab type 600 x 600 x 150 mm'];
+    expect(await assigned(chains)).toEqual(all(chains, '11.015'));
+    const labelled = ['Granite slab 600 x 600 x 150 mm thick'];
+    expect(await assigned(labelled)).toEqual(all(labelled, null));
+  });
+
+  it('keeps slab thickness alongside piece counts and reads a labelled axis with a shared unit (#13751)', async () => {
+    const names = (thickness: number) => [
+      `Granitplatte ${thickness} mm 2 St`,
+      `Granitplatte ${thickness} mm 2 St.`,
+      `Granitplatte 2 St. ${thickness} mm`,
+      `Granitplatte ${thickness} mm 2 Stück`,
+      `Granitplatte Dicke ${thickness} x 600 x 600 mm`,
+      `Granitplatte Dicke ${thickness} × 600 × 600 mm`,
+      `Granitplatte Dicke ${thickness} mm x 600 cm x 600 mm`,
+      `Granitplatte Breite 600 mm Dicke ${thickness} x 600 x 600 mm`,
+    ];
+    expect(await assigned(names(30))).toEqual(all(names(30), null));
+    expect(await assigned(names(15))).toEqual(all(names(15), '11.015'));
+    // An unlabelled chain does not identify the thickness axis, so it retains the generic slab assignment.
+    const unlabelled = ['Granitplatte 30 x 600 x 600 mm'];
+    expect(await assigned(unlabelled)).toEqual(all(unlabelled, '11.015'));
+    // A labelled thickness in a mixed-unit or unitless chain has an unknown unit and stays for review.
+    const unitlessChain = [
+      'Granitplatte Dicke 30 x 600 cm x 600 mm',
+      'Granitplatte Dicke 15 x 600 cm x 600 mm',
+      'Granitplatte Dicke 30 x 600 x 600',
+      'Granite slab 600 x 600 x 150 thick',
+    ];
+    expect(await assigned(unitlessChain)).toEqual(all(unitlessChain, null));
+    const steel = ['Granitplatte 15 mm 2 St 37', 'Granitplatte 30 mm 2 St 37'];
+    expect(await assigned(steel)).toEqual(all(steel, null));
+  });
+
+  it('keeps a lone slab thickness alongside unrelated quantities (#13751)', async () => {
+    const names = (thickness: number) => [
+      `Granitplatte ${thickness} mm 25 kg`,
+      `Granitplatte 2,5kg ${thickness} mm`,
+      `Granitplatte ${thickness} mm, 5 kN`,
+      `Granitplatte ${thickness} mm 2 m²`,
+      `Granitplatte ${thickness} mm 25 kg/m2`,
+      `Granitplatte ${thickness} mm 25 MPa`,
+      `Granitplatte ${thickness} mm 25000 Pa`,
+      `Granitplatte 25 kPa ${thickness} mm`,
+      `Granitplatte ${thickness} mm 2GPa`,
+    ];
+    expect(await assigned([...names(30), ...names(15)])).toEqual({ ...all(names(30), null), ...all(names(15), '11.015') });
+    const chains = ['Granitplatte 30 x 600 x 600 mm 25 kg', 'Granitplatte 30 x 600 x 600 mm 25 MPa'];
+    expect(await assigned(chains)).toEqual(all(chains, '11.015'));
+    const materialCode = 'Granitplatte 15 mm 25 PA';
+    expect(await assigned([materialCode])).toEqual(all([materialCode], null));
+  });
+
+  it('keeps a lone slab thickness alongside a percentage (#13751)', async () => {
+    const conflicts = ['Granite slab 150 mm 5%', 'Granitplatte 5 % 30 mm'];
+    const compatible = ['Granite slab 15 mm 5%', 'Granitplatte 5 % 15 mm', 'Granite slab 30 x 600 x 600 mm 5%'];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('keeps a lone slab thickness alongside thermal conductivity (#13751)', async () => {
+    const names = (thickness: number) => [
+      `Granitplatte ${thickness} mm λ 0.99 W/mK`,
+      `Granitplatte λ 0,99 W/(m·K) ${thickness} mm`,
+    ];
+    expect(await assigned([...names(30), ...names(15)])).toEqual({ ...all(names(30), null), ...all(names(15), '11.015') });
+    const chain = 'Granitplatte 30 x 600 x 600 mm λ 0.99 W/mK';
+    expect(await assigned([chain])).toEqual(all([chain], '11.015'));
+  });
+
+  it('checks the direction and units of authored thickness bounds (#13751)', async () => {
+    const prefix = 'Granitplatte 2 m x 3 m, Dicke ';
+    const conflicts = ['≥ 30 mm', '> 15 mm', '< 15 mm', '<= 14 mm', '≥ 10'].map((name) => prefix + name);
+    conflicts.push(
+      'Granitplatte 2 m x 3 m, Dicke: ≥ 10',
+      'Granitplatte 2 m x 3 m, Dicke=>30 mm',
+      'Granitplatte 2 m x 3 m, Dicke=≥30 mm',
+      'Granitplatte 2 m x 3 m, d=>30 mm',
+      'Granitplatte 2 m x 3 m, Dicke=>10',
+    );
+    const compatible = ['≥ 10 mm', '>= 15 mm', '≤ 15 mm', '< 20 mm', '≥ 1 cm'].map((name) => prefix + name);
+    compatible.push(
+      'Granitplatte 2 m x 3 m, Dicke=>10 mm',
+      'Granitplatte 2 m x 3 m, Dicke=<=15 mm',
+      'Granitplatte 2 m x 3 m, d=<=15 mm',
+    );
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('keeps comma-separated bounds on the same slab thickness (#13751)', async () => {
+    const prefix = 'Granitplatte Dicke ';
+    const conflicts = [
+      '≥10 mm, ≤14 mm', '≥10 mm, Dicke ≤14 mm', '≥10 mm, <15 mm', '≥10 mm, ≤14',
+      '≥10 mm, ≤14 mm Breite 600 mm', '≥10 mm, ≤14 mm Länge:600 mm', '≥10 mm, ≤14 mm Höhe 600 mm',
+      '≥10 mm, ≤14 mm Breite 600', '≥10 mm, ≤14 mm Länge 600', '≥10 mm, ≤14 mm Höhe 600',
+    ];
+    const compatible = [
+      '≥10 mm, ≤15 mm', '≥10 mm, Dicke ≤15 mm', '≤15 mm, ≥10 mm',
+      '≥10 mm, Breite ≤14 mm', '≥10 mm, Länge ≤14 mm', '≥10 mm, ≤14 mm wide',
+      '≥10 mm, ≤15 mm Breite 600 mm', '≥10 mm, ≤15 mm Länge:600 mm', '≥10 mm, ≤15 mm Höhe 600 mm',
+      '≥10 mm, ≤15 mm Breite 600', '≥10 mm, ≤15 mm Länge 600', '≥10 mm, ≤15 mm Höhe 600',
+      '≥10 mm, ≤14 mm wide, Länge 600 mm', '≥10 mm, ≤14 mm wide, Länge 600',
+      '≥10 mm:≤14 mm', '≥10 mm; ≤14 mm',
+    ];
+    const names = (bounds: readonly string[]) => bounds.map((bound) => prefix + bound);
+    expect(await assigned(names([...conflicts, ...compatible]))).toEqual({
+      ...all(names(conflicts), null), ...all(names(compatible), '11.015'),
+    });
+  });
+
+  it('compares an isolated slab range with one or two length units (#13751)', async () => {
+    const conflicts = ['Granitplatte 2− 3 cm', 'Granitplatte 2-3 cm', 'Granitplatte 2 – 3 cm', 'Granitplatte 1–1,4 cm',
+      'Granitplatte Dicke 20 mm - 30 mm', 'Granitplatte 2 cm - 30 mm'];
+    const compatible = ['Granitplatte 1–2 cm', 'Granitplatte 1,5–2 cm', 'Granitplatte Dicke 1–2 cm',
+      'Granitplatte Dicke 10 mm - 20 mm', 'Granitplatte Dicke 1 cm - 15 mm', 'Granitplatte 10 mm - 20 mm'];
+    const other = [
+      'Granitplatte -2–3 cm', 'Granitplatte 2− −3 cm', 'Granitplatte -15 mm',
+      'Granitplatte 2 x 3 cm', 'Granitplatte Breite 2–3 cm', 'Granitplatte 2–3 cm wide',
+      'Granitplatte Dicke 15 mm - Breite 20 mm', 'Granitplatte Breite 20 mm - 30 mm', 'Granitplatte 20 mm - 30 mm wide',
+    ];
+    expect(await assigned([...conflicts, ...compatible, ...other])).toEqual({
+      ...all(conflicts, null), ...all([...compatible, ...other], '11.015'),
+    });
+    expect(await assigned(['Beton C30-37', 'MDF Platte 2-3 cm'])).toEqual({ 'Beton C30-37': '01.002', 'MDF Platte 2-3 cm': '07.012' });
+  });
+
+  it('keeps an explicit slab range beside independent dimensions (#13751)', async () => {
+    const conflicts = [
+      'Granitplatte Dicke 20-30 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 20-30 mm',
+      'Granitplatte Dicke 10-14 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm Breite 600 mm, Dicke >15 mm',
+      'Granitplatte Dicke 10-20 mm, >15 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm, ≤14 mm Breite 600',
+      'Granitplatte Dicke 10-20 mm, >15',
+    ];
+    const compatible = [
+      'Granitplatte Dicke 10-20 mm Breite 600 mm', 'Granitplatte Breite 600 mm Dicke 10-20 mm',
+      'Granitplatte Dicke 1 cm - 15 mm, Länge 600 mm', 'Granitplatte Dicke 10-20 mm Höhe 600',
+      'Granitplatte Dicke 10-20 mm, <=15 mm Breite 600 mm', 'Granitplatte Dicke 10-20 mm, >15 mm wide',
+      'Granitplatte Dicke 10-20 mm, >15 mm breit', 'Granitplatte Dicke 10-20 mm, Breite >15 mm',
+      'Granitplatte 20-30 mm Breite 600 mm', 'Granitplatte 20 x 600 x 600 mm',
+    ];
+    expect(await assigned([...conflicts, ...compatible])).toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+  });
+
+  it('treats a comparator-prefixed lone length as a bound only when it can be thickness (#13751)', async () => {
+    const conflicts = ['Granite slab >15 mm', 'Granite slab ≤14 mm', 'Granite slab >15 mm thick'];
+    const compatible = ['Granite slab >=15 mm', 'Granite slab >14 mm', 'Granite slab <20 mm', 'Granite slab <20 mm thick'];
+    const other = ['Granitplatte 600 mm breit', 'Granitplatte >600 mm breit', 'Granitplatte Breite >600 mm', 'Granitplatte Länge: ≥600 mm', 'Granite slab >600 mm wide',
+      'Granitplatte >600 mm Breite', 'Granite slab >15 x 600 x 600 mm'];
+    expect(await assigned([...conflicts, ...compatible, ...other])).toEqual({
+      ...all(conflicts, null), ...all([...compatible, ...other], '11.015'),
+    });
+  });
+
+  it('leaves a standalone labelled slab thickness without units for review (#13751)', async () => {
+    const unitless = [
+      'Granite slab thickness 30', 'Granite slab thickness 15', 'Granite slab thickness:15',
+      'Granitplatte Dicke=15', 'Granitplatte 15 mm, 30 dick', 'Dalle en pierre naturelle 15 d’épaisseur',
+    ];
+    expect(await assigned(unitless)).toEqual(all(unitless, null));
+  });
+
+  it('leaves explicit slab thickness for review when the dataset only lists unlabelled dimensions (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const unlabelled = parseDataset({
+      ...dataset,
+      materials: [{
+        ...slab,
+        name: { de: 'Natursteinplatte 15 mm x 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle 15 mm x 600 mm x 1200 mm' },
+      }],
+    });
+    const names = ['Granite slab 15 mm', 'Granite slab 600 mm', 'Granite slab thickness 30', 'Granite slab'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, unlabelled, names))).toEqual({
+      'Granite slab 15 mm': null, 'Granite slab 600 mm': null, 'Granite slab thickness 30': null, 'Granite slab': '11.015',
+    });
+  });
+
+  it('leaves requested slab thickness for review when the reference gives no comparable measurement (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const names = ['Granitplatte Dicke 30 mm', 'Granitplatte Dicke 15 mm', 'Granitplatte Dicke ≥ 10 mm', 'Granite slab'];
+    for (const name of [
+      { de: 'Natursteinplatte 30 x 600 x 1200', fr: 'Dalle en pierre naturelle 30 x 600 x 1200' },
+      { de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15' },
+      { de: 'Natursteinplatte Dicke ≥ 15 mm', fr: 'Dalle en pierre naturelle épaisseur ≥ 15 mm' },
+      { de: 'Natursteinplatte >15 mm', fr: 'Dalle en pierre naturelle >15 mm' },
+      { de: 'Natursteinplatte 1–2 cm', fr: 'Dalle en pierre naturelle 1–2 cm' },
+      { de: 'Natursteinplatte', fr: 'Dalle en pierre naturelle' },
+    ]) {
+      const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
+        'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': null, 'Granitplatte Dicke ≥ 10 mm': null, 'Granite slab': '11.015',
+      });
+    }
+    const comparable = parseDataset({ ...dataset, materials: [{ ...slab, name: {
+      de: 'Natursteinplatte Dicke 15', fr: 'Dalle en pierre naturelle épaisseur 15 mm',
+    } }] });
+    expect(Object.fromEntries(await assignedAll(matchMaterials, comparable, names))).toEqual({
+      'Granitplatte Dicke 30 mm': null, 'Granitplatte Dicke 15 mm': '11.015', 'Granitplatte Dicke ≥ 10 mm': '11.015', 'Granite slab': '11.015',
+    });
+  });
+
+  it('reads a trailing thickness noun and a nominal thickness with tolerance (#13751)', async () => {
+    const conflicts = [
+      'Granite slab 2 m x 3 m, 30 mm thickness', 'Granitplatte 30 ± 1 mm', 'Granitplatte 2 m x 3 m, Dicke:30 ± 1 mm',
+      'Granite slab 30 mm thickness, thickness 15 mm',
+      'Granitplatte 30 mm ± 1',
+    ];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    const compatible = ['Granite slab 2 m x 3 m, 15 mm thickness', 'Granitplatte 15 ± 1 mm', 'Granitplatte 1,5 cm ± 1 mm', 'Granitplatte 15 mm ± 1'];
+    expect(await assigned(compatible)).toEqual(all(compatible, '11.015'));
+  });
+
+  it('checks thickness for granite and limestone slabs in both dataset languages (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    for (const name of [
+      { de: 'Granitplatte, Dicke 15 mm', fr: 'Dalle en granit, épaisseur 15 mm' },
+      { de: 'Granitplatte, Dicke 15 x 600 x 600 mm', fr: 'Dalle en granit, épaisseur 15 × 600 × 600 mm' },
+    ]) {
+      const granite = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
+      const conflicts = ['Granitplatte Dicke 30 mm', 'Dalle en granit épaisseur 30 mm'];
+      const compatible = ['Granitplatte Dicke 15 mm', 'Dalle en granit épaisseur 15 mm'];
+      expect(Object.fromEntries(await assignedAll(matchMaterials, granite, [...conflicts, ...compatible])))
+        .toEqual({ ...all(conflicts, null), ...all(compatible, '11.015') });
+    }
+    const limestone = parseDataset({
+      ...dataset,
+      materials: [{ ...slab, name: { de: 'Kalksteinplatte, Dicke 15 mm', fr: 'Dalle en calcaire, épaisseur 15 mm' } }],
+    });
+    const names = ['Kalksteinplatte 30 mm', 'Dalle en calcaire 30 mm', 'Kalksteinplatte 15 mm', 'Dalle en calcaire 15 mm',
+      'Kalksteinplatte Arbeitsplatte Dach', 'Kalksteinplatte'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, names))).toEqual({
+      'Kalksteinplatte 30 mm': null, 'Dalle en calcaire 30 mm': null,
+      'Kalksteinplatte 15 mm': '11.015', 'Dalle en calcaire 15 mm': '11.015',
+      'Kalksteinplatte Arbeitsplatte Dach': null, Kalksteinplatte: '11.015',
+    });
+
+    const worktop = dataset.materials.find((entry) => entry.code === '21.007');
+    if (!worktop) throw new Error('Expected synthetic natural stone worktop');
+    const worktops = parseDataset({ ...dataset, materials: [{
+      ...worktop, name: { de: 'Granitarbeitsplatte, Dicke 15 mm', fr: 'Plan de travail en granit, épaisseur 15 mm' },
+    }] });
+    const worktopName = 'Granitarbeitsplatte 30 mm';
+    expect(Object.fromEntries(await assignedAll(matchMaterials, worktops, [worktopName]))).toEqual(all([worktopName], '21.007'));
+  });
+
+  it('compares a slab measurement with the dataset thickness only (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const names = ['Granite slab 600 mm', 'Granite slab 1200 mm', 'Granite slab 15 mm'];
+    const labels = [
+      { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle, 600 mm de largeur' },
+      { de: 'Natursteinplatte, Dicke 15 mm, 600 mm x 1200 mm', fr: 'Dalle en pierre naturelle, 600 mm' },
+      { de: 'Natursteinplatte, Breite 600 mm Dicke 15 mm', fr: 'Dalle en pierre naturelle, épaisseur 15 mm' },
+      { de: 'Natursteinplatte, Breite 600 mm Dicke 15 x 600 x 1200 mm', fr: 'Dalle en pierre naturelle, épaisseur 15 mm' },
+    ];
+    for (const name of labels) {
+      const mixed = parseDataset({
+        ...dataset,
+        materials: [{ ...slab, name }],
+      });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, mixed, names))).toEqual({
+        'Granite slab 600 mm': null, 'Granite slab 1200 mm': null, 'Granite slab 15 mm': '11.015',
+      });
+    }
+  });
+
+  it('leaves an exact slab match for review when comparable translations disagree (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const names = ['Granite slab 15 mm', 'Granite slab 30 mm', 'Granite slab ≥10 mm', 'Granite slab'];
+    for (const { name, measured } of [
+      { name: { de: 'Natursteinplatte 15 mm', fr: 'Dalle en pierre naturelle 30 mm' }, measured: null },
+      { name: { de: 'Natursteinplatte Dicke 15 mm', fr: 'Dalle en pierre naturelle épaisseur 30 mm' }, measured: null },
+      { name: { de: 'Natursteinplatte 15 mm', fr: 'Dalle en pierre naturelle' }, measured: '11.015' },
+      { name: { de: 'Natursteinplatte Dicke 15 mm', fr: 'Dalle en pierre naturelle 600 mm' }, measured: '11.015' },
+      { name: { de: 'Natursteinplatte 15 mm', fr: 'Dalle en pierre naturelle 1,5 cm' }, measured: '11.015' },
+    ]) {
+      const reference = parseDataset({ ...dataset, materials: [{ ...slab, name }] });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
+        'Granite slab 15 mm': measured, 'Granite slab 30 mm': null,
+        'Granite slab ≥10 mm': '11.015', 'Granite slab': '11.015',
+      });
+    }
+  });
+
+  it('checks measured slab thickness against comparable bounds in the reference translations (#13751)', async () => {
+    const slab = dataset.materials.find((entry) => entry.code === '11.015');
+    if (!slab) throw new Error('Expected synthetic natural stone slab');
+    const names = ['Granite slab 15 mm', 'Granite slab ≥10 mm', 'Granite slab'];
+    for (const [label, code] of [
+      ['épaisseur ≥30 mm', null], ['épaisseur >15 mm', null], ['épaisseur ≤15 mm', '11.015'],
+      ['épaisseur ≥1 cm', '11.015'], ['largeur ≥30 mm', '11.015'], ['≥30 mm', '11.015'],
+    ] as const) {
+      const reference = parseDataset({ ...dataset, materials: [{ ...slab, name: {
+        de: 'Natursteinplatte Dicke 15 mm', fr: `Dalle en pierre naturelle ${label}`,
+      } }] });
+      expect(Object.fromEntries(await assignedAll(matchMaterials, reference, names))).toEqual({
+        'Granite slab 15 mm': code, 'Granite slab ≥10 mm': code, 'Granite slab': '11.015',
+      });
+    }
+  });
+
+  it('leaves a worktop paired with a roof or ceiling unassigned regardless of the candidate (#13751)', async () => {
+    const conflicts = ['Naturstein Arbeitsplatte Dach', 'Natursteinarbeitsplatte Decke'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Ground Floor:Granite worktop'])).toEqual({ 'Ground Floor:Granite worktop': '21.007' });
+    const worktop = dataset.materials.find((entry) => entry.code === '21.007');
+    if (!worktop) throw new Error('Expected synthetic natural stone worktop');
+    const limestone = parseDataset({ ...dataset, materials: [{
+      ...worktop, name: { de: 'Kalkstein Arbeitsplatte', fr: 'Plan de travail en calcaire' },
+    }] });
+    const plain = ['Kalkstein Arbeitsplatte', 'Plan de travail en calcaire'];
+    const roof = ['Kalkstein Arbeitsplatte Dach', 'Plan de travail en calcaire toiture'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, limestone, [...plain, ...roof]))).toEqual({
+      ...all(plain, '21.007'), ...all(roof, null),
+    });
+    const marble = parseDataset({ ...dataset, materials: [{
+      ...worktop, name: { de: 'Marmor Arbeitsplatte', fr: 'Plan de travail en marbre' },
+    }] });
+    const marblePlain = ['Marmor Arbeitsplatte', 'Plan de travail en marbre'];
+    const marbleRoof = ['Marmor Arbeitsplatte Dach', 'Plan de travail en marbre toiture'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, marble, [...marblePlain, ...marbleRoof]))).toEqual({
+      ...all(marblePlain, '21.007'), ...all(marbleRoof, null),
+    });
+    for (const [name, expected] of [
+      ['Kalksteinarbeitsplatte', null],
+      ['Marmorarbeitsplatte', null],
+      ['Holzarbeitsplatte', '21.007'],
+    ] as const) {
+      const compound = parseDataset({ ...dataset, materials: [{
+        ...worktop, name: { de: name, fr: name },
+      }] });
+      const withRoof = `${name} Dach`;
+      expect(Object.fromEntries(await assignedAll(matchMaterials, compound, [name, withRoof]))).toEqual({
+        [name]: '21.007', [withRoof]: expected,
+      });
+    }
+  });
+
+  it('leaves masonry unassigned when a second material follows a completed negation (#13751)', async () => {
+    const conflicts = ['Kalksandstein ohne Mörtel, Steinwolle', 'Kalksandstein ohne Mörtel, mit Steinwolle',
+      'Kalksandstein ohne Mörtel:Steinwolle', 'Kalksandstein ohne Mörtel:Level 2:mit Steinwolle'];
+    expect(await assigned(conflicts)).toEqual(all(conflicts, null));
+    expect(await assigned(['Kalksandstein ohne Mörtel, grau'])).toEqual({ 'Kalksandstein ohne Mörtel, grau': '02.002' });
+
+    // An ordinary concrete block reaches the masonry path without a decisive sand-lime key.
+    const entry = dataset.materials.find((material) => material.code === '02.006');
+    if (!entry) throw new Error('Expected synthetic masonry unit');
+    const masonry = parseDataset({ ...dataset, materials: [{
+      ...entry, name: { de: 'Betonstein', fr: 'Bloc en béton' },
+    }] });
+    const incompatible = ['Betonstein ohne Mörtel:Steinwolle', 'Betonstein ohne Mörtel:Level 2:mit Steinwolle:123456'];
+    const compatible = ['Betonstein ohne Mörtel:grau', 'Betonstein ohne Mörtel:Level 2', 'Betonstein ohne Mörtel:123456',
+      'Betonstein ohne Mörtel:Basic Wall', 'Betonstein ohne Mörtel:ohne Steinwolle', 'Betonstein ohne:Steinwolle'];
+    expect(Object.fromEntries(await assignedAll(matchMaterials, masonry, [...incompatible, ...compatible]))).toEqual({
+      ...all(incompatible, null), ...all(compatible, '02.006'),
+    });
+  });
+
   it('leaves a masonry unit beside a binder unassigned, wherever the binder stands', async () => {
     const binders = [
       'Sandlime blocks thin bed mortar', 'Sandlime blocks cement mortar', 'Sandlime blocks joint mortar', 'Sandlime blocks bedding mortar',
@@ -308,22 +759,22 @@ describe('sample material names (#13669, #13691)', () => {
     expect(strict).toEqual(all(unknown, null));
     const kept = ['Granitplatte geschliffen', 'Granite slab honed', 'Sand lime masonry standard', 'Granitplatte gebürstet'];
     expect(await assigned(kept)).toEqual({ ...all(kept, '11.015'), 'Sand lime masonry standard': '02.002' });
-    expect(await assigned(['Granitplatte geschliffen grau 30 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
-      'Granitplatte geschliffen grau 30 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
+    expect(await assigned(['Granitplatte geschliffen grau 15 mm', 'dalle en pierre naturelle collée', 'Sand lime brick 115 mm', 'MDF Platte 19 mm'])).toEqual({
+      'Granitplatte geschliffen grau 15 mm': '11.015', 'dalle en pierre naturelle collée': '11.015', 'Sand lime brick 115 mm': '02.002', 'MDF Platte 19 mm': '07.012',
     });
     // /code-review on c985c42afa: a wall is a place for every family, and abbreviations and articles are no material codes.
-    const placed = { 'MDF wall': '07.012', 'MDF Wand': '07.012', 'MDF wall cladding': '07.012', 'Granitplatte Wand': '11.015', 'Granitplatte ca. 3 cm': '11.015',
-      'Dalle de granit, ép. 3 cm': '11.015', 'Sand lime blocks KS XL': '02.002', 'Kalksandstein feuchtesperrender': '02.002' };
+    const placed = { 'MDF wall': '07.012', 'MDF Wand': '07.012', 'MDF wall cladding': '07.012', 'Granitplatte Wand': '11.015', 'Granitplatte ca. 1,5 cm': '11.015',
+      'Dalle de granit, ép. 1,5 cm': '11.015', 'Sand lime blocks KS XL': '02.002', 'Kalksandstein feuchtesperrender': '02.002' };
     expect(await assigned(Object.keys(placed))).toEqual(placed);
     // Astra on 8f0b696101: a qualifier between a no-entry stem and its form, and a stem pick of known words.
     const stemmed = { 'Sand lime white masonry': '02.002', 'Sand lime blanc masonry': '02.002', 'Plan de travail en granit': '21.007', 'Dalle de sol en granit': '11.015' };
     expect(await assigned(Object.keys(stemmed))).toEqual(stemmed);
-    // Opus on 8f0b696101: status, type, dimension nouns, stone finishes, colours and places say nothing.
+    // Opus on 8f0b696101: status, type, matching thickness, stone finishes, colours and places keep the material.
     const said = { 'Granitplatte neu': '11.015', 'Sand lime brick Bestand': '02.002', 'MDF Typ A': '07.012',
-      'Granitplatte Dicke 30 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
-      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=30 mm': '11.015',
+      'Granitplatte Dicke 15 mm': '11.015', 'Granitplatte hellgrau': '11.015', 'Sand lime brick Innenwand': '02.002',
+      'MDF Platte 25 kg': '07.012', 'Calcium silicate Stein': '02.002', 'Stein Silico-calcaire': '02.002', 'Granitplatte 3 x 4 cm': '11.015', 'Granitplatte Z.B. geschliffen': '11.015', 'Granitplatte d=15 mm': '11.015',
       // /code-review on bc967a0a58: units, dimensions, sand-lime types, fire classes, `u.`, a dashed `plan-de-travail`.
-      'Granitplatte 60 cm x 60 cm': '11.015', 'Granitplatte 3 x 4 x 2 cm': '11.015', 'Granitplatte 2 m': '11.015', 'MDF Platte B-s1, d0': '07.012',
+      'Granitplatte 60 cm x 60 cm': '11.015', 'Granitplatte 3 x 4 x 2 cm': '11.015', 'MDF Platte B-s1, d0': '07.012',
       'Sand lime brick KS-L 2DF': '02.002', 'Plan-de-travail en granit': '21.007', 'Plan\u2011de\u2011travail en granit': '21.007',
       // /code-review on df4caf2707: plain letters beside one another, units after a number, a modifier apostrophe.
       "Dalle en granit à l'extérieur": '11.015', 'Granitplatte 2 m x 3 m': '11.015', 'Kalksandstein λ 0.99 W/mK': '02.002', 'MDF Platte 0.1 W/mK': '07.012',
@@ -334,8 +785,8 @@ describe('sample material names (#13669, #13691)', () => {
       "Dalle d' extérieur en granit": '11.015',
       // Opus and Astra on a28d8566f1: Revit `Category:Type:id` wrappers, a dimension before a symbol or fire class, `ep` before a number.
       'Casework:MDF board:123456': '07.012', 'Furniture:MDF:123456': '07.012', 'Basic Wall:MDF Partition:123456': '07.012', 'Möbel: MDF': '07.012',
-      'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=30 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
-      'Granitplatte ep 3 cm': '11.015', 'Granitplatte 2\u2212 3 cm': '11.015',
+      'Basic Wall:Sand lime brick 175:349051': '02.002', 'Granitplatte 2 m x 3 m, d=15 mm': '11.015', 'MDF Platte 2 m x 3 m B-s1, d0': '07.012',
+      'Granitplatte ep 1,5 cm': '11.015', 'Granitplatte 1\u2212 2 cm': '11.015',
       // Opus and Astra on 715ad158c7: trademark signs, spelled-out levels, Revit categories and families, IFC layers, type marks, MDF
       // treatments and uses, Italian boards, engineering units.
       'MDF™ Platte 19 mm': '07.012', 'Erdgeschoss:MDF Platte': '07.012', '1. Obergeschoss:MDF Platte': '07.012', 'Rez-de-chaussée:Panneau MDF': '07.012',
@@ -364,7 +815,7 @@ describe('sample material names (#13669, #13691)', () => {
       // Mutations on 95a7fde020: a rough finish beside MDF or sand-lime, a plural category wrapper.
       'Sand lime brick rau': '02.002', 'MDF Platte strukturiert': '07.012', 'Floors:Granite slab': '11.015', 'Roofs:Sand lime brick': '02.002',
       // /code-review on 340e12e41b: unit and tolerance signs, `o.ä` at the end.
-      'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte 30 ± 1 mm': '11.015', 'Granitplatte geschliffen o.ä': '11.015',
+      'Sand lime brick λ 0.99 W/(m·K)': '02.002', 'Granitplatte geschliffen o.ä': '11.015',
       // Out of scope, as on main: no decisive key, so no character check (Opus on a28d8566f1).
       'Kalksandstein Wienerberger Łódź': '02.002', 'Brettschichtholz Fichte č': '07.002', 'Beton ΔT 20': '01.002', 'Stahl α': '06.012',
       'EPS ε': '10.004.03', 'МDF Holz PVC': '07.002' };
@@ -396,12 +847,12 @@ describe('sample material names (#13669, #13691)', () => {
       ['Granitplatte cut', '11.015'], ['Granite slab polished', '11.015'], ['Granite tiles KS', '11.015'], ['h.p.l. granite worktop', '21.007'], ['Granite worktop floor', '21.007'],
     ];
     expect(wrong.filter(([n, now]) => allowedChange(n, null, now))).toEqual([]);
-    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002'], ['Sand lime brick z.B. KS XL', '02.002'], ['Granitplatte 3 x 4 cm', '11.015'], ['Granitplatte d=30 mm', '11.015'],
-      ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Granitplatte 60 cm x 60 cm', '11.015'], ['Granitplatte 3 x 4 x 2 cm', '11.015'], ['Granitplatte 2 m', '11.015'],
+    const right: [string, string][] = [['Natursteinplatte ohne Dekor', '11.015'], ['Granite worktop', '21.007'], ['Natursteinarbeitsplatte', '21.007'], ['MDF colle UF', '07.012'], ['Sand lime brick ohne Mörtel', '02.002'], ['Mortar-free sand lime masonry', '02.002'], ['Sand lime brick 2DF', '02.002'], ['Sand lime brick z.B. KS XL', '02.002'], ['Granitplatte 3 x 4 cm', '11.015'], ['Granitplatte d=15 mm', '11.015'],
+      ['Dalle d\'extérieur en granit', '11.015'], ['MDF Typ A', '07.012'], ['Granitplatte 60 cm x 60 cm', '11.015'], ['Granitplatte 3 x 4 x 2 cm', '11.015'],
       ['MDF Platte B-s1, d0', '07.012'], ['Sand lime brick KS-L 2DF', '02.002'], ['Plan-de-travail en granit', '21.007'], ["Dalle en granit à l'extérieur", '11.015'], ['Granitplatte 2 m x 3 m', '11.015'], ['Granite slab poliert', '11.017'], ['Granitplatte geschnitten', '11.016'], ['Panneau de fibres à densité moyenne (MDF), colle UF', '07.012'],
       // Opus and Astra on a28d8566f1: wrappers, a dimension before a symbol or fire class, `ep` before a number, a rough MDF.
-      ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=30 mm', '11.015'],
-      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 3 cm', '11.015'], ['MDF Platte brut', '07.012'],
+      ['Casework:MDF board:123456', '07.012'], ['Basic Wall:Sand lime brick 175:349051', '02.002'], ['Granitplatte 2 m x 3 m, d=15 mm', '11.015'],
+      ['MDF Platte 2 m x 3 m B-s1, d0', '07.012'], ['Granitplatte ep 1,5 cm', '11.015'], ['MDF Platte brut', '07.012'],
       ['Sand lime brick λ 0.99 W/(m·K)', '02.002'], ['Granitplatte geschliffen o.ä', '11.015']];
     expect(right.filter(([n, now]) => !allowedChange(n, null, now))).toEqual([]);
   });

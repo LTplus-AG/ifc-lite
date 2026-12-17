@@ -42,6 +42,7 @@ const STONE_SLABS = paired(
   ['granitplatte', 'granitplatten', 'granitfliese', 'granitfliesen', ...['dalle', 'dalles', 'plaque', 'plaques', 'carrelage', 'revetement']
     .flatMap((form) => STONES.flatMap((stone) => [`${form} en ${stone}`, `${form} de ${stone}`]))],
 );
+export const isStoneSlabKey = (key: string) => Object.hasOwn(STONE_SLABS, key);
 const STONE_WORKTOPS = paired(STONES, ['worktop', 'countertop', 'arbeitsplatte', 'plan de travail'], ['Arbeitsplatte Naturstein'], ['granitarbeitsplatte']);
 /** The word KBOB names a no-entry key's material by: beside it the key is a gloss (`Natursteinplatte (granite)`). */
 export const NO_ENTRY_FAMILY: Readonly<Record<string, string>> = Object.fromEntries([
@@ -141,10 +142,13 @@ const SLAB_FORMS = new Set([
 /** `plan de travail`, a worktop only whole (`Plan de sol` is none), read as one word. */
 export const WORKTOP_PHRASE = /plans?[\s-]+de[\s-]+travail/giu;
 export const WORKTOP_WORD = 'plandetravail';
-const WORKTOP_FORMS = new Set([
-  'worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', WORKTOP_WORD,
-  'kitchen', 'kueche', 'cuisine',
-]);
+const WORKTOP_PRODUCTS = new Set(['worktop', 'worktops', 'countertop', 'countertops', 'arbeitsplatte', 'arbeitsplatten', WORKTOP_WORD]);
+const STONE_WORKTOP_COMPOUND = /^(?:naturstein|granit|kalkstein|marmor|(?:hart)?sandstein|schiefer|basalt|gneis|quarzit|travertin)arbeitsplatten?$/;
+export const isStoneWorktopCompound = (word: string) => STONE_WORKTOP_COMPOUND.test(word);
+/** Recognize the authored worktop even if ranking picked a different product. */
+export const conflictingWorktop = (words: readonly string[]) =>
+  words.some((w) => WORKTOP_PRODUCTS.has(w) || isStoneWorktopCompound(w)) && words.some((w) => NOT_WORKTOP.has(w));
+const WORKTOP_FORMS = new Set([...WORKTOP_PRODUCTS, 'kitchen', 'kueche', 'cuisine']);
 const BOARD_FORMS = new Set([
   'board', 'boards', 'panel', 'panels', 'panneau', 'panneaux', 'sheet', 'sheets', 'plate', 'plates', 'platte', 'platten', 'mdfplatte', 'mdfboard',
   'cladding', 'fibre', 'fiber', 'fibres', 'faser', 'faserplatte', 'fibreboard', 'fiberboard', 'mitteldichte', 'medium', 'density', 'densite', 'moyenne',
@@ -161,7 +165,7 @@ const MDF_FORMS = new Set([...BOARD_FORMS, 'lackiert', 'painted', 'primed', 'fur
 /** The forms a decisive key's family takes (`Sand lime brick`, `Granite slab`, `MDF board`); `stone` is no MDF form. */
 export function formsOf(key: string): ReadonlySet<string> {
   if (key in SAND_LIME_UNITS || key in SAND_LIME_MASONRY) return MASONRY_FORMS;
-  if (key in STONE_SLABS) return SLAB_FORMS;
+  if (isStoneSlabKey(key)) return SLAB_FORMS;
   if (key in STONE_WORKTOPS) return WORKTOP_FORMS;
   return MDF_FORMS;
 }

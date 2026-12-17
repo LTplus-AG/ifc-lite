@@ -892,11 +892,12 @@ async function* runPool(
   let stopHungJobMonitor = () => {};
   try {
   if (options?.signal?.aborted) return;
+  options?.signal?.addEventListener('abort', onAbort, { once: true });
   if (shardActive) {
     shardPrepass.start(sourceTotalBytes, () =>
       dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
   }
-  options?.signal?.addEventListener('abort', onAbort, { once: true });
+  if (aborted) return;
   stopHungJobMonitor = startHungJobMonitor({
     workers, ledger, makeWorker: makeGeometryWorker,
     installHandlers: (w, idx) => { sparseWorkQueue?.resetWorkerInFlight(idx); installWorkerHandlers(w, idx); },
@@ -1365,6 +1366,5 @@ async function* runPool(
       terminateWorkerQuietly(w, 'process worker');
     }
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker');
-  }
   }
 }

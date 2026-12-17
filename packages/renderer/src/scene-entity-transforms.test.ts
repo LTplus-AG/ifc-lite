@@ -273,5 +273,27 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     assert.deepEqual(batch.origin, [10, 0, 0]);
     assert.equal(batch.bounds?.min[0], 10);
     assert.equal(batch.bounds?.max[0], 11);
+
+    // Bulk removal iterable mutating instancedSelected before yielding must still release selectedCount.
+    scene.compact = null;
+    addInstancedFixture(scene, device, 1);
+    function* selectThenYield() {
+      scene.setInstancedSelection(new Set([41]));
+      yield 41;
+    }
+    assert.equal(scene.removeMeshesForEntities(selectThenYield()), 1);
+    assert.equal(scene.getInstancedTemplates()[0]!.selectedCount, 0);
+
+    // Bulk translation callback replacing flat collections must still mark the live bucket pending.
+    scene.appendToBatches([makeMesh(70, [0, 0, 0, 1, 0, 0, 0, 1, 0])], device, pipeline);
+    let swapped = false;
+    assert.equal(scene.translateMeshesForEntities(new Map([[70, [1, 0, 0]], [71, [10, 0, 0]]]), () => {
+      if (swapped) return;
+      swapped = true;
+      scene.clearFlatGeometry();
+      scene.appendToBatches([makeMesh(71, [2, 0, 0, 3, 0, 0, 2, 1, 0])], device, pipeline);
+    }), 2);
+    scene.rebuildPendingBatches(device, pipeline);
+    assert.equal(scene.getBatchedMeshes()[0]?.bounds?.min[0], 22); // model 0 already translated +10, mesh 71 at x=2, then +10 => 22
   });
 });

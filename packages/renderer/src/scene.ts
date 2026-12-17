@@ -69,6 +69,7 @@ import {
   setHostResidencyBudgetIn,
   type SceneResidencyHost,
 } from './scene-residency.js';
+const sceneResidencyHosts = new WeakMap<Scene, SceneResidencyHost>();
 import {
   applyInstancedOccurrenceOverride,
   bumpTemplateSelectedCount as bumpTemplateSelectedCountIn,
@@ -557,11 +558,11 @@ export class Scene {
 
   /** Called once at the start of every Renderer.render() — residency ages
    *  are measured in RENDERED frames, so idle scenes never age out. */
-  beginResidencyFrame(): void { beginResidencyFrameIn(this.residencyHost()); }
+  beginResidencyFrame(): void { beginResidencyFrameIn(this); }
 
   /** Record that the draw loop drew this batch from its own buffers (full or
    *  LOD1) this frame. Culled, hidden or not-resident batches are not recorded. */
-  recordBatchDrawn(batch: BatchedMesh): void { recordBatchDrawnIn(this.residencyHost(), batch); }
+  recordBatchDrawn(batch: BatchedMesh): void { recordBatchDrawnIn(this, batch); }
 
   /** A pass drew this batch only as a partial sub-batch: its pieces stay warm, its own buffers may go (#9034, #9050). */
   recordBatchSubsetDrawn(batch: BatchedMesh, onScreen = true, slot?: string): void { this.subsetResidency.recordSubsetDrawn(batch, onScreen, slot); }
@@ -574,12 +575,12 @@ export class Scene {
    * app's animation loop) — the batch is skipped this frame and pops back in
    * within a frame or two.
    */
-  requestBatchResidency(batch: BatchedMesh): void { requestBatchResidencyIn(this.residencyHost(), batch); }
+  requestBatchResidency(batch: BatchedMesh): void { requestBatchResidencyIn(this, batch); }
 
   /** A partial sub-batch wants an evicted batch's CPU pieces, not its GPU buffers (#9050). */
   requestBatchPieces(batch: BatchedMesh): boolean { return this.subsetResidency.requestPieces(batch); }
 
-  hasResidencyRestoreWork(): boolean { return hasResidencyRestoreWorkIn(this.residencyHost()); }
+  hasResidencyRestoreWork(): boolean { return hasResidencyRestoreWorkIn(this); }
 
   /**
    * Rebuild evicted batches from their buckets' CPU meshData, up to
@@ -700,7 +701,14 @@ export class Scene {
    */
   enforceGpuBudget(): void { enforceGpuBudgetIn(this.residencyHost()); }
 
-  private residencyHost(): SceneResidencyHost { return Scene.residencyHostFor(this); }
+  private residencyHost(): SceneResidencyHost {
+    let host = sceneResidencyHosts.get(this);
+    if (!host) {
+      host = Scene.residencyHostFor(this);
+      sceneResidencyHosts.set(this, host);
+    }
+    return host;
+  }
 
   private static residencyHostFor(owner: Scene): SceneResidencyHost {
     return {

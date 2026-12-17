@@ -57,12 +57,17 @@ describe('Scene GPU and host residency extraction (#13378)', () => {
     scene.setGpuResidencyBudget(null);
     assert.equal(scene.getGpuResidencyBudget(), null);
 
-    // Invalid host budgets must be ignored without throwing.
+    // Invalid host budgets must be ignored without throwing or altering the existing budget.
     scene.setHostResidencyBudget(0);
     scene.setHostResidencyBudget(-1);
     scene.setHostResidencyBudget(Number.POSITIVE_INFINITY);
+    assert.equal(scene['hostBudgetBytes'], null);
     scene.setHostResidencyBudget(1024);
+    assert.equal(scene['hostBudgetBytes'], 1024);
+    scene.setHostResidencyBudget(-5);
+    assert.equal(scene['hostBudgetBytes'], 1024);
     scene.setHostResidencyBudget(null);
+    assert.equal(scene['hostBudgetBytes'], null);
   });
 
   it('evicts stale batches under GPU budget while protecting batches drawn this frame, then restores on request', () => {
@@ -121,10 +126,10 @@ describe('Scene GPU and host residency extraction (#13378)', () => {
         return [makeMesh(10, [0.2, 0.8, 0.2, 1], 0)];
       },
     };
-    scene.setHostResidencyBudget(1);
     scene.setColdGeometryProvider(provider);
-    // Allow dynamic import of scene-cold-residency to settle and enforce host budget.
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    // Deterministically await dynamic loading of scene-cold-residency while no buckets are cold yet.
+    await scene.drainColdTier();
+    scene.setHostResidencyBudget(1);
     scene.enforceGpuBudget();
 
     const cleanKey = scene.getBatchedMeshes().find((b) => b.expressIds.includes(10))!.colorKey;

@@ -54,18 +54,24 @@ export function setGpuResidencyBudgetIn(host: SceneResidencyHost, bytes: number 
 }
 
 /** Advance the rendered-frame counter used for LRU residency age. */
-export function beginResidencyFrameIn(host: SceneResidencyHost): void {
+export function beginResidencyFrameIn(host: Pick<SceneResidencyHost, 'residencyFrame'>): void {
   host.residencyFrame++;
 }
 
 /** Record that `batch` drew from its own buffers this frame. */
-export function recordBatchDrawnIn(host: SceneResidencyHost, batch: BatchedMesh): void {
+export function recordBatchDrawnIn(
+  host: Pick<SceneResidencyHost, 'gpuBudgetBytes' | 'lastDrawnFrame' | 'residencyFrame'>,
+  batch: BatchedMesh,
+): void {
   if (host.gpuBudgetBytes === null) return;
   host.lastDrawnFrame.set(batch.id, host.residencyFrame);
 }
 
 /** Queue an evicted warm or cold bucket for time-sliced GPU restore. */
-export function requestBatchResidencyIn(host: SceneResidencyHost, batch: BatchedMesh): void {
+export function requestBatchResidencyIn(
+  host: Pick<SceneResidencyHost, 'buckets' | 'coldBuckets' | 'residencyRestoreQueue' | 'subsetResidency'>,
+  batch: BatchedMesh,
+): void {
   const bucket = host.buckets.get(batch.colorKey);
   if (!bucket || bucket.batchedMesh !== batch) return;
   if (bucket.meshData.length > 0 || host.coldBuckets.has(bucket.key)) {
@@ -74,7 +80,7 @@ export function requestBatchResidencyIn(host: SceneResidencyHost, batch: Batched
   }
 }
 
-export function hasResidencyRestoreWorkIn(host: SceneResidencyHost): boolean {
+export function hasResidencyRestoreWorkIn(host: Pick<SceneResidencyHost, 'residencyRestoreQueue'>): boolean {
   return host.residencyRestoreQueue.size > 0;
 }
 

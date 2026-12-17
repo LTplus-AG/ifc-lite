@@ -13,7 +13,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser } from '@ifc-lite/parser';
 import { StepExporter } from '@ifc-lite/export';
 import { TooltipProvider } from '@/components/ui/tooltip.js';
 import { render, click, cleanup, type } from '@/test/render.js';
@@ -54,7 +54,7 @@ afterEach(() => {
   useViewerStore.setState(originalState, true);
 });
 
-async function mountQuantityRows(view: MutablePropertyView): Promise<{ ui: HTMLElement; store: IfcDataStore }> {
+async function mountQuantityRows(view: MutablePropertyView, expand = true) {
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer as ArrayBuffer, { disableWorkerScan: true });
   globalThis.fetch = (async () => new Response(JSON.stringify(RESPONSE), {
     status: 200, headers: { 'Content-Type': 'application/json' },
@@ -69,8 +69,8 @@ async function mountQuantityRows(view: MutablePropertyView): Promise<{ ui: HTMLE
   await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
   const header = [...ui.querySelectorAll('button')].find((button) => button.textContent?.includes('Qto_WallBaseQuantities'));
   assert.ok(header, 'Qto_WallBaseQuantities group rendered');
-  click(header);
-  return { ui, store };
+  if (expand) click(header);
+  return { ui, store, header };
 }
 
 function added(view: MutablePropertyView) {
@@ -78,6 +78,18 @@ function added(view: MutablePropertyView) {
 }
 
 describe('BsddCard Qto_* rows (#8407)', () => {
+  it('shows quantity inputs only while their property set is expanded (#13380)', async () => {
+    const { ui, header } = await mountQuantityRows(new MutablePropertyView(null, 'm1'), false);
+    const valueInput = () => ui.querySelector('input[aria-label="Value for Length"]');
+    assert.equal(valueInput(), null);
+
+    click(header);
+    assert.ok(valueInput(), 'expanding the set reveals its quantity input');
+
+    click(header);
+    assert.equal(valueInput(), null);
+  });
+
   it('adds a quantity with the value the user typed, never a placeholder', async () => {
     const view = new MutablePropertyView(null, 'm1');
     const { ui, store } = await mountQuantityRows(view);

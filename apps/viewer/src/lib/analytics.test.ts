@@ -639,6 +639,12 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk my reports failed.\n(error: http://localhost:3000/my%20reports.css)',
   },
   {
+    // ` failed.` inside a name, not ending a sentence, is part of the name.
+    label: 'ChunkLoadError for a chunk named with an inner failed. (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk payment failed.page failed.\n(error: http://localhost/payment%20failed.page.js)',
+  },
+  {
     label: 'vite css preload under a parenthesised path with a query (#13763 review)',
     value: 'Unable to preload CSS for http://localhost/assets/(auth)/app.css?v=1',
   },
@@ -820,19 +826,39 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'ChunkLoadError',
     value: 'Loading chunk 7 failed.\nwhile retrying failed.\n(error: http://localhost/7.js)',
   },
-  ...(['\r', '\u2028', '\u2029'] as const).flatMap((brk) => [
+  ...(['\r', '\u2028', '\u2029', '\u0085', '\0'] as const).flatMap((brk) => [
     {
-      // \r and the Unicode separators break a line too, so no id spans them.
+      // Other line breaks and control characters end an id too. No ` failed.`
+      // precedes the break, so only the character guard keeps these.
       label: `ChunkLoadError wording with our own line after a ${JSON.stringify(brk)} break (#13983 review)`,
       type: 'ChunkLoadError',
-      value: `Loading chunk 7 failed.${brk}while retrying failed.\n(error: http://localhost/7.js)`,
+      value: `Loading chunk 7${brk}while retrying failed.\n(error: http://localhost/7.js)`,
     },
     {
       label: `CSS ChunkLoadError wording with our own line after a ${JSON.stringify(brk)} break (#13983 review)`,
       type: 'ChunkLoadError',
-      value: `Loading CSS chunk 7 failed.${brk}while retrying failed.\n(error: http://localhost/7.css)`,
+      value: `Loading CSS chunk 7${brk}while retrying failed.\n(error: http://localhost/7.css)`,
     },
   ]),
+  {
+    // A chunk id holds no URL, so a production one ahead of ours survives.
+    label: 'ChunkLoadError whose id would absorb a production URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed: https://www.ifclite.com/7.js, retry failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError whose id would absorb a production URL (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk 7 failed: https://www.ifclite.com/7.css, retry failed.\n(error: http://localhost/7.css)',
+  },
+  {
+    // Alone it parses to https://localhost/, but the browser resolves it
+    // against the page, so it is a production asset.
+    label: 'CSS preload of a scheme-relative path on a production page (#13983 review)',
+    type: 'Error',
+    value: 'Unable to preload CSS for https:localhost/app.css',
+    currentUrl: 'https://www.ifclite.com/viewer/',
+  },
   {
     // A production failure earlier on the line is not part of a chunk id.
     label: 'ChunkLoadError whose id would absorb an earlier production failure (#13983 review)',

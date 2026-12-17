@@ -226,10 +226,12 @@ interface LoopbackChunkArm {
 
 const CHUNK_URL = '(\\S{1,2048})';
 // A webpack chunk id is a number or a chunk NAME, and names may contain
-// spaces. Only visible characters and plain spaces (no \r, \u2028 or other
-// line break), and never an embedded ` failed.`, so it cannot swallow an
-// earlier failure or line ahead of the one webpack wrote.
-const CHUNK_ID = '\\S(?:(?:(?! failed\\.)[\\S ]){0,254}\\S)?';
+// spaces. So it may not swallow a line, a URL or an earlier failure ahead of
+// the one webpack wrote, its characters are visible and colon-free (no control
+// character, line break or `scheme:`), joined only by plain spaces, and it
+// never runs across a ` failed.` that ends a sentence.
+const CHUNK_CHAR = '[^\\s\\x00-\\x1f\\x7f-\\x9f:]';
+const CHUNK_ID = `${CHUNK_CHAR}(?:(?:(?! failed\\.[ \\n])(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
 
 const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
@@ -270,8 +272,12 @@ const hasBalancedParentheses = (text: string): boolean => {
   return depth === 0;
 };
 
+// An explicit `http(s)://` authority: `https:localhost/app.css` parses alone
+// with a loopback host, but a browser resolves it against the page.
+const HTTP_AUTHORITY = /^https?:\/\/(?![/\\])/i;
+
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
-  if (typeof raw !== 'string') return false;
+  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;
   if (asset && !hasBalancedParentheses(raw)) return false;
   try {
     const url = new URL(raw);

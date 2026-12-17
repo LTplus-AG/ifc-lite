@@ -122,20 +122,21 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       const expected = getComputedStyle(probe).color;
       // Inheriting the parent foreground must fail even if the root uses the expected color.
       column.style.setProperty('color', expected === 'rgb(1, 2, 3)' ? 'rgb(4, 5, 6)' : 'rgb(1, 2, 3)', 'important');
-      const foreground = getComputedStyle(gutter).color;
+      const foregrounds: string[] = [];
 
       const targets = [editor, ...editor.querySelectorAll<HTMLElement>('*')];
       const matched = new Set<number>();
       const failed = new Set<number>();
       for (const focused of [false, true]) {
+        editor.classList.toggle('cm-focused', focused);
         if (focused) {
-          editor.classList.add('cm-focused');
           const content = editor.querySelector<HTMLElement>('.cm-content');
           if (!content) throw new Error('Missing editor content');
           content.tabIndex = 0;
           content.focus();
           if (!content.matches(':focus')) throw new Error('Editor content did not receive focus');
         }
+        foregrounds.push(getComputedStyle(gutter).color);
         for (const target of targets) {
           const computed = getComputedStyle(target);
           values.forEach(([prop, value], index) => {
@@ -150,7 +151,7 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       }
       const declarations = values.filter((_, index) => matched.has(index)).map(([, value]) => value);
       const invalid = values.filter((_, index) => failed.has(index));
-      return { expected, foreground, declarations, invalid };
+      return { expected, foregrounds, declarations, invalid };
     }, { className, theme, values });
   } finally {
     await page.close();
@@ -202,7 +203,7 @@ it('checks active conditions and the rendered gutter foreground (#13934)', brows
     }
   `;
   const inherited = await inspectEditor(css, styles, classes, 'dark');
-  assert.equal(inherited.foreground, 'rgb(1, 2, 3)');
+  assert.deepEqual(inherited.foregrounds, ['rgb(1, 2, 3)', 'rgb(1, 2, 3)']);
   assert.deepEqual(inherited.invalid, [
     ['color', cssVar('--missing-screen')], ['color', cssVar('--missing-grid')],
     ['color', cssVar('--nested-media')], ['color', cssVar('--nested-selector')],
@@ -213,7 +214,12 @@ it('checks active conditions and the rendered gutter foreground (#13934)', brows
     .ͼ1 .cm-activeLineGutter { color: var(--color-foreground) }
   `, classes, 'dark');
   assert.equal(override.expected, 'rgb(0, 0, 255)');
-  assert.equal(override.foreground, 'rgb(255, 0, 0)');
+  assert.deepEqual(override.foregrounds, ['rgb(255, 0, 0)', 'rgb(255, 0, 0)']);
+  const focusOverride = await inspectEditor(css, `
+    .ͼ1 .cm-activeLineGutter { color: var(--color-foreground) }
+    .ͼ1.cm-focused .cm-activeLineGutter { color: red !important }
+  `, classes, 'dark');
+  assert.deepEqual(focusOverride.foregrounds, [focusOverride.expected, 'rgb(255, 0, 0)']);
 });
 
 it('matches functional selectors and nested selector lists in Chromium (#13934)', browserOptions, async () => {
@@ -607,7 +613,7 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
           ...(document.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
         ].join('\n');
         const result = await inspectEditor(productionCss.toString(), injectedStyles, editor.className, theme);
-        assert.equal(result.foreground, result.expected, `${theme} active line gutter foreground`);
+        assert.deepEqual(result.foregrounds, [result.expected, result.expected], `${theme} active line gutter foreground`);
         const css = result.declarations.join('\n');
         assert.match(css, /var\(--color-foreground\)/);
         assert.match(css, /var\(--color-popover\)/);

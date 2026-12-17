@@ -182,9 +182,9 @@ running `pnpm test:benchmark:frames`. Each streaming load writes a separate
 `*.uploads.json` beside the results. Each write records its frame index, byte
 count and index into `sites`. Compare the site totals by usage, buffer label
 and caller on the same viewer build, alongside the renderer's `finalize`
-counters for assembled and rebuilt batches. Diagnostic recording waits for
-`scene.finalize` before settling so a quiet gap cannot cut off late uploads.
-Normal measurements keep their existing stream and idle boundary.
+counters for assembled and rebuilt batches. Both normal and diagnostic
+recordings require `scene.finalize` before the idle window can end. The rig
+collects another batch after observing completion to include late uploads.
 Only writes from joined frames count,
 including between-frame writes attributed to the next frame. Stack capture
 changes the workload, so these runs are ineligible for the ratchet.

@@ -38,14 +38,20 @@ test('#6975 admits complete real-reducer rows without claiming any metric repeat
   assert.doesNotThrow(() => requireFrameEvidence(evidence()));
 });
 
+function clearViewportHooks(t) {
+  for (const key of ['__ifc_lite_prepare_frame_pipelines__', '__ifc_lite_render_frame__']) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => {
+      if (saved) Object.defineProperty(globalThis, key, saved);
+      else delete globalThis[key];
+    });
+    delete globalThis[key];
+  }
+}
+
 test('#13694 pipeline preparation polls until mount and rejects an unsuccessful or superseded probe', async (t) => {
+  clearViewportHooks(t);
   const key = '__ifc_lite_prepare_frame_pipelines__';
-  const saved = Object.getOwnPropertyDescriptor(globalThis, key);
-  t.after(() => {
-    if (saved) Object.defineProperty(globalThis, key, saved);
-    else delete globalThis[key];
-  });
-  delete globalThis[key];
   // Playwright checks the predicate for truthiness before unwrapping promises.
   assert.equal(prepareFramePipelines(), null);
   globalThis[key] = async () => false;
@@ -58,13 +64,8 @@ test('#13694 pipeline preparation polls until mount and rejects an unsuccessful 
 });
 
 test('#13694 a mounted viewport without pipeline preparation fails readiness immediately', async (t) => {
-  const stats = '__ifc_lite_render_frame__';
-  const saved = Object.getOwnPropertyDescriptor(globalThis, stats);
-  t.after(() => {
-    if (saved) Object.defineProperty(globalThis, stats, saved);
-    else delete globalThis[stats];
-  });
-  globalThis[stats] = () => ({});
+  clearViewportHooks(t);
+  globalThis.__ifc_lite_render_frame__ = () => ({});
   assert.deepEqual(await prepareFramePipelines(), { ready: false });
 });
 
@@ -241,6 +242,25 @@ test('#13350 a delayed clock reply cannot hide a real presentation between skipp
   assert.equal(frames.length, 40);
   assert.equal(frames[0].page?.presents, 1);
   assert.ok(frames.every(frame => frame.page !== null));
+});
+
+test('#13694 an idle gap before scene finalization cannot hide a deferred presentation', async (t) => {
+  let finished = false;
+  const driver = await clockRig(t, [1], i => {
+    if (i === 45) finished = true;
+    return i === 0 || i === 45;
+  });
+  await driver.calibrate();
+  const frames = await driver.record({ settleIdleFrames: 30, settleReady: async () => finished, maxFrames: 90 });
+  assert.equal(frames[45].page.presents, 1);
+  assert.equal(frames.length, 80);
+});
+
+test('#13694 a never-finalized load cannot pass on idle frames alone', async (t) => {
+  const driver = await clockRig(t, [1], i => i === 0);
+  await driver.calibrate();
+  await assert.rejects(driver.record({ settleIdleFrames: 30, settleReady: async () => false, maxFrames: 50 }),
+    /within 50 frames/);
 });
 
 test('#13350 an uncertain clock fails before recording misaligned frames', async (t) => {

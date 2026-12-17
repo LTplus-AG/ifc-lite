@@ -96,4 +96,68 @@ describe('SearchInline controller behavior', () => {
     press(input, 'Escape');
     assert.strictEqual(useViewerStore.getState().searchOpen, false);
   });
+
+  it('updates selectedEntityId to remaining primary or null when Shift+Enter deselects a result', async () => {
+    seedModels();
+    const container = render(<SearchInline />);
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+
+    type(input, 'Wall');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 110));
+    });
+
+    // Add Wall Alpha (index 0 -> 1010); closeSearch resets searchHighlightIndex to 0.
+    press(input, 'Enter', { shiftKey: true });
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1010);
+
+    // Move to Wall Gamma (index 1) and add it (-> 1011); closeSearch resets highlight to 0.
+    press(input, 'ArrowDown');
+    press(input, 'Enter', { shiftKey: true });
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1011);
+
+    // Move back to Wall Gamma (index 1) and deselect it: primary falls back to Wall Alpha (1010).
+    press(input, 'ArrowDown');
+    press(input, 'Enter', { shiftKey: true });
+    assert.strictEqual(useViewerStore.getState().isEntitySelected({ modelId: 'm1', expressId: 11 }), false);
+    assert.deepStrictEqual(useViewerStore.getState().selectedEntity, { modelId: 'm1', expressId: 10 });
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1010);
+
+    // Highlight is back at index 0 (Wall Alpha); deselecting the final entity clears selectedEntityId to null.
+    press(input, 'Enter', { shiftKey: true });
+    assert.strictEqual(useViewerStore.getState().isEntitySelected({ modelId: 'm1', expressId: 10 }), false);
+    assert.strictEqual(useViewerStore.getState().selectedEntity, null);
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, null);
+  });
+
+  it('ignores Enter, Escape, and Ctrl+Enter during IME composition (isComposing or keyCode 229)', () => {
+    seedModels();
+    const container = render(<SearchInline />);
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+
+    input.focus();
+    type(input, 'Beam');
+    assert.strictEqual(useViewerStore.getState().searchOpen, true);
+
+    for (const imeInit of [{ isComposing: true }, { keyCode: 229 }]) {
+      press(input, 'Enter', imeInit);
+      assert.strictEqual(useViewerStore.getState().selectedEntity, null);
+      assert.strictEqual(useViewerStore.getState().selectedEntityId, null);
+      assert.strictEqual(useViewerStore.getState().searchOpen, true);
+      assert.deepStrictEqual(loadRecentSearches(), []);
+
+      press(input, 'Escape', imeInit);
+      assert.strictEqual(useViewerStore.getState().searchOpen, true);
+
+      press(input, 'Enter', { ctrlKey: true, ...imeInit });
+      assert.strictEqual(useViewerStore.getState().searchModalOpen, false);
+      assert.strictEqual(useViewerStore.getState().searchOpen, true);
+    }
+
+    // Ordinary Enter still commits normally.
+    press(input, 'Enter');
+    assert.deepStrictEqual(useViewerStore.getState().selectedEntity, { modelId: 'm1', expressId: 20 });
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1020);
+    assert.strictEqual(useViewerStore.getState().searchOpen, false);
+  });
 });

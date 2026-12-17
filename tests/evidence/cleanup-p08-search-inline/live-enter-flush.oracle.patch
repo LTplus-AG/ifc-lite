@@ -1,6 +1,6 @@
 --- a/apps/viewer/src/components/viewer/useInlineSearchController.ts
 +++ b/apps/viewer/src/components/viewer/useInlineSearchController.ts
-@@ -305,5 +305,5 @@
+@@ -312,5 +312,5 @@
          e.preventDefault();
          const live = searchQuery;
 -        const useLive = false;

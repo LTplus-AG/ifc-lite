@@ -177,14 +177,19 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   const applySelection = useCallback(
     (r: SearchResult, addToSelection: boolean) => {
       const ref = { modelId: r.modelId, expressId: r.expressId };
-      const isLegacy = r.modelId === 'legacy' || r.modelId === '__legacy__' || models.size === 0;
-      const globalId = isLegacy ? r.expressId : toGlobalIdFromModels(models, r.modelId, r.expressId);
+      const resolveGlobalId = (target: { modelId: string; expressId: number }) =>
+        target.modelId === 'legacy' || target.modelId === '__legacy__' || models.size === 0
+          ? target.expressId
+          : toGlobalIdFromModels(models, target.modelId, target.expressId);
 
       if (addToSelection) {
         toggleEntitySelection(ref);
-        setSelectedEntityId(globalId);
+        const primary = useViewerStore.getState().selectedEntity;
+        setSelectedEntityId(primary ? resolveGlobalId(primary) : null);
         return;
       }
+
+      const globalId = resolveGlobalId(ref);
 
       // Clear multi-selection first (setSelectedEntityIds([]) resets selectedEntityId)
       setSelectedEntityIds([]);
@@ -250,7 +255,8 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
 
   useInlineSearchFocus(inputRef);
 
-  useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', () => {
+  useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', (event) => {
+    if (event.isComposing || event.keyCode === 229) return false;
     setSearchOpen(false);
     setSearchModalTab('search');
     setSearchModalOpen(true);
@@ -271,6 +277,7 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
 
   const handleInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (searchOpen) {
           e.preventDefault();

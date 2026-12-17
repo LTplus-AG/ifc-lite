@@ -166,6 +166,9 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
         sideOffset={4}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          if (event.isComposing || event.keyCode === 229) event.preventDefault();
+        }}
         onFocusOutside={(e) => {
           const target = e.detail.originalEvent.target as Node | null;
           if (target && containerRef.current?.contains(target)) e.preventDefault();

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The live event stream owns the connection's right to stop its worker.
+//! The connection tracks body completion separately from worker exit.
 
 use crate::types::StreamEvent;
 use crate::write_timeout::{Connection, LiveConnection};

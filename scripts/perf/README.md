@@ -197,8 +197,10 @@ key when a shape recurs. A small bitmap tracks first visits so most one-off
 shapes need no map entry. Keep admission per product, scope answers to the
 decoder generation, and revisit sparse references on every call. Growing
 shared fixtures show bounded decode attempts and linear signature counts.
-These counters measure key construction only. The native geometry probe
-does not run the browser planner, so viewer speed remains unmeasured.
+The qualified native AC20 comparison found no timing change beyond noise.
+All runs matched on geometry counts. The native probe skips the browser
+planner, so the work counters establish a reduction in repeated key
+construction only. Viewer load time remains unmeasured.
 
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 

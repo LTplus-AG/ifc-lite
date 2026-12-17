@@ -1,0 +1,10 @@
+diff --git a/packages/provenance/src/merge-battery-ablation.ts b/packages/provenance/src/merge-battery-ablation.ts
+--- a/packages/provenance/src/merge-battery-ablation.ts
++++ b/packages/provenance/src/merge-battery-ablation.ts
+@@ -190,5 +190,5 @@
+       clientA: 'client-a',
+       clientB: 'client-b',
+-      spatialRule: 'enabled',
++      spatialRule: 'disabled',
+       semantics,
+     });

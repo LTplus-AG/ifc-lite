@@ -9,6 +9,7 @@
  * Supports: IFC2X3, IFC4, IFC4X3, IFC5
  */
 
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
@@ -51,6 +52,7 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   const outPath = getFlag(args, '--out');
   if (!outPath) fatal('--out is required for convert command');
+  guardOutputs([filePath], { '--out': outPath });
 
   const jsonOutput = hasFlag(args, '--json');
   const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;

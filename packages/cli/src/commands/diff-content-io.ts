@@ -12,7 +12,7 @@
 import { unwrapIfcZipView } from '@ifc-lite/parser';
 import { fatal } from '../output.js';
 import { ModelInputError, openModelInput } from '../model-input.js';
-import { isSameFile } from '../same-file.js';
+import { guardOutputs, isSameFile } from '../same-file.js';
 
 /**
  * Refuse to run at all if `--identity-out` names one of the two input models.
@@ -31,9 +31,16 @@ import { isSameFile } from '../same-file.js';
 export function refuseOverwritingAnInput(options: {
   basePath: string;
   headPath: string;
+  identityIn?: string;
+  lineageIn?: string;
+  accept?: string;
   identityOut?: string;
   lineageOut?: string;
 }): void {
+  // Allow carry-forward within a single sidecar format only.
+  guardOutputs([options.identityIn, options.accept], { '--lineage-out': options.lineageOut });
+  guardOutputs([options.lineageIn], { '--identity-out': options.identityOut });
+  guardOutputs([], { '--identity-out': options.identityOut, '--lineage-out': options.lineageOut });
   for (const [flag, target] of [
     ['--identity-out', options.identityOut],
     ['--lineage-out', options.lineageOut],

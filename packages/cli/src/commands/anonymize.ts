@@ -21,6 +21,7 @@
  * same two functions directly. See `docs/guide/exporting.md`.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { EntityNode } from '@ifc-lite/query';
 import {
@@ -86,6 +87,8 @@ export async function anonymizeCommand(args: string[]): Promise<void> {
     return;
   }
 
+  const guidMapPath = getFlag(args, '--guid-map');
+  guardOutputs([filePath], { '--out': outPath, '--guid-map': guidMapPath });
   const { bim, store } = await createHeadlessContext(filePath);
 
   // ── Seed selection — every selector is unioned, and each fails loudly on
@@ -213,7 +216,6 @@ export async function anonymizeCommand(args: string[]): Promise<void> {
 
   await writeFile(outPath, result.content);
 
-  const guidMapPath = getFlag(args, '--guid-map');
   if (guidMapPath) {
     await writeFile(guidMapPath, JSON.stringify(Object.fromEntries(result.guidMap), null, 2));
   }

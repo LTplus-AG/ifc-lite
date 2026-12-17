@@ -16,6 +16,7 @@
  * counts always describe the whole file, filters only narrow which
  * per-product rows are shown/printed).
  */
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { readGeometryDiagnostics, filterWorstHosts } from '@ifc-lite/export';
 export { filterWorstHosts };
@@ -44,6 +45,7 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
   }
   const asJson = hasFlag(args, '--json');
   const outPath = getFlag(args, '--out');
+  guardOutputs([filePath], { '--out': outPath });
   const productArg = getFlag(args, '--product');
   const typeArg = getFlag(args, '--type');
 

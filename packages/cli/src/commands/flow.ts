@@ -42,6 +42,7 @@
  * interpolated into.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import {
@@ -68,7 +69,7 @@ import { readModelInput } from '../model-input.js';
 import { createCliAiService } from './flow-ai.js';
 import { flowAiConfig } from '@ifc-lite/ai/chat-completions';
 import { sourceDigestOf } from '@ifc-lite/flow/checkpoint-file';
-import { checkDistinctDestinations, checkPauseDestination, checkpointNodes, claimForResume, failResume, finishResume, PAUSED_FOR_REVIEW, preparePause, reportPause, reviewCommand, savePause, type Resume } from './flow-review.js';
+import { checkDestinationParents, checkPauseDestination, checkpointNodes, claimForResume, failResume, finishResume, PAUSED_FOR_REVIEW, preparePause, reportPause, reviewCommand, savePause, type Resume } from './flow-review.js';
 import { createCliFlowSession } from './flow-host.js';
 import { flowBcfCommand } from './flow-bcf.js';
 import { fatal, getAllFlags, hasFlag, printJson } from '../output.js';
@@ -288,8 +289,12 @@ export async function flowCommand(args: string[]): Promise<void> {
   if (reviewsAhead && nextCheckpoint) {
     try { await checkPauseDestination(nextCheckpoint); } catch (error) { fatal((error as Error).message); }
   }
-  const destinations = [checkpointPath, sub === 'resume' ? nextCheckpoint : undefined, out, hasFlag(args, '--no-tracking') ? undefined : trackingPath].filter((path): path is string => path !== undefined);
-  try { await checkDistinctDestinations(destinations); } catch (error) { fatal((error as Error).message); }
+  const destinations = {
+    '--checkpoint': checkpointPath, '--next-checkpoint': sub === 'resume' ? nextCheckpoint : undefined,
+    '--out': out, '--tracking': hasFlag(args, '--no-tracking') ? undefined : trackingPath,
+  };
+  guardOutputs([graphPath, modelPath], destinations);
+  try { await checkDestinationParents(Object.values(destinations)); } catch (error) { fatal((error as Error).message); }
   const secretValues = resolveSecretValues(doc, process.env, hostGrants);
   const redaction = buildRedactionMap(secretValues);
   const runDoc = interpolateSecrets(doc, secretValues);

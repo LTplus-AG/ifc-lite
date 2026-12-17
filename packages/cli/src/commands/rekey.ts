@@ -26,6 +26,7 @@
  * --lineage-in` against the files.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { initDiff, parseLineageSidecar, rekeyByLineage, type RekeyPolicy } from '@ifc-lite/diff';
 import { escapeCsvCell } from '@ifc-lite/export';
@@ -209,6 +210,7 @@ export async function rekeyCommand(args: string[]): Promise<void> {
   // default file beside the output.
   const orphansPath =
     explicitOrphans ?? (outcome.orphans.length > 0 ? outPath.replace(/(\.[^./\\]+)?$/, '.orphans$1') : undefined);
+  guardOutputs([tablePath, lineagePath], { '--out': outPath, '--orphans': orphansPath });
   const outHeader = [...header, 'lineage_relation', 'lineage_from'];
   await writeFile(
     outPath,

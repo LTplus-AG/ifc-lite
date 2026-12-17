@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { restoreRootBudget } from '@ifc-lite/ai';
 import { realpath, stat } from 'node:fs/promises';
-import { dirname, basename, join, resolve } from 'node:path';
+import { dirname } from 'node:path';
 import { type FlowDocument, type RunResult } from '@ifc-lite/flow';
 import {
   approveCheckpoint, checkpointProposal, claimCheckpoint, createCheckpoint, finishCheckpoint, graphDigest,
@@ -147,25 +147,16 @@ export async function failResume(resume: Resume, message: string): Promise<FlowC
   return updateCheckpoint(resume.store, resume.checkpoint.id, c => finishCheckpoint(c, resume.owner, { ok: false, message }));
 }
 
-/** #7039: checkpoint writes must not alias model outputs or another journal. */
-export async function checkDistinctDestinations(paths: readonly string[]): Promise<void> {
-  const names = new Set<string>();
-  const files = new Set<string>();
+// Check access before consuming a reviewed checkpoint (#7039). The shared
+// guard already checks file identity, including for pending destinations.
+export async function checkDestinationParents(paths: readonly (string | undefined)[]): Promise<void> {
   for (const path of paths) {
-    const absolute = resolve(path);
-    const canonical = await realpath(absolute).catch(async (error: unknown) => {
+    if (!path) continue;
+    try {
+      await stat(path);
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      return join(await realpath(dirname(absolute)), basename(absolute));
-    });
-    const info = await stat(absolute).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      return null;
-    });
-    const identity = info ? `${info.dev}:${info.ino}` : undefined;
-    if (names.has(canonical) || (identity !== undefined && files.has(identity))) {
-      throw new Error('checkpoint, next checkpoint, output and tracking destinations must be distinct');
+      await realpath(dirname(path));
     }
-    names.add(canonical);
-    if (identity !== undefined) files.add(identity);
   }
 }

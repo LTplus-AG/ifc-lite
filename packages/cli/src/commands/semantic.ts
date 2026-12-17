@@ -1,5 +1,6 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. */
 /** Headless entry for the same semantic provider and validators used by the viewer. */
+import { guardOutputs } from '../same-file.js';
 import { loopbackHttpOrigin } from '@ifc-lite/sandbox/network';
 import { readSemanticFile as readBounded } from './semantic-file.js';
 import { writeOutput } from '../output.js';
@@ -43,6 +44,8 @@ async function profileFrom(path?: string): Promise<ProfileDefinition> {
 export async function semanticCommand(args: string[]): Promise<void> {
   const parsed = parseArgs(args); const option = (key: string) => parsed.options.get(key);
   if (parsed.action === 'serve') { await (await import('./semantic-serve.js')).semanticServe(parsed.options); return; }
+  guardOutputs([parsed.input, option('--profile'), option('--shapes'), option('--query')],
+    { '--out': option('--out') }, (message) => { throw new Error(message); });
   if (parsed.action === 'assets') {
     const profile = await profileFrom(option('--profile'));
     const artifacts = await generateArtifacts(profile);

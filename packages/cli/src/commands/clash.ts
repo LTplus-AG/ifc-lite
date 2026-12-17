@@ -35,7 +35,7 @@ import { createBCFFromClashResult } from '@ifc-lite/clash/bcf';
 import { writeBCF } from '@ifc-lite/bcf';
 import { writeClashCsv } from './clash-csv.js';
 import { buildRules, parseGroupBy, parseMode, parseNumberFlag } from './clash-args.js';
-import { isSameFile } from '../same-file.js';
+import { guardOutputs, isSameFile } from '../same-file.js';
 
 /** Maximum number of clashes embedded in --json output before truncation. */
 const JSON_CLASH_CAP = 1000;
@@ -244,6 +244,7 @@ export async function clashCommand(args: string[]): Promise<void> {
   const clearance = parseNumberFlag(getFlag(args, '--clearance'), '--clearance');
   const bcfPath = getFlag(args, '--bcf');
   const csvPath = getFlag(args, '--csv');
+  guardOutputs([], { '--csv': csvPath, '--bcf': bcfPath });
   // `ifc-lite clash m.ifc --csv m.ifc` names the input as an output, and a
   // successful run would replace the IFC with CSV bytes. Refuse any output that
   // is the input file, by path or through a link.

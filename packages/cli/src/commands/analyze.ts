@@ -15,6 +15,7 @@
  *   ifc-lite analyze model.ifc --viewer 3456 --rules rules.json
  */
 
+import { guardOutputs } from '../same-file.js';
 import { readFile } from 'node:fs/promises';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import { createStreamingContext } from '../loader.js';
@@ -319,6 +320,7 @@ export async function analyzeCommand(args: string[]): Promise<void> {
     fatal('Usage: ifc-lite analyze <file.ifc> --viewer <port> [options]');
   }
   const filePath = positional[0];
+  guardOutputs([filePath, rulesFile], { '--out': outPath });
 
   // Load model with streaming viewer support
   process.stderr.write(`Loading ${filePath}...\n`);

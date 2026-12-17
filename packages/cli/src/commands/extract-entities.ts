@@ -28,6 +28,7 @@
  * heuristics (oversized AABB, needle/burst triangulation) that are frequently
  * legitimate for thin or large elements and must be eyeballed, not trusted.
  */
+import { guardOutputs } from '../same-file.js';
 import { constants as bufferConstants } from 'node:buffer';
 import { writeFile } from 'node:fs/promises';
 import { buildSubset, parseStep, selectSubsetSeeds, serializeSubset } from '@ifc-lite/export';
@@ -121,7 +122,7 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
   // stdout carries this command's payload, so redirect console diagnostics
   // BEFORE the first parse/geometry init (see the function's own docstring).
   routeConsoleDiagnosticsToStderr();
-  const filePath = args.find((a) => !a.startsWith('-') && !isFlagValue(args, a));
+  const filePath = args.find((a, i) => !a.startsWith('-') && !isFlagValue(args, i));
   if (!filePath) {
     fatal(
       'Usage: ifc-lite extract-entities <file.ifc> [--product ID|GUID] [--type T] ' +
@@ -131,6 +132,10 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
     return;
   }
 
+  const outPath = getFlag(args, '--out');
+  const detect = hasFlag(args, '--detect');
+  const report = hasFlag(args, '--report');
+  if (!(detect && report)) guardOutputs([filePath], { '--out': outPath });
   const input = await readModelInput(filePath);
   const buf = Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength);
   if (buf.length >= bufferConstants.MAX_STRING_LENGTH) {
@@ -148,8 +153,6 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
   const parsed = parseStep(text);
   logger.info(`Parsed ${parsed.instances.size} STEP instances from ${input.name}`);
 
-  const detect = hasFlag(args, '--detect');
-  const report = hasFlag(args, '--report');
   const asJson = hasFlag(args, '--json');
   // Fall back to 20 on a missing or non-numeric `--top` (a `NaN` would make
   // every `slice(0, topN)` return nothing).
@@ -184,7 +187,6 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
   }
 
   // ── Extraction path — collect seed products from all selectors ──
-  const outPath = getFlag(args, '--out');
   const splitFlag = (flag: string) => getAllFlags(args, flag).flatMap((v) => v.split(','));
   const requestedTypes = splitFlag('--type').map((t) => t.trim()).filter(Boolean);
   const seeds = selectSubsetSeeds(parsed, {
@@ -232,8 +234,7 @@ export async function extractEntitiesCommand(args: string[]): Promise<void> {
   }
 }
 
-/** True when `a` is the VALUE of a preceding option flag (so it isn't the file). */
-function isFlagValue(args: string[], a: string): boolean {
-  const idx = args.indexOf(a);
+/** True when the argument at `idx` is the value of a preceding option flag (so it isn't the file). */
+function isFlagValue(args: string[], idx: number): boolean {
   return idx > 0 && args[idx - 1].startsWith('--') && args[idx - 1] !== '--detect' && args[idx - 1] !== '--report' && args[idx - 1] !== '--view' && args[idx - 1] !== '--json';
 }

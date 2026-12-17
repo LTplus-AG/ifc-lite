@@ -9,6 +9,7 @@
  * Uses MutablePropertyView + StepExporter for real mutation persistence.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals, parseExpressId } from '../output.js';
@@ -171,6 +172,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
 
   if (!setStrs.length && !renames.length) fatal('--set or --rename is required.');
   if (!outPath) fatal('--out is required. Specify output file path.');
+  guardOutputs([filePath], { '--out': outPath });
 
   const mutations = setStrs.map(s => {
     const parsed = parseSetArg(s);

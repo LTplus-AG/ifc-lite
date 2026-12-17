@@ -10,6 +10,7 @@
  * stairs refit; every refusal is reported before anything is written.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { storeyElementId, storeyTopConstraint } from './storey-constraint.js';
 import { writeFile } from 'node:fs/promises';
 import { StepExporter } from '@ifc-lite/export';
@@ -103,7 +104,7 @@ function metres(value: string | undefined, flag: string): number {
 }
 
 export async function storeyCommand(args: string[]): Promise<void> {
-  const [filePath, action] = args.filter((a) => !a.startsWith('-') && !isFlagValue(args, a));
+  const [filePath, action] = args.filter((a, index) => !a.startsWith('-') && !isFlagValue(args, index));
   if (!filePath || !action) refuse(STOREY_USAGE);
   const json = hasFlag(args, '--json');
   // Set on every run (a test or a long-lived caller may run several).
@@ -112,6 +113,7 @@ export async function storeyCommand(args: string[]): Promise<void> {
   const outProblem = checkOutFlag(args);
   if (outProblem) refuse(outProblem);
   const out = flagValue(args, '--out');
+  if (action === 'list' || !dryRun) guardOutputs([filePath], { '--out': out }, refuse);
   const { bim, store, backend } = await createHeadlessContext(filePath!);
   // The CLI's headless backend holds one model under its fixed id.
   const modelId = 'default';
@@ -274,8 +276,7 @@ export async function storeyCommand(args: string[]): Promise<void> {
 }
 
 /** Positional values that belong to a value-taking flag are not the file or the action. */
-function isFlagValue(args: readonly string[], value: string): boolean {
-  const index = args.indexOf(value);
+function isFlagValue(args: readonly string[], index: number): boolean {
   const previous = index > 0 ? args[index - 1] : '';
   return ['--out', '--name', '--elevation', '--from', '--storey', '--floor-height', '--move-to', '--ids', '--to', '--element', '--top', '--target'].includes(previous);
 }

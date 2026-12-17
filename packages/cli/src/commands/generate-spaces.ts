@@ -7,6 +7,7 @@
  * with slab/roof-aware heights (storey datums), and write the augmented IFC.
  */
 
+import { guardOutputs } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
@@ -62,6 +63,7 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
   if (!['center', 'inner', 'outer'].includes(boundaryArg)) fatal('--boundary must be center, inner, or outer');
   const dividerTypes = getAllFlags(args, '--divider-type');
   const dryRun = hasFlag(args, '--dry-run');
+  if (!dryRun && !hasFlag(args, '--list-storeys')) guardOutputs([filePath], { '--out': out });
   const force = hasFlag(args, '--force');
   const json = hasFlag(args, '--json');
   const debug = logger.level() === 'debug';

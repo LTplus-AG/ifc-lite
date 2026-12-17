@@ -10,6 +10,7 @@
  * summary. Network on by default (rate-limited, cached on disk).
  */
 
+import { guardOutputs } from '../same-file.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createSwissGeodata, type FetchLike } from '@ifc-lite/geodata-ch';
@@ -154,6 +155,7 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   if (!out) throw new SiteContextUsageError('site-context writes a GLB: pass --out context.glb');
   if (p.positionals.length > 1) throw new SiteContextUsageError('site-context takes at most one model file');
   const file = p.positionals[0];
+  guardOutputs([file], { '--out': out });
   const centreArg = p.values.get('--centre');
   const egrid = p.values.get('--egrid')?.trim().toUpperCase();
   if ([file, centreArg, egrid].filter(Boolean).length !== 1) {

@@ -81,7 +81,7 @@ impl GeometryRouter {
 
         if let (true, Some(cache)) = (mapped_leaf, &self.item_dedup_cache) {
             if let Some(key) = MappedKey::new(self, item, decoder, offset_meters) {
-                let hit = cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
+                let hit = cache.mapped.get(&key);
                 if let Some((mesh, rep)) = hit {
                     return Ok(CacheAdmission::Hit(stamp_direct_instance((*mesh).clone(), rep)));
                 }
@@ -148,7 +148,7 @@ impl GeometryRouter {
             CacheContext::Structural { key, failure_mark } => (key, failure_mark),
             CacheContext::Mapped { key, source: Some(source) } => {
                 if !source.is_empty() && !crate::kernel::budget::tripped() {
-                    cache.mapped.lock().unwrap_or_else(|e| e.into_inner()).insert(key, source, rep);
+                    cache.mapped.insert(key, source, rep);
                 }
                 return stamp_direct_instance(mesh, rep);
             }

@@ -8,13 +8,14 @@ use crate::{Mesh, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-/// Per model (per worker in the browser). Bound both the backing allocations
-/// and the number of keys/headers. Don't let one large source flush the cache.
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_ENTRIES: usize = 2048;
-const MAX_ITEM_BYTES: u64 = MAX_BYTES / 8;
+/// Split the model's 8 MiB and 2048 entries across independent locks. One
+/// lock for all lookups and evictions serialized native pipe-heavy jobs.
+const SHARDS: usize = 8;
+const MAX_BYTES: u64 = 8 * 1024 * 1024 / SHARDS as u64;
+const MAX_ENTRIES: usize = 2048 / SHARDS;
+const HISTORY: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct MappedKey {
@@ -65,32 +66,69 @@ struct Entry {
     referenced: bool,
 }
 
+#[derive(Default)]
+pub(in crate::router) struct MappedLeaves([Mutex<Shard>; SHARDS]);
+
+impl MappedLeaves {
+    fn index(key: &MappedKey) -> usize {
+        // Spread even regularly spaced STEP ids across the shards.
+        let hash = key.item.wrapping_mul(0x9e37_79b9);
+        (hash >> (u32::BITS - SHARDS.ilog2())) as usize
+    }
+
+    fn shard(&self, key: &MappedKey) -> std::sync::MutexGuard<'_, Shard> {
+        self.0[Self::index(key)]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(in crate::router) fn get(&self, key: &MappedKey) -> Option<(Arc<Mesh>, Option<u128>)> {
+        self.shard(key).get(key)
+    }
+
+    pub(in crate::router) fn insert(&self, key: MappedKey, mesh: Arc<Mesh>, rep: Option<u128>) {
+        let Ok(bytes) = resident_bytes(&mesh) else {
+            return;
+        };
+        if bytes <= MAX_BYTES {
+            self.shard(&key).insert(key, &mesh, rep, bytes);
+        }
+    }
+}
+
 /// Give reused catalogue parts a second chance as one-off sources stream
 /// through. Only the occurrence gets a deep copy, outside the lock.
 #[derive(Default)]
-pub(in crate::router) struct MappedLeaves {
+struct Shard {
     entries: FxHashMap<MappedKey, Entry>,
     order: VecDeque<(MappedKey, u64)>,
+    history: Vec<u32>,
     bytes: u64,
 }
 
-impl MappedLeaves {
-    pub(in crate::router) fn get(&mut self, key: &MappedKey) -> Option<(Arc<Mesh>, Option<u128>)> {
+impl Shard {
+    fn get(&mut self, key: &MappedKey) -> Option<(Arc<Mesh>, Option<u128>)> {
         let entry = self.entries.get_mut(key)?;
         entry.referenced = true;
         Some((Arc::clone(&entry.mesh), entry.rep))
     }
 
-    pub(in crate::router) fn insert(&mut self, key: MappedKey, mesh: Arc<Mesh>, rep: Option<u128>) {
+    fn insert(&mut self, key: MappedKey, mesh: &Arc<Mesh>, rep: Option<u128>, bytes: u64) {
         // Two native jobs may have meshed the same leaf concurrently.
         if self.entries.contains_key(&key) {
             return;
         }
-        let Ok(bytes) = resident_bytes(&mesh) else {
-            return;
-        };
-        if bytes > MAX_ITEM_BYTES {
-            return;
+        // Once full, don't evict catalogue parts for a stream of unique runs.
+        // Remember only ids (32 KiB per model). A collision can delay admission
+        // but never substitutes for a full key comparison on a hit.
+        if self.bytes + bytes > MAX_BYTES || self.entries.len() >= MAX_ENTRIES {
+            if self.history.is_empty() {
+                self.history.resize(HISTORY, 0);
+            }
+            let slot = &mut self.history[key.item as usize % HISTORY];
+            if std::mem::replace(slot, key.item) != key.item {
+                return;
+            }
         }
         while self.bytes + bytes > MAX_BYTES || self.entries.len() >= MAX_ENTRIES {
             let (old, size) = self.order.pop_front().expect("nonempty mapped leaf cache");
@@ -105,7 +143,14 @@ impl MappedLeaves {
         }
         self.bytes += bytes;
         self.order.push_back((key, bytes));
-        self.entries.insert(key, Entry { mesh, rep, referenced: false });
+        self.entries.insert(
+            key,
+            Entry {
+                mesh: Arc::clone(mesh),
+                rep,
+                referenced: false,
+            },
+        );
     }
 }
 
@@ -115,7 +160,7 @@ mod tests {
 
     #[test]
     fn issue_13915_eviction_bounds_spare_capacity_and_metadata() {
-        let mut cache = MappedLeaves::default();
+        let cache = MappedLeaves::default();
         let key = |item| MappedKey {
             item,
             quality: TessellationQuality::Medium,
@@ -132,28 +177,44 @@ mod tests {
             mesh.positions.extend([1., 2., 3.]);
             Arc::new(mesh)
         };
-        for id in 0..8 {
-            cache.insert(key(id), source(MAX_ITEM_BYTES), None);
+        let mut ids = (1..).filter(|&id| MappedLeaves::index(&key(id)) == 0);
+        let items: Vec<_> = ids.by_ref().take(10).map(key).collect();
+        for &item in &items[..8] {
+            cache.insert(item, source(MAX_BYTES / 8), None);
         }
-        let hot = cache.get(&key(0)).unwrap().0;
-        cache.insert(key(8), source(MAX_ITEM_BYTES), None);
+        let hot = cache.get(&items[0]).unwrap().0;
+        cache.insert(items[8], source(MAX_BYTES / 8), None);
+        assert!(
+            cache.get(&items[8]).is_none(),
+            "one-off cannot displace a resident"
+        );
+        cache.insert(items[8], source(MAX_BYTES / 8), None);
         // Observe without another hit. Its second chance has been spent.
-        assert!(Arc::ptr_eq(&hot, &cache.entries[&key(0)].mesh));
-        assert!(cache.get(&key(1)).is_none(), "evict the one-off first");
-        let bytes = cache.bytes;
-        cache.insert(key(8), source(12), None);
-        cache.insert(key(9), source(MAX_ITEM_BYTES + 4), None);
+        assert!(Arc::ptr_eq(
+            &hot,
+            &cache.shard(&items[0]).entries[&items[0]].mesh
+        ));
+        assert!(cache.get(&items[1]).is_none(), "evict the one-off first");
+        let bytes = cache.shard(&items[0]).bytes;
+        cache.insert(items[8], source(12), None);
+        cache.insert(items[9], source(MAX_BYTES + 4), None);
+        cache.insert(items[9], source(MAX_BYTES + 4), None);
         assert_eq!(
-            cache.bytes, bytes,
+            cache.shard(&items[0]).bytes,
+            bytes,
             "racing and oversized inserts are ignored"
         );
-        assert!(cache.get(&key(9)).is_none());
-        for id in 10..=10 + MAX_ENTRIES as u32 {
-            cache.insert(key(id), source(12), None);
+        assert!(cache.get(&items[9]).is_none());
+        for item in ids.take(MAX_ENTRIES + 1).map(key) {
+            cache.insert(item, source(12), None);
+            cache.insert(item, source(12), None);
         }
-        assert_eq!(cache.entries.len(), MAX_ENTRIES);
-        assert!(cache.get(&key(0)).is_none(), "a cold part eventually leaves");
-        assert!(cache.get(&key(10)).is_none());
-        assert_eq!(cache.bytes, MAX_ENTRIES as u64 * 12);
+        assert!(
+            cache.get(&items[0]).is_none(),
+            "a cold part eventually leaves"
+        );
+        let shard = cache.shard(&items[0]);
+        assert_eq!(shard.entries.len(), MAX_ENTRIES);
+        assert_eq!(shard.bytes, MAX_ENTRIES as u64 * 12);
     }
 }

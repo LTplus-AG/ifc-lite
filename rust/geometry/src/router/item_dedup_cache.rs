@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 #[path = "mapped_leaf_cache.rs"]
 mod mapped;
-pub(super) use mapped::{MappedKey, MappedLeaves};
+pub(super) use mapped::MappedKey;
 
 /// Shared content-dedup cache: maps a 128-bit structural item hash to the
 /// LOCAL (pre-placement, void-free, colour-free) item mesh PLUS its precomputed
@@ -48,7 +48,7 @@ pub struct ItemDedupCacheState {
     pub(super) meshes: Mutex<FxHashMap<u128, Arc<(Mesh, Option<u128>)>>>,
     /// Same immutable model lifetime, separate from structural hash hits and
     /// from the merged source registry used for instance recovery (#13915).
-    pub(super) mapped: Mutex<MappedLeaves>,
+    pub(super) mapped: mapped::MappedLeaves,
     /// item_dedup_keys for which some router sharing this cache has already
     /// recorded a CSG diagnostic this pass. See [`Self::claim_diagnostic`].
     diagnostic_claimed: Mutex<FxHashSet<u128>>,

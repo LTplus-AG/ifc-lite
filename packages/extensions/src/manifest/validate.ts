@@ -68,8 +68,11 @@ export function validateManifest(input: unknown): ValidationResult<ExtensionMani
     ctx.add('', 'type_mismatch', 'Manifest must be a JSON object.');
     return ctx.result<ExtensionManifest>();
   }
-  const obj = input;
+  if (!manifestFields(input, ctx)) return ctx.result<ExtensionManifest>();
+  return { ok: true, value: input };
+}
 
+function manifestFields(obj: Record<string, unknown>, ctx: ValidationContext): obj is Record<string, unknown> & ExtensionManifest {
   for (const key of Object.keys(obj)) {
     if (!ALLOWED_TOPLEVEL_FIELDS.has(key)) {
       ctx.add(key, 'unknown_field', `Unknown top-level field "${key}".`,
@@ -96,11 +99,9 @@ export function validateManifest(input: unknown): ValidationResult<ExtensionMani
   if (obj.readme !== undefined) optionalString(ctx, obj, 'readme');
 
   if (ctx.errors.length === 0) {
-    crossReferenceCommands(ctx, obj as Record<string, unknown>, entry);
+    crossReferenceCommands(ctx, obj, entry);
   }
-
-  if (ctx.errors.length > 0) return ctx.result<ExtensionManifest>();
-  return { ok: true, value: obj as unknown as ExtensionManifest };
+  return ctx.errors.length === 0;
 }
 
 function validateManifestVersion(ctx: ValidationContext, obj: Record<string, unknown>): void {

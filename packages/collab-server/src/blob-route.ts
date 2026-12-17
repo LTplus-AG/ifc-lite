@@ -50,10 +50,9 @@ export class FsBlobStorage implements ServerBlobStorage {
   constructor(dataDir: string) {
     this.dir = path.join(dataDir, 'blobs');
     this.ready = fs.promises.mkdir(this.dir, { recursive: true }).then(() => undefined);
-    // Observe a failed mkdir right away (#6286). Methods still see the error via
-    // `ready`; this only stops a storage no method has touched yet from raising
-    // an unhandled rejection, which Node and Vitest treat as a process failure.
-    this.ready.catch(() => undefined);
+    this.ready.catch(() => {
+      // swallow-ok: avoid an unhandled rejection before first use. Methods still await mkdir (#6286).
+    });
   }
 
   private file(hash: string): string {

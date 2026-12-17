@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/clash/ClashDetectionControls.tsx
++++ b/apps/viewer/src/components/viewer/clash/ClashDetectionControls.tsx
+@@ -75,7 +75,7 @@ export function ClashDetectionControls({
+             className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
+           />
+         </label>
+-        {false && mode === 'clearance' && (
++        {mode === 'clearance' && (
+           <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.gapLabelTooltip')}>
+             {t('clashPanel.help.gapAbbrev')}
+             <input

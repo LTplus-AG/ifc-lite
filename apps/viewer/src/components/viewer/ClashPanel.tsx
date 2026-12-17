@@ -2,33 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { CLASH_REVIEW_CHOICES, reviewOfChoice, type ClashReviewChoice } from '@/lib/clash/review-choice';
+import { reviewOfChoice } from '@/lib/clash/review-choice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useChanged } from '@/hooks/useChanged';
 import {
-  Play,
   Crosshair,
-  Copy,
   Info,
   Settings2,
   GitCompare,
-  Focus,
   ArrowUpDown,
-  ChevronDown,
-  ChevronRight,
   Layers,
-  MessageSquare,
   FolderPlus,
-  Ban,
   Rows3,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/toast';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useClash, type ClashFocusMode } from '@/hooks/useClash';
 import type { SaveResult } from '@/lib/clash/persistence';
-import { formatClashSolidVolumeM3 } from '@/lib/clash/clash-solid-volume-format';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { rerunClashRequest, rerunTooltip, runRequestOf } from '@/lib/clash/run-request';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
@@ -36,30 +25,34 @@ import { useViewerStore } from '@/store';
 import { getPresortedClashes } from '@/store/slices/clash-result-projection';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
-import { ModelBadge } from './ModelBadge';
-import { ClashExportActions } from '@/components/viewer/clash/ClashExportActions';
 import { ClashSettingsDialog } from '@/components/viewer/ClashSettingsDialog';
 import { ClashRevisionCompareDialog } from '@/components/viewer/ClashRevisionCompareDialog';
 import { useClashSavedReportsAction } from '@/components/viewer/ClashSavedReportsDialog';
 import { ClashManualGroupDialog } from '@/components/viewer/ClashManualGroupDialog';
 import { useManualClashGroups } from '@/components/viewer/useManualClashGroups';
-import { ClashGroupingCheckbox, RemoveFromClashGroupButton } from '@/components/viewer/ClashManualGroupControls';
 import { ClashGroupHeaderWithActions } from '@/components/viewer/ClashGroupHeaderWithActions';
 import { ClashQualityGates, useQualityGateSummary } from './ClashQualityGates';
 import { ClashSectionStrip, type ClashStripSection } from '@/components/viewer/clash/ClashSectionStrip';
 import { ClashListOnlyBar } from '@/components/viewer/clash/ClashListOnlyBar';
 import { useClashListOnly } from '@/components/viewer/clash/useClashListOnly';
 import { ClashExclusionsList } from '@/components/viewer/clash/ClashExclusionsList';
+import { ClashDetectionControls } from '@/components/viewer/clash/ClashDetectionControls';
+import { ClashFiltersSection } from '@/components/viewer/clash/ClashFiltersSection';
+import {
+  ClashDetailRow,
+  ClashPairRow,
+  REVIEW_STATUS,
+  clashRowEstimateSize,
+  clashRowKey,
+} from '@/components/viewer/clash/ClashResultRows';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
-import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
 import { SEVERITY, SEVERITY_ORDER } from '@/components/viewer/clash/severity';
-import { FOCUS_MODE_BUTTONS } from '@/components/viewer/clash/focus-mode';
 import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
-import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
+import { createNativeClashTopic } from '@/lib/clash/clash-native-topic';
 import { duplicateSetSections } from '@/lib/clash/duplicate-set-sections';
-import { clashDisplayRows, type ClashDisplayRow, type ClashDisplaySection } from '@/lib/clash/display-rows';
+import { clashDisplayRows, type ClashDisplaySection } from '@/lib/clash/display-rows';
 import {
   isTouching,
   sortClashes,
@@ -68,7 +61,6 @@ import {
   ruleHadNoMatch,
   CLASH_REVIEW_STATUSES,
   type Clash,
-  type ClashElementRef,
   type ClashReviewStatus,
   type ClashSeverity,
   type ClashSortBy,
@@ -76,7 +68,6 @@ import {
 import { ClashModelTagNotice } from './ClashModelTagNotice';
 import { ClashHelp } from './ClashHelp';
 import { AnalysisPanel, AnalysisStaleRegion } from './analysis/AnalysisPanel';
-import { AnalysisRunButton } from './analysis/AnalysisRunActions';
 import { AnalysisEmptyState } from './analysis/AnalysisEmptyState';
 import { AnalysisResultList } from './analysis/AnalysisResultList';
 import { loadDemoClashModel } from '@/lib/tours/demo-kit';
@@ -87,156 +78,9 @@ interface ClashPanelProps {
 }
 type ClashSection = ClashDisplaySection;
 
-const clashRowKey = (r: ClashDisplayRow): string => (r.kind === 'group' ? `g:${r.key}` : r.kind === 'detail' ? `d:${r.clash.id}` : `c:${r.clash.id}`);
-const clashRowEstimateSize = (r: ClashDisplayRow): number => (r.kind === 'group' ? 32 : r.kind === 'detail' ? 214 : 52);
-
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',
 };
-
-/** Side A / B dots: the `clash-a` / `clash-b` tokens the 3D view tints the
- *  focused pair with (#1277, #5490), so each row reads as its element. */
-const SIDE_DOT_CLASS = ['bg-clash-a', 'bg-clash-b'] as const;
-
-/** Review-status presentation (#1468). Colours are orthogonal to severity: green
- *  = done, teal = accepted, muted = still open (the attention default). */
-const REVIEW_STATUS: Record<ClashReviewChoice, { labelKey: TranslationKey; color: string }> = {
-  open: { labelKey: 'clashPanel.reviewStatus.open', color: '#7aa2f7' }, resolved: { labelKey: 'clashPanel.reviewStatus.resolved', color: '#9ece6a' },
-  accepted: { labelKey: 'clashPanel.reviewStatus.accepted', color: '#73daca' },
-  ignored: { labelKey: 'clashPanel.reviewStatus.ignored', color: '#a9b1d6' },
-};
-
-function shortName(key: string): string {
-  return key.length > 10 ? `${key.slice(0, 8)}…` : key;
-}
-
-function formatDistance(distance: number): string {
-  return distance < 0 ? `−${Math.abs(distance).toFixed(3)}m` : `${distance.toFixed(3)}m`;
-}
-
-/**
- * Per-clash review controls shown in an expanded row (#1468): a 3-way status
- * toggle plus an optional comment. Module-level (not nested in ClashPanel) so it
- * keeps its local comment draft across the parent's re-renders; the draft commits
- * to the store on blur. Resetting to Open with an empty comment drops the review.
- */
-function ClashReviewControls({
-  status,
-  comment,
-  onStatus,
-  onComment,
-}: {
-  status: ClashReviewChoice;
-  comment: string;
-  onStatus: (s: ClashReviewChoice) => void;
-  onComment: (text: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [draft, setDraft] = useState(comment);
-  // Re-sync if the stored comment changes from elsewhere (e.g. a status reset).
-  if (useChanged([comment])) setDraft(comment);
-  const commit = () => {
-    if (draft.trim() !== comment.trim()) onComment(draft);
-  };
-  return (
-    <div className="mt-0.5 space-y-1.5 px-7 pb-1.5">
-      <div className="flex items-center gap-2">
-        <span className="shrink-0 text-2xs uppercase tracking-wide text-muted-foreground">{t('clashPanel.review.label')}</span>
-        <div className="inline-flex overflow-hidden rounded-md border border-border text-2xs">
-          {CLASH_REVIEW_CHOICES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => onStatus(s)}
-              className={cn(
-                'px-2 py-0.5 transition-colors',
-                status === s ? 'font-medium text-background' : 'text-muted-foreground hover:bg-muted',
-              )}
-              style={status === s ? { background: REVIEW_STATUS[s].color } : undefined}
-            >
-              {t(REVIEW_STATUS[s].labelKey)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <textarea
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        placeholder={t('clashPanel.review.commentPlaceholder')} aria-label={t('clashPanel.review.commentLabel')}
-        maxLength={2000}
-        rows={2}
-        className="w-full resize-y rounded border border-border bg-transparent px-2 py-1 text-2xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-      />
-    </div>
-  );
-}
-
-/**
- * "Everything touching this class" — one button per DISTINCT class of the
- * clash. Module-level (not nested in `ClashPanel`, like `ClashReviewControls`
- * above): a component defined inside a render body is a new function
- * identity every render, so React remounts the subtree instead of
- * reconciling it — harmless while these stay stateless, but the pattern
- * compounds every time another one gets added inside the panel body.
- */
-function ExcludeAnyButton({ tag, count, onExclude }: { tag: string; count: number; onExclude: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <button
-      onClick={onExclude}
-      title={t('clashPanel.exclude.anyTagTooltip', { tag })}
-      className="rounded border border-dashed border-border px-1.5 py-0.5 text-2xs hover:bg-muted"
-    >
-      {t('clashPanel.exclude.anyButton', { tag })}
-      {count > 1 && <span className="ml-1 tabular-nums text-muted-foreground">({count})</span>}
-    </button>
-  );
-}
-
-/** The exclusion actions offered on an expanded clash, narrowest label last. Module-level, see `ExcludeAnyButton`. */
-function ClashExclusionActions({
-  clash,
-  typeAnyCountOf,
-  typePairCount,
-  onExcludeTypeAny,
-  onExcludeTypePair,
-  onExcludeElementPair,
-}: {
-  clash: Clash;
-  typeAnyCountOf: (tag: string) => number;
-  typePairCount: number;
-  onExcludeTypeAny: (tag: string) => void;
-  onExcludeTypePair: () => void;
-  onExcludeElementPair: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 px-7 pt-1.5">
-      <Ban className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="text-2xs text-muted-foreground">{t('clashPanel.exclude.header')}</span>
-      <ExcludeAnyButton tag={clash.a.tag} count={typeAnyCountOf(clash.a.tag)} onExclude={() => onExcludeTypeAny(clash.a.tag)} />
-      {clash.b.tag !== clash.a.tag && (
-        <ExcludeAnyButton tag={clash.b.tag} count={typeAnyCountOf(clash.b.tag)} onExclude={() => onExcludeTypeAny(clash.b.tag)} />
-      )}
-      <button
-        onClick={onExcludeTypePair}
-        title={t('clashPanel.exclude.pairTooltip', { tagA: clash.a.tag, tagB: clash.b.tag })}
-        className="rounded border border-border px-1.5 py-0.5 text-2xs hover:bg-muted"
-      >
-        {t('clashPanel.exclude.pairButton', { tagA: clash.a.tag, tagB: clash.b.tag })}
-        {typePairCount > 1 && <span className="ml-1 tabular-nums text-muted-foreground">({typePairCount})</span>}
-      </button>
-      <button
-        onClick={onExcludeElementPair}
-        title={t('clashPanel.exclude.elementTooltip')}
-        className="rounded border border-border px-1.5 py-0.5 text-2xs hover:bg-muted"
-      >
-        {t('clashPanel.exclude.elementButton')}
-      </button>
-    </div>
-  );
-}
 
 export function ClashPanel({ onClose }: ClashPanelProps) {
   const { t, revision } = useTranslation();
@@ -624,25 +468,6 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     return counts;
   }, [result, hasExpanded]);
 
-  /** One side (A or B) of a clash inside the expanded row (#1276). */
-  const ElementRow = ({ el, side }: { el: ClashElementRef; side: 0 | 1 }) => (
-    <button
-      onClick={() => selectElement(el, focusMode)}
-      title={`${el.tag} · ${el.name ?? el.key}`}
-      className="flex w-full items-center gap-2 py-1 pl-7 pr-3 text-left hover:bg-muted/50"
-    >
-      <span data-clash-side={side === 0 ? 'a' : 'b'} className={cn('h-2 w-2 rounded-full shrink-0', SIDE_DOT_CLASS[side])} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-2xs text-foreground">{el.tag}</div>
-        <div className="truncate text-2xs text-muted-foreground">{el.name ?? shortName(el.key)}</div>
-        {/* Federated clashes carry each side's source model (#1591); show it
-            only in a federation so single-model lists stay uncluttered. */}
-        {modelCount > 1 && <ModelBadge modelId={el.model} className="mt-0.5 max-w-full" />}
-      </div>
-      <Focus className="h-3 w-3 shrink-0 text-muted-foreground" />
-    </button>
-  );
-
   const lastRun = runRequestOf(result);
   const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runHostRules, runPreset, runDuplicates }); };
   const progressState = running && progress
@@ -655,211 +480,86 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     : null;
 
   const detectionControls = (
-    <>
-      <ClashHostRules run={runHostRules} running={running} shapeOnlyReason={shapeOnlyReason} />
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
-          {(['hard', 'clearance'] as const).map((m) => (
-            // The selected mode is the shared pressed state (#8802 R4), so
-            // the panel's one solid primary stays "Detect all clashes".
-            <Button key={m} type="button" variant="toggle" aria-pressed={mode === m} onClick={() => setMode(m)}
-              className="h-auto rounded-none px-2.5 py-1 text-xs font-normal capitalize">
-              {m}
-            </Button>
-          ))}
-        </div>
-        <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.tolLabelTooltip')}>
-          {t('clashPanel.help.tolAbbrev')}
-          <input
-            type="number"
-            step={0.001}
-            min={0}
-            value={tolerance}
-            onChange={(e) => setTolerance(Number(e.target.value))}
-            className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
-          />
-        </label>
-        {mode === 'clearance' && (
-          <label className="flex items-center gap-1 text-xs text-muted-foreground" title={t('clashPanel.gapLabelTooltip')}>
-            {t('clashPanel.help.gapAbbrev')}
-            <input
-              type="number"
-              step={0.01}
-              min={0}
-              value={clearance}
-              onChange={(e) => setClearance(Number(e.target.value))}
-              className="w-16 rounded border border-border bg-transparent px-1.5 py-0.5 text-foreground"
-            />
-          </label>
-        )}
-      </div>
-
-      <AnalysisRunButton
-        className="h-8"
-        running={running}
-        canRun={!shapeOnly}
-        title={shapeOnlyReason}
-        onRun={() => { void runAll(); }}
-        onCancel={cancelRun}
-        runLabel={t('clashPanel.detectAll')}
-        cancelLabel={t('clashPanel.cancel')}
-        icon={<Crosshair className="h-4 w-4" aria-hidden="true" />}
-        {...tourAnchor(TOUR_ANCHORS.clashRun)}
-      />
-      <div className="flex gap-2">
-        <Button
-          variant="outline"
-          className="flex-1 h-7 text-xs"
-          disabled={running || shapeOnly}
-          onClick={() => void runDuplicates()}
-          title={shapeOnlyReason ?? t('clashPanel.findDuplicatesTooltip')}
-        >
-          <Copy className="h-3.5 w-3.5 mr-1.5" />
-          {t('clashPanel.findDuplicates')}
-        </Button>
-        <Button
-          variant="outline"
-          className="flex-1 h-7 text-xs"
-          disabled={running || shapeOnly}
-          onClick={() => void runMatrix()}
-          title={shapeOnlyReason ?? t('clashPanel.disciplineMatrixTooltip')}
-        >
-          <Play className="h-3.5 w-3.5 mr-1.5" />
-          {t('clashPanel.disciplineMatrix')}
-        </Button>
-      </div>
-
-      {presets.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {presets.map((p) => (
-            <button
-              key={p.id}
-              disabled={running || shapeOnly}
-              onClick={() => void runPreset(p.id)}
-              title={shapeOnlyReason ?? p.description}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
-                'border-border hover:bg-muted disabled:opacity-50',
-              )}
-            >
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: SEVERITY[p.severity].color }} />
-              {p.name}
-            </button>
-          ))}
-        </div>
-      )}
-    </>
+    <ClashDetectionControls
+      mode={mode}
+      tolerance={tolerance}
+      clearance={clearance}
+      running={running}
+      shapeOnly={shapeOnly}
+      shapeOnlyReason={shapeOnlyReason}
+      presets={presets}
+      onSetMode={setMode}
+      onSetTolerance={setTolerance}
+      onSetClearance={setClearance}
+      onRunAll={runAll}
+      onRunDuplicates={runDuplicates}
+      onRunMatrix={runMatrix}
+      onRunHostRules={runHostRules}
+      onRunPreset={runPreset}
+      onCancel={cancelRun}
+    />
   );
 
   const filtersContent = (
-    <div className="space-y-1.5 border-b border-border px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            {effectiveResultView === 'issues' ? (
-              <span className="text-muted-foreground" title={t('clashPanel.clusterRadiusTooltip', { epsilon: clusterEpsilon })}>
-                {t('clashPanel.groupedByProximity')}
-              </span>
-            ) : effectiveResultView === 'groups' ? (
-              <span className="text-muted-foreground">{t('clashPanel.userDefinedGroups')}</span>
-            ) : (
-              <select
-                value={groupBy} aria-label={t('clashPanel.groupByLabel')}
-                onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
-                disabled={isDuplicateSetView}
-                title={
-                  isDuplicateSetView
-                    ? t('clashPanel.duplicateScanGroupTooltip')
-                    : undefined
-                }
-                className="min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <option value="severity">{t('clashPanel.groupBySeverityOption')}</option>
-                <option value="rule">{t('clashPanel.groupByRuleOption')}</option>
-                <option value="typePair">{t('clashPanel.groupByTypePairOption')}</option>
-              </select>
-            )}
-            <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <select
-              value={sortBy} aria-label={t('clashPanel.sortByLabel')}
-              onChange={(e) => setSortBy(e.target.value as ClashSortBy)}
-              className="min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5"
-            >
-              {(['severity', 'depth', 'distance'] as ClashSortBy[]).map((s) => (
-                <option key={s} value={s}>{t(SORT_LABEL_KEY[s])}</option>
-              ))}
-            </select>
-          </div>
-    {/* Filters: touching + review status, grouped so "what's shown" reads
-        as one control cluster (#1468). */}
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground">
-      <label className="inline-flex items-center gap-1.5 cursor-pointer" title={t('clashPanel.hideTouchingTooltip')}>
-        <input type="checkbox" checked={hideTouching} onChange={(e) => setHideTouching(e.target.checked)} className="accent-[#f7768e]" />
-        {t('clashPanel.hideTouchingLabel')}{touchingCount > 0 ? ` (${touchingCount})` : ''}
-      </label>
-      <span className="h-3.5 w-px bg-border" aria-hidden="true" />
-      {CLASH_REVIEW_STATUSES.map((s) => {
-        const on = statusFilter.has(s);
-        return (
-          <button
-            key={s}
-            type="button"
-            onClick={() => toggleStatusFilter(s)}
-            aria-pressed={on}
-            title={t('clashPanel.statusFilterTooltip', { action: t(on ? 'common.hide' : 'common.show'), status: t(REVIEW_STATUS[s].labelKey).toLowerCase() })}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs transition-colors',
-              on ? 'border-transparent text-foreground' : 'border-border opacity-60 hover:opacity-100',
-            )}
-            style={on ? { background: `${REVIEW_STATUS[s].color}1f`, borderColor: `${REVIEW_STATUS[s].color}66` } : undefined}
+    <ClashFiltersSection
+      hideTouching={hideTouching}
+      touchingCount={touchingCount}
+      statusFilter={statusFilter}
+      reviewCounts={reviewCounts}
+      focusMode={focusMode}
+      selectedId={selectedId}
+      clashSolidStatus={clashSolidStatus}
+      clashSolidVolumeM3={clashSolidVolumeM3}
+      clashSolidReason={clashSolidReason}
+      clashSolidThicknessM={clashSolidThicknessM}
+      clashSolidRequiredM={clashSolidRequiredM}
+      creatingTopic={creatingTopic}
+      selectedClashes={selectedClashes}
+      visibleClashIds={visibleClashIds}
+      onSetHideTouching={setHideTouching}
+      onToggleStatusFilter={toggleStatusFilter}
+      onChangeFocusMode={changeFocusMode}
+      onHighlightAll={highlightAll}
+      onClearHighlight={clearHighlight}
+      onCreateBcfTopic={createBcfTopic}
+    >
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+        {effectiveResultView === 'issues' ? (
+          <span className="text-muted-foreground" title={t('clashPanel.clusterRadiusTooltip', { epsilon: clusterEpsilon })}>
+            {t('clashPanel.groupedByProximity')}
+          </span>
+        ) : effectiveResultView === 'groups' ? (
+          <span className="text-muted-foreground">{t('clashPanel.userDefinedGroups')}</span>
+        ) : (
+          <select
+            value={groupBy} aria-label={t('clashPanel.groupByLabel')}
+            onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
+            disabled={isDuplicateSetView}
+            title={
+              isDuplicateSetView
+                ? t('clashPanel.duplicateScanGroupTooltip')
+                : undefined
+            }
+            className="min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <span className="h-1.5 w-1.5 rounded-full" style={{ background: REVIEW_STATUS[s].color }} />
-            {t(REVIEW_STATUS[s].labelKey)}
-            <span className="tabular-nums opacity-70">{reviewCounts[s]}</span>
-          </button>
-        );
-      })}
-    </div>
-    {/* View: on-select focus mode + bulk highlight / clear. */}
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-      <div className="inline-flex items-center gap-1" title={t('clashPanel.focusModeTooltip')} {...tourAnchor(TOUR_ANCHORS.clashFocusMode)}>
-        <span>{t('clashPanel.onSelectLabel')}</span>
-        <div className="inline-flex rounded-md border border-border overflow-hidden">
-          {FOCUS_MODE_BUTTONS.map(({ mode: m, labelKey, tipKey }) => (
-            <Button key={m} type="button" variant="toggle" aria-pressed={focusMode === m} title={t(tipKey)}
-              onClick={() => changeFocusMode(m)} className="h-auto rounded-none px-1.5 py-0.5 text-xs font-normal">
-              {t(labelKey)}
-            </Button>
-          ))}
-        </div>
-      </div>
-      <div className="ml-auto flex items-center gap-1 shrink-0">
-        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" title={t('clashPanel.highlightAllTooltip')} onClick={highlightAll}>
-          {t('clashPanel.highlightAllButton')}
-        </Button>
-        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" title={t('clashPanel.clearHighlightTooltip')} onClick={clearHighlight}>
-          {t('clashPanel.clearButton')}
-        </Button>
-      </div>
-    </div>
-    {selectedId && clashSolidStatus !== 'none' && (
-      <div className="text-2xs text-muted-foreground" data-testid="clash-solid-status">
-        {clashSolidStatus === 'computing' && t('clashPanel.solid.computing')}
-        {clashSolidStatus === 'solid' && t('clashPanel.solid.shown', { volume: formatClashSolidVolumeM3(clashSolidVolumeM3) })}
-        {clashSolidStatus === 'unavailable' && (
-          <>
-            {clashSolidReason === 'below-kernel-resolution'
-              ? t('clashPanel.solid.belowResolution', { thickness: (clashSolidThicknessM * 1000).toFixed(2), required: (clashSolidRequiredM * 1000).toFixed(2) })
-              : clashSolidReason === 'no-overlap'
-                ? t('clashPanel.solid.noOverlap')
-                : clashSolidReason === 'empty-operand'
-                  ? t('clashPanel.solid.emptyOperand')
-                  : t('clashPanel.solid.unknown')}
-          </>
+            <option value="severity">{t('clashPanel.groupBySeverityOption')}</option>
+            <option value="rule">{t('clashPanel.groupByRuleOption')}</option>
+            <option value="typePair">{t('clashPanel.groupByTypePairOption')}</option>
+          </select>
         )}
+        <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+        <select
+          value={sortBy} aria-label={t('clashPanel.sortByLabel')}
+          onChange={(e) => setSortBy(e.target.value as ClashSortBy)}
+          className="min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5"
+        >
+          {(['severity', 'depth', 'distance'] as ClashSortBy[]).map((s) => (
+            <option key={s} value={s}>{t(SORT_LABEL_KEY[s])}</option>
+          ))}
+        </select>
       </div>
-    )}
-      <ClashExportActions selectedId={selectedId} creatingTopic={creatingTopic} createBcfTopic={createBcfTopic} selectedClashes={selectedClashes} filteredIds={visibleClashIds} />
-    </div>
+    </ClashFiltersSection>
   );
 
   // The same wording as the regular summary, so a filtered list still says how
@@ -1033,92 +733,38 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
               showGroups={showManualGroups}
             />
           ) : row.kind === 'detail' ? (
-            <div className="border-t border-border/40 pb-1.5">
-              <div className="px-7 py-1 text-2xs text-muted-foreground">{describeClash(row.clash)}</div>
-              <ElementRow el={row.clash.a} side={0} />
-              <ElementRow el={row.clash.b} side={1} />
-              <ClashExclusionActions
-                clash={row.clash}
-                typeAnyCountOf={(tag) => typeAnyCounts.get(tag) ?? 0}
-                typePairCount={typePairCount(row.clash)}
-                onExcludeTypeAny={(tag) => applyExclusion(() => excludeTypeAny(tag))}
-                onExcludeTypePair={() => applyExclusion(() => excludeTypePair(row.clash))}
-                onExcludeElementPair={() => applyExclusion(() => excludeElementPair(row.clash))}
-              />
-              <ClashReviewControls
-                status={displayReviewOf(row.clash)}
-                comment={reviewCommentOf(row.clash)}
-                onStatus={(s) => applyReview(row.clash, reviewOfChoice(s))}
-                onComment={(text) => applyReview(row.clash, { comment: text })}
-              />
-            </div>
+            <ClashDetailRow
+              clash={row.clash}
+              modelCount={modelCount}
+              focusMode={focusMode}
+              typeAnyCountOf={(tag) => typeAnyCounts.get(tag) ?? 0}
+              typePairCount={typePairCount(row.clash)}
+              status={displayReviewOf(row.clash)}
+              comment={reviewCommentOf(row.clash)}
+              onSelectElement={selectElement}
+              onExcludeTypeAny={(tag) => applyExclusion(() => excludeTypeAny(tag))}
+              onExcludeTypePair={() => applyExclusion(() => excludeTypePair(row.clash))}
+              onExcludeElementPair={() => applyExclusion(() => excludeElementPair(row.clash))}
+              onStatus={(s) => applyReview(row.clash, reviewOfChoice(s))}
+              onComment={(text) => applyReview(row.clash, { comment: text })}
+            />
           ) : (
-            <div className={cn('flex w-full items-stretch border-t border-border/40 text-xs', selectedId === row.clash.id && 'bg-primary/10')}>
-              <ClashGroupingCheckbox
-                clash={row.clash}
-                checked={checkedClashIds.has(row.clash.id)}
-                onChange={(checked) => {
-                  if (checked !== checkedClashIds.has(row.clash.id)) clashSelection.dispatch({ type: 'toggle', key: row.clash.id });
-                }}
-              />
-              <button
-                onClick={() => toggleExpand(row.clash.id)}
-                aria-expanded={expanded.has(row.clash.id)}
-                title={expanded.has(row.clash.id) ? t('clashPanel.rowCollapseTooltip') : t('clashPanel.rowShowBothTooltip')}
-                className="flex items-center pl-2 pr-1 text-muted-foreground hover:text-foreground"
-              >
-                {expanded.has(row.clash.id) ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                onClick={() => focusClash(row.clash, focusMode)}
-                className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left hover:bg-muted/50"
-              >
-                <span className="self-stretch w-0.5 rounded-full shrink-0" style={{ background: SEVERITY[row.clash.severity].color }} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">
-                    <span className="text-foreground">{row.clash.a.tag}</span>
-                    <span className="text-muted-foreground"> × </span>
-                    <span className="text-foreground">{row.clash.b.tag}</span>
-                    {isTouching(row.clash) && (
-                      <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-2xs uppercase tracking-wide text-muted-foreground">{t('clashPanel.touchBadge')}</span>
-                    )}
-                  </div>
-                  <div className="truncate text-2xs text-muted-foreground">
-                    {row.clash.a.name ?? shortName(row.clash.a.key)} ↔ {row.clash.b.name ?? shortName(row.clash.b.key)}
-                  </div>
-                </div>
-                {(() => {
-                  const rs = displayReviewOf(row.clash); // the badge shows Ignored, like the controls
-                  const hasComment = reviewCommentOf(row.clash).length > 0;
-                  return (
-                    <>
-                      {rs !== 'open' && (
-                        <span
-                          className="shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium"
-                          style={{ background: `${REVIEW_STATUS[rs].color}1f`, color: REVIEW_STATUS[rs].color }}
-                        >
-                          {t(REVIEW_STATUS[rs].labelKey)}
-                        </span>
-                      )}
-                      {hasComment && (
-                        <MessageSquare className="h-3 w-3 shrink-0 text-muted-foreground" aria-label={t('clashPanel.hasCommentAriaLabel')} />
-                      )}
-                    </>
-                  );
-                })()}
-                <span className="shrink-0 tabular-nums text-muted-foreground">{formatDistance(row.clash.distance)}</span>
-              </button>
-              <button
-                onClick={() => focusClash(row.clash, focusMode === 'highlight' ? 'isolate' : focusMode)}
-                title={focusMode === 'ghost' ? t('clashPanel.focusToggleGhostTooltip') : t('clashPanel.focusToggleIsolateTooltip')}
-                className="flex items-center px-2 text-muted-foreground hover:text-foreground"
-              >
-                <Focus className="h-3.5 w-3.5" />
-              </button>
-              {row.manualGroupId && (
-                <RemoveFromClashGroupButton onClick={() => removeManualGroupMember(row.manualGroupId!, row.clash)} />
-              )}
-            </div>
+            <ClashPairRow
+              clash={row.clash}
+              manualGroupId={row.manualGroupId}
+              selected={selectedId === row.clash.id}
+              checked={checkedClashIds.has(row.clash.id)}
+              expanded={expanded.has(row.clash.id)}
+              focusMode={focusMode}
+              reviewStatus={displayReviewOf(row.clash)}
+              hasComment={reviewCommentOf(row.clash).length > 0}
+              onToggleChecked={(checked) => {
+                if (checked !== checkedClashIds.has(row.clash.id)) clashSelection.dispatch({ type: 'toggle', key: row.clash.id });
+              }}
+              onToggleExpand={() => toggleExpand(row.clash.id)}
+              onFocus={(m) => focusClash(row.clash, m)}
+              onRemoveFromGroup={(groupId) => removeManualGroupMember(groupId, row.clash)}
+            />
           )
           )}
         >

@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/clash/ClashFiltersSection.tsx
++++ b/apps/viewer/src/components/viewer/clash/ClashFiltersSection.tsx
+@@ -68,7 +68,7 @@ export function ClashFiltersSection({
+           as one control cluster (#1468). */}
+       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-muted-foreground">
+         <label className="inline-flex items-center gap-1.5 cursor-pointer" title={t('clashPanel.hideTouchingTooltip')}>
+-          <input type="checkbox" checked={hideTouching} onChange={() => onSetHideTouching(false)} className="accent-[#f7768e]" />
++          <input type="checkbox" checked={hideTouching} onChange={(e) => onSetHideTouching(e.target.checked)} className="accent-[#f7768e]" />
+           {t('clashPanel.hideTouchingLabel')}{touchingCount > 0 ? ` (${touchingCount})` : ''}
+         </label>
+         <span className="h-3.5 w-px bg-border" aria-hidden="true" />

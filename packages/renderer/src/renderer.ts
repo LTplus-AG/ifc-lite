@@ -2,6 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { LineVertices } from './section-2d-line-buffer.js';
+import {
+    addRendererMeshes, addRendererPointClouds, applyRendererEdlOptions, assertRendererPointCloudSupport, computeRendererDeviations,
+    ensureRendererPointCloudRenderer, fitRendererCameraToView, guardedRendererHighlightUpload, loadRendererGeometry,
+    refreshRendererPlacementBounds, requireRendererDeviationComputer, restoreRendererForPointClouds, setRendererModelRotation,
+    setRendererModelTranslation, setRendererPointCloudOptions, setRendererPointClouds, setRendererPointCloudTransform,
+    setRendererPointCloudTranslation, setRendererPointCloudVisibility, type RendererGeometryUploadHost, type RendererPointCloudHost,
+} from './renderer-uploads-and-clouds.js';
 import { bindSectionExclusions, emptyBindGroup, sectionExclusions } from './section-exclusions.js';
 import { PickClipRevision } from './pick-clip-revision.js';
 import { PickSourceRevision } from './pick-source-revision.js';
@@ -220,7 +227,7 @@ import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions
 import { loadRasterRuntime } from './raster-runtime.js';
 import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
 export type { RasterResolveOptions, RasterToneMapping } from './raster-resolve.js';
-import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
+import { pointCloudSupport } from './point-cloud-support.js';
 import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
 import { appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl, endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl, type PointCloudStreamHost } from './pointcloud/point-cloud-stream-lifecycle.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
@@ -1085,48 +1092,54 @@ export class Renderer {
         return this.picker;
     }
 
+    private pointCloudHost(): RendererPointCloudHost {
+        return {
+            device: this.device, scene: this.scene, pickSources: this.pickSources, gaussianLayer: this.gaussianLayer,
+            raycastEngine: this.raycastEngine, modelBoundsTracker: this.modelBoundsTracker, camera: this.camera,
+            getPipeline: () => this.pipeline, getParkedPipeline: () => this.parkedPipeline, getDeviceLost: () => this.deviceLost,
+            isRasterHdr: () => this.rasterHdr, getPointCloudNextHandleId: () => this.pointCloudNextHandleId,
+            getPointCloudPointCount: () => this.getPointCloudPointCount(),
+            getPointCloudRenderer: () => this.pointCloudRenderer, setPointCloudRenderer: (r) => { this.pointCloudRenderer = r; },
+            getPendingPointCloudOptions: () => this.pendingPointCloudOptions, setPendingPointCloudOptions: (o) => { this.pendingPointCloudOptions = o; },
+            getRecoveryPointCloudOptions: () => this.recovery.pointCloudOptions, setRecoveryPointCloudOptions: (o) => { this.recovery.pointCloudOptions = o; },
+            getDeviationComputer: () => this.deviationComputer, setDeviationComputer: (c) => { this.deviationComputer = c; },
+            getModelBounds: () => this.modelBounds, setLiveRendering: (e) => this.setLiveRendering(e),
+            clearCaches: () => this.clearCaches(), requestRender: () => this.requestRender(), deviationContext: this.deviationContext,
+        };
+    }
+
+    private geometryUploadHost(): RendererGeometryUploadHost {
+        return {
+            isDeviceLost: () => this.isDeviceLost(), device: this.device, getPipeline: () => this.pipeline,
+            scene: this.scene, modelBoundsTracker: this.modelBoundsTracker, getModelBounds: () => this.modelBounds,
+            camera: this.camera, reportUploadLoss: (error) => this.reportUploadLoss(error),
+        };
+    }
+
     private ensurePointCloudRenderer(): PointCloudRenderer {
-        return (this.pointCloudRenderer ??= createLazyPointCloudRenderer(this.device, this.parkedPipeline ?? this.pipeline, this.rasterHdr ? 'rgba16float' : null, this.deviceLost, this.pointCloudNextHandleId, this.pendingPointCloudOptions));
+        return ensureRendererPointCloudRenderer(this.pointCloudHost());
     }
     /** Replace the embedded clouds with single-chunk inline IFCx `assets` (`pcd::base64`, `points::array`, `points::base64`); streamed scans stay. */
     setPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
-        const points = this.ensurePointCloudRenderer();
-        for (const asset of assets) points.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        try {
-            if (!this.pickSources.setEmbeddedClouds(points, assets)) return;
-        } finally {
-            this.restoreForPointClouds();
-        }
-        this.refreshPlacementBounds();
+        setRendererPointClouds(this.pointCloudHost(), assets);
     }
 
     /** Append additional point clouds without clearing existing ones. */
     addPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
-        const points = this.ensurePointCloudRenderer();
-        this.pickSources.noteEmbeddedChanged(); // first, so an upload that throws partway still counts
-        for (const asset of assets) points.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        try { points.addAssets(assets); }
-        finally { this.restoreForPointClouds(); }
-        this.modelBoundsTracker.expandForPointClouds();
-        this.camera.setSceneBounds(this.modelBounds);
-        this.requestRender();
+        addRendererPointClouds(this.pointCloudHost(), assets);
     }
 
     // A batch can fail after a partial upload. Empty stream handles have
     // no drawable points and must not interrupt Live.
     private restoreForPointClouds(): void {
-        if (this.parkedPipeline && this.getPointCloudPointCount() > 0) void this.setLiveRendering(false);
+        restoreRendererForPointClouds(this.pointCloudHost());
     }
 
     /** Total number of point cloud assets currently uploaded. */
-    getPointCloudAssetCount(): number {
-        return this.pointCloudRenderer?.getNodeCount() ?? 0;
-    }
+    getPointCloudAssetCount(): number { return this.pointCloudRenderer?.getNodeCount() ?? 0; }
 
     /** Total number of points across all point cloud assets. */
-    getPointCloudPointCount(): number {
-        return this.pointCloudRenderer?.getPointCount() ?? 0;
-    }
+    getPointCloudPointCount(): number { return this.pointCloudRenderer?.getPointCount() ?? 0; }
 
     /** Drop all point cloud GPU resources. */
     clearPointClouds(): void {
@@ -1134,13 +1147,9 @@ export class Renderer {
         this.refreshPlacementBounds();
     }
 
-    /**
-     * Streaming entry: open an empty asset that will receive chunks via
-     * `appendPointCloudChunk`. Call `endPointCloudStream` when no more
-     * chunks will arrive (currently a no-op but kept for symmetry).
-     */
+    /** Streaming entry: open an empty asset that will receive chunks via `appendPointCloudChunk`. */
     beginPointCloudStream(meta: { expressId: number; ifcType?: string; modelIndex?: number }): PointCloudAssetHandle {
-        if (!pointCloudSupport()) throw pointCloudsUnavailableError();
+        assertRendererPointCloudSupport();
         this.ensurePointCloudRenderer();
         return beginPointCloudStreamImpl(this._pointCloudStreamHost, meta);
     }
@@ -1152,40 +1161,22 @@ export class Renderer {
     }
 
     /** Free the chunks appended under `key`; returns the points removed (0 for a stale handle). */
-    removePointCloudChunk(handle: PointCloudAssetHandle, key: string): number {
-        return removePointCloudChunkImpl(this._pointCloudStreamHost, handle, key);
-    }
+    removePointCloudChunk(handle: PointCloudAssetHandle, key: string): number { return removePointCloudChunkImpl(this._pointCloudStreamHost, handle, key); }
+    endPointCloudStream(handle: PointCloudAssetHandle): void { endPointCloudStreamImpl(this._pointCloudStreamHost, handle); }
+    removePointCloudAsset(handle: PointCloudAssetHandle): void { removePointCloudAssetImpl(this._pointCloudStreamHost, handle); }
 
-    endPointCloudStream(handle: PointCloudAssetHandle): void {
-        endPointCloudStreamImpl(this._pointCloudStreamHost, handle);
-    }
-
-    removePointCloudAsset(handle: PointCloudAssetHandle): void {
-        removePointCloudAssetImpl(this._pointCloudStreamHost, handle);
-    }
-
-    /**
-     * Bind a streamed point cloud to its federation identity after upload:
-     * the post-offset globalId picking and deviation readback report, and,
-     * when given, the model index they attribute the asset to (#6887). Takes
-     * effect on the next render — no GPU buffer rewrite needed.
-     */
+    /** Bind a streamed point cloud to its federation identity after upload (#6887). */
     relabelPointCloudAsset(handle: import('./pointcloud/point-cloud-renderer.js').PointCloudAssetHandle, newExpressId: number, modelIndex?: number): void {
         this.pointCloudRenderer?.relabelAsset(handle, newExpressId, modelIndex); this.pickSources.notePointClouds();
         this.requestRender();
     }
 
     /** Bounds across flat draw batches. */
-    private computeMeshBounds() {
-        return sceneMeshBounds(this.scene);
-    }
+    private computeMeshBounds() { return sceneMeshBounds(this.scene); }
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
-        this.pendingPointCloudOptions = mergePendingPointCloudOptions(this.pendingPointCloudOptions, opts);
-        if (this.recovery.pointCloudOptions) this.recovery.pointCloudOptions = mergePendingPointCloudOptions(this.recovery.pointCloudOptions, opts);
-        if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
-        this.requestRender();
+        setRendererPointCloudOptions(this.pointCloudHost(), opts);
     }
 
     getModelPlacementBounds(modelIndex: number, pointCloudHandle?: { id: number }, translation?: readonly [number, number, number]) {
@@ -1194,76 +1185,40 @@ export class Renderer {
 
     /** Absolute workspace translation in renderer Y-up metres (#4226). */
     setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): void {
-        this.pointCloudRenderer?.validateModelTranslation(modelIndex, translation);
-        const moved = this.scene.setModelTranslation(modelIndex, translation);
-        this.pointCloudRenderer?.setModelTranslation(modelIndex, translation);
-        this.gaussianLayer.setModelTranslation(modelIndex);
-        if (!moved) return; // the viewer re-sends unchanged placements; skip bounds refresh and RTE invalidation (#12878)
-        this.raycastEngine.modelMoved(modelIndex);
-        this.refreshPlacementBounds();
+        setRendererModelTranslation(this.pointCloudHost(), modelIndex, translation);
     }
 
-    /** Absolute workspace yaw about the render-frame pivot; GPU-instanced only (#4890). Skips invalidation on a no-op (#4890 review). */
+    /** Absolute workspace yaw about the render-frame pivot; GPU-instanced only (#4890). */
     setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
-        const changed = this.scene.setModelRotation(modelIndex, angle, pivot);
-        if (!changed) return false;
-        this.clearCaches();
-        this.refreshPlacementBounds();
-        return true;
+        return setRendererModelRotation(this.pointCloudHost(), modelIndex, angle, pivot);
     }
 
     /** Streamed clouds are addressed by durable asset handle. */
     setPointCloudTranslation(handle: { id: number }, translation: readonly [number, number, number]): void {
-        const points = this.pointCloudRenderer; if (!points || !this.pickSources.placePointCloud(points, handle, () => points.setAssetTranslation(handle, translation))) return; // the pick caches hold meshes only (#12125)
-        this.refreshPlacementBounds();
+        setRendererPointCloudTranslation(this.pointCloudHost(), handle, translation);
     }
 
     /** Toggle one resident streamed scan without releasing its GPU buffers. */
     setPointCloudVisibility(handle: { id: number }, visible: boolean): void {
-        if (!this.pointCloudRenderer?.setAssetVisible(handle, visible)) return;
-        this.pickSources.notePointClouds();
-        this.clearCaches();
-        this.refreshPlacementBounds();
+        setRendererPointCloudVisibility(this.pointCloudHost(), handle, visible);
     }
 
     private refreshPlacementBounds(): void {
-        this.modelBoundsTracker.recompute();
-        this.camera.setSceneBounds(this.modelBounds);
-        this.requestRender();
+        refreshRendererPlacementBounds(this.pointCloudHost());
     }
 
-    getPointCloudTransform(handle: { id: number }): Float32Array | undefined {
-        return this.pointCloudRenderer?.getAssetTransform(handle);
-    }
+    getPointCloudTransform(handle: { id: number }): Float32Array | undefined { return this.pointCloudRenderer?.getAssetTransform(handle); }
     /** Exact float64 placement copy for CPU math; the f32 transform rounds map-grid origins (#6894). */
-    getPointCloudPlacement(handle: { id: number }): Float64Array | undefined {
-        return this.pointCloudRenderer?.getAssetPlacement(handle);
+    getPointCloudPlacement(handle: { id: number }): Float64Array | undefined { return this.pointCloudRenderer?.getAssetPlacement(handle); }
+
+    /** Set/clear a streamed cloud's column-major model matrix (16 floats) for IfcMapConversion alignment (#1804). */
+    setPointCloudTransform(handle: import('./pointcloud/point-cloud-renderer.js').PointCloudAssetHandle, matrix: Float32Array | Float64Array | null): void {
+        setRendererPointCloudTransform(this.pointCloudHost(), handle, matrix);
     }
 
-    /**
-     * Set/clear a streamed cloud's column-major model matrix (16 floats) for
-     * IfcMapConversion alignment (#1804). Applied on the next frame's uniform
-     * write without rewriting vertex buffers.
-     */
-    setPointCloudTransform(
-        handle: import('./pointcloud/point-cloud-renderer.js').PointCloudAssetHandle,
-        matrix: Float32Array | Float64Array | null,
-    ): void {
-        const points = this.pointCloudRenderer; if (!points || !this.pickSources.placePointCloud(points, handle, () => points.setAssetTransform(handle, matrix))) return;
-        this.refreshPlacementBounds();
-    }
-
-    /**
-     * Compute BIM ↔ scan deviation for every loaded point cloud asset.
-     *
-     * Delegates to the `DeviationComputer` collaborator, which owns the
-     * compute pipeline and the BVH-reuse fingerprint; see
-     * `deviation/deviation-computer.ts` for the full contract.
-     */
+    /** Compute BIM ↔ scan deviation for every loaded point cloud asset. */
     async computeDeviations(opts: DeviationComputeOptions = {}): Promise<DeviationComputeResult> {
-        const computer = this.requireDeviationComputer();
-        if (!this.pointCloudRenderer && !this.deviceLost && this.pipeline && this.device.isInitialized()) this.ensurePointCloudRenderer();
-        return computer.compute(opts, this.deviationContext());
+        return computeRendererDeviations(this.pointCloudHost(), opts);
     }
 
     /** Read per-scan-asset signed-distance statistics after a completed run. */
@@ -1277,115 +1232,29 @@ export class Renderer {
     }
 
     private requireDeviationComputer(): DeviationComputer {
-        return (this.deviationComputer ??= createLazyDeviationComputer(this.device, this.pipeline, this.deviceLost));
+        return requireRendererDeviationComputer(this.pointCloudHost());
     }
 
     private readonly deviationContext = (): DeviationComputeContext => ({ device: this.device, scene: this.scene, pointCloudRenderer: this.pointCloudRenderer, requestRender: () => this.requestRender() });
 
-    /**
-     * Toggle Eye-Dome Lighting and tune its strength.
-     *
-     * EDL adds depth perception to point clouds (and meshes) via screen-
-     * space depth gradient — silhouette pixels get a soft black halo.
-     * Cheap: ~9 texture taps per pixel. Only runs when point clouds are
-     * loaded.
-     */
+    /** Toggle Eye-Dome Lighting and tune its strength. */
     setEdlOptions(opts: { enabled?: boolean; strength?: number; radiusPx?: number; highQuality?: boolean }): void {
-        if (opts.enabled !== undefined) this.edlOptions.enabled = opts.enabled;
-        if (opts.strength !== undefined) this.edlOptions.strength = Math.max(0, Math.min(3, opts.strength));
-        if (opts.radiusPx !== undefined) this.edlOptions.radiusPx = Math.max(1, Math.min(4, opts.radiusPx));
-        if (opts.highQuality !== undefined) this.edlOptions.highQuality = opts.highQuality;
-        this.requestRender();
+        applyRendererEdlOptions(this.edlOptions, opts, () => this.requestRender());
     }
 
-    /**
-     * Load geometry from GeometryResult or MeshData array
-     * This is the main entry point for loading IFC geometry into the renderer
-     *
-     * @param geometry - Either a GeometryResult from geometry.process() or an array of MeshData
-     */
+    /** Load geometry from GeometryResult or MeshData array. */
     loadGeometry(geometry: import('@ifc-lite/geometry').GeometryResult | import('@ifc-lite/geometry').MeshData[]): GpuUploadOutcome<void> {
-        if (this.isDeviceLost()) return { ok: false, reason: 'device-lost' }; // #4885: zombie device stays "initialized"
-        if (!this.device.isInitialized() || !this.pipeline) throw new Error('Renderer not initialized. Call init() first.');
-
-        const meshes = Array.isArray(geometry) ? geometry : geometry.meshes;
-
-        if (meshes.length === 0) {
-            console.warn('[Renderer] loadGeometry called with empty mesh array');
-            return { ok: true, value: undefined };
-        }
-
-        const pipeline = this.pipeline;
-        return runGuardedGpuUpload(() => this.isDeviceLost(), () => {
-            // Use batched rendering for optimal performance
-            const device = this.device.getDevice();
-            this.scene.appendToBatches(meshes, device, pipeline, false);
-
-            // Calculate and store model bounds for fitToView
-            this.modelBoundsTracker.updateFromMeshes(meshes, (index) => this.scene.getModelTranslation(index));
-
-            console.log(`[Renderer] Loaded ${meshes.length} meshes`);
-
-            // Update camera scene bounds for tight orthographic near/far planes
-            this.camera.setSceneBounds(this.modelBounds);
-        }, (error) => this.reportUploadLoss(error));
+        return loadRendererGeometry(this.geometryUploadHost(), geometry);
     }
 
-    /**
-     * Add multiple meshes to the scene (convenience method for streaming)
-     *
-     * @param meshes - Array of MeshData to add
-     * @param isStreaming - If true, throttles batch rebuilding for better streaming performance
-     */
+    /** Add multiple meshes to the scene (convenience method for streaming). */
     addMeshes(meshes: import('@ifc-lite/geometry').MeshData[], isStreaming: boolean = false): GpuUploadOutcome<void> {
-        if (this.isDeviceLost()) return { ok: false, reason: 'device-lost' };
-        if (!this.device.isInitialized() || !this.pipeline) {
-            throw new Error('Renderer not initialized. Call init() first.');
-        }
-
-        if (meshes.length === 0) return { ok: true, value: undefined };
-
-        const pipeline = this.pipeline;
-        return runGuardedGpuUpload(() => this.isDeviceLost(), () => {
-            const device = this.device.getDevice();
-            this.scene.appendToBatches(meshes, device, pipeline, isStreaming);
-            this.modelBoundsTracker.updateFromMeshes(meshes, (index) => this.scene.getModelTranslation(index));
-            this.camera.setSceneBounds(this.modelBounds);
-        }, (error) => this.reportUploadLoss(error));
+        return addRendererMeshes(this.geometryUploadHost(), meshes, isStreaming);
     }
 
-    /**
-     * Fit camera to view all loaded geometry
-     */
+    /** Fit camera to view all loaded geometry. */
     fitToView(): void {
-        if (!this.modelBounds) {
-            console.warn('[Renderer] fitToView called but no geometry loaded');
-            return;
-        }
-
-        const { min, max } = this.modelBounds;
-
-        // Calculate center and size
-        const center = {
-            x: (min.x + max.x) / 2,
-            y: (min.y + max.y) / 2,
-            z: (min.z + max.z) / 2
-        };
-
-        const size = Math.max(
-            max.x - min.x,
-            max.y - min.y,
-            max.z - min.z
-        );
-
-        // Position camera to see entire model
-        const distance = size * 1.5;
-        this.camera.setPosition(
-            center.x + distance * 0.5,
-            center.y + distance * 0.5,
-            center.z + distance
-        );
-        this.camera.setTarget(center.x, center.y, center.z);
+        fitRendererCameraToView(this.modelBounds, this.camera);
     }
 
     /**
@@ -1495,13 +1364,11 @@ export class Renderer {
 
     /** A highlight upload that fails leaves nothing behind and is retried next frame; it warns once per kind (#9192). */
     private guardedHighlightUpload<T>(kind: string, run: () => T): T | undefined {
-        const outcome = runGuardedGpuUpload(() => this.isDeviceLost(), run, (error) => this.reportUploadLoss(error));
-        if (outcome.ok) return outcome.value;
-        if (outcome.reason === 'error' && !this.warnedHighlightUploads.has(kind)) {
-            this.warnedHighlightUploads.add(kind);
-            console.warn(`[Renderer] ${kind} upload failed; it is skipped and retried on a later frame:`, outcome.error);
-        }
-        return undefined;
+        return guardedRendererHighlightUpload(
+            { isDeviceLost: () => this.isDeviceLost(), reportUploadLoss: (error) => this.reportUploadLoss(error), warnedHighlightUploads: this.warnedHighlightUploads },
+            kind,
+            run,
+        );
     }
 
     /**

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Return empty property-set lists in generate-ifc-schema-properties.ts parseProperties so the per-version pset count verification in generate-ifc-schema.test.ts fails (#13382).",
+  "key": "packages/data/scripts/generate-ifc-schema-properties.ts",
+  "mutation": "tests/evidence/data-schema-gen-properties/skip-properties-parse.oracle.patch",
+  "test": "packages/data/scripts/generate-ifc-schema.test.ts"
+}

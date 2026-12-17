@@ -78,8 +78,6 @@
   1201 apps/viewer/src/store/slices/collabSlice.ts
   2305 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
-   819 packages/create/src/types.ts
-   568 packages/data/scripts/generate-ifc-schema.ts
   1371 packages/geometry/src/geometry-parallel.ts
   1117 packages/geometry/src/geometry.worker.ts
    500 packages/geometry/src/ifc-lite-bridge.ts

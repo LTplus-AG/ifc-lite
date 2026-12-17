@@ -88,7 +88,7 @@
    882 packages/provenance/src/merge-model.ts
    556 packages/renderer/src/pipeline.ts
   3589 packages/renderer/src/renderer.ts
-  3818 packages/renderer/src/scene.ts
+  3646 packages/renderer/src/scene.ts
    583 packages/server-client/src/data-model-decoder.ts
    526 scripts/check-ci-path-coverage.mjs
    425 scripts/check-source-text-assertions.mjs

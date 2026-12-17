@@ -57,6 +57,25 @@ const browserOptions = { skip: contrastSkipReason(hostBrowser, process.env) };
 let browser: Browser | undefined;
 after(async () => { await browser?.close(); });
 
+// style-mod attaches generated scope classes to the editor alone. Keep the
+// ancestor and editor compounds intact for Chromium, dropping the entire
+// surface suffix regardless of its depth, tag, attributes or pseudo-state.
+function editorScope(selector: string): string {
+  const group = selector.match(/^:(?:is|where)\(([^()]*)\)$/);
+  if (group) {
+    const branches = postcss.list.comma(group[1]).map(editorScope);
+    return `:is(${branches.join(', ')})`;
+  }
+  const parts = postcss.list.space(selector.replace(/>/g, ' > '));
+  const scope = parts.findIndex((part) => /\.ͼ\w+/.test(part));
+  assert.ok(scope >= 0, `Missing CodeMirror scope in ${selector}`);
+  // Another editor-only class on a descendant requires a second editor.
+  if (parts.slice(scope + 1).some((part) => /\.(?:ͼ\w+|cm-editor|cm-focused)(?![-\w])/.test(part.split(':', 1)[0]))) {
+    return ':not(*)';
+  }
+  return parts.slice(0, scope + 1).join(' ');
+}
+
 async function inspectEditor(css: string, injectedStyles: string, className: string, theme: string) {
   browser ??= await chromium.launch({ headless: true, ...contrastLaunchOptions(hostBrowser) });
   const page = await browser.newPage();
@@ -66,28 +85,48 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
     // Keep the original values and tag their locations before Chromium parses them.
     const source = postcss.parse(injectedStyles);
     const values: [string, string][] = [];
+    const markers: string[] = [];
+    const scopes: string[] = [];
     source.walkDecls((decl) => {
       if (decl.prop.startsWith('--') || !/\bvar\(/i.test(decl.value)) return;
-      let scoped = false;
+      const levels: string[][] = [];
+      const conditions: string[] = [];
       for (let parent = decl.parent; parent && parent.type !== 'root'; parent = parent.parent) {
-        if (parent.type !== 'rule') continue;
-        if (/\.ͼ[\w]+/.test(parent.selector)) {
-          scoped = true;
-          break;
-        }
+        if (parent.type === 'rule') levels.unshift(parent.selectors);
+        if (parent.type === 'atrule') conditions.push(`@${parent.name} ${parent.params}`);
       }
-      if (scoped) {
+      // Track list branches independently. A mounted sibling cannot vouch
+      // for the local custom properties of a different, unmounted surface.
+      let selectors = levels.shift() ?? [];
+      for (const level of levels) {
+        selectors = selectors.flatMap((outer) => level.map((inner) =>
+          inner.includes('&') ? inner.replaceAll('&', () => outer) : `${outer} ${inner}`,
+        ));
+      }
+      for (const selector of selectors) {
+        if (!/\.ͼ\w+/.test(selector)) continue;
         const index = values.push([decl.prop, decl.value]) - 1;
-        decl.cloneAfter({ prop: `--editor-declaration-${index}`, value: '1' });
+        const scope = editorScope(selector);
+        scopes.push(scope);
+        let marker = `${selector} { --editor-declaration-${index}: 1; }
+          ${scope} { --editor-scope-${index}: 1; }`;
+        for (const condition of conditions) marker = `${condition} { ${marker} }`;
+        markers.push(marker);
       }
     });
-    await page.addStyleTag({ content: source.toString() });
-    return await page.evaluate(({ className, theme, values }) => {
+    await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
+    await page.addStyleTag({ content: injectedStyles });
+    await page.addStyleTag({ content: markers.join('\n') });
+    return await page.evaluate(({ className, theme, values, scopes }) => {
+      for (const scope of scopes) {
+        if (!CSS.supports(`selector(${scope})`)) throw new Error(`Unsupported editor scope: ${scope}`);
+      }
       const root = document.documentElement;
       root.classList.toggle('dark', theme === 'dark');
       root.setAttribute('data-theme', theme);
       // Registration prevents inheritance without overriding markers in lower-priority layers.
       values.forEach((_, index) => {
+        CSS.registerProperty({ name: `--editor-scope-${index}`, syntax: '*', inherits: false, initialValue: '0' });
         CSS.registerProperty({ name: `--editor-declaration-${index}`, syntax: '*', inherits: false, initialValue: '0' });
       });
       CSS.registerProperty({ name: '--editor-probe', syntax: '*', inherits: false });
@@ -107,11 +146,12 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       editor.append(scroller);
       // Include transient CodeMirror surfaces even when the mounted editor is idle.
       scroller.insertAdjacentHTML('beforeend', `
-        <div class="cm-content"><div class="cm-line cm-activeLine"></div></div>
+        <div class="cm-content"><div class="cm-line cm-activeLine"><span class="cm-selectionMatch"></span></div></div>
+        <div class="cm-selectionLayer"><div class="cm-selectionBackground"></div></div>
         <div class="cm-cursorLayer"><div class="cm-cursor"></div></div>
       `);
       editor.insertAdjacentHTML('beforeend', `
-        <div class="cm-tooltip cm-tooltip-autocomplete"><ul><li aria-selected="true"></li></ul></div>
+        <div class="cm-tooltip cm-tooltip-autocomplete"><ul><li aria-selected="true"><span class="cm-completionIcon"></span></li></ul></div>
       `);
       const probe = document.createElement('div');
       const token = theme === 'dark' ? '--color-foreground' : '--color-muted-foreground';
@@ -125,6 +165,7 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
       const foregrounds: string[] = [];
 
       const targets = [editor, ...editor.querySelectorAll<HTMLElement>('*')];
+      const witnessed = new Set<number>();
       const matched = new Set<number>();
       const failed = new Set<number>();
       for (const focused of [false, true]) {
@@ -148,11 +189,16 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
             if (!resolved || !CSS.supports(prop, resolved)) failed.add(index);
           });
         }
+        const editorStyle = getComputedStyle(editor);
+        values.forEach((_, index) => {
+          if (editorStyle.getPropertyValue(`--editor-scope-${index}`).trim() === '1') witnessed.add(index);
+        });
       }
       const declarations = values.filter((_, index) => matched.has(index)).map(([, value]) => value);
       const invalid = values.filter((_, index) => failed.has(index));
-      return { expected, foregrounds, declarations, invalid };
-    }, { className, theme, values });
+      const unmatched = values.filter((_, index) => witnessed.has(index) && !matched.has(index));
+      return { expected, foregrounds, declarations, invalid, unmatched };
+    }, { className, theme, values, scopes });
   } finally {
     await page.close();
   }
@@ -161,6 +207,65 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
 // Synthetic references belong to the isolated document, outside the viewer token catalogue.
 const cssVar = (name: string, fallback?: string) =>
   fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
+
+it('reports active editor declarations missing a fixture target (#13934)', browserOptions, async () => {
+  const missing = [
+    '.ͼ1 .cm-unmounted-surface',
+    '.ͼ1 .cm-editor-panel',
+    '.ͼ1 .cm-focused-match',
+    '.ͼ1 .ͼ2-panel',
+    '.ͼ1>.cm-absent',
+    '.ͼ1 .cm-panels > .cm-panel',
+    '.ͼ1 .cm-tooltip a',
+    '.ͼ1 .cm-button[disabled]',
+    '.ͼ1 .custom-surface',
+    '.ͼ1 .cm-selectionBackground:hover',
+    '.ͼ1 .cm-absent:not(.cm-disabled)',
+    '.ͼ1:not(:has(.cm-absent)) .cm-other',
+    ':is(.ͼ1 .cm-absent, .ͼ3 .cm-absent)',
+    ':where(.ͼ1 .cm-absent)',
+    '.ͼ1 :is(.ͼ3, .cm-absent)',
+    '.ͼ1 .cm-absent:not(.ͼ3)',
+    ':is(.ͼ1.cm-focused, .ͼ3) .cm-absent',
+    '.ͼ1:not(.ͼ3.cm-focused) .cm-absent',
+    '.ͼ1:not(.cm-focused) .cm-absent',
+  ];
+  const styles = `
+    .ͼ1 .cm-selectionLayer > .cm-selectionBackground { background-color: ${cssVar('--missing-selection')} }
+    .ͼ1 .cm-line .cm-selectionMatch { color: var(--color-foreground) }
+    .ͼ1 li .cm-completionIcon { color: var(--color-foreground) }
+    ${missing.map((selector, i) => `${selector} { color: ${cssVar(`--absent-${i}`)} }`).join('\n')}
+    .ͼ1 .cm-content, .ͼ1 .cm-absent { color: var(--color-foreground) }
+    .ͼ1 .cm-editor, .ͼ1 .cm-focused { color: ${cssVar('--nested-editor')} }
+    .ͼ1 { .ͼ3, .cm-absent { color: ${cssVar('--child')} } }
+    .ͼ3, .cm-editor { &.ͼ1 .cm-absent { color: ${cssVar('--parent')} } }
+    .ͼ1 { &.ͼ2>.cm-absent { color: ${cssVar('--direct')} } }
+    .ͼ3, .cm-editor.cm-focused { &.ͼ1 .cm-absent { color: ${cssVar('--qualified')} } }
+    [data-theme="dark"] .cm-editor { &.ͼ1 .cm-absent { color: ${cssVar('--dark')} } }
+    :is(.cm-editor, .other) { &.ͼ1 .cm-absent { color: ${cssVar('--outer')} } }
+    [data-theme="light"] { .ͼ1 .cm-absent { color: ${cssVar('--outer-light')} } }
+    .ͼ1 { [data-theme="light"] & .cm-absent { color: ${cssVar('--inner-light')} } }
+    .ͼ1 { .cm-scroller { &.ͼ2 .cm-absent { color: ${cssVar('--intermediate')} } } }
+    .ͼ1 { &.cm-other-mode .cm-absent { color: ${cssVar('--mode')} } }
+    .ͼ3, .cm-editor .cm-other { &.ͼ1 .cm-absent { color: ${cssVar('--other')} } }
+    .ͼ1 { .ͼ3, .cm-other { &.ͼ2 .cm-absent { color: ${cssVar('--middle')} } } }
+    .ͼ1 { .ͼ2 .cm-absent { color: ${cssVar('--descendant')} } }
+    .ͼ1 .ͼ2 .cm-absent { color: ${cssVar('--flat-descendant')} }
+    [data-theme="light"] .ͼ1 .cm-absent { color: ${cssVar('--light')} }
+    .ͼ1.ͼ3 .cm-unmounted-surface { color: ${cssVar('--inactive-theme')} }
+    @media not all { .ͼ1 .cm-unmounted-surface { color: ${cssVar('--inactive-media')} } }
+    @layer theme { .ͼ1 { @supports (display: grid) { &.ͼ2 .cm-absent { color: ${cssVar('--nested')} } } } }
+  `;
+  const result = await inspectEditor(':root { --color-foreground: blue; }', styles, 'cm-editor ͼ1 ͼ2', 'dark');
+  assert.deepEqual(result.invalid, [['background-color', cssVar('--missing-selection')]]);
+  assert.deepEqual(result.unmatched, [
+    ...missing.map((_, i) => ['color', cssVar(`--absent-${i}`)]),
+    ['color', 'var(--color-foreground)'],
+    ['color', cssVar('--child')], ['color', cssVar('--parent')], ['color', cssVar('--direct')],
+    ['color', cssVar('--qualified')], ['color', cssVar('--dark')], ['color', cssVar('--outer')],
+    ['color', cssVar('--nested')],
+  ]);
+});
 
 it('resolves declarations on their own elements in idle and focused editors (#13934)', browserOptions, async () => {
   const css = ':root { --color-foreground: blue; --color-popover: white; }';
@@ -620,6 +725,7 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
         assert.match(css, /var\(--ifl-ink-3\)/);
         assert.match(css, /var\(--ifl-line-strong\)/);
 
+        assert.deepEqual(result.unmatched, [], `unmounted ${theme} editor declarations`);
         assert.deepEqual(result.invalid, [],
           `invalid ${theme} editor declarations`);
         cleanup();

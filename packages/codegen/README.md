@@ -44,7 +44,9 @@ To also emit the typed attribute slots (`slots.rs`, consumed as `ifc_lite_core::
 every other bundled release with `--rust-slot-schema` and the rename table with
 `--rust-slot-renames`. Slots are named by the canonical attribute name, stable positions become
 `Slot<Kind>` consts and positions that move between releases become `SchemaSlot<Kind>`; every
-row of `schemas/attribute-renames.json` is validated against the schemas. A `renames` row whose
+row of `schemas/attribute-renames.json` is validated against the raw EXPRESS declarations.
+List the older spellings directly under the canonical name. Two rows cannot share a spelling
+in overlapping entity or subtype scopes. A `renames` row whose
 names sit at different positions fails generation, as does a `moves` row (an older spelling that
 moved, joined into one `SchemaSlot`) whose names never do. `scripts/check-codegen-sync.mjs`
 regenerates the committed file:

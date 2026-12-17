@@ -8,9 +8,23 @@
     "\"moves\" lists the same attribute under an older spelling at a different position: UrlReference -> URLReference (IfcImageTexture) moved 4 -> 5 when IFC4 inserted Parameter before it. A moves row joins the spellings into one schema slot, resolved per release; a moves row whose names sit at the same position everywhere fails generation, because it belongs under \"renames\" (#13678)."
   ],
   "moves": [
+    { "name": "Status", "aliases": ["ApprovalStatus"], "entities": ["IfcApproval"] },
+    { "name": "Level", "aliases": ["ApprovalLevel"], "entities": ["IfcApproval"] },
+    { "name": "Qualifier", "aliases": ["ApprovalQualifier"], "entities": ["IfcApproval"] },
     { "name": "URLReference", "aliases": ["UrlReference"], "entities": ["IfcImageTexture"] }
   ],
   "renames": [
+    { "name": "AxisDirection", "aliases": ["Axis"], "entities": ["IfcStructuralCurveConnection"] },
+    { "name": "Identification", "aliases": ["RequestID"], "entities": ["IfcActionRequest"] },
+    { "name": "Identification", "aliases": ["PermitID"], "entities": ["IfcPermit"] },
+    { "name": "Identification", "aliases": ["ID"], "entities": ["IfcProjectOrder"] },
+    { "name": "Identification", "aliases": ["TaskId"], "entities": ["IfcTask"] },
+    { "name": "Identification", "aliases": ["ResourceIdentifier"], "entities": ["IfcConstructionResource"] },
+    { "name": "BottomFlangeWidth", "aliases": ["OverallWidth"], "entities": ["IfcAsymmetricIShapeProfileDef"] },
+    { "name": "BottomFlangeThickness", "aliases": ["FlangeThickness"], "entities": ["IfcAsymmetricIShapeProfileDef"] },
+    { "name": "BottomFlangeFilletRadius", "aliases": ["FilletRadius"], "entities": ["IfcAsymmetricIShapeProfileDef"] },
+    { "name": "Category", "aliases": ["CostType"], "entities": ["IfcCostValue"] },
+    { "name": "Name", "aliases": ["ProfileName"], "entities": ["IfcProfileProperties"] },
     { "name": "Specification", "aliases": ["Description"], "entities": ["IfcProperty", "IfcComplexProperty"] },
     { "name": "Specification", "aliases": ["Location"], "entities": ["IfcClassification"] },
     { "name": "Identification", "aliases": ["ItemReference"], "entities": ["IfcExternalReference"] },

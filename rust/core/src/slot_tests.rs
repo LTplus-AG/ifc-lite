@@ -291,6 +291,30 @@ fn image_texture_url_reference_reads_per_schema() {
     }
 }
 
+/// #13806: Axis became AxisDirection at the same position. IFC2X3 ends
+/// before that position. Approval fields instead moved within the record.
+#[test]
+fn renamed_slots_read_the_older_step_values() {
+    let axis = table()
+        .into_iter()
+        .find(|row| (row.entity, row.attribute) == ("IfcStructuralCurveConnection", "AxisDirection"))
+        .expect("a canonical axis slot");
+    let Shape::Fixed(index) = axis.shape else { panic!("AxisDirection must be stable") };
+    let connection = entity("#1=IFCSTRUCTURALCURVECONNECTION('g',$,$,$,$,$,$,#7,#8);", 1);
+    assert_eq!(connection.ref_at(index), Some(8));
+    let older = entity("#1=IFCSTRUCTURALCURVECONNECTION('g',$,$,$,$,$,$,#7);", 1);
+    assert_eq!(older.ref_at(index), None);
+
+    let approval = entity("#1=IFCAPPROVAL('desc',#9,'approved','final','qualified','name','id');", 1);
+    for (field, expected) in [
+        (slot::IfcApproval::STATUS, "approved"),
+        (slot::IfcApproval::LEVEL, "final"),
+        (slot::IfcApproval::QUALIFIER, "qualified"),
+    ] {
+        assert_eq!(approval.string_at(field.at(SchemaVersion::Ifc2x3).unwrap()), Some(expected));
+    }
+}
+
 fn entity(content: &str, id: u32) -> DecodedEntity {
     EntityDecoder::new(content).decode_by_id(id).unwrap()
 }

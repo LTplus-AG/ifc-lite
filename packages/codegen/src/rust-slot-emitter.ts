@@ -156,13 +156,9 @@ export function classifySlots(
     ...table.renames.map((row) => ({ row, moves: false, scope: renameScope(row, schemas) })),
     ...table.moves.map((row) => ({ row, moves: true, scope: renameScope(row, schemas) })),
   ];
-  // Each `moves` row found: true once seen away from its canonical position.
+  // A row must match raw declarations. Normalising first could manufacture
+  // the canonical spelling from an alias that spans several releases.
   const moved = new Map<AttributeRenameRow, boolean>();
-  const resolveName = (entity: string, name: string): string => {
-    const hits = scopes.filter(({ row, scope }) => scope.has(entity) && row.aliases.includes(name));
-    if (hits.length > 1) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
-    return hits[0]?.row.name ?? name;
-  };
 
   const allNames = new Set<string>();
   for (const schema of schemas) for (const name of schema.names.keys()) allNames.add(name);
@@ -174,28 +170,34 @@ export function classifySlots(
     const home = declaring[0];
     const homeRaw = home.names.get(entity)!;
     const homeKinds = home.kinds.get(entity)!;
-    const homeNames = homeRaw.map((n) => resolveName(entity, n));
-    assertUnique(entity, home.version, homeNames);
+    const applicable = scopes.filter(({ scope }) => scope.has(entity));
+    const spellings = new Map<string, string>();
+    for (const { row } of applicable) {
+      for (const name of [row.name, ...row.aliases]) {
+        if (spellings.has(name)) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
+        spellings.set(name, row.name);
+      }
+    }
 
     // Each declaring schema's normalised names, with alias positions validated.
     const normalised = new Map<SlotSchema, string[]>();
     for (const schema of declaring) {
       const raw = schema.names.get(entity)!;
-      const names = raw.map((n) => resolveName(entity, n));
+      const names = raw.map((n) => spellings.get(n) ?? n);
       assertUnique(entity, schema.version, names);
       normalised.set(schema.version, names);
     }
-    for (const { row, moves, scope } of scopes) {
-      if (!scope.has(entity)) continue;
+    const homeNames = normalised.get(home.version)!;
+    for (const { row, moves } of applicable) {
+      const canonicalAt = homeRaw.indexOf(row.name);
+      if (canonicalAt < 0) continue;
       for (const alias of row.aliases) {
         for (const schema of declaring) {
           const raw = schema.names.get(entity)!;
           const at = raw.indexOf(alias);
           if (at < 0) continue;
-          const canonicalAt = homeNames.indexOf(row.name);
-          if (moves) {
-            if (canonicalAt >= 0) moved.set(row, moved.get(row) || canonicalAt !== at);
-          } else if (canonicalAt >= 0 && canonicalAt !== at) {
+          moved.set(row, moved.get(row) || canonicalAt !== at);
+          if (!moves && canonicalAt !== at) {
             throw new Error(
               `rename ${alias} -> ${row.name} on ${entity}: ${alias} is at ${at} in ${schema.version} ` +
                 `but ${row.name} is at ${canonicalAt} in ${home.version}; a rename must keep the position`,
@@ -264,10 +266,10 @@ export function classifySlots(
     }
     out.push({ name: entity, declaredMask, attributes });
   }
-  for (const row of table.moves) {
-    const what = `attribute-renames.json: moves row ${row.aliases.join('/')} -> ${row.name}`;
+  for (const { row, moves } of scopes) {
+    const what = `attribute-renames.json: ${moves ? 'moves' : 'renames'} row ${row.aliases.join('/')} -> ${row.name}`;
     if (!moved.has(row)) throw new Error(`${what} matches no entity that declares both names`);
-    if (!moved.get(row)) throw new Error(`${what} never moves; a same-position spelling belongs under "renames"`);
+    if (moves && !moved.get(row)) throw new Error(`${what} never moves; a same-position spelling belongs under "renames"`);
   }
   return out;
 }

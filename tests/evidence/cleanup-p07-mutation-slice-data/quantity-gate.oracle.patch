@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/store/slices/mutationSlice.dataActions.ts b/apps/viewer/src/store/slices/mutationSlice.dataActions.ts
+--- a/apps/viewer/src/store/slices/mutationSlice.dataActions.ts
++++ b/apps/viewer/src/store/slices/mutationSlice.dataActions.ts
+@@ -238,6 +238,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
+     // is a separate, larger gap — see the tests below and the PR discussion.
+     // Gating here at least stops an unauthorised writer, and stops the local
+     // state diverging further than it already does.
++    if (!canMutateData(get(), modelId)) return null;
+     const view = get().getMutationView(modelId);
+     if (!view) return null;
+ 

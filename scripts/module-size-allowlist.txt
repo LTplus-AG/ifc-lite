@@ -76,7 +76,7 @@
   2168 apps/viewer/src/hooks/useIfcLoader.ts
   1141 apps/viewer/src/lib/llm/script-preflight.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
-  1079 apps/viewer/src/store/slices/mutationSlice.ts
+   664 apps/viewer/src/store/slices/mutationSlice.ts
    686 apps/viewer/src/store/types.ts
    819 packages/create/src/types.ts
    568 packages/data/scripts/generate-ifc-schema.ts

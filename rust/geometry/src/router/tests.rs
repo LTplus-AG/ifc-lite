@@ -1421,3 +1421,17 @@ fn decoderless_direction_rejects_parsed_nonfinite_ratios_7670() {
         assert_eq!(decoder.refused_records(), 0, "decoder-less refusal is uncounted");
     }
 }
+
+#[test]
+fn millimetre_router_scales_translation_without_distorting_the_basis_13373() {
+    let router = GeometryRouter::with_scale_and_rtc(0.001, (4000., 9000., 2.));
+    let mut transform = nalgebra::Matrix4::new(
+        0., -1., 0., 1250.,
+        1.,  0., 0., -500.,
+        0.,  0., 1., 2000.,
+        0.,  0., 0.,    1.,
+    );
+    router.scale_transform(&mut transform);
+    let point = transform.transform_point(&crate::Point3::new(2., 3., 1.));
+    assert_eq!(point, crate::Point3::new(-1.75, 1.5, 3.));
+}

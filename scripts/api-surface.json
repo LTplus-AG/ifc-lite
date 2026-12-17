@@ -7181,10 +7181,12 @@
     "GeometryBatch: interface",
     "GeometryDiagnostics: interface",
     "GeometryMeshingSettings: interface",
+    "GeometryPrePass: type",
     "GeometryProcessingResult: interface",
     "GeometryProcessor: class",
     "GeometryProcessorOptions: interface",
     "GeometryResult: interface",
+    "GeometryWorkerOptions: interface",
     "GridAxis: interface",
     "HbjsonStats: interface",
     "IPlatformBridge: interface",
@@ -7252,6 +7254,7 @@
     "WorkerCountInputs: interface",
     "WorkerCountResult: interface",
     "applySpatialPlacement: function",
+    "buildGeometryPrePass: function",
     "canRunWorkerPool: function",
     "cityJsonRefusalReason: function",
     "compileSharedWasmModule: function",
@@ -7400,6 +7403,7 @@
     "releaseWarmGeometryWorkers: function",
     "startPrefixGeometryScout: function"
   ],
+  "@ifc-lite/geometry/worker": [],
   "@ifc-lite/geometry/world-frame": [
     "FrameCandidate: interface",
     "RenderFrameInfo: type",

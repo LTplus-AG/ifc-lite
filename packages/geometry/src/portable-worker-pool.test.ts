@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // #13916: the browser clones messages and transfers job slices, even on a non-isolated page.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canRunWorkerPool, GeometryProcessor, planLoadWorkerCount, type StreamingGeometryEvent } from './index.js';
+import { canRunWorkerPool, GeometryProcessor, planLoadWorkerCount, type StallPhaseHandle, type StreamingGeometryEvent } from './index.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
 
 const sharedConstructor = globalThis.SharedArrayBuffer;
@@ -166,5 +166,27 @@ describe('portable worker pool (#13916)', () => {
     await expect(drain(processor.processParallel(new Uint8Array(100)))).rejects.toThrow('no pre-pass worker');
     expect(workers[0].terminate).toHaveBeenCalled();
     processor.dispose();
+  });
+
+  it('stops a private File load during the snapshot without starting a pool', async () => {
+    const processor = new GeometryProcessor({ workerFactory: factory, workerWasm: wasm });
+    const controller = new AbortController();
+    const file = new File(['#1=IFCWALL();'], 'cancelled.ifc');
+    const phase: StallPhaseHandle = {};
+    const read = vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => {
+      controller.abort();
+      return new ArrayBuffer(file.size);
+    });
+    try {
+      const last = await drain(processor.processAdaptive(new Uint8Array(), {
+        file, sizeThreshold: 0, signal: controller.signal, stallPhaseHandle: phase,
+      }));
+      expect(last?.type).toBe('model-open');
+      expect(phase.getStallPhase?.()).toBe('prepass');
+      expect(workers).toHaveLength(0);
+    } finally {
+      read.mockRestore();
+      processor.dispose();
+    }
   });
 });

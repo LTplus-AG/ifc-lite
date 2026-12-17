@@ -7,7 +7,7 @@ export interface GeometryProcessorOptions extends GeometryWorkerOptions {
   /**
    * When true, the underlying IFC-Lite WASM API merges Revit-style
    * multilayer walls — `IfcBuildingElementPart` meshes whose parent
-   * wall is sliceable are suppressed. Defaults to true with `workerWasm`. Otherwise the default `false` keeps the
+   * wall is sliceable are suppressed. Default `false` keeps the
    * existing per-layer rendering behaviour. See issue #540.
    */
   mergeLayers?: boolean;
@@ -46,10 +46,9 @@ export interface GeometryProcessorOptions extends GeometryWorkerOptions {
   skipVoids?: boolean;
   /**
    * Skip eager main-thread WASM `init()` inside `processParallel` and the
-   * parallel arm of `processAdaptive` (workers compile/share the module via
-   * `compileSharedWasmModule`). Default `false` keeps `getApi()` and other
-   * bridge-backed methods ready immediately after a parallel load; callers
-   * opting in must call `init()` before using main-thread bridge methods.
+   * parallel arm of `processAdaptive`. Defaults to true when `workerWasm`
+   * is supplied and false otherwise. When deferred, call `init()` before
+   * using `getApi()` or other main-thread bridge methods.
    */
   deferMainThreadInit?: boolean;
 }

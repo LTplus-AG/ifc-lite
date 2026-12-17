@@ -137,12 +137,18 @@ export async function* processParallel(
   const instancing = options?.enableInstancing !== false;
   const globalPlan = instancing && globalInstancingApplies(sourceTotalBytes, options?.globalInstancing);
   if (instancing && !globalPlan) options?.onGlobalInstancingDecision?.(false);
+  // Include the source read in the pre-pass stall phase, even on early cancellation.
+  const gateTracker = new GateTracker();
+  if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = () => gateTracker.getStallPhase();
+  const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
   // Keep an exact snapshot for the pre-pass, process workers and replacement
   // workers. Posting without a transfer list clones it without detaching it.
-  if (options?.signal?.aborted) return;
   const shared = canShareGeometrySource();
-  const snapshot = shared ? undefined : fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
-  if (options?.signal?.aborted) return;
+  let snapshot: ArrayBuffer | undefined;
+  try {
+    if (!shared && !options?.signal?.aborted) snapshot = fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
+  } catch (error) { freezeStallPhase(); throw error; }
+  if (options?.signal?.aborted) { freezeStallPhase(); return; }
   const wasmModulePromise = poolWasm(options);
 
   let sharedBuffer: SharedArrayBuffer | null = null;
@@ -179,9 +185,6 @@ export async function* processParallel(
     }
   };
 
-  // Which pre-worker gate is still open (#4902) — see stall-phase.ts.
-  const gateTracker = new GateTracker();
-  if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = () => gateTracker.getStallPhase();
   // Bounded waits for those gates (#4902); cleared in the `finally` below so
   // none outlives this load's teardown — see stall-phase.ts.
   const phaseBoundTimers = new PhaseBoundTimers();
@@ -469,7 +472,6 @@ export async function* processParallel(
   let sharedWasmModule: WorkerWasm | null = null;
   let prepassWorker: Worker;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
-  const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
   const abortInit = () => { freezeStallPhase(); for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
   let initDone = false;
   options?.signal?.addEventListener('abort', abortInit, { once: true });

@@ -111,6 +111,12 @@ describe('layerReviewArtifact viewpoint validation', () => {
       ['sparse lines array', { guid: '11111111-2222-4333-8444-555555555555', lines: sparseLines }],
       ['invalid bitmap format', { guid: '11111111-2222-4333-8444-555555555555', bitmaps: [{ format: 'GIF', reference: 'a.gif', location: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, up: { x: 0, y: 1, z: 0 }, height: 1 }] }],
       ['non-plain components', { guid: '11111111-2222-4333-8444-555555555555', components: new Date() }],
+      ['zero perspective fieldOfView', { guid: '11111111-2222-4333-8444-555555555555', perspectiveCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, fieldOfView: 0 } }],
+      ['out-of-range perspective fieldOfView', { guid: '11111111-2222-4333-8444-555555555555', perspectiveCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, fieldOfView: 180 } }],
+      ['zero perspective aspectRatio', { guid: '11111111-2222-4333-8444-555555555555', perspectiveCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, fieldOfView: 60, aspectRatio: 0 } }],
+      ['zero orthogonal viewToWorldScale', { guid: '11111111-2222-4333-8444-555555555555', orthogonalCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, viewToWorldScale: 0 } }],
+      ['zero orthogonal aspectRatio', { guid: '11111111-2222-4333-8444-555555555555', orthogonalCamera: { cameraViewPoint: { x: 0, y: 0, z: 0 }, cameraDirection: { x: 0, y: 0, z: -1 }, cameraUpVector: { x: 0, y: 1, z: 0 }, viewToWorldScale: 10, aspectRatio: 0 } }],
+      ['zero bitmap height', { guid: '11111111-2222-4333-8444-555555555555', bitmaps: [{ format: 'PNG', reference: 'a.png', location: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, up: { x: 0, y: 1, z: 0 }, height: 0 }] }],
     ];
     for (const [label, viewpoint] of badViewpoints) {
       await assert.rejects(

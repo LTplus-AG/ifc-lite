@@ -31,6 +31,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const isFiniteNum = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isPositiveNum = (value: unknown): value is number => isFiniteNum(value) && value > 0;
 
 function parseArray<T>(value: unknown, parseItem: (item: unknown) => T | null): T[] | null {
   if (!Array.isArray(value)) return null;
@@ -55,8 +56,8 @@ function parsePoint(value: unknown): BCFPoint | null {
 }
 
 function parsePerspectiveCamera(value: unknown): BCFPerspectiveCamera | null {
-  if (!isPlainRecord(value) || !isFiniteNum(value.fieldOfView)) return null;
-  if (value.aspectRatio !== undefined && !isFiniteNum(value.aspectRatio)) return null;
+  if (!isPlainRecord(value) || !isPositiveNum(value.fieldOfView) || value.fieldOfView >= 180) return null;
+  if (value.aspectRatio !== undefined && !isPositiveNum(value.aspectRatio)) return null;
   const cameraViewPoint = parsePoint(value.cameraViewPoint);
   const cameraDirection = parsePoint(value.cameraDirection);
   const cameraUpVector = parsePoint(value.cameraUpVector);
@@ -68,8 +69,8 @@ function parsePerspectiveCamera(value: unknown): BCFPerspectiveCamera | null {
 }
 
 function parseOrthogonalCamera(value: unknown): BCFOrthogonalCamera | null {
-  if (!isPlainRecord(value) || !isFiniteNum(value.viewToWorldScale)) return null;
-  if (value.aspectRatio !== undefined && !isFiniteNum(value.aspectRatio)) return null;
+  if (!isPlainRecord(value) || !isPositiveNum(value.viewToWorldScale)) return null;
+  if (value.aspectRatio !== undefined && !isPositiveNum(value.aspectRatio)) return null;
   const cameraViewPoint = parsePoint(value.cameraViewPoint);
   const cameraDirection = parsePoint(value.cameraDirection);
   const cameraUpVector = parsePoint(value.cameraUpVector);
@@ -96,7 +97,7 @@ function parseClippingPlane(value: unknown): BCFClippingPlane | null {
 
 function parseBitmap(value: unknown): BCFBitmap | null {
   if (!isPlainRecord(value) || (value.format !== 'PNG' && value.format !== 'JPG')
-    || typeof value.reference !== 'string' || !isFiniteNum(value.height)) return null;
+    || typeof value.reference !== 'string' || !isPositiveNum(value.height)) return null;
   const location = parsePoint(value.location);
   const normal = parsePoint(value.normal);
   const up = parsePoint(value.up);

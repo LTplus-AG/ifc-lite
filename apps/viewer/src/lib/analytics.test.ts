@@ -590,7 +590,9 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Unable to preload CSS for http://localhost:8123/assets/app.css',
   },
   {
-    label: 'vite css preload, Error-prefixed, from a loopback address (#13763)',
+    // The explicit prefix carries the identity when the type does not.
+    label: 'vite css preload, Error-prefixed on a coerced type, from a loopback address (#13763)',
+    type: 'UnhandledRejection',
     value: 'Error: Unable to preload CSS for http://127.0.0.1:8123/assets/app-BLweBx53.css',
   },
   {
@@ -604,6 +606,11 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk vendors-main failed.\n(http://127.0.0.1:3000/static/css/vendors-main.css)',
   },
   {
+    label: 'mini-css-extract ChunkLoadError with its error type and a loopback URL (#13763)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk 12 failed.\n(error: http://localhost:3000/static/css/12.css)',
+  },
+  {
     label: 'ChunkLoadError-prefixed value on a coerced type (#13763)',
     type: 'Error',
     value: 'ChunkLoadError: Loading chunk 742 failed.\n(timeout: http://[::1]:3000/static/js/742.chunk.js)',
@@ -613,6 +620,12 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'http://localhost:8123/?model=local',
+  },
+  {
+    label: 'webkit module script failure, TypeError-prefixed on a coerced type, on a loopback page (#13763 review)',
+    type: 'Error',
+    value: 'TypeError: Importing a module script failed.',
+    currentUrl: 'http://127.0.0.1:8123/',
   },
 ];
 
@@ -770,6 +783,37 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'ChunkLoadError',
     value: 'Loading chunk 7 failed.\n(https: http://localhost:3000/7.js)',
   },
+  {
+    label: 'ChunkLoadError with our own parenthesised note after the URL (#13763 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\n(error: http://localhost/7.js)(retry-exhausted)',
+  },
+  {
+    // webpack always types a JS chunk failure; an untyped one is not its wording.
+    label: 'JS ChunkLoadError without a failure type (#13763 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\n(http://localhost/7.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError with a timeout, which mini-css-extract never writes (#13763 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk 7 failed.\n(timeout: http://localhost/7.css)',
+  },
+  {
+    label: 'vite css preload wording on an error that is not Vite\'s Error (#13763 review)',
+    type: 'ModelError',
+    value: 'Unable to preload CSS for http://localhost/app.css',
+  },
+  {
+    label: 'vite css preload with our own parenthesised note after the URL (#13763 review)',
+    value: 'Unable to preload CSS for http://localhost/app.css(retry-exhausted)',
+  },
+  {
+    label: 'webkit module script failure, TypeError-prefixed, on the production page (#13763 review)',
+    type: 'Error',
+    value: 'TypeError: Importing a module script failed.',
+    currentUrl: 'https://www.ifclite.com/',
+  },
 ];
 
 // THREE carriers, because one is blind. Each catches a different half-anchored
@@ -810,6 +854,14 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
       ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
     },
   });
+  /** An explicit `captureException` report (ChunkErrorBoundary's shape). */
+  const handled = (value: string, type = 'TypeError', currentUrl?: string): CaptureEvent => ({
+    event: '$exception',
+    properties: {
+      $exception_list: [{ type, value, mechanism: { handled: true } }],
+      ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
+    },
+  });
 
   it('drops every genuine noise sample (the control for the test below)', () => {
     // Runs first on purpose: without it, the quoted-in-context test could pass
@@ -843,22 +895,11 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
   });
 
   it('drops a handled loopback chunk report and keeps the handled production one (#13718)', () => {
-    const handled = (value: string): CaptureEvent => ({
-      event: '$exception',
-      properties: { $exception_list: [{ type: 'TypeError', value, mechanism: { handled: true } }] },
-    });
     assert.equal(scrubEvent(handled('Failed to fetch dynamically imported module: http://localhost:8123/assets/X.js')), null);
     assert.notEqual(scrubEvent(handled('Failed to fetch dynamically imported module: https://www.ifclite.com/assets/X.js')), null);
   });
 
   it('drops handled loopback CSS-preload, ChunkLoadError and WebKit reports and keeps production ones (#13763)', () => {
-    const handled = (value: string, type: string, currentUrl?: string): CaptureEvent => ({
-      event: '$exception',
-      properties: {
-        $exception_list: [{ type, value, mechanism: { handled: true } }],
-        ...(currentUrl === undefined ? {} : { $current_url: currentUrl }),
-      },
-    });
     assert.equal(scrubEvent(handled('Unable to preload CSS for http://localhost:8123/assets/a.css', 'Error')), null);
     assert.notEqual(scrubEvent(handled('Unable to preload CSS for https://www.ifclite.com/assets/a.css', 'Error')), null);
     assert.equal(scrubEvent(handled('Loading chunk 7 failed.\n(missing: http://localhost:3000/7.js)', 'ChunkLoadError')), null);

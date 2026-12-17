@@ -205,36 +205,52 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // other arms: an AggregateError or `cause` chain that also carries a production
 // chunk failure, or an error of ours, is not wholly local and has to survive.
 //
-// Whole value, one engine or loader sentence, then exactly one URL that must
-// parse with a loopback hostname, so `localhost.example.com` stays:
-// - Chromium / Gecko dynamic imports (two wordings in ./chunk-load-error.ts).
-// - Vite's CSS preload, `Unable to preload CSS for ${dep}`. Vite 8 builds `dep`
-//   with `import.meta.resolve`, so it is always an absolute URL.
-const LOOPBACK_CHUNK_URL_FAILURES: ReadonlyArray<RegExp> = [
-  /^(?:TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/,
-  /^(?:Error:[ \t]*)?Unable to preload CSS for (\S{1,2048})$/,
+// Whole value: one engine or loader sentence, then exactly one URL that must
+// parse with a loopback hostname, so `localhost.example.com` stays. IDENTITY is
+// the error name where the wording has one: the bare sentence needs
+// `entry.type` to be that name, any other type needs the explicit `<Name>:`
+// prefix (group 1), the same split as the PostHog timeout arm above. Group 2 is
+// the URL; the new arms exclude parentheses from it, so a trailing `(...)` of
+// ours cannot ride along as part of the path.
+interface LoopbackChunkArm {
+  readonly wording: RegExp;
+  /** The error name the bare wording requires; absent for the #13718 arm. */
+  readonly name?: string;
+  /** No URL in the message: the page origin stands in for the chunk's. */
+  readonly keyedOnPage?: true;
+}
+
+const CHUNK_URL = '([^\\s()]{1,2048})';
+const CHUNK_ID = '[^\\s()]{1,256}';
+
+const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
+  // Chromium / Gecko dynamic imports (two wordings in ./chunk-load-error.ts).
+  { wording: /^(TypeError:[ \t]*)?(?:Failed to fetch|error loading) dynamically imported module: (\S{1,2048})$/ },
+  // Vite's CSS preload, `new Error(`Unable to preload CSS for ${dep}`)`. Vite 8
+  // builds `dep` with `import.meta.resolve`, so it is always an absolute URL.
+  { wording: new RegExp(`^(Error:[ \\t]*)?Unable to preload CSS for ${CHUNK_URL}$`), name: 'Error' },
+  // webpack's JS `ChunkLoadError`: `Loading chunk <id> failed.`, a newline, then
+  // `(<type>: <url>)`, where webpack always writes `missing`, `error` or `timeout`.
+  {
+    wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading chunk ${CHUNK_ID} failed\\.\\n\\((?:missing|error|timeout): ${CHUNK_URL}\\)$`),
+    name: 'ChunkLoadError',
+  },
+  // mini-css-extract's CSS `ChunkLoadError`: `(error: <url>)`, or `(<url>)` in
+  // its older releases. It has no timeout.
+  {
+    wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading CSS chunk ${CHUNK_ID} failed\\.\\n\\((?:error: )?${CHUNK_URL}\\)$`),
+    name: 'ChunkLoadError',
+  },
+  // WebKit's dynamic-import failure carries no URL at all, so the page origin
+  // stands in for the chunk's: the viewer serves its chunks same-origin, and a
+  // page on loopback is the same local copy the URL arms key on. `$current_url`
+  // is read raw, because this filter runs before `scrubProperties` strips it.
+  // No page URL, or an unparseable one, keeps the event.
+  { wording: /^(TypeError:[ \t]*)?Importing a module script failed\.$/, name: 'TypeError', keyedOnPage: true },
 ];
 
-// webpack's `ChunkLoadError` (JS) and mini-css-extract's (CSS): `Loading chunk
-// <id> failed.` / `Loading CSS chunk <id> failed.`, a newline, then the URL in
-// parentheses, optionally led by the failure type webpack writes (`missing`,
-// `error`, `timeout`). Identity is the error NAME: either `entry.type ===
-// 'ChunkLoadError'` or the explicit `ChunkLoadError:` prefix (group 1), the
-// same split as the PostHog timeout arm above.
-const CHUNK_LOAD_ERROR =
-  /^(ChunkLoadError:[ \t]*)?Loading (?:CSS )?chunk [^\s()]{1,256} failed\.\n\((?:(?:missing|error|timeout):[ \t]+)?(\S{1,2048})\)$/;
-
-// WebKit's dynamic-import failure carries no URL at all, so the page origin
-// stands in for the chunk's: the viewer serves its chunks same-origin, and a
-// page on loopback is the same local copy the URL arms key on. `$current_url`
-// is read raw, because this filter runs before `scrubProperties` strips it.
-// No page URL, or an unparseable one, keeps the event. Identity is WebKit's
-// `TypeError` and its exact sentence: bare on `entry.type === 'TypeError'`,
-// otherwise only with the explicit `TypeError:` prefix (group 1).
-const WEBKIT_MODULE_SCRIPT_FAILURE = /^(TypeError:[ \t]*)?Importing a module script failed\.$/;
-
-const isLoopbackUrl = (raw: string | undefined): boolean => {
-  if (raw === undefined) return false;
+const isLoopbackUrl = (raw: unknown): boolean => {
+  if (typeof raw !== 'string') return false;
   try {
     return isLoopbackHostname(new URL(raw).hostname);
   } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
@@ -244,16 +260,14 @@ const isLoopbackUrl = (raw: string | undefined): boolean => {
 
 const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown): boolean => {
   const trimmed = value.trim();
-  for (const wording of LOOPBACK_CHUNK_URL_FAILURES) {
-    const match = wording.exec(trimmed);
-    if (match) return isLoopbackUrl(match[1]);
-  }
   const type = (entry as { type?: unknown } | null)?.type;
-  const chunk = CHUNK_LOAD_ERROR.exec(trimmed);
-  if (chunk) return (chunk[1] !== undefined || type === 'ChunkLoadError') && isLoopbackUrl(chunk[2]);
-  const webkit = WEBKIT_MODULE_SCRIPT_FAILURE.exec(trimmed);
-  return webkit !== null && (webkit[1] !== undefined || type === 'TypeError')
-    && isLoopbackUrl(typeof pageUrl === 'string' ? pageUrl : undefined);
+  for (const { wording, name, keyedOnPage } of LOOPBACK_CHUNK_ARMS) {
+    const match = wording.exec(trimmed);
+    if (!match) continue;
+    if (name !== undefined && match[1] === undefined && type !== name) return false;
+    return isLoopbackUrl(keyedOnPage ? pageUrl : match[2]);
+  }
+  return false;
 };
 
 export const frameCount = (e: unknown): number => {

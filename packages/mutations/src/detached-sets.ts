@@ -29,29 +29,34 @@ export function attached<T extends { name: string; globalId?: string; predefined
   const seen = new Set<string>();
   // The parser preserves the native record id even if both editable fields
   // change. Extractors without ids can only follow an unambiguous GlobalId.
+  const resolved = new Set<string>();
   const needOriginal = unresolved.size || sets.some(set => recordId(set) === undefined);
   for (const set of needOriginal ? readOriginal() : []) {
     if (!set.globalId) continue;
     const nativeId = recordId(set);
     const match = !set.predefined && ((nativeId !== undefined && sourceIds.has(nativeId))
       || unresolved.has(detachKey({ kind, name: set.name, globalId: set.globalId })));
-    if (match && nativeId !== undefined) sourceIds.add(nativeId);
+    if (match && nativeId !== undefined) {
+      sourceIds.add(nativeId);
+      resolved.add(detachKey({ kind, name: set.name, globalId: set.globalId }));
+    }
     if (seen.has(set.globalId)) sourceGuids.delete(set.globalId);
     else if (match) sourceGuids.set(set.globalId, nativeId);
     seen.add(set.globalId);
   }
+  for (const key of resolved) unresolved.delete(key);
   return sets.filter(set => {
     if (set.predefined) return true;
     const { name, globalId } = set;
     const nativeId = recordId(set);
     if (nativeId !== undefined && sourceIds.has(nativeId)) return false;
     const key = globalId && detachKey({ kind, name, globalId });
+    if (key && (nativeId === undefined ? rows.has(key) : unresolved.has(key))) return false;
     if (nativeId !== undefined) {
       // A known, different record wins over a reused GlobalId. Table rows
       // without a record id still need the unique GlobalId fallback below.
       if (globalId && sourceGuids.get(globalId) !== undefined) return true;
     }
-    if (key && (nativeId === undefined ? rows.has(key) : unresolved.has(key))) return false;
     return !globalId || !sourceGuids.has(globalId);
   });
 }
@@ -60,7 +65,7 @@ export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: s
   const rows = [...(masks.get(id)?.values() ?? [])].filter(row => row.kind === kind && row.name === name);
   const detachedRecords: [string, number][] = [];
   for (const row of rows) if (row.expressId !== undefined) detachedRecords.push([row.globalId, row.expressId]);
-  return { detachedGlobalIds: rows.map(row => row.globalId), detachedRecords };
+  return { detachedGlobalIds: rows.map(row => row.globalId), ...(detachedRecords.length ? { detachedRecords } : {}) };
 }
 
 export function restoreDetached(masks: DetachedSets, snapshot: SetOverlaySnapshot): void {
@@ -69,7 +74,8 @@ export function restoreDetached(masks: DetachedSets, snapshot: SetOverlaySnapsho
   for (const [key, row] of rows) if (row.kind === kind && row.name === name) rows.delete(key);
   const records = new Map(snapshot.detachedRecords);
   for (const globalId of detachedGlobalIds) {
-    const row = { kind, name, globalId, expressId: records.get(globalId) };
+    const expressId = records.get(globalId);
+    const row = { kind, name, globalId, ...(expressId !== undefined && { expressId }) };
     rows.set(detachKey(row), row);
   }
   if (rows.size) masks.set(entityId, rows);
@@ -136,11 +142,12 @@ export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name
   if (selected !== undefined && expressId !== selected) {
     throw new Error('Detached selector now identifies a different source record.');
   }
-  const row = { kind, name, globalId, expressId };
+  const row = { kind, name, globalId, ...(expressId !== undefined && { expressId }) };
   rows.set(detachKey(row), row);
   ctx.detachedSets.set(entityId, rows);
   const mutation: Mutation = {
-    id: generateMutationId(), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName: name, setGlobalId: globalId, setExpressId: expressId,
+    id: generateMutationId(), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName: name, setGlobalId: globalId,
+    ...(expressId !== undefined && { setExpressId: expressId }),
     type: kind === 'property' ? 'DETACH_PROPERTY_SET' : 'DETACH_QUANTITY_SET',
   };
   ctx.stampSetOverlay(mutation, before);

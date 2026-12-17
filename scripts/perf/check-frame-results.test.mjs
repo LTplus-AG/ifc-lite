@@ -249,7 +249,13 @@ test('#13694 the upload breakdown sums per destination across frames and keeps t
   assert.deepEqual([value.gpu_write_calls, value.gpu_write_largest_kib], [4, 4]);
 });
 
-test('#13694 the probe counts the bytes a write copies: TypedArray elements and texture extents', (t) => {
+for (const traceUploads of [false, true]) {
+  test(`#13694 the probe counts TypedArray elements and texture extents with traceUploads=${traceUploads}`, (t) => {
+    checkUploadAccounting(t, traceUploads);
+  });
+}
+
+function checkUploadAccounting(t, traceUploads) {
   const names = ['window', 'document', 'requestAnimationFrame', 'GPUQueue', FRAME_PROBE_GLOBAL];
   const saved = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   t.after(() => {
@@ -266,7 +272,7 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
     document: { addEventListener() {}, visibilityState: 'visible', hasFocus: () => true },
     requestAnimationFrame: (callback) => callbacks.push(callback),
   });
-  installFrameProbe({ workDone: false, traceUploads: true });
+  installFrameProbe({ workDone: false, traceUploads });
   const frame = (ts) => { requestAnimationFrame(() => {}); for (const callback of callbacks.splice(0)) callback(ts); };
 
   const queue = new GPUQueue();
@@ -285,6 +291,15 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   frame(2);
   frame(3);
   const [record, next] = globalThis[FRAME_PROBE_GLOBAL].take();
+  assert.equal(record.outsideWriteBytes, 32 + 48 + 12 + 48, '#13726: the gated count is bytes, like the split');
+  assert.deepEqual(record.uploads, { vertex: 0, index: 12, uniform: 48, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 8, largest: 16384 });
+  if (!traceUploads) {
+    assert.equal(record.bufferWrites, undefined);
+    assert.equal(next.bufferWrites, undefined);
+    return;
+  }
+  assert.deepEqual(record.bufferWrites?.map(w => w.bytes), [32, 48, 12, 48]);
+  assert.deepEqual(next.bufferWrites?.map(w => w.bytes), [16, 16]);
   const trace = uploadTrace([{ page: record }, { page: null }, { page: next }]);
   assert.equal(trace.writes.length, 6); // writeTexture is outside gpu_write_kib
   assert.deepEqual(trace.writes.map(w => w.frame), [0, 0, 0, 0, 2, 2]);
@@ -295,7 +310,4 @@ test('#13694 the probe counts the bytes a write copies: TypedArray elements and 
   assert.equal(site.writes, 2);
   assert.equal(site.bytes, 32);
   assert.throws(() => uploadTrace([{ page: { ...next, bufferWrites: [] } }]), /Incomplete upload trace/);
-
-  assert.equal(record.outsideWriteBytes, 32 + 48 + 12 + 48, '#13726: the gated count is bytes, like the split');
-  assert.deepEqual(record.uploads, { vertex: 0, index: 12, uniform: 48, storage: 32 + 48, other: 0, texture: 4 + 32 + 64 + 16384, writes: 8, largest: 16384 });
-});
+}

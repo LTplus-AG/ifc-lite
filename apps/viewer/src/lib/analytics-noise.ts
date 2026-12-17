@@ -207,13 +207,15 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // the error name where the wording has one: the bare sentence needs
 // `entry.type` to be that name, and the explicit `<Name>:` prefix (group 1) of
 // a stringified error counts only on a generic carrier type (see
-// STRINGIFIED_CARRIERS), the same split as the PostHog timeout arm above. An
-// application type such as `ModelError` that wraps the text keeps it. Group 2 is
+// STRINGIFIED_CARRIERS), even when the type is that name, the same split as
+// the PostHog timeout arm above. An application type such as `ModelError`, or
+// a fresh `TypeError(String(cause))`, that wraps the text keeps it. Group 2 is
 // the URL. For the #13763 arms it must also name the asset the loader fetches
-// (its pathname ends in that extension, so query and hash are free). Every
-// URL's parentheses must balance: a real route segment like `/(auth)/` passes,
-// while a trailing `(note)` of ours, which leaves the URL ending `.js)(note`,
-// does not.
+// (its pathname ends in that extension, so query and hash are free), and its
+// parentheses must balance: a real route segment like `/(auth)/` passes, while
+// a trailing `(note)` of ours, which leaves the URL ending `.js)(note`, does
+// not. Every URL arm, #13718's and the page URL included, needs an explicit
+// `http(s)://` authority and visible characters only (HTTP_AUTHORITY).
 interface LoopbackChunkArm {
   readonly wording: RegExp;
   /** The error name the bare wording requires; absent for the #13718 arm. */
@@ -225,20 +227,22 @@ interface LoopbackChunkArm {
 }
 
 const CHUNK_URL = '(\\S{1,2048})';
-// Whitespace and control characters, which `new URL()` strips or skips: a URL
-// or chunk id carrying one is not what the loader wrote.
-const INVISIBLE = '\\s\\x00-\\x1f\\x7f-\\x9f';
+// Whitespace and the `Other` categories (control, format such as a zero-width
+// space, private use, unassigned), which `new URL()` strips, skips or maps
+// away: a URL or chunk id carrying one is not what the loader wrote. The
+// patterns built from it are Unicode-aware (`u`).
+const INVISIBLE = '\\s\\p{C}';
 // A webpack chunk id is a number or a chunk NAME, and names may contain
 // spaces or colons (`admin:reports`). So it may not swallow a line, a URL or
 // an earlier failure ahead of the one webpack wrote, its characters are
 // visible (no line break or control character), joined only by plain spaces,
-// and it never holds a `//`, an `http:` or `https:` word (so no URL, even a
-// page-relative `https:host/x`) or runs across a ` failed.` that ends a
-// sentence. Every position but the last is guarded, the first also against a
-// leading scheme; none of these can start at the last, which precedes ` failed.`.
+// and it never holds a `//`, an `http:` or `https:` word in any case (so no
+// URL, even a page-relative `https:host/x`) or runs across a ` failed.` that
+// ends a sentence. Every position but the last is guarded; none of these can
+// start at the last, which precedes ` failed.`.
 const CHUNK_CHAR = `[^${INVISIBLE}]`;
-const CHUNK_GUARD = '(?!//|[ (]https?:| failed\\.[ \\n])';
-const CHUNK_ID = `(?!https?:)${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
+const CHUNK_GUARD = '(?!//|\\b[Hh][Tt][Tt][Pp][Ss]?:| failed\\.[ \\n])';
+const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
 
 const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
@@ -251,14 +255,14 @@ const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
   // webpack's JS `ChunkLoadError`: `Loading chunk <id> failed.`, a newline, then
   // `(<type>: <url>)`, where webpack always writes `missing`, `error` or `timeout`.
   {
-    wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading chunk ${CHUNK_ID} failed\\.\\n\\((?:missing|error|timeout): ${CHUNK_URL}\\)$`),
+    wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading chunk ${CHUNK_ID} failed\\.\\n\\((?:missing|error|timeout): ${CHUNK_URL}\\)$`, 'u'),
     name: 'ChunkLoadError',
     asset: /\.m?js$/,
   },
   // mini-css-extract's CSS `ChunkLoadError`: `(error: <url>)`, or `(<url>)` in
   // its older releases. It has no timeout.
   {
-    wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading CSS chunk ${CHUNK_ID} failed\\.\\n\\((?:error: )?${CHUNK_URL}\\)$`),
+    wording: new RegExp(`^(ChunkLoadError:[ \\t]*)?Loading CSS chunk ${CHUNK_ID} failed\\.\\n\\((?:error: )?${CHUNK_URL}\\)$`, 'u'),
     name: 'ChunkLoadError',
     asset: CSS_ASSET,
   },
@@ -287,10 +291,11 @@ const hasBalancedParentheses = (text: string): boolean => {
 // An explicit `http(s)://` authority: `https:localhost/app.css` parses alone
 // with a loopback host, but a browser resolves it against the page. Visible
 // characters only, for the page URL too: `new URL()` would drop the rest.
-const HTTP_AUTHORITY = new RegExp(`^https?://(?![/\\\\])[^${INVISIBLE}]+$`, 'i');
+const HTTP_AUTHORITY = new RegExp(`^https?://(?![/\\\\])[^${INVISIBLE}]+$`, 'iu');
 
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
-  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw) || !hasBalancedParentheses(raw)) return false;
+  if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;
+  if (asset && !hasBalancedParentheses(raw)) return false;
   try {
     const url = new URL(raw);
     return isLoopbackHostname(url.hostname) && (!asset || asset.test(url.pathname));
@@ -304,7 +309,7 @@ const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown)
   for (const { wording, name, asset, keyedOnPage } of LOOPBACK_CHUNK_ARMS) {
     const match = wording.exec(value);
     if (!match) continue;
-    if (name !== undefined && type !== name && (match[1] === undefined || !STRINGIFIED_CARRIERS.has(type))) return false;
+    if (name !== undefined && !(match[1] === undefined ? type === name : STRINGIFIED_CARRIERS.has(type))) return false;
     return keyedOnPage ? isLoopbackUrl(pageUrl) : isLoopbackUrl(match[2], asset);
   }
   return false;

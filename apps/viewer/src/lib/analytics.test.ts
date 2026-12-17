@@ -586,12 +586,18 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Failed to fetch dynamically imported module: http://[::1]:8123/assets/BLweBx53.js',
   },
   {
+    // Only the #13763 asset arms balance parentheses; #13718's arm keeps any
+    // URL the engine resolved, as it did on main (#13983 review).
+    label: 'dynamic import failure whose loopback URL has an open parenthesis in its query (#13983 review)',
+    value: 'Failed to fetch dynamically imported module: http://localhost:8123/assets/chunk.js?variant=(',
+  },
+  {
     label: 'vite css preload from a local copy (#13763)',
     value: 'Unable to preload CSS for http://localhost:8123/assets/app.css',
   },
   {
-    // The explicit prefix carries the identity when there is no type.
-    label: 'vite css preload, Error-prefixed with no type, from a loopback address (#13763)',
+    // The explicit prefix carries the identity on a plain Error carrier.
+    label: 'vite css preload, Error-prefixed on a plain Error, from a loopback address (#13763)',
     value: 'Error: Unable to preload CSS for http://127.0.0.1:8123/assets/app-BLweBx53.css',
   },
   {
@@ -978,11 +984,57 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk (https:localhost/7.css) failed.\n(error: http://localhost/7.css)',
     currentUrl: 'https://www.ifclite.com/viewer/',
   },
+  ...(['"https:localhost/7.js"', 'src=https:localhost/7.js', 'HTTPS:localhost/7.js'] as const).flatMap((url) => [
+    {
+      // Any http(s): word, in any case or after any delimiter, is a URL.
+      label: `ChunkLoadError whose id would absorb ${url} (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading chunk 7 from ${url}, retry failed.\n(error: http://localhost/7.js)`,
+      currentUrl: 'https://www.ifclite.com/viewer/',
+    },
+    {
+      label: `CSS ChunkLoadError whose id would absorb ${url} (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading CSS chunk 7 from ${url.replace('.js', '.css')}, retry failed.\n(error: http://localhost/7.css)`,
+      currentUrl: 'https://www.ifclite.com/viewer/',
+    },
+  ]),
   {
-    label: 'webkit module script failure on a page URL with an unbalanced parenthesis (#13983 review)',
+    // A fresh `TypeError(String(cause))` doubles the name; the prefix needs a
+    // generic carrier even when the type is that name.
+    label: 'webkit module script failure, TypeError-prefixed on a TypeError (#13983 review)',
+    type: 'TypeError',
+    value: 'TypeError: Importing a module script failed.',
+    currentUrl: 'http://localhost/viewer',
+  },
+  {
+    label: 'ChunkLoadError-prefixed value on a ChunkLoadError (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'ChunkLoadError: Loading chunk 7 failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    // `new URL()` maps a zero-width space away, which would make this loopback.
+    label: 'vite css preload of a host with a zero-width space (#13983 review)',
+    type: 'Error',
+    value: 'Unable to preload CSS for http://local\u200bhost/app.css',
+  },
+  {
+    label: 'webkit module script failure on a page host with a zero-width space (#13983 review)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
-    currentUrl: 'http://localhost/viewer)',
+    currentUrl: 'http://local\u200bhost:8123/',
+  },
+  {
+    label: 'ChunkLoadError whose id holds a zero-width space (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7\u200b failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    // #13718's arm shares the authority rule: `new URL()` maps the zero-width
+    // space away, which would make this production-looking host loopback.
+    label: 'dynamic import failure from a host with a zero-width space (#13983 review)',
+    type: 'TypeError',
+    value: 'Failed to fetch dynamically imported module: http://local\u200bhost:8123/assets/BLweBx53.js',
   },
   {
     label: 'vite css preload with our own parenthesised note after the URL (#13763 review)',
@@ -1119,6 +1171,18 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     assert.notEqual(scrubEvent(chain({ type: 'Error', value: 'Saving the model failed' }, local)), null);
     assert.notEqual(scrubEvent(chain({ type: 'TypeError', value: 'Importing a module script failed.' }, { type: 'Error', value: 'Saving the model failed' })), null);
     assert.equal(scrubEvent(chain(local, { type: 'TypeError', value: 'Importing a module script failed.' })), null);
+  });
+
+  it('carries a prefixed identity on an entry with no type at all, and not on an application type (#13983 review)', () => {
+    // The sample tables always set a type, so the absent one is pinned here.
+    const entry = (extra: Record<string, unknown>): CaptureEvent => ({
+      event: '$exception',
+      properties: {
+        $exception_list: [{ value: 'Error: Unable to preload CSS for http://localhost/app.css', mechanism: { handled: false }, ...extra }],
+      },
+    });
+    assert.equal(scrubEvent(entry({})), null);
+    assert.notEqual(scrubEvent(entry({ type: 'ModelError' })), null);
   });
 
   it('drops an exception list only when every entry is noise, whichever arm matches it (#13983 review)', () => {

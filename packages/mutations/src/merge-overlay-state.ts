@@ -56,10 +56,8 @@ function editedIds(state: OverlaySnapshot): Set<number> {
   ]);
 }
 
-function modifiedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Set<string> {
+function changedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Set<string> {
   const property = kind === 'property';
-  const rows = property ? state.propertyMutations : state.quantityMutations;
-  const targets = property ? state.propertyTargets : state.quantityTargets;
   const result = new Set(property ? state.deletedPsets : state.deletedQsets);
   for (const [id, rows] of state.detachedSets) {
     for (const row of rows.values()) if (row.kind === kind) result.add(id + ':' + row.name);
@@ -67,6 +65,13 @@ function modifiedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Se
   for (const [id, sets] of property ? state.newPsets : state.newQsets) {
     for (const name of sets.keys()) result.add(id + ':' + name);
   }
+  return result;
+}
+
+function modifiedSets(state: OverlaySnapshot, kind: 'property' | 'quantity'): Set<string> {
+  const result = changedSets(state, kind);
+  const rows = kind === 'property' ? state.propertyMutations : state.quantityMutations;
+  const targets = kind === 'property' ? state.propertyTargets : state.quantityTargets;
   for (const key of rows.keys()) {
     const target = targets.get(key);
     if (!target) throw new Error('An overlay edit has no set target.');
@@ -81,13 +86,8 @@ function assertCompatible(from: OverlaySnapshot, other: OverlaySnapshot): void {
     if (otherEntities.has(id)) throw new Error(`Conflicting overlay edits on entity #${id}.`);
   }
   for (const kind of ['property', 'quantity'] as const) {
-    const property = kind === 'property';
     const otherSets = modifiedSets(other, kind);
-    const changedSets = new Set(property ? from.deletedPsets : from.deletedQsets);
-    for (const [id, sets] of property ? from.newPsets : from.newQsets) {
-      for (const name of sets.keys()) changedSets.add(id + ':' + name);
-    }
-    for (const key of changedSets) {
+    for (const key of changedSets(from, kind)) {
       if (otherSets.has(key)) throw new Error(`Conflicting overlay edits on ${kind} set ${key}.`);
     }
   }

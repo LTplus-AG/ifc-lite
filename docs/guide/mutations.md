@@ -78,6 +78,12 @@ A full STEP export keeps the other sets and their GlobalIds. Other elements
 sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.
 
+Selective deletions use separate `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET`
+journal records. Upgrade readers before exchanging these journals. Older readers
+cannot replay the operation, but cannot mistake it for a name-wide deletion.
+Undo removes the selector from the replayable mutations while retaining its undo
+history. Predefined property sets remain read-only.
+
 The journal and effective changes expose the selected identifier as
 `setGlobalId`. Use a full STEP export for this operation. Name-based layer
 components cannot express a selective removal, so `changeSetToOps` rejects it.

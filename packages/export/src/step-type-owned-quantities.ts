@@ -30,7 +30,7 @@ export function projectTypeQuantityEdits(
   relationships: readonly { relId: number; psetId: number }[],
 ): { qsets: QuantitySet[] } {
   const mutationView = ctx.mutationView!;
-  const ownIds = new Set(getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
+  const ownIds = new Set(pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective));
   const ownBase = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, mutationView).map(set => ({
     name: set.name, globalId: set.globalId, quantities: set.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })),
   }));
@@ -90,7 +90,7 @@ export function collectTypeQuantitySources(
   pass: ExportPass, ctx: PropertySetContext, entityId: number, qsets: readonly QuantitySet[],
   affectedNames: ReadonlySet<string>, detachments: SharedSetDetachments,
 ): { qsets: QuantitySet[]; sourceSets: Array<TypeQuantitySource | undefined> } {
-  const ids = getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
+  const ids = pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
   pass.typeOwnedPsetIdsByEntity.set(entityId, ids);
   const raw = new Map<string, TypeQuantitySource[]>();
   const replacements = new Map<number, number | null>();

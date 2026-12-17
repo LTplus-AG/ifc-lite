@@ -258,6 +258,9 @@ function applyMutation(
         }
       }
       break;
+    case 'DETACH_PROPERTY_SET':
+    case 'DETACH_QUANTITY_SET':
+      throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
     case 'DELETE_PROPERTY_SET':
     case 'DELETE_QUANTITY_SET':
       if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');

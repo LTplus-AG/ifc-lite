@@ -31,8 +31,8 @@ export interface MutationApplyTarget {
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
-  deletePropertySet(entityId: number, psetName: string, options?: { globalId?: string }): unknown;
-  deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): unknown;
+  deletePropertySet(entityId: number, psetName: string): unknown;
+  deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
   setQuantity(
     entityId: number,
@@ -84,7 +84,17 @@ export function applyMutationsBatch(
     quantName: string,
     retainHistory: boolean,
   ) => void,
+  detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string) => void,
 ): void {
+  // A legacy two-argument delete method silently ignores extra arguments.
+  // Validate the whole batch before dispatching any destructive operations.
+  for (const row of mutations) {
+    if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
+      if (!detach || typeof row.psetName !== 'string' || typeof row.setGlobalId !== 'string' || !row.setGlobalId.trim()) {
+        throw new Error('Selective set replay requires a detach handler, set name and GlobalId.');
+      }
+    } else if (row.setGlobalId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
+  }
   // CREATE_ENTITY records are skipped (callers must restore the
   // payload via restoreNewEntity). Track the ids we've skipped so a
   // matching DELETE_ENTITY in the same batch doesn't tombstone an
@@ -190,15 +200,21 @@ export function applyMutationsBatch(
         }
         break;
 
+      case 'DETACH_PROPERTY_SET':
+      case 'DETACH_QUANTITY_SET':
+        detach!(mutation.entityId, mutation.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity',
+          mutation.psetName!, mutation.setGlobalId!);
+        break;
+
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          target.deletePropertySet(mutation.entityId, mutation.psetName, { globalId: mutation.setGlobalId });
+          target.deletePropertySet(mutation.entityId, mutation.psetName);
         }
         break;
 
       case 'DELETE_QUANTITY_SET':
         if (mutation.psetName) {
-          target.deleteQuantitySet(mutation.entityId, mutation.psetName, { globalId: mutation.setGlobalId });
+          target.deleteQuantitySet(mutation.entityId, mutation.psetName);
           // The marker is recorded even when this view cannot SEE the base
           // set, unlike the live path. `deleteQuantitySet` only masks a set
           // the quantity extractor reports, and that extractor is opt-in
@@ -208,7 +224,7 @@ export function applyMutationsBatch(
           // later export regenerate a set the user removed. An inert marker
           // on a set that does not exist costs a row in the change list;
           // losing the deletion costs the user's edit.
-          if (mutation.setGlobalId === undefined) markQuantitySetDeleted(mutation.entityId, mutation.psetName);
+          markQuantitySetDeleted(mutation.entityId, mutation.psetName);
         }
         break;
 

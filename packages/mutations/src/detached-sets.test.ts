@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
+import { applyMutationsBatch } from './apply-mutations.js';
+import { prepareMutationViewMerge } from './merge-overlay-state.js';
 import { changeSetToOps } from './change-set-to-ops.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { snapshotOverlay, restoreOverlay } from './overlay-snapshot.js';
@@ -71,5 +73,56 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     view.deletePropertySet(1, name, { globalId: 'absent' });
     view.deleteQuantitySet(1, 'Other', { globalId: 'good' });
     expect(ids(view)).toEqual([['bad', 'good'], ['bad', 'good']]);
+  });
+
+  it('uses distinct wire operations and refuses a legacy target before changing any set', () => {
+    const view = fixture();
+    view.deletePropertySet(1, name, { globalId: 'bad' });
+    view.deleteQuantitySet(1, name, { globalId: 'good' });
+    const journal = JSON.parse(view.exportMutations()).mutations;
+    expect(journal.map((row: { type: string }) => row.type)).toEqual(['DETACH_PROPERTY_SET', 'DETACH_QUANTITY_SET']);
+    const target = fixture();
+    for (const row of journal) {
+      expect(() => applyMutationsBatch(target, [row], () => false, () => {}, () => {})).toThrow(/detach handler/);
+    }
+    expect(target.hasChanges()).toBe(false);
+  });
+
+  it('publishes unrelated work after undo but rejects the live selection after redo', () => {
+    const view = fixture();
+    const selection = view.deletePropertySet(1, name, { globalId: 'bad' });
+    view.restoreSetOverlay(selection.setOverlay!.before);
+    view.setProperty(2, name, 'Rating', 'EI90');
+    const publish = () => changeSetToOps({
+      id: '1', name: 'test', applied: true, createdAt: 0, mutations: view.getMutations(),
+    }, { globalIdOf: id => 'wall' + id });
+    expect(publish().ops).toHaveLength(1);
+    const replay = fixture();
+    replay.importMutations(view.exportMutations());
+    expect(replay.getForEntity(1)).toHaveLength(2);
+    view.restoreSetOverlay(selection.setOverlay!.after);
+    expect(publish).toThrow(/GlobalId/);
+  });
+
+  it('rejects conflicts with a member edit or another detach in either order', () => {
+    for (const edit of [false, true]) {
+      const left = fixture();
+      const right = new MutablePropertyView(null, 'other');
+      right.setOnDemandExtractor(() => base);
+      left.deletePropertySet(1, name, { globalId: 'bad' });
+      if (edit) right.setProperty(1, name, 'Rating', 'new');
+      else right.deletePropertySet(1, name, { globalId: 'good' });
+      expect(() => prepareMutationViewMerge(left, [right])).toThrow(/Conflicting overlay edits on property set/);
+      expect(() => prepareMutationViewMerge(right, [left])).toThrow(/Conflicting overlay edits on property set/);
+    }
+  });
+
+  it('refuses only the selected predefined set, leaving an ordinary namesake editable', () => {
+    const view = fixture();
+    view.setOnDemandExtractor(() => [{ ...base[0], predefined: true }, base[1]]);
+    expect(() => view.deletePropertySet(1, name, { globalId: 'bad' })).toThrow(/predefined/);
+    expect(view.hasChanges()).toBe(false);
+    view.deletePropertySet(1, name, { globalId: 'good' });
+    expect(view.getForEntity(1).map(s => s.globalId)).toEqual(['bad']);
   });
 });

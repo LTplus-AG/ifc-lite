@@ -1,0 +1,7 @@
+--- a/packages/renderer/src/unbounded/unbounded-attachments.ts
++++ b/packages/renderer/src/unbounded/unbounded-attachments.ts
+@@ -24,3 +24,3 @@
+       depthStoreOp: 'store',
+-      ...(input.depthFormat.includes('stencil') ? { stencilLoadOp: 'load', stencilStoreOp: 'discard' } : {}),
++      ...(input.depthFormat.includes('stencil') ? { stencilLoadOp: 'load', stencilStoreOp: 'store' } : {}),
+     },

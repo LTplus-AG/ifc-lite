@@ -95,6 +95,31 @@ fn c4_10a_set_source_bytes_drops_source_keyed_mapped_items_8316() {
 }
 
 #[test]
+fn issue_13915_replacing_source_bytes_drops_flat_mapped_leaves() {
+    // Equal-length records keep the index and job spans valid across installs.
+    let first = include_str!("../../../../processing/tests/fixtures/c4_0_refusal_parity_7782.ifc")
+        .split_once("#10=").unwrap().0.to_owned()
+        + "#10=IFCCARTESIANPOINT((3.,0.,0.));#11=IFCPOLYLINE((#1,#10));\n\
+           #12=IFCSWEPTDISKSOLID(#11,0.1,0.08,$,$);\n\
+           #13=IFCSHAPEREPRESENTATION(#6,'Body','AdvancedSweptSolid',(#12));\n\
+           #14=IFCREPRESENTATIONMAP(#4,#13);#15=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);\n\
+           #16=IFCMAPPEDITEM(#14,#15);#17=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#16));\n\
+           #18=IFCPRODUCTDEFINITIONSHAPE($,$,(#17));\n\
+           #19=IFCFLOWSEGMENT('0000000000000000000019',$,$,$,$,#5,#18,$);\nENDSEC;\nEND-ISO-10303-21;";
+    let second = first.replace("(3.,0.,0.)", "(7.,0.,0.)");
+    let api = IfcAPI::new();
+    let pre = api.build_prepass_once_data(first.as_bytes());
+    let mut jobs = vec![0; pre.total_jobs() * 3];
+    pre.write_jobs(|i, v| jobs[i as usize] = v);
+    for (file, length) in [(first, 3.), (second, 7.)] {
+        api.set_source_bytes(file.into_bytes());
+        let out = run(&api, &api.source_bytes_arc(), &pre, &jobs);
+        let xs = out[0].meshes[0].positions.iter().step_by(3).copied();
+        assert_eq!(xs.clone().fold(f32::MIN, f32::max) - xs.fold(f32::MAX, f32::min), length);
+    }
+}
+
+#[test]
 fn c4_10a_warm_router_reuses_brep_walk_across_batches_7782() {
     let api = IfcAPI::new();
     let content = brep(0, 1.0);

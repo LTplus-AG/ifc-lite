@@ -9,6 +9,14 @@ in the processing crate), whether it runs through the browser WASM build, the
 worker pool, or a native host. Every consumer therefore gets identical
 per-element meshes, and fixes to the mesher land once for all paths.
 
+Flat batches can reuse the local mesh of an `IfcMappedItem` source item across
+occurrences. Each occurrence still resolves its own mapping, placement, styles
+and opening cuts. Rust callers sharing an item cache across routers must use a
+fresh cache for each immutable model. `EntityDecoder::cached_unit_scales()`
+returns the length and plane-angle multipliers once both have been resolved or
+seeded. Until then it returns `None` without scanning the project, and the
+mapped leaf cache skips the lookup.
+
 Rust callers can inspect `EntityDecoder::uniform_context_precision()` for a
 restricted source-precision certificate: one project, one owned 3D context,
 complete direct subcontexts and an explicit SI length unit. It verifies all

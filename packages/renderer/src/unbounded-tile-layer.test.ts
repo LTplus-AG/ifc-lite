@@ -2935,7 +2935,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
 
   it('blends collapsed octree RGBA8 channels in little-endian r|g<<8|b<<16|a<<24 order and keeps >131,072-leaf color/pick coverage consistent (#13627)', async () => {
     const fake = createFakeGpuDevice();
-    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 20 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 28 * GPU_PAGE_BYTES, protoPoolBytes: 4 * GPU_PAGE_BYTES });
     const colorTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     const depthTex = fake.device.createTexture({ size: { width: 800, height: 600 }, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     try {
@@ -3237,10 +3237,38 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         'collapsed proxy tying resident surface in depth32float must descend to 5 leaves',
       );
 
-      // 8. Origin-relative f32 vertex packing tie (proxy side) under perspective near=0.1:
-      //    0.01 m cluster (~10.2 px diagonal << 24 px SSE) with HLOD origin Z=4096, eye Z=0, resident Z=-1, proxy front Z=-1.0001220703125.
-      //    f32(-1.0001220703125 - 4096) rounds to -4097, reconstructing Z=-1 on the GPU and tying resident depth.
+      // 8. Origin-relative f32 vertex packing tie (proxy side) with STRICTLY DISJOINT packed 3D AABBs (overlaps3D === false):
+      //    Sheared ortho `clipX = x - (z + 1)`, `clipY = y`, `clipZ = 0.5 + 0.05 * z` (near=+10, far=-10).
+      //    Proxy X in [-0.005, +0.005] and resident X in [+0.006, +0.008] never touch in 3D, while overlapping in clipX ([-0.005, +0.015] vs +0.006).
+      //    Unpacked Δz = 0.0001220703125 -> ΔclipZ = 6.1e-6 (>> 24-bit depth pad), while HLOD origin Z=4096 packs proxy front to Z=-1, tying resident depth.
       layer.evictTile(97);
+      const shearedOrthoFrame = {
+        getCameraWorld: () => [0, 0, 0] as [number, number, number],
+        getViewProjection: () => ({
+          m: new Float32Array([
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            -1, 0, 0.05, 0,
+            -1, 0, 0.5, 1,
+          ]),
+        }),
+      } as unknown as RelativeToEyeFrame & RelativeToEyeSnapshot;
+      const encodeShearedOrtho = () => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth32float',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: true,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        frame: shearedOrthoFrame,
+      });
       layer.setHlodBoxes([
         { tileId: 81, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 981, modelIndex: 0 },
         { tileId: 82, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 982, modelIndex: 0 },
@@ -3248,22 +3276,23 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         { tileId: 84, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 984, modelIndex: 0 },
         { tileId: 85, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 985, modelIndex: 0 },
       ], [0, 0, 4096]);
-      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
-      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster (~10 px diagonal) must collapse to 1 box before uploading resident tile');
+      encodeShearedOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster (~8.5 px diagonal) must collapse to 1 box before uploading resident tile');
       assert.equal(layer.uploadTile({
         ...makeTilePayload(96, { originYup: [0, 0, -1], productIds: [996] }),
-        boundsMin: [-0.002, -0.002, -1],
-        boundsMax: [0.002, 0.002, -1],
+        boundsMin: [0.006, -0.002, -1],
+        boundsMax: [0.008, 0.002, -1],
       }), true);
-      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      encodeShearedOrtho();
       assert.equal(
         layer.getStats().hlodDrawnBoxes,
         5,
-        'origin-relative f32 vertex quantization rounding proxy front onto resident Z=-1 must descend to 5 leaves',
+        'origin-relative f32 vertex quantization rounding proxy front onto resident Z=-1 (with disjoint 3D X) must descend to 5 leaves',
       );
 
-      // 9. Origin-relative f32 vertex packing tie (resident side) under perspective near=0.1:
-      //    HLOD origin Z=0, proxy front Z=-1, resident Z=-0.9998779296875 with resident tile origin Z=4096 -> f32 rounds resident back to Z=-1, tying proxy front.
+      // 9. Origin-relative RTE projection tie (resident side) with STRICTLY DISJOINT packed 3D AABBs (overlaps3D === false):
+      //    HLOD origin Z=0, proxy front Z=-1, resident X in [+0.006, +0.008], Z=-0.9998779296875 with resident tile origin Z=4096+2^-13:
+      //    local v = -4097 exact (so addWorldBox keeps qMinZ = -0.9998779296875, ΔclipZ = 6.1e-6), while projectRteAabb reassociation maps it to -1.0, tying proxy front.
       layer.evictTile(96);
       layer.setHlodBoxes([
         { tileId: 86, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1], rgba8: 0xff808080, sampleProductId: 986, modelIndex: 0 },
@@ -3272,18 +3301,18 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         { tileId: 89, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1], rgba8: 0xff808080, sampleProductId: 989, modelIndex: 0 },
         { tileId: 90, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1], rgba8: 0xff808080, sampleProductId: 990, modelIndex: 0 },
       ], [0, 0, 0]);
-      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      encodeShearedOrtho();
       assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.01 m cluster must collapse to 1 box before uploading resident tile');
       assert.equal(layer.uploadTile({
-        ...makeTilePayload(95, { originYup: [0, 0, 4096], productIds: [995] }),
-        boundsMin: [-0.002, -0.002, -0.9998779296875],
-        boundsMax: [0.002, 0.002, -0.9998779296875],
+        ...makeTilePayload(95, { originYup: [0, 0, 4096.0001220703125], productIds: [995] }),
+        boundsMin: [0.006, -0.002, -0.9998779296875],
+        boundsMax: [0.008, 0.002, -0.9998779296875],
       }), true);
-      encodePersp([0, 0, 0], [0, 0, -1], 0.1);
+      encodeShearedOrtho();
       assert.equal(
         layer.getStats().hlodDrawnBoxes,
         5,
-        'resident origin-relative f32 vertex quantization rounding resident Z onto proxy front Z=-1 must descend to 5 leaves',
+        'resident origin-aware projectRteAabb rounding resident Z onto proxy front Z=-1 (with disjoint 3D X) must descend to 5 leaves',
       );
 
       // 10. Uncertain near-plane boundary under orthographic near/far -500/+500:
@@ -3393,8 +3422,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         { tileId: 114, min: [0.03, 0.03, -0.021], max: [0.05, 0.05, -0.0203], rgba8: 0xff808080, sampleProductId: 1014, modelIndex: 0 },
         { tileId: 115, min: [0.035, 0.035, -0.021], max: [0.045, 0.045, -0.0203], rgba8: 0xff808080, sampleProductId: 1015, modelIndex: 0 },
       ], [0, 0, 0]);
-      encodePersp([0, 0, 10], [0, 0, 0], 0.1);
-      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.1 m cluster at 10 m (~7 px) must collapse to 1 box before uploading instanced resident tile');
+      encodePersp([0, 0, 5], [0, 0, 0], 1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '0.1 m cluster at 5 m (~14 px) must collapse to 1 box before uploading instanced resident tile');
       const fmaA = Math.fround(Math.SQRT1_2);
       const sepZ = Math.fround(Math.fround(Math.fround(fmaA * 4096) + Math.fround(fmaA * -4096.00048828125)) + Math.fround(-0.02));
       const protoVerts = new Uint8Array(16 * 3);
@@ -3440,12 +3469,95 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
         flatTriangles: 0,
         instanceCount: 1,
       }), true);
-      encodePersp([0, 0, 10], [0, 0, 0], 0.1);
+      encodePersp([0, 0, 5], [0, 0, 0], 1);
       assert.equal(
         layer.getStats().hlodDrawnBoxes,
         5,
         'conservative instanced bounds must catch GPU FMA z ≈ -0.02034527 behind proxy front -0.02030 despite separate f32 bounds z ≈ -0.02024414',
       );
+
+      // 13. 24-bit UNORM depth quantization (depth24plus-stencil8, step ~5.96e-8 NDC):
+      //     eye Z=100, near=0.1 -> resident at Z=0 has ndcZ=0.00100000, proxy front at Z=-0.004 has ndcZ=0.00099996 (Δ=4.0e-8 < 1 LSB of 24-bit UNORM).
+      layer.evictTile(93);
+      layer.setHlodBoxes([
+        { tileId: 121, min: [-0.5, -0.5, -0.5], max: [-0.3, -0.3, -0.004], rgba8: 0xff808080, sampleProductId: 1021, modelIndex: 0 },
+        { tileId: 122, min: [0.3, -0.5, -0.5], max: [0.5, -0.3, -0.004], rgba8: 0xff808080, sampleProductId: 1022, modelIndex: 0 },
+        { tileId: 123, min: [-0.5, 0.3, -0.5], max: [-0.3, 0.5, -0.004], rgba8: 0xff808080, sampleProductId: 1023, modelIndex: 0 },
+        { tileId: 124, min: [0.3, 0.3, -0.5], max: [0.5, 0.5, -0.004], rgba8: 0xff808080, sampleProductId: 1024, modelIndex: 0 },
+        { tileId: 125, min: [0.35, 0.35, -0.5], max: [0.45, 0.45, -0.004], rgba8: 0xff808080, sampleProductId: 1025, modelIndex: 0 },
+      ], [0, 0, 0]);
+      encodePersp([0, 0, 100], [0, 0, 0], 0.1);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, '1 m cluster at 100 m must collapse to 1 box before resident upload');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(92, { originYup: [0, 0, 0], productIds: [992] }),
+        boundsMin: [-0.2, -0.2, 0],
+        boundsMax: [0.2, 0.2, 0],
+      }), true);
+      encodePersp([0, 0, 100], [0, 0, 0], 0.1);
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        '24-bit UNORM depth quantization tie (ΔndcZ = 4.0e-8 < 5.96e-8) must descend to 5 leaves',
+      );
+
+      // 14. WGSL RTE floating-point reassociation: `(v.pos + dHi) + dLo` vs `v.pos + (dHi + dLo)`:
+      //     origin Z = 4095.9998779296875 -> dHi = 4096, dLo = -2^-13; proxy maxZ = -1.0001220703125 -> v = -4097 exact.
+      //     Sequential eyeZ = -1.0001220703125 (ΔclipZ = 6.1e-6 behind resident), while reassociated v + (dHi + dLo) = -1.0 ties resident at Z=-1.
+      layer.evictTile(92);
+      layer.setHlodBoxes([
+        { tileId: 131, min: [-0.005, -0.005, -1.01], max: [-0.003, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1031, modelIndex: 0 },
+        { tileId: 132, min: [0.003, -0.005, -1.01], max: [0.005, -0.003, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1032, modelIndex: 0 },
+        { tileId: 133, min: [-0.005, 0.003, -1.01], max: [-0.003, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1033, modelIndex: 0 },
+        { tileId: 134, min: [0.003, 0.003, -1.01], max: [0.005, 0.005, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1034, modelIndex: 0 },
+        { tileId: 135, min: [0.0035, 0.0035, -1.01], max: [0.0045, 0.0045, -1.0001220703125], rgba8: 0xff808080, sampleProductId: 1035, modelIndex: 0 },
+      ], [0, 0, 4095.9998779296875]);
+      encodeShearedOrtho();
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'reassociation fixture must collapse to 1 box before resident upload');
+      assert.equal(layer.uploadTile({
+        ...makeTilePayload(91, { originYup: [0, 0, -1], productIds: [991] }),
+        boundsMin: [0.006, -0.002, -1],
+        boundsMax: [0.008, 0.002, -1],
+      }), true);
+      encodeShearedOrtho();
+      assert.equal(
+        layer.getStats().hlodDrawnBoxes,
+        5,
+        'WGSL reassociation of `(v + dHi) + dLo` into `v + (dHi + dLo)` must be enclosed so proxy descends to 5 leaves',
+      );
+
+      // 15. Active clip box disables coarse color collapse and invalidates cached color cut when toggled:
+      //     A clip box [0..1]^3 inside a [-10..10]^3 cluster would clip all 6 faces of a collapsed box while keeping an interior leaf visible.
+      layer.evictTile(91);
+      layer.setHlodBoxes([
+        { tileId: 141, min: [0.2, 0.2, 0.2], max: [0.8, 0.8, 0.8], rgba8: 0xff808080, sampleProductId: 1041, modelIndex: 0 },
+        { tileId: 142, min: [-10, -10, -10], max: [-9, -9, -9], rgba8: 0xff808080, sampleProductId: 1042, modelIndex: 0 },
+        { tileId: 143, min: [9, -10, -10], max: [10, -9, -9], rgba8: 0xff808080, sampleProductId: 1043, modelIndex: 0 },
+        { tileId: 144, min: [-10, 9, 9], max: [-9, 10, 10], rgba8: 0xff808080, sampleProductId: 1044, modelIndex: 0 },
+        { tileId: 145, min: [9, 9, 9], max: [10, 10, 10], rgba8: 0xff808080, sampleProductId: 1045, modelIndex: 0 },
+      ], [0, 0, 0]);
+      const encodeClipBox = (clipBox?: { enabled: boolean; min: [number, number, number]; max: [number, number, number] }) => layer.encode({
+        device: fake.device,
+        encoder: fake.device.createCommandEncoder(),
+        colorView: colorTex.createView(),
+        depthView: depthTex.createView(),
+        colorFormat: 'bgra8unorm',
+        depthFormat: 'depth24plus-stencil8',
+        sampleCount: 1,
+        width: 800,
+        height: 600,
+        fovYRadians: Math.PI / 4,
+        ortho: false,
+        orthoHalfHeight: 1,
+        selectedExpressId: null,
+        clip: clipBox ? { sectionPlane: null, extraPlanes: [], clipBox } : undefined,
+        frame: makePerspFrame([0, 0, 2_000], [0, 0, 0]),
+      });
+      encodeClipBox(undefined);
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'distant [-10..10] cluster collapses to 1 box when clip box is inactive');
+      encodeClipBox({ enabled: true, min: [0, 0, 0], max: [1, 1, 1] });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 5, 'enabling clip box at fixed camera must invalidate cache and descend to 5 leaves');
+      encodeClipBox({ enabled: false, min: [0, 0, 0], max: [1, 1, 1] });
+      assert.equal(layer.getStats().hlodDrawnBoxes, 1, 'disabling clip box at fixed camera must invalidate cache and re-collapse to 1 box');
     } finally {
       layer.destroy();
     }

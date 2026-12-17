@@ -343,6 +343,7 @@ export class UnboundedHlodOctree {
       const qMaxZ = opts.origin ? opts.origin[2] + Math.fround(node.maxZ - opts.origin[2]) : node.maxZ;
       const canCollapse = !opts.forPick
         && validCam
+        && !cam!.clipActive
         && node.leafCount > MIN_SPLIT_LEAVES
         && resCount === 0
         && this.hiddenCounts[idx]! === 0

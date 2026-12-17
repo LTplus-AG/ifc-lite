@@ -9,8 +9,10 @@
 
 /** Conservative float32 relative rounding factor (8 * 2^-24 ≈ 4.77e-7) for f32 divide & depth32float ties. */
 const F32_REL_ERR = 8 * 5.960464477539063e-8;
-/** Minimum absolute floor for near-zero float32 clip/NDC intervals. */
+/** Minimum absolute floor for near-zero float32 clip/NDC XY intervals. */
 const F32_ABS_FLOOR = 1e-12;
+/** 24-bit UNORM depth-buffer quantization margin (2 / (2^24 - 1) ≈ 1.19e-7 per side) for depth24plus(-stencil8). */
+const DEPTH24_QUANT_PAD = 2 / 16_777_215;
 /**
  * Conservative float32 4-term inner-product error factor (16 * 2^-24 = 2^-20 ≈ 9.54e-7).
  * Exceeds the IEEE-754 binary32 Higham bound (gamma_4 ≈ 2.38e-7) by 4x, covering GPU
@@ -33,6 +35,8 @@ export interface HlodCameraView {
   readonly viewportHeight: number;
   readonly ortho?: boolean;
   readonly orthoHalfHeight?: number;
+  /** True when a clip box or section plane is active (disables coarse color collapse so interior leaves are not clipped away). */
+  readonly clipActive?: boolean;
   /** Column-major RTE view-projection matrix (`pos - eye -> clip`, WebGPU reverse-Z). */
   readonly viewProj?: ArrayLike<number> | null;
 }
@@ -55,6 +59,7 @@ export interface CachedHlodCamera {
   readonly viewportHeight: number;
   readonly ortho: boolean;
   readonly orthoHalfHeight: number;
+  readonly clipActive: boolean;
   readonly viewProj: Float64Array | null;
 }
 
@@ -80,6 +85,7 @@ export function cloneCameraView(cam: HlodCameraView | null): CachedHlodCamera | 
     viewportHeight: cam.viewportHeight,
     ortho: Boolean(cam.ortho),
     orthoHalfHeight: cam.orthoHalfHeight ?? 0,
+    clipActive: Boolean(cam.clipActive),
     viewProj: vp,
   };
 }
@@ -94,6 +100,7 @@ export function sameCameraView(prev: CachedHlodCamera | null, next: HlodCameraVi
     || prev.viewportHeight !== next.viewportHeight
     || prev.ortho !== Boolean(next.ortho)
     || prev.orthoHalfHeight !== (next.orthoHalfHeight ?? 0)
+    || prev.clipActive !== Boolean(next.clipActive)
   ) return false;
   const nextVp = hasValidViewProj(next.viewProj) ? next.viewProj : null;
   if ((prev.viewProj === null) !== (nextVp === null)) return false;
@@ -105,12 +112,22 @@ export function sameCameraView(prev: CachedHlodCamera | null, next: HlodCameraVi
   return true;
 }
 
+/** Lower/upper bounds across all WGSL f32 reassociations of `(local + dHi) + dLo` and exact sum. */
+function rteMin(local: number, dHi: number, dLo: number): number {
+  const exact = local + dHi + dLo;
+  return Math.min(Math.fround(Math.fround(local + dHi) + dLo), Math.fround(local + Math.fround(dHi + dLo)), Math.fround(Math.fround(local + dLo) + dHi), Math.fround(exact), exact);
+}
+function rteMax(local: number, dHi: number, dLo: number): number {
+  const exact = local + dHi + dLo;
+  return Math.max(Math.fround(Math.fround(local + dHi) + dLo), Math.fround(local + Math.fround(dHi + dLo)), Math.fround(Math.fround(local + dLo) + dHi), Math.fround(exact), exact);
+}
+
 /**
  * Project a world-space AABB through a column-major RTE WebGPU reverse-Z
  * view-projection matrix (`near -> ndcZ = 1`, `far -> ndcZ = 0`).
- * When `origin` is provided, replicates the GPU's origin-relative f32 vertex
- * packing + two-float RTE delta reconstruction (`unbounded-shaders.ts:231–232`)
- * before projection so quantized GPU depth ties cannot evade the guard.
+ * When `origin` is provided, encloses the GPU's origin-relative f32 vertex
+ * packing + all valid WGSL reassociations of `(worldPos + dHi) + dLo`
+ * (`unbounded-shaders.ts:231–232`) before projection.
  * Writes into `out` to avoid per-node allocations.
  */
 export function projectRteAabb(
@@ -131,12 +148,12 @@ export function projectRteAabb(
     const dHiX = Math.fround(ox - ex), dLoX = Math.fround((ox - ex) - dHiX);
     const dHiY = Math.fround(oy - ey), dLoY = Math.fround((oy - ey) - dHiY);
     const dHiZ = Math.fround(oz - ez), dLoZ = Math.fround((oz - ez) - dHiZ);
-    x0 = Math.fround(Math.fround(Math.fround(minX - ox) + dHiX) + dLoX);
-    x1 = Math.fround(Math.fround(Math.fround(maxX - ox) + dHiX) + dLoX);
-    y0 = Math.fround(Math.fround(Math.fround(minY - oy) + dHiY) + dLoY);
-    y1 = Math.fround(Math.fround(Math.fround(maxY - oy) + dHiY) + dLoY);
-    z0 = Math.fround(Math.fround(Math.fround(minZ - oz) + dHiZ) + dLoZ);
-    z1 = Math.fround(Math.fround(Math.fround(maxZ - oz) + dHiZ) + dLoZ);
+    x0 = rteMin(Math.fround(minX - ox), dHiX, dLoX);
+    x1 = rteMax(Math.fround(maxX - ox), dHiX, dLoX);
+    y0 = rteMin(Math.fround(minY - oy), dHiY, dLoY);
+    y1 = rteMax(Math.fround(maxY - oy), dHiY, dLoY);
+    z0 = rteMin(Math.fround(minZ - oz), dHiZ, dLoZ);
+    z1 = rteMax(Math.fround(maxZ - oz), dHiZ, dLoZ);
   } else {
     x0 = minX - ex; x1 = maxX - ex;
     y0 = minY - ey; y1 = maxY - ey;
@@ -185,7 +202,7 @@ export function projectRteAabb(
       const nzRawHi = czHi >= 0 ? czHi * invWHi : czHi * invWLo;
       const nxPad = F32_REL_ERR * Math.max(Math.abs(nxRawLo), Math.abs(nxRawHi)) + F32_ABS_FLOOR;
       const nyPad = F32_REL_ERR * Math.max(Math.abs(nyRawLo), Math.abs(nyRawHi)) + F32_ABS_FLOOR;
-      const nzPad = F32_REL_ERR * Math.max(Math.abs(nzRawLo), Math.abs(nzRawHi)) + F32_ABS_FLOOR;
+      const nzPad = F32_REL_ERR * Math.max(Math.abs(nzRawLo), Math.abs(nzRawHi)) + DEPTH24_QUANT_PAD;
       const nxLo = nxRawLo - nxPad, nxHi = nxRawHi + nxPad;
       const nyLo = nyRawLo - nyPad, nyHi = nyRawHi + nyPad;
       const nzLo = nzRawLo - nzPad, nzHi = nzRawHi + nzPad;

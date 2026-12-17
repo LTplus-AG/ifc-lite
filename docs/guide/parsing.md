@@ -38,9 +38,10 @@ merges do not use this route.
 
 Smaller files keep their normal loading behavior. To try streaming a
 smaller standalone IFC, add `?perf.unbounded=1` to the viewer URL before
-opening it. The `perf-unbounded` rollout flag also enables this option.
-Neither flag changes the selected engine or disables automatic streaming
-at the threshold for the exact engine.
+opening it, or `?perf.unbounded=500mib` to enable streaming only for files
+at or above 500 MiB. The `perf-unbounded` rollout flag supports the same
+boolean and `500mib` variants. Neither flag changes the selected engine or
+disables automatic streaming at the threshold for the exact engine.
 
 ## Overview
 

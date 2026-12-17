@@ -3,14 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Far-field HLOD colored AABB proxy renderer for unbounded IFC streaming.
+ * Multi-level octree HLOD colored AABB proxy renderer for unbounded IFC streaming.
  *
- * Draws up to 131,072 tile bounding boxes across a 100 GiB campus in ONE single
- * instanced WebGPU draw call (32 B/box = 4.0 MiB VRAM for 131k tiles). Boxes
- * belonging to currently resident leaf tiles are skipped so real WASM geometry
- * replaces the coarse box seamlessly.
+ * Uses `UnboundedHlodOctree` to collapse distant un-meshed tile clusters into
+ * coarse octree proxy boxes based on projected screen-space error while always
+ * descending around resident WASM tiles and hidden entities. Draws the active
+ * cut in ONE instanced WebGPU draw call (32 B/box, <= 4.0 MiB per buffer).
  */
 
+import { UnboundedHlodOctree, type HlodCameraView } from './unbounded-hlod-octree.js';
 import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
 
 const BOX_STRIDE_BYTES = 32; // min f32x3 (12) + max f32x3 (12) + rgba8 u32 (4) + sampleProductId u32 (4)
@@ -52,10 +53,14 @@ export class UnboundedHlodBoxes {
   private destroyed = false;
   private originYup: [number, number, number] = [0, 0, 0];
   private boxes: UnboundedHlodBoxRecord[] = [];
+  private octree: UnboundedHlodOctree | null = null;
   private defaultModel = 0;
   private singleModelIndex: number | null = null;
   private lastSyncedIds = new Set<number>();
   private lastHiddenIds: Set<number> | null = null;
+  private lastColorCam: HlodCameraView | null = null;
+  private lastColorNodes: number[] = [];
+  private lastPickNodes: number[] = [];
   private dirty = false;
 
   constructor(device: GPUDevice) {
@@ -75,9 +80,11 @@ export class UnboundedHlodBoxes {
   }
 
   setBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number], defaultModelIndex = 0): void {
+    // Cap admitted leaves at MAX_HLOD_BOXES so every leaf rendered via octree collapse is also guaranteed pickable.
     this.boxes = boxes.length > MAX_HLOD_BOXES ? boxes.slice(0, MAX_HLOD_BOXES) : boxes;
     this.originYup = [originYup[0], originYup[1], originYup[2]];
     this.defaultModel = defaultModelIndex >>> 0;
+    this.octree = this.boxes.length > 0 ? new UnboundedHlodOctree(this.boxes, this.defaultModel) : null;
     let uniform: number | null = null;
     for (let i = 0; i < this.boxes.length; i++) {
       const b = this.boxes[i]!;
@@ -87,62 +94,32 @@ export class UnboundedHlodBoxes {
       else if (uniform !== mi) { uniform = -1; break; }
     }
     this.singleModelIndex = uniform;
+    this.lastColorCam = null;
+    this.lastColorNodes = [];
+    this.lastPickNodes = [];
+    if (!this.octree || this.octree.rootIndex < 0) {
+      this.drawCount = 0;
+      this.pickDrawCount = 0;
+      this.useDedicatedPickBuf = false;
+    }
     this.dirty = true;
   }
 
-  markDirty(): void {
-    this.dirty = true;
-  }
-
-  get origin(): readonly [number, number, number] {
-    return this.originYup;
-  }
-
-  get totalBoxes(): number {
-    return this.boxes.length;
-  }
-
-  get records(): readonly UnboundedHlodBoxRecord[] {
-    return this.boxes;
-  }
-
-  /** Resolved default modelIndex applied when an HLOD box omits `modelIndex`. */
-  get resolvedDefaultModelIndex(): number {
-    return this.defaultModel;
-  }
-
-  /** Uniform modelIndex across sampled boxes, `null` if none, or `-1` when multiple models coexist. */
-  get uniformModelIndex(): number | null {
-    return this.singleModelIndex;
-  }
-
-  get drawnBoxes(): number {
-    return this.drawCount;
-  }
-
-  get drawnPickBoxes(): number {
-    return this.useDedicatedPickBuf ? this.pickDrawCount : this.drawCount;
-  }
-
-  /** Uniform `modelIndex` for HLOD pick draws, or `0xFFFFFFFF` when per-box `modelIndex` lives in `pickInstBuf`. */
-  get pickModelIndex(): number {
-    return this.pickUniformModelIndex;
-  }
+  markDirty(): void { this.dirty = true; }
+  get origin(): readonly [number, number, number] { return this.originYup; }
+  get totalBoxes(): number { return this.boxes.length; }
+  get records(): readonly UnboundedHlodBoxRecord[] { return this.boxes; }
+  get resolvedDefaultModelIndex(): number { return this.defaultModel; }
+  get uniformModelIndex(): number | null { return this.singleModelIndex; }
+  get drawnBoxes(): number { return this.drawCount; }
+  get drawnPickBoxes(): number { return this.useDedicatedPickBuf ? this.pickDrawCount : this.drawCount; }
+  get pickModelIndex(): number { return this.pickUniformModelIndex; }
+  get octreeLevels(): number { return this.octree && this.octree.rootIndex >= 0 ? this.octree.maxLevel + 1 : 0; }
 
   getBounds(): { min: [number, number, number]; max: [number, number, number] } | null {
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i]!;
-      if (b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
-      if (b.min[0] < minX) minX = b.min[0];
-      if (b.min[1] < minY) minY = b.min[1];
-      if (b.min[2] < minZ) minZ = b.min[2];
-      if (b.max[0] > maxX) maxX = b.max[0];
-      if (b.max[1] > maxY) maxY = b.max[1];
-      if (b.max[2] > maxZ) maxZ = b.max[2];
-    }
-    return minX <= maxX ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : null;
+    if (!this.octree || this.octree.rootIndex < 0) return null;
+    const root = this.octree.nodes[this.octree.rootIndex]!;
+    return { min: [root.minX, root.minY, root.minZ], max: [root.maxX, root.maxY, root.maxZ] };
   }
 
   getResidentGpuBytes(): number {
@@ -159,49 +136,96 @@ export class UnboundedHlodBoxes {
     return true;
   }
 
-  /** Rebuild the GPU instance buffer omitting resident leaf tiles and boxes whose `sampleProductId` is hidden. */
-  sync(residentTileIds: ReadonlySet<number>, hiddenIds: ReadonlySet<number> | null = null): number {
+  private sameNodeList(a: readonly number[], b: readonly number[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  private sameCamera(next: HlodCameraView | null): boolean {
+    const prev = this.lastColorCam;
+    if (prev === next) return true;
+    if (!prev || !next) return false;
+    return prev.eye[0] === next.eye[0]
+      && prev.eye[1] === next.eye[1]
+      && prev.eye[2] === next.eye[2]
+      && prev.fovYRadians === next.fovYRadians
+      && prev.viewportHeight === next.viewportHeight
+      && Boolean(prev.ortho) === Boolean(next.ortho)
+      && (prev.orthoHalfHeight ?? 0) === (next.orthoHalfHeight ?? 0);
+  }
+
+  /** Rebuild the GPU instance buffer from the active multi-level octree cut. */
+  sync(
+    residentTileIds: ReadonlySet<number>,
+    hiddenIds: ReadonlySet<number> | null = null,
+    camera: HlodCameraView | null = null,
+  ): number {
     if (this.destroyed) return 0;
     const effHidden = hiddenIds && hiddenIds.size > 0 ? hiddenIds : null;
-    if (!this.dirty && this.sameIdSet(residentTileIds, this.lastSyncedIds) && this.sameIdSet(effHidden, this.lastHiddenIds)) {
+    if (
+      !this.dirty
+      && this.sameIdSet(residentTileIds, this.lastSyncedIds)
+      && this.sameIdSet(effHidden, this.lastHiddenIds)
+      && this.sameCamera(camera)
+    ) {
       return this.drawCount;
     }
+    const wasDirty = this.dirty;
     this.dirty = false;
     this.lastSyncedIds = new Set(residentTileIds);
     this.lastHiddenIds = effHidden ? new Set(effHidden) : null;
-    const total = this.boxes.length;
-    if (total === 0) {
+    this.lastColorCam = camera
+      ? {
+          eye: [camera.eye[0], camera.eye[1], camera.eye[2]],
+          fovYRadians: camera.fovYRadians,
+          viewportHeight: camera.viewportHeight,
+          ortho: camera.ortho,
+          orthoHalfHeight: camera.orthoHalfHeight,
+        }
+      : null;
+
+    if (!this.octree || this.octree.rootIndex < 0) {
+      this.lastColorNodes = [];
       this.drawCount = 0;
       return 0;
     }
-    const [ox, oy, oz] = this.originYup;
-    const out = new ArrayBuffer(total * BOX_STRIDE_BYTES);
-    const f32 = new Float32Array(out);
-    const u32 = new Uint32Array(out);
-    let n = 0;
-    for (let i = 0; i < total; i++) {
-      const b = this.boxes[i]!;
-      const sid = (b.sampleProductId ?? 0) >>> 0;
-      if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) {
-        continue;
-      }
-      if (sid !== 0 && effHidden !== null && effHidden.has(sid)) continue;
-      const base = n * 8;
-      f32[base] = b.min[0] - ox;
-      f32[base + 1] = b.min[1] - oy;
-      f32[base + 2] = b.min[2] - oz;
-      f32[base + 3] = b.max[0] - ox;
-      f32[base + 4] = b.max[1] - oy;
-      f32[base + 5] = b.max[2] - oz;
-      u32[base + 6] = b.rgba8 >>> 0;
-      u32[base + 7] = sid;
-      n++;
+
+    const selected = this.octree.selectActiveNodes({
+      residentTileIds,
+      hiddenIds: effHidden,
+      camera,
+      forPick: false,
+      maxOutputBoxes: MAX_HLOD_BOXES,
+    });
+    if (!wasDirty && this.sameNodeList(selected, this.lastColorNodes)) {
+      return this.drawCount;
     }
+    this.lastColorNodes = selected;
+    const n = selected.length;
     this.drawCount = n;
     if (n === 0) return 0;
+
+    const [ox, oy, oz] = this.originYup;
+    const out = new ArrayBuffer(n * BOX_STRIDE_BYTES);
+    const f32 = new Float32Array(out);
+    const u32 = new Uint32Array(out);
+    const nodes = this.octree.nodes;
+    for (let i = 0; i < n; i++) {
+      const node = nodes[selected[i]!]!;
+      const base = i * 8;
+      f32[base] = node.minX - ox;
+      f32[base + 1] = node.minY - oy;
+      f32[base + 2] = node.minZ - oz;
+      f32[base + 3] = node.maxX - ox;
+      f32[base + 4] = node.maxY - oy;
+      f32[base + 5] = node.maxZ - oz;
+      u32[base + 6] = node.rgba8 >>> 0;
+      u32[base + 7] = node.sampleProductId >>> 0;
+    }
     if (!this.instBuf || this.instCap < n) {
       this.instBuf?.destroy();
-      this.instCap = Math.max(256, Math.ceil(n * 1.25));
+      this.instCap = Math.min(MAX_HLOD_BOXES, Math.max(256, Math.ceil(n * 1.25)));
       this.instBuf = this.device.createBuffer({
         label: 'unbounded-hlod-boxes',
         size: this.instCap * BOX_STRIDE_BYTES,
@@ -212,64 +236,76 @@ export class UnboundedHlodBoxes {
     return n;
   }
 
-  /** Sync pick-only HLOD instances, excluding unsampled (id=0) and hidden boxes from pick depth while preserving per-box modelIndex. */
-  syncPick(residentTileIds: ReadonlySet<number>, hiddenIds: ReadonlySet<number> | null, defaultModelIndex = 0): number {
-    const effHidden = hiddenIds && hiddenIds.size > 0 ? hiddenIds : null;
-    const matchesColorHidden = this.sameIdSet(effHidden, this.lastHiddenIds);
-    if (matchesColorHidden) {
-      this.sync(residentTileIds, effHidden);
-      if (this.drawCount === 0) {
-        this.useDedicatedPickBuf = false;
-        this.pickDrawCount = 0;
-        this.pickUniformModelIndex = defaultModelIndex >>> 0;
-        return 0;
-      }
+  /** Sync pick-only leaf HLOD instances without mutating cached color HLOD state (excluding resident, hidden & unsampled boxes). */
+  syncPick(
+    residentTileIds: ReadonlySet<number>,
+    hiddenIds: ReadonlySet<number> | null,
+    defaultModelIndex = 0,
+  ): number {
+    if (this.destroyed || !this.octree || this.octree.rootIndex < 0) {
+      this.useDedicatedPickBuf = false;
+      this.pickDrawCount = 0;
+      this.pickUniformModelIndex = defaultModelIndex >>> 0;
+      return 0;
     }
-    let needsFilteredPickBuf = !matchesColorHidden;
+    const effHidden = hiddenIds && hiddenIds.size > 0 ? hiddenIds : null;
+
+    const selected = this.octree.selectActiveNodes({
+      residentTileIds,
+      hiddenIds: effHidden,
+      camera: null,
+      forPick: true,
+      maxOutputBoxes: MAX_HLOD_BOXES,
+    });
+    const nodes = this.octree.nodes;
     let firstModelIndex: number | null = null;
     let mixedModels = false;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i]!;
-      if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
-      const sid = (b.sampleProductId ?? 0) >>> 0;
-      if (sid === 0 || (effHidden !== null && effHidden.has(sid))) {
-        needsFilteredPickBuf = true;
-        continue;
-      }
-      const mi = (b.modelIndex ?? defaultModelIndex) >>> 0;
+    for (let i = 0; i < selected.length; i++) {
+      const mi = nodes[selected[i]!]!.modelIndex >>> 0;
       if (firstModelIndex === null) firstModelIndex = mi;
-      else if (firstModelIndex !== mi) { mixedModels = true; needsFilteredPickBuf = true; }
+      else if (firstModelIndex !== mi) { mixedModels = true; break; }
     }
-    if (!needsFilteredPickBuf) {
+
+    if (
+      this.instBuf !== null
+      && this.drawCount === selected.length
+      && !mixedModels
+      && this.sameNodeList(selected, this.lastColorNodes)
+    ) {
       this.useDedicatedPickBuf = false;
       this.pickDrawCount = this.drawCount;
       this.pickUniformModelIndex = (firstModelIndex ?? defaultModelIndex) >>> 0;
       return this.drawCount;
     }
-    const [ox, oy, oz] = this.originYup;
-    const out = new ArrayBuffer(this.boxes.length * BOX_STRIDE_BYTES);
-    const f32 = new Float32Array(out);
-    const u32 = new Uint32Array(out);
-    let n = 0;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i]!;
-      const sid = (b.sampleProductId ?? 0) >>> 0;
-      if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0] || b.max[1] <= b.min[1] || b.max[2] <= b.min[2]) continue;
-      if (sid === 0 || (effHidden !== null && effHidden.has(sid))) continue;
-      const base = n * 8;
-      f32[base] = b.min[0] - ox; f32[base + 1] = b.min[1] - oy; f32[base + 2] = b.min[2] - oz;
-      f32[base + 3] = b.max[0] - ox; f32[base + 4] = b.max[1] - oy; f32[base + 5] = b.max[2] - oz;
-      u32[base + 6] = (b.modelIndex ?? defaultModelIndex) >>> 0;
-      u32[base + 7] = sid;
-      n++;
-    }
+
     this.useDedicatedPickBuf = true;
+    const n = selected.length;
     this.pickDrawCount = n;
     this.pickUniformModelIndex = mixedModels ? 0xffffffff : (firstModelIndex ?? defaultModelIndex) >>> 0;
-    if (n === 0) return 0;
+    if (n === 0) {
+      this.lastPickNodes = [];
+      return 0;
+    }
+    if (this.pickInstBuf && this.sameNodeList(selected, this.lastPickNodes)) {
+      return n;
+    }
+    this.lastPickNodes = selected;
+
+    const [ox, oy, oz] = this.originYup;
+    const out = new ArrayBuffer(n * BOX_STRIDE_BYTES);
+    const f32 = new Float32Array(out);
+    const u32 = new Uint32Array(out);
+    for (let i = 0; i < n; i++) {
+      const node = nodes[selected[i]!]!;
+      const base = i * 8;
+      f32[base] = node.minX - ox; f32[base + 1] = node.minY - oy; f32[base + 2] = node.minZ - oz;
+      f32[base + 3] = node.maxX - ox; f32[base + 4] = node.maxY - oy; f32[base + 5] = node.maxZ - oz;
+      u32[base + 6] = node.modelIndex >>> 0;
+      u32[base + 7] = node.sampleProductId >>> 0;
+    }
     if (!this.pickInstBuf || this.pickInstCap < n) {
       this.pickInstBuf?.destroy();
-      this.pickInstCap = Math.max(256, Math.ceil(n * 1.25));
+      this.pickInstCap = Math.min(MAX_HLOD_BOXES, Math.max(256, Math.ceil(n * 1.25)));
       this.pickInstBuf = this.device.createBuffer({
         label: 'unbounded-hlod-pick-boxes',
         size: this.pickInstCap * BOX_STRIDE_BYTES,
@@ -314,6 +350,10 @@ export class UnboundedHlodBoxes {
     this.pickDrawCount = 0;
     this.useDedicatedPickBuf = false;
     this.boxes = [];
+    this.octree = null;
+    this.lastColorCam = null;
+    this.lastColorNodes = [];
+    this.lastPickNodes = [];
     this.singleModelIndex = null;
   }
 }

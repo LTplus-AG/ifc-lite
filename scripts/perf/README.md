@@ -22,6 +22,58 @@ routing without a flag above the threshold. Verify cold index readiness,
 warm cache hits and late-offset picks using the same tile scheduler as the
 viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
 
+### Post-GA streaming upgrades (#13627, PR 7)
+
+- **Parallel macro-stripe scanning (evaluated, dead end on current stateful scanner — serial kept):**
+  Evaluated a four-worker sliding-window macro-stripe scanner (64 MiB stripes aligned
+  to the warm-revalidation hash interval) against serial `scanFile` on both the
+  Holter and mixed-campus ladders. Under relaxed speculative commits (seeding shared
+  placements, geometric contexts, and spatial budgets), parallel workers roughly
+  halved multi-gigabyte cold-scan wall time, **but** diverged from serial on real
+  models in both tile counts and `truncatedRecordCount`: `UnboundedStreamScanner`
+  maintains multiple cumulative, threshold-evicted scratch tables (`eviction.rs` and
+  `promotion.rs`: points, directions, axes, local placements, pending promotions,
+  product shapes, shape representations, and evicted non-drawable IDs) whose eviction
+  phase and truncation counters depend on prior-stripe history, alongside cross-stripe
+  unpromoted placement/axis/representation references and shifted 8 MiB cut windows.
+  Enforcing strict serial-parity verification (rejecting unresolved representations,
+  cross-stripe placement/axis dependencies, shifted-cut forward placements, and stale
+  budgets/epochs) restored bit-for-bit serial parity across entities, products,
+  truncation counts, tiles, bounds, spatial trees, and all OPFS tables on both 1 GiB
+  real models, **but** yielded zero accepted speculative stripes on either model
+  because intra-stripe scratch evictions fire every 8–16 MiB, turning speculative
+  workers into wasted disk I/O and CPU before serial fallback.
+  **Verdict / prerequisite for future attempts:** Keep single-worker serial `scanFile`
+  as the cold-scan path with no unused WASM semver surface. Do not re-attempt
+  speculative macro-stripe scanning against `UnboundedStreamScanner` unless the Rust
+  scanner first gains deterministic boundary-aligned scratch resets or a stateless
+  two-pass dependency index.
+- **Multi-level octree HLOD (shipped win):**
+  `UnboundedHlodOctree` builds a bounded hierarchy over finite tile AABBs and
+  selects an active screen-space-error cut in one instanced draw call (supporting
+  both perspective and orthographic projection), collapsing distant clusters while
+  always descending around resident WASM tiles and hidden entities, and descending
+  to individual leaf proxies during picking so point/rectangle picks never return
+  a collapsed cluster's surrogate ID or hit empty gaps. Stationary-camera caching
+  and active-cut equality checks skip redundant `queue.writeBuffer` uploads when
+  the selected octree cut is unchanged, while recomputing the cut on camera movement
+  so small clusters subdivide cleanly even on multi-kilometer models; each GPU
+  instance buffer is clamped to `MAX_HLOD_BOXES`.
+  Verified end-to-end across cold and warm runs of both the Holter and mixed-campus
+  ladders (1 GiB, 4.5 GiB, and 10 GiB) with bounded OS private memory, steady
+  interactive orbit/zoom frame rates, late-offset pick and multi-angle verification,
+  sub-second warm OPFS reopens, and active multi-level octree draw collapsing.
+- **Optional 500 MiB to < 2 GiB rollout band (`perf-unbounded=500mib`, default unchanged):**
+  `wantsLocalStreaming` accepts the `'500mib'` PostHog variant (and
+  `?perf.unbounded=500mib`) to opt in standalone local STEP files between 500 MiB and
+  the 2 GiB WASM limit while leaving default `< 2 GiB` routing unchanged until field
+  measurements confirm memory, rendering, selection, and property parity across that
+  band. End-to-end comparison on the 1 GiB Holter fixture confirmed drastic private
+  RAM, VRAM, and time-to-interactive reductions plus full Tekla property hydration
+  and late-offset pick parity under `500mib`, while the default whole-file loader
+  remains necessary below 2 GiB for faster cold first-frame and full authoring
+  capabilities (edit, export, clash, federation).
+
 ## Rust alignment decomposition (W1-03d)
 
 Five paired FZK-Haus probes kept mesh, vertex, and triangle counts identical.

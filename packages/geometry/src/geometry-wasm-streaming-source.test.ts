@@ -14,7 +14,9 @@
  * When someone did (another load on the same IfcAPI, or a caller of
  * `getApi()`), the stream copies per batch for the rest of the load, exactly as
  * before. The pre-pass cache, and with it the held file, is released once:
- * before `complete`, or on any other way out.
+ * before `complete`, or on any other way out, and only while the generation
+ * still shows this stream's own load: once someone else replaced or cleared
+ * it, what is installed is theirs.
  *
  * The fake IfcAPI follows the Rust contract: `setSourceBytes`, a pre-pass and
  * `clearPrePassCache` each move `contentGeneration`; `clearPrePassCache` drops
@@ -272,9 +274,10 @@ describe('content changed under a held source falls back to the per-call copy (#
     // Same bytes in the same order, and the same diagnostics left behind, as the per-call copy.
     expect(held.meshed).toEqual(copied.meshed);
     expect(held.diagnostics).toEqual(copied.diagnostics);
-    // The first batch read the held file; the rest copied model A per call.
+    // The first batch read the held file; the rest copied model A per call. The
+    // content was no longer this stream's, so it cleared nothing at the end.
     expect(held.calls.slice(0, 3)).toEqual(['setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource']);
-    expect(held.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
+    expect(held.calls.slice(-2)).toEqual(['processGeometryBatch', 'processGeometryBatch']);
   });
 
   it('keeps the held source when nothing changed the content between batches', async () => {
@@ -316,9 +319,33 @@ describe('two streams on one IfcAPI (#13914)', () => {
     await drain(stream(fake.bridge, MODEL_B));
 
     expect(fake.calls.at(-1)).toBe('clearPrePassCache');
-    // The older stream then copies its own file per call, as base did.
+    // The older stream then copies its own file per call, as base did, and
+    // has nothing of its own left to clear.
     await drain(older);
     expect(fake.meshed.slice(-2)).toEqual([MODEL_A, MODEL_A]);
-    expect(fake.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
+    expect(fake.calls.slice(-2)).toEqual(['processGeometryBatch', 'processGeometryBatch']);
+    expect(fake.calls.filter((call) => call === 'clearPrePassCache')).toHaveLength(1);
+  });
+});
+
+describe('a stream never clears a load it does not own (#13914)', () => {
+  it('leaves a source and pre-pass a direct caller installed after its last batch', async () => {
+    // One job: the stream has no batch left to notice the change before `complete`.
+    const fake = fakeApi({ totalJobs: 1 });
+    const { api } = fake;
+    const generator = stream(fake.bridge, MODEL_A);
+    await advanceTo(generator, 'batch');
+
+    // A direct `getApi()` caller installs model B and meshes from it.
+    (api.setSourceBytes as (bytes: Uint8Array) => void)(MODEL_B);
+    (api.buildPrePassOnce as (bytes: Uint8Array) => void)(MODEL_B);
+
+    await advanceTo(generator, 'complete');
+    expect(await generator.next()).toEqual({ done: true, value: undefined });
+    expect(fake.calls).not.toContain('clearPrePassCache');
+
+    (api.processGeometryBatchFromSource as () => void)();
+    expect(fake.meshed.at(-1)).toBe(MODEL_B);
+    expect(fake.installedFor.at(-1)).toBe(MODEL_B);
   });
 });

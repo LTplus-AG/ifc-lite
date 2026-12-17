@@ -24,14 +24,6 @@ import { configureGpuParametric, extractCollectionGpuParametric } from './worker
 import type { DynamicBatchConfig, StreamingGeometryEvent } from './geometry-processor-events.js';
 
 /**
- * The streams running on each main-thread IfcAPI, numbered in start order
- * (#13914). `clearPrePassCache` drops whatever load is installed, so a stream
- * that ends while a newer one is still running leaves the newer load's index,
- * finishes and file alone; the newest stream clears when it ends.
- */
-const runningStreams = new WeakMap<object, { started: number; running: Set<number> }>();
-
-/**
  * Surface the world→render metadata (unit scale + applied RTC offset) from
  * a pre-pass result onto the coordinate handler (issue #945). Used by the
  * sync WASM mesh path and the streaming path; the federation-override rule
@@ -128,29 +120,29 @@ export async function* processStreamingBytes(
   // before the pre-pass, which keeps an installed file, so the setter's
   // diagnostics reset cannot erase the pre-pass report. A build without these
   // calls keeps the per-batch copy.
-  let held = typeof api.setSourceBytes === 'function'
-    && typeof api.processGeometryBatchFromSource === 'function'
-    && typeof api.contentGeneration === 'function';
+  const tracked = typeof api.contentGeneration === 'function';
+  let held = tracked
+    && typeof api.setSourceBytes === 'function'
+    && typeof api.processGeometryBatchFromSource === 'function';
+  // The content generation right after this stream's pre-pass; NaN until then.
   let generation = Number.NaN;
-  const streams = runningStreams.get(api) ?? { started: 0, running: new Set<number>() };
-  runningStreams.set(api, streams);
-  const order = ++streams.started;
-  streams.running.add(order);
-  // Releases the pre-pass cache, and with it the held file, exactly once: right
+  // Releases the pre-pass cache, and with it the held file, at most once: right
   // before `complete`, so a consumer that stops reading there does not keep the
-  // file, and from `finally` on a throw, an empty model or `return()`. Not
-  // while a newer stream still runs: its load is the one installed now.
+  // file, and from `finally` on a throw, an empty model or `return()`. Once the
+  // generation has moved, someone else (another load, another stream, a direct
+  // `getApi()` caller) replaced or cleared this stream's content, and what is
+  // installed now is theirs: leave it. Before the pre-pass finished, and on a
+  // build without the generation, clear as before #13914.
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
-    streams.running.delete(order);
-    if (![...streams.running].some((other) => other > order)) api.clearPrePassCache?.();
+    if (Number.isNaN(generation) || api.contentGeneration() === generation) api.clearPrePassCache?.();
   };
   try {
     if (held) api.setSourceBytes(buffer);
     const prePass = buildPrePassWithFinishes(api, buffer);
-    if (held) generation = api.contentGeneration();
+    if (tracked) generation = api.contentGeneration();
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
     const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
 
@@ -166,7 +158,7 @@ export async function* processStreamingBytes(
         coordinateHandler.getFinalCoordinateInfo(),
         buildingRotation,
       );
-      release();
+      if (tracked) release();
       yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omitted };
       return;
     }
@@ -215,7 +207,7 @@ export async function* processStreamingBytes(
       coordinateHandler.getFinalCoordinateInfo(),
       buildingRotation,
     );
-    release();
+    if (tracked) release();
     yield { type: 'complete', totalMeshes, coordinateInfo, ...omitted };
   } finally {
     release();

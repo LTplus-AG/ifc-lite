@@ -21,7 +21,8 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
 **Verdict: shipped.**
 
 - **Output:** byte-identical to base.
-- **Large models:** faster at the Holter Tower scale.
+- **Large models:** faster at the Holter Tower scale, measured on the final
+  code, generation checks and ownership-scoped release included.
 - **Mid-size models:** neutral within noise.
 - **Measurements:** the main-thread Node A/B and its numbers are in PR #14027.
 
@@ -45,8 +46,10 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
 - **Release before the last event, but only your own load.** A generator's
   `finally` only runs when the consumer resumes it, so release the held file
   before yielding `complete`. `clearPrePassCache` drops whatever load is
-  installed, though. A stream that ends while a newer stream still runs must
-  leave that load alone, or the newer stream loses its finishes.
+  installed, though, whoever installed it: a newer stream, or a direct
+  `getApi()` caller. Clear only while the generation still equals the one read
+  after your own pre-pass. A JS count of running streams cannot see direct
+  callers, and an abandoned iterator never leaves it.
 
 ## Local STEP streaming (#13165)
 

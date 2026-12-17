@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/router/voids/prism_cut/slabs.rs b/rust/geometry/src/router/voids/prism_cut/slabs.rs
+--- a/rust/geometry/src/router/voids/prism_cut/slabs.rs
++++ b/rust/geometry/src/router/voids/prism_cut/slabs.rs
+@@ -38,5 +38,5 @@
+             }
+             if !plane_ws.iter().any(|p| (p - w).abs() <= plane_tol) {
+-                plane_ws.push(whi);
++                plane_ws.push(w);
+             }
+         } else if a > 0.002 {

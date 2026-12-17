@@ -93,111 +93,8 @@ pub(super) fn cut_prism(
                     chord.push((p, e));
                 }
             }
-            if chord.len() != 2 {
-                continue;
-            }
-            let (q0, e0) = chord[0];
-            let (q1, e1) = chord[1];
-            // Face-local membership gate + clipping of the chord to the face's
-            // exposed region.
-            match face {
-                Face::Cap { j } => {
-                    let a2 = pf.to2(q0);
-                    let b2 = pf.to2(q1);
-                    // T-edge subdivision membership (point-deterministic —
-                    // both neighbours agree).
-                    if cap_xor(pf, j, a2) {
-                        edge_pts[e0].push(q0);
-                    }
-                    if cap_xor(pf, j, b2) {
-                        edge_pts[e1].push(q1);
-                    }
-                    // Subdivide the 2D chord at crossings with BOTH adjacent
-                    // profiles' edges; keep sub-segments inside the XOR region.
-                    let mut ts: Vec<f64> = vec![0.0, 1.0];
-                    for prof in [
-                        (j > 0).then(|| &pf.profiles[j - 1]),
-                        (j < pf.profiles.len()).then(|| &pf.profiles[j]),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    {
-                        let npr = prof.len();
-                        for i in 0..npr {
-                            let (pa, pb) = (prof[i], prof[(i + 1) % npr]);
-                            if let Some(tt) = seg_cross_param(a2, b2, pa, pb) {
-                                ts.push(tt);
-                            }
-                        }
-                    }
-                    ts.sort_by(f64::total_cmp);
-                    ts.dedup_by(|x, y| (*x - *y).abs() < 1.0e-12);
-                    for wnd in ts.windows(2) {
-                        let (ta, tb) = (wnd[0], wnd[1]);
-                        if tb - ta < 1.0e-12 {
-                            continue;
-                        }
-                        let mid = [
-                            a2[0] + (b2[0] - a2[0]) * (ta + tb) * 0.5,
-                            a2[1] + (b2[1] - a2[1]) * (ta + tb) * 0.5,
-                        ];
-                        if cap_xor(pf, j, mid) {
-                            let sa = if ta == 0.0 { q0 } else { lerp(q0, q1, ta) };
-                            let sb = if tb == 1.0 { q1 } else { lerp(q0, q1, tb) };
-                            segs.push((fi, sa, sb));
-                        }
-                    }
-                }
-                Face::Strip { k, i } => {
-                    let prof = &pf.profiles[k];
-                    let npr = prof.len();
-                    let a = prof[i];
-                    let b = prof[(i + 1) % npr];
-                    let e2 = [b[0] - a[0], b[1] - a[1]];
-                    let len = (e2[0] * e2[0] + e2[1] * e2[1]).sqrt();
-                    let ed = [e2[0] / len, e2[1] / len];
-                    let (w_a, w_b) = (pf.planes[k], pf.planes[k + 1]);
-                    let sparam = |p: V3| -> f64 {
-                        let q = pf.to2(p);
-                        (q[0] - a[0]) * ed[0] + (q[1] - a[1]) * ed[1]
-                    };
-                    let wparam = |p: V3| dot(p, pf.d);
-                    let (s0, s1) = (sparam(q0), sparam(q1));
-                    let (wc0, wc1) = (wparam(q0), wparam(q1));
-                    // Membership gate for T-edge subdivision.
-                    let in_strip =
-                        |s: f64, w: f64| (0.0..=len).contains(&s) && (w_a..=w_b).contains(&w);
-                    if in_strip(s0, wc0) {
-                        edge_pts[e0].push(q0);
-                    }
-                    if in_strip(s1, wc1) {
-                        edge_pts[e1].push(q1);
-                    }
-                    // τ interval on the chord where both params are in range.
-                    let mut t_lo = 0.0f64;
-                    let mut t_hi = 1.0f64;
-                    for (p0, p1, lo, hi) in [(s0, s1, 0.0, len), (wc0, wc1, w_a, w_b)] {
-                        let dp = p1 - p0;
-                        if dp.abs() < 1.0e-15 {
-                            if p0 < lo || p0 > hi {
-                                t_lo = 1.0;
-                                t_hi = 0.0;
-                            }
-                        } else {
-                            let (mut ta, mut tb) = ((lo - p0) / dp, (hi - p0) / dp);
-                            if ta > tb {
-                                std::mem::swap(&mut ta, &mut tb);
-                            }
-                            t_lo = t_lo.max(ta);
-                            t_hi = t_hi.min(tb);
-                        }
-                    }
-                    if t_hi - t_lo > 1.0e-12 {
-                        let sa = if t_lo == 0.0 { q0 } else { lerp(q0, q1, t_lo) };
-                        let sb = if t_hi == 1.0 { q1 } else { lerp(q0, q1, t_hi) };
-                        segs.push((fi, sa, sb));
-                    }
-                }
+            if let &[first, second] = chord.as_slice() {
+                clip_chord(pf, fi, face, [first, second], &mut segs, &mut edge_pts);
             }
         }
 
@@ -240,6 +137,118 @@ pub(super) fn cut_prism(
     // The driver consolidates and audits the actual result before committing.
     out.append(&mut caps);
     Ok(out)
+}
+
+/// Restrict a host triangle's plane intersection to the exposed part of
+/// one face. Keep edge points even when the chord contributes no segment,
+/// so both triangles sharing a host edge subdivide it the same way.
+fn clip_chord(
+    pf: &PrismFrame,
+    fi: usize,
+    face: Face,
+    [(q0, e0), (q1, e1)]: [(V3, usize); 2],
+    segs: &mut Vec<(usize, V3, V3)>,
+    edge_pts: &mut [Vec<V3>; 3],
+) {
+    match face {
+        Face::Cap { j } => {
+            let a2 = pf.to2(q0);
+            let b2 = pf.to2(q1);
+            // T-edge subdivision membership (point-deterministic —
+            // both neighbours agree).
+            if cap_xor(pf, j, a2) {
+                edge_pts[e0].push(q0);
+            }
+            if cap_xor(pf, j, b2) {
+                edge_pts[e1].push(q1);
+            }
+            // Subdivide the 2D chord at crossings with BOTH adjacent
+            // profiles' edges; keep sub-segments inside the XOR region.
+            let mut ts: Vec<f64> = vec![0.0, 1.0];
+            for prof in [
+                (j > 0).then(|| &pf.profiles[j - 1]),
+                (j < pf.profiles.len()).then(|| &pf.profiles[j]),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let npr = prof.len();
+                for i in 0..npr {
+                    let (pa, pb) = (prof[i], prof[(i + 1) % npr]);
+                    if let Some(tt) = seg_cross_param(a2, b2, pa, pb) {
+                        ts.push(tt);
+                    }
+                }
+            }
+            ts.sort_by(f64::total_cmp);
+            ts.dedup_by(|x, y| (*x - *y).abs() < 1.0e-12);
+            for wnd in ts.windows(2) {
+                let (ta, tb) = (wnd[0], wnd[1]);
+                if tb - ta < 1.0e-12 {
+                    continue;
+                }
+                let mid = [
+                    a2[0] + (b2[0] - a2[0]) * (ta + tb) * 0.5,
+                    a2[1] + (b2[1] - a2[1]) * (ta + tb) * 0.5,
+                ];
+                if cap_xor(pf, j, mid) {
+                    let sa = if ta == 0.0 { q0 } else { lerp(q0, q1, ta) };
+                    let sb = if tb == 1.0 { q1 } else { lerp(q0, q1, tb) };
+                    segs.push((fi, sa, sb));
+                }
+            }
+        }
+        Face::Strip { k, i } => {
+            let prof = &pf.profiles[k];
+            let npr = prof.len();
+            let a = prof[i];
+            let b = prof[(i + 1) % npr];
+            let e2 = [b[0] - a[0], b[1] - a[1]];
+            let len = (e2[0] * e2[0] + e2[1] * e2[1]).sqrt();
+            let ed = [e2[0] / len, e2[1] / len];
+            let (w_a, w_b) = (pf.planes[k], pf.planes[k + 1]);
+            let sparam = |p: V3| -> f64 {
+                let q = pf.to2(p);
+                (q[0] - a[0]) * ed[0] + (q[1] - a[1]) * ed[1]
+            };
+            let wparam = |p: V3| dot(p, pf.d);
+            let (s0, s1) = (sparam(q0), sparam(q1));
+            let (wc0, wc1) = (wparam(q0), wparam(q1));
+            // Membership gate for T-edge subdivision.
+            let in_strip =
+                |s: f64, w: f64| (0.0..=len).contains(&s) && (w_a..=w_b).contains(&w);
+            if in_strip(s0, wc0) {
+                edge_pts[e0].push(q0);
+            }
+            if in_strip(s1, wc1) {
+                edge_pts[e1].push(q1);
+            }
+            // τ interval on the chord where both params are in range.
+            let mut t_lo = 0.0f64;
+            let mut t_hi = 1.0f64;
+            for (p0, p1, lo, hi) in [(s0, s1, 0.0, len), (wc0, wc1, w_a, w_b)] {
+                let dp = p1 - p0;
+                if dp.abs() < 1.0e-15 {
+                    if p0 < lo || p0 > hi {
+                        t_lo = 1.0;
+                        t_hi = 0.0;
+                    }
+                } else {
+                    let (mut ta, mut tb) = ((lo - p0) / dp, (hi - p0) / dp);
+                    if ta > tb {
+                        std::mem::swap(&mut ta, &mut tb);
+                    }
+                    t_lo = t_lo.max(ta);
+                    t_hi = t_hi.min(tb);
+                }
+            }
+            if t_hi - t_lo > 1.0e-12 {
+                let sa = if t_lo == 0.0 { q0 } else { lerp(q0, q1, t_lo) };
+                let sb = if t_hi == 1.0 { q1 } else { lerp(q0, q1, t_hi) };
+                segs.push((fi, sa, sb));
+            }
+        }
+    }
 }
 
 fn reconstruct_caps(

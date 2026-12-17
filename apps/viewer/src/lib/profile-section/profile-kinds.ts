@@ -19,6 +19,14 @@
 import type { ProfileSection, ProfileSectionType } from '@ifc-lite/create';
 import { validateProfileSection } from '@ifc-lite/create';
 import type { TranslationKey } from '@/i18n';
+import {
+  DEFAULT_SECTIONS,
+  buildProfileSection,
+  updateProfileSectionDimension,
+  type NonRectangleProfileType,
+} from './build-profile-section';
+
+export { DEFAULT_SECTIONS };
 
 /** The picker's kinds, in the order it lists them. */
 export const PROFILE_KINDS = ['Rectangle', 'I', 'L', 'T', 'U', 'C', 'Circle', 'RectangleHollow', 'CircleHollow'] as const satisfies readonly ProfileSectionType[];
@@ -59,38 +67,23 @@ export const PROFILE_KIND_LABEL: Readonly<Record<ProfileSectionType, Translation
   CircleHollow: 'profileSection.kind.CircleHollow',
 };
 
-/** Steel-scale defaults (an IPE 200-ish I, a 100 x 10 angle, a 100 x 100 x 8 tube, ...), metres. */
-export const DEFAULT_SECTIONS: Readonly<Record<Exclude<ProfileSectionType, 'Rectangle'>, ProfileSection>> = {
-  I: { Type: 'I', OverallWidth: 0.1, OverallDepth: 0.2, WebThickness: 0.0056, FlangeThickness: 0.0085 },
-  L: { Type: 'L', Depth: 0.1, Width: 0.1, Thickness: 0.01 },
-  T: { Type: 'T', Depth: 0.1, FlangeWidth: 0.1, WebThickness: 0.008, FlangeThickness: 0.01 },
-  U: { Type: 'U', Depth: 0.2, FlangeWidth: 0.075, WebThickness: 0.006, FlangeThickness: 0.0115 },
-  C: { Type: 'C', Depth: 0.15, Width: 0.065, WallThickness: 0.003, Girth: 0.02 },
-  Circle: { Type: 'Circle', Radius: 0.1 },
-  RectangleHollow: { Type: 'RectangleHollow', XDim: 0.1, YDim: 0.1, WallThickness: 0.008 },
-  CircleHollow: { Type: 'CircleHollow', Radius: 0.06, WallThickness: 0.005 },
-};
-
 /** A section's dimension values by IFC attribute name. */
 export function sectionDimensions(section: ProfileSection): Record<string, number> {
-  const { Type: _type, ...dims } = section;
-  return dims as Record<string, number>;
+  const result: Record<string, number> = {};
+  for (const [key, value] of Object.entries(section)) {
+    if (key !== 'Type' && typeof value === 'number') result[key] = value;
+  }
+  return result;
 }
 
 /** `type` with the given dimensions over its defaults; extra names are ignored. */
-export function sectionOfType(type: Exclude<ProfileSectionType, 'Rectangle'>, dims: Readonly<Record<string, number>> = {}): ProfileSection {
-  const base = DEFAULT_SECTIONS[type];
-  const merged: Record<string, number | string> = { ...base };
-  for (const { name } of PROFILE_FIELDS[type]) {
-    const value = dims[name];
-    if (typeof value === 'number' && Number.isFinite(value)) merged[name] = value;
-  }
-  return merged as unknown as ProfileSection;
+export function sectionOfType(type: NonRectangleProfileType, dims: Readonly<Record<string, number>> = {}): ProfileSection {
+  return buildProfileSection(type, dims);
 }
 
 /** The section with one dimension replaced. */
 export function withDimension(section: ProfileSection, name: string, value: number): ProfileSection {
-  return { ...section, [name]: value } as ProfileSection;
+  return updateProfileSectionDimension(section, name, value);
 }
 
 /** Why the builders would refuse `section`, or null when they take it. */
@@ -129,10 +122,10 @@ export function sectionWithExtent(
   const values = sectionDimensions(section);
   const capped: Record<string, number> = { ...values };
   for (const { name } of PROFILE_FIELDS[type]) {
-    if (/Thickness$/.test(name)) capped[name] = Math.min(values[name], (type === 'CircleHollow' ? small / 2 : small) * 0.25);
+    if (name.endsWith('Thickness')) capped[name] = Math.min(values[name], (type === 'CircleHollow' ? small / 2 : small) * 0.25);
     if (name === 'Girth') capped[name] = Math.min(values[name], small * 0.4);
   }
   // A lip must stay deeper than the wall it is folded from.
   if (type === 'C' && capped.WallThickness >= capped.Girth) capped.WallThickness = capped.Girth / 2;
-  return { Type: type, ...capped } as unknown as ProfileSection;
+  return buildProfileSection(type, capped);
 }

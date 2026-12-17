@@ -130,7 +130,8 @@ impl EntityDecoder<'_> {
     /// populated from earlier duplicate spans before lazy `build_index()`.
     /// Preserves `point_cache`, which cannot be populated before an index
     /// exists except via explicit worker cache hoisting (`set_point_cache`).
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn invalidate_on_lazy_index_build(&mut self) {
         if self.cache.is_empty()
             && self.cache_provenance.is_none()
@@ -151,7 +152,8 @@ impl EntityDecoder<'_> {
     /// Reconcile cached entities and clear id-keyed point, placement,
     /// linear-basis, project/unit-scale, and local styled-item memos that may
     /// reference replaced spans.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn invalidate_on_index_replace(
         &mut self,
         prev_index: Option<EntityIndexStore>,

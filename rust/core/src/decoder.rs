@@ -263,7 +263,8 @@ impl<'a> EntityDecoder<'a> {
 
     /// Shared full-record validation and existing error context. The returned
     /// tokens borrow immutable source bytes, not the decoder's entity cache.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn parse_at_bytes(
         content: &'a [u8], start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
@@ -307,7 +308,8 @@ impl<'a> EntityDecoder<'a> {
     }
 
     /// Decode entity by ID - O(1) lookup using entity index
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity> {
         if self.entity_index.is_some() {
             self.decode_by_id_indexed(entity_id)
@@ -317,7 +319,7 @@ impl<'a> EntityDecoder<'a> {
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[cfg_attr(target_arch = "wasm32", inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn decode_by_id_indexed(&mut self, entity_id: u32) -> Result<DecodedEntity> {
         // Every entry in `self.cache` is guaranteed canonical for
         // `entity_index` or an explicit injected override. Holding the entry

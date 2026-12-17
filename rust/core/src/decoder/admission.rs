@@ -25,7 +25,8 @@ impl EntityDecoder<'_> {
     /// Standalone token admission borrowing only `strict_reals` and
     /// `refused_records`, so callers can hold a `HashMap::entry` on `self.cache`
     /// across admission without a second hash probe.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn admit_tokens(
         strict_reals: bool,
         refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
@@ -113,8 +114,7 @@ impl EntityDecoder<'_> {
     /// refusal reaches the refused-element counter like a decode refusal.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn refuse_record(&self, id: u32) -> Error {
-        self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
-        Error::UnrepresentableReal(id)
+        Self::refuse_record_in(&self.refused_records, id)
     }
 
     /// Distinct input-admission refusals since the last diagnostic drain:

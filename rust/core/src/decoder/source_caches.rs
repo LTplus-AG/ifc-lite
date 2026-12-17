@@ -185,10 +185,19 @@ impl EntityDecoder<'_> {
     /// pay only a single `cache_provenance.is_some()` null check on clean decoders.
     #[cold]
     #[inline(never)]
-    pub(crate) fn is_injected_override_slow(&self, id: u32) -> bool {
-        self.cache_provenance
+    pub(crate) fn is_injected_override_in(
+        cache_provenance: &Option<Box<super::CacheProvenance>>,
+        id: u32,
+    ) -> bool {
+        cache_provenance
             .as_deref()
             .is_some_and(|prov| prov.injected_ids.contains(&id))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn is_injected_override_slow(&self, id: u32) -> bool {
+        Self::is_injected_override_in(&self.cache_provenance, id)
     }
 
     #[cold]

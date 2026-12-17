@@ -1794,6 +1794,47 @@ fn grid_of_axis_follows_active_index_replacement_and_overrides_13690() {
             "padded sparse span with whitespace byte 0x{ws:02x} must match its indexed IfcGrid"
         );
     }
+
+    // 7. Unindexed scan compaction (>64 superseded occurrences) preserves
+    // pre-compaction live survivors, last-occurrence-wins, and exact file-order
+    // tie-breaking across grids (both on duplicate insertions and removals).
+    let mut many = String::from("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n");
+    many.push_str("#8=IFCGRID('survivor',$,$,$,$,$,$,(#4),(#5),$);\n");
+    for _ in 0..70 {
+        many.push_str("#9=IFCGRID('dup',$,$,$,$,$,$,(#1),(),$);\n");
+    }
+    many.push_str("#10=IFCGRID('winner',$,$,$,$,$,$,(#2),(#5),$);\n");
+    many.push_str("#9=IFCGRID('final',$,$,$,$,$,$,(#2),(#3),$);\n");
+    many.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let mut compact_dec = EntityDecoder::new(&many);
+    assert_eq!(compact_dec.grid_of_axis(1), None, "superseded #9 axis must be dropped");
+    assert_eq!(compact_dec.grid_of_axis(4), Some(8), "pre-compaction live grid #8 must survive");
+    assert_eq!(
+        compact_dec.grid_of_axis(5),
+        Some(8),
+        "pre-compaction #8 precedes #10 and must win shared axis #5"
+    );
+    assert_eq!(
+        compact_dec.grid_of_axis(2),
+        Some(10),
+        "#10 precedes final #9 in file order and must win shared axis #2"
+    );
+    assert_eq!(compact_dec.grid_of_axis(3), Some(9), "final #9 owns axis #3");
+
+    // 65 distinct grids followed by 65 non-grid removals triggers post-removal
+    // compaction and leaves only a subsequent live grid.
+    let mut removed = String::from("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n");
+    for gid in 100..165u32 {
+        removed.push_str(&format!("#{gid}=IFCGRID('g',$,$,$,$,$,$,(#1),(),$);\n"));
+    }
+    for gid in 100..165u32 {
+        removed.push_str(&format!("#{gid}=IFCWALL();\n"));
+    }
+    removed.push_str("#200=IFCGRID('after',$,$,$,$,$,$,(#6),(),$);\n");
+    removed.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let mut removed_dec = EntityDecoder::new(&removed);
+    assert_eq!(removed_dec.grid_of_axis(1), None, "all removed grids must stay absent");
+    assert_eq!(removed_dec.grid_of_axis(6), Some(200), "post-compaction grid #200 must resolve");
 }
 
 /// Regression for #13690 (`PRRT_kwDOQ3UF-87Fox5f`): explicitly seeded unit

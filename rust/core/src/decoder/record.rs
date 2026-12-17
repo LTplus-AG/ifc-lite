@@ -13,7 +13,8 @@ impl EntityDecoder<'_> {
     /// the streaming pre-pass shard mergers) hand us spans derived from
     /// untrusted/streamed entity-index data, and a malformed span must not
     /// take down the whole worker.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn decode_at(&mut self, start: usize, end: usize) -> Result<DecodedEntity> {
         let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at")?;
         self.decode_parsed_at(id, ifc_type, &tokens, start, end)
@@ -21,7 +22,8 @@ impl EntityDecoder<'_> {
 
     /// Decode entity at byte offset with known ID (faster - checks cache before parsing)
     /// Use this when the scanner provides the entity ID to avoid re-parsing cached entities
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn decode_at_with_id(
         &mut self,
         id: u32,
@@ -33,10 +35,8 @@ impl EntityDecoder<'_> {
         };
         match self.cache.entry(id) {
             Entry::Occupied(entry) => {
-                let is_injected = self
-                    .cache_provenance
-                    .as_deref()
-                    .is_some_and(|prov| prov.injected_ids.contains(&id));
+                let is_injected = self.cache_provenance.is_some()
+                    && Self::is_injected_override_in(&self.cache_provenance, id);
                 let canonical = index.lookup(id);
                 // Serve from cache only when `(start, end)` is an in-bounds
                 // non-empty span matching a non-override canonical entry, or when
@@ -122,7 +122,8 @@ impl EntityDecoder<'_> {
     }
 
     /// Shared span-checked admission and caching for already-parsed record tokens.
-    #[inline]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn decode_parsed_at(
         &mut self,
         id: u32,
@@ -137,10 +138,8 @@ impl EntityDecoder<'_> {
         // Only the index's canonical (last-occurrence) span populates or
         // serves `self.cache`; earlier duplicates, aliased spans, and
         // spanless injected overrides decode fresh without overwriting.
-        let is_injected = self
-            .cache_provenance
-            .as_deref()
-            .is_some_and(|prov| prov.injected_ids.contains(&id));
+        let is_injected = self.cache_provenance.is_some()
+            && Self::is_injected_override_in(&self.cache_provenance, id);
         if !is_injected && index.lookup(id) == Some((start, end)) {
             return match self.cache.entry(id) {
                 Entry::Occupied(entry) => Ok(entry.get().as_ref().clone()),

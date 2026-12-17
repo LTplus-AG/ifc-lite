@@ -128,38 +128,35 @@ impl EntityDecoder<'_> {
             crate::slot::IfcGrid::V_AXES.index(),
             crate::slot::IfcGrid::W_AXES.index(),
         ];
-        if self.has_injected_overrides() {
-            return self
-                .build_grid_axis_owners(&GRID_AXIS_SLOTS)
-                .get(&axis_id)
-                .copied();
-        }
-        if let Some((owner, owners)) = self.grid_axis_index.axis_owners.get() {
-            let matches = match owner {
-                Some(owner) => {
-                    self.entity_index.as_ref().is_some_and(|idx| owner.matches(idx))
+        let mut publish = false;
+        if !self.has_injected_overrides() {
+            if let Some((owner, owners)) = self.grid_axis_index.axis_owners.get() {
+                let matches = match owner {
+                    Some(owner) => {
+                        self.entity_index.as_ref().is_some_and(|idx| owner.matches(idx))
+                    }
+                    None => {
+                        self.entity_index.is_none()
+                            || (self.trusted_prepopulated_grid_axis_index
+                                && self.source_bundle.is_some())
+                    }
+                };
+                if matches {
+                    return owners.get(&axis_id).copied();
                 }
-                None => {
-                    self.entity_index.is_none()
-                        || (self.trusted_prepopulated_grid_axis_index
-                            && self.source_bundle.is_some())
-                }
-            };
-            if matches {
-                return owners.get(&axis_id).copied();
+            } else {
+                publish = true;
             }
-            return self
-                .build_grid_axis_owners(&GRID_AXIS_SLOTS)
-                .get(&axis_id)
-                .copied();
         }
         let owners = self.build_grid_axis_owners(&GRID_AXIS_SLOTS);
         let result = owners.get(&axis_id).copied();
-        let owner = self
-            .entity_index
-            .as_ref()
-            .map(SitePlacementOwner::from_store);
-        let _ = self.grid_axis_index.axis_owners.set((owner, owners));
+        if publish {
+            let owner = self
+                .entity_index
+                .as_ref()
+                .map(SitePlacementOwner::from_store);
+            let _ = self.grid_axis_index.axis_owners.set((owner, owners));
+        }
         result
     }
 
@@ -179,7 +176,7 @@ impl EntityDecoder<'_> {
     fn build_grid_axis_owners(&self, axis_slots: &[usize]) -> FxHashMap<u32, u32> {
         let mut owners = FxHashMap::default();
         let has_overrides = self.has_injected_overrides();
-        let mut seen_override_ids = has_overrides.then(rustc_hash::FxHashSet::default);
+        let mut seen_grid_overrides: Vec<u32> = Vec::new();
         let mut record_grid = |id: u32, grid: &crate::DecodedEntity| {
             if grid.ifc_type != crate::IfcType::IfcGrid {
                 return;
@@ -206,11 +203,11 @@ impl EntityDecoder<'_> {
                     continue;
                 }
                 if is_override {
-                    if let Some(seen) = seen_override_ids.as_mut() {
-                        seen.insert(id);
-                    }
                     if let Some(entity) = self.cache.get(&id) {
-                        record_grid(id, entity);
+                        if entity.ifc_type == crate::IfcType::IfcGrid {
+                            seen_grid_overrides.push(id);
+                            record_grid(id, entity);
+                        }
                     }
                     continue;
                 }
@@ -219,53 +216,71 @@ impl EntityDecoder<'_> {
                 }
             }
         } else {
-            let mut active_grids: FxHashMap<u32, (usize, usize)> = FxHashMap::default();
-            let mut override_spans: FxHashMap<u32, usize> = FxHashMap::default();
+            // `EntityScanner` yields records in strictly increasing `start`
+            // order. `entry_pos` (`FxHashMap<u32, u32>`, sharing `owners`'s
+            // type) tracks each active id's latest slot in `entries`, with
+            // amortized compaction bounding storage (`end == 0` = override).
+            let mut entry_pos: FxHashMap<u32, u32> = FxHashMap::default();
+            let mut entries: Vec<(u32, usize, usize)> = Vec::new();
             let mut scanner = EntityScanner::new(self.content);
             while let Some((id, type_name, start, end)) = scanner.next_entity() {
-                if has_overrides && self.is_injected_override(id) {
-                    active_grids.remove(&id);
-                    override_spans.insert(id, start);
-                    continue;
+                let record_end = if has_overrides && self.is_injected_override(id) {
+                    self.cache
+                        .get(&id)
+                        .is_some_and(|e| e.ifc_type == crate::IfcType::IfcGrid)
+                        .then_some(0)
+                } else {
+                    type_name.eq_ignore_ascii_case("IFCGRID").then_some(end)
+                };
+                if let Some(record_end) = record_end {
+                    let pos = u32::try_from(entries.len())
+                        .expect("grid record count exceeds u32::MAX");
+                    entries.push((id, start, record_end));
+                    entry_pos.insert(id, pos);
+                } else if !entry_pos.is_empty() {
+                    entry_pos.remove(&id);
                 }
-                if type_name.eq_ignore_ascii_case("IFCGRID") {
-                    active_grids.insert(id, (start, end));
-                } else if !active_grids.is_empty() {
-                    active_grids.remove(&id);
+                if entries.len() >= 64 && entries.len() >= entry_pos.len().saturating_mul(2) {
+                    let mut write = 0usize;
+                    for read in 0..entries.len() {
+                        let (eid, _, _) = entries[read];
+                        if entry_pos.get(&eid).copied() == Some(read as u32) {
+                            entries[write] = entries[read];
+                            entry_pos.insert(eid, write as u32);
+                            write += 1;
+                        }
+                    }
+                    entries.truncate(write);
                 }
             }
-            let mut ordered: Vec<_> = active_grids
-                .into_iter()
-                .map(|(id, (start, end))| (start, id, Some((start, end))))
-                .chain(override_spans.into_iter().map(|(id, start)| (start, id, None)))
-                .collect();
-            ordered.sort_unstable_by_key(|&(start, _, _)| start);
-            for (_, id, span) in ordered {
-                match span {
-                    Some((start, end)) => {
-                        if let Ok(grid) = self.decode_at_uncached(start, end) {
-                            record_grid(id, &grid);
-                        }
+            for (pos, (id, start, end)) in entries.into_iter().enumerate() {
+                if entry_pos.get(&id).copied() != Some(pos as u32) {
+                    continue;
+                }
+                if end > 0 {
+                    if let Ok(grid) = self.decode_at_uncached(start, end) {
+                        record_grid(id, &grid);
                     }
-                    None => {
-                        if let Some(seen) = seen_override_ids.as_mut() {
-                            seen.insert(id);
-                        }
-                        if let Some(entity) = self.cache.get(&id) {
-                            record_grid(id, entity);
-                        }
-                    }
+                } else if let Some(entity) = self.cache.get(&id) {
+                    seen_grid_overrides.push(id);
+                    record_grid(id, entity);
                 }
             }
         }
 
         if let Some(prov) = self.cache_provenance.as_deref() {
-            let mut extra: Vec<u32> = prov
-                .injected_ids
-                .iter()
-                .copied()
-                .filter(|id| seen_override_ids.as_ref().is_none_or(|seen| !seen.contains(id)))
-                .collect();
+            seen_grid_overrides.sort_unstable();
+            let mut extra: Vec<u32> = Vec::new();
+            for &id in &prov.injected_ids {
+                if seen_grid_overrides.binary_search(&id).is_err()
+                    && self
+                        .cache
+                        .get(&id)
+                        .is_some_and(|e| e.ifc_type == crate::IfcType::IfcGrid)
+                {
+                    extra.push(id);
+                }
+            }
             extra.sort_unstable();
             for id in extra {
                 if let Some(entity) = self.cache.get(&id) {

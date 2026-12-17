@@ -94,11 +94,26 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     await driver.settle();
     await driver.calibrate();
 
+    const readyPage = page;
+    const waitForCompletion = (completionMode: 'metadata-render' | 'load-root') =>
+      waitForMetadataRenderReadiness({
+        trace: () => probeMetadataRenderTrace(readyPage), logs: () => logs,
+        canvasReady: () => readyPage.evaluate(() => {
+          const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]');
+          return !!canvas && canvas.width > 0 && canvas.height > 0;
+        }),
+        now: () => performance.now(), pause: () => readyPage.waitForTimeout(50),
+        timeoutMs: 120_000, completionMode,
+      });
+
     // 1. Streaming load: from the file-input change through stream complete
     //    until the scene has rendered and gone idle (the whole J1 frame cost).
     const streamed = page.waitForEvent('console', { predicate: (m) => m.text().includes('Stream complete for'), timeout: 240_000 });
     const loading = Promise.all([page.locator('input[type="file"]').first().setInputFiles(file), streamed]);
-    const load = await driver.record({ until: loading, settleIdleFrames: IDLE_FRAMES });
+    // Diagnostics must include deferred scene.finalize uploads even if the
+    // stream goes idle first. Keep the performance window unchanged.
+    const until = TRACE_UPLOADS ? loading.then(() => waitForCompletion('metadata-render')) : loading;
+    const load = await driver.record({ until, settleIdleFrames: IDLE_FRAMES });
 
     if (TRACE_UPLOADS) {
       const finalize = await page.evaluate(() => {
@@ -147,19 +162,9 @@ async function runAttempt(browser: Browser, fixture: (typeof FIXTURES)[number], 
     // slow, which is the app's real behaviour on a slow device.
     expect(orbitFrames.filter((frame) => (frame.page?.presents ?? 0) > 0).length, 'orbit rendered frames').toBeGreaterThan(ORBIT_FRAMES / 8);
     expect(load.some((frame) => (frame.page?.presents ?? 0) > 0), 'streaming load rendered').toBe(true);
-    // Qualification is outside every recorded scenario: keep frame windows
-    // unchanged while refusing late parser/finalization failures or timeout.
-    const readyPage = page;
-    for (const completionMode of ['metadata-render', 'load-root'] as const) {
-      await driver.during(waitForMetadataRenderReadiness({
-        trace: () => probeMetadataRenderTrace(readyPage), logs: () => logs,
-        canvasReady: () => readyPage.evaluate(() => {
-          const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]');
-          return !!canvas && canvas.width > 0 && canvas.height > 0;
-        }),
-        now: () => performance.now(), pause: () => readyPage.waitForTimeout(50),
-        timeoutMs: 120_000, completionMode,
-      }));
+    // Qualify both conditions again after gestures to catch late failures.
+    for (const mode of ['metadata-render', 'load-root'] as const) {
+      await driver.during(waitForCompletion(mode));
     }
     sample.completed = true;
   } catch (error) {

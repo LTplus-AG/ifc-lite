@@ -104,9 +104,14 @@ export const FRAME_PROBE_GLOBAL = '__ifc_lite_frame_probe__';
  * null so waitForFunction polls again (#13694). Once installed, run exactly
  * one validation and report failure even if a different viewport took over. */
 export function prepareFramePipelines(): Promise<{ ready: boolean }> | null {
-  const host = globalThis as { __ifc_lite_prepare_frame_pipelines__?: () => Promise<boolean> };
+  const host = globalThis as {
+    __ifc_lite_prepare_frame_pipelines__?: () => Promise<boolean>;
+    __ifc_lite_render_frame__?: () => unknown;
+  };
   const prepare = host.__ifc_lite_prepare_frame_pipelines__;
-  if (!prepare) return null;
+  // The viewport installs both hooks synchronously. Once it exposes frame
+  // stats, missing preparation is a contract failure, not a slow mount.
+  if (!prepare) return host.__ifc_lite_render_frame__ ? Promise.resolve({ ready: false }) : null;
   return prepare().then(ready => ({ ready: ready && prepare === host.__ifc_lite_prepare_frame_pipelines__ }));
 }
 

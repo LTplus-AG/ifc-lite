@@ -57,6 +57,17 @@ test('#13694 pipeline preparation polls until mount and rejects an unsuccessful 
   assert.deepEqual(await prepareFramePipelines(), { ready: true });
 });
 
+test('#13694 a mounted viewport without pipeline preparation fails readiness immediately', async (t) => {
+  const stats = '__ifc_lite_render_frame__';
+  const saved = Object.getOwnPropertyDescriptor(globalThis, stats);
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, stats, saved);
+    else delete globalThis[stats];
+  });
+  globalThis[stats] = () => ({});
+  assert.deepEqual(await prepareFramePipelines(), { ready: false });
+});
+
 test('#13694 both fixtures must have validated quantized pipelines before the measured load', () => {
   const result = evidence();
   result.schema = 3;

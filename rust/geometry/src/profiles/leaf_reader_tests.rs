@@ -136,3 +136,51 @@ fn issue_7779_polyline_reuse_preserves_eager_refusal_order() {
         }
     }
 }
+
+#[test]
+fn indexed_profile_honours_segments_and_omitted_order_13373() {
+    let source = "\
+        #1=IFCCARTESIANPOINTLIST2D(((0.,0.),(2.,0.),(2.,3.),(0.,3.)));\
+        #2=IFCINDEXEDPOLYCURVE(#1,$,.F.);\
+        #3=IFCINDEXEDPOLYCURVE(#1,(IFCLINEINDEX((4,3,2)),IFCLINEINDEX((2,1))),.F.);\
+        #4=IFCINDEXEDPOLYCURVE(#1,.F.,$);\
+        #5=IFCCARTESIANPOINTLIST3D(((0.,0.,7.),(1.,1.,8.),(2.,0.,9.)));\
+        #6=IFCINDEXEDPOLYCURVE(#5,(IFCARCINDEX((1,2,3))),.F.);";
+    let mut decoder = EntityDecoder::new(source);
+    let processor = ProfileProcessor::new(IfcSchema::new());
+    let mut sample = |id| {
+        let curve = decoder.decode_by_id(id)?;
+        processor.process_curve(&curve, &mut decoder)
+    };
+    let mut corners = [
+        Point2::new(0., 0.),
+        Point2::new(2., 0.),
+        Point2::new(2., 3.),
+        Point2::new(0., 3.),
+    ];
+    assert_eq!(sample(2).unwrap(), corners);
+    corners.reverse();
+    assert_eq!(sample(3).unwrap(), corners);
+    assert!(sample(4).is_err());
+
+    // The 2D projection of the spatial point list still traces the upper arc.
+    let arc = sample(6).unwrap();
+    assert!(arc.len() > 3);
+    assert!((arc[0] - Point2::new(0., 0.)).norm() < 1e-12);
+    assert!((arc[arc.len() - 1] - Point2::new(2., 0.)).norm() < 1e-12);
+    assert!(arc.iter().any(|p| p.y > 0.9));
+    for point in arc {
+        assert!(((point - Point2::new(1., 0.)).norm() - 1.).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn direct_composite_sampler_handles_a_non_curve_without_panicking_13373() {
+    // Direct callers can supply a record whose first list has no segment references.
+    let mut decoder = EntityDecoder::new("#1=IFCCARTESIANPOINT((1.,2.,3.));");
+    let point = decoder.decode_by_id(1).unwrap();
+    let samples = ProfileProcessor::new(IfcSchema::new())
+        .get_composite_curve_points_trimmed(&point, &mut decoder, None, None)
+        .unwrap();
+    assert!(samples.is_empty());
+}

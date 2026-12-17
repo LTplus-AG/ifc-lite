@@ -198,6 +198,18 @@ describe('classifySlots (synthetic)', () => {
     }, () => true)).toThrow(/Identification on IfcThing is listed by two rows/);
   });
 
+  it('checks each named root and alias and keeps a former subtype’s own spelling (#13806)', () => {
+    const row = { name: 'Identification', aliases: ['Id'], entities: ['IfcRoot'] };
+    expect(() => classify({ renames: [{ ...row, aliases: ['Id', 'Bogus'] }], moves: [] })).toThrow(/Bogus/);
+    expect(() => classify({ renames: [{ ...row, entities: ['IfcRoot', 'IfcGone'] }], moves: [] })).toThrow(/IfcGone/);
+    const reparented = NEW.replace('IfcThing SUBTYPE OF (IfcRoot);', 'IfcThing;\n    Extra : IfcLabel;\n    Id : IfcLabel;');
+    const entities = classifySlots(input('Ifc4x3', reparented), [input('Ifc2x3', OLD)],
+      { renames: [row], moves: [] }, () => true);
+    const child = entities.find((e) => e.name === 'IfcThing');
+    expect(attr(child, 'Identification')).toBeUndefined();
+    expect(attr(child, 'Id')?.bySchema).toEqual([0, ABSENT, ABSENT, ABSENT, 1]);
+  });
+
   it('the entity filter keeps entities outside the IfcType universe out', () => {
     const only = classifySlots(input('Ifc4x3', NEW), [], NO_RENAMES, (n) => n === 'IfcNewer');
     expect(only.map((e) => e.name)).toEqual(['IfcNewer']);
@@ -249,6 +261,9 @@ describe('committed schemas', () => {
     const space = entities.get('IfcSpace');
     expect(attr(space, 'PredefinedType')?.bySchema?.[0]).toBe(ABSENT);
     expect(attr(space, 'InteriorOrExteriorSpace')?.bySchema?.slice(1)).toEqual([ABSENT, ABSENT, ABSENT, ABSENT]);
+    const properties = entities.get('IfcProfileProperties');
+    expect(attr(properties, 'Name')?.bySchema).toEqual([ABSENT, 0, 0, 0, 0]);
+    expect(attr(properties, 'ProfileName')?.bySchema).toEqual([0, ABSENT, ABSENT, ABSENT, ABSENT]);
     for (const row of [...table.renames, ...table.moves]) {
       expect(row.aliases).not.toContain('CompositionType');
       expect(row.aliases).not.toContain('InteriorOrExteriorSpace');
@@ -291,7 +306,6 @@ describe('committed schemas', () => {
     expect(attr(profile, 'BottomFlangeThickness')).toMatchObject({ index: 6, bySchema: null });
     expect(attr(profile, 'BottomFlangeFilletRadius')).toMatchObject({ index: 7, bySchema: null });
     expect(attr(entities.get('IfcCostValue'), 'Category')).toMatchObject({ index: 6, bySchema: null });
-    expect(attr(entities.get('IfcProfileProperties'), 'Name')).toMatchObject({ index: 0, bySchema: null });
   });
 
   it('pins both older-only names and trailing additions per release (#13678, #13806)', () => {
@@ -325,6 +339,7 @@ describe('committed schemas', () => {
       'IfcCrewResource@Ifc2x3': ['ResourceGroup, ResourceConsumption', 'PredefinedType'],
       'IfcLaborResource@Ifc2x3': ['ResourceGroup, ResourceConsumption, SkillSet', 'PredefinedType'],
       'IfcLibraryInformation@Ifc2x3': ['LibraryReference', 'Description'],
+      'IfcProfileProperties@Ifc2x3': ['ProfileName', 'Properties'],
       'IfcTextureMap@Ifc2x3': ['TextureMaps', 'Vertices, MappedTo'],
     });
   });

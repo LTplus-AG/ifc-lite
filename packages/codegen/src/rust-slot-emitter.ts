@@ -35,7 +35,7 @@
 import type { EntityDefinition, ExpressSchema } from './generator-schema.js';
 import { getAllAttributes } from './generator-schema.js';
 import { AttributeKindResolver, KIND } from './rust-attribute-flags.js';
-import type { AttributeRenameRow, RenameTable } from './rust-slot-renames.js';
+import { slotSpellings, type RenameTable } from './rust-slot-renames.js';
 
 /** Mirrors `SchemaVersion` (declaration order) in rust/core/src/generated/schema_registry.rs. */
 const SLOT_SCHEMAS = ['Ifc2x3', 'Ifc4', 'Ifc4x1', 'Ifc4x2', 'Ifc4x3'] as const;
@@ -112,24 +112,6 @@ function layoutOf(input: SlotSchemaInput): PerSchema {
   return { version: input.version, names, kinds, parent };
 }
 
-/** The set of entities (with subtypes, across every schema) a rename row covers. */
-function renameScope(row: AttributeRenameRow, schemas: readonly PerSchema[]): Set<string> {
-  const scope = new Set<string>();
-  const roots = new Set(row.entities);
-  for (const schema of schemas) {
-    for (const entity of schema.names.keys()) {
-      for (let current: string | undefined = entity, depth = 0; current && depth < 64; depth++) {
-        if (roots.has(current)) {
-          scope.add(entity);
-          break;
-        }
-        current = schema.parent.get(current);
-      }
-    }
-  }
-  return scope;
-}
-
 /**
  * Classify every (entity, attribute) of `entities` across the schemas.
  * `canonical` is the IFC4X3 input; `others` are the older releases.
@@ -152,14 +134,7 @@ export function classifySlots(
     (a, b) => SLOT_SCHEMAS.indexOf(b.version) - SLOT_SCHEMAS.indexOf(a.version),
   );
 
-  const scopes = [
-    ...table.renames.map((row) => ({ row, moves: false, scope: renameScope(row, schemas) })),
-    ...table.moves.map((row) => ({ row, moves: true, scope: renameScope(row, schemas) })),
-  ];
-  // A row must match raw declarations. Normalising first could manufacture
-  // the canonical spelling from an alias that spans several releases.
-  const moved = new Map<AttributeRenameRow, boolean>();
-
+  const spellings = slotSpellings(table, byAge);
   const allNames = new Set<string>();
   for (const schema of schemas) for (const name of schema.names.keys()) allNames.add(name);
 
@@ -168,44 +143,16 @@ export function classifySlots(
     if (!entityFilter(entity)) continue;
     const declaring = byAge.filter((s) => s.names.has(entity));
     const home = declaring[0];
-    const homeRaw = home.names.get(entity)!;
     const homeKinds = home.kinds.get(entity)!;
-    const applicable = scopes.filter(({ scope }) => scope.has(entity));
-    const spellings = new Map<string, string>();
-    for (const { row } of applicable) {
-      for (const name of [row.name, ...row.aliases]) {
-        if (spellings.has(name)) throw new Error(`attribute-renames.json: ${name} on ${entity} is listed by two rows`);
-        spellings.set(name, row.name);
-      }
-    }
-
-    // Each declaring schema's normalised names, with alias positions validated.
+    const aliases = spellings.get(entity);
     const normalised = new Map<SlotSchema, string[]>();
     for (const schema of declaring) {
       const raw = schema.names.get(entity)!;
-      const names = raw.map((n) => spellings.get(n) ?? n);
+      const names = raw.map((n) => aliases?.get(n) ?? n);
       assertUnique(entity, schema.version, names);
       normalised.set(schema.version, names);
     }
     const homeNames = normalised.get(home.version)!;
-    for (const { row, moves } of applicable) {
-      const canonicalAt = homeRaw.indexOf(row.name);
-      if (canonicalAt < 0) continue;
-      for (const alias of row.aliases) {
-        for (const schema of declaring) {
-          const raw = schema.names.get(entity)!;
-          const at = raw.indexOf(alias);
-          if (at < 0) continue;
-          moved.set(row, moved.get(row) || canonicalAt !== at);
-          if (!moves && canonicalAt !== at) {
-            throw new Error(
-              `rename ${alias} -> ${row.name} on ${entity}: ${alias} is at ${at} in ${schema.version} ` +
-                `but ${row.name} is at ${canonicalAt} in ${home.version}; a rename must keep the position`,
-            );
-          }
-        }
-      }
-    }
 
     // Every attribute any schema declares: the home schema's, then names only
     // an older release has (IfcAlignment.Axis exists in IFC4X1/4X2 alone), each
@@ -265,11 +212,6 @@ export function classifySlots(
       declaredMask |= 1 << SLOT_SCHEMAS.indexOf(schema.version);
     }
     out.push({ name: entity, declaredMask, attributes });
-  }
-  for (const { row, moves } of scopes) {
-    const what = `attribute-renames.json: ${moves ? 'moves' : 'renames'} row ${row.aliases.join('/')} -> ${row.name}`;
-    if (!moved.has(row)) throw new Error(`${what} matches no entity that declares both names`);
-    if (moves && !moved.get(row)) throw new Error(`${what} never moves; a same-position spelling belongs under "renames"`);
   }
   return out;
 }

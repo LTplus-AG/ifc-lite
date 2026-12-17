@@ -5557,7 +5557,7 @@ impl IfcExternallyDefinedSymbol {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcExternallyDefinedSymbol;
     pub const LOCATION: Slot<Text> = Slot::new(0, ids::IFCEXTERNALLYDEFINEDSYMBOL);
-    pub const IDENTIFICATION: Slot<Text> = Slot::new(1, ids::IFCEXTERNALLYDEFINEDSYMBOL);
+    pub const ITEM_REFERENCE: Slot<Text> = Slot::new(1, ids::IFCEXTERNALLYDEFINEDSYMBOL);
     pub const NAME: Slot<Text> = Slot::new(2, ids::IFCEXTERNALLYDEFINEDSYMBOL);
 }
 
@@ -6478,7 +6478,7 @@ pub struct IfcGeneralProfileProperties;
 impl IfcGeneralProfileProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcGeneralProfileProperties;
-    pub const NAME: Slot<Text> = Slot::new(0, ids::IFCGENERALPROFILEPROPERTIES);
+    pub const PROFILE_NAME: Slot<Text> = Slot::new(0, ids::IFCGENERALPROFILEPROPERTIES);
     pub const PROFILE_DEFINITION: Slot<Ref> = Slot::new(1, ids::IFCGENERALPROFILEPROPERTIES);
     pub const PHYSICAL_WEIGHT: Slot<Real> = Slot::new(2, ids::IFCGENERALPROFILEPROPERTIES);
     pub const PERIMETER: Slot<Real> = Slot::new(3, ids::IFCGENERALPROFILEPROPERTIES);
@@ -8322,7 +8322,7 @@ impl IfcMove {
     pub const NAME: Slot<Text> = Slot::new(2, ids::IFCMOVE);
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCMOVE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCMOVE);
-    pub const IDENTIFICATION: Slot<Text> = Slot::new(5, ids::IFCMOVE);
+    pub const TASK_ID: Slot<Text> = Slot::new(5, ids::IFCMOVE);
     pub const STATUS: Slot<Text> = Slot::new(6, ids::IFCMOVE);
     pub const WORK_METHOD: Slot<Text> = Slot::new(7, ids::IFCMOVE);
     pub const IS_MILESTONE: Slot<Logical> = Slot::new(8, ids::IFCMOVE);
@@ -8592,7 +8592,7 @@ impl IfcOrderAction {
     pub const NAME: Slot<Text> = Slot::new(2, ids::IFCORDERACTION);
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCORDERACTION);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCORDERACTION);
-    pub const IDENTIFICATION: Slot<Text> = Slot::new(5, ids::IFCORDERACTION);
+    pub const TASK_ID: Slot<Text> = Slot::new(5, ids::IFCORDERACTION);
     pub const STATUS: Slot<Text> = Slot::new(6, ids::IFCORDERACTION);
     pub const WORK_METHOD: Slot<Text> = Slot::new(7, ids::IFCORDERACTION);
     pub const IS_MILESTONE: Slot<Logical> = Slot::new(8, ids::IFCORDERACTION);
@@ -9521,12 +9521,18 @@ pub struct IfcProfileProperties;
 impl IfcProfileProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcProfileProperties;
-    pub const NAME: Slot<Text> = Slot::new(0, ids::IFCPROFILEPROPERTIES);
+    pub const NAME: SchemaSlot<Text> =
+        SchemaSlot::with_declared_mask([ABSENT, 0, 0, 0, 0], 31, ids::IFCPROFILEPROPERTIES);
     pub const DESCRIPTION: SchemaSlot<Text> =
         SchemaSlot::with_declared_mask([ABSENT, 1, 1, 1, 1], 31, ids::IFCPROFILEPROPERTIES);
     pub const PROPERTIES: Slot<RefList> = Slot::new(2, ids::IFCPROFILEPROPERTIES);
     pub const PROFILE_DEFINITION: SchemaSlot<Ref> =
         SchemaSlot::with_declared_mask([1, 3, 3, 3, 3], 31, ids::IFCPROFILEPROPERTIES);
+    pub const PROFILE_NAME: SchemaSlot<Text> = SchemaSlot::with_declared_mask(
+        [0, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCPROFILEPROPERTIES,
+    );
 }
 
 /// `IfcProject` attribute slots.
@@ -11736,7 +11742,7 @@ pub struct IfcRibPlateProfileProperties;
 impl IfcRibPlateProfileProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcRibPlateProfileProperties;
-    pub const NAME: Slot<Text> = Slot::new(0, ids::IFCRIBPLATEPROFILEPROPERTIES);
+    pub const PROFILE_NAME: Slot<Text> = Slot::new(0, ids::IFCRIBPLATEPROFILEPROPERTIES);
     pub const PROFILE_DEFINITION: Slot<Ref> = Slot::new(1, ids::IFCRIBPLATEPROFILEPROPERTIES);
     pub const THICKNESS: Slot<Real> = Slot::new(2, ids::IFCRIBPLATEPROFILEPROPERTIES);
     pub const RIB_HEIGHT: Slot<Real> = Slot::new(3, ids::IFCRIBPLATEPROFILEPROPERTIES);
@@ -13476,7 +13482,7 @@ pub struct IfcStructuralProfileProperties;
 impl IfcStructuralProfileProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcStructuralProfileProperties;
-    pub const NAME: Slot<Text> = Slot::new(0, ids::IFCSTRUCTURALPROFILEPROPERTIES);
+    pub const PROFILE_NAME: Slot<Text> = Slot::new(0, ids::IFCSTRUCTURALPROFILEPROPERTIES);
     pub const PROFILE_DEFINITION: Slot<Ref> = Slot::new(1, ids::IFCSTRUCTURALPROFILEPROPERTIES);
     pub const PHYSICAL_WEIGHT: Slot<Real> = Slot::new(2, ids::IFCSTRUCTURALPROFILEPROPERTIES);
     pub const PERIMETER: Slot<Real> = Slot::new(3, ids::IFCSTRUCTURALPROFILEPROPERTIES);
@@ -13551,7 +13557,7 @@ pub struct IfcStructuralSteelProfileProperties;
 impl IfcStructuralSteelProfileProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcStructuralSteelProfileProperties;
-    pub const NAME: Slot<Text> = Slot::new(0, ids::IFCSTRUCTURALSTEELPROFILEPROPERTIES);
+    pub const PROFILE_NAME: Slot<Text> = Slot::new(0, ids::IFCSTRUCTURALSTEELPROFILEPROPERTIES);
     pub const PROFILE_DEFINITION: Slot<Ref> =
         Slot::new(1, ids::IFCSTRUCTURALSTEELPROFILEPROPERTIES);
     pub const PHYSICAL_WEIGHT: Slot<Real> = Slot::new(2, ids::IFCSTRUCTURALSTEELPROFILEPROPERTIES);

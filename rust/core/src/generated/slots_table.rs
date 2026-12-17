@@ -9481,8 +9481,8 @@ pub(crate) fn table() -> Vec<Row> {
         ),
         fixed(
             "IfcExternallyDefinedSymbol",
-            "Identification",
-            IfcExternallyDefinedSymbol::IDENTIFICATION,
+            "ItemReference",
+            IfcExternallyDefinedSymbol::ITEM_REFERENCE,
         ),
         fixed(
             "IfcExternallyDefinedSymbol",
@@ -11142,8 +11142,8 @@ pub(crate) fn table() -> Vec<Row> {
         ),
         fixed(
             "IfcGeneralProfileProperties",
-            "Name",
-            IfcGeneralProfileProperties::NAME,
+            "ProfileName",
+            IfcGeneralProfileProperties::PROFILE_NAME,
         ),
         fixed(
             "IfcGeneralProfileProperties",
@@ -14296,7 +14296,7 @@ pub(crate) fn table() -> Vec<Row> {
         fixed("IfcMove", "Name", IfcMove::NAME),
         fixed("IfcMove", "Description", IfcMove::DESCRIPTION),
         fixed("IfcMove", "ObjectType", IfcMove::OBJECT_TYPE),
-        fixed("IfcMove", "Identification", IfcMove::IDENTIFICATION),
+        fixed("IfcMove", "TaskId", IfcMove::TASK_ID),
         fixed("IfcMove", "Status", IfcMove::STATUS),
         fixed("IfcMove", "WorkMethod", IfcMove::WORK_METHOD),
         fixed("IfcMove", "IsMilestone", IfcMove::IS_MILESTONE),
@@ -14695,11 +14695,7 @@ pub(crate) fn table() -> Vec<Row> {
         fixed("IfcOrderAction", "Name", IfcOrderAction::NAME),
         fixed("IfcOrderAction", "Description", IfcOrderAction::DESCRIPTION),
         fixed("IfcOrderAction", "ObjectType", IfcOrderAction::OBJECT_TYPE),
-        fixed(
-            "IfcOrderAction",
-            "Identification",
-            IfcOrderAction::IDENTIFICATION,
-        ),
+        fixed("IfcOrderAction", "TaskId", IfcOrderAction::TASK_ID),
         fixed("IfcOrderAction", "Status", IfcOrderAction::STATUS),
         fixed("IfcOrderAction", "WorkMethod", IfcOrderAction::WORK_METHOD),
         fixed(
@@ -15790,7 +15786,7 @@ pub(crate) fn table() -> Vec<Row> {
         ),
         fixed("IfcProfileDef", "ProfileType", IfcProfileDef::PROFILE_TYPE),
         fixed("IfcProfileDef", "ProfileName", IfcProfileDef::PROFILE_NAME),
-        fixed("IfcProfileProperties", "Name", IfcProfileProperties::NAME),
+        moving("IfcProfileProperties", "Name", IfcProfileProperties::NAME),
         moving(
             "IfcProfileProperties",
             "Description",
@@ -15805,6 +15801,11 @@ pub(crate) fn table() -> Vec<Row> {
             "IfcProfileProperties",
             "ProfileDefinition",
             IfcProfileProperties::PROFILE_DEFINITION,
+        ),
+        moving(
+            "IfcProfileProperties",
+            "ProfileName",
+            IfcProfileProperties::PROFILE_NAME,
         ),
         fixed("IfcProject", "GlobalId", IfcProject::GLOBAL_ID),
         fixed("IfcProject", "OwnerHistory", IfcProject::OWNER_HISTORY),
@@ -19910,8 +19911,8 @@ pub(crate) fn table() -> Vec<Row> {
         ),
         fixed(
             "IfcRibPlateProfileProperties",
-            "Name",
-            IfcRibPlateProfileProperties::NAME,
+            "ProfileName",
+            IfcRibPlateProfileProperties::PROFILE_NAME,
         ),
         fixed(
             "IfcRibPlateProfileProperties",
@@ -23124,8 +23125,8 @@ pub(crate) fn table() -> Vec<Row> {
         ),
         fixed(
             "IfcStructuralProfileProperties",
-            "Name",
-            IfcStructuralProfileProperties::NAME,
+            "ProfileName",
+            IfcStructuralProfileProperties::PROFILE_NAME,
         ),
         fixed(
             "IfcStructuralProfileProperties",
@@ -23320,8 +23321,8 @@ pub(crate) fn table() -> Vec<Row> {
         ),
         fixed(
             "IfcStructuralSteelProfileProperties",
-            "Name",
-            IfcStructuralSteelProfileProperties::NAME,
+            "ProfileName",
+            IfcStructuralSteelProfileProperties::PROFILE_NAME,
         ),
         fixed(
             "IfcStructuralSteelProfileProperties",

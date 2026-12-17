@@ -216,6 +216,18 @@ fn issue_13915_mapped_hits_require_compatible_decoders_and_processors() {
 }
 
 #[test]
+fn issue_13915_local_frame_change_requires_a_fresh_leaf() {
+    let cache = GeometryRouter::new_dedup_cache();
+    for (enabled, miss) in [(true, true), (false, true), (false, false)] {
+        let mut router = GeometryRouter::with_scale_and_local_frame(1., enabled);
+        router.enable_content_dedup_shared(cache.clone());
+        let mut decoder = seeded(PIPE);
+        let _ = flat_occurrence(&router, &mut decoder, 10);
+        assert_eq!(decoder.get_cached(5).is_some(), miss, "local frame {enabled}");
+    }
+}
+
+#[test]
 fn issue_13915_refused_decoder_does_not_publish_even_when_the_leaf_meshes() {
     let content = format!("{PIPE}#16=IFCCARTESIANPOINT((1.E400,0.,0.));");
     let cache = GeometryRouter::new_dedup_cache();

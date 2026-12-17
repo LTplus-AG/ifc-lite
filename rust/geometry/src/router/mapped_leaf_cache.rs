@@ -30,6 +30,13 @@ pub(crate) struct MappedKey {
 }
 
 impl MappedKey {
+    // Take separate high bits for the shard and admission history. Adjacent
+    // solids can have STEP ids spaced by a constant power of two.
+    fn bucket(&self) -> usize {
+        let hash = self.item.wrapping_mul(0x9e37_79b9);
+        (hash >> (u32::BITS - (SHARDS * HISTORY).ilog2())) as usize
+    }
+
     pub(in crate::router) fn new(
         router: &GeometryRouter,
         item: &DecodedEntity,
@@ -71,9 +78,7 @@ pub(in crate::router) struct MappedLeaves([Mutex<Shard>; SHARDS]);
 
 impl MappedLeaves {
     fn index(key: &MappedKey) -> usize {
-        // Spread even regularly spaced STEP ids across the shards.
-        let hash = key.item.wrapping_mul(0x9e37_79b9);
-        (hash >> (u32::BITS - SHARDS.ilog2())) as usize
+        key.bucket() / HISTORY
     }
 
     fn shard(&self, key: &MappedKey) -> std::sync::MutexGuard<'_, Shard> {
@@ -125,7 +130,7 @@ impl Shard {
             if self.history.is_empty() {
                 self.history.resize(HISTORY, 0);
             }
-            let slot = &mut self.history[key.item as usize % HISTORY];
+            let slot = &mut self.history[key.bucket() % HISTORY];
             if std::mem::replace(slot, key.item) != key.item {
                 return;
             }

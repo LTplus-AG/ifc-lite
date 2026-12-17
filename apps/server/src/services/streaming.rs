@@ -33,12 +33,11 @@ use crate::types::{with_finishes, StreamEvent};
 use ifc_lite_processing::style::SpecularMaterial;
 use async_stream::stream;
 use bytes::Bytes;
-use futures::Stream;
+use super::worker_stream::WorkerStream;
 use ifc_lite_processing::{
     process, Batching, FrameEvent, MeshData,
     ProcessingRequest, ProcessingSink,
 };
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,7 +45,7 @@ use tokio::sync::mpsc;
 
 /// How many events may wait for the response stream: an inline job's. A
 /// worker process's frames are read one at a time ([`FrameCredit`]); a
-/// client that reads nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` is closed.
+/// slow client is bounded at the socket (see `write_timeout`).
 pub(crate) const EVENT_BUFFER_EVENTS: usize = 4;
 
 /// Stream `job` (a `Stream` or `StreamWithDataModel` job) on `content` in a
@@ -72,12 +71,12 @@ pub fn process_streaming(
     silence: Option<Duration>,
     admission: Option<Arc<AdmissionGuard>>,
     data_model: Option<DataModelFill>,
-) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send>> {
+) -> WorkerStream {
     let (tx, mut rx) = mpsc::channel::<(StreamEvent, FrameCredit)>(EVENT_BUFFER_EVENTS);
     let mode = mode.clone();
     let held = admission.clone();
     let data_model = data_model.map(|fill| fill.holding(admission.clone()));
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         // A client that leaves while the model is still being handed over
         // ends the start (dropped, it kills the worker before freeing the
         // slot), unless the worker still owes the data model.
@@ -152,7 +151,7 @@ pub fn process_streaming(
         }
     });
 
-    Box::pin(stream! {
+    WorkerStream::new(task.abort_handle(), stream! {
         let _admission = admission;
         while let Some((event, credit)) = rx.recv().await {
             yield event;
@@ -378,7 +377,7 @@ pub(crate) fn test_stream(
     initial_batch_size: usize,
     max_batch_size: usize,
     layer_slicing: bool,
-) -> Pin<Box<dyn Stream<Item = StreamEvent> + Send>> {
+) -> WorkerStream {
     let job = Job {
         kind: JobKind::Stream,
         query: if layer_slicing {

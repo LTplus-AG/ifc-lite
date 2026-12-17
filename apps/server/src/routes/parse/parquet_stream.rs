@@ -56,6 +56,7 @@ pub async fn parse_parquet_stream(
     State(state): State<AppState>,
     Query(query): Query<ParseQuery>,
     RawQuery(raw_query): RawQuery,
+    connection: crate::write_timeout::Connection,
     multipart: Option<Multipart>,
 ) -> Result<axum::response::Response, ApiError> {
     let tessellation_quality = query.resolved_tessellation_quality()?;
@@ -163,6 +164,7 @@ pub async fn parse_parquet_stream(
         Some(admission),
         Some(data_model),
     )
+    .on_connection(connection)
     .map(move |event: StreamEvent| live_state.handle_event(event));
 
     let boxed_stream: std::pin::Pin<

@@ -237,7 +237,7 @@ fn build_router(state: AppState) -> Router {
         .layer(CompressionLayer::new()) // Compress responses (gzip)
         .layer(TraceLayer::new_for_http())
         .layer(build_cors_layer(&config))
-        // Outermost: turn any panic that unwinds out of a request handler into a
+        // Turn any panic that unwinds out of a request handler into a
         // 500 instead of propagating. Combined with the `server-release` profile
         // (`panic = "unwind"`), this contains a malformed-IFC panic to the single
         // offending request rather than crashing the whole server. Requires the
@@ -247,6 +247,7 @@ fn build_router(state: AppState) -> Router {
         .layer(CatchPanicLayer::custom(
             middleware::error_envelope::panic_response,
         ))
+        .layer(axum::middleware::from_fn(write_timeout::serialize))
         .with_state(state)
 }
 
@@ -382,6 +383,7 @@ async fn serve() -> anyhow::Result<()> {
         listener,
         Duration::from_secs(config.stream_idle_timeout_secs),
     );
+    let app = app.into_make_service_with_connect_info::<write_timeout::LiveConnection>();
     axum::serve(listener, app)
         .await
         .context("server exited with an error")?;

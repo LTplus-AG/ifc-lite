@@ -28,6 +28,7 @@ pub mod parquet_optimized;
 pub mod parquet_replay_batches;
 pub mod processor;
 pub mod streaming;
+mod worker_stream;
 
 pub use data_model::{
     extract_data_model_with, DataModelEntities, DataModelExtraction, DataModelOptions,

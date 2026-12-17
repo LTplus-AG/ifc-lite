@@ -256,7 +256,7 @@ fn a_non_finite_float_crosses_in_an_event() {
 /// before use: an exec while a concurrently forked child still holds the
 /// write fd fails with "Text file busy" on Linux.
 #[cfg(unix)]
-fn stand_in(name: &str, body: &str) -> std::path::PathBuf {
+pub(crate) fn stand_in(name: &str, body: &str) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
     let path = std::env::temp_dir().join(format!("ifc-lite-stand-in-{}-{name}", std::process::id()));
     let script = format!("#!/bin/sh\n[ \"$1\" = \"--parse-worker\" ] || exit 0\n{body}\n");
@@ -305,7 +305,7 @@ fn stand_in_worker() -> Mode {
 }
 
 #[cfg(unix)]
-fn stream_job(kind: JobKind) -> Job {
+pub(crate) fn stream_job(kind: JobKind) -> Job {
     Job {
         kind,
         query: String::new(),

@@ -14,7 +14,7 @@ replica.
 | `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted bytes at once (models plus their parse limits); `0` is an explicit opt-out that disables the byte gate and the worker's cap |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 * WORKER_THREADS` | Requests allowed to wait for a slot before immediate 503 |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits before 503 |
-| `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress for this long; `0` disables |
+| `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection after this many seconds without socket write progress. `0` disables the idle timer. Live parse streams still enforce the rate limit below. |
 | `IFC_MEM_SHED_PCT` | `85` | RSS percentage of the budget above which new work is shed |
 | `IFC_METRICS_ENABLED` | off | Expose `GET /api/v1/metrics` (Prometheus text; behind the bearer token when one is set) |
 
@@ -118,10 +118,23 @@ data model is not cached. Raise `IFC_STREAM_IDLE_TIMEOUT_SECS` for models
 that need more.
 
 A stream reads its worker's output one frame at a time, as its client takes
-it, so a client that stops reading parks the worker at its pipe. A paused or
-trickling client so holds its slot, its charge and its worker until the
-connection has written nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` (600 s by
-default; `0` leaves it unbounded).
+it, so a client that stops reading parks the worker at its pipe. Live JSON
+and Parquet streams allow 30 seconds of blocked socket writes. Every 8 KiB
+written restores one second, up to 30 seconds. A trickle therefore cannot
+keep a slot indefinitely. Time spent producing events does not count.
+When the allowance runs out the server closes the connection and stops
+the worker, even if a Parquet data model is still pending. The slot and
+charge return once the worker has exited and outstanding writes have ended.
+The client sees a truncated stream and should check for `complete`.
+This bound also applies with `IFC_STREAM_IDLE_TIMEOUT_SECS=0`. A shorter
+idle timeout still runs from the start of the blocked write. The rate
+bound covers the final buffered bytes until the socket flush succeeds,
+even if the worker has exited and the response body has ended. For
+pipelined HTTP/1 requests, the next handler waits for that flush before
+it can start a worker or acquire admission. Each response therefore has
+its own deadline. A later keep-alive request cannot cancel an earlier
+background fill. Cache replays and other responses keep their usual
+idle timeout.
 
 While the server turns a frame into an event it holds copies of it (the
 frame, the decoded meshes, the JSON or base64 event, the SSE line), measured

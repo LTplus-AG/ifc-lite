@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/agent-tools/operations/georef-edit-fields.ts
++++ b/apps/viewer/src/lib/agent-tools/operations/georef-edit-fields.ts
+@@ -45,7 +45,7 @@
+   }
+   // Validate the whole batch before checking freshness.
+   for (const { key, oldValue } of expectations) {
+-    if (current?.[key] !== oldValue) return { kind: 'stale', message: 'The georeference value changed.' };
++    if ((current?.[key] ?? null) !== oldValue) return { kind: 'stale', message: 'The georeference value changed.' };
+   }
+   return null;
+ }

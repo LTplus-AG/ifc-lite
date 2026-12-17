@@ -73,7 +73,7 @@ describe('renderer-init-lifecycle', () => {
         let pixelRatio = 0;
         let aspect = 0;
         const lostCallbacks: Array<(info: DeviceLostInfo) => void> = [];
-        const canvas = { width: 300, height: 150 };
+        const canvas = { width: 300, height: 300 };
         const gpuDevice = { id: 'gpu' };
 
         const makeDevice = (tag: string, onInit?: () => void) => ({
@@ -242,7 +242,7 @@ describe('renderer-init-lifecycle', () => {
         };
 
         const unsub = subscribeRendererDeviceLost(host, (i) => { received.push(i); });
-        assert.deepEqual(received, [info]);
+        assert.deepEqual(received, [{ message: 'reset', reason: 'unknown' }]);
         assert.equal(listeners.size, 1);
         unsub();
         assert.equal(listeners.size, 0);

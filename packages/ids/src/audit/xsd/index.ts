@@ -20,6 +20,7 @@ import type {
   IDSSpecification,
   IFCVersion,
 } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import { isValidLexicalForXsType } from '../../constraints/xsd-lexical.js';
 import { isNameAuthored, isTitleAuthored } from '../../parser/authored-values.js';
@@ -86,12 +87,13 @@ export function runXsdAudit(doc: IDSDocument): IDSAuditIssue[] {
       const url = tokens[i + 1];
       if (ns === 'http://standards.buildingsmart.org/IDS') {
         if (!RECOGNISED_IDS_SCHEMA_URLS.includes(url)) {
+          const detail = { key: 'schemaLocationUnrecognised', url };
           issues.push({
             severity: 'error',
             code: 'E_XSD_SCHEMA_LOCATION',
-            message: `xsi:schemaLocation references "${url}", not a recognised IDS XSD`,
+            message: formatAuditMessage('schemaLocationUnrecognised', detail),
             path: 'schemaLocation',
-            detail: { url },
+            detail,
           });
         }
       }
@@ -111,28 +113,31 @@ export function runXsdAudit(doc: IDSDocument): IDSAuditIssue[] {
     issues.push({
       severity: 'warning',
       code: 'E_XSD_REQUIRED_ATTR',
-      message: 'IDS document is missing a non-empty <info><title> element',
+      message: formatAuditMessage('missingDocumentTitle'),
       path: 'info.title',
+      detail: { key: 'missingDocumentTitle' },
     });
   }
   if (doc.info.author && !INFO_AUTHOR_PATTERN.test(doc.info.author)) {
     // info/author's inline restriction: pattern value="[^@]+@[^\.]+\..+".
+    const detail = { key: 'invalidAuthorEmail', value: doc.info.author };
     issues.push({
       severity: 'error',
       code: 'E_XSD_PATTERN',
-      message: `info/author "${doc.info.author}" is not an e-mail address`,
+      message: formatAuditMessage('invalidAuthorEmail', detail),
       path: 'info.author',
-      detail: { value: doc.info.author },
+      detail,
     });
   }
   if (doc.info.date && !isValidLexicalForXsType(doc.info.date, 'xs:date')) {
     // info/date is typed xs:date (CCYY-MM-DD, optional timezone).
+    const detail = { key: 'invalidInfoDate', value: doc.info.date };
     issues.push({
       severity: 'error',
       code: 'E_XSD_PATTERN',
-      message: `info/date "${doc.info.date}" is not a valid xs:date`,
+      message: formatAuditMessage('invalidInfoDate', detail),
       path: 'info.date',
-      detail: { value: doc.info.date },
+      detail,
     });
   }
   if (doc.specifications.length === 0) {
@@ -141,8 +146,9 @@ export function runXsdAudit(doc: IDSDocument): IDSAuditIssue[] {
     issues.push({
       severity: 'error',
       code: 'E_XSD_STRUCTURE',
-      message: '<specifications> must contain at least one <specification>',
+      message: formatAuditMessage('noSpecifications'),
       path: 'specifications',
+      detail: { key: 'noSpecifications' },
     });
   }
   doc.specifications.forEach((spec, i) => auditSpecification(spec, i, issues));
@@ -165,26 +171,33 @@ function auditSpecification(
     issues.push({
       severity: 'error',
       code: 'E_XSD_REQUIRED_ATTR',
-      message: 'specification is missing a non-empty @name attribute',
+      message: formatAuditMessage('missingSpecName'),
       path: `${path}.name`,
+      detail: { key: 'missingSpecName' },
     });
   }
   if (!spec.ifcVersions || spec.ifcVersions.length === 0) {
     issues.push({
       severity: 'error',
       code: 'E_XSD_REQUIRED_ATTR',
-      message: 'specification is missing the @ifcVersion attribute',
+      message: formatAuditMessage('missingSpecIfcVersion'),
       path: `${path}.ifcVersion`,
+      detail: { key: 'missingSpecIfcVersion' },
     });
   } else {
     for (const v of spec.ifcVersions) {
       if (!ALLOWED_IFC_VERSIONS.includes(v)) {
+        const detail = {
+          key: 'invalidIfcVersion',
+          value: v,
+          allowed: ALLOWED_IFC_VERSIONS_TEXT,
+        };
         issues.push({
           severity: 'error',
           code: 'E_XSD_ENUM',
-          message: `@ifcVersion "${v}" is not in {${ALLOWED_IFC_VERSIONS_TEXT}}`,
+          message: formatAuditMessage('invalidIfcVersion', detail),
           path: `${path}.ifcVersion`,
-          detail: { value: v },
+          detail,
         });
       }
     }
@@ -196,12 +209,17 @@ function auditSpecification(
     const tokens = spec.ifcVersionRaw.split(/\s+/).filter((t) => t.length > 0);
     for (const t of tokens) {
       if (!isRecognisedIfcVersionToken(t)) {
+        const detail = {
+          key: 'invalidIfcVersionToken',
+          value: t,
+          allowed: ALLOWED_IFC_VERSIONS_TEXT,
+        };
         issues.push({
           severity: 'error',
           code: 'E_XSD_ENUM',
-          message: `@ifcVersion token "${t}" is not in {${ALLOWED_IFC_VERSIONS_TEXT}}`,
+          message: formatAuditMessage('invalidIfcVersionToken', detail),
           path: `${path}.ifcVersion`,
-          detail: { value: t },
+          detail,
         });
       }
     }
@@ -210,8 +228,9 @@ function auditSpecification(
     issues.push({
       severity: 'error',
       code: 'E_XSD_STRUCTURE',
-      message: 'specification has an empty <applicability> — at least one facet is required',
+      message: formatAuditMessage('emptyApplicability'),
       path: `${path}.applicability`,
+      detail: { key: 'emptyApplicability' },
     });
   }
   spec.applicability.facets.forEach((facet, fi) => {
@@ -232,8 +251,9 @@ function auditSpecification(
     issues.push({
       severity: 'warning',
       code: 'E_XSD_STRUCTURE',
-      message: 'specification has no <requirements>; matched entities will not be checked',
+      message: formatAuditMessage('noRequirements'),
       path: `${path}.requirements`,
+      detail: { key: 'noRequirements' },
     });
   }
   spec.requirements.forEach((req, ri) => {
@@ -247,12 +267,14 @@ function auditFacet(
   issues: IDSAuditIssue[]
 ): void {
   if (!APPLICABILITY_FACETS.has(facet.type)) {
+    const detail = { key: 'unknownFacetType', facetType: String(facet.type ?? '') };
     issues.push({
       severity: 'error',
       code: 'E_XSD_STRUCTURE',
-      message: `unknown facet type "${facet.type}"`,
+      message: formatAuditMessage('unknownFacetType', detail),
       path,
       facetType: facet.type,
+      detail,
     });
     return;
   }
@@ -310,13 +332,14 @@ function auditFacet(
     // question of whether the literal attribute value is even well-formed.
     const dt = facet.dataType.value ?? '';
     if (dt !== '' && !/^[A-Z]+$/.test(dt)) {
+      const detail = { key: 'dataTypeCase', value: dt };
       issues.push({
         severity: 'error',
         code: 'E_XSD_PATTERN',
-        message: `dataType "${dt}" does not match ids:upperCaseName ([A-Z]+) — must be all upper-case letters`,
+        message: formatAuditMessage('dataTypeCase', detail),
         path: `${path}.dataType`,
         facetType: facet.type,
-        detail: { value: dt },
+        detail,
       });
     }
   }
@@ -330,22 +353,26 @@ function checkConstraintRequired(
   facetType: FacetType
 ): void {
   if (!c) {
+    const detail = { key: 'fieldRequired', field };
     issues.push({
       severity: 'error',
       code: 'E_XSD_REQUIRED_ATTR',
-      message: `${field} is required`,
+      message: formatAuditMessage('fieldRequired', detail),
       path,
       facetType,
+      detail,
     });
     return;
   }
   if (c.type === 'simpleValue' && (!c.value || c.value.trim() === '')) {
+    const detail = { key: 'fieldNonEmpty', field };
     issues.push({
       severity: 'error',
       code: 'E_XSD_REQUIRED_ATTR',
-      message: `${field} must have a non-empty value`,
+      message: formatAuditMessage('fieldNonEmpty', detail),
       path,
       facetType,
+      detail,
     });
   }
 }

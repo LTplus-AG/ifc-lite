@@ -15,6 +15,7 @@
  * upstream evolves the IDS schema, regenerate this table from the XSD.
  */
 
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import {
   type ElementShape,
@@ -186,12 +187,13 @@ function walkFacet(
 function checkPartOfEntityCount(el: Element, path: string, issues: IDSAuditIssue[]): void {
   const entities = childElements(el).filter((c) => (c.localName ?? '').toLowerCase() === 'entity').length;
   if (entities === 1) return;
+  const detail = { key: 'partOfEntityCount', element: 'partOf', entities };
   issues.push({
     severity: 'error',
     code: 'E_XSD_STRUCTURE',
-    message: `<partOf> needs exactly one <entity> (IDS 1.1 preview reading of #379/#380), found ${entities}`,
+    message: formatAuditMessage('partOfEntityCount', detail),
     path,
-    detail: { element: 'partOf', entities },
+    detail,
   });
 }
 

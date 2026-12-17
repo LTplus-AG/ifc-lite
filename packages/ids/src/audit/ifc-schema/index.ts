@@ -32,6 +32,7 @@ import type {
   IDSSpecification,
   IFCVersion,
 } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue, IDSAuditOptions } from '../types.js';
 import { auditAttributeValueType } from './attribute-value.js';
 import { auditEntityRequirement } from './entity-requirement.js';
@@ -215,13 +216,14 @@ async function auditClassificationFacet(
     if (await isEntitySubtypeOf(version, entityName, root)) { ok = true; break; }
   }
   if (!ok) {
+    const detail = { key: 'entityCannotBeClassified', value: entityName, required: expected, version };
     issues.push({
       severity: 'error',
       code: 'E_IFC_PARTOF_ENTITY',
-      message: `applicability entity "${entityName}" cannot be classified in ${version} (must be a subtype of ${expected})`,
+      message: formatAuditMessage('entityCannotBeClassified', detail),
       path,
       facetType: 'classification',
-      detail: { value: entityName, required: expected, version },
+      detail,
     });
   }
 }
@@ -241,13 +243,14 @@ async function auditMaterialFacet(
   const expected = version === 'IFC2X3' ? 'IfcRoot' : 'IfcObjectDefinition';
   const ok = await isEntitySubtypeOf(version, entityName, expected);
   if (!ok) {
+    const detail = { key: 'entityCannotHaveMaterial', value: entityName, required: expected, version };
     issues.push({
       severity: 'error',
       code: 'E_IFC_PARTOF_ENTITY',
-      message: `applicability entity "${entityName}" cannot have a material in ${version} (must be a subtype of ${expected})`,
+      message: formatAuditMessage('entityCannotHaveMaterial', detail),
       path,
       facetType: 'material',
-      detail: { value: entityName, required: expected, version },
+      detail,
     });
   }
 }
@@ -272,13 +275,14 @@ async function auditAttributeFacet(
   if (!attrName) return;
 
   if (!chainHasAttribute(chain, attrName)) {
+    const detail = { key: 'attributeUnknownForEntity', attribute: attrName, entity: chain[0].name, version };
     issues.push({
       severity: 'error',
       code: 'E_IFC_ATTR_UNKNOWN_FOR_ENTITY',
-      message: `attribute "${attrName}" is not defined on ${chain[0].name} (${version})`,
+      message: formatAuditMessage('attributeUnknownForEntity', detail),
       path: `${path}.name`,
       facetType: 'attribute',
-      detail: { attribute: attrName, entity: chain[0].name, version },
+      detail,
     });
     return;
   }
@@ -300,13 +304,14 @@ async function auditAttributeFacet(
     meta.complexEntities.includes(e)
   );
   if (!allowsSimpleValue && isComplexHere) {
+    const detail = { key: 'attributeComplexValue', attribute: attrName, entity: entityUpper, version };
     issues.push({
       severity: 'error',
       code: 'E_IFC_ATTR_UNKNOWN_FOR_ENTITY',
-      message: `attribute "${attrName}" on ${entityUpper} is a complex/entity-typed attribute and cannot carry a simple <value> constraint (${version})`,
+      message: formatAuditMessage('attributeComplexValue', detail),
       path: `${path}.value`,
       facetType: 'attribute',
-      detail: { attribute: attrName, entity: entityUpper, version },
+      detail,
     });
   }
 }

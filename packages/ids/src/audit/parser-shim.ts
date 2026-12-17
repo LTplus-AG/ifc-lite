@@ -18,12 +18,16 @@
 
 import { IDSParseError, parseIDS, type ParseIDSOptions } from '../parser/xml-parser.js';
 import type { IDSDocument } from '../types.js';
-import type { IDSAuditIssue } from './types.js';
+import { formatAuditMessage } from './messages.js';
+import type { IDSAuditIssue, IDSAuditMessageKey } from './types.js';
 
 export interface PermissiveParseResult {
   document?: IDSDocument;
   issues: IDSAuditIssue[];
 }
+
+const INVALID_ROOT_RE = /^Invalid root element: expected "([^"]+)", got "([^"]*)"$/;
+const MISSING_FACET_CHILD_RE = /^(Entity|Attribute|Property) facet must have a (\w+) element$/;
 
 /**
  * Try to parse `xml`. On success, returns the document with no issues. On
@@ -42,37 +46,67 @@ export function permissiveParse(
   }
 }
 
+function makeParseIssue(
+  code: IDSAuditIssue['code'],
+  key: IDSAuditMessageKey,
+  params?: Record<string, string | number | undefined>
+): IDSAuditIssue {
+  const detail: Record<string, string | number | undefined> = params
+    ? { key, ...params }
+    : { key };
+  return {
+    severity: 'error',
+    code,
+    message: formatAuditMessage(key, detail),
+    path: '',
+    detail,
+  };
+}
+
 function parseErrorToIssue(err: unknown): IDSAuditIssue {
   if (err instanceof IDSParseError) {
-    const message = err.details
+    const combined = err.details
       ? `${err.message}: ${err.details}`
       : err.message;
     // Heuristic mapping — distinguish the few error sites in `parseIDS` so
-    // consumers can dispatch on `code`. The parser throws three families
-    // of errors, all surfaced as `IDSParseError`.
-    let code: IDSAuditIssue['code'] = 'E_PARSE_UNKNOWN';
-    if (
-      err.message.includes('Failed to parse IDS XML') ||
-      err.message.includes('Invalid XML format') ||
-      err.message.includes('No DOMParser')
-    ) {
-      code = 'E_PARSE_XML';
-    } else if (err.message.includes('Invalid root element')) {
-      code = 'E_PARSE_ROOT';
-    } else if (err.message.includes('facet')) {
-      code = 'E_PARSE_FACET';
+    // consumers can dispatch on `code` and localise via `detail.key`.
+    if (err.message.includes('Failed to parse IDS XML')) {
+      return err.details
+        ? makeParseIssue('E_PARSE_XML', 'parseXmlFailed', { reason: err.details })
+        : makeParseIssue('E_PARSE_XML', 'parseXmlFailedNoDetail');
     }
-    return {
-      severity: 'error',
-      code,
-      message,
-      path: '',
-    };
+    if (err.message.includes('Invalid XML format')) {
+      return err.details
+        ? makeParseIssue('E_PARSE_XML', 'parseXmlInvalid', { reason: err.details })
+        : makeParseIssue('E_PARSE_XML', 'parseXmlInvalidNoDetail');
+    }
+    if (err.message.includes('No DOMParser')) {
+      return makeParseIssue('E_PARSE_XML', 'parseNoDomParser', {
+        reason: err.details ?? '',
+      });
+    }
+    if (err.message.includes('Invalid root element')) {
+      const m = INVALID_ROOT_RE.exec(err.message);
+      if (m) {
+        return makeParseIssue('E_PARSE_ROOT', 'parseRootInvalid', {
+          expected: m[1],
+          actual: m[2],
+        });
+      }
+      return makeParseIssue('E_PARSE_ROOT', 'parseUnknown', { reason: combined });
+    }
+    if (err.message.includes('facet')) {
+      const m = MISSING_FACET_CHILD_RE.exec(err.message);
+      if (m) {
+        return makeParseIssue('E_PARSE_FACET', 'parseFacetMissingChild', {
+          facet: m[1],
+          child: m[2],
+        });
+      }
+      return makeParseIssue('E_PARSE_FACET', 'parseFacetError', { reason: combined });
+    }
+    return makeParseIssue('E_PARSE_UNKNOWN', 'parseUnknown', { reason: combined });
   }
-  return {
-    severity: 'error',
-    code: 'E_PARSE_UNKNOWN',
-    message: err instanceof Error ? err.message : String(err),
-    path: '',
-  };
+  const reason = err instanceof Error ? err.message : String(err);
+  return makeParseIssue('E_PARSE_UNKNOWN', 'parseUnknown', { reason });
 }

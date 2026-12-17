@@ -18,6 +18,7 @@
 
 import type { IfcSchemaVersion } from '@ifc-lite/data';
 import type { IDSEntityFacet } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 
 export type EntityResolver = (facet: IDSEntityFacet, version: IfcSchemaVersion) => Promise<string[]>;
@@ -29,13 +30,14 @@ export function auditEntityNameCase(facet: IDSEntityFacet, path: string, issues:
       : [];
   for (const name of names) {
     if (!name || name === name.toUpperCase()) continue;
+    const detail = { key: 'entityNameCase', value: name, expected: name.toUpperCase() };
     issues.push({
       severity: 'error',
       code: 'E_IFC_ENTITY_CASE',
-      message: `entity name "${name}" must be upper case ("${name.toUpperCase()}"); IDS entity names are case-sensitive`,
+      message: formatAuditMessage('entityNameCase', detail),
       path: `${path}.name`,
       facetType: 'entity',
-      detail: { value: name, expected: name.toUpperCase() },
+      detail,
     });
   }
 }
@@ -54,13 +56,19 @@ export async function auditEntityRequirement(
   if (applicable.length === 0 || required.length === 0) return;
   const admitted = new Set(required.map((name) => name.toUpperCase()));
   if (applicable.some((name) => admitted.has(name.toUpperCase()))) return;
+  const detail = {
+    key: 'entityRequirementImpossible',
+    required: preview(required),
+    applicable: preview(applicable),
+    version,
+  };
   issues.push({
     severity: 'error',
     code: 'E_IFC_ENTITY_IMPOSSIBLE',
-    message: `the required entity (${preview(required)}) is never one of the applicable entities (${preview(applicable)}) in ${version}, so every applicable element fails; IDS entity facets match the exact class, not subclasses`,
+    message: formatAuditMessage('entityRequirementImpossible', detail),
     path: `${path}.name`,
     facetType: 'entity',
-    detail: { required: preview(required), applicable: preview(applicable), version },
+    detail,
   });
 }
 

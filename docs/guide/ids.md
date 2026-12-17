@@ -240,13 +240,19 @@ const report = await validateIDS(idsDocument, accessor, modelInfo, { translator:
 Beyond validating models, the package can audit the IDS document itself for structural and semantic problems:
 
 ```typescript
-import { auditIDSDocument } from '@ifc-lite/ids';
+import { auditIDSDocument, createTranslationService } from '@ifc-lite/ids';
 
 // Takes the raw IDS XML (string or ArrayBuffer); parse errors become structured issues
 const auditReport = await auditIDSDocument(idsXml);
+
+// Localise audit messages via a locale code or a shared TranslationService
+const auditReportDe = await auditIDSDocument(idsXml, { locale: 'de' });
+const auditReportFr = await auditIDSDocument(idsXml, {
+  translator: createTranslationService('fr'),
+});
 ```
 
-Use `auditIDSStructure(idsDocument)` to audit an already-parsed document.
+Use `auditIDSStructure(idsDocument)` to audit an already-parsed document. Each returned `IDSAuditIssue` carries a stable `detail.key` (`IDSAuditMessageKey`) and every interpolated parameter in `detail` so callers can also render custom translations without parsing `message`.
 
 Against the vendored buildingSMART IDS corpus, the audit reports an error on
 all 27 `invalid-` cases and on none of the 307 pass and fail cases. Among

@@ -13,8 +13,16 @@
  * model conforms to a valid IDS).
  */
 
-import type { FacetType, IDSDocument, IFCVersion } from '../types.js';
+import type {
+  FacetType,
+  IDSDocument,
+  IFCVersion,
+  SupportedLocale,
+  TranslationService,
+} from '../types.js';
 import type { IDSPreviewFlags } from '../preview/types.js';
+
+export type { IDSAuditMessageKey } from '../translation/locales/audit-en.js';
 
 /** Severity buckets for audit issues. */
 export type IDSAuditSeverity = 'error' | 'warning' | 'info';
@@ -147,4 +155,14 @@ export interface IDSAuditOptions {
    * are a warning (#339). Default: IDS 1.0 rules only.
    */
   preview?: IDSPreviewFlags;
+  /**
+   * Locale for audit issue messages (`'en'`, `'de'`, `'fr'`, `'it'`, `'ru'`).
+   * Ignored when `translator` is also provided. Default `'en'`.
+   */
+  locale?: SupportedLocale;
+  /**
+   * Translation service used to localise `IDSAuditIssue.message` from
+   * `audit.<detail.key>` templates. Takes precedence over `locale`.
+   */
+  translator?: TranslationService;
 }

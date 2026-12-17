@@ -11,6 +11,7 @@
 
 import type { IfcPropertyInfo } from '@ifc-lite/data';
 import type { IDSConstraint } from '../../types.js';
+import { formatAuditMessage } from '../messages.js';
 import type { IDSAuditIssue } from '../types.js';
 import { isValidLexicalForXsType } from '../../constraints/xsd-lexical.js';
 
@@ -46,17 +47,20 @@ export function checkDataTypeMatch(
   // Upstream IDS-Audit-tool treats this as an error (Report 303 family)
   // — declaring a different dataType than the standard pset specifies is
   // an authoring mistake, not a stylistic warning.
+  const detail = {
+    key: 'propertyDataTypeMismatch',
+    pset: psetName,
+    expected,
+    actual: declared,
+    property: propName,
+  };
   issues.push({
     severity: 'error',
     code: 'W_IFC_DATATYPE_MISMATCH',
-    message: `${psetName}.${propName} is typed ${expected} in the standard, not ${declared}`,
+    message: formatAuditMessage('propertyDataTypeMismatch', detail),
     path: `${path}.dataType`,
     facetType: 'property',
-    detail: {
-      expected,
-      actual: declared,
-      property: propName,
-    },
+    detail,
   });
 }
 
@@ -111,13 +115,19 @@ export function checkRestrictionBase(
   }
   if (!inferred) return;
   if (!isXsTypeCompatible(inferred, backingType)) {
+    const detail = {
+      key: 'restrictionBaseMismatch',
+      inferred,
+      expected: backingType,
+      dataType,
+    };
     issues.push({
       severity: 'error',
       code: 'E_RESTRICTION_BASE_MISMATCH',
-      message: `xs:restriction base (${inferred}) is not compatible with dataType "${dataType}" (backing ${backingType})`,
+      message: formatAuditMessage('restrictionBaseMismatch', detail),
       path,
       facetType,
-      detail: { inferred, expected: backingType, dataType },
+      detail,
     });
   }
 }
@@ -139,13 +149,19 @@ export function checkSimpleValueLexical(
 ): void {
   if (c.type !== 'simpleValue' || c.value === '') return;
   if (isValidLexicalForXsType(c.value, backingType)) return;
+  const detail = {
+    key: 'simpleValueLexicalMismatch',
+    value: c.value,
+    base: backingType,
+    dataType,
+  };
   issues.push({
     severity: 'error',
     code: 'E_RESTRICTION_VALUE_MISMATCH',
-    message: `value "${c.value}" is not a valid ${backingType} literal, so it can never equal a ${dataType} value`,
+    message: formatAuditMessage('simpleValueLexicalMismatch', detail),
     path,
     facetType,
-    detail: { value: c.value, base: backingType, dataType },
+    detail,
   });
 }
 

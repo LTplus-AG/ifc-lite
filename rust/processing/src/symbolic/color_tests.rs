@@ -104,3 +104,35 @@ fn a_duplicate_id_styled_item_is_skipped_without_panicking_13659() {
         "duplicate IfcStyledItem id must index only the canonical record once"
     );
 }
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87FlwwL`): styled items must be ordered
+/// by the occurrence selected by the decoder's active index rather than always
+/// by the last scanned occurrence in the file.
+#[test]
+fn duplicate_styled_items_order_follows_active_index_occurrence_13690() {
+    const STEP: &str = concat!(
+        "#1=IFCSTYLEDITEM(#100,(#2),$);",
+        "#3=IFCSTYLEDITEM(#100,(#4),$);",
+        "#1=IFCSTYLEDITEM(#100,(#5),$);",
+    );
+    let content = STEP.as_bytes();
+    let mut scanner = ifc_lite_core::EntityScanner::new(content);
+    let (_, _, first_1_s, first_1_e) = scanner.next_entity().unwrap();
+    let (_, _, item_3_s, item_3_e) = scanner.next_entity().unwrap();
+    let (_, _, _last_1_s, _last_1_e) = scanner.next_entity().unwrap();
+
+    // Default last-wins index selects #3 then the second #1 -> [#4, #5].
+    assert_eq!(index(STEP).get(&100), Some(&vec![4, 5]));
+
+    // Custom index selecting the FIRST #1 before #3 -> [#2, #4].
+    let mut first_wins_index = ifc_lite_core::EntityIndex::default();
+    first_wins_index.insert(1, (first_1_s, first_1_e));
+    first_wins_index.insert(3, (item_3_s, item_3_e));
+    let mut decoder = EntityDecoder::with_index(content, first_wins_index);
+    let styled = build_styled_item_index(content, &mut decoder);
+    assert_eq!(
+        styled.get(&100),
+        Some(&vec![2, 4]),
+        "styled items must follow the file order of the index-selected occurrences"
+    );
+}

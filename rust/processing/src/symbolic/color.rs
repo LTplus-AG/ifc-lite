@@ -10,30 +10,41 @@ use std::collections::HashMap;
 // IfcStyledItem reverse index + colour resolution.
 // ────────────────────────────────────────────────────────────────────────────
 
+fn span_selected_by_decoder(
+    content: &[u8],
+    decoder: &mut EntityDecoder,
+    id: u32,
+    start: usize,
+    end: usize,
+) -> bool {
+    let Some(expected) = content.get(start..end) else {
+        return false;
+    };
+    decoder
+        .get_raw_bytes(id)
+        .is_some_and(|raw| std::ptr::eq(raw.as_ptr(), expected.as_ptr()) && raw.len() == expected.len())
+}
+
 pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecoder) -> HashMap<u32, Vec<u32>> {
-    // One scan finds both record kinds (PROCESSING-SYM-18). Decoding resolves
-    // each scanned id through `decode_by_id` at its final scanned position so
-    // overwritten wrappers/styled items are skipped and duplicates are indexed
-    // once in file order.
-    let mut assignments: Vec<u32> = Vec::new();
-    let mut last_assignment_pos: HashMap<u32, usize> = HashMap::new();
-    let mut styled_items: Vec<u32> = Vec::new();
-    let mut last_styled_pos: HashMap<u32, usize> = HashMap::new();
+    // One scan finds both record kinds (PROCESSING-SYM-18). Each scanned record
+    // is decoded only at the exact occurrence selected by `decoder`'s active
+    // index so overwritten records are skipped and surviving duplicates stay in
+    // the file order of the selected occurrences.
+    let mut assignments: Vec<(u32, usize, usize)> = Vec::new();
+    let mut styled_items: Vec<(u32, usize, usize)> = Vec::new();
     let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, _start, _end)) = scanner.next_entity() {
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
         if keyword_eq(type_name, "IFCPRESENTATIONSTYLEASSIGNMENT") {
-            last_assignment_pos.insert(id, assignments.len());
-            assignments.push(id);
+            assignments.push((id, start, end));
         } else if keyword_eq(type_name, "IFCSTYLEDITEM") {
-            last_styled_pos.insert(id, styled_items.len());
-            styled_items.push(id);
+            styled_items.push((id, start, end));
         }
     }
 
-    // Presentation-style-assignment wrapper map (canonical records only).
+    // Presentation-style-assignment wrapper map (active-index records only).
     let mut wrappers: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (pos, id) in assignments.into_iter().enumerate() {
-        if last_assignment_pos.get(&id).copied() != Some(pos) {
+    for (id, start, end) in assignments {
+        if !span_selected_by_decoder(content, decoder, id, start, end) {
             continue;
         }
         let Ok(entity) = decoder.decode_by_id(id) else { continue };
@@ -45,10 +56,10 @@ pub(super) fn build_styled_item_index(content: &[u8], decoder: &mut EntityDecode
         }
     }
 
-    // Item → style index, unwrapping canonical wrappers transparently.
+    // Item → style index, unwrapping active-index wrappers transparently.
     let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
-    for (pos, id) in styled_items.into_iter().enumerate() {
-        if last_styled_pos.get(&id).copied() != Some(pos) {
+    for (id, start, end) in styled_items {
+        if !span_selected_by_decoder(content, decoder, id, start, end) {
             continue;
         }
         let Ok(entity) = decoder.decode_by_id(id) else { continue };

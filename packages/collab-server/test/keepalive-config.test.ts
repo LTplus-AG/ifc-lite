@@ -7,10 +7,9 @@
  * the client's 30 s watchdog with margin (over 25 s), or one `setInterval`
  * would coerce to ~1 ms (0, negative, non-finite), refuses to start instead
  * of looking configured while connections drop (the ceiling came with #2793).
- * No test covered it.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startCollabServer, type CollabServerHandle } from '../src/server.js';
 import { MemoryPersistence } from '../src/persistence.js';
 
@@ -29,9 +28,15 @@ describe('startCollabServer keepaliveIntervalMs', () => {
     expect(handle.url).toMatch(/^ws:\/\//);
   });
 
-  it.each([25_001, 0, -1, Number.NaN])('refuses %d', async (ms) => {
-    // Keep any server that does start (a regression) so afterEach stops it.
-    const started = start(ms).then((h) => (handle = h));
-    await expect(started).rejects.toThrow(/keepaliveIntervalMs must be a finite number in \(0, 25000\]/);
+  it.each([25_001, 0, -1, Number.NaN])('refuses %d without leaving an expiry sweep (#13796)', async (ms) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      // Keep any server that does start (a regression) so afterEach stops it.
+      const started = start(ms).then((h) => (handle = h));
+      await expect(started).rejects.toThrow(/keepaliveIntervalMs must be a finite number in \(0, 25000\]/);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

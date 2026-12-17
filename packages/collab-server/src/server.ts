@@ -149,6 +149,8 @@ export interface CollabServerHandle {
 export async function startCollabServer(
   opts: StartCollabServerOptions = {},
 ): Promise<CollabServerHandle> {
+  // Reject invalid intervals before allocating the room manager and its expiry sweep.
+  const keepaliveIntervalMs = resolveKeepaliveMs(opts.keepaliveIntervalMs);
   const persistence = opts.persistence ?? new MemoryPersistence();
   const authenticate = opts.authenticate ?? allowAnonymousEditor;
   const roomManager = new RoomManager({
@@ -178,10 +180,6 @@ export async function startCollabServer(
   const authorizeRegistry = opts.authorizeRegistry === 'authenticate'
     ? opts.authenticate && makeRegistryAuthorizer(opts.authenticate)
     : opts.authorizeRegistry;
-  // Validate at STARTUP, not per connection: a throw inside the connection
-  // handler is swallowed by its own .catch, so a misconfigured server would
-  // come up healthy and only misbehave once someone connected.
-  const keepaliveIntervalMs = resolveKeepaliveMs(opts.keepaliveIntervalMs);
   const metricsToken = opts.metricsToken ?? process.env.COLLAB_METRICS_TOKEN;
   const metrics = opts.metrics ?? defaultMetrics;
   const peersGauge = metrics.gauge(

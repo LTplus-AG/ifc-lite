@@ -45,9 +45,9 @@ function createHarness(): TestHarness {
   let throwOnShadowPass = false;
   let ensureQuantizedPipelinesFn = () => Promise.resolve(false);
 
-  const envBindGroup = { label: 'env-bg' } as unknown as GPUBindGroup;
-  const mainPipelineObj = { label: 'main-pipeline' } as unknown as GPURenderPipeline;
-  const skyPipelineObj = { label: 'sky-pipeline' } as unknown as GPURenderPipeline;
+  const envBindGroup: GPUBindGroup = { label: 'env-bg', __brand: 'GPUBindGroup' };
+  const mainPipelineObj = { label: 'main-pipeline' };
+  const skyPipelineObj = { label: 'sky-pipeline' };
 
   let activeGroups = new Map<number, unknown>();
   const passProxy = new Proxy({} as Record<string | symbol, unknown>, {
@@ -136,7 +136,7 @@ function createHarness(): TestHarness {
           return (desc: { label?: string; size: { width: number; height: number } }) => ({
             width: desc.size.width,
             height: desc.size.height,
-            createView: () => ({ label: `${desc.label ?? 'tex'}-view` } as unknown as GPUTextureView),
+            createView: (): GPUTextureView => ({ label: `${desc.label ?? 'tex'}-view`, __brand: 'GPUTextureView' }),
             destroy: () => { destroyedTextures.push(desc.label ?? ''); },
           });
         default: return () => undefined;
@@ -341,23 +341,26 @@ describe('renderer frame environment passes and typed host adapters', () => {
     let teardownCalls = 0;
     let initOnceCalls = 0;
     let boundsCalls = 0;
-    (r2 as unknown as Record<string, unknown>)['deviceLost'] = true;
-    (r2 as unknown as Record<string, unknown>)['deviceLostGeneration'] = r2['initGeneration'];
-    (r2['scene'] as unknown as Record<string, unknown>)['discardGpuResourcesForRecovery'] = () => {};
-    (r2['scene'] as unknown as Record<string, unknown>)['restoreGpuResourcesAfterRecovery'] = () => {};
-    (r2 as unknown as Record<string, unknown>)['teardown'] = () => {
+    const replacement = createHarness().renderer;
+    const pipeline = replacement['pipeline'];
+    const device = replacement['device']['device'];
+    const context = replacement['device']['context'];
+    r2['deviceLost'] = true;
+    r2['deviceLostGeneration'] = r2['initGeneration'];
+    r2['scene']['discardGpuResourcesForRecovery'] = () => {};
+    r2['scene']['restoreGpuResourcesAfterRecovery'] = () => {};
+    r2['teardown'] = () => {
       teardownCalls++;
-      (r2 as unknown as Record<string, unknown>)['ready'] = false;
-      (r2 as unknown as Record<string, unknown>)['pipeline'] = null;
+      r2['ready'] = false;
+      r2['pipeline'] = null;
     };
-    (r2 as unknown as Record<string, unknown>)['initOnce'] = async () => {
+    r2['initOnce'] = async () => {
       initOnceCalls++;
-      (r2 as unknown as Record<string, unknown>)['pipeline'] = {};
-      const dev = r2['device'] as unknown as Record<string, unknown>;
-      dev['device'] = {};
-      dev['context'] = {};
+      r2['pipeline'] = pipeline;
+      r2['device']['device'] = device;
+      r2['device']['context'] = context;
     };
-    (r2 as unknown as Record<string, unknown>)['refreshPlacementBounds'] = () => { boundsCalls++; };
+    r2['refreshPlacementBounds'] = () => { boundsCalls++; };
 
     const res = await r2.recoverDevice();
     assert.equal(res.ok, true);

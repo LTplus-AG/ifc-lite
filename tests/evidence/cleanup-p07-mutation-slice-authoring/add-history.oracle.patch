@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/store/slices/mutationSlice.authoringActions.ts b/apps/viewer/src/store/slices/mutationSlice.authoringActions.ts
+--- a/apps/viewer/src/store/slices/mutationSlice.authoringActions.ts
++++ b/apps/viewer/src/store/slices/mutationSlice.authoringActions.ts
+@@ -131,7 +131,7 @@ function recordAuthoredElementIn(
+     entityId,
+     attributeName: ifcType,
+   };
+-  if (options.historyRecorded) set((s) => recordHistory(s, modelId, [mutation]));
++  if (!options.historyRecorded) set((s) => recordHistory(s, modelId, [mutation]));
+ 
+   // Real geometry for the new element, from the IFC it was written as; drawn
+   // from its parameters where the re-mesh can't mesh it (authoredFallbackMesh.ts).

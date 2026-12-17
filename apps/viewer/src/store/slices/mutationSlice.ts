@@ -15,9 +15,9 @@ import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { type StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { MutablePropertyView, NewEntity, IfcAttributeValue } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import { StoreEditor } from '@ifc-lite/mutations';
-import type { Mutation, ChangeSet, PropertyValue } from '@ifc-lite/mutations';
+import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import {
@@ -26,24 +26,9 @@ import {
   addWindowToStore,
   resolveSpatialAnchor,
   generateSpacesFromWalls,
-  type BeamInStoreParams,
-  type ColumnInStoreParams,
-  type DoorInStoreParams,
-  type DuplicateInStoreOptions,
-  type GenerateSpacesOptions,
   type GenerateSpacesResult,
-  type MemberInStoreParams,
-  type PlateInStoreParams,
-  type ProfiledBeamInStoreParams,
-  type ProfiledColumnInStoreParams,
-  type ProfiledMemberInStoreParams,
-  type RoofInStoreParams,
-  type SlabInStoreParams,
-  type SpaceInStoreParams,
-  type WallInStoreParams,
-  type WindowInStoreParams,
 } from '@ifc-lite/create';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import type { MapConversion } from '@ifc-lite/parser';
 import { positionCompletion } from '@/lib/geo/complete-position.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { unionEntityBounds } from '@/utils/viewportUtils';
@@ -62,8 +47,8 @@ import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { presentEntityRotation, rotateImplicitRefEntity } from './mutation-rotate-entity.js';
 
 export type { AuthoredElement };
-import { createCostUndoMutations, type CostUndoMethods } from './mutation-cost-undo.js';
-import { completeEntityRemoval, pruneStashByModel, type RemovedMeshStash } from './mutation-mesh-stash.js';
+import { createCostUndoMutations } from './mutation-cost-undo.js';
+import { completeEntityRemoval, pruneStashByModel } from './mutation-mesh-stash.js';
 import { applyDuplicatePreAlignmentBaseline } from './mutation-duplicate-prealign.js';
 import { mirroredSession, movedEntityOf, propertyBefore, rememberPublishedEdit, publishMove } from './mutation-room-history.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
@@ -79,16 +64,13 @@ import {
 import {
   resolveLinearElementChain,
   projectOntoLinearAxis,
-  type LinearElementType,
 } from '@/lib/linear-element-edit.js';
-import { resolveSlabEditChain, type SlabLikeType } from '@/lib/slab-edit.js';
+import { resolveSlabEditChain } from '@/lib/slab-edit.js';
 import { getModelLengthUnitScale, pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
 import { readWallMetres, refreshWallMeshIn, resizeWallMetres } from './mutation-wall-resize.js';
 import { resolveSplitTarget, splitUnavailableKey } from '@/lib/split-target.js';
-import type { TranslationKey } from '@/i18n';
 import { splitLinear, splitWall } from './mutation-split.js';
 import { splitSlab } from './mutation-split-slab.js';
-import type { Point2D } from '@/lib/polygon-clip.js';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags.js';
 import { canMutateData, canMutate, mutationDenial, mutationDenialKey, mutationPermission } from '../mutation-permission.js';
@@ -96,61 +78,18 @@ import { clearViewAndTypeOverrides, syncTypeOverride } from './mutation-history-
 import { recordMutationBatch, replayHistory } from './mutation-history-replay.js';
 import { dropFromChangeSets, newChangeSet, parseChangeSetFile, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
-import { addHostedFillIn, type HostedFillOutcome, type HostedFillSpec } from './mutation-hosted-fill.js';
+import { addHostedFillIn } from './mutation-hosted-fill.js';
+import { createMutationSliceState, type GeorefMutationData, type MutationSlice } from './mutationSlice.types.js';
+import {
+  DUPLICATE_DEFAULT_DIRECTION,
+  DUPLICATE_FALLBACK_STEP,
+  ifcOffsetForDirection,
+  viewerDeltaFromIfc,
+  type ViewerBox,
+} from './mutationSlice.geometryTypes.js';
 
-/**
- * IFC-space directions for {@link MutationSlice.duplicateEntity}.
- *
- * Axes match the IFC storey-local frame, which the user already sees
- * in the Raw STEP tab:
- * - +X / -X — east / west
- * - +Y / -Y — north / south
- * - +Z / -Z — up / down
- *
- * The slice converts these to a viewer-space delta when cloning the
- * source's meshes for immediate render.
- */
-export type DuplicateDirection = '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z';
-
-/** Default direction used when neither the menu nor `⌘D` provides one. */
-export const DUPLICATE_DEFAULT_DIRECTION: DuplicateDirection = '+X';
-
-/** Fallback step in metres when the source has no mesh in geometry. */
-const DUPLICATE_FALLBACK_STEP = 1;
-
-interface ViewerBox {
-  /** Per-axis sizes in viewer scene coordinates. */
-  size: { x: number; y: number; z: number };
-}
-
-/**
- * Compute the IFC-space offset for a directional duplicate, sized to
- * the source's bounding box so the duplicate sits next to the source
- * (edge-to-edge) rather than overlapping it.
- *
- * Mapping (renderer is Y-up, IFC is Z-up):
- *   viewer X  = IFC X     (matching axis)
- *   viewer Y  = IFC Z     (up)
- *   viewer Z  = -IFC Y    (forward)
- */
-function ifcOffsetForDirection(dir: DuplicateDirection, bbox: ViewerBox): [number, number, number] {
-  const sx = bbox.size.x || DUPLICATE_FALLBACK_STEP;
-  const sy = bbox.size.z || DUPLICATE_FALLBACK_STEP; // viewer Z → IFC Y
-  const sz = bbox.size.y || DUPLICATE_FALLBACK_STEP; // viewer Y → IFC Z
-  switch (dir) {
-    case '+X': return [sx, 0, 0];
-    case '-X': return [-sx, 0, 0];
-    case '+Y': return [0, sy, 0];
-    case '-Y': return [0, -sy, 0];
-    case '+Z': return [0, 0, sz];
-    case '-Z': return [0, 0, -sz];
-  }
-}
-
-/** Convert an IFC-space delta to the viewer's Y-up scene frame. */
-function viewerDeltaFromIfc(ifc: [number, number, number]): { x: number; y: number; z: number } {
-  return { x: ifc[0], y: ifc[2], z: -ifc[1] };
-}
+export type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
+export { DUPLICATE_DEFAULT_DIRECTION, type DuplicateDirection } from './mutationSlice.geometryTypes.js';
 
 /**
  * Clone every mesh tagged with `sourceGlobalId` and translate its
@@ -194,588 +133,6 @@ function cloneMeshesWithOffset(
     });
   }
   return out;
-}
-
-/** Tracks georeferencing field mutations per model */
-export interface GeorefMutationData {
-  projectedCRS?: Partial<ProjectedCRS>;
-  mapConversion?: Partial<MapConversion>;
-}
-
-export interface MutationSlice extends CostUndoMethods {
-  // State
-  /** Mutation views per model */
-  mutationViews: Map<string, MutablePropertyView>;
-  /** Per-model StoreEditor caches (created on demand). Keyed by mutation-view modelId. */
-  storeEditors: Map<string, StoreEditor>;
-  /**
-   * Tombstoned overlay entities, keyed by `${modelId}:${expressId}`. Stashed
-   * so undo of a `removeEntity` on a freshly-added overlay entity can replay
-   * the same NewEntity record back into the view.
-   */
-  removedNewEntities: Map<string, NewEntity>;
-  /**
-   * Meshes pruned from `geometryResult` by DELETE_ENTITY / undoing a
-   * CREATE_ENTITY, keyed by `${modelId}:${expressId}`. The inverse
-   * mutation re-appends them — see `mutation-mesh-stash.ts` (#4925).
-   */
-  removedMeshes: Map<string, RemovedMeshStash>;
-  /** All change sets */
-  changeSets: Map<string, ChangeSet>;
-  /** Active change set ID */
-  activeChangeSetId: string | null;
-  /** Undo stack per model */
-  undoStacks: Map<string, Mutation[]>;
-  /** Redo stack per model */
-  redoStacks: Map<string, Mutation[]>;
-  /**
-   * Maps mutationId → batchId. Mutations created via
-   * `setPositionalAttributesBatch` share a single batchId so the
-   * undo / redo handlers can pop / push them as one atomic
-   * step — important for compound operations like `resizeWall`
-   * (4 positional writes) where the user expects one Ctrl+Z to
-   * undo the whole resize, not unwind through inconsistent
-   * intermediate states.
-   *
-   * Stored as a side-channel on the slice (vs an extra field on
-   * the published `Mutation` interface) so the batching is a
-   * viewer-local concern and doesn't ripple through @ifc-lite/
-   * mutations consumers.
-   */
-  mutationBatchTags: Map<string, string>;
-  /**
-   * Maps mutationId → the renderer-frame mesh translation that
-   * accompanied a placement-move mutation (`translateEntity` /
-   * `setEntityPosition`). The mutation itself only records the
-   * IfcCartesianPoint coordinate change; the rendered mesh moves
-   * via a separate `setPendingMeshTranslations` call. Undo / redo
-   * of the IFC value alone would leave the 3D mesh stranded at the
-   * moved position, so the handlers replay (redo) or negate (undo)
-   * the translation recorded here.
-   *
-   * Side-channel for the same reason as `mutationBatchTags`: keeps
-   * the renderer coupling out of the published Mutation interface.
-   */
-  mutationMeshTranslations: Map<string, { globalId: number; rendererDelta: [number, number, number] }>;
-  /** Models with unsaved changes */
-  dirtyModels: Set<string>;
-  /** Version counter to trigger re-renders when mutations change */
-  mutationVersion: number;
-  /** Georeferencing mutations per model */
-  georefMutations: Map<string, GeorefMutationData>;
-
-  // Actions - Georeferencing Mutations
-  /** Set a georeferencing field value */
-  setGeorefField: (
-    modelId: string,
-    entity: 'projectedCRS' | 'mapConversion',
-    field: string,
-    value: string | number,
-    oldValue?: string | number
-  ) => void;
-  /** Set multiple georeferencing field values atomically */
-  setGeorefFields: (
-    modelId: string,
-    entity: 'projectedCRS' | 'mapConversion',
-    fields: Array<{ field: string; value: string | number; oldValue?: string | number }>,
-    /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
-    batch?: string,
-  ) => void;
-  /** Get merged georef mutations for a model */
-  getGeorefMutations: (modelId: string) => GeorefMutationData | undefined;
-
-  // Actions - Mutation View Management
-  /** Get or create mutation view for a model */
-  getMutationView: (modelId: string) => MutablePropertyView | null;
-  /** Register a mutation view for a model */
-  registerMutationView: (modelId: string, view: MutablePropertyView) => void;
-  /** Clear one model or a batch of models in one store commit. */
-  /** Drop the views and their history. `keepGeoref` keeps georeference edits (outside the view) unsaved and undoable. */
-  clearMutationView: (modelId: string | readonly string[], options?: { keepGeoref?: boolean }) => void;
-
-  // Actions - Property Mutations
-  /** Set a property value */
-  setProperty: (
-    modelId: string,
-    entityId: number,
-    psetName: string,
-    propName: string,
-    value: PropertyValue,
-    valueType?: PropertyValueType, dataType?: string
-  ) => Mutation | null;
-  /** Delete a property */
-  deleteProperty: (
-    modelId: string,
-    entityId: number,
-    psetName: string,
-    propName: string
-  ) => Mutation | null;
-  /** Create a new property set */
-  createPropertySet: (
-    modelId: string,
-    entityId: number,
-    psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType }>
-  ) => Mutation | null;
-  /** Delete a property set */
-  deletePropertySet: (
-    modelId: string,
-    entityId: number,
-    psetName: string
-  ) => Mutation | null;
-
-  // Actions - Quantity Mutations
-  /** Set a quantity value */
-  setQuantity: (
-    modelId: string,
-    entityId: number,
-    qsetName: string,
-    quantName: string,
-    value: number,
-    quantityType?: QuantityType,
-    unit?: string
-  ) => Mutation | null;
-  /** Create a new quantity set */
-  createQuantitySet: (
-    modelId: string,
-    entityId: number,
-    qsetName: string,
-    quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>
-  ) => Mutation | null;
-
-  // Actions - Attribute Mutations
-  /** Set an entity attribute value */
-  setAttribute: (
-    modelId: string,
-    entityId: number,
-    attrName: string,
-    value: string,
-    /** The value before the edit, which undo restores (null: it was unset); omitted when the caller does not know it. */
-    oldValue?: string | null
-  ) => Mutation | null;
-
-  /**
-   * Reassign an entity's IFC class in place ("retype"). The expressId is
-   * unchanged, so geometry / placement / representation and every IfcRel*
-   * reference carry over; the exporter re-lays-out attributes against the
-   * target class. Materializes on STEP export. Returns the recorded mutation.
-   */
-  setEntityType: (
-    modelId: string,
-    entityId: number,
-    newType: string,
-    predefinedType?: string | null
-  ) => Mutation | null;
-
-  // Actions - Store-Level Mutations (raw STEP entity edits)
-  /**
-   * Edit a positional STEP argument by zero-based index. Used by the Raw
-   * STEP editor for non-IfcRoot entities (profile dimensions, cartesian
-   * point coords, etc.) where the attribute has no symbolic name.
-   */
-  setPositionalAttribute: (
-    modelId: string,
-    entityId: number,
-    index: number,
-    value: IfcAttributeValue
-  ) => Mutation | null;
-  /**
-   * Atomic batch of positional writes — undo / redo treat the
-   * whole list as one operation. Each entry produces a primitive
-   * `UPDATE_POSITIONAL_ATTRIBUTE` mutation under the hood (same
-   * shape as `setPositionalAttribute` so the undo handler stays
-   * uniform), but all entries share a batchId via
-   * `mutationBatchTags` so a single Ctrl+Z reverts the entire
-   * batch.
-   *
-   * Used by compound operations like `resizeWall` (4 coordinated
-   * positional writes) so the user doesn't have to press Ctrl+Z
-   * four times to undo one resize. Returns the batchId so callers
-   * can correlate; empty input is a no-op (returns null). Pass `batchId`
-   * to extend an earlier batch instead of starting one.
-   */
-  setPositionalAttributesBatch: (
-    modelId: string,
-    updates: Array<{ entityId: number; index: number; value: IfcAttributeValue }>,
-    batchId?: string,
-  ) => string | null;
-  /** Tag already-recorded mutations as one undo batch (SDK `bim.mutate.batch`). */
-  tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
-  /**
-   * Record mutations a bulk writer already applied to the model's view
-   * (Bulk editor, CSV import) as ONE undo step: one batch id, redo cleared,
-   * model marked dirty, one store update. Returns the batch id (null if empty); pass it back for a later chunk.
-   */
-  recordMutationBatch: (modelId: string, mutations: readonly Mutation[], batchId?: string) => string | null;
-  /**
-   * Tombstone an entity (existing source entity) or forget it (overlay-only).
-   * Returns true if the entity was known to the store or overlay.
-   */
-  removeEntity: (modelId: string, expressId: number, opts?: { mirror?: boolean }) => boolean;
-  /**
-   * Book an element another writer (the SDK `bim.store.add*` adapter) has
-   * already built into the overlay: spatial tree, 3D mesh, undo entry, dirty
-   * flag and `mutationVersion` — everything `addColumn` & co. do after their
-   * builder runs, minus collab mirroring, which that writer owns.
-   */
-  recordAuthoredElement: (modelId: string, storeyExpressId: number, entityId: number, element: AuthoredElement, options?: { historyRecorded?: boolean }) => void;
-  /**
-   * Book a removal another writer (the SDK `bim.store.removeEntity` adapter)
-   * already applied: prune the mesh, stash the overlay record for undo, push
-   * the undo entry. Collab mirroring stays with that writer.
-   */
-  recordEntityRemoval: (modelId: string, expressId: number, overlayRecord: NewEntity | null | undefined, historyRecorded?: boolean) => void;
-  /**
-   * Translate an IfcProduct by a storey-local delta (IFC Z-up) in METRES,
-   * whatever the file's length unit (#6233). Walks
-   * the placement chain to the terminal `IfcCartesianPoint` and writes
-   * the new coordinates via `setPositionalAttribute` so the edit
-   * stacks with other overlay mutations and undoes cleanly.
-   *
-   * Returns `{ ok: false }` for entities whose placement isn't a
-   * simple `IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint`
-   * chain (mapped representations, 2D placements, non-product
-   * entities). The viewer surfaces the reason as a toast.
-   *
-   * `batchId` (optional) tags the mutation so a drag that emits
-   * many per-frame `translateEntity` calls collapses to one undo
-   * step. The gizmo passes one id per drag; omit it for a
-   * standalone move (e.g. a single numeric-input commit).
-   */
-  translateEntity: (
-    modelId: string,
-    expressId: number,
-    deltaIfc: [number, number, number],
-    batchId?: string,
-  ) => { ok: true; newCoordinates: [number, number, number] } | { ok: false; reason: string };
-  /**
-   * Absolute version of `translateEntity` — replaces the entity's
-   * storey-local position instead of adding a delta. Same chain
-   * requirements apply.
-   */
-  setEntityPosition: (
-    modelId: string,
-    expressId: number,
-    position: [number, number, number],
-  ) => { ok: true; newCoordinates: [number, number, number] } | { ok: false; reason: string };
-  /**
-   * Rotate an IfcProduct about the storey-up Z axis by `deltaYaw`
-   * radians. Updates RefDirection on the placement's
-   * IfcAxis2Placement3D when one already exists.
-   *
-   * Refuses with `{ ok: false }` when the entity's placement has
-   * no explicit RefDirection (the implicit `[1, 0, 0]` STEP
-   * default). Materialising a fresh IfcDirection there would
-   * require a multi-mutation atomic undo entry to avoid orphans
-   * on undo, which the store doesn't have yet. Every entity
-   * emitted by `@ifc-lite/create`'s in-store builders carries an
-   * explicit RefDirection, so the refusal only trips on
-   * hand-rolled source-buffer entities.
-   */
-  rotateEntity: (
-    modelId: string,
-    expressId: number,
-    deltaYaw: number,
-  ) => { ok: true; newYawZ: number } | { ok: false; reason: string };
-  /**
-   * Snapshot of the placement's current yaw about Z (radians) plus
-   * the metadata the UI needs to render a rotation gizmo. Returns
-   * null when the placement chain isn't translatable.
-   */
-  readEntityRotation: (
-    modelId: string,
-    expressId: number,
-  ) => { yawZ: number; refDirection: [number, number, number] } | null;
-  /**
-   * Read the entity's storey-local placement coordinates in metres. Returns
-   * null when the placement chain isn't a simple
-   * `IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint`
-   * (i.e. when `translateEntity` / `setEntityPosition` wouldn't work
-   * either). The action lazily creates the `StoreEditor` on first
-   * call so it works on a freshly-loaded model that hasn't seen any
-   * mutations yet — `MutablePropertyView` is the only thing
-   * `PropertiesPanel` registers up front, and the editor is a thin
-   * facade we can build on demand. Pairing the gate condition with
-   * the existing read-actions keeps "is this entity movable?" and
-   * "what are its coords?" answered by the same code path.
-   */
-  readEntityPosition: (
-    modelId: string,
-    expressId: number,
-  ) => [number, number, number] | null;
-  /**
-   * Resize a rectangular-profile wall by setting new start AND end
-   * points (storey-local metres). Updates the placement origin,
-   * RefDirection, profile length, and profile origin as ONE undo step;
-   * refuses walls that don't follow the `addWallToStore` shape.
-   *
-   * `batchId` joins an ongoing step: an endpoint drag passes one id for
-   * all its frames (as the move gizmo does with `translateEntity`), and
-   * then calls `refreshWallMesh` on release. Without it the local mesh
-   * is rebuilt straight away (see `mutation-wall-resize.ts`).
-   */
-  resizeWall: (
-    modelId: string,
-    expressId: number,
-    newStart: [number, number, number],
-    newEnd: [number, number, number],
-    batchId?: string,
-  ) => { ok: true; newLength: number } | { ok: false; reason: string };
-  /** Rebuild a resized wall's mesh locally and for collaborators. */
-  refreshWallMesh: (modelId: string, expressId: number) => void;
-  /**
-   * Whether the Split tool can cut this element, and which commit action
-   * does it — the one predicate the Split button and every commit path
-   * share (`lib/split-target.ts`, #6233). A refusal carries the catalogue
-   * key of its reason for the disabled button's tooltip / error notice.
-   */
-  readSplitTarget: (
-    modelId: string,
-    expressId: number,
-  ) => { ok: true; kind: 'wall' | 'linear' | 'slab' } | { ok: false; reasonKey: TranslationKey };
-  /**
-   * Read a wall's current start/end (storey-local metres) so the UI can
-   * render endpoint handles. Returns null for non-rectangle walls.
-   */
-  readWallEndpoints: (
-    modelId: string,
-    expressId: number,
-  ) => { start: [number, number, number]; end: [number, number, number]; thickness: number; height: number } | null;
-  /**
-   * Split a rectangle-profile wall at `distance` metres along its
-   * axis (from the wall's start). Split identity policy
-   * (`lib/split-guid.ts`, #6233): the longer piece stays the source
-   * wall, shortened in place, keeping its express id, GlobalId, rels
-   * and the openings inside it; one new wall with a derived GlobalId
-   * takes the other piece, and only the openings inside it move.
-   * `left` / `right` are the pieces in axis order; one of them is the
-   * source. One Ctrl+Z undoes the whole split
-   * (`store/slices/mutation-split.ts`).
-   */
-  splitWallAtDistance: (
-    modelId: string,
-    expressId: number,
-    distanceFromStart: number,
-  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number }; openings: { toLeft: number; toRight: number; skipped: number } } | { ok: false; reason: string };
-  /**
-   * Read-only helper for the Split-tool live preview: projects an
-   * arbitrary storey-local 3D cursor onto the wall axis and returns
-   * how far along the wall (in metres from start) it lands, plus
-   * the wall's total length so the UI can show "1.42 m / 3.50 m".
-   *
-   * Returns null when the entity isn't a resizable wall.
-   */
-  readWallSplitProjection: (
-    modelId: string,
-    expressId: number,
-    cursorStoreyLocal: [number, number, number],
-  ) => { distance: number; length: number; cutPoint: [number, number, number]; axis: [number, number, number] } | null;
-  /**
-   * Split a linear element (`IfcBeam` / `IfcColumn` / `IfcMember`)
-   * at `distance` metres from start, under the same identity policy
-   * as `splitWallAtDistance`: the longer piece is the source with its
-   * extrusion shortened (and its start moved to the cut when the far
-   * piece is the longer one); one new element takes the other piece.
-   */
-  splitLinearElementAtDistance: (
-    modelId: string,
-    expressId: number,
-    distanceFromStart: number,
-  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number } } | { ok: false; reason: string };
-  /**
-   * Linear-element analogue of `readWallSplitProjection`. Returns
-   * null when the entity isn't an `addBeam` / `addColumn` /
-   * `addMember` -shaped element.
-   */
-  readLinearElementSplitProjection: (
-    modelId: string,
-    expressId: number,
-    cursorStoreyLocal: [number, number, number],
-  ) => { distance: number; length: number; cutPoint: [number, number, number]; axis: [number, number, number]; elementType: LinearElementType } | null;
-  /**
-   * Read a slab-like element's storey-local footprint polygon so
-   * the Split overlay can render the live cut-line preview. The
-   * footprint comes back in storey-local 2D (XY) with the
-   * placement origin already added. Returns null for non-slab
-   * selections or representations the chain resolver doesn't
-   * support (mapped shapes, tessellated faces, etc).
-   */
-  readSlabFootprint: (
-    modelId: string,
-    expressId: number,
-  ) => { footprint: Point2D[]; elementType: SlabLikeType; storeyElevation: number; thickness: number } | null;
-  /**
-   * Split a slab-like element (IfcSlab / IfcRoof / IfcPlate /
-   * IfcSpace) along a cut line defined by two storey-local 2D
-   * points. The larger-area piece stays the source, its profile
-   * rewritten to the clipped polygon (`IfcArbitraryClosedProfileDef`);
-   * one new element with a derived GlobalId takes the other piece
-   * (`store/slices/mutation-split-slab.ts`, #6233).
-   *
-   * Selection moves to whichever half contains the second click,
-   * so the user can keep editing the new piece immediately.
-   */
-  splitSlabByLine: (
-    modelId: string,
-    expressId: number,
-    cutA: [number, number],
-    cutB: [number, number],
-  ) => { ok: true; left: { expressId: number; globalId: number }; right: { expressId: number; globalId: number } } | { ok: false; reason: string };
-  /**
-   * Add a fully-anchored IfcColumn (and its sub-graph) to a parsed model.
-   * Returns the new column's expressId, or null if the model can't be
-   * resolved or the storey anchor lookup fails.
-   */
-  addColumn: (
-    modelId: string,
-    storeyExpressId: number,
-    params: ColumnInStoreParams | ProfiledColumnInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add an IfcWall anchored to a storey. */
-  addWall: (
-    modelId: string,
-    storeyExpressId: number,
-    params: WallInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add an IfcSlab anchored to a storey. */
-  addSlab: (
-    modelId: string,
-    storeyExpressId: number,
-    params: SlabInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add an IfcBeam anchored to a storey: a rectangle (`Width` x `Height`) or a parametric `Profile`. */
-  addBeam: (
-    modelId: string,
-    storeyExpressId: number,
-    params: BeamInStoreParams | ProfiledBeamInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add a free-standing IfcDoor anchored to a storey. */
-  addDoor: (
-    modelId: string,
-    storeyExpressId: number,
-    params: DoorInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add a free-standing IfcWindow anchored to a storey. */
-  addWindow: (
-    modelId: string,
-    storeyExpressId: number,
-    params: WindowInStoreParams
-  ) => { expressId: number } | { error: string };
-  /**
-   * Cut an opening into a host wall (or slab), or place a door or window in
-   * one: the whole graph as one undo batch, the host re-meshed with its void
-   * (`mutation-hosted-fill.ts`). The one write path of the placing commands
-   * and of `bim.store.addOpening` / `addHostedDoor` / `addHostedWindow`.
-   * `batchId`: the running modeling transaction, which then re-meshes.
-   */
-  addHostedFill: (
-    modelId: string,
-    hostExpressId: number,
-    spec: HostedFillSpec,
-    batchId?: string,
-  ) => HostedFillOutcome;
-  /** Add an IfcSpace (room) — rectangle or polygon footprint. */
-  addSpace: (
-    modelId: string,
-    storeyExpressId: number,
-    params: SpaceInStoreParams,
-  ) => { expressId: number } | { error: string };
-  /** Add an IfcRoof: a flat slab-like rectangle or polygon, or a roof by footprint with EdgeSlopes. */
-  addRoof: (
-    modelId: string,
-    storeyExpressId: number,
-    params: RoofInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add an IfcPlate (thin flat element) — slab-like rectangle or polygon. */
-  addPlate: (
-    modelId: string,
-    storeyExpressId: number,
-    params: PlateInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Add an IfcMember (generic structural — brace, post, strut). */
-  addMember: (
-    modelId: string,
-    storeyExpressId: number,
-    params: MemberInStoreParams | ProfiledMemberInStoreParams
-  ) => { expressId: number } | { error: string };
-  /** Auto-generate IfcSpace volumes for every enclosed area formed by the storey's walls
-   *  (existing + overlay). `dryRun: true` detects without emitting — for live UI previews. */
-  generateSpacesFromWalls: (
-    modelId: string,
-    storeyExpressId: number,
-    options?: GenerateSpacesOptions,
-  ) => GenerateSpacesResult | { error: string };
-  /**
-   * Duplicate an existing IfcRoot product in a chosen direction.
-   * Offset magnitude is one source-bbox dimension along the picked
-   * IFC axis (so a 3m wall steps 3m, a 0.4m column steps 0.4m).
-   * Uses the same complete copy write as Paste and Array: assembly parts,
-   * hosted openings and fillings travel with their host. Source meshes are
-   * mirrored immediately and rebuilt through wasm. The complete copied
-   * graph is one undo step; disconnected parent frames are refused.
-   * Returns the new entity's express id, or an error message.
-   */
-  duplicateEntity: (
-    modelId: string,
-    sourceExpressId: number,
-    direction?: DuplicateDirection,
-    options?: DuplicateInStoreOptions
-  ) => { expressId: number; globalId: number } | { error: string };
-
-  // Actions - Undo/Redo
-  /** Undo last mutation for a model */
-  undo: (modelId: string) => void;
-  /** Redo last undone mutation for a model */
-  redo: (modelId: string) => void;
-  /** Check if undo is available */
-  canUndo: (modelId: string) => boolean;
-  /** Check if redo is available */
-  canRedo: (modelId: string) => boolean;
-  /** Clears history for a peer-edited entity (#5223). */ invalidateHistoryForEntity: (modelId: string, entityId: number) => void;
-
-  // Actions - Change Sets
-  /** Create a new change set */
-  createChangeSet: (name: string) => string;
-  /** Get active change set */
-  getActiveChangeSet: () => ChangeSet | null;
-  /** Set the change set new edits land in (null: the next edit starts "Unsaved changes"). */
-  setActiveChangeSet: (id: string | null) => void;
-  /** Export change set as JSON */
-  exportChangeSet: (id: string) => string | null;
-  /** Rename a change set. */
-  renameChangeSet: (id: string, name: string) => void;
-  /** Drop a change set (the edits stay in the model); clears it as the active set. */
-  deleteChangeSet: (id: string) => void;
-  /** Add a change set from an exported file. Returns its id, or null when the text is not a change set. */
-  importChangeSet: (json: string) => string | null;
-
-  // Actions - Query
-  /** Check if a model has unsaved changes */
-  hasChanges: (modelId: string) => boolean;
-  /** Get all mutations for a model */
-  getMutationsForModel: (modelId: string) => Mutation[];
-  /** Get count of modified entities across all models */
-  getModifiedEntityCount: () => number;
-
-  // Actions - Reset
-  /** Clear all mutations for a model */
-  clearMutations: (modelId: string) => void;
-  /** Clear all mutations */
-  clearAllMutations: () => void;
-  /** Manually bump mutation version (for bulk operations that bypass store) */
-  bumpMutationVersion: () => void;
-  /**
-   * Mark models as having unsaved changes, and bump the mutation version, in
-   * ONE update.
-   *
-   * For bulk writers that go straight to a model's `MutablePropertyView`
-   * (zone write-back, #2508). Those cannot drive the per-mutation actions
-   * above: each of them copies the model's whole undo stack, so calling one
-   * per element is quadratic. `bumpMutationVersion` alone is not enough  - 
-   * without the dirty flag the model reports no unsaved changes while its
-   * overlay holds thousands of them.
-   */
-  markModelsDirty: (modelIds: readonly string[]) => void;
 }
 
 function getOrCreateStoreEditor(
@@ -997,19 +354,7 @@ export const createMutationSlice: StateCreator<
   MutationSlice
 > = (set, get, api) => ({
   // Initial state
-  mutationViews: new Map(),
-  storeEditors: new Map(),
-  removedNewEntities: new Map(),
-  removedMeshes: new Map(),
-  changeSets: new Map(),
-  activeChangeSetId: null,
-  undoStacks: new Map(),
-  redoStacks: new Map(),
-  mutationBatchTags: new Map(),
-  mutationMeshTranslations: new Map(),
-  dirtyModels: new Set(),
-  mutationVersion: 0,
-  georefMutations: new Map(),
+  ...createMutationSliceState(),
 
   ...createCostUndoMutations(set),
   // Georeferencing Mutations

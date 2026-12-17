@@ -614,6 +614,12 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk vendors-main failed.\n(http://127.0.0.1:3000/static/css/vendors-main.css)',
   },
   {
+    // A query may hold any parenthesis; only the path must balance (#13983 review).
+    label: 'webpack ChunkLoadError whose loopback URL has an open parenthesis in its query (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed.\n(error: http://localhost:3000/7.js?v=()',
+  },
+  {
     label: 'mini-css-extract ChunkLoadError with its error type and a loopback URL (#13763)',
     type: 'ChunkLoadError',
     value: 'Loading CSS chunk 12 failed.\n(error: http://localhost:3000/static/css/12.css)',
@@ -1085,6 +1091,30 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
       value: `Loading CSS chunk 7 from ${lead}cdn.example.com/7.css, retry failed.\n(error: http://localhost/7.css)`,
     },
   ]),
+  // An array of URLs stringifies comma-joined, and `new URL()` folds the
+  // second into the first one's pathname, which still ends in the asset.
+  ...(['https://www.ifclite.com', '//cdn.example.com'] as const).flatMap((second) => [
+    {
+      label: `vite css preload of a loopback URL joined to ${second} (#13983 review)`,
+      type: 'Error',
+      value: `Unable to preload CSS for http://localhost:3000/app.css,${second}/app.css`,
+    },
+    {
+      label: `ChunkLoadError of a loopback URL joined to ${second} (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading chunk 7 failed.\n(error: http://localhost:3000/7.js,${second}/7.js)`,
+    },
+    {
+      label: `CSS ChunkLoadError of a loopback URL joined to ${second} (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading CSS chunk 7 failed.\n(error: http://localhost:3000/7.css,${second}/7.css)`,
+    },
+    {
+      label: `dynamic import failure of a loopback URL joined to ${second} (#13983 review)`,
+      type: 'TypeError',
+      value: `Failed to fetch dynamically imported module: http://localhost:3000/a.js,${second}/a.js`,
+    },
+  ]),
   {
     label: 'ChunkLoadError whose id holds a combining grapheme joiner (#13983 review)',
     type: 'ChunkLoadError',
@@ -1249,10 +1279,12 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     });
     assert.equal(scrubEvent(entry({})), null);
     assert.notEqual(scrubEvent(entry({ type: 'ModelError' })), null);
-    // A plain Error without posthog-js's `synthetic` flag still counts as one
-    // built from a string; only an explicit `synthetic: false` marks ours.
-    assert.equal(scrubEvent(entry({ type: 'Error' })), null);
+    // A plain Error counts as built from a string only when posthog-js says so;
+    // flagged real, or not flagged at all (a handled capture), it is ours.
+    assert.equal(scrubEvent(entry({ type: 'Error', mechanism: { handled: false, synthetic: true } })), null);
     assert.notEqual(scrubEvent(entry({ type: 'Error', mechanism: { handled: false, synthetic: false } })), null);
+    assert.notEqual(scrubEvent(entry({ type: 'Error' })), null);
+    assert.notEqual(scrubEvent(entry({ type: 'Error', mechanism: { handled: true } })), null);
   });
 
   it('drops an exception list only when every entry is noise, whichever arm matches it (#13983 review)', () => {

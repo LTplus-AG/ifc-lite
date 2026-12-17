@@ -211,11 +211,12 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // the PostHog timeout arm above. An application type such as `ModelError`, or
 // a fresh `TypeError(String(cause))`, that wraps the text keeps it. Group 2 is
 // the URL. For the #13763 arms it must also name the asset the loader fetches
-// (its pathname ends in that extension, so query and hash are free), and its
-// parentheses must balance: a real route segment like `/(auth)/` passes, while
-// a trailing `(note)` of ours, which leaves the URL ending `.js)(note`, does
-// not. Every URL arm, #13718's and the page URL included, needs an explicit
-// `http(s)://` authority and visible characters only (HTTP_AUTHORITY).
+// (its pathname ends in that extension, so query and hash are free), and the
+// parentheses before its query or hash must balance: a real route segment
+// like `/(auth)/` passes, while a trailing `(note)` of ours, which leaves the
+// URL ending `.js)(note`, does not. A query may hold any parenthesis
+// (`?v=(`). Every URL arm, #13718's and the page URL included, needs an
+// explicit `http(s)://` authority and visible characters only (HTTP_AUTHORITY).
 interface LoopbackChunkArm {
   readonly wording: RegExp;
   /** The error name the bare wording requires; absent for the #13718 arm. */
@@ -237,13 +238,15 @@ const INVISIBLE = '\\s\\p{C}\\p{Default_Ignorable_Code_Point}';
 // spaces or colons (`admin:reports`). So it may not swallow a line, a URL or
 // an earlier failure ahead of the one webpack wrote, its characters are
 // visible (no line break or control character), joined only by plain spaces,
-// and it never holds two adjacent slashes of either kind (`//`, `/\\`, which
-// a browser resolves as protocol-relative), an `http:` or `https:` word in any case (so no
-// URL, even a page-relative `https:host/x`) or runs across a ` failed.` that
-// ends a sentence. Every position but the last is guarded; none of these can
-// start at the last, which precedes ` failed.`.
+// and it never holds an EMBEDDED_URL or runs across a ` failed.` that ends a
+// sentence. Every position but the last is guarded; none of these can start
+// at the last, which precedes ` failed.`.
 const CHUNK_CHAR = `[^${INVISIBLE}]`;
-const CHUNK_GUARD = '(?![/\\\\][/\\\\]|\\b[Hh][Tt][Tt][Pp][Ss]?:| failed\\.[ \\n])';
+// The start of another URL: two adjacent slashes of either kind (`//`, `/\`,
+// which a browser resolves as protocol-relative) or an `http:` or `https:`
+// word in any case (even a page-relative `https:host/x`).
+const EMBEDDED_URL = '[/\\\\][/\\\\]|\\b[Hh][Tt][Tt][Pp][Ss]?:';
+const CHUNK_GUARD = `(?!${EMBEDDED_URL}| failed\\.[ \\n])`;
 const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
 
@@ -277,14 +280,15 @@ const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
 ];
 
 // A stringified error arrives with no type, or as a plain `Error` posthog-js
-// built from a string (`mechanism.synthetic` not false). A real
-// `new Error(String(cause))` is `synthetic: false` with our stack: an
-// application wrapper, kept like `ModelError`. Not posthog-js's
-// `UnhandledRejection` either: it wraps a non-Error reason in its own
-// sentence, and the loaders all reject with real Error objects anyway.
+// says it built from a string (`mechanism.synthetic: true`). Any other plain
+// `Error`, a real `new Error(String(cause))` with our stack, flagged
+// `synthetic: false` or not flagged at all (a handled capture), is an
+// application wrapper, kept like `ModelError`. The loaders' own errors arrive
+// bare, not prefixed. Not posthog-js's `UnhandledRejection` either: it wraps a
+// non-Error reason in its own sentence.
 const isStringifiedCarrier = (entry: unknown, type: unknown): boolean =>
   type === undefined
-  || (type === 'Error' && (entry as { mechanism?: { synthetic?: unknown } } | null)?.mechanism?.synthetic !== false);
+  || (type === 'Error' && (entry as { mechanism?: { synthetic?: unknown } } | null)?.mechanism?.synthetic === true);
 
 const hasBalancedParentheses = (text: string): boolean => {
   let depth = 0;
@@ -307,12 +311,17 @@ const HTTP_AUTHORITY = new RegExp(
   'u',
 );
 
+// `new URL()` folds a second URL joined on (`a.css,https://prod/a.css`, an
+// array's `toString()`) into the first one's pathname.
+const URL_IN_PATH = new RegExp(EMBEDDED_URL, 'u');
+
 const isLoopbackUrl = (raw: unknown, asset?: RegExp): boolean => {
   if (typeof raw !== 'string' || !HTTP_AUTHORITY.test(raw)) return false;
-  if (asset && !hasBalancedParentheses(raw)) return false;
+  if (asset && !hasBalancedParentheses(raw.split(/[?#]/, 1)[0])) return false;
   try {
     const url = new URL(raw);
-    return isLoopbackHostname(url.hostname) && (!asset || asset.test(url.pathname));
+    return isLoopbackHostname(url.hostname) && !URL_IN_PATH.test(url.pathname)
+      && (!asset || asset.test(url.pathname));
   } catch { /* swallow-ok: an unparseable URL is not a loopback chunk */
     return false;
   }

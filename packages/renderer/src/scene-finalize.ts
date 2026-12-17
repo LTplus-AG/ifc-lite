@@ -16,17 +16,17 @@ import type { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh } from './types.js';
 import type { PrecisionBucket } from './scene-bucket-routing.js';
-import { destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
+import { destroyGpuResources } from './scene-geometry.js';
 import { regroupStreamedBuckets, type FinalizeRegroup } from './scene-finalize-regroup.js';
 
 /** The scene state a finalize reads and swaps. */
 export type FinalizeScene = Pick<Scene,
   | 'buckets' | 'meshDataBucket' | 'activeBucketKey' | 'coldBuckets' | 'pendingBatchKeys' | 'streamedBucketKeys'
-  | 'bucketBaseKey' | 'resolveActiveBucket' | 'sharedFrame' | 'fragmentPieces' | 'streamWork' | 'lastDrawnFrame'
+  | 'bucketBaseKey' | 'resolveActiveBucket' | 'bucketFrame' | 'fragmentPieces' | 'streamWork' | 'lastDrawnFrame'
   | 'dropPartialCacheForBatch' | 'streamingFragments' | 'batchedMeshes' | 'bumpPickGeometryRevision'
   | 'rebuildAndPublishBatches' | 'createBatchedMesh' | 'ephemeralStreamingMode' | 'finishEphemeralStreaming'
   | 'compact' | 'snapshots' | 'instancePool' | 'hasStreamingFragments' | 'finalizeInProgress'
-  | 'streamingFragmentIndexBudget'
+  | 'limitStreamingFragments'
 >;
 
 function regroupStreamed(scene: FinalizeScene): FinalizeRegroup {
@@ -41,12 +41,7 @@ function regroupStreamed(scene: FinalizeScene): FinalizeRegroup {
     resolveActiveBucket: (base, md) => scene.resolveActiveBucket(base, md, scene.streamWork.topology ?? undefined),
     createBucket: (key) => ({ key, meshData: [], batchedMesh: null, vertexBytes: 0 }),
     beforeJoin: (bucket) => scene.fragmentPieces.recordBuilt(bucket),
-    freshFrameOrigin: (md) => {
-      const modelIndex = md.modelIndex ?? 0;
-      return topologySafeBatchOrigin([md], undefined,
-        scene.sharedFrame(modelIndex, [md]),
-        undefined, scene.streamWork.topology ?? undefined);
-    },
+    freshFrameOrigin: (md) => scene.bucketFrame(md, scene.streamWork.topology ?? undefined),
   });
 }
 
@@ -233,7 +228,7 @@ export function finalizeStreamingAsync(
         scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
         perfCount('render.finalize.batches', createdOwned.length);
         scene.finalizeInProgress = false;
-        scene.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+        scene.limitStreamingFragments(Number.POSITIVE_INFINITY);
         scene.streamWork.endFinalize(assembling); freeCodec();
         scene.snapshots.completeCapture(claimed, trace, span);
         trace?.end(span, { batches: createdOwned.length, chunks });

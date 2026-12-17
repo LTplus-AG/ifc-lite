@@ -4,8 +4,9 @@
 
 /**
  * Witness tests for the time-sliced streaming finalize (#13378): a chunk that
- * throws while building a replacement batch must reject the promise, put the
- * old drawables back, and clear the in-progress flag so later work proceeds.
+ * throws while building a replacement batch, first or later, must reject the
+ * promise, free what earlier chunks built, put the old drawables back, and
+ * clear the in-progress flag so later work proceeds.
  */
 
 import { describe, it } from 'node:test';
@@ -49,6 +50,50 @@ describe('Scene.finalizeStreamingAsync — chunk failure', () => {
     assert.deepEqual(scene.streamingFragments, [fragment]);
     assert.deepEqual(scene.batchedMeshes, [batch]);
     assert.equal(scene.buckets.get('keyS')?.batchedMesh, batch);
+  });
+
+  it('rolls back batches built in earlier chunks when a later chunk throws', async () => {
+    const scene = new Scene();
+    const destroyed = new Set<number>();
+    const tracked = (id: number): BatchedMesh => {
+      const buffer = { size: 0, destroy() { destroyed.add(id); } };
+      return { ...fakeBatch(id), vertexBuffer: buffer, indexBuffer: buffer } as unknown as BatchedMesh;
+    };
+    const previous = new Map<string, BatchedMesh>([['keyA', tracked(2)], ['keyB', tracked(3)]]);
+    for (const [key, batch] of previous) {
+      const md = { color: [1, 0, 0, 1], positions: new Float32Array(0), indices: new Uint32Array(0), expressId: batch.id } as unknown as MeshData;
+      scene.buckets.set(key, { key, meshData: [md], batchedMesh: batch, vertexBytes: 0 });
+      scene.streamedBucketKeys.add(key);
+    }
+    scene.bucketBaseKey = (md: MeshData) => (md.expressId === 2 ? 'keyA' : 'keyB');
+    scene.resolveActiveBucket = (baseKey: string) => baseKey;
+    const fragment = tracked(1);
+    scene.streamingFragments = [fragment];
+    scene.batchedMeshes = [...previous.values()];
+    // The first bucket builds in the synchronous chunk; a zero budget yields
+    // before the second, so its throw lands in a later macrotask.
+    let returned = false;
+    let built: BatchedMesh | null = null;
+    scene.createBatchedMesh = () => {
+      if (built) {
+        assert.ok(returned, 'the failing build must run in a later chunk');
+        throw new RangeError('createBuffer failed');
+      }
+      built = tracked(10);
+      return built;
+    };
+
+    const finalizing = scene.finalizeStreamingAsync(device, pipeline, 0);
+    returned = true;
+    await assert.rejects(finalizing, /createBuffer failed/);
+
+    assert.ok(built, 'the first chunk built a replacement batch');
+    assert.ok(destroyed.has(10), 'the batch built before the failure is freed');
+    assert.deepEqual([...destroyed], [10], 'the restored batches and fragment stay alive');
+    for (const [key, batch] of previous) assert.equal(scene.buckets.get(key)?.batchedMesh, batch);
+    assert.deepEqual(scene.streamingFragments, [fragment]);
+    assert.deepEqual(scene.batchedMeshes, [...previous.values()]);
+    assert.equal(scene.finalizeInProgress, false);
   });
 
   it('clears the in-progress flag when the synchronous preamble throws', async () => {

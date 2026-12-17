@@ -439,7 +439,7 @@ export class Scene {
   // ones a finalize re-groups and rebuilds (#5358).
   streamedBucketKeys: Set<string> = new Set();
   /** Indices the transient streaming-fragment pass may still draw; see limitStreamingFragments. */
-  streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+  private streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
   /** Topology verdicts and fragment runs of the current stream (finalize assembles from them). */
   readonly streamWork = new StreamAssembly();
 
@@ -1164,7 +1164,7 @@ export class Scene {
    * the model's own (`MODEL_FRAME`, arrival-independent) when they lie within its reach, else none (the first
    * batch's own frame becomes it, as before). Its translation added.
    */
-  sharedFrame(modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined {
+  private sharedFrame(modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined {
     const shared = this.sharedFrameOrigins.get(modelIndex);
     if (shared) return this.modelTranslations.frameOrigin(shared, modelIndex);
     const own = this.modelTranslations.frameOrigin(MODEL_FRAME, modelIndex)!;
@@ -1172,7 +1172,7 @@ export class Scene {
   }
 
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */
-  private bucketFrame(meshData: MeshData, topology: TopologyMemo): [number, number, number] | undefined {
+  bucketFrame(meshData: MeshData, topology?: TopologyMemo): [number, number, number] | undefined {
     const modelIndex = meshData.modelIndex ?? 0;
     return topologySafeBatchOrigin([meshData], undefined, this.sharedFrame(modelIndex, [meshData]), undefined, topology);
   }

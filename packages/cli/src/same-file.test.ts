@@ -43,6 +43,10 @@ it.each(['EACCES', 'EPERM'])('protects potential NTFS aliases when subdirectory 
     vi.mocked(mkdtempSync).mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }); });
     expect(isSameFile(a, b)).toBe(true);
   }
+  for (const [name, expected] of [['report', true], ['other.json', false]] as const) {
+    vi.mocked(mkdtempSync).mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }); });
+    expect(isSameFile(join(dir, 'report.'), join(dir, name))).toBe(expected);
+  }
   expect(readdirSync(dir)).toEqual([]);
 });
 
@@ -53,6 +57,7 @@ it('keeps distinct DOS extensions separate on a volume generating short names (#
   expect(isSameFile(map, model)).toBe(false);
   expect(isSameFile(join(dir, 'Longfilename.ifcxml'), join(dir, 'LONGFI~2.IFC'))).toBe(true);
   expect(isSameFile(join(dir, 'foo~1.glb'), join(dir, 'foo~1.lod1.json'))).toBe(false);
+  expect(isSameFile(join(dir, 'out~1.csv'), join(dir, 'out~2.csv'))).toBe(false);
 });
 
 it('resolves an existing case variant without writing to its directory (#13789)', () => {

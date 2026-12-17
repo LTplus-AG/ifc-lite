@@ -51,6 +51,20 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     rmSync(dir, { force: true, recursive: true });
   });
 
+  it('validates IFCX before accepting a byte-preserving IFC5 pass-through to the same file', async () => {
+    const bytes = '\uFEFF{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"wall"}]}\n';
+    writeFileSync(input, bytes);
+    for (const out of [input, linked]) {
+      await convertCommand([input, '--schema', 'IFC5', '--out', out]);
+      expect(readFileSync(input, 'utf8')).toBe(bytes);
+    }
+    await expect(convertCommand([input, '--schema', 'IFC4', '--out', linked])).rejects.toThrow('refused');
+    expect(readFileSync(input, 'utf8')).toBe(bytes);
+    writeFileSync(input, '{}');
+    await expect(convertCommand([input, '--schema', 'IFC5', '--out', linked])).rejects.toThrow('refused');
+    expect(stderr).toContain('Invalid IFCX');
+  });
+
   it('does not replace a model with a saved schedule spec', async () => {
     await expect(scheduleCommand([input, '--preset', 'door', '--save', linked])).rejects.toThrow('refused');
     expect(stderr).toContain('--save');

@@ -51,7 +51,7 @@ export function isSameFile(a: string, b: string): boolean {
 function mayGenerateAlias(long: string, short: string): boolean {
   const candidate = short.replace(/[. ]+$/, '');
   if (!/^[^.]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/.test(candidate)
-    || /^[a-z0-9_-]{1,8}(?:\.[a-z0-9_-]{1,3})?$/i.test(long)) return false;
+    || /^[a-z0-9_~-]{1,8}(?:\.[a-z0-9_~-]{1,3})?$/i.test(long)) return false;
   // The numeric suffix depends on siblings, but an ordinary ASCII
   // extension is always truncated to its first three characters.
   const name = long.replace(/[. ]+$/, '');
@@ -74,12 +74,11 @@ function equivalentNames(parent: string, first: string, second: string): boolean
     // ACLs can permit new files but deny the probe directory. Never
     // infer that DOS alias generation or trailing-name folding is off.
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EACCES' || code === 'EPERM') {
-      if (mayGenerateAlias(first, second) || mayGenerateAlias(second, first)
-        || /[. ]$/.test(first) || /[. ]$/.test(second)) return true;
-    }
+    if ((code === 'EACCES' || code === 'EPERM')
+      && (mayGenerateAlias(first, second) || mayGenerateAlias(second, first))) return true;
     if (code === 'ENOENT' || code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
-      return first.normalize('NFD').toUpperCase() === second.normalize('NFD').toUpperCase();
+      const folded = (name: string) => name.replace(/[. ]+$/, '').normalize('NFD').toUpperCase();
+      return folded(first) === folded(second);
     }
     return true;
   }

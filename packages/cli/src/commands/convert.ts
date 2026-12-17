@@ -9,7 +9,7 @@
  * Supports: IFC2X3, IFC4, IFC4X3, IFC5
  */
 
-import { guardOutputs } from '../same-file.js';
+import { guardOutputs, isSameFile } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
@@ -52,7 +52,6 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   const outPath = getFlag(args, '--out');
   if (!outPath) fatal('--out is required for convert command');
-  guardOutputs([filePath], { '--out': outPath });
 
   const jsonOutput = hasFlag(args, '--json');
   const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;
@@ -60,13 +59,16 @@ export async function convertCommand(args: string[]): Promise<void> {
   process.stderr.write(`Loading ${filePath}...\n`);
   const input = await readModelInput(filePath);
   const isIfcx = startsWithJsonObject(input.bytes);
+  const local = !filePath.startsWith('oci://');
+  const verbatim = isIfcx && targetSchemaVersion === 'IFC5';
+  if (local && !verbatim) guardOutputs([filePath], { '--out': outPath });
 
   let stepBytes = input.bytes;
   let sourceSchema: IfcSchemaVersion | undefined;
   let extraWarnings: string[] = [];
 
   if (isIfcx) {
-    if (targetSchemaVersion === 'IFC5') {
+    if (verbatim) {
       // Strictly validate UTF-8 (stripping optional BOM) and IFCX structure before saving verbatim.
       let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
       try {
@@ -85,7 +87,9 @@ export async function convertCommand(args: string[]): Promise<void> {
       if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !validNodes) {
         fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or valid data array.`);
       }
-      await writeFile(outPath, input.bytes);
+      // A validated IFCX pass-through already has the requested bytes. Do
+      // not truncate the original, including through another link (#13789).
+      if (!local || !isSameFile(filePath, outPath)) await writeFile(outPath, input.bytes);
       emitResult(outPath, 'IFC5', 'IFC5', input.bytes.byteLength, [], [], jsonOutput);
       return;
     }

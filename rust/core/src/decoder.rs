@@ -130,6 +130,10 @@ pub struct EntityDecoder<'a> {
     /// files, 0.001 for millimetre files, etc. Used to express absolute
     /// tolerances (e.g. curve-tessellation chord deviation) in file units.
     length_unit_scale_cache: Option<f64>,
+    /// True when `length_unit_scale_cache` / `plane_angle_to_radians_cache`
+    /// were explicitly provided by the caller via `seed_unit_scales`, so index
+    /// installation/replacement and override changes must not discard them.
+    unit_scales_seeded: bool,
     /// Smallest and largest declared geometric-context Precision in file units.
     /// Errors are cached too, so malformed input cannot trigger repeated scans.
     geometric_precision_cache: Option<std::result::Result<Option<(f64, f64)>, String>>,
@@ -194,6 +198,7 @@ impl<'a> EntityDecoder<'a> {
             plane_angle_to_radians_cache: None,
             project_id_cache: None,
             length_unit_scale_cache: None,
+            unit_scales_seeded: false,
             geometric_precision_cache: None,
             uniform_precision_cache: Default::default(),
             placement_transform_cache: FxHashMap::default(),

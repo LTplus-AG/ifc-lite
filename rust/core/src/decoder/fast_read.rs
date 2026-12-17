@@ -52,6 +52,9 @@ impl<'a> EntityDecoder<'a> {
     pub fn get_polyloop_point_ids_fast(&mut self, entity_id: u32) -> Option<Vec<u32>> {
         // IFCPOLYLOOP((#id1,#id2,#id3,...)); every item one reference, or the
         // whole loop is refused (D3).
+        if self.is_injected_override(entity_id) {
+            return self.get_polyloop_point_ids_override(entity_id);
+        }
         let mut point_ids = Vec::with_capacity(8); // Most faces have 3-8 vertices
         StepRecord::parse(self.get_raw_bytes(entity_id)?)?.ref_list_at(0, &mut point_ids)?;
         (!point_ids.is_empty()).then_some(point_ids)
@@ -62,6 +65,9 @@ impl<'a> EntityDecoder<'a> {
     /// Returns (x, y, z) as f64 tuple
     #[inline]
     pub fn get_cartesian_point_fast(&mut self, entity_id: u32) -> Option<(f64, f64, f64)> {
+        if self.is_injected_override(entity_id) {
+            return self.get_cartesian_point_override(entity_id);
+        }
         parse_cartesian_point_inline(self.get_raw_bytes(entity_id)?)
     }
 
@@ -70,6 +76,9 @@ impl<'a> EntityDecoder<'a> {
     /// Bypasses full entity decoding for BREP optimization
     #[inline]
     pub fn get_face_bound_fast(&mut self, entity_id: u32) -> Option<(u32, bool, bool)> {
+        if self.is_injected_override(entity_id) {
+            return self.get_face_bound_override(entity_id);
+        }
         let record = StepRecord::parse(self.get_raw_bytes(entity_id)?)?;
         // IFCFACEOUTERBOUND vs IFCFACEBOUND, under STEP's case-insensitive
         // keyword rule (#4497): a CamelCase `IfcFaceOuterBound` is an outer
@@ -81,6 +90,35 @@ impl<'a> EntityDecoder<'a> {
         // flips it.
         let (loop_id, orientation) = record.ref_and_enum()?;
         let orientation = orientation.is_none_or(|e| !e.eq_ignore_ascii_case(b"F"));
+        Some((loop_id, orientation, is_outer))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_polyloop_point_ids_override(&self, entity_id: u32) -> Option<Vec<u32>> {
+        let entity = self.cache.get(&entity_id)?;
+        let mut ids = Vec::new();
+        super::fast_buffers::extract_ref_list_entity(entity, &mut ids)?;
+        Some(ids)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_cartesian_point_override(&self, entity_id: u32) -> Option<(f64, f64, f64)> {
+        let entity = self.cache.get(&entity_id)?;
+        super::fast_buffers::extract_cartesian_point_entity(entity)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_face_bound_override(&self, entity_id: u32) -> Option<(u32, bool, bool)> {
+        let entity = self.cache.get(&entity_id)?;
+        let is_outer = entity.ifc_type == crate::IfcType::IfcFaceOuterBound;
+        let loop_id = entity.get_ref(0)?;
+        let orientation = match entity.get(1) {
+            Some(crate::AttributeValue::Enum(e)) => !e.eq_ignore_ascii_case("F"),
+            _ => true,
+        };
         Some((loop_id, orientation, is_outer))
     }
 }

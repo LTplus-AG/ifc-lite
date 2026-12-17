@@ -26,6 +26,9 @@ impl EntityDecoder<'_> {
     pub fn get_entity_ref_list_fast_into(&mut self, entity_id: u32, ids: &mut Vec<u32>) -> Option<()> {
         // Pattern: IFCTYPE((#id1,#id2,...)); or IFCTYPE((#id1,#id2,...),other);
         ids.clear();
+        if self.is_injected_override(entity_id) {
+            return self.get_entity_ref_list_override_into(entity_id, ids);
+        }
         ids.reserve(32);
         StepRecord::parse(self.get_raw_bytes(entity_id)?)?.ref_list_at(0, ids)?;
         if ids.is_empty() {
@@ -52,6 +55,9 @@ impl EntityDecoder<'_> {
         &mut self, entity_id: u32, coords: &mut Vec<(f64, f64, f64)>,
     ) -> Option<()> {
         coords.clear();
+        if self.has_injected_overrides() {
+            return self.get_polyloop_coords_with_overrides_into(entity_id, coords);
+        }
         // Builds the index once and refuses a span outside the content (#4697).
         let bytes = self.get_raw_bytes(entity_id)?;
         let index = self.entity_index.as_ref()?;
@@ -94,6 +100,126 @@ impl EntityDecoder<'_> {
             None
         }
     }
+
+    #[cold]
+    #[inline(never)]
+    fn get_entity_ref_list_override_into(
+        &self,
+        entity_id: u32,
+        ids: &mut Vec<u32>,
+    ) -> Option<()> {
+        let entity = self.cache.get(&entity_id)?;
+        extract_ref_list_entity(entity, ids)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_polyloop_coords_with_overrides_into(
+        &mut self,
+        entity_id: u32,
+        coords: &mut Vec<(f64, f64, f64)>,
+    ) -> Option<()> {
+        let mut point_ids = Vec::with_capacity(8);
+        if self.is_injected_override(entity_id) {
+            let entity = self.cache.get(&entity_id)?;
+            if entity.ifc_type != crate::IfcType::IfcPolyLoop {
+                return None;
+            }
+            extract_ref_list_entity(entity, &mut point_ids)?;
+        } else {
+            let bytes = self.get_raw_bytes(entity_id)?;
+            StepRecord::parse(bytes)?.ref_list_at(0, &mut point_ids)?;
+        }
+        if point_ids.iter().any(|&pid| !self.is_injected_override(pid)) {
+            self.build_index();
+        }
+        coords.reserve(point_ids.len());
+        for point_id in point_ids {
+            if let Some(&coord) = self.point_cache.get(&point_id) {
+                self.point_cache_hits += 1;
+                coords.push(coord);
+                continue;
+            }
+            let coord = if self.is_injected_override(point_id) {
+                self.cache
+                    .get(&point_id)
+                    .and_then(|entity| extract_cartesian_point_entity(entity))
+            } else {
+                let index = self.entity_index.as_ref()?;
+                match index
+                    .lookup(point_id)
+                    .and_then(|(start, end)| self.content.get(start..end))
+                    .and_then(parse_cartesian_point_inline)
+                {
+                    Some(c) => Some(c),
+                    None => {
+                        if let Some(sink) = self
+                            .sparse_misses
+                            .as_deref()
+                            .filter(|_| index.lookup(point_id).is_none())
+                        {
+                            sink.record_miss(point_id);
+                        }
+                        None
+                    }
+                }
+            };
+            let Some(coord) = coord else {
+                coords.clear();
+                return None;
+            };
+            self.point_cache_misses += 1;
+            self.point_cache.insert(point_id, coord);
+            coords.push(coord);
+        }
+        if coords.len() >= 3 {
+            Some(())
+        } else {
+            coords.clear();
+            None
+        }
+    }
+}
+
+pub(super) fn extract_cartesian_point_entity(
+    entity: &crate::DecodedEntity,
+) -> Option<(f64, f64, f64)> {
+    if entity.ifc_type != crate::IfcType::IfcCartesianPoint {
+        return None;
+    }
+    let coords = entity
+        .get(crate::slot::IfcCartesianPoint::COORDINATES.index())?
+        .as_list()?;
+    let x = coords.first()?.as_float().filter(|v| v.is_finite())?;
+    let y = coords.get(1)?.as_float().filter(|v| v.is_finite())?;
+    match coords.len() {
+        2 => Some((x, y, 0.0)),
+        3 => {
+            let z = coords.get(2)?.as_float().filter(|v| v.is_finite())?;
+            Some((x, y, z))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn extract_ref_list_entity(
+    entity: &crate::DecodedEntity,
+    ids: &mut Vec<u32>,
+) -> Option<()> {
+    ids.clear();
+    let list = entity.get(0)?.as_list()?;
+    if list.is_empty() {
+        return None;
+    }
+    ids.reserve(list.len());
+    for item in list {
+        let Some(id) = item.as_entity_ref() else {
+            ids.clear();
+            return None;
+        };
+        ids.push(id);
+    }
+    Some(())
 }
 
 impl EntityDecoder<'_> {

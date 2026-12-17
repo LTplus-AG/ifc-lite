@@ -65,9 +65,34 @@ impl EntityDecoder<'_> {
         sites.retain(|&id| self.record_is(id, "IFCSITE"));
         if sites.is_empty() {
             sites = crate::project_locator::scan_for_site_ids(self.content);
+            sites.retain(|&id| self.record_is(id, "IFCSITE"));
         }
         let placement = slot::IfcProduct::OBJECT_PLACEMENT.index();
-        sites.into_iter().filter_map(|id| self.decode_by_id(id).ok()?.get_ref(placement)).collect()
+        let mut placements = Vec::new();
+        for id in sites {
+            if self.is_injected_override(id) {
+                continue;
+            }
+            if let Ok(entity) = self.decode_by_id(id) {
+                if entity.ifc_type == crate::IfcType::IfcSite {
+                    if let Some(p) = entity.get_ref(placement) {
+                        placements.push(p);
+                    }
+                }
+            }
+        }
+        if let Some(prov) = self.cache_provenance.as_deref() {
+            for &id in &prov.injected_ids {
+                if let Some(entity) = self.cache.get(&id) {
+                    if entity.ifc_type == crate::IfcType::IfcSite {
+                        if let Some(p) = entity.get_ref(placement) {
+                            placements.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        placements
     }
 
     /// Whether the index holds `id` as a `keyword` record: the check that

@@ -141,8 +141,9 @@ impl EntityDecoder<'_> {
             && self.placement_transform_cache.is_empty()
             && self.linear_basis_cache.is_empty()
             && self.project_id_cache.is_none()
-            && self.length_unit_scale_cache.is_none()
-            && self.plane_angle_to_radians_cache.is_none()
+            && (self.unit_scales_seeded
+                || (self.length_unit_scale_cache.is_none()
+                    && self.plane_angle_to_radians_cache.is_none()))
             && self.styled_item_index.get().is_none()
             && self.representation_contexts.is_empty()
         {
@@ -166,8 +167,9 @@ impl EntityDecoder<'_> {
             && self.placement_transform_cache.is_empty()
             && self.linear_basis_cache.is_empty()
             && self.project_id_cache.is_none()
-            && self.length_unit_scale_cache.is_none()
-            && self.plane_angle_to_radians_cache.is_none()
+            && (self.unit_scales_seeded
+                || (self.length_unit_scale_cache.is_none()
+                    && self.plane_angle_to_radians_cache.is_none()))
             && self.styled_item_index.get().is_none()
             && self.representation_contexts.is_empty()
         {
@@ -191,8 +193,10 @@ impl EntityDecoder<'_> {
         self.placement_transform_cache.clear();
         self.linear_basis_cache.clear();
         self.project_id_cache = None;
-        self.length_unit_scale_cache = None;
-        self.plane_angle_to_radians_cache = None;
+        if !self.unit_scales_seeded {
+            self.length_unit_scale_cache = None;
+            self.plane_angle_to_radians_cache = None;
+        }
         self.styled_item_index = std::sync::OnceLock::new();
         self.clear_derived_state();
     }

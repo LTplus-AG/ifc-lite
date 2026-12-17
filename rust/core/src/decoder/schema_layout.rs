@@ -199,7 +199,10 @@ impl EntityDecoder<'_> {
                 if !is_override && !type_name.eq_ignore_ascii_case("IFCGRID") {
                     continue;
                 }
-                if index.lookup(id) != Some((start, end)) {
+                let Some(indexed) = index.lookup(id) else {
+                    continue;
+                };
+                if !span_matches_indexed_record(self.content, indexed, (start, end)) {
                     continue;
                 }
                 if is_override {
@@ -272,6 +275,29 @@ impl EntityDecoder<'_> {
         }
         owners
     }
+}
+
+/// True when `indexed` names the same single STEP record as `scanned`, allowing
+/// leading or trailing STEP whitespace and `/* ... */` comments (as stored by
+/// `SparseSource::install`) while rejecting distinct duplicate occurrences.
+fn span_matches_indexed_record(
+    content: &[u8],
+    indexed: (usize, usize),
+    scanned: (usize, usize),
+) -> bool {
+    if indexed == scanned {
+        return true;
+    }
+    let (idx_start, idx_end) = indexed;
+    let (start, end) = scanned;
+    idx_start <= start
+        && end <= idx_end
+        && content.get(idx_start..start).is_some_and(is_step_trivia)
+        && content.get(end..idx_end).is_some_and(is_step_trivia)
+}
+
+fn is_step_trivia(bytes: &[u8]) -> bool {
+    crate::parser::skip_step_trivia(bytes, 0) == Some(bytes.len())
 }
 
 #[cfg(test)]

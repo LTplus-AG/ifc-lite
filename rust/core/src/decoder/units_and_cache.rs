@@ -97,6 +97,7 @@ impl EntityDecoder<'_> {
         }
         self.length_unit_scale_cache = Some(length_unit_scale);
         self.plane_angle_to_radians_cache = Some(plane_angle_to_radians);
+        self.unit_scales_seeded = true;
     }
 
     /// Resolve entity reference (follow #ID)

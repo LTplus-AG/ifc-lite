@@ -1768,4 +1768,124 @@ fn grid_of_axis_follows_active_index_replacement_and_overrides_13690() {
     assert_eq!(with_override.grid_of_axis(2), None);
     assert_eq!(clean.grid_of_axis(2), Some(9));
     assert_eq!(clean.grid_of_axis(3), None);
+
+    // 6. Padded sparse spans (all six canonical STEP whitespace bytes including
+    // vertical tab 0x0B and form feed 0x0C, plus `/* ... */` comments as stored
+    // by `SparseSource::install`) still match their indexed `IfcGrid`.
+    for ws in [b' ', b'\t', b'\n', b'\r', 0x0b, 0x0c] {
+        let mut sparse = crate::SparseSource::new(
+            b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n".to_vec(),
+        );
+        let mut chunk = Vec::new();
+        chunk.push(ws);
+        chunk.extend_from_slice(b"/* lead */");
+        chunk.push(ws);
+        chunk.extend_from_slice(b"#9=IFCGRID('sparse',$,$,$,$,$,$,(#1),(),$);");
+        chunk.push(ws);
+        chunk.extend_from_slice(b"/* trail */");
+        chunk.push(ws);
+        sparse.install(&[(9, 0, chunk.len())], &chunk);
+        let sparse_bytes = sparse.bytes();
+        let mut sparse_dec =
+            EntityDecoder::with_sparse_index(sparse_bytes.as_slice(), sparse.index());
+        assert_eq!(
+            sparse_dec.grid_of_axis(1),
+            Some(9),
+            "padded sparse span with whitespace byte 0x{ws:02x} must match its indexed IfcGrid"
+        );
+    }
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fox5f`): explicitly seeded unit
+/// scales are caller inputs, not index-derived memos, and must survive hash,
+/// columnar, dense, and lazy index installation as well as override imports.
+#[test]
+fn seeded_unit_scales_survive_index_installation_and_overrides_13690() {
+    const NO_PROJECT: &str = concat!(
+        "DATA;\n",
+        "#1=IFCWALL();\n#2=IFCWALL();\n#3=IFCWALL();\n#4=IFCWALL();\n#5=IFCWALL();\n",
+    );
+    let angle = std::f64::consts::PI / 180.0;
+
+    // Hash index installation.
+    let mut d_hash = EntityDecoder::new(NO_PROJECT);
+    d_hash.seed_unit_scales(0.001, angle);
+    d_hash.set_entity_index(Arc::new(crate::build_entity_index(NO_PROJECT)));
+    assert_eq!(d_hash.length_unit_scale(), 0.001);
+    assert_eq!(d_hash.plane_angle_to_radians(), angle);
+
+    // Columnar index installation.
+    let mut d_col = EntityDecoder::new(NO_PROJECT);
+    d_col.seed_unit_scales(0.001, angle);
+    let col = Arc::new(crate::ColumnarEntityIndex::from_scan(NO_PROJECT.as_bytes()).unwrap());
+    d_col.set_columnar_index(Arc::clone(&col));
+    assert_eq!(d_col.length_unit_scale(), 0.001);
+    assert_eq!(d_col.plane_angle_to_radians(), angle);
+
+    // Dense index installation.
+    let mut d_dense = EntityDecoder::new(NO_PROJECT);
+    d_dense.seed_unit_scales(0.001, angle);
+    let dense =
+        Arc::new(crate::DenseEntityIndex::try_from_columns(col.ids(), col.starts(), col.lengths()).unwrap());
+    d_dense.set_dense_index(dense);
+    assert_eq!(d_dense.length_unit_scale(), 0.001);
+    assert_eq!(d_dense.plane_angle_to_radians(), angle);
+
+    // Lazy `build_index()` + override import/eviction.
+    let mut d_lazy = EntityDecoder::new(NO_PROJECT);
+    d_lazy.seed_unit_scales(0.001, angle);
+    assert_eq!(d_lazy.decode_by_id(1).unwrap().ifc_type, IfcType::IfcWall);
+    assert_eq!(d_lazy.length_unit_scale(), 0.001);
+    assert_eq!(d_lazy.plane_angle_to_radians(), angle);
+
+    let mut donor = EntityDecoder::new("#1=IFCBEAM();");
+    let mut overrides = FxHashMap::default();
+    overrides.insert(1, Arc::new(donor.decode_by_id(1).unwrap()));
+    d_lazy.inject_shared_cache(&overrides);
+    assert_eq!(d_lazy.length_unit_scale(), 0.001);
+    assert_eq!(d_lazy.plane_angle_to_radians(), angle);
+    d_lazy.clear_entity_cache();
+    assert_eq!(d_lazy.length_unit_scale(), 0.001);
+    assert_eq!(d_lazy.plane_angle_to_radians(), angle);
+}
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87FomdO`): `is_site_placement` must
+/// discover injected `IfcSite` overrides (even when the source id was a
+/// non-site or absent) and ignore source `IfcSite` records overridden by a
+/// non-site.
+#[test]
+fn is_site_placement_honors_injected_site_and_non_site_overrides_13690() {
+    // Source #1 is an IfcWall; injected #1 is an IfcSite with placement #2.
+    const WALL_SRC: &str = "DATA;\n#1=IFCWALL();\n#2=IFCLOCALPLACEMENT($,$);\n";
+    let mut site_donor =
+        EntityDecoder::new("#1=IFCSITE('s',$,$,$,$,#2,$,$,$,$,$,$,$,$);");
+    let site_override = Arc::new(site_donor.decode_by_id(1).unwrap());
+    let mut site_map = FxHashMap::default();
+    site_map.insert(1, site_override);
+
+    let mut dec = EntityDecoder::with_index(WALL_SRC, crate::build_entity_index(WALL_SRC));
+    assert!(!dec.is_site_placement(2));
+    dec.inject_shared_cache(&site_map);
+    assert_eq!(dec.decode_by_id(1).unwrap().ifc_type, IfcType::IfcSite);
+    assert!(
+        dec.is_site_placement(2),
+        "injected IfcSite replacing a source IfcWall must register placement #2"
+    );
+
+    // Reverse: source #1 is an IfcSite with placement #2; injected #1 is an IfcWall with placement #2.
+    const SITE_SRC: &str =
+        "DATA;\n#1=IFCSITE('s',$,$,$,$,#2,$,$,$,$,$,$,$,$);\n#2=IFCLOCALPLACEMENT($,$);\n";
+    let mut wall_donor = EntityDecoder::new("#1=IFCWALL('w',$,$,$,$,#2,$,$);");
+    let wall_override = Arc::new(wall_donor.decode_by_id(1).unwrap());
+    let mut wall_map = FxHashMap::default();
+    wall_map.insert(1, wall_override);
+
+    let mut rev = EntityDecoder::with_index(SITE_SRC, crate::build_entity_index(SITE_SRC));
+    assert!(rev.is_site_placement(2));
+    rev.inject_shared_cache(&wall_map);
+    assert_eq!(rev.decode_by_id(1).unwrap().ifc_type, IfcType::IfcWall);
+    assert!(
+        !rev.is_site_placement(2),
+        "injected IfcWall replacing a source IfcSite must not report #2 as a site placement"
+    );
 }

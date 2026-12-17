@@ -203,8 +203,10 @@ impl EntityDecoder<'_> {
         self.point_cache.clear();
         self.placement_transform_cache.clear();
         self.linear_basis_cache.clear();
-        self.length_unit_scale_cache = None;
-        self.plane_angle_to_radians_cache = None;
+        if !self.unit_scales_seeded {
+            self.length_unit_scale_cache = None;
+            self.plane_angle_to_radians_cache = None;
+        }
         self.project_id_cache = None;
         self.uniform_precision_cache = Default::default();
         self.styled_item_index = std::sync::OnceLock::new();

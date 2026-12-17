@@ -503,3 +503,69 @@ fn override_cache_import_and_eviction_invalidate_derived_memos_13690() {
     assert!(bundle_receiver.inject_source_cache(&canonical_cache));
     assert_eq!(bundle_receiver.get_placement_transform_cached(4), Some([3.0; 16]));
 }
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87FomZ6`): `get_polyloop_coords_cached`
+/// and `get_cartesian_point_fast` must honor injected `IfcCartesianPoint` and
+/// `IfcPolyLoop` overrides (both via `inject_shared_cache` and via
+/// `inject_source_cache`) and revert cleanly once overrides are evicted.
+#[test]
+fn polyloop_fast_reader_honors_injected_point_overrides_13690() {
+    let base_bytes = b"DATA;\
+#1=IFCCARTESIANPOINT((1.,2.,3.));\
+#2=IFCPOLYLOOP((#1,#1,#1));";
+    let mut pt_donor = EntityDecoder::new(b"DATA;#1=IFCCARTESIANPOINT((9.,8.,7.));");
+    let override_pt = Arc::new(pt_donor.decode_by_id(1).unwrap());
+    let mut pt_map = FxHashMap::default();
+    pt_map.insert(1, override_pt);
+
+    // Warm the point memo with source (1,2,3), then import override via `inject_source_cache`.
+    let mut donor = EntityDecoder::new(base_bytes);
+    donor.inject_shared_cache(&pt_map);
+    let transferred = donor.drain_source_cache();
+
+    let mut receiver = EntityDecoder::with_index(base_bytes, crate::build_entity_index(base_bytes));
+    assert_eq!(
+        receiver.get_polyloop_coords_cached(2).unwrap(),
+        vec![(1., 2., 3.); 3]
+    );
+    assert!(receiver.inject_source_cache(&transferred));
+    assert_eq!(
+        receiver.get_cartesian_point_fast(1),
+        Some((9., 8., 7.)),
+        "fast point reader must honor injected IfcCartesianPoint override"
+    );
+    assert_eq!(
+        receiver.get_polyloop_coords_cached(2).unwrap(),
+        vec![(9., 8., 7.); 3],
+        "polyloop reader must honor injected IfcCartesianPoint override"
+    );
+
+    // Evicting overrides reverts both readers to source (1,2,3).
+    receiver.clear_entity_cache();
+    assert_eq!(receiver.get_cartesian_point_fast(1), Some((1., 2., 3.)));
+    assert_eq!(
+        receiver.get_polyloop_coords_cached(2).unwrap(),
+        vec![(1., 2., 3.); 3]
+    );
+
+    // Non-point override replacing #1 must refuse the polyloop rather than falling back to source.
+    let mut wall_donor = EntityDecoder::new(b"DATA;#1=IFCWALL();");
+    let mut wall_map = FxHashMap::default();
+    wall_map.insert(1, Arc::new(wall_donor.decode_by_id(1).unwrap()));
+    receiver.inject_shared_cache(&wall_map);
+    assert_eq!(receiver.get_cartesian_point_fast(1), None);
+    assert_eq!(receiver.get_polyloop_coords_cached(2), None);
+
+    // Injected reference list with a non-reference item must return None and leave
+    // the caller's scratch buffer empty (never partial output).
+    let mut bad_face_donor = EntityDecoder::new(b"DATA;#3=IFCFACE((#10,$,#12));");
+    let mut bad_face_map = FxHashMap::default();
+    bad_face_map.insert(3, Arc::new(bad_face_donor.decode_by_id(3).unwrap()));
+    receiver.inject_shared_cache(&bad_face_map);
+    let mut scratch = vec![99u32];
+    assert_eq!(receiver.get_entity_ref_list_fast_into(3, &mut scratch), None);
+    assert!(
+        scratch.is_empty(),
+        "rejected injected ref list must clear caller scratch buffer"
+    );
+}

@@ -92,8 +92,9 @@ export class SafeCheckpointStore implements CheckpointStore {
     ctx: ToolContext,
   ) {
     this.pinned = pinAllowedRoots({ config: ctx.config, registry: ctx.registry });
-    // Surfaced by the first call that awaits it.
-    this.pinned.catch(() => {});
+    this.pinned.catch(() => {
+      // swallow-ok: observe early rejection until checkpoint operations await the original promise.
+    });
   }
 
   read(id: string): Promise<StoredCheckpoint | null> {

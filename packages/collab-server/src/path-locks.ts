@@ -112,7 +112,7 @@ export function harvestUpdatePaths(update: Uint8Array): string[] {
       let node: Y.AbstractType<unknown> | null = type as Y.AbstractType<unknown>;
       const basePath: string[] = [];
       while (node) {
-        const item = (node as unknown as { _item?: { parent?: unknown; parentSub?: string | null } })._item;
+        const item = node._item;
         if (!item) {
           // Top-level: find its name.
           const name = topLevelKeyOf(node, tmp);

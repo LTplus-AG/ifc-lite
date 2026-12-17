@@ -9,6 +9,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §1.
  */
 
+import { withFlavorDefaults, type WireFlavor } from './wire-flavor.js';
 import type { Flavor, FlavorExtension } from './types.js';
 import type { ValidationError, ValidationResult } from '../types.js';
 
@@ -24,8 +25,11 @@ export function validateFlavor(input: unknown): ValidationResult<Flavor> {
   if (!isPlainObject(input)) {
     return fail('', 'type_mismatch', 'Flavor must be a JSON object.');
   }
-  const obj = input;
+  if (!flavorFields(input, errors)) return { ok: false, errors };
+  return { ok: true, value: withFlavorDefaults(input) };
+}
 
+function flavorFields(obj: Record<string, unknown>, errors: ValidationError[]): obj is Record<string, unknown> & WireFlavor {
   if (obj.schemaVersion !== 1) {
     errors.push({
       path: 'schemaVersion',
@@ -70,26 +74,7 @@ export function validateFlavor(input: unknown): ValidationResult<Flavor> {
   if (obj.author !== undefined && !isPlainObject(obj.author)) {
     errors.push({ path: 'author', code: 'type_mismatch', message: 'author must be an object.' });
   }
-
-  if (errors.length > 0) return { ok: false, errors };
-  // Normalise: the optional-on-the-wire collections (`lenses`,
-  // `savedQueries`, `keybindings`, `layout`, `settings`) are REQUIRED
-  // on the `Flavor` type. Default them here so every validated flavor
-  // satisfies the type contract — `mergeFlavors` / `diffFlavors`
-  // dereference these fields directly and would otherwise crash on a
-  // schema-valid flavor that simply omitted them.
-  const flavor = obj as unknown as Flavor;
-  return {
-    ok: true,
-    value: {
-      ...flavor,
-      lenses: flavor.lenses ?? [],
-      savedQueries: flavor.savedQueries ?? [],
-      keybindings: flavor.keybindings ?? [],
-      layout: flavor.layout ?? { state: {} },
-      settings: flavor.settings ?? {},
-    },
-  };
+  return errors.length === 0;
 }
 
 function validateExtensions(errors: ValidationError[], raw: unknown): void {

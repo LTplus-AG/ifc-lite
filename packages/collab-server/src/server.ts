@@ -348,7 +348,7 @@ export async function startCollabServer(
             ws.close(1011, 'connection setup failed');
           }
         } catch {
-          // ignore close errors
+          // swallow-ok: setup failure was logged above and the peer may already be gone.
         }
       });
     });

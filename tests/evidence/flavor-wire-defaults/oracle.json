@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Discard explicitly supplied settings when normalizing an otherwise minimal flavor (#13375).",
+  "key": "packages/extensions/src/flavor/wire-flavor.ts",
+  "mutation": "tests/evidence/flavor-wire-defaults/settings.oracle.patch",
+  "test": "packages/extensions/src/flavor/flavor.test.ts"
+}

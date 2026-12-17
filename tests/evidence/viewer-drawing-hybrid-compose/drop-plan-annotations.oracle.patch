@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/hooks/drawingHybridCompose.ts
++++ b/apps/viewer/src/hooks/drawingHybridCompose.ts
+@@ -101,7 +101,7 @@ export function composeHybridDrawing({
+   for (const line of annotationCulled) {
+     if (line.entityId === undefined) continue;
+     const globalId = toGlobal(line.entityId);
+-    if (!cutEntityIds.has(globalId)) continue;
++    if (!annotationInPlan(line) && !cutEntityIds.has(globalId)) continue;
+     authoredLocalIds.add(line.entityId);
+     entitiesWithRelevantSymbols.add(globalId);
+     relevantSymbolicLines.push(globalId === line.entityId ? line : { ...line, entityId: globalId });

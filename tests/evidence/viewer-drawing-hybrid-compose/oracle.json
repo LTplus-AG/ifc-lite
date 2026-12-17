@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping annotationInPlan(line) in composeHybridDrawing drops curve-only IfcAnnotation lines from plans, failing useDrawingGeneration.annotations.test.tsx (#13379).",
+  "key": "apps/viewer/src/hooks/drawingHybridCompose.ts",
+  "mutation": "tests/evidence/viewer-drawing-hybrid-compose/drop-plan-annotations.oracle.patch",
+  "test": "apps/viewer/src/hooks/useDrawingGeneration.annotations.test.tsx"
+}

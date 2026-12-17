@@ -6,8 +6,8 @@
 
 use super::curve_walk::{CurveWalk, SEAM_EPS};
 use super::SurfaceOfLinearExtrusionProcessor;
-use crate::{Error, Point2, Result};
-use ifc_lite_core::{slot, EntityDecoder, IfcType};
+use crate::{Error, Point2, ProfileProcessor, Result, TessellationQuality};
+use ifc_lite_core::{slot, EntityDecoder, IfcSchema, IfcType};
 
 impl SurfaceOfLinearExtrusionProcessor {
     /// Longest nested-curve chain the profile sampler will follow. See
@@ -18,23 +18,43 @@ impl SurfaceOfLinearExtrusionProcessor {
         profile_id: u32,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        let mut walk = CurveWalk::new();
-        Self::profile_curve_points_guarded(profile_id, decoder, &mut walk)
+        Self::sample_profile(profile_id, decoder, TessellationQuality::Medium)
     }
 
-    fn profile_curve_points_guarded(
+    pub(super) fn sample_profile(
         profile_id: u32,
         decoder: &mut EntityDecoder,
-        walk: &mut CurveWalk,
+        quality: TessellationQuality,
     ) -> Result<Vec<Point2<f64>>> {
         let profile = decoder.decode_by_id(profile_id)?;
 
-        // SweptCurve can refer to either profile family. Preserve the
-        // existing missing-curve diagnostic for other records.
-        let curve_slot = if profile.ifc_type.is_subtype_of(IfcType::IfcArbitraryOpenProfileDef) {
+        // Only arbitrary profiles store a curve at slot 2. For parametric
+        // profiles it is the local placement, applied by ProfileProcessor.
+        let kind = profile.ifc_type;
+        let curve_slot = if kind.is_subtype_of(IfcType::IfcArbitraryOpenProfileDef) {
             slot::IfcArbitraryOpenProfileDef::CURVE
-        } else {
+        } else if kind.is_subtype_of(IfcType::IfcArbitraryClosedProfileDef) {
             slot::IfcArbitraryClosedProfileDef::OUTER_CURVE
+        } else {
+            let unsupported = || Error::geometry(format!("Unsupported SweptCurve profile {kind}"));
+            if !kind.is_subtype_of(IfcType::IfcParameterizedProfileDef)
+                || profile.enum_at(slot::IfcProfileDef::PROFILE_TYPE) != Some("CURVE")
+            {
+                return Err(unsupported());
+            }
+            let outline = ProfileProcessor::new(IfcSchema::new()).process(&profile, decoder, quality)?;
+            // A strip represents one boundary. Never drop an inner ring.
+            if !outline.holes.is_empty() {
+                return Err(unsupported());
+            }
+            let mut points = outline.outer;
+            // The strip emitter joins consecutive pairs only.
+            if let Some(first) = points.first().copied() {
+                if points.last() != Some(&first) {
+                    points.push(first);
+                }
+            }
+            return Ok(points);
         };
         let curve_attr = profile
             .attr(curve_slot.index())
@@ -44,7 +64,7 @@ impl SurfaceOfLinearExtrusionProcessor {
             .as_entity_ref()
             .ok_or_else(|| Error::geometry("Expected entity reference for curve".to_string()))?;
 
-        Self::curve_points_guarded(curve_id, decoder, 0, walk)
+        Self::curve_points_guarded(curve_id, decoder, 0, &mut CurveWalk::new())
     }
 
     /// Sample a CURVE (not a profile) into 2D points.
@@ -190,7 +210,10 @@ impl SurfaceOfLinearExtrusionProcessor {
             // and a forward one were indistinguishable.
             let same_sense = segment
                 .logical_at(slot::IfcCompositeCurveSegment::SAME_SENSE.index())
-                .unwrap_or(true);
+                .ok_or_else(|| {
+                    let _counted = decoder.refuse_malformed(segment.id);
+                    Error::geometry(format!("Invalid SameSense on IfcCompositeCurveSegment #{seg_id}"))
+                })?;
 
             // The ParentCurve is a CURVE, not a profile. Routing it through the
             // profile entry point read its attribute 2 as "the curve" and

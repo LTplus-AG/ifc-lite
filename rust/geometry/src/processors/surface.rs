@@ -35,18 +35,19 @@ impl SurfaceOfLinearExtrusionProcessor {
         &self,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
+        quality: TessellationQuality,
         rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<plan::LinearExtrusionSurfacePlan> {
-        plan::lower(entity, decoder, rtc_file_units)
+        plan::lower(entity, decoder, quality, rtc_file_units)
     }
 }
 
 impl GeometryProcessor for SurfaceOfLinearExtrusionProcessor {
     fn lower_owned(&self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
-        _quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
+        quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        Some(self.lower(entity, decoder, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::LinearExtrusionSurface(plan))))
+        Some(self.lower(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::LinearExtrusionSurface(plan))))
     }
 
     fn process(
@@ -54,9 +55,9 @@ impl GeometryProcessor for SurfaceOfLinearExtrusionProcessor {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
         _schema: &IfcSchema,
-        _quality: TessellationQuality,
+        quality: TessellationQuality,
     ) -> Result<Mesh> {
-        Self::process_rebased(entity, decoder, None)
+        Self::process_rebased(entity, decoder, quality, None)
     }
 
     /// Rebase by `rtc_file_units` in f64, after Position and before the f32
@@ -67,10 +68,10 @@ impl GeometryProcessor for SurfaceOfLinearExtrusionProcessor {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
         _schema: &IfcSchema,
-        _quality: TessellationQuality,
+        quality: TessellationQuality,
         rtc_file_units: (f64, f64, f64),
     ) -> Option<Result<Mesh>> {
-        Some(Self::process_rebased(entity, decoder, Some(rtc_file_units)))
+        Some(Self::process_rebased(entity, decoder, quality, Some(rtc_file_units)))
     }
 
     fn supported_types(&self) -> Vec<IfcType> {
@@ -109,9 +110,10 @@ impl SurfaceOfLinearExtrusionProcessor {
     fn process_rebased(
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
+        quality: TessellationQuality,
         rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Mesh> {
-        Ok(Self::new().lower(entity, decoder, rtc_file_units)?.evaluate())
+        Ok(Self::new().lower(entity, decoder, quality, rtc_file_units)?.evaluate())
     }
 }
 

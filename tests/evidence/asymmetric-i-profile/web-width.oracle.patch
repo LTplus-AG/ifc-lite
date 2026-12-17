@@ -1,0 +1,7 @@
+--- a/rust/geometry/src/profiles/asymmetric_i.rs
++++ b/rust/geometry/src/profiles/asymmetric_i.rs
+@@ -70,3 +70,3 @@
+         let top_flange_thickness = positive(Some(top), "TopFlangeThickness")?;
+-        if web_thickness > bottom_width.min(top_width) {
++        if web_thickness >= bottom_width.min(top_width) {
+             return Err(Error::geometry(format!(

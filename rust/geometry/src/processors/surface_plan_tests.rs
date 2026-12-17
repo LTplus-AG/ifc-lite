@@ -15,7 +15,7 @@ const CURVE: &str = "#10=IFCCARTESIANPOINT((0.4,0.3));
 fn lower(source: &str, rtc: Option<(f64, f64, f64)>) -> crate::Result<LinearExtrusionSurfacePlan> {
     let mut decoder = EntityDecoder::new(source);
     let entity = decoder.decode_by_id(900)?;
-    SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, rtc)
+    SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, crate::TessellationQuality::Medium, rtc)
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn a_missing_extruded_direction_is_refused_and_counted() {
         let source = format!("{CURVE}\n#900=IFCSURFACEOFLINEAREXTRUSION(#13,#15,{direction},0.005);");
         let mut decoder = EntityDecoder::new(&source);
         let entity = decoder.decode_by_id(900).unwrap();
-        let result = SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, None);
+        let result = SurfaceOfLinearExtrusionProcessor::new().lower(&entity, &mut decoder, crate::TessellationQuality::Medium, None);
         (result.map(|_| ()), decoder.refused_records())
     };
     let (control, refused) = run("#16");

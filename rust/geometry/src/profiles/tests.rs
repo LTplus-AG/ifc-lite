@@ -1324,6 +1324,9 @@ fn asymmetric_roots_and_invalid_dimensions_13783() {
             #7=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,100.,300.,101.,15.,$,150.,15.,$);\n\
             #8=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,0.,$,150.,15.,$);\n\
             #9=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,-1.,$);\n\
+            #10=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,'bad',$);\n\
+            #11=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,-2.);\n\
+            #12=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,200.,300.,10.,15.,$,150.,15.,20.);\n\
             ENDSEC;\nEND-ISO-10303-21;");
         let rounded = process_content(&content, 2);
         assert!(rounded.outer.len() > 12);
@@ -1331,12 +1334,16 @@ fn asymmetric_roots_and_invalid_dimensions_13783() {
         let bottom = process_content(&content, 3);
         assert!(bottom.outer.contains(&Point2::new(5., 135.)));
         assert!(!bottom.outer.contains(&Point2::new(5., -135.)));
+        let top = process_content(&content, 12);
+        assert!(!top.outer.contains(&Point2::new(5., 135.)));
+        assert!(top.outer.contains(&Point2::new(5., -135.)));
         assert_eq!(process_content_at(&content, 2, TessellationQuality::Low).outer.len(), 12);
 
         let mut decoder = EntityDecoder::new(&content);
         let processor = ProfileProcessor::new(IfcSchema::new());
         for (id, name) in [(4, width), (5, thickness), (6, "WebThickness"),
-                           (7, "WebThickness"), (8, thickness), (9, "TopFlangeThickness")] {
+                           (7, "WebThickness"), (8, thickness), (9, "TopFlangeThickness"),
+                           (10, "TopFlangeThickness"), (11, "TopFlangeFilletRadius")] {
             let profile = decoder.decode_by_id(id).unwrap();
             let err = processor.process(&profile, &mut decoder, TessellationQuality::Medium).unwrap_err();
             assert!(err.to_string().contains(name), "{schema} #{id}: {err}");

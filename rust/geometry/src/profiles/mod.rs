@@ -12,6 +12,7 @@ use crate::{math::tol, Error, Point2, Point3, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType, ProfileCategory};
 use std::cell::Cell;
 
+pub(crate) mod asymmetric_i;
 mod curves_2d;
 mod curves_3d;
 pub(crate) mod directrix;

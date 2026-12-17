@@ -5,12 +5,12 @@
 import init, { IfcAPI } from '@ifc-lite/wasm';
 import { ensureWasmExtras } from '@ifc-lite/geometry';
 
-interface NodeModuleApi {
-  createRequire(url: string): { resolve(specifier: string): string };
+function isCreateRequire(value: unknown): value is (url: string) => { resolve(specifier: string): string } {
+  return typeof value === 'function';
 }
 
-interface NodeFsApi {
-  readFile(path: string): Promise<Uint8Array>;
+function isReadFile(value: unknown): value is (path: string) => Promise<Uint8Array> {
+  return typeof value === 'function';
 }
 
 /** Initialize the browser binding, including Node's file-backed wasm path. */
@@ -23,10 +23,19 @@ export async function initLandXmlWasm(): Promise<void> {
 
   // Keep Node built-ins behind the runtime gate so Vite never resolves them
   // in the browser bundle.
-  const nodeModule = await import(/* @vite-ignore */ 'node:module') as unknown as NodeModuleApi;
-  const nodeFs = await import(/* @vite-ignore */ 'node:fs/promises') as unknown as NodeFsApi;
-  const wasmPath = nodeModule.createRequire(import.meta.url).resolve('@ifc-lite/wasm/ifc-lite_bg.wasm');
-  const bytes = await nodeFs.readFile(wasmPath);
+  const nodeModule: unknown = await import(/* @vite-ignore */ 'node:module');
+  const nodeFs: unknown = await import(/* @vite-ignore */ 'node:fs/promises');
+  const createRequire = typeof nodeModule === 'object' && nodeModule !== null
+    ? Reflect.get(nodeModule, 'createRequire')
+    : undefined;
+  const readFile = typeof nodeFs === 'object' && nodeFs !== null
+    ? Reflect.get(nodeFs, 'readFile')
+    : undefined;
+  if (!isCreateRequire(createRequire) || !isReadFile(readFile)) {
+    throw new Error('Node built-in module loaders are unavailable for LandXML wasm initialization.');
+  }
+  const wasmPath = createRequire(import.meta.url).resolve('@ifc-lite/wasm/ifc-lite_bg.wasm');
+  const bytes = await readFile(wasmPath);
   await init({ module_or_path: bytes });
   await ensureWasmExtras();
 }

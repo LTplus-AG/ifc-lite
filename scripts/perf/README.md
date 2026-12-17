@@ -45,14 +45,17 @@ only while `IfcAPI.contentGeneration()` is unchanged since the pre-pass.
     as base did.
 - **Release only what you own, and only the file.** A generator's `finally`
   only runs when the consumer resumes it, so hand the held file back before
-  yielding `complete`, and only while the generation is still your own.
-  Clearing the whole pre-pass cache there instead broke other loads on the
-  same `IfcAPI`: a newer stream lost its finishes, and a stream of the same
-  model lost the finishes it was meshing against. Skipping the clear because
-  the generation moved left a foreign index behind for an older stream.
-  - **What works:** `releaseSourceBytes()` drops the file alone. The
-    `clearPrePassCache()` stays in `finally`, unconditional and at the same
-    points as before.
+  yielding `complete`, and as soon as the stream falls back. Clearing the whole
+  pre-pass cache there instead broke other loads on the same `IfcAPI`: a newer
+  stream, or a stream of the same model, lost the finishes it was meshing
+  against. Skipping the clear because the generation moved left a foreign
+  index behind for an older stream.
+  - **What works:** keep `clearPrePassCache()` in `finally`, unconditional and
+    at the same points as before. Release the file alone, by the token of your
+    own install (`releaseSourceBytes(token)`). The content generation cannot
+    serve as that token: a pre-pass moves it but keeps the file.
+- **Never take a file you did not install.** A file already held when the
+  stream starts belongs to someone else, so copy per call, as before.
 
 ## Local STEP streaming (#13165)
 

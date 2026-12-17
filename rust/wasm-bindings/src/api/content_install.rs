@@ -11,8 +11,8 @@ impl IfcAPI {
     /// A number that changes whenever this instance's installed content is
     /// replaced or cleared: `setSourceBytes`, any pre-pass or entity-index
     /// install, an out-of-core session start and `clearPrePassCache`. It never
-    /// changes during a batch, nor on `releaseSourceBytes`, which only the
-    /// current holder calls (#13914). A caller that holds a source across
+    /// changes during a batch, nor on `releaseSourceBytes`; `sourceToken` tracks
+    /// the held file itself (#13914). A caller that holds a source across
     /// yields compares it before each `*FromSource` batch, and falls back to the
     /// `data`-taking batch when someone else changed the content in between.
     #[wasm_bindgen(js_name = contentGeneration)]
@@ -29,7 +29,7 @@ impl IfcAPI {
     #[wasm_bindgen(js_name = clearPrePassCache)]
     pub fn clear_pre_pass_cache(&self) {
         self.clear_content_derived();
-        self.content.cached_source_bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        self.content.swap_source_bytes(None);
         self.content.sparse.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         self.clear_style_finishes();
         // Keep diagnostics readable after the JS wrapper's finally cleanup.

@@ -420,11 +420,19 @@ nothing about who now owns the installed content. The main-thread
 `processStreamingBytes` path uses it to fall back to the `data`-taking batch
 (#13914).
 
-`releaseSourceBytes()` drops only the file `setSourceBytes` holds. The index,
-finishes, diagnostics and `contentGeneration()` stay, so a `data`-taking batch
-of another load still meshes against them. A holder calls it after its last
-`*FromSource` batch, and only while `contentGeneration()` still shows its own
-install; `clearPrePassCache` drops the file together with everything else.
+`sourceToken(): number` identifies the file `setSourceBytes` holds, and
+`hasSourceBytes(): boolean` says whether one is held. The token changes whenever
+the held file is replaced (`setSourceBytes`), released (`releaseSourceBytes`) or
+cleared (`clearPrePassCache`, `sparseBegin`), and never on a prepass, an index
+install or a batch. A holder reads it right after its own install, and trusts
+its `*FromSource` batches only while both the token and `contentGeneration()`
+are unchanged.
+
+`releaseSourceBytes(token)` drops the held file only while `token` still
+identifies it, so a holder can never drop a file someone installed since. The
+index, finishes, diagnostics and `contentGeneration()` stay, so a `data`-taking
+batch of another load still meshes against them. `clearPrePassCache` drops the
+file together with everything else.
 
 Internally, C4-11b groups derived caches in `ContentSlots`/`ContentState`
 (`rust/wasm-bindings/src/api/content_caches.rs`); `LazySlot::get_or_init` holds

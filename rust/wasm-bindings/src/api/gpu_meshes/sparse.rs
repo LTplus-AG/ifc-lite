@@ -95,7 +95,7 @@ impl IfcAPI {
     #[wasm_bindgen(js_name = sparseBegin)]
     pub fn sparse_begin(&self, preamble: Vec<u8>, reserve_bytes: u32) {
         self.begin_content_install();
-        crate::api::content_lifetime::discard(&self.content.cached_source_bytes);
+        self.content.swap_source_bytes(None);
         let session = SparseSession {
             source: SparseSource::with_reserve(preamble, reserve_bytes as usize),
             file_offsets: Default::default(),

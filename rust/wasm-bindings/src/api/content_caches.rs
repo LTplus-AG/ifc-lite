@@ -94,6 +94,10 @@ content_slots! {
 pub(super) struct ContentState {
     slots: ContentSlots,
     pub(super) cached_source_bytes: std::sync::Mutex<Option<std::sync::Arc<Vec<u8>>>>,
+    /// Identity of the held file: moves whenever `cached_source_bytes` is
+    /// replaced, released or cleared, never otherwise (#13914). Change the slot
+    /// only through [`ContentState::swap_source_bytes`].
+    pub(super) source_token: std::sync::atomic::AtomicU64,
     pub(super) pending_geometry_finishes: std::sync::Mutex<
         Option<rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>>,
     >,
@@ -116,6 +120,14 @@ impl ContentState {
     pub(super) fn clear_derived(&self) {
         self.production_model.invalidate_source();
         self.slots.clear();
+    }
+
+    /// Hold `bytes` as the source file, or drop it with `None`; either way the
+    /// held file gets a new identity (`sourceToken`).
+    pub(super) fn swap_source_bytes(&self, bytes: Option<std::sync::Arc<Vec<u8>>>) {
+        let mut slot = self.cached_source_bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = bytes;
+        self.source_token.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 

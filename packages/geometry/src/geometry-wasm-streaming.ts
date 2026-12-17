@@ -119,26 +119,37 @@ export async function* processStreamingBytes(
   // (wasm-bindgen copies a `data` argument on every call). It is installed
   // before the pre-pass, which keeps an installed file, so the setter's
   // diagnostics reset cannot erase the pre-pass report. A build without these
-  // calls keeps the per-batch copy.
+  // calls keeps the per-batch copy, and so does a stream that finds a file
+  // already held: that one is someone else's.
   let held = typeof api.setSourceBytes === 'function'
     && typeof api.processGeometryBatchFromSource === 'function'
     && typeof api.contentGeneration === 'function'
-    && typeof api.releaseSourceBytes === 'function';
-  // The content generation right after this stream's pre-pass.
+    && typeof api.sourceToken === 'function'
+    && typeof api.releaseSourceBytes === 'function'
+    && typeof api.hasSourceBytes === 'function'
+    && !api.hasSourceBytes();
+  // The content generation after this stream's pre-pass, and the identity of the
+  // file it installed. Either moving means someone else changed what a batch
+  // would read.
   let generation = Number.NaN;
-  // Hand back the held file before `complete`, so a consumer that stops reading
-  // there does not keep it. Only the file: the index and finishes stay until
-  // `finally`, exactly as before, because another load may be meshing against
-  // them. And only while the generation is still this stream's own; otherwise
-  // what is installed now belongs to someone else.
+  let token = Number.NaN;
+  // Hand back the held file as soon as this stream stops reading it: when it
+  // falls back to the per-call copy, or right before `complete`, so a consumer
+  // that stops reading there does not keep it. Only the file: the index and
+  // finishes stay until `finally`, exactly as before, because another load may
+  // be meshing against them. The token makes wasm drop it only while it is
+  // still the file this stream installed.
   const releaseHeldFile = () => {
-    if (held && api.contentGeneration() === generation) api.releaseSourceBytes();
+    if (held) api.releaseSourceBytes(token);
     held = false;
   };
   // try/finally releases the pre-pass cache on every exit: metadata setup throw,
   // totalJobs===0 early return, a streaming throw, or consumer abandonment.
   try {
-    if (held) api.setSourceBytes(buffer);
+    if (held) {
+      api.setSourceBytes(buffer);
+      token = api.sourceToken();
+    }
     const prePass = buildPrePassWithFinishes(api, buffer);
     if (held) generation = api.contentGeneration();
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
@@ -171,10 +182,10 @@ export async function* processStreamingBytes(
       const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
       const jobSlice = prePass.jobs.slice(startJob * 3, endJob * 3);
       let collection: ReturnType<typeof api.processGeometryBatch>;
-      // Whoever replaced or cleared this IfcAPI's content across a yield (another
-      // load, or a caller of `getApi()`) also replaced or dropped the held file,
-      // and its index: copy per batch from here on, exactly as before #13914.
-      if (held && api.contentGeneration() !== generation) held = false;
+      // Whoever replaced or cleared this IfcAPI's content or file across a yield
+      // (another load, or a caller of `getApi()`): copy per batch from here on,
+      // exactly as before #13914.
+      if (held && (api.contentGeneration() !== generation || api.sourceToken() !== token)) releaseHeldFile();
       // Scope the shared-api IFGP toggle strictly to the synchronous batch call so
       // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
       if (gpuParametric) configureGpuParametric(api, gpuParametric);

@@ -264,8 +264,8 @@ export class IfcAPI {
      * A number that changes whenever this instance's installed content is
      * replaced or cleared: `setSourceBytes`, any pre-pass or entity-index
      * install, an out-of-core session start and `clearPrePassCache`. It never
-     * changes during a batch, nor on `releaseSourceBytes`, which only the
-     * current holder calls (#13914). A caller that holds a source across
+     * changes during a batch, nor on `releaseSourceBytes`; `sourceToken` tracks
+     * the held file itself (#13914). A caller that holds a source across
      * yields compares it before each `*FromSource` batch, and falls back to the
      * `data`-taking batch when someone else changed the content in between.
      */
@@ -326,6 +326,11 @@ export class IfcAPI {
      * the degenerate-backstop drop count, and the CSG failure aggregates.
      */
     getPipelineDiagnostics(): any;
+    /**
+     * Whether a file installed by [`IfcAPI::set_source_bytes`] is held now.
+     * A caller that finds one held by someone else leaves it alone (#13914).
+     */
+    hasSourceBytes(): boolean;
     /**
      * Mesh one leaf tile (`<= 256` products) from the active `SparseSource` arena.
      * When `plane_angle_to_radians` is omitted, resolves from installed
@@ -465,15 +470,15 @@ export class IfcAPI {
      */
     processGeometryBatch(data: Uint8Array | number[], jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): MeshCollection;
     /**
-     * Drop only the file held by [`IfcAPI::set_source_bytes`] (#13914).
+     * Drop the held file, but only if `token` (from [`IfcAPI::source_token`])
+     * still identifies it; a file someone installed since stays (#13914).
      *
-     * The index, style finishes, diagnostics and `contentGeneration` stay as
-     * they are, so a `data`-taking batch of another load still meshes against
-     * them exactly as before. A holder calls it after its last `*FromSource`
-     * batch, and only while `contentGeneration` still shows its own install.
-     * `clearPrePassCache` drops the file too, together with everything else.
+     * Only the file: the index, style finishes, diagnostics and
+     * `contentGeneration` stay as they are, so a `data`-taking batch of another
+     * load still meshes against them exactly as before. `clearPrePassCache`
+     * drops the file too, together with everything else.
      */
-    releaseSourceBytes(): void;
+    releaseSourceBytes(token: number): void;
     /**
      * Resolve styled-item spans against the installed source and entity index.
      */
@@ -804,6 +809,14 @@ export class IfcAPI {
      * silently rendering at the wrong density.
      */
     setTessellationQuality(level?: string | null): void;
+    /**
+     * Identity of the held file (#13914). It moves whenever the file is
+     * replaced (`setSourceBytes`), released (`releaseSourceBytes`) or cleared
+     * (`clearPrePassCache`, `sparseBegin`), and never otherwise: not on a
+     * pre-pass, an index install or a batch. A holder reads it right after its
+     * own install and trusts `*FromSource` batches only while it is unchanged.
+     */
+    sourceToken(): number;
     /**
      * Start an out-of-core session from the pre-pass preamble. Replaces any
      * previous content, like `setEntityIndex`. `reserve_bytes` sizes the
@@ -2069,6 +2082,7 @@ export interface InitOutput {
     readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
     readonly ifcapi_getMemory: (a: number) => any;
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
+    readonly ifcapi_hasSourceBytes: (a: number) => number;
     readonly ifcapi_is_ready: (a: number) => number;
     readonly ifcapi_meshUnboundedTileSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number, b1: number) => void;
     readonly ifcapi_new: () => number;
@@ -2087,7 +2101,7 @@ export interface InitOutput {
     readonly ifcapi_processGeometryBatchPartitionedFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number) => number;
     readonly ifcapi_processGeometryBatchPartitionedSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
     readonly ifcapi_processGeometryBatchSparse: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
-    readonly ifcapi_releaseSourceBytes: (a: number) => void;
+    readonly ifcapi_releaseSourceBytes: (a: number, b: number) => void;
     readonly ifcapi_resolveStyledItemsShard: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_resolveStyledItemsShardFromSource: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;
@@ -2114,6 +2128,7 @@ export interface InitOutput {
     readonly ifcapi_setSourceBytes: (a: number, b: number, c: number) => void;
     readonly ifcapi_setStyleFinishes: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_setTessellationQuality: (a: number, b: number, c: number, d: number) => void;
+    readonly ifcapi_sourceToken: (a: number) => number;
     readonly ifcapi_sparseBegin: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_sparseEnd: (a: number) => void;
     readonly ifcapi_sparseEndTile: (a: number) => void;

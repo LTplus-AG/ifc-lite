@@ -94,19 +94,35 @@ fn column_index() -> (Vec<u32>, Vec<u32>, Vec<u32>) {
 }
 
 #[test]
-fn release_source_bytes_drops_only_the_held_file() {
+fn source_token_tracks_the_held_file_and_release_drops_only_the_holders_own() {
     let api = IfcAPI::new();
+    assert!(!api.has_source_bytes());
     api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let stale = api.source_token();
+    api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let own = api.source_token();
+    assert_ne!(own, stale, "a replaced file gets a new token");
+
     let (ids, starts, lengths) = column_index();
     api.set_entity_index(&ids, &starts, &lengths).expect("matching columns");
-    assert_eq!(mesh_with_data(&api), 1, "the installed index resolves the column");
-    let seen = api.content_generation();
+    assert_eq!(api.source_token(), own, "an index install keeps the file and its token");
+    assert_eq!(mesh_with_data(&api), 1);
+    let generation = api.content_generation();
 
-    api.release_source_bytes();
+    api.release_source_bytes(stale);
+    assert!(api.has_source_bytes(), "a superseded token leaves the newer file held");
+    assert_eq!(mesh_from_source(&api), 1);
 
+    api.release_source_bytes(own);
+    assert!(!api.has_source_bytes(), "the holder's own file is gone");
+    assert_ne!(api.source_token(), own, "a released file's token moves");
     // Every derived clear (index, finishes) moves the generation, so an
     // unchanged one shows the release touched nothing but the file.
-    assert_eq!(api.content_generation(), seen, "the owner's release clears nothing derived");
-    assert_eq!(mesh_from_source(&api), 0, "the held file is gone");
-    assert_eq!(mesh_with_data(&api), 1, "a data-taking batch still meshes against the kept index");
+    assert_eq!(api.content_generation(), generation, "the release clears nothing derived");
+    assert_eq!(mesh_from_source(&api), 0);
+
+    api.set_source_bytes(COLUMN_IFC.as_bytes().to_vec());
+    let held = api.source_token();
+    api.clear_pre_pass_cache();
+    assert_ne!(api.source_token(), held, "a cleared file's token moves");
 }

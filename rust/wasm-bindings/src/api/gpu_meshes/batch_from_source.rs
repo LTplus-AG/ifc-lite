@@ -64,22 +64,39 @@ impl IfcAPI {
         self.invalidate_brep_signatures();
         // Source-keyed like the brep signatures: a new file must not reuse old mapped meshes.
         super::super::content_lifetime::discard(&self.content.cached_mapped_item);
-        let mut slot = self.content.cached_source_bytes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Some(std::sync::Arc::new(data));
+        self.content.swap_source_bytes(Some(std::sync::Arc::new(data)));
     }
 
-    /// Drop only the file held by [`IfcAPI::set_source_bytes`] (#13914).
+    /// Whether a file installed by [`IfcAPI::set_source_bytes`] is held now.
+    /// A caller that finds one held by someone else leaves it alone (#13914).
+    #[wasm_bindgen(js_name = hasSourceBytes)]
+    pub fn has_source_bytes(&self) -> bool {
+        self.content.cached_source_bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
+    }
+
+    /// Identity of the held file (#13914). It moves whenever the file is
+    /// replaced (`setSourceBytes`), released (`releaseSourceBytes`) or cleared
+    /// (`clearPrePassCache`, `sparseBegin`), and never otherwise: not on a
+    /// pre-pass, an index install or a batch. A holder reads it right after its
+    /// own install and trusts `*FromSource` batches only while it is unchanged.
+    #[wasm_bindgen(js_name = sourceToken)]
+    pub fn source_token(&self) -> f64 {
+        // Exact in f64 up to 2^53 changes; avoids a BigInt in JS.
+        self.content.source_token.load(std::sync::atomic::Ordering::Acquire) as f64
+    }
+
+    /// Drop the held file, but only if `token` (from [`IfcAPI::source_token`])
+    /// still identifies it; a file someone installed since stays (#13914).
     ///
-    /// The index, style finishes, diagnostics and `contentGeneration` stay as
-    /// they are, so a `data`-taking batch of another load still meshes against
-    /// them exactly as before. A holder calls it after its last `*FromSource`
-    /// batch, and only while `contentGeneration` still shows its own install.
-    /// `clearPrePassCache` drops the file too, together with everything else.
+    /// Only the file: the index, style finishes, diagnostics and
+    /// `contentGeneration` stay as they are, so a `data`-taking batch of another
+    /// load still meshes against them exactly as before. `clearPrePassCache`
+    /// drops the file too, together with everything else.
     #[wasm_bindgen(js_name = releaseSourceBytes)]
-    pub fn release_source_bytes(&self) {
-        super::super::content_lifetime::discard(&self.content.cached_source_bytes);
+    pub fn release_source_bytes(&self, token: f64) {
+        if self.source_token() == token {
+            self.content.swap_source_bytes(None);
+        }
     }
 
     /// Like [`IfcAPI::process_geometry_batch`] but reads the source bytes held by

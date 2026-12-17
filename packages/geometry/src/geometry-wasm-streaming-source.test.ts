@@ -6,27 +6,19 @@
  * The main-thread streaming path hands wasm the source file once (#13914).
  *
  * `processStreamingBytes` used to pass the whole file to `processGeometryBatch`
- * on every batch, and wasm-bindgen copies a `data` argument into the wasm heap
- * on each call, so a ~30-batch load copied the file ~30 times. It now installs
- * the file once with `setSourceBytes` before the pre-pass and meshes every
- * batch with `processGeometryBatchFromSource`, as long as `contentGeneration`
- * shows nobody replaced or cleared the instance's content since the pre-pass.
- * When someone did (another load on the same IfcAPI, or a caller of
- * `getApi()`), the stream copies per batch for the rest of the load, exactly as
- * before. Before `complete` it hands back only the file (`releaseSourceBytes`),
- * and only while the content is still its own; the pre-pass cache is cleared
- * from `finally`, exactly as before.
+ * on every batch (wasm-bindgen copies it per call). It now installs the file
+ * once with `setSourceBytes` before the pre-pass and meshes with
+ * `processGeometryBatchFromSource` while neither `contentGeneration` nor the
+ * file's `sourceToken` moved; otherwise it copies per call, as before. It hands
+ * back only its own file (`releaseSourceBytes(token)`) once it stops reading it,
+ * and clears the pre-pass cache from `finally`, exactly as before.
  *
- * The fake IfcAPI follows the Rust contract. `setSourceBytes`, a pre-pass and
- * `clearPrePassCache` each move `contentGeneration`; `releaseSourceBytes` does
- * not, and drops only the file. `clearPrePassCache` drops the file, the index
- * and the finishes but keeps the diagnostics; a pre-pass keeps the file but
- * resets the diagnostics, and so does `setSourceBytes`. A pre-pass installs an
- * index with finishes; a per-call batch with no index installed builds a bare
- * one for its own bytes without moving the generation. A `FromSource` batch
- * with no held file returns nothing rather than throwing. Each batch records
- * the model it meshed and the pre-pass state it ran against, by model letter,
- * so two copies of one model compare equal.
+ * The fake follows the Rust contract. `setSourceBytes`, a pre-pass and
+ * `clearPrePassCache` move the generation; `setSourceBytes`, a matching release
+ * and `clearPrePassCache` move the token. A pre-pass installs an index with
+ * finishes and keeps the file; a per-call batch with no index builds a bare one
+ * without moving anything; `clearPrePassCache` keeps the diagnostics. Batches
+ * record the model meshed and the pre-pass state used, by model letter.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -41,20 +33,11 @@ const MODEL_B = new Uint8Array([66, 66, 66, 66, 66, 66]);
 const JOBS = new Uint32Array([11, 0, 2, 12, 2, 4, 13, 4, 6]);
 const letter = (bytes: Uint8Array | null) => (bytes ? String.fromCharCode(bytes[0]) : null);
 
-function prePass(totalJobs: number) {
-  return {
-    jobs: totalJobs ? JOBS.slice(0, totalJobs * 3) : undefined,
-    totalJobs,
-    unitScale: 1,
-    rtcOffset: new Float64Array([0, 0, 0]),
-    needsShift: false,
-    voidKeys: new Uint32Array(),
-    voidCounts: new Uint32Array(),
-    voidValues: new Uint32Array(),
-    styleIds: new Uint32Array(),
-    styleColors: new Uint8Array(),
-  };
-}
+const prePass = (totalJobs: number) => ({
+  jobs: totalJobs ? JOBS.slice(0, totalJobs * 3) : undefined, totalJobs, unitScale: 1,
+  rtcOffset: new Float64Array([0, 0, 0]), needsShift: false, voidKeys: new Uint32Array(), voidCounts: new Uint32Array(),
+  voidValues: new Uint32Array(), styleIds: new Uint32Array(), styleColors: new Uint8Array(),
+});
 
 /** A collection with one GPU-parametric item, so every meshed batch yields an event. */
 function collection(meshed: boolean) {
@@ -64,12 +47,9 @@ function collection(meshed: boolean) {
 }
 
 interface FakeOptions {
-  /** `false`: a wasm build without `setSourceBytes` / `processGeometryBatchFromSource`. */
-  sourceHeld?: boolean;
-  /** `false`: a wasm build without `contentGeneration`. */
-  generation?: boolean;
-  /** `false`: a wasm build without `releaseSourceBytes`. */
-  releasable?: boolean;
+  sourceHeld?: boolean; // false: no `setSourceBytes` / `processGeometryBatchFromSource`
+  generation?: boolean; // false: no `contentGeneration`, so the stream copies per call as before
+  releasable?: boolean; // false: no `hasSourceBytes` / `sourceToken` / `releaseSourceBytes`
   totalJobs?: number;
   failOnBatch?: number;
   failPrePass?: boolean;
@@ -78,17 +58,13 @@ interface FakeOptions {
 
 /** The IfcAPI surface the streaming path touches, recording calls and what each batch meshed against. */
 function fakeApi(options: FakeOptions = {}) {
-  const {
-    sourceHeld = true, generation = true, releasable = true, totalJobs = 3,
-    failOnBatch, failPrePass = false, failInstall = false,
-  } = options;
+  const { sourceHeld = true, generation = true, releasable = true, totalJobs = 3, failOnBatch, failPrePass, failInstall } = options;
   const calls: string[] = [];
-  /** The model each batch meshed; `null` for a `FromSource` batch with no held file. */
-  const meshed: (string | null)[] = [];
-  /** The pre-pass state each batch ran against: `A+finishes` from a pre-pass, `A` lazily built, `null` none. */
-  const installedFor: (string | null)[] = [];
+  const meshed: (string | null)[] = []; // `null`: a FromSource batch with no held file
+  const installedFor: (string | null)[] = []; // `A+finishes` from a pre-pass, `A` built lazily
   let batches = 0;
   let gen = 0;
+  let token = 0;
   let held: Uint8Array | null = null;
   let installed: string | null = null;
   let diagnostics: { omittedTypeRecords?: number } | undefined;
@@ -112,25 +88,34 @@ function fakeApi(options: FakeOptions = {}) {
     }),
     getPipelineDiagnostics: () => diagnostics,
     processGeometryBatch: vi.fn((bytes: Uint8Array, ..._args: unknown[]) => run('processGeometryBatch', bytes, true)),
-    clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); gen += 1; held = null; installed = null; }),
+    clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); gen += 1; token += 1; held = null; installed = null; }),
   };
   if (sourceHeld) {
     api.setSourceBytes = vi.fn((bytes: Uint8Array) => {
       calls.push('setSourceBytes');
       gen += 1;
       if (failInstall) throw new Error('install failed');
+      token += 1;
       held = bytes;
       diagnostics = undefined;
     });
     api.processGeometryBatchFromSource = vi.fn((..._args: unknown[]) => run('processGeometryBatchFromSource', held));
   }
   if (generation) api.contentGeneration = () => gen;
-  if (releasable) api.releaseSourceBytes = vi.fn(() => { calls.push('releaseSourceBytes'); held = null; });
+  if (releasable) {
+    api.hasSourceBytes = () => held !== null;
+    api.sourceToken = () => token;
+    api.releaseSourceBytes = (owned: number) => {
+      calls.push('releaseSourceBytes');
+      if (owned === token) { token += 1; held = null; }
+    };
+  }
   const bridge = { getApi: () => api } as unknown as IfcLiteBridge;
   return { api, bridge, calls, meshed, installedFor, held: () => letter(held), installed: () => installed };
 }
 
 type Fake = ReturnType<typeof fakeApi>;
+const call = (fake: Fake, name: string, ...args: unknown[]) => (fake.api[name] as (...a: unknown[]) => unknown)(...args);
 
 /** A batch size of 1 gives one batch per job: three for the default pre-pass. */
 function stream(bridge: IfcLiteBridge, model = MODEL_A, batchSize = 1) {
@@ -151,23 +136,18 @@ async function streamWith(options: FakeOptions, between: (fake: Fake) => Promise
     events.push(event);
     if (event.type === 'batch' && events.filter((e) => e.type === 'batch').length === 1) await between(fake);
   }
-  return { ...fake, events, diagnostics: (fake.api.getPipelineDiagnostics as () => unknown)() };
+  return { ...fake, events, diagnostics: call(fake, 'getPipelineDiagnostics') };
 }
 
 const batchCount = (events: StreamingGeometryEvent[]) => events.filter((event) => event.type === 'batch').length;
 
-/** Pull events until one of `type` arrives (or the stream ends). */
 async function advanceTo(generator: AsyncGenerator<StreamingGeometryEvent>, type: StreamingGeometryEvent['type']) {
   let result = await generator.next();
   while (!result.done && result.value.type !== type) result = await generator.next();
   return result;
 }
 
-/**
- * Run `schedule` on this build and on the per-call copy of the same wasm (no
- * `contentGeneration`, so the stream behaves exactly as before #13914), and
- * require every batch to mesh the same model against the same pre-pass state.
- */
+/** Run `schedule` here and on the per-call copy (no `contentGeneration`: base behaviour); every batch must match. */
 async function sameAsPerCallCopy(schedule: (fake: Fake) => Promise<void>, options: FakeOptions = {}) {
   const held = fakeApi(options);
   await schedule(held);
@@ -175,7 +155,7 @@ async function sameAsPerCallCopy(schedule: (fake: Fake) => Promise<void>, option
   await schedule(copied);
   expect(held.meshed).toEqual(copied.meshed);
   expect(held.installedFor).toEqual(copied.installedFor);
-  return held;
+  return { held, copied };
 }
 
 describe('processStreamingBytes hands wasm the source once (#13914)', () => {
@@ -184,17 +164,12 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
 
     const events = await drain(stream(bridge));
 
-    expect(calls).toEqual([
-      'setSourceBytes', 'buildPrePassOnce',
-      'processGeometryBatchFromSource', 'processGeometryBatchFromSource', 'processGeometryBatchFromSource',
-      'releaseSourceBytes', 'clearPrePassCache',
-    ]);
+    expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnce', ...Array(3).fill('processGeometryBatchFromSource'),
+      'releaseSourceBytes', 'clearPrePassCache']);
     expect(api.setSourceBytes).toHaveBeenCalledWith(MODEL_A);
     expect(meshed).toEqual(['A', 'A', 'A']);
     const fromSource = api.processGeometryBatchFromSource as ReturnType<typeof vi.fn>;
-    expect(fromSource.mock.calls.map((args) => Array.from(args[0] as Uint32Array))).toEqual([
-      [11, 0, 2], [12, 2, 4], [13, 4, 6],
-    ]);
+    expect(fromSource.mock.calls.map((args) => Array.from(args[0] as Uint32Array))).toEqual([[11, 0, 2], [12, 2, 4], [13, 4, 6]]);
     expect(batchCount(events)).toBe(3);
   });
 
@@ -212,17 +187,15 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
   });
 
   it.each([
-    ['without the source setter', { sourceHeld: false }],
-    ['without contentGeneration', { generation: false }],
-    ['without releaseSourceBytes', { releasable: false }],
-  ])('keeps the per-call copy on a wasm build %s', async (_name, options: FakeOptions) => {
+    ['a wasm build without the source setter', { sourceHeld: false }],
+    ['a wasm build without contentGeneration', { generation: false }],
+    ['a wasm build without the source token', { releasable: false }],
+  ])('keeps the per-call copy on %s', async (_name, options: FakeOptions) => {
     const { bridge, calls } = fakeApi(options);
 
     await drain(stream(bridge));
 
-    expect(calls).toEqual([
-      'buildPrePassOnce', 'processGeometryBatch', 'processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache',
-    ]);
+    expect(calls).toEqual(['buildPrePassOnce', ...Array(3).fill('processGeometryBatch'), 'clearPrePassCache']);
   });
 
   it('keeps the pre-pass diagnostics on the event and on the IfcAPI after the load', async () => {
@@ -234,10 +207,7 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     expect((api.getPipelineDiagnostics as () => unknown)()).toEqual({ omittedTypeRecords: 2 });
   });
 
-  it.each([
-    ['a model with geometry jobs', 3],
-    ['a model with no geometry jobs', 0],
-  ])('hands back only the file before complete for %s, and clears the cache from finally', async (_name, totalJobs) => {
+  it.each([3, 0])('hands back only the file before complete with %i jobs, and clears the cache from finally', async (totalJobs) => {
     const fake = fakeApi({ totalJobs });
     const generator = stream(fake.bridge);
 
@@ -281,8 +251,9 @@ describe('content changed under a held source falls back to the per-call copy (#
   /** Each intervention runs after the stream's first batch, on the stream's own IfcAPI. */
   const interventions: [string, (fake: Fake) => Promise<void> | void][] = [
     ['a synchronous load of another model', ({ bridge }) => { collectMeshesViaPrePass(bridge, new CoordinateHandler(), MODEL_B); }],
-    ['a direct clearPrePassCache()', ({ api }) => { (api.clearPrePassCache as () => void)(); }],
-    ['a direct setSourceBytes() of another model', ({ api }) => { (api.setSourceBytes as (bytes: Uint8Array) => void)(MODEL_B); }],
+    ['a direct clearPrePassCache()', (fake) => { call(fake, 'clearPrePassCache'); }],
+    ['a direct setSourceBytes() of another model', (fake) => { call(fake, 'setSourceBytes', MODEL_B); }],
+    ['a direct releaseSourceBytes()', (fake) => { call(fake, 'releaseSourceBytes', call(fake, 'sourceToken')); }],
     ['a whole stream of another model', async ({ bridge }) => { await drain(stream(bridge, MODEL_B)); }],
   ];
 
@@ -298,22 +269,33 @@ describe('content changed under a held source falls back to the per-call copy (#
     expect(held.meshed).toEqual(copied.meshed);
     expect(held.installedFor).toEqual(copied.installedFor);
     expect(held.diagnostics).toEqual(copied.diagnostics);
-    // The first batch read the held file; the rest copied model A per call. The
-    // content was no longer this stream's, so it handed nothing back early.
+    // The first batch read the held file; the rest copied model A per call.
     expect(held.calls.slice(0, 3)).toEqual(['setSourceBytes', 'buildPrePassOnce', 'processGeometryBatchFromSource']);
     expect(held.calls.slice(-3)).toEqual(['processGeometryBatch', 'processGeometryBatch', 'clearPrePassCache']);
   });
 
   it('keeps the held source when nothing changed the content between batches', async () => {
-    const { calls } = await streamWith({}, ({ api }) => { (api.getPipelineDiagnostics as () => unknown)(); });
+    const { calls } = await streamWith({}, (fake) => { call(fake, 'getPipelineDiagnostics'); });
 
-    expect(calls.filter((call) => call === 'processGeometryBatch')).toHaveLength(0);
+    expect(calls.filter((name) => name === 'processGeometryBatch')).toHaveLength(0);
+  });
+
+  it('hands back its own file at the fallback after a direct pre-pass, so complete holds nothing', async () => {
+    const fake = fakeApi();
+    const generator = stream(fake.bridge);
+    await advanceTo(generator, 'batch');
+    call(fake, 'buildPrePassOnce', MODEL_A_COPY); // keeps the file, moves the generation
+
+    await advanceTo(generator, 'complete');
+
+    expect(fake.held()).toBeNull();
+    expect(fake.meshed).toEqual(['A', 'A', 'A']);
   });
 });
 
 describe('streams sharing one IfcAPI see the same pre-pass state as the per-call copy (#13914)', () => {
   it('an older stream that stops at complete leaves the newer running load installed', async () => {
-    const fake = await sameAsPerCallCopy(async ({ bridge }) => {
+    const { held } = await sameAsPerCallCopy(async ({ bridge }) => {
       const older = stream(bridge, MODEL_A);
       const newer = stream(bridge, MODEL_B);
       await advanceTo(older, 'batch');
@@ -323,32 +305,37 @@ describe('streams sharing one IfcAPI see the same pre-pass state as the per-call
       await drain(older);
     });
 
-    expect(fake.installedFor.slice(-4, -2)).toEqual(['B+finishes', 'B+finishes']);
+    expect(held.installedFor.slice(-4, -2)).toEqual(['B+finishes', 'B+finishes']);
   });
 
-  it('the older stream rebuilds its own index after the newer one ends', async () => {
-    const fake = await sameAsPerCallCopy(async ({ bridge }) => {
+  it.each([
+    ['the newer stream ends while the older one runs', 'A', false],
+    ['the older stream is drained while the newer one is paused', 'B', true],
+  ] as const)('%s: the other one rebuilds its own index, as before', async (_name, rest, olderFirst) => {
+    const { held } = await sameAsPerCallCopy(async ({ bridge }) => {
       const older = stream(bridge, MODEL_A);
       await advanceTo(older, 'batch');
-      await drain(stream(bridge, MODEL_B));
-      await drain(older);
+      const newer = stream(bridge, MODEL_B);
+      await advanceTo(newer, 'batch');
+      await drain(olderFirst ? older : newer);
+      await drain(olderFirst ? newer : older);
     });
 
-    expect(fake.installedFor.slice(-2)).toEqual(['A', 'A']);
+    expect(held.installedFor.slice(-2)).toEqual([rest, rest]);
   });
 
   it('after a direct clear, each stream meshes against an index of its own', async () => {
-    const fake = await sameAsPerCallCopy(async ({ api, bridge }) => {
-      const a = stream(bridge, MODEL_A);
-      const b = stream(bridge, MODEL_B);
+    const { held } = await sameAsPerCallCopy(async (fake) => {
+      const a = stream(fake.bridge, MODEL_A);
+      const b = stream(fake.bridge, MODEL_B);
       await advanceTo(a, 'batch');
       await advanceTo(b, 'batch');
-      (api.clearPrePassCache as () => void)();
+      call(fake, 'clearPrePassCache');
       await drain(a);
       await drain(b);
     });
 
-    expect(fake.installedFor.slice(-4)).toEqual(['A', 'A', 'B', 'B']);
+    expect(held.installedFor.slice(-4)).toEqual(['A', 'A', 'B', 'B']);
   });
 
   it.each([
@@ -356,44 +343,50 @@ describe('streams sharing one IfcAPI see the same pre-pass state as the per-call
     ['closed after a third stream installs', 'return', 'stream'],
     ['drained after a direct pre-pass', 'drain', 'pre-pass'],
   ] as const)('a displaced one-batch stream %s still clears, so the oldest builds its own index', async (_name, end, install) => {
-    const fake = await sameAsPerCallCopy(async ({ api, bridge }) => {
-      const oldest = stream(bridge, MODEL_B);
+    const { held } = await sameAsPerCallCopy(async (fake) => {
+      const oldest = stream(fake.bridge, MODEL_B);
       await advanceTo(oldest, 'batch');
-      const middle = stream(bridge, MODEL_A, 3);
+      const middle = stream(fake.bridge, MODEL_A, 3);
       await advanceTo(middle, 'batch');
-      if (install === 'stream') await advanceTo(stream(bridge, MODEL_A_COPY, 3), 'model-open');
-      else (api.buildPrePassOnce as (bytes: Uint8Array) => void)(MODEL_A_COPY);
+      if (install === 'stream') await advanceTo(stream(fake.bridge, MODEL_A_COPY, 3), 'model-open');
+      else call(fake, 'buildPrePassOnce', MODEL_A_COPY);
       if (end === 'drain') await drain(middle);
       else await middle.return(undefined);
       await drain(oldest);
     });
 
-    expect(fake.installedFor.slice(-2)).toEqual(['B', 'B']);
+    expect(held.installedFor.slice(-2)).toEqual(['B', 'B']);
   });
 
   it('a stream of the same model that stops at complete leaves its finishes for the other stream', async () => {
-    const fake = await sameAsPerCallCopy(async ({ bridge }) => {
+    const { held } = await sameAsPerCallCopy(async ({ bridge }) => {
       const first = stream(bridge, MODEL_A);
       await advanceTo(first, 'batch');
       await advanceTo(stream(bridge, MODEL_A_COPY, 3), 'complete');
       await drain(first);
     });
 
-    expect(fake.installedFor.slice(-2)).toEqual(['A+finishes', 'A+finishes']);
+    expect(held.installedFor.slice(-2)).toEqual(['A+finishes', 'A+finishes']);
   });
+});
 
-  it('a stream that stops at complete leaves a source and pre-pass a direct caller installed after its last batch', async () => {
-    const fake = await sameAsPerCallCopy(async ({ api, bridge }) => {
-      const generator = stream(bridge, MODEL_A);
+describe('a direct caller keeps the file it installed (#13914)', () => {
+  it.each([
+    ['after the stream\'s last batch', 'after'],
+    ['before the stream starts', 'before'],
+  ] as const)('a file installed %s survives the stream reaching complete', async (_name, when) => {
+    const install = (fake: Fake) => { call(fake, 'setSourceBytes', MODEL_B); call(fake, 'buildPrePassOnce', MODEL_B); };
+    const { held, copied } = await sameAsPerCallCopy(async (fake) => {
+      if (when === 'before') install(fake);
+      const generator = stream(fake.bridge, MODEL_A);
       await advanceTo(generator, 'batch');
-      (api.setSourceBytes as (bytes: Uint8Array) => void)(MODEL_B);
-      (api.buildPrePassOnce as (bytes: Uint8Array) => void)(MODEL_B);
+      if (when === 'after') install(fake);
       await advanceTo(generator, 'complete');
-      (api.processGeometryBatchFromSource as () => void)();
+      call(fake, 'processGeometryBatchFromSource');
     }, { totalJobs: 1 });
 
-    expect(fake.meshed.at(-1)).toBe('B');
-    expect(fake.installedFor.at(-1)).toBe('B+finishes');
-    expect(fake.calls).not.toContain('releaseSourceBytes');
+    expect(held.meshed.at(-1)).toBe('B');
+    expect(held.held()).toBe(copied.held());
+    expect(held.calls.filter((name) => name === 'setSourceBytes')).toHaveLength(when === 'before' ? 1 : 2);
   });
 });

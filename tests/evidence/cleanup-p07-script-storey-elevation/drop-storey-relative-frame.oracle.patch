@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/llm/script-storey-elevation.ts b/apps/viewer/src/lib/llm/script-storey-elevation.ts
+--- a/apps/viewer/src/lib/llm/script-storey-elevation.ts
++++ b/apps/viewer/src/lib/llm/script-storey-elevation.ts
+@@ -136,7 +136,7 @@ function buildElevationSensitiveMethods(): Array<{ methodName: string; keys: str
+   const createNamespace = NAMESPACE_SCHEMAS.find((schema) => schema.name === 'create');
+   if (!createNamespace) return [];
+ 
+-  const frames = new Set<MethodPlacementKind>(['explicit-placement', 'wall-local']);
++  const frames = new Set<MethodPlacementKind>(['storey-relative', 'explicit-placement', 'wall-local']);
+   const checks: Array<{ methodName: string; keys: string[] }> = [];
+ 
+   for (const method of createNamespace.methods) {

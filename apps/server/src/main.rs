@@ -382,6 +382,7 @@ async fn serve() -> anyhow::Result<()> {
         listener,
         Duration::from_secs(config.stream_idle_timeout_secs),
     );
+    let app = app.into_make_service_with_connect_info::<write_timeout::LiveConnection>();
     axum::serve(listener, app)
         .await
         .context("server exited with an error")?;

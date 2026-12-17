@@ -108,10 +108,17 @@ data model is not cached. Raise `IFC_STREAM_IDLE_TIMEOUT_SECS` for models
 that need more.
 
 A stream reads its worker's output one frame at a time, as its client takes
-it, so a client that stops reading parks the worker at its pipe. A paused or
-trickling client so holds its slot, its charge and its worker until the
-connection has written nothing for `IFC_STREAM_IDLE_TIMEOUT_SECS` (600 s by
-default; `0` leaves it unbounded).
+it, so a client that stops reading parks the worker at its pipe. Live JSON
+and Parquet streams allow 30 seconds of blocked socket writes. Every 8 KiB
+written restores one second, up to 30 seconds. A trickle therefore cannot
+keep a slot indefinitely. Time spent producing events does not count.
+When the allowance runs out the server closes the connection and stops
+the worker, even if a Parquet data model is still pending. The slot and
+charge return once the worker has exited and outstanding writes have ended.
+The client sees a truncated stream and should check for `complete`.
+This bound also applies with `IFC_STREAM_IDLE_TIMEOUT_SECS=0`. A shorter
+idle timeout still applies. Cache replays and other responses keep their
+usual idle timeout.
 
 While the server turns a frame into an event it holds copies of it (the
 frame, the decoded meshes, the JSON or base64 event, the SSE line), measured

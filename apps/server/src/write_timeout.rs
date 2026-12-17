@@ -11,6 +11,9 @@
 //! makes Hyper drop its current frame and response body, including admission
 //! permits and response-specific encoders retained by that body.
 
+mod live;
+pub(crate) use live::{Connection, LiveConnection};
+
 use axum::serve::Listener;
 use std::{
     future::Future,
@@ -56,6 +59,8 @@ impl Listener for WriteTimeoutListener {
 
 pub(crate) struct WriteTimeoutIo<T> {
     inner: Option<T>,
+    live: LiveConnection,
+    rate: Option<live::Rate>,
     timeout: Option<Duration>,
     deadline: Option<Pin<Box<Sleep>>>,
 }
@@ -64,6 +69,8 @@ impl<T> WriteTimeoutIo<T> {
     fn new(inner: T, timeout: Option<Duration>) -> Self {
         Self {
             inner: Some(inner),
+            live: LiveConnection::default(),
+            rate: None,
             timeout,
             deadline: None,
         }
@@ -74,7 +81,8 @@ impl<T> WriteTimeoutIo<T> {
     }
 
     fn poll_stall(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
-        let Some(timeout) = self.timeout else {
+        let allowance = self.live.stalled(&mut self.rate);
+        let Some(timeout) = self.timeout.into_iter().chain(allowance).min() else {
             return Poll::Pending;
         };
         let deadline = self
@@ -83,14 +91,31 @@ impl<T> WriteTimeoutIo<T> {
         if deadline.as_mut().poll(cx).is_pending() {
             return Poll::Pending;
         }
+        self.expire()
+    }
+
+    fn expire(&mut self) -> Poll<io::Result<usize>> {
+        if let Some(rate) = &self.rate {
+            rate.abort();
+            tracing::warn!("Closing slow parse stream and stopping its worker");
+        }
         self.inner.take();
         Poll::Ready(Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            "socket write made no progress before IFC_STREAM_IDLE_TIMEOUT_SECS",
+            "socket write exceeded the idle or live stream rate limit",
         )))
     }
 
-    fn note_progress(&mut self) {
+    // When both the timer and the socket become ready on the same poll,
+    // do not let a single late byte erase an exhausted allowance.
+    fn rate_expired(&self) -> bool {
+        self.rate.is_some() && self.deadline.as_ref().is_some_and(|d| d.deadline() <= tokio::time::Instant::now())
+    }
+
+    fn note_progress(&mut self, bytes: usize) {
+        if let Some(rate) = &mut self.rate {
+            rate.progress(bytes);
+        }
         self.deadline = None;
     }
 }
@@ -114,13 +139,16 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
         cx: &mut Context<'_>,
         buffer: &[u8],
     ) -> Poll<io::Result<usize>> {
+        if self.rate_expired() {
+            return self.expire();
+        }
         let Some(inner) = self.inner.as_mut() else {
             return Poll::Ready(Err(Self::disconnected()));
         };
         match Pin::new(inner).poll_write(cx, buffer) {
             Poll::Ready(Ok(written)) => {
                 if written > 0 || buffer.is_empty() {
-                    self.note_progress();
+                    self.note_progress(written);
                 }
                 Poll::Ready(Ok(written))
             }
@@ -134,6 +162,9 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
         cx: &mut Context<'_>,
         buffers: &[IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        if self.rate_expired() {
+            return self.expire();
+        }
         let all_empty = buffers.iter().all(|buffer| buffer.is_empty());
         let Some(inner) = self.inner.as_mut() else {
             return Poll::Ready(Err(Self::disconnected()));
@@ -141,7 +172,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
         match Pin::new(inner).poll_write_vectored(cx, buffers) {
             Poll::Ready(Ok(written)) => {
                 if written > 0 || all_empty {
-                    self.note_progress();
+                    self.note_progress(written);
                 }
                 Poll::Ready(Ok(written))
             }
@@ -162,7 +193,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
         };
         match Pin::new(inner).poll_flush(cx) {
             Poll::Ready(result) => {
-                self.note_progress();
+                self.note_progress(0);
                 Poll::Ready(result)
             }
             Poll::Pending => self.poll_stall(cx).map_ok(|_| ()),
@@ -175,7 +206,7 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteTimeoutIo<T> {
         };
         match Pin::new(inner).poll_shutdown(cx) {
             Poll::Ready(result) => {
-                self.note_progress();
+                self.note_progress(0);
                 Poll::Ready(result)
             }
             Poll::Pending => self.poll_stall(cx).map_ok(|_| ()),

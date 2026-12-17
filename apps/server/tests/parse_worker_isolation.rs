@@ -350,3 +350,47 @@ fn a_streamed_batch_is_cut_at_the_frame_cap() {
     assert!(batches > 1, "{batches} batch events");
     assert_still_serving(&mut server, "a cut stream");
 }
+
+/// #13752: a paused client must lose its slot even with the independent
+/// idle timeout disabled. Keep the connection open through the next parse.
+#[test]
+fn an_unread_stream_releases_admission_without_a_client_disconnect() {
+    let server = start_with(
+        "slow-reader",
+        &[
+            ("WORKER_THREADS", "2"),
+            ("IFC_MEM_BUDGET_MB", "4096"),
+            ("IFC_MAX_CONCURRENT_PARSES", "1"),
+            ("IFC_ADMISSION_QUEUE_DEPTH", "0"),
+            ("IFC_STREAM_IDLE_TIMEOUT_SECS", "0"),
+            ("IFC_METRICS_ENABLED", "true"),
+        ],
+    );
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let (head, upload) = multipart("/api/v1/parse/stream", &walls(40_000));
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&upload).unwrap();
+
+    // Synchronize on real output, so setup and meshing time do not count
+    // against the transport bound. Leave many socket buffers unread.
+    let mut prefix = Vec::new();
+    let mut buf = [0; 4096];
+    let batch = br#""type":"batch""#;
+    while !prefix.windows(batch.len()).any(|w| w == batch) {
+        let n = stream.read(&mut buf).unwrap();
+        assert_ne!(n, 0, "stream ended before a batch");
+        prefix.extend_from_slice(&buf[..n]);
+    }
+    let in_flight = |n: u32| get(&server, "/api/v1/metrics").1.contains(&format!("ifc_server_admission_in_flight {n}\n"));
+    assert!(in_flight(1));
+    let paused = Instant::now();
+    while !in_flight(0) {
+        assert!(paused.elapsed() < Duration::from_secs(60), "paused stream still holds admission");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert!(paused.elapsed() >= Duration::from_secs(25), "stream did not park");
+    let (status, body) = post_model(&server, "/api/v1/parse", &walls(3));
+    assert_eq!(status, 200, "{body}");
+    drop(stream);
+}

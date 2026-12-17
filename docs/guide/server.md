@@ -932,7 +932,7 @@ plus network transfer, so repeat loads are much faster than the first load.
 | `WORKER_THREADS` | CPU cores (`4` in the Docker image) | Parallel processing threads |
 | `CACHE_DIR` | `./.cache` (`/app/cache` in Docker) | Cache directory path |
 | `REQUEST_TIMEOUT_SECS` | 300 | Request timeout in seconds |
-| `IFC_STREAM_IDLE_TIMEOUT_SECS` | 600 | Close a streaming connection after this many seconds with no socket-write progress; `0` disables |
+| `IFC_STREAM_IDLE_TIMEOUT_SECS` | 600 | Seconds without socket-write progress before closing a connection. Even with this idle timer disabled (`0`), live parse streams allow 30 seconds of blocked writes, replenished by one second per 8 KiB written up to 30 seconds. Expiry closes the stream without `complete` |
 | `INITIAL_BATCH_SIZE` | 100 | Geometry jobs in the first streamed batch |
 | `MAX_BATCH_SIZE` | 1000 | Geometry jobs in every later streamed batch |
 | `CACHE_MAX_AGE_DAYS` | 7 | Days after it was written that a cache entry expires: expired entries are misses on read and are deleted by a sweep at startup and then hourly. `0` keeps entries until deleted |

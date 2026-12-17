@@ -154,6 +154,7 @@ pub async fn parse_stream(
     State(state): State<AppState>,
     Query(query): Query<ParseQuery>,
     RawQuery(raw_query): RawQuery,
+    connection: crate::write_timeout::Connection,
     mut multipart: Multipart,
 ) -> Result<Response, ApiError> {
     query.resolved_tessellation_quality()?;
@@ -181,6 +182,7 @@ pub async fn parse_stream(
         Some(Arc::new(admission_guard)),
         None,
     )
+    .on_connection(connection)
     .map(|mut event: StreamEvent| {
             // Same Y-up wire frame as every other transport (issue #1841) —
             // `process_streaming` yields raw IFC Z-up meshes, and the parquet

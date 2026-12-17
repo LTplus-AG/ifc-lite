@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/components/viewer/hierarchy/typeTreeBuilder.ts b/apps/viewer/src/components/viewer/hierarchy/typeTreeBuilder.ts
+--- a/apps/viewer/src/components/viewer/hierarchy/typeTreeBuilder.ts
++++ b/apps/viewer/src/components/viewer/hierarchy/typeTreeBuilder.ts
+@@ -70,6 +70,7 @@ export function buildTypeTree(
+   for (const p of authoredProducts ?? []) {
+     let list = typeGroups.get(p.ifcType);
+     if (!list) { list = []; typeGroups.set(p.ifcType, list); }
+     if (!list.some((e) => e.globalId === p.globalId)) {
++      list.push({ expressId: p.expressId, globalId: p.globalId, name: p.name, modelId: p.modelId, parts: p.parts });
+     }
+   }

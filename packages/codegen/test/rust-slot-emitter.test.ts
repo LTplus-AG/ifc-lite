@@ -302,7 +302,7 @@ describe('committed schemas', () => {
   });
 
   it('stable positions are what the geometry readers index today', () => {
-    expect(attr(entities.get('IfcProject'), 'UnitsInContext')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref', publishedAliases: ['AXIS'] });
+    expect(attr(entities.get('IfcProject'), 'UnitsInContext')).toMatchObject({ index: 8, bySchema: null, kind: 'Ref' });
     expect(attr(entities.get('IfcWallStandardCase'), 'ObjectPlacement')).toMatchObject({ index: 5, bySchema: null });
     expect(attr(entities.get('IfcProductDefinitionShape'), 'Representations')).toMatchObject({
       index: 2,
@@ -388,6 +388,9 @@ describe('committed schemas', () => {
     expect(source).toContain('pub struct IfcLinearPlacement;');
     expect(source).toContain('pub const CARTESIAN_POSITION: SchemaSlot<Ref>');
     expect(source).toContain('pub const UNITS_IN_CONTEXT: Slot<Ref> = Slot::new(8, ids::IFCPROJECT);');
+    expect(source).toContain('pub const AXIS_DIRECTION: SchemaSlot<Ref>');
+    expect(source).toContain('pub const AXIS: SchemaSlot<Ref> = Self::AXIS_DIRECTION;');
+    expect(index).toContain('published_fixed("IfcStructuralCurveConnection", "AxisDirection", IfcStructuralCurveConnection::AXIS_DIRECTION),');
     expect(index).toContain('moving("IfcAlignment", "Axis", IfcAlignment::AXIS),');
     expect(index).toContain('fixed("IfcProject", "UnitsInContext", IfcProject::UNITS_IN_CONTEXT),');
     expect(source).not.toContain('fixed("IfcProject"');
@@ -399,6 +402,9 @@ describe('committed schemas', () => {
     expect(() => parseRenames({})).toThrow(/renames/);
     expect(() => parseRenames({ renames: [{ name: 'A', aliases: [], entities: ['E'] }] })).toThrow(/needs name/);
     expect(() => parseRenames({ renames: [], moves: [{ name: 'A', aliases: ['B'] }] })).toThrow(/moves row 0 needs name/);
+    expect(() => parseRenames({ renames: [
+      { name: 'A', aliases: ['B'], entities: ['E'], publishedSchemaSlots: 'false' },
+    ] })).toThrow(/renames row 0/);
     expect(() => parseRenames({ renames: [], moves: {} })).toThrow(/"moves" must be an array/);
     expect(() => parseRenames({ renames: [], moves: null })).toThrow(/"moves" must be an array/);
     expect(parseRenames({ renames: [] }).moves).toEqual([]);

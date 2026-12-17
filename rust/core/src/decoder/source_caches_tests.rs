@@ -556,6 +556,16 @@ fn polyloop_fast_reader_honors_injected_point_overrides_13690() {
     assert_eq!(receiver.get_cartesian_point_fast(1), None);
     assert_eq!(receiver.get_polyloop_coords_cached(2), None);
 
+    // `get_cartesian_point_fast` is a type-agnostic tuple probe (matching the raw
+    // path on `IfcDirection`), while `get_polyloop_coords_cached` still requires
+    // `IfcCartesianPoint` (`PRRT_kwDOQ3UF-87FrpKT`).
+    let mut dir_donor = EntityDecoder::new(b"DATA;#1=IFCDIRECTION((1.,0.,0.));");
+    let mut dir_map = FxHashMap::default();
+    dir_map.insert(1, Arc::new(dir_donor.decode_by_id(1).unwrap()));
+    receiver.inject_shared_cache(&dir_map);
+    assert_eq!(receiver.get_cartesian_point_fast(1), Some((1., 0., 0.)));
+    assert_eq!(receiver.get_polyloop_coords_cached(2), None);
+
     // Injected reference list with a non-reference item must return None and leave
     // the caller's scratch buffer empty (never partial output).
     let mut bad_face_donor = EntityDecoder::new(b"DATA;#3=IFCFACE((#10,$,#12));");

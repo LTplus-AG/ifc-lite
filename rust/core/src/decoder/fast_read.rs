@@ -127,7 +127,7 @@ impl<'a> EntityDecoder<'a> {
         Some(
             self.cache
                 .get(&entity_id)
-                .and_then(|entity| extract_cartesian_point_entity(entity)),
+                .and_then(|entity| extract_point_tuple_entity(entity)),
         )
     }
 
@@ -191,15 +191,10 @@ pub(crate) fn parse_point_coordinates_end(
     (bytes.get(i) == Some(&b')')).then_some(((x, y, z), i + 1))
 }
 
-pub(super) fn extract_cartesian_point_entity(
+pub(super) fn extract_point_tuple_entity(
     entity: &crate::DecodedEntity,
 ) -> Option<(f64, f64, f64)> {
-    if entity.ifc_type != crate::IfcType::IfcCartesianPoint {
-        return None;
-    }
-    let coords = entity
-        .get(crate::slot::IfcCartesianPoint::COORDINATES.index())?
-        .as_list()?;
+    let coords = entity.get(0)?.as_list()?;
     let x = coords.first()?.as_float().filter(|v| v.is_finite())?;
     let y = coords.get(1)?.as_float().filter(|v| v.is_finite())?;
     match coords.len() {
@@ -210,6 +205,15 @@ pub(super) fn extract_cartesian_point_entity(
         }
         _ => None,
     }
+}
+
+pub(super) fn extract_cartesian_point_entity(
+    entity: &crate::DecodedEntity,
+) -> Option<(f64, f64, f64)> {
+    if entity.ifc_type != crate::IfcType::IfcCartesianPoint {
+        return None;
+    }
+    extract_point_tuple_entity(entity)
 }
 
 pub(super) fn extract_ref_list_entity(

@@ -157,8 +157,8 @@ export class GitHubClient {
     return { pages: out, truncated: next !== undefined };
   }
 
-  /** POST /graphql. Rate limits stop the tick. Other errors throw `GitHubGraphQLError`. */
-  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  /** POST /graphql, returning data and the HTTP `Date` header (ms) when present. */
+  async graphqlWithDate<T>(query: string, variables: Record<string, unknown> = {}): Promise<{ data: T; date: number | null }> {
     const res = await this.request<{ data?: T; errors?: GitHubGraphQLError['errors'] }>('POST', '/graphql', {
       body: { query, variables },
     });
@@ -166,7 +166,13 @@ export class GitHubClient {
       throw new GitHubGraphQLError(res.data.errors, res.data.data);
     }
     if (res.data.data === undefined) throw new GitHubGraphQLError([{ message: 'response had no data' }], undefined);
-    return res.data.data;
+    const parsed = Date.parse(res.headers.get('date') ?? '');
+    return { data: res.data.data, date: Number.isFinite(parsed) ? parsed : null };
+  }
+
+  /** POST /graphql. Rate limits stop the tick. Other errors throw `GitHubGraphQLError`. */
+  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    return (await this.graphqlWithDate<T>(query, variables)).data;
   }
 
   async request<T>(method: HttpMethod, path: string, options: RequestOptions = {}): Promise<GitHubResponse<T>> {

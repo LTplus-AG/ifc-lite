@@ -207,6 +207,15 @@ describe('workflow approval and comment heads', () => {
     const pr = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z', 'some-app', 'Bot')] } });
     expect(workflowApproval(pr, 0)).toBeNull();
   });
+
+  it('ignores edited comments for workflow approval (#13786)', () => {
+    const unedited = { ...comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z'), updatedAt: '2026-12-01T10:05:00Z' };
+    const edited = { ...comment(2, '/queue approve-workflows', '2026-12-01T10:06:00Z'), updatedAt: '2026-12-01T10:07:00Z' };
+    const badTime = { ...comment(3, '/queue approve-workflows', '2026-12-01T10:08:00Z'), updatedAt: 'not-a-date' };
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [edited] } }), 0)).toBeNull();
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [badTime] } }), 0)).toBeNull();
+    expect(workflowApproval(rawPr(4, { comments: { nodes: [unedited, edited, badTime] } }), 0)?.commentId).toBe(1);
+  });
 });
 
 describe('a null head or check-context node (#13700)', () => {

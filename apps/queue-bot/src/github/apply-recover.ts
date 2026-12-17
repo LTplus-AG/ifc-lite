@@ -14,8 +14,9 @@
  *   Anything else: pause and page.
  * - `buildBatch`: delete whatever the half-finished build left under the
  *   staging and test prefixes, then build again from scratch.
- * - `rerunFailed`: not repeated (a second rerun request could start the jobs
- *   twice); recorded as done with an unknown outcome.
+ * - `rerunFailed` / reply `comment` (`inReplyTo !== null`): not repeated; recorded as done.
+ * - `label` removals (`remove.length > 0`): not repeated (a second DELETE could remove a hold re-applied after restart),
+ *   and reported as `failed` (outcome unverified) so a confirming reply never falsely claims the PR was released.
  * - Everything else is idempotent or harmless to repeat (deleting a ref,
  *   cancelling a discarded batch's runs, posting a `Queue` check, recording
  *   an event), so it runs again. An eject
@@ -36,6 +37,8 @@ interface PullState {
 export async function recoverAction(p: PreparedAction, ctx: ExecuteContext): Promise<ApplyOutcome> {
   const a = p.action;
   if (a.kind === 'rerunFailed') return { status: 'done', detail: `rerun of run ${a.runId} was in flight at restart; not repeated` };
+  if (a.kind === 'comment' && a.inReplyTo !== null) return { status: 'done', detail: `reply to ${a.inReplyTo} was in flight at restart; not repeated` };
+  if (a.kind === 'label' && a.remove.length > 0) return { status: 'failed', detail: `label removal on #${a.pr} was in flight at restart; outcome unverified` };
   if (a.kind === 'buildBatch') {
     const staging = `${ctx.stagingPrefix ?? DEFAULT_STAGING_REF_PREFIX}${a.batchId}`;
     for (const ref of [staging, a.ref]) await deleteBranchRef(ctx.client, ctx.repo, ref).catch(() => 'absent');

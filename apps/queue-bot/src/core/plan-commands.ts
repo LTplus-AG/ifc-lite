@@ -140,6 +140,9 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
       return c.scope === 'safety' ? resumeSafety(ctx, cmd) : resumeManual(ctx, cmd);
     case 'approve-workflows': {
       if (!pr) return `\`${label}\`: this PR is not in the queue.`;
+      if (cmd.updatedAt !== undefined && cmd.updatedAt > cmd.createdAt) {
+        return 'Not approved: edited comments cannot approve workflow changes. Post a fresh `/queue approve-workflows` comment.';
+      }
       if (!cmd.prHeadSha) return 'Not approved: could not tell which head this comment was made on. Comment again.';
       if (pr.approvalUnread) return 'Not approved: a later comment on this PR could not be read and may be a newer approval. Comment again.';
       if (cmd.prHeadSha !== pr.headSha) {

@@ -3,23 +3,20 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Reads `/queue` commands from the comment windows the world query returns (#13724).
- *
- * The query reads the last `PR_COMMENT_WINDOW` comments per PR and the last `CONTROL_COMMENT_WINDOW` on the control
- * issue. A window is trusted when it reaches back past `readAt`, the last read whose commands were handed over, with
- * no null node (#13700) in that span. Otherwise the target's comments since then are read by REST, so neither a null
- * node nor a window that newer comments overran stops the tick or loses a command. REST leaves out comments GitHub
- * hides (a suspended author), which nobody can see either, so a null that only GraphQL returns cannot hold the queue.
- * A REST read that fails stops the tick, as does one that may have skipped a control-issue comment; a PR it may have
- * skipped comments on is read in part instead.
+ * Reads `/queue` commands from the comment windows returned by the world query (#13724).
+ * Trusts a GraphQL window when it reaches past `readAt` without nulls; otherwise falls back to REST since `floor`.
+ * A failed or capped control-issue REST read stops the tick; a capped PR is marked read-in-part so its commands wait.
  */
 
-import { orderCommands } from '../core/commands.js';
-import type { Command, Millis } from '../core/world.js';
+import { commandLines, commandVerb, orderCommands } from '../core/commands.js';
+import type { Command, DoMemory, Millis, PrState } from '../core/world.js';
 import type { GitHubClient } from './client.js';
+import { hasIdInRanges, isSuperseded, isSupersededBySafeguard, type HeldSafeguards, type IdRange, type PendingReplyGroup } from './comment-cursor.js';
+import { absentAcrossCompleteWindows, isUneditedApproval, mergeComment, reconcileCommentWindows, type CommentConflict } from './comment-windows.js';
+import type { HoldLabelInfo } from './hold-continuity.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import type { LabelEventCache } from './label-provenance.js';
-import { byCreation, inOrder } from './null-nodes.js';
+import { byCreation } from './null-nodes.js';
 import { CONTROL_COMMENT_WINDOW, grokMarker, headAtComment, isBotComment, isQueueCommand, PR_COMMENT_WINDOW, type RawComment, type RawPr } from './read-world-query.js';
 import type { ReviewProgress } from './review-threads.js';
 import type { WorkflowApprovalAnchor } from './workflow-approval.js';
@@ -30,24 +27,62 @@ const HOUR_MS = 3_600_000;
 export const READ_SKEW_MS = 5 * 60_000;
 /** How far back a REST read reaches, however long ticks failed: older commands past the window are lost (#13724 review). */
 export const READ_HORIZON_MS = 3_600_000;
+/** Maximum per-PR floors kept in `CommandCursor.floors`, bounding DO storage even under prolonged partial reads (#13786). */
+export const FLOORS_MAX = 200;
+
+/** Keeps floors for capped PRs plus unread prior floors within the horizon (or while PR list is incomplete), capped at `FLOORS_MAX`. */
+export function boundFloors(
+  prior: Record<string, Millis> | undefined,
+  read: Pick<CommentRead, 'comments' | 'capped'>,
+  floorOf: (n: number) => Millis,
+  incomplete: boolean,
+  now: Millis,
+): Record<string, Millis> {
+  const notRead = Object.entries(prior ?? {})
+    .filter(([k, at]) => !read.comments.has(Number(k)) && (incomplete || at > now - READ_HORIZON_MS))
+    .map(([k]) => Number(k));
+  const entries = [...new Set([...notRead, ...read.capped])].map((n) => [n, floorOf(n)] as const);
+  if (entries.length > FLOORS_MAX) {
+    entries.sort(([a, atA], [b, atB]) => Number(read.capped.has(b)) - Number(read.capped.has(a)) || atB - atA || b - a);
+    entries.length = FLOORS_MAX;
+  }
+  return Object.fromEntries(entries.map(([n, at]) => [String(n), at]));
+}
 
 /** Every comment on `target` created at or after this must be read: the last read's `readAt` (or the target's own held floor), at most `READ_HORIZON_MS` back. */
 export function commentFloor(cursor: CommandCursor, now: Millis, target?: number | 'control'): Millis {
   return Math.max(cursor.floors?.[String(target)] ?? cursor.readAt ?? cursor.since, now - READ_HORIZON_MS);
 }
 
+/** A command stored in `CommandCursor.pending`; `held` distinguishes unreadable-fetch/permission holds from PR-wait deferrals (#13786). */
+export type PendingCommand = Command & { held?: true; heldAt?: HeldSafeguards };
+
 /** Which `/queue` comments were already handed to a tick. */
 export interface CommandCursor {
   /** Comments older than this are never commands (set at first boot: no replay of history). */
   since: Millis;
+  /** True only on an unpersisted first-boot cursor so `readWorld` can anchor `since` to GitHub's HTTP Date (#13786). */
+  boot?: true;
   /** Comment ids already processed at or after `since`. Bounded by the runtime. */
   seen: number[];
   /** Every comment created before this was read in full by an earlier tick (#13724). Missing: `since`. */
   readAt?: Millis;
   /** A PR whose comments REST did not reach keeps its own older floor until it does (#13768 review). */
   floors?: Record<string, Millis>;
-  /** Commands read but not applied yet (their PR was read in part), kept so they need no re-read (#13724). */
-  pending?: Command[];
+  /** Commands read but not applied yet (their PR was read in part, or held unread), kept so they need no re-read (#13724, #13786). */
+  pending?: PendingCommand[];
+  /** Exact merged id ranges of applied commands that rolled off `seen`, so they never replay (#13786). */
+  seenRanges?: IdRange[];
+  /** Highest rolled-off seen id if `seenRanges` overflows `EVICTED_RANGES_MAX` (commands only, never approvals, #13786). */
+  seenFloor?: number;
+  /** Exact merged id ranges of expired/evicted commands, so large overflows never replay and unseen gaps are never suppressed (#13786). */
+  evictedIds?: IdRange[];
+  /** Highest discarded id dropped if `evictedIds` overflows `EVICTED_RANGES_MAX` (fail-closed dedup for commands & approvals, #13786). */
+  discardedFloor?: number;
+  /** Newest applied command per `<target>:<conflictGroup>`, preventing an older held command from reversing a newer applied one (#13786). */
+  appliedOrder?: Record<string, { at: Millis; id: number }>;
+  /** Unsent expiry/eviction retry replies preserved when a tick exhausts budget or hits a transient error (#13786). */
+  pendingReplies?: PendingReplyGroup[];
   /**
    * When the reader first saw each read PR at its current head. An approval
    * comment binds to a head only when written after this (`headAtComment`).
@@ -80,19 +115,31 @@ interface RestComment {
   user: { login: string; type: string } | null;
 }
 
-/** A target's comments since `floor` by REST; `capped` when more than `REST_PAGES` pages remain. */
-async function restComments(client: GitHubClient, api: string, issue: number, floor: Millis, now: Millis): Promise<{ rows: RawComment[]; capped: boolean }> {
+/** A target's comments since `floor` by REST, plus fresher edit copies for ids already in the GraphQL window (#13786). */
+async function restComments(
+  client: GitHubClient,
+  api: string,
+  issue: number,
+  floor: Millis,
+  now: Millis,
+  windowIds: ReadonlySet<number>,
+  conflicts: Map<number, CommentConflict>,
+): Promise<{ rows: RawComment[]; edits: RawComment[]; capped: boolean }> {
   const since = new Date(floor - (floor % HOUR_MS)).toISOString(); // a whole hour: the URL repeats, so a repeat read can be a free 304
   const { pages, truncated } = await client.paginateChecked<RestComment[]>(`${api}/issues/${issue}/comments`, { query: { since } }, REST_PAGES);
-  // `since` filters on the last edit: an older comment edited since is no new command (#13724 review). One made after the
-  // tick began may postdate the GraphQL head it would bind to; the next tick reads it (#13768 review).
-  // A page can repeat a row when a comment lands mid-read and shifts the pages: each id is kept once (#13768 review).
-  const rows = new Map(pages.flat().filter((r) => Date.parse(r.created_at) >= floor && Date.parse(r.created_at) < now).map((r) => [r.id, fromRest(r)]));
-  return { rows: [...rows.values()], capped: truncated };
+  const rows = new Map<number, RawComment>();
+  const edits = new Map<number, RawComment>();
+  for (const r of pages.flat()) {
+    const c = fromRest(r);
+    const created = Date.parse(r.created_at);
+    if (created >= floor && created < now) mergeComment(rows, c, conflicts);
+    else if (windowIds.has(r.id)) mergeComment(edits, c, conflicts);
+  }
+  return { rows: [...rows.values()], edits: [...edits.values()], capped: truncated };
 }
 
 function fromRest(r: RestComment): RawComment {
-  return { databaseId: r.id, body: r.body ?? '', createdAt: r.created_at, updatedAt: r.updated_at, author: r.user ? { login: r.user.login, __typename: r.user.type === 'Bot' ? 'Bot' : 'User' } : null };
+  return { databaseId: r.id, body: r.body ?? '', createdAt: r.created_at, updatedAt: r.updated_at, restOnly: true, author: r.user ? { login: r.user.login, __typename: r.user.type === 'Bot' ? 'Bot' : 'User' } : null };
 }
 
 export interface CommentRead {
@@ -102,24 +149,24 @@ export interface CommentRead {
   covered(target: number | 'control', at: Millis): boolean;
   /** PRs with more comments since `floor` than REST reads: read in part, so their commands wait (#13724 review). */
   capped: Set<number>;
-  /**
-   * The window cut at `now`, as every comment read is. When the REST read accounts for each null, it is the target's
-   * merged comments instead, nulls filled; else the nulls stay and may hide a newer approval (#13768 review).
-   */
+  /** The window cut at `now`, with nulls filled when REST accounts for them or refreshed with newer REST edits (#13768, #13786). */
   fill(target: number | 'control', nodes: ReadonlyArray<RawComment | null>): ReadonlyArray<RawComment | null>;
+  /** Numbered comment ids whose duplicate copies had equal editRank with conflicting body/author or window absence (#13786). */
+  conflictedIds: ReadonlySet<number>;
+  /** Subset of `conflictedIds` whose duplicate copies disagreed on author login or typename (#13786). */
+  identityConflictedIds: ReadonlySet<number>;
+  /** Subset of `conflictedIds` where at least one conflicting copy could constitute a qualifying approval (#13786). */
+  approvalConflictedIds: ReadonlySet<number>;
 }
 
-/**
- * Every target's readable comments: its windows' when they all cover, else those and a REST read since `floor`.
- * Null nodes are dropped: once covered, a null is older than the last read, or REST read it. A control issue with
- * more comments than REST reads stops the tick; a PR is read in part.
- */
-export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floorOf: (target: number | 'control') => Millis, controlIssue: number, now: Millis): Promise<CommentRead> {
+/** Every target's readable comments: window comments plus REST since `floor` when uncovered. Control overflow stops the tick; PR overflow marks it capped. */
+export async function readComments(client: GitHubClient, api: string, windows: readonly CommentWindow[], floorOf: (target: number | 'control') => Millis, controlIssue: number, now: Millis, maintainers?: ReadonlySet<string>): Promise<CommentRead> {
   const byTarget = new Map<number | 'control', CommentWindow[]>();
   for (const w of windows) byTarget.set(w.target, [...(byTarget.get(w.target) ?? []), w]);
   const comments = new Map<number | 'control', RawComment[]>();
   const viaRest = new Map<number | 'control', RawComment[]>(); // the rows a full REST read listed
   const capped = new Set<number>();
+  const conflicts = new Map<number, CommentConflict>();
   // One made after the tick began may postdate the head it would bind to, by GraphQL as by REST: the next tick reads it.
   const beforeTick = (c: RawComment | null) => c === null || Date.parse(c.createdAt) < now;
   for (const [target, ws] of byTarget) {
@@ -127,62 +174,61 @@ export async function readComments(client: GitHubClient, api: string, windows: r
     const floor = floorOf(target);
     if (!ws.every((w) => covers(w, floor))) {
       const issue = target === 'control' ? controlIssue : target;
-      const rest = await restComments(client, api, issue, floor, now);
+      const windowIds = new Set(read.flatMap((c) => (c.databaseId !== null ? [c.databaseId] : [])));
+      const rest = await restComments(client, api, issue, floor, now, windowIds, conflicts);
       if (rest.capped && target === 'control') throw new Error(`#${issue} has more than ${REST_PAGES} pages of comments since the last read; the tick stops rather than skip one (#13724)`);
       if (rest.capped) capped.add(issue);
       else viaRest.set(target, rest.rows);
-      read.push(...rest.rows);
+      read.push(...rest.rows, ...rest.edits);
     }
-    // Merged by id; a comment without one is kept as it came, never folded into another (#13768 review).
-    const byId = new Map(read.filter((c) => c.databaseId !== null).map((c) => [c.databaseId, c]));
-    comments.set(target, [...byId.values(), ...read.filter((c) => c.databaseId === null)].sort(byCreation));
+    // Merged by id, keeping the copy with the newer edit timestamp and marking equal-rank conflicts (#13786).
+    const byId = new Map<number, RawComment>();
+    for (const c of read) mergeComment(byId, c, conflicts);
+    const mergedList = [...byId.values(), ...read.filter((c) => c.databaseId === null)].sort(byCreation);
+    comments.set(target, mergedList);
+    const limit = target === 'control' ? CONTROL_COMMENT_WINDOW : PR_COMMENT_WINDOW;
+    for (const id of absentAcrossCompleteWindows(ws.map((w) => w.nodes), mergedList, limit)) {
+      const prev = conflicts.get(id);
+      conflicts.set(id, { rank: Number.POSITIVE_INFINITY, identity: prev?.identity === true, approval: prev?.approval === true || (byId.has(id) && isUneditedApproval(byId.get(id)!)) });
+    }
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
-  const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) => {
-    const cut = nodes.filter(beforeTick);
-    const merged = comments.get(target) ?? [];
-    const first = cut.find((c): c is RawComment => c !== null);
-    const listed = viaRest.get(target);
-    // Approvals read only the window: one that newer comments pushed out of it, even in the same second, no longer binds (README).
-    return first && listed && nullsListed(cut, listed, floorOf(target)) ? merged.filter((c) => byCreation(c, first) >= 0) : cut;
-  };
-  return { comments, covered, capped, fill };
+  const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) =>
+    reconcileCommentWindows(nodes.filter(beforeTick), (byTarget.get(target) ?? []).map((w) => w.nodes.filter(beforeTick)), comments.get(target) ?? [], viaRest.get(target), floorOf(target), target === 'control' ? CONTROL_COMMENT_WINDOW : PR_COMMENT_WINDOW, maintainers);
+  const pickConflicts = (pred: (v: CommentConflict) => boolean) => new Set([...conflicts.entries()].flatMap(([id, v]) => (pred(v) ? [id] : [])));
+  return { comments, covered, capped, fill, conflictedIds: new Set(conflicts.keys()), identityConflictedIds: pickConflicts((v) => v.identity && v.approval), approvalConflictedIds: pickConflicts((v) => v.approval) };
 }
 
-/**
- * True when the REST rows account for every null: each run of nulls lies after a readable comment made since `floor`,
- * and REST listed at least as many comments the window lacks strictly between its neighbours, each for one null. Only
- * REST rows count, not another window's copy. A null REST left out (hidden, or made after `now`) is not accounted for,
- * so it is not taken for the comment before it (#13768 review).
- */
-function nullsListed(nodes: ReadonlyArray<RawComment | null>, rest: readonly RawComment[], floor: Millis): boolean {
-  const inWindow = new Set(nodes.map((c) => c?.databaseId));
-  if (!inOrder(nodes)) return false; // a null's neighbours date it only in creation order
-  const extra = rest.filter((c) => !inWindow.has(c.databaseId)).sort(byCreation);
-  let k = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i] !== null) continue;
-    let j = i;
-    while (j < nodes.length && nodes[j] === null) j++;
-    const prev = nodes[i - 1], next = nodes[j];
-    if (!prev || Date.parse(prev.createdAt) < floor) return false; // nothing dates a leading null
-    while (k < extra.length && byCreation(extra[k], prev) <= 0) k++;
-    for (let need = j - i; need > 0; need--, k++) if (!(k < extra.length && (!next || byCreation(extra[k], next) < 0))) return false;
-    i = j;
+type RefreshedPending =
+  | { kind: 'ok'; command: Command }
+  | { kind: 'gone' }
+  | { kind: 'unread'; command: PendingCommand };
+
+/** Pending command about to apply, re-read as it stands now; preserves refreshed content when only permission/identity is unread (#13724, #13786). */
+async function refreshPending(client: GitHubClient, api: string, c: PendingCommand, read: CommentRead, ask: WriteAccess, unverified?: Set<number>): Promise<RefreshedPending> {
+  if (read.conflictedIds.has(c.commentId)) return { kind: 'unread', command: c };
+  const list = read.comments.get(c.target);
+  let now: RawComment | null | 'unread' | undefined = list?.find((x) => x.databaseId === c.commentId);
+  // A window with a missing-id comment cannot prove `c.commentId` was deleted, so fall back to `commentById` (#13786).
+  if (!now && ((list?.some((x) => x.databaseId === null) ?? false) || !read.covered(c.target, c.createdAt))) now = await commentById(client, api, c.commentId);
+  if (now === 'unread') return { kind: 'unread', command: c };
+  if (!now || isBotComment(now) || !isQueueCommand(now.body)) return { kind: 'gone' };
+  const refreshed: PendingCommand = { ...c, body: now.body, grokRun: grokMarker(now.body), updatedAt: editedAt(now) };
+  const verb = commandVerb(now.body);
+  const author = now.author?.login ?? '';
+  // Require a readable, matching refreshed author for privileged commands; hold on ambiguous identity and enforce expiry (#13786).
+  if (verb !== 'status' && (!author || (c.author !== '' && author.toLowerCase() !== c.author.toLowerCase()))) {
+    if (c.author === '' && !author) {
+      const { held: _held, heldAt: _heldAt, ...plain } = refreshed;
+      return { kind: 'ok', command: { ...plain, author: '', authorCanWrite: false } };
+    }
+    if (isUneditedApproval(now)) unverified?.add(c.commentId);
+    return { kind: 'unread', command: refreshed };
   }
-  return true;
-}
-
-/**
- * A pending command about to apply, as its comment reads now: edited, deleted or no longer a command, it changes or
- * goes (#13724 review). Its author's write permission and the head it was made on are read again.
- */
-async function refreshPending(client: GitHubClient, api: string, c: Command, read: CommentRead, ask: WriteAccess): Promise<Command | null | 'unread'> {
-  let now: RawComment | null | 'unread' | undefined = read.comments.get(c.target)?.find((x) => x.databaseId === c.commentId);
-  if (!now && !read.covered(c.target, c.createdAt)) now = await commentById(client, api, c.commentId);
-  if (now === 'unread') return now;
-  if (!now || isBotComment(now) || !isQueueCommand(now.body)) return null;
-  return { ...c, body: now.body, grokRun: grokMarker(now.body), updatedAt: editedAt(now), authorCanWrite: (await ask(c.author)) === true };
+  const writes = author ? await ask(author) : false;
+  if (writes === 'unread' && verb !== 'status') return { kind: 'unread', command: refreshed };
+  const { held: _held, heldAt: _heldAt, ...plain } = refreshed;
+  return { kind: 'ok', command: { ...plain, author, authorCanWrite: writes === true } };
 }
 
 /** The comment now; null when GitHub says it is gone; `unread` on any other error, so it waits (#13768 review). */
@@ -197,17 +243,19 @@ async function commentById(client: GitHubClient, api: string, id: number): Promi
   }
 }
 
-/** When the comment was last written; unknown when GitHub gives no time (a `decide` is then judged at read time). */
+/** When the comment was last written; bumps past `createdAt` when `lastEditedAt` proves a same-second edit (#13786). */
 function editedAt(c: RawComment): Millis | undefined {
+  const created = Date.parse(c.createdAt);
   const at = Date.parse(c.updatedAt ?? '');
-  return Number.isFinite(at) ? Math.max(at, Date.parse(c.createdAt)) : undefined;
+  if (c.lastEditedAt !== undefined && c.lastEditedAt !== null) {
+    if (!Number.isFinite(created)) return undefined;
+    const edited = Date.parse(c.lastEditedAt);
+    return Math.max(created + 1, Number.isFinite(at) ? at : created + 1, Number.isFinite(edited) ? edited : created + 1);
+  }
+  return Number.isFinite(at) ? Math.max(at, created) : undefined;
 }
 
-/**
- * The commands among the comments read not handed over yet, with the pending ones, oldest first. A pending command
- * whose PR reads in full now applies, so it is read again first; one still waiting is kept as stored. `held` gets the
- * pending ones whose comment could not be read: they are not applied and stay pending.
- */
+/** Unprocessed and pending commands, oldest first; unreadable commands go to `held` and age out to `expired` past `READ_HORIZON_MS` (#13786). */
 export async function collectCommands(
   client: GitHubClient,
   api: string,
@@ -216,37 +264,105 @@ export async function collectCommands(
   prs: ReadonlyMap<number, RawPr>,
   seenAt: (pr: RawPr) => Millis,
   waits: (target: number) => boolean,
-  held: Command[],
+  held: PendingCommand[],
   ask: WriteAccess,
+  now: Millis,
+  expired: Command[],
+  memory: DoMemory,
+  prStates: ReadonlyMap<number, PrState>,
+  holdLabelName: string,
+  skewMs = 0,
+  controlIssue = 0,
+  retired: number[] = [],
+  unverified?: Set<number>,
+  holdInfo?: ReadonlyMap<number, HoldLabelInfo>,
 ): Promise<Command[]> {
   const stored = cursor.pending ?? [];
   const seen = new Set([...cursor.seen, ...stored.map((c) => c.commentId)]);
   const out: Command[] = [];
+  const strip = (c: PendingCommand): Command => {
+    const { held: _held, heldAt: _heldAt, ...plain } = c;
+    return plain;
+  };
+  const keepHeld = (c: PendingCommand): PendingCommand => {
+    const plain = strip(c);
+    return c.heldAt !== undefined ? { ...plain, heldAt: c.heldAt } : plain;
+  };
+  const holdOrExpire = (c: PendingCommand): void => {
+    if (c.createdAt < now - READ_HORIZON_MS) expired.push(strip(c));
+    else held.push(keepHeld(c));
+  };
+  const expire = (c: PendingCommand): void => {
+    expired.push(strip(c));
+  };
+  const hasHoldNow = (target: number | 'control'): boolean =>
+    typeof target === 'number' && (prStates.get(target)?.labels.includes(holdLabelName) ?? false);
+  const holdOf = (target: number | 'control'): HoldLabelInfo | undefined => (typeof target === 'number' ? holdInfo?.get(target) : undefined);
+  const superseded = (c: PendingCommand, body: string): boolean =>
+    isSuperseded(cursor.appliedOrder, c.target, body, c.createdAt, c.commentId) ||
+    isSupersededBySafeguard(memory, c.target, body, c.createdAt, c.heldAt, skewMs, hasHoldNow(c.target), holdOf(c.target));
+  const applyRefreshed = (c: PendingCommand, pr: RawPr | undefined, next: RefreshedPending): void => {
+    if (next.kind === 'gone') retired.push(c.commentId);
+    else if (next.kind === 'unread') { if (superseded(c, next.command.body)) expire(next.command); else holdOrExpire(next.command); }
+    else if (superseded(c, next.command.body)) expire(next.command);
+    else out.push(pr ? { ...next.command, prHeadSha: headAtComment(pr, next.command.createdAt, seenAt(pr)) } : next.command);
+  };
   for (const c of stored) {
+    if (c.target === 'control' && (controlIssue <= 0 || (c.heldAt?.controlIssue !== undefined && c.heldAt.controlIssue !== controlIssue))) {
+      expire(controlIssue > 0 && c.heldAt?.controlIssue ? { ...c, target: c.heldAt.controlIssue } : c);
+      continue;
+    }
     const n = typeof c.target === 'number' ? c.target : null;
     const pr = n === null ? undefined : prs.get(n);
-    const next = n !== null && waits(n) ? c : await refreshPending(client, api, c, read, ask);
-    if (next === 'unread') held.push(c);
-    else if (next) out.push(pr ? { ...next, prHeadSha: headAtComment(pr, next.createdAt, seenAt(pr)) } : next);
+    const verb = commandVerb(c.body);
+    // Persisted `held` commands stay classified as held across partial reads; legacy cursors guard `!authorCanWrite`.
+    const isHeld = c.held === true || (!c.authorCanWrite && verb !== 'status');
+    if (isHeld) {
+      if (c.createdAt < now - READ_HORIZON_MS) { expire(c); continue; }
+      if (n !== null && waits(n) && verb !== 'decide') { held.push(keepHeld(c)); continue; }
+      applyRefreshed(c, pr, await refreshPending(client, api, c, read, ask, unverified));
+      continue;
+    }
+    if (n !== null && waits(n)) {
+      out.push(pr ? { ...keepHeld(c), prHeadSha: headAtComment(pr, c.createdAt, seenAt(pr)) } : keepHeld(c));
+      continue;
+    }
+    applyRefreshed(c, pr, await refreshPending(client, api, c, read, ask, unverified));
   }
-  for (const [target, list] of read.comments) for (const comment of list) {
-    if (comment.databaseId === null || seen.has(comment.databaseId) || isBotComment(comment)) continue;
-    const createdAt = Date.parse(comment.createdAt);
-    if (!Number.isFinite(createdAt) || createdAt < cursor.since || !isQueueCommand(comment.body)) continue;
-    seen.add(comment.databaseId);
-    const author = comment.author?.login ?? '';
-    const pr = typeof target === 'number' ? prs.get(target) : undefined;
-    out.push({
-      commentId: comment.databaseId,
-      target,
-      author,
-      authorCanWrite: author ? (await ask(author)) === true : false,
-      body: comment.body,
-      grokRun: grokMarker(comment.body),
-      createdAt,
-      updatedAt: editedAt(comment),
-      prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
-    });
+  for (const [target, list] of read.comments) {
+    for (const comment of list) {
+      if (
+        comment.databaseId === null ||
+        hasIdInRanges(cursor.evictedIds, comment.databaseId) ||
+        (cursor.discardedFloor !== undefined && comment.databaseId <= cursor.discardedFloor) ||
+        hasIdInRanges(cursor.seenRanges, comment.databaseId) ||
+        (cursor.seenFloor !== undefined && comment.databaseId <= cursor.seenFloor) ||
+        seen.has(comment.databaseId) ||
+        isBotComment(comment)
+      ) continue;
+      const createdAt = Date.parse(comment.createdAt);
+      if (!Number.isFinite(createdAt) || createdAt < cursor.since || !isQueueCommand(comment.body)) continue;
+      seen.add(comment.databaseId);
+      const author = comment.author?.login ?? '';
+      const writes = author ? await ask(author) : false;
+      const pr = typeof target === 'number' ? prs.get(target) : undefined;
+      const cmd: Command = {
+        commentId: comment.databaseId,
+        target,
+        author,
+        authorCanWrite: writes === true,
+        body: comment.body,
+        grokRun: grokMarker(comment.body),
+        createdAt,
+        updatedAt: editedAt(comment),
+        prHeadSha: pr ? headAtComment(pr, createdAt, seenAt(pr)) : null,
+      };
+      const conflicted = read.conflictedIds.has(comment.databaseId);
+      if ((writes === 'unread' || conflicted) && commandVerb(comment.body) !== 'status' && commandLines(comment.body).length > 0) holdOrExpire(cmd);
+      else if (typeof target === 'number' && waits(target) && commandVerb(comment.body) !== 'decide') out.push(cmd);
+      else if (isSupersededBySafeguard(memory, target, comment.body, createdAt, undefined, skewMs, hasHoldNow(target), holdOf(target))) expire(cmd);
+      else out.push(cmd);
+    }
   }
   return orderCommands(out);
 }
@@ -256,7 +372,7 @@ const WRITE_PERMISSIONS = new Set(['admin', 'maintain', 'write']);
 /** Write access, asked once per login per tick, for commands and the approval a PR reads. */
 export type WriteAccess = (login: string) => Promise<boolean | 'unread'>;
 
-/** Whether a login holds write on the repo; `unread` when GitHub did not say (a command takes that as no). */
+/** Whether a login holds write on the repo; `unread` on transient errors (rate-limit and budget errors rethrow). */
 export function writeAccess(client: GitHubClient, api: string): WriteAccess {
   const permission = new Map<string, Promise<boolean | 'unread'>>();
   return (login) => {
@@ -272,7 +388,8 @@ async function canWrite(client: GitHubClient, api: string, login: string): Promi
     const res = await client.get<{ permission: string }>(`${api}/collaborators/${login}/permission`);
     return WRITE_PERMISSIONS.has(res.data.permission);
   } catch (error) {
-    /* swallow-ok: a command is refused with a reply; an approval keeps its anchor and approves nothing (#13768 review) */
+    if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
+    /* swallow-ok: commands stay held until permission reads; approvals keep their anchor fail-closed (#13768, #13786) */
     return error instanceof GitHubApiError && error.status === 404 ? false : 'unread';
   }
 }

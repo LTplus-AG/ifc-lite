@@ -2,22 +2,40 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isModelSelector } from '@ifc-lite/flow-nodes';
+import { isModelSelector, type ModelSelector } from '@ifc-lite/flow-nodes';
 import type { ComparisonRecipe } from './comparison-recipe';
 
 const MAX_RECIPE_BYTES = 1_000_000;
+const COMPARISON_SCOPES: Readonly<Record<ComparisonRecipe['options']['scope'], true>> = {
+  data: true,
+  geometry: true,
+  both: true,
+};
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 function keys(value: Record<string, unknown>, allowed: string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
+function isComparisonScope(value: unknown): value is ComparisonRecipe['options']['scope'] {
+  return typeof value === 'string' && Object.hasOwn(COMPARISON_SCOPES, value);
+}
 
-function selector(value: unknown): boolean {
-  if (!record(value) || !isModelSelector(value)) return false;
-  if (value.kind === 'slot') return keys(value, ['kind', 'slotId']) && value.slotId.length <= 1000;
-  if (value.kind === 'filename') return keys(value, ['kind', 'filename']) && value.filename.length <= 1000;
-  return keys(value, ['kind', 'tagName']) && value.tagName.length <= 1000;
+function parseSelector(value: unknown): ModelSelector | null {
+  if (!record(value) || !isModelSelector(value)) return null;
+  if (value.kind === 'slot') {
+    return keys(value, ['kind', 'slotId']) && value.slotId.length <= 1000
+      ? { kind: 'slot', slotId: value.slotId }
+      : null;
+  }
+  if (value.kind === 'filename') {
+    return keys(value, ['kind', 'filename']) && value.filename.length <= 1000
+      ? { kind: 'filename', filename: value.filename }
+      : null;
+  }
+  return keys(value, ['kind', 'tagName']) && value.tagName.length <= 1000
+    ? { kind: 'tagName', tagName: value.tagName }
+    : null;
 }
 
 /** Strict boundary: reports and evidence cannot be mistaken for runnable configuration. */
@@ -26,22 +44,43 @@ export function validateComparisonRecipe(value: unknown): ComparisonRecipe {
     || value.kind !== 'ifc-lite-comparison-recipe' || value.version !== 1) {
     throw new Error('Expected a version 1 comparison recipe, not a completed report.');
   }
+  const base = parseSelector(value.base);
+  const head = parseSelector(value.head);
   if (typeof value.id !== 'string' || !value.id.trim() || value.id.length > 200
     || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 200
-    || !selector(value.base) || !selector(value.head)) {
+    || !base || !head) {
     throw new Error('Comparison recipe requires a name and portable A/B model selectors.');
   }
   const options = value.options;
   if (!record(options) || !keys(options, ['scope', 'excludedTypes', 'matchByContent', 'keyProperty'])
-    || !['data', 'geometry', 'both'].includes(String(options.scope))
+    || !isComparisonScope(options.scope)
     || typeof options.matchByContent !== 'boolean'
     || !Array.isArray(options.excludedTypes) || options.excludedTypes.length > 1000
-    || !options.excludedTypes.every((v: unknown) => typeof v === 'string' && v.trim().length > 0 && v.length <= 200)
     || (options.keyProperty !== undefined && (typeof options.keyProperty !== 'string'
       || !options.keyProperty.trim() || options.keyProperty.length > 500))) {
     throw new Error('Comparison recipe contains invalid comparison options.');
   }
-  return structuredClone(value) as unknown as ComparisonRecipe;
+  const excludedTypes: string[] = [];
+  for (const item of options.excludedTypes) {
+    if (typeof item !== 'string' || !item.trim() || item.length > 200) {
+      throw new Error('Comparison recipe contains invalid comparison options.');
+    }
+    excludedTypes.push(item);
+  }
+  return {
+    kind: 'ifc-lite-comparison-recipe',
+    version: 1,
+    id: value.id,
+    name: value.name,
+    base,
+    head,
+    options: {
+      scope: options.scope,
+      excludedTypes,
+      matchByContent: options.matchByContent,
+      ...(options.keyProperty !== undefined ? { keyProperty: options.keyProperty } : {}),
+    },
+  };
 }
 
 export function readComparisonRecipe(text: string): ComparisonRecipe {

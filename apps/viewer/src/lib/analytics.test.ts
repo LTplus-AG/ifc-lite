@@ -820,6 +820,30 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'ChunkLoadError',
     value: 'Loading chunk 7 failed.\nwhile retrying failed.\n(error: http://localhost/7.js)',
   },
+  ...(['\r', '\u2028', '\u2029'] as const).flatMap((brk) => [
+    {
+      // \r and the Unicode separators break a line too, so no id spans them.
+      label: `ChunkLoadError wording with our own line after a ${JSON.stringify(brk)} break (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading chunk 7 failed.${brk}while retrying failed.\n(error: http://localhost/7.js)`,
+    },
+    {
+      label: `CSS ChunkLoadError wording with our own line after a ${JSON.stringify(brk)} break (#13983 review)`,
+      type: 'ChunkLoadError',
+      value: `Loading CSS chunk 7 failed.${brk}while retrying failed.\n(error: http://localhost/7.css)`,
+    },
+  ]),
+  {
+    // A production failure earlier on the line is not part of a chunk id.
+    label: 'ChunkLoadError whose id would absorb an earlier production failure (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk 7 failed. (error: https://www.ifclite.com/7.js) and retry failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError whose id would absorb an earlier production failure (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk 7 failed. (https://www.ifclite.com/7.css) and retry failed.\n(error: http://localhost/7.css)',
+  },
   {
     // webpack always types a JS chunk failure; an untyped one is not its wording.
     label: 'JS ChunkLoadError without a failure type (#13763 review)',

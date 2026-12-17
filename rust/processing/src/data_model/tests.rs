@@ -3221,3 +3221,48 @@ END-ISO-10303-21;
     assert_eq!((site.parent_id, site.level), (0, 0));
     assert!(site.children_ids.is_empty());
 }
+
+#[test]
+fn repeated_aggregate_preserves_first_child_order_3973() {
+    let model = r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCBUILDING('Bldg000000000000000001',$,'A',$,$,$,$,$,.ELEMENT.,$,$,$);
+#3=IFCBUILDING('Bldg000000000000000002',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#100=IFCRELAGGREGATES('Agg0000000000000000001',$,$,$,#1,(#3,#2));
+#101=IFCRELAGGREGATES('Agg0000000000000000002',$,$,$,#1,(#3));
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let dm = extract_data_model_checked(model);
+    let nodes = &dm.spatial_hierarchy.nodes;
+    assert_eq!(nodes.len(), 3);
+    let project = nodes.iter().find(|n| n.entity_id == 1).unwrap();
+    assert_eq!(project.children_ids, [3, 2]);
+}
+
+#[test]
+fn contained_before_aggregated_same_parent_spatial_child_is_not_duplicated_3973() {
+    let model = r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCBUILDINGSTOREY('Stor000000000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,$);
+#3=IFCSPACE('Spac000000000000000001',$,'Room',$,$,$,$,$,.ELEMENT.,$,$);
+#100=IFCRELAGGREGATES('Agg0000000000000000001',$,$,$,#1,(#2));
+#101=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000001',$,$,$,(#3),#2);
+#102=IFCRELAGGREGATES('Agg0000000000000000002',$,$,$,#2,(#3));
+ENDSEC;
+END-ISO-10303-21;
+"#;
+    let dm = extract_data_model_checked(model);
+    let nodes = &dm.spatial_hierarchy.nodes;
+    assert_eq!(nodes.len(), 3);
+    let storey = nodes.iter().find(|n| n.entity_id == 2).unwrap();
+    assert_eq!(storey.children_ids, [3]);
+}

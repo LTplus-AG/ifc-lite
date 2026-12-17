@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// exhaust the stack even with cycles ruled out.
 pub(super) const MAX_SPATIAL_TREE_DEPTH: u16 = 100;
 
-/// Recursively build spatial nodes with full information.
+/// Return true only for the edge that first materializes this node.
 // Threads the full recursion context (maps, caches, accumulators); grouping the
 // args into a struct would not change behavior and is out of scope here.
 #[allow(clippy::too_many_arguments)]
@@ -36,7 +36,7 @@ pub(super) fn build_spatial_nodes_recursive(
     nodes_map: &mut FxHashMap<u32, SpatialNode>,
     visited: &mut FxHashSet<u32>,
     length_unit_scale: f64,
-) {
+) -> bool {
     // Guard against cyclic IfcRelAggregates / promoted-IfcRelContainedInSpatialStructure
     // edges, mirroring `ctx.visited` in
     // `packages/parser/src/spatial-hierarchy-builder.ts`: a revisited node is
@@ -47,7 +47,7 @@ pub(super) fn build_spatial_nodes_recursive(
     // it is a stack overflow that SIGABRTs the whole server (#3973: Storey A
     // aggregates Storey B, Storey B "contains" Storey A).
     if visited.contains(&entity_id) {
-        return;
+        return false;
     }
     // Mark as visited (considered) BEFORE the depth check below, not after: a
     // node excluded for being too deep must still count as "reached" for the
@@ -66,12 +66,12 @@ pub(super) fn build_spatial_nodes_recursive(
     // Guard against a pathologically deep but acyclic chain, mirroring
     // `MAX_SPATIAL_TREE_DEPTH` in `apps/viewer/src/utils/serverDataModel.ts`.
     if level > MAX_SPATIAL_TREE_DEPTH {
-        return;
+        return false;
     }
 
     let entity = match entity_map.get(&entity_id) {
         Some(e) => e,
-        None => return,
+        None => return false,
     };
 
     let entity_name = entity
@@ -90,11 +90,7 @@ pub(super) fn build_spatial_nodes_recursive(
     let elevation =
         extract_elevation_if_storey(&entity.type_name, entity_id, decoder, length_unit_scale);
 
-    // Get children and elements
-    let mut children_ids = spatial_children_map
-        .get(&entity_id)
-        .cloned()
-        .unwrap_or_default();
+    // Get contained elements
     let element_ids = element_containment_map
         .get(&entity_id)
         .cloned()
@@ -114,9 +110,14 @@ pub(super) fn build_spatial_nodes_recursive(
 
     nodes_map.insert(entity_id, node);
 
-    // Recursively process children
-    for &child_id in &children_ids {
-        build_spatial_nodes_recursive(
+    // Preserve preorder insertion for consumers of nodes_map.into_values().
+    // Only the first successful descent may publish an edge (#3973).
+    let Some(candidates) = spatial_children_map.get(&entity_id) else {
+        return true;
+    };
+    let mut children_ids = Vec::with_capacity(candidates.len());
+    for &child_id in candidates {
+        if build_spatial_nodes_recursive(
             child_id,
             entity_id,
             level + 1,
@@ -128,17 +129,12 @@ pub(super) fn build_spatial_nodes_recursive(
             nodes_map,
             visited,
             length_unit_scale,
-        );
+        ) {
+            children_ids.push(child_id);
+        }
     }
-
-    // Depth-capped children have no node. A back edge to an ancestor (or any
-    // already-visited node, e.g. a cycle back to IfcProject) has a node, but
-    // its parent_id is the one assigned on the first visit (#3973). Keep only
-    // children whose final parent_id matches this node so parent/child links
-    // stay reciprocal.
-    children_ids
-        .retain(|id| nodes_map.get(id).is_some_and(|child| child.parent_id == entity_id));
     if let Some(node) = nodes_map.get_mut(&entity_id) {
         node.children_ids = children_ids;
     }
+    true
 }

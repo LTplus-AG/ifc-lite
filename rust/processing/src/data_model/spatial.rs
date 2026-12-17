@@ -96,14 +96,7 @@ pub(super) fn build_spatial_hierarchy(
         &mut nodes_map,
         length_unit_scale,
     );
-    drop_dangling_children(&mut nodes_map);
-    // #3973 landed two pointwise fixes for the same defect shape - a fake root
-    // (or, before this PR, a resurrected depth-capped node) whose children_ids
-    // named an entity absent from nodes_map - each closing one path into the
-    // tree (recursive descent, then orphan-fill) without ruling the shape out
-    // structurally. Only a release build skips this: the check walks every
-    // node once and only runs when debug_assertions are compiled in, exactly
-    // like every other debug_assert! in this codebase.
+    // Check recursive links and rescued roots together. Skip the full tree scan in release.
     debug_assert!(
         {
             let values: Vec<&SpatialNode> = nodes_map.values().collect();
@@ -241,7 +234,7 @@ impl SpatialMaps {
                 // Spatial hierarchy: parent -> child spatial nodes. Only the
                 // canonical (first-seen) aggregates edge feeds the tree; a
                 // duplicate aggregates edge naming a different parent for the same
-                // child is dropped rather than adding a second reference to it.
+                // child is dropped here. The walk removes repeated same-parent edges.
                 if canonical_parent.get(&rel.related_id) == Some(&rel.relating_id) {
                     spatial_children_map
                         .entry(rel.relating_id)
@@ -313,9 +306,8 @@ impl SpatialMaps {
         nodes_map: &mut FxHashMap<u32, SpatialNode>,
         length_unit_scale: f64,
     ) {
-        let (canonical_parent, spatial_children_map, element_containment_map) = (
+        let (canonical_parent, element_containment_map) = (
             &self.canonical_parent,
-            &self.spatial_children,
             &self.element_containment,
         );
         // Collect all supported spatial entity IDs, including IFC4.3 facility hierarchies.
@@ -349,10 +341,8 @@ impl SpatialMaps {
                             decoder,
                             length_unit_scale,
                         ),
-                        children_ids: spatial_children_map
-                            .get(&entity_id)
-                            .cloned()
-                            .unwrap_or_default(),
+                        // Rescue adds roots only. No child was reached through this node.
+                        children_ids: Vec::new(),
                         element_ids: element_containment_map
                             .get(&entity_id)
                             .cloned()
@@ -361,32 +351,6 @@ impl SpatialMaps {
                 }
             }
         }
-    }
-}
-
-// The orphan-fill loop above pulls a rescued node's `children_ids`
-// straight from `spatial_children_map`, without the same filtering
-// `build_spatial_nodes_recursive` applies to its own node after
-// descending into its children. That reintroduces this PR's own bug one
-// level removed: an entity whose canonical parent is itself an orphan
-// (e.g. a Site never aggregated by Project, canonical-parenting a
-// Building) is skipped by the orphan-fill loop's `canonical_parent`
-// check - correctly, since it does have a parent - but that parent is
-// rescued as a fake root and still lists it in `children_ids`, so the
-// fake root ends up pointing at a child with no `SpatialNode` of its
-// own: the exact dangling-reference shape this fix set out to eliminate.
-// One final pass across every node (recursively-built ones included, as
-// a no-op there) closes this the same way the recursive walker already
-// closes it for its own descent.
-fn drop_dangling_children(nodes_map: &mut FxHashMap<u32, SpatialNode>) {
-    let parent_by_id: FxHashMap<u32, u32> = nodes_map
-        .iter()
-        .map(|(&id, node)| (id, node.parent_id))
-        .collect();
-    for node in nodes_map.values_mut() {
-        let node_id = node.entity_id;
-        node.children_ids
-            .retain(|child_id| parent_by_id.get(child_id) == Some(&node_id));
     }
 }
 

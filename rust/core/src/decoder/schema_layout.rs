@@ -11,11 +11,46 @@
 //! inherited `PlacementRelTo` in IFC4X2) must ask here instead of hard-coding
 //! an offset, or an IFC2X3/IFC4 file is read one slot out (#6232 F2).
 
-use super::{EntityDecoder, EntityScanner};
+use super::{EntityDecoder, EntityIndexStore, EntityScanner};
 use crate::generated::schema_registry::SchemaVersion;
 use crate::slot::{SchemaSlot, Slot};
 use rustc_hash::FxHashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
+
+/// Non-owning identity of the entity index `Arc` whose `IfcSite` placements
+/// were memoized in [`GridAxisIndex`]. Holding a [`Weak`] prevents both
+/// reference cycles (for columnar/dense indexes that own their `GridAxisIndex`)
+/// and address-reuse ABA collisions while the cache entry lives.
+#[derive(Debug)]
+pub(super) enum SitePlacementOwner {
+    Hash(Weak<crate::EntityIndex>),
+    Columnar(Weak<crate::ColumnarEntityIndex>),
+    Dense(Weak<crate::DenseEntityIndex>),
+}
+
+impl SitePlacementOwner {
+    pub(super) fn from_store(store: &EntityIndexStore) -> Self {
+        match store {
+            EntityIndexStore::Hash(a) => Self::Hash(Arc::downgrade(a)),
+            EntityIndexStore::Columnar(a) => Self::Columnar(Arc::downgrade(a)),
+            EntityIndexStore::Dense(a) => Self::Dense(Arc::downgrade(a)),
+        }
+    }
+
+    #[inline]
+    pub(super) fn matches(&self, store: &EntityIndexStore) -> bool {
+        match (self, store) {
+            (Self::Hash(w), EntityIndexStore::Hash(a)) => std::ptr::eq(w.as_ptr(), Arc::as_ptr(a)),
+            (Self::Columnar(w), EntityIndexStore::Columnar(a)) => {
+                std::ptr::eq(w.as_ptr(), Arc::as_ptr(a))
+            }
+            (Self::Dense(w), EntityIndexStore::Dense(a)) => {
+                std::ptr::eq(w.as_ptr(), Arc::as_ptr(a))
+            }
+            _ => false,
+        }
+    }
+}
 
 /// Source-scoped, lazily built `IfcGridAxis` id -> owning `IfcGrid` id map,
 /// and the source's `IfcSite` placement ids
@@ -29,7 +64,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Debug, Default)]
 pub struct GridAxisIndex {
     axis_owners: OnceLock<FxHashMap<u32, u32>>,
-    pub(super) site_placements: OnceLock<Vec<u32>>,
+    pub(super) site_placements: OnceLock<(SitePlacementOwner, Vec<u32>)>,
 }
 
 impl EntityDecoder<'_> {

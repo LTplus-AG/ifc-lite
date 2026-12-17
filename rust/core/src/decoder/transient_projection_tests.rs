@@ -100,6 +100,7 @@ fn transient_string_projection_preserves_alias_cache_precedence_3987() {
     decoder.decode_at(spans[1].0, spans[1].1).unwrap();
     let mut index = EntityIndex::default();
     index.insert(1, (source.len() + 10, 0));
+    index.insert(2, spans[1]);
     index.insert(8, spans[1]);
     index.insert(9, spans[2]);
     index.insert(10, spans[3]);

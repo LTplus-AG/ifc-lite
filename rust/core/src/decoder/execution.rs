@@ -14,8 +14,13 @@ impl EntityDecoder<'_> {
         // A raw index is a trusted external input, like the other raw setters.
         self.revoke_cache_authority();
         self.source_bundle = None;
-        self.entity_index = Some(EntityIndexStore::Hash(index));
-        self.invalidate_canonical_cache();
+        let reusable_empty = Arc::get_mut(&mut self.grid_axis_index)
+            .is_some_and(|grid| grid.site_placements.get().is_none());
+        if !reusable_empty {
+            self.grid_axis_index = Arc::default();
+        }
+        let prev_index = self.entity_index.replace(EntityIndexStore::Hash(index));
+        self.invalidate_on_index_replace(prev_index);
         self.clear_derived_state();
     }
 

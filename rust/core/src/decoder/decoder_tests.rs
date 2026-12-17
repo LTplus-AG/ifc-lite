@@ -1094,3 +1094,334 @@ fn duplicate_express_id_index_replacement_dense_sparse_and_strict_refusal_13690(
         Err(Error::UnrepresentableReal(1))
     ));
 }
+
+/// Regression for #13980 review (`partial-state-clear`): replacing the active
+/// entity index via `set_entity_index`, `set_columnar_index`, or
+/// `set_dense_index` must clear id-keyed point, placement, and linear-basis
+/// memos so they never disagree with `decode_by_id` on duplicate express IDs.
+#[test]
+fn index_replacement_invalidates_point_placement_and_linear_caches_13690() {
+    const CONTENT: &str = concat!(
+        "#0=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#1=IFCCARTESIANPOINT((1.,2.,3.));\n",
+        "#1=IFCCARTESIANPOINT((9.,8.,7.));\n",
+        "#2=IFCPOLYLOOP((#1,#1,#1));\n",
+        "#3=IFCWALL();\n",
+    );
+    let mut scanner = EntityScanner::new(CONTENT.as_bytes());
+    let (_, _, s0, e0) = scanner.next_entity().unwrap();
+    let (_, _, p1_s, p1_e) = scanner.next_entity().unwrap();
+    let (_, _, p2_s, p2_e) = scanner.next_entity().unwrap();
+    let (_, _, s2, e2) = scanner.next_entity().unwrap();
+    let (_, _, s3, e3) = scanner.next_entity().unwrap();
+
+    let mut first_hash = EntityIndex::default();
+    first_hash.insert(0, (s0, e0));
+    first_hash.insert(1, (p1_s, p1_e));
+    first_hash.insert(2, (s2, e2));
+    first_hash.insert(3, (s3, e3));
+
+    let mut second_hash = first_hash.clone();
+    second_hash.insert(1, (p2_s, p2_e));
+
+    let ids = vec![0u32, 1, 2, 3];
+    let second_starts = vec![s0 as u32, p2_s as u32, s2 as u32, s3 as u32];
+    let second_lens = vec![
+        (e0 - s0) as u32,
+        (p2_e - p2_s) as u32,
+        (e2 - s2) as u32,
+        (e3 - s3) as u32,
+    ];
+    let second_col = Arc::new(
+        crate::ColumnarEntityIndex::from_columns(&ids, &second_starts, &second_lens).unwrap(),
+    );
+    let second_dense = Arc::new(
+        crate::DenseEntityIndex::try_from_columns(&ids, &second_starts, &second_lens).unwrap(),
+    );
+
+    for kind in ["hash", "columnar", "dense"] {
+        let mut decoder = EntityDecoder::with_index(CONTENT, first_hash.clone());
+        assert_eq!(
+            decoder.get_polyloop_coords_cached(2).unwrap(),
+            vec![(1., 2., 3.); 3],
+            "{kind}: initial polyloop read uses first #1"
+        );
+        decoder.cache_placement_transform(1, [1.; 16]);
+        decoder.cache_linear_basis(1, Arc::new(42u32));
+
+        match kind {
+            "hash" => decoder.set_entity_index(Arc::new(second_hash.clone())),
+            "columnar" => decoder.set_columnar_index(Arc::clone(&second_col)),
+            "dense" => decoder.set_dense_index(Arc::clone(&second_dense)),
+            _ => unreachable!(),
+        }
+
+        let decoded = decoder.decode_by_id(1).unwrap();
+        let coords = decoded.get_list(0).unwrap();
+        assert_eq!(coords[0].as_float(), Some(9.), "{kind}: decode_by_id uses second #1");
+        assert_eq!(
+            decoder.get_polyloop_coords_cached(2).unwrap(),
+            vec![(9., 8., 7.); 3],
+            "{kind}: point_cache must not serve stale first #1 after index replacement"
+        );
+        assert_eq!(
+            decoder.get_placement_transform_cached(1),
+            None,
+            "{kind}: placement_transform_cache must clear on index replacement"
+        );
+        assert!(
+            decoder.get_linear_basis_cached(1).is_none(),
+            "{kind}: linear_basis_cache must clear on index replacement"
+        );
+    }
+}
+
+/// Regression for #13980 review: replacing the active entity index must also
+/// invalidate cached unit scales, local styled-item inverse lookups, and
+/// site-placement memos (detached `grid_axis_index`).
+#[test]
+fn index_replacement_invalidates_unit_scales_styled_items_and_site_placements_13690() {
+    // 1. Unit scales (length + plane angle) across hash, columnar, and dense setters.
+    const UNITS_CONTENT: &str = concat!(
+        "#0=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n",
+        "#1=IFCPROJECT('g',$,'P',$,$,$,$,$,#4);\n",
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n",
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+        "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+        "#3=IFCCONVERSIONBASEDUNIT(#0,.PLANEANGLEUNIT.,'DEGREE',#5);\n",
+        "#4=IFCUNITASSIGNMENT((#2,#3));\n",
+        "#5=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#6);\n",
+        "#6=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+    );
+    let mut s = EntityScanner::new(UNITS_CONTENT.as_bytes());
+    let (_, _, s0, e0) = s.next_entity().unwrap();
+    let (_, _, s1, e1) = s.next_entity().unwrap();
+    let (_, _, u2a_s, u2a_e) = s.next_entity().unwrap();
+    let (_, _, u2b_s, u2b_e) = s.next_entity().unwrap();
+    let (_, _, u3a_s, u3a_e) = s.next_entity().unwrap();
+    let (_, _, u3b_s, u3b_e) = s.next_entity().unwrap();
+    let (_, _, s4, e4) = s.next_entity().unwrap();
+    let (_, _, s5, e5) = s.next_entity().unwrap();
+    let (_, _, s6, e6) = s.next_entity().unwrap();
+
+    let mut first_units = EntityIndex::default();
+    for (id, span) in [
+        (0, (s0, e0)),
+        (1, (s1, e1)),
+        (2, (u2a_s, u2a_e)),
+        (3, (u3a_s, u3a_e)),
+        (4, (s4, e4)),
+        (5, (s5, e5)),
+        (6, (s6, e6)),
+    ] {
+        first_units.insert(id, span);
+    }
+    let mut second_units = first_units.clone();
+    second_units.insert(2, (u2b_s, u2b_e));
+    second_units.insert(3, (u3b_s, u3b_e));
+
+    let u_ids = vec![0u32, 1, 2, 3, 4, 5, 6];
+    let u_starts: Vec<u32> = u_ids.iter().map(|id| second_units[id].0 as u32).collect();
+    let u_lens: Vec<u32> = u_ids
+        .iter()
+        .map(|id| (second_units[id].1 - second_units[id].0) as u32)
+        .collect();
+    let second_col =
+        Arc::new(crate::ColumnarEntityIndex::from_columns(&u_ids, &u_starts, &u_lens).unwrap());
+    let second_dense =
+        Arc::new(crate::DenseEntityIndex::try_from_columns(&u_ids, &u_starts, &u_lens).unwrap());
+
+    for kind in ["hash", "columnar", "dense"] {
+        let mut decoder = EntityDecoder::with_index(UNITS_CONTENT, first_units.clone());
+        assert!((decoder.length_unit_scale() - 1.0).abs() < 1e-12, "{kind}: initial metre");
+        assert!((decoder.plane_angle_to_radians() - 1.0).abs() < 1e-12, "{kind}: initial radian");
+        match kind {
+            "hash" => decoder.set_entity_index(Arc::new(second_units.clone())),
+            "columnar" => decoder.set_columnar_index(Arc::clone(&second_col)),
+            "dense" => decoder.set_dense_index(Arc::clone(&second_dense)),
+            _ => unreachable!(),
+        }
+        assert!(
+            (decoder.length_unit_scale() - 0.001).abs() < 1e-12,
+            "{kind}: length_unit_scale must re-resolve to millimetres after index replacement"
+        );
+        assert!(
+            (decoder.plane_angle_to_radians() - std::f64::consts::PI / 180.0).abs() < 1e-12,
+            "{kind}: plane_angle_to_radians must re-resolve to degrees after index replacement"
+        );
+    }
+
+    // 2. Local styled_item_index OnceLock across hash and dense replacements.
+    const STYLED_CONTENT: &str = concat!(
+        "#0=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#1=IFCSTYLEDITEM(#2,(#3),$);\n",
+        "#1=IFCCOLOURRGB($,0.2,0.4,0.6);\n",
+        "#2=IFCWALL();\n",
+        "#3=IFCSURFACESTYLE('s',.BOTH.,());\n",
+    );
+    let mut ss = EntityScanner::new(STYLED_CONTENT.as_bytes());
+    let (_, _, st0_s, st0_e) = ss.next_entity().unwrap();
+    let (_, _, st1a_s, st1a_e) = ss.next_entity().unwrap();
+    let (_, _, st1b_s, st1b_e) = ss.next_entity().unwrap();
+    let (_, _, st2_s, st2_e) = ss.next_entity().unwrap();
+    let (_, _, st3_s, st3_e) = ss.next_entity().unwrap();
+
+    let mut styled_first = EntityIndex::default();
+    for (id, span) in [
+        (0, (st0_s, st0_e)),
+        (1, (st1a_s, st1a_e)),
+        (2, (st2_s, st2_e)),
+        (3, (st3_s, st3_e)),
+    ] {
+        styled_first.insert(id, span);
+    }
+    let mut styled_second = styled_first.clone();
+    styled_second.insert(1, (st1b_s, st1b_e));
+    let st_ids = vec![0u32, 1, 2, 3];
+    let st_starts: Vec<u32> = st_ids.iter().map(|id| styled_second[id].0 as u32).collect();
+    let st_lens: Vec<u32> = st_ids
+        .iter()
+        .map(|id| (styled_second[id].1 - styled_second[id].0) as u32)
+        .collect();
+    let styled_second_dense = Arc::new(
+        crate::DenseEntityIndex::try_from_columns(&st_ids, &st_starts, &st_lens).unwrap(),
+    );
+
+    for kind in ["hash", "dense"] {
+        let mut decoder = EntityDecoder::with_index(STYLED_CONTENT, styled_first.clone());
+        assert_eq!(decoder.styled_item_ids(2).unwrap(), &[1], "{kind}: initial styled item");
+        match kind {
+            "hash" => decoder.set_entity_index(Arc::new(styled_second.clone())),
+            "dense" => decoder.set_dense_index(Arc::clone(&styled_second_dense)),
+            _ => unreachable!(),
+        }
+        assert!(
+            decoder
+                .styled_item_ids(2)
+                .unwrap_err()
+                .to_string()
+                .contains("overwritten entity id"),
+            "{kind}: local styled_item_index must reset on index replacement"
+        );
+    }
+
+    // 3. Site placements (grid_axis_index) across hash index replacement.
+    const SITE_CONTENT: &str = concat!(
+        "#1=IFCSITE('a',$,'SiteA',$,$,#2,$,$,.ELEMENT.,$,$,$,$,$);\n",
+        "#1=IFCSITE('b',$,'SiteB',$,$,#3,$,$,.ELEMENT.,$,$,$,$,$);\n",
+        "#2=IFCLOCALPLACEMENT($,$);\n",
+        "#3=IFCLOCALPLACEMENT($,$);\n",
+    );
+    let mut site_s = EntityScanner::new(SITE_CONTENT.as_bytes());
+    let (_, _, sa_s, sa_e) = site_s.next_entity().unwrap();
+    let (_, _, sb_s, sb_e) = site_s.next_entity().unwrap();
+    let (_, _, p2_s, p2_e) = site_s.next_entity().unwrap();
+    let (_, _, p3_s, p3_e) = site_s.next_entity().unwrap();
+
+    let mut site_first = EntityIndex::default();
+    site_first.insert(1, (sa_s, sa_e));
+    site_first.insert(2, (p2_s, p2_e));
+    site_first.insert(3, (p3_s, p3_e));
+    let mut site_second = site_first.clone();
+    site_second.insert(1, (sb_s, sb_e));
+
+    let mut site_dec = EntityDecoder::with_index(SITE_CONTENT, site_first.clone());
+    assert!(site_dec.is_site_placement(2));
+    assert!(!site_dec.is_site_placement(3));
+    site_dec.set_entity_index(Arc::new(site_second.clone()));
+    assert!(
+        !site_dec.is_site_placement(2),
+        "old site placement must not persist after hash index replacement"
+    );
+    assert!(
+        site_dec.is_site_placement(3),
+        "new site placement must resolve after hash index replacement"
+    );
+
+    // 4. Weak reference to an empty grid_axis_index must still detach on hash replacement.
+    let shared_grid = Arc::new(crate::GridAxisIndex::default());
+    let weak_grid = Arc::downgrade(&shared_grid);
+    let mut weak_dec = EntityDecoder::with_index(SITE_CONTENT, site_first.clone());
+    weak_dec.set_grid_axis_index(shared_grid);
+    // Only `weak_dec` holds a strong ref now, plus `weak_grid` holds a Weak ref.
+    weak_dec.set_entity_index(Arc::new(site_second.clone()));
+    assert!(
+        weak_grid.upgrade().is_none(),
+        "set_entity_index must detach grid_axis_index when Weak references exist"
+    );
+    assert!(weak_dec.is_site_placement(3));
+    assert!(!weak_dec.is_site_placement(2));
+
+    // 5. Injected IfcSite overrides must never contaminate shared Columnar/Dense
+    // GridAxisIndex site_placements caches (in either override-first or clean-first order).
+    let mut override_donor = EntityDecoder::new(SITE_CONTENT);
+    let site_a = override_donor.decode_at(sa_s, sa_e).unwrap();
+    let mut site_override = FxHashMap::default();
+    site_override.insert(1, Arc::new(site_a));
+
+    let s_ids = vec![0u32, 1, 2, 3];
+    let s_starts = vec![p2_s as u32, sb_s as u32, p2_s as u32, p3_s as u32];
+    let s_lens = vec![
+        (p2_e - p2_s) as u32,
+        (sb_e - sb_s) as u32,
+        (p2_e - p2_s) as u32,
+        (p3_e - p3_s) as u32,
+    ];
+    for kind in ["columnar", "dense"] {
+        let col = Arc::new(crate::ColumnarEntityIndex::from_columns(&s_ids, &s_starts, &s_lens).unwrap());
+        let dense = Arc::new(crate::DenseEntityIndex::try_from_columns(&s_ids, &s_starts, &s_lens).unwrap());
+
+        // Override-first: overridden decoder must not publish #2 into shared index.
+        let mut dec_override = EntityDecoder::new(SITE_CONTENT);
+        dec_override.inject_shared_cache(&site_override);
+        let mut dec_clean = EntityDecoder::new(SITE_CONTENT);
+        match kind {
+            "columnar" => {
+                dec_override.set_columnar_index(Arc::clone(&col));
+                dec_clean.set_columnar_index(Arc::clone(&col));
+            }
+            "dense" => {
+                dec_override.set_dense_index(Arc::clone(&dense));
+                dec_clean.set_dense_index(Arc::clone(&dense));
+            }
+            _ => unreachable!(),
+        }
+        assert!(dec_override.is_site_placement(2), "{kind}: override sees #2");
+        assert!(!dec_override.is_site_placement(3), "{kind}: override does not see #3");
+        assert!(!dec_clean.is_site_placement(2), "{kind}: clean sibling must not inherit overridden #2");
+        assert!(dec_clean.is_site_placement(3), "{kind}: clean sibling must see canonical #3");
+
+        // Clean-first: clean decoder populates shared cache, override still sees #2.
+        let mut dec_override2 = EntityDecoder::new(SITE_CONTENT);
+        dec_override2.inject_shared_cache(&site_override);
+        match kind {
+            "columnar" => dec_override2.set_columnar_index(Arc::clone(&col)),
+            "dense" => dec_override2.set_dense_index(Arc::clone(&dense)),
+            _ => unreachable!(),
+        }
+        assert!(dec_override2.is_site_placement(2), "{kind}: override after clean warm must still see #2");
+        assert!(!dec_override2.is_site_placement(3), "{kind}: override after clean warm must not see #3");
+    }
+
+    // 6. Sharing one Arc<GridAxisIndex> across two clean decoders with distinct
+    // hash indexes must not cross-contaminate site placements in either order.
+    for first_warms_first in [true, false] {
+        let shared = Arc::new(crate::GridAxisIndex::default());
+        let mut d1 = EntityDecoder::with_index(SITE_CONTENT, site_first.clone());
+        let mut d2 = EntityDecoder::with_index(SITE_CONTENT, site_second.clone());
+        d1.set_grid_axis_index(Arc::clone(&shared));
+        d2.set_grid_axis_index(Arc::clone(&shared));
+
+        if first_warms_first {
+            assert!(d1.is_site_placement(2), "d1 sees #2");
+            assert!(!d1.is_site_placement(3), "d1 does not see #3");
+            assert!(!d2.is_site_placement(2), "d2 must not inherit d1's #2 across distinct hash index");
+            assert!(d2.is_site_placement(3), "d2 must resolve its own #3");
+        } else {
+            assert!(d2.is_site_placement(3), "d2 sees #3");
+            assert!(!d2.is_site_placement(2), "d2 does not see #2");
+            assert!(!d1.is_site_placement(3), "d1 must not inherit d2's #3 across distinct hash index");
+            assert!(d1.is_site_placement(2), "d1 must resolve its own #2");
+        }
+    }
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::{CachedSpan, DecodedEntity, EntityDecoder, Result};
+use super::{DecodedEntity, EntityDecoder, Result};
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 impl EntityDecoder<'_> {
@@ -14,65 +15,163 @@ impl EntityDecoder<'_> {
     /// take down the whole worker.
     #[inline]
     pub fn decode_at(&mut self, start: usize, end: usize) -> Result<DecodedEntity> {
-        self.decode_at_inner(start, end, None)
+        let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at")?;
+        self.decode_parsed_at(id, ifc_type, &tokens, start, end)
     }
 
-    /// Shared span-decoding path. When `known_canonical_id` is `Some(req_id)`
-    /// (from `decode_by_id`), `(start, end)` was just looked up from
-    /// `self.entity_index.lookup(req_id)`, avoiding a redundant second lookup
-    /// when the parsed id equals `req_id`.
+    /// Decode entity at byte offset with known ID (faster - checks cache before parsing)
+    /// Use this when the scanner provides the entity ID to avoid re-parsing cached entities
     #[inline]
-    pub(super) fn decode_at_inner(
+    pub fn decode_at_with_id(
         &mut self,
+        id: u32,
         start: usize,
         end: usize,
-        known_canonical_id: Option<u32>,
     ) -> Result<DecodedEntity> {
-        let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at")?;
+        let Some(index) = self.entity_index.as_ref() else {
+            return self.decode_at_with_id_unindexed(id, start, end);
+        };
+        let is_injected = self
+            .cache_provenance
+            .as_deref()
+            .is_some_and(|prov| prov.injected_ids.contains(&id));
+        match self.cache.entry(id) {
+            Entry::Occupied(entry) => {
+                if is_injected || index.lookup(id) == Some((start, end)) {
+                    return Ok(entry.get().as_ref().clone());
+                }
+                // Cached entry came from another span (canonical duplicate or
+                // mismatched id): decode this span fresh without overwriting.
+                let (parsed_id, ifc_type, tokens) =
+                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                if parsed_id == id {
+                    return Self::admit_tokens(
+                        self.strict_reals,
+                        &self.refused_records,
+                        parsed_id,
+                        ifc_type,
+                        &tokens,
+                    )
+                    .map(|(entity, _)| entity);
+                }
+                self.decode_parsed_at(parsed_id, ifc_type, &tokens, start, end)
+            }
+            Entry::Vacant(slot) => {
+                let (parsed_id, ifc_type, tokens) =
+                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                if parsed_id == id {
+                    let is_canonical = index.lookup(id) == Some((start, end));
+                    let (entity, unrepresentable) = Self::admit_tokens(
+                        self.strict_reals,
+                        &self.refused_records,
+                        id,
+                        ifc_type,
+                        &tokens,
+                    )?;
+                    if is_canonical && !unrepresentable {
+                        slot.insert(Arc::new(entity.clone()));
+                    }
+                    return Ok(entity);
+                }
+                self.decode_parsed_at(parsed_id, ifc_type, &tokens, start, end)
+            }
+        }
+    }
 
-        // Check cache first - return cached entity only if it came from this exact span
-        if self
-            .cache_spans
-            .get(&id)
-            .is_some_and(|span| span.matches(start, end))
-        {
+    #[cold]
+    #[inline(never)]
+    fn decode_at_with_id_unindexed(
+        &mut self,
+        id: u32,
+        start: usize,
+        end: usize,
+    ) -> Result<DecodedEntity> {
+        if let Some(entity_arc) = self.cache.get(&id) {
+            if self.is_injected_override(id) || self.unverified_span(id) == Some((start, end)) {
+                return Ok(entity_arc.as_ref().clone());
+            }
+        }
+        self.decode_at(start, end)
+    }
+
+    /// Shared span-checked admission and caching for already-parsed record tokens.
+    #[inline]
+    pub(super) fn decode_parsed_at(
+        &mut self,
+        id: u32,
+        ifc_type: crate::IfcType,
+        tokens: &[crate::parser::Token<'_>],
+        start: usize,
+        end: usize,
+    ) -> Result<DecodedEntity> {
+        let Some(index) = self.entity_index.as_ref() else {
+            return self.decode_parsed_unindexed(id, ifc_type, tokens, start, end);
+        };
+        // Only the index's canonical (last-occurrence) span populates or
+        // serves `self.cache`; earlier duplicates, aliased spans, and
+        // spanless injected overrides decode fresh without overwriting.
+        let is_injected = self
+            .cache_provenance
+            .as_deref()
+            .is_some_and(|prov| prov.injected_ids.contains(&id));
+        if !is_injected && index.lookup(id) == Some((start, end)) {
+            return match self.cache.entry(id) {
+                Entry::Occupied(entry) => Ok(entry.get().as_ref().clone()),
+                Entry::Vacant(slot) => {
+                    let (entity, unrepresentable) = Self::admit_tokens(
+                        self.strict_reals,
+                        &self.refused_records,
+                        id,
+                        ifc_type,
+                        tokens,
+                    )?;
+                    if !unrepresentable {
+                        slot.insert(Arc::new(entity.clone()));
+                    }
+                    Ok(entity)
+                }
+            };
+        }
+        Self::admit_tokens(
+            self.strict_reals,
+            &self.refused_records,
+            id,
+            ifc_type,
+            tokens,
+        )
+        .map(|(entity, _)| entity)
+    }
+
+    /// Unindexed decoder path: match cached span or apply last-occurrence-wins
+    /// in file order (later start offset wins), while preserving any spanless
+    /// overrides installed via `inject_shared_cache`.
+    #[cold]
+    #[inline(never)]
+    fn decode_parsed_unindexed(
+        &mut self,
+        id: u32,
+        ifc_type: crate::IfcType,
+        tokens: &[crate::parser::Token<'_>],
+        start: usize,
+        end: usize,
+    ) -> Result<DecodedEntity> {
+        if self.unverified_span(id) == Some((start, end)) {
             if let Some(entity_arc) = self.cache.get(&id) {
                 return Ok(entity_arc.as_ref().clone());
             }
         }
-
-        let (entity, unrepresentable) = self.admit(id, ifc_type, &tokens)?;
-        // A record holding an unrepresentable real is never cached, so a
-        // strict read of the same id still refuses it.
-        if !unrepresentable {
-            // Preserve spanless overrides installed via `inject_shared_cache`
-            // on both indexed and unindexed decoders.
-            let is_injected =
-                self.cache.contains_key(&id) && !self.cache_spans.contains_key(&id);
-            if !is_injected {
-                if let Some(index) = self.entity_index.as_ref() {
-                    // Only the index's canonical (last-occurrence) span populates
-                    // the cache; earlier duplicates and aliased spans decode fresh
-                    // without overwriting or seeding `decode_by_id`.
-                    let is_canonical = known_canonical_id == Some(id)
-                        || index.lookup(id) == Some((start, end));
-                    if is_canonical {
-                        self.cache.insert(id, Arc::new(entity.clone()));
-                        self.set_cache_span(id, CachedSpan::Canonical(start, end));
-                    }
-                } else {
-                    // No index built yet: follow last-occurrence-wins in file order
-                    // (later start offset wins). Marked `Unverified` so `decode_by_id`
-                    // confirms against the index once built.
-                    let should_cache = match self.cache_spans.get(&id) {
-                        None => true,
-                        Some(existing) => start > existing.start(),
-                    };
-                    if should_cache {
-                        self.cache.insert(id, Arc::new(entity.clone()));
-                        self.set_cache_span(id, CachedSpan::Unverified(start, end));
-                    }
-                }
+        let (entity, unrepresentable) = self.admit(id, ifc_type, tokens)?;
+        if !unrepresentable && !self.is_injected_override(id) {
+            let should_cache = match self.unverified_span(id) {
+                None => true,
+                Some((existing_start, _)) => start > existing_start,
+            };
+            if should_cache {
+                self.cache.insert(id, Arc::new(entity.clone()));
+                self.cache_provenance
+                    .get_or_insert_with(Default::default)
+                    .unverified_spans
+                    .insert(id, (start, end));
             }
         }
         Ok(entity)

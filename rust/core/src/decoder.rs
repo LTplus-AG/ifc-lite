@@ -71,37 +71,17 @@ where
     index
 }
 
-/// Byte-span provenance for a decoded entity cached in [`EntityDecoder`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CachedSpan {
-    /// Decoded from `(start, end)` before the active index confirmed it as canonical.
-    Unverified(usize, usize),
-    /// Decoded from `(start, end)` and confirmed equal to `entity_index.lookup(id)`.
-    Canonical(usize, usize),
-}
-
-impl CachedSpan {
-    #[inline]
-    pub(crate) fn matches(self, start: usize, end: usize) -> bool {
-        matches!(self, Self::Unverified(s, e) | Self::Canonical(s, e) if s == start && e == end)
-    }
-
-    #[inline]
-    pub(crate) fn is_canonical(self) -> bool {
-        matches!(self, Self::Canonical(_, _))
-    }
-
-    #[inline]
-    pub(crate) fn bounds(self) -> (usize, usize) {
-        match self {
-            Self::Unverified(s, e) | Self::Canonical(s, e) => (s, e),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn start(self) -> usize {
-        self.bounds().0
-    }
+/// Side-table provenance allocated only while a decoder caches entries without
+/// an entity index (`unverified_spans`) or holds explicit spanless overrides
+/// (`injected_ids`, installed via `inject_shared_cache` or a spanless
+/// `inject_source_cache` entry).
+///
+/// On normal indexed decoders without overrides this remains `None`, keeping
+/// hot-path lookup, insertion, construction, and drop free of secondary maps.
+#[derive(Default)]
+pub(crate) struct CacheProvenance {
+    pub(crate) unverified_spans: FxHashMap<u32, (usize, usize)>,
+    pub(crate) injected_ids: rustc_hash::FxHashSet<u32>,
 }
 
 /// Entity decoder for lazy parsing from raw IFC bytes.
@@ -116,16 +96,10 @@ pub struct EntityDecoder<'a> {
     /// Cache of decoded entities (entity_id -> `Arc<DecodedEntity>`)
     /// Using Arc avoids expensive clones on cache hits and allows zero-copy `drain_cache`.
     cache: FxHashMap<u32, Arc<DecodedEntity>>,
-    /// Byte-span provenance for entries in `cache` decoded from `self.content`.
-    /// Entries present in `cache` but absent here were installed via
-    /// `inject_shared_cache` (or an unbound `inject_source_cache`) and remain
-    /// authoritative for id-keyed lookups (`decode_by_id`, `decode_at_with_id`,
-    /// `decode_and_cache`), while `decode_at` still parses its explicit byte span.
-    cache_spans: FxHashMap<u32, CachedSpan>,
-    /// Count of `CachedSpan::Unverified` entries currently in `cache_spans`.
-    /// Keeps the `decode_by_id` fast path at a single branch once all entries
-    /// are confirmed canonical (including on every indexed decoder).
-    unverified_cache_count: usize,
+    /// Side-table provenance for unindexed span-backed entries and explicit
+    /// spanless `inject_shared_cache` overrides. Always `None` on normal
+    /// indexed decoders (canonical spans live in `entity_index`).
+    cache_provenance: Option<Box<CacheProvenance>>,
     /// Entity offsets (entity_id -> (start, end)): legacy `FxHashMap` or compact
     /// columnar index. `pub(crate)` for `crate::columnar_index`'s constructors.
     pub(crate) entity_index: Option<EntityIndexStore>,
@@ -208,8 +182,7 @@ impl<'a> EntityDecoder<'a> {
             source_bundle: None,
             cache_revision: 0,
             cache: FxHashMap::default(),
-            cache_spans: FxHashMap::default(),
-            unverified_cache_count: 0,
+            cache_provenance: None,
             entity_index: None,
             sparse_misses: None,
             point_cache: FxHashMap::default(),
@@ -258,6 +231,7 @@ impl<'a> EntityDecoder<'a> {
             return; // Already built
         }
         self.entity_index = Some(EntityIndexStore::Hash(Arc::new(build_entity_index(self.content))));
+        self.reconcile_cache_on_index_change(None);
     }
 
     /// Decode the entity in `[start, end)` **without** touching the cache.
@@ -278,10 +252,10 @@ impl<'a> EntityDecoder<'a> {
     /// Shared full-record validation and existing error context. The returned
     /// tokens borrow immutable source bytes, not the decoder's entity cache.
     #[inline]
-    fn parse_at(
-        &self, start: usize, end: usize, method: &str,
+    pub(super) fn parse_at_bytes(
+        content: &'a [u8], start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
-        let content_len = self.content.len();
+        let content_len = content.len();
         if start > end || end > content_len {
             return Err(Error::parse(
                 0,
@@ -291,7 +265,7 @@ impl<'a> EntityDecoder<'a> {
                 ),
             ));
         }
-        let line = &self.content[start..end];
+        let line = &content[start..end];
         parse_entity(line).map_err(|e| {
             // `e` is already bounded (offset, nom kind and a short context, see
             // `entity_parse_error`, #7675). Add the record's head, lossily, so
@@ -301,75 +275,68 @@ impl<'a> EntityDecoder<'a> {
         })
     }
 
-    /// Decode entity at byte offset with known ID (faster - checks cache before parsing)
-    /// Use this when the scanner provides the entity ID to avoid re-parsing cached entities
     #[inline]
-    pub fn decode_at_with_id(
-        &mut self,
-        id: u32,
-        start: usize,
-        end: usize,
-    ) -> Result<DecodedEntity> {
-        // Check cache first - avoid parsing if this exact span is cached (or if
-        // the id is a cache-only entry installed via `inject_shared_cache`).
-        if let Some(entity_arc) = self.cache.get(&id) {
-            if self
-                .cache_spans
-                .get(&id)
-                .is_none_or(|span| span.matches(start, end))
-            {
-                return Ok(entity_arc.as_ref().clone());
-            }
-        }
-
-        // Not cached for this span, parse and conditionally cache
-        self.decode_at(start, end)
+    fn parse_at(
+        &self, start: usize, end: usize, method: &str,
+    ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
+        Self::parse_at_bytes(self.content, start, end, method)
     }
 
     /// Decode entity by ID - O(1) lookup using entity index
     #[inline]
     pub fn decode_by_id(&mut self, entity_id: u32) -> Result<DecodedEntity> {
-        // Check cache first - return clone of inner DecodedEntity when known canonical
-        // (confirmed against the active index or explicitly injected).
-        if let Some(entity_arc) = self.cache.get(&entity_id) {
-            if self.unverified_cache_count == 0
-                || self
-                    .cache_spans
-                    .get(&entity_id)
-                    .is_none_or(|span| span.is_canonical())
-            {
+        if self.entity_index.is_none() {
+            return self.decode_by_id_unindexed(entity_id);
+        }
+        // Every entry in `self.cache` is guaranteed to be either canonical for
+        // `entity_index` or an explicit injected override. Holding the entry
+        // slot across parse + admission turns a cold miss into a single cache
+        // probe instead of separate `get` + `insert`.
+        match self.cache.entry(entity_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                Ok(entry.get().as_ref().clone())
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let Some((start, end)) = self
+                    .entity_index
+                    .as_ref()
+                    .and_then(|idx| idx.lookup(entity_id))
+                else {
+                    if let Some(sink) = &self.sparse_misses {
+                        sink.record_miss(entity_id);
+                    }
+                    return Err(Error::parse(0, format!("Entity #{} not found", entity_id)));
+                };
+                let (id, ifc_type, tokens) =
+                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                if id != entity_id {
+                    return self.decode_parsed_at(id, ifc_type, &tokens, start, end);
+                }
+                let (entity, unrepresentable) = Self::admit_tokens(
+                    self.strict_reals,
+                    &self.refused_records,
+                    id,
+                    ifc_type,
+                    &tokens,
+                )?;
+                if !unrepresentable {
+                    slot.insert(Arc::new(entity.clone()));
+                }
+                Ok(entity)
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decode_by_id_unindexed(&mut self, entity_id: u32) -> Result<DecodedEntity> {
+        if self.is_injected_override(entity_id) {
+            if let Some(entity_arc) = self.cache.get(&entity_id) {
                 return Ok(entity_arc.as_ref().clone());
             }
         }
-
-        // Build index if not already built
         self.build_index();
-
-        // O(1) lookup in index
-        let (start, end) = self
-            .entity_index
-            .as_ref()
-            .and_then(|idx| idx.lookup(entity_id))
-            .ok_or_else(|| {
-                self.note_missing(entity_id);
-                Error::parse(0, format!("Entity #{} not found", entity_id))
-            })?;
-
-        // Promote an unverified cache entry if it already came from the canonical span;
-        // otherwise evict the noncanonical duplicate before decoding the canonical one.
-        if let Some(&span) = self.cache_spans.get(&entity_id) {
-            if span.matches(start, end) {
-                self.set_cache_span(entity_id, CachedSpan::Canonical(start, end));
-                if let Some(entity_arc) = self.cache.get(&entity_id) {
-                    return Ok(entity_arc.as_ref().clone());
-                }
-            } else {
-                self.cache.remove(&entity_id);
-                self.remove_cache_span(entity_id);
-            }
-        }
-
-        self.decode_at_inner(start, end, Some(entity_id))
+        self.decode_by_id(entity_id)
     }
 }
 

@@ -12,7 +12,7 @@
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use super::{CachedSpan, EntityDecoder};
+use super::{EntityDecoder, EntityIndexStore};
 use crate::DecodedEntity;
 
 impl EntityDecoder<'_> {
@@ -22,37 +22,34 @@ impl EntityDecoder<'_> {
     pub(crate) fn decode_string_by_id_transient(
         &mut self, id: u32, attribute: usize,
     ) -> crate::Result<Option<String>> {
-        if let Some(entity) = self.cache.get(&id) {
-            if self.unverified_cache_count == 0
-                || self
-                    .cache_spans
-                    .get(&id)
-                    .is_none_or(|span| span.is_canonical())
-            {
+        if self.entity_index.is_some() {
+            if let Some(entity) = self.cache.get(&id) {
+                return Ok(entity.get_string(attribute).map(str::to_owned));
+            }
+        } else {
+            if self.is_injected_override(id) {
+                if let Some(entity) = self.cache.get(&id) {
+                    return Ok(entity.get_string(attribute).map(str::to_owned));
+                }
+            }
+            self.build_index();
+            if let Some(entity) = self.cache.get(&id) {
                 return Ok(entity.get_string(attribute).map(str::to_owned));
             }
         }
-        self.build_index();
         let (start, end) = self.entity_index.as_ref().and_then(|index| index.lookup(id))
             .ok_or_else(|| {
                 self.note_missing(id);
                 crate::Error::parse(0, format!("Entity #{} not found", id))
             })?;
-        if let Some(&span) = self.cache_spans.get(&id) {
-            if span.matches(start, end) {
-                self.set_cache_span(id, CachedSpan::Canonical(start, end));
-                if let Some(entity) = self.cache.get(&id) {
-                    return Ok(entity.get_string(attribute).map(str::to_owned));
-                }
-            }
-        }
         // The SAME parser checks unused fields too. A malformed tail must fail
         // even when Name was already readable or the parsed id is memoized.
         let (parsed_id, _, tokens) = self.parse_at(start, end, "decode_at_uncached")?;
-        if self
-            .cache_spans
-            .get(&parsed_id)
-            .is_some_and(|span| span.matches(start, end))
+        if !self.is_injected_override(parsed_id)
+            && self
+                .entity_index
+                .as_ref()
+                .is_some_and(|index| index.lookup(parsed_id) == Some((start, end)))
         {
             if let Some(entity) = self.cache.get(&parsed_id) {
                 return Ok(entity.get_string(attribute).map(str::to_owned));
@@ -69,33 +66,108 @@ impl EntityDecoder<'_> {
     }
 
     #[inline]
-    pub(crate) fn set_cache_span(&mut self, id: u32, new_span: CachedSpan) {
-        let prev = self.cache_spans.insert(id, new_span);
-        if matches!(prev, Some(CachedSpan::Unverified(..))) {
-            self.unverified_cache_count -= 1;
-        }
-        if matches!(new_span, CachedSpan::Unverified(..)) {
-            self.unverified_cache_count += 1;
-        }
+    pub(crate) fn is_injected_override(&self, id: u32) -> bool {
+        self.cache_provenance
+            .as_deref()
+            .is_some_and(|prov| prov.injected_ids.contains(&id))
     }
 
     #[inline]
-    pub(crate) fn remove_cache_span(&mut self, id: u32) {
-        if matches!(self.cache_spans.remove(&id), Some(CachedSpan::Unverified(..))) {
-            self.unverified_cache_count -= 1;
+    pub(crate) fn has_injected_overrides(&self) -> bool {
+        self.cache_provenance
+            .as_deref()
+            .is_some_and(|prov| !prov.injected_ids.is_empty())
+    }
+
+    #[inline]
+    pub(crate) fn unverified_span(&self, id: u32) -> Option<(usize, usize)> {
+        self.cache_provenance
+            .as_deref()
+            .and_then(|prov| prov.unverified_spans.get(&id).copied())
+    }
+
+    #[inline]
+    pub(crate) fn drop_provenance_if_empty(&mut self) {
+        if self
+            .cache_provenance
+            .as_deref()
+            .is_some_and(|prov| prov.unverified_spans.is_empty() && prov.injected_ids.is_empty())
+        {
+            self.cache_provenance = None;
         }
     }
 
-    /// Downgrade span-backed `Canonical` cache entries to `Unverified` when the
-    /// active entity index is replaced, so `decode_by_id` re-checks against the
-    /// new index while preserving injected entries (absent from `cache_spans`).
-    pub(crate) fn invalidate_canonical_cache(&mut self) {
-        for span in self.cache_spans.values_mut() {
-            if let CachedSpan::Canonical(start, end) = *span {
-                *span = CachedSpan::Unverified(start, end);
-                self.unverified_cache_count += 1;
-            }
+    /// Reconcile `self.cache` against the newly installed `self.entity_index`:
+    /// keep explicit injected overrides and entries whose originating span
+    /// matches `new_index.lookup(id)`, evict everything else, and clear
+    /// `unverified_spans` so indexed decoders carry zero span-map overhead.
+    pub(crate) fn reconcile_cache_on_index_change(
+        &mut self,
+        prev_index: Option<EntityIndexStore>,
+    ) {
+        let Some(new_index) = self.entity_index.as_ref() else {
+            return;
+        };
+        if !self.cache.is_empty() {
+            let mut prev_unverified = self
+                .cache_provenance
+                .as_mut()
+                .map(|prov| std::mem::take(&mut prov.unverified_spans));
+            let injected = self.cache_provenance.as_deref().map(|prov| &prov.injected_ids);
+            self.cache.retain(|&id, _| {
+                if injected.is_some_and(|set| set.contains(&id)) {
+                    return true;
+                }
+                let old_span = prev_unverified
+                    .as_mut()
+                    .and_then(|map| map.remove(&id))
+                    .or_else(|| prev_index.as_ref().and_then(|idx| idx.lookup(id)));
+                old_span.is_some() && new_index.lookup(id) == old_span
+            });
+        } else if let Some(prov) = self.cache_provenance.as_mut() {
+            prov.unverified_spans.clear();
         }
+        self.drop_provenance_if_empty();
+    }
+
+    /// Reconcile cached entities and clear id-keyed point, placement,
+    /// linear-basis, project/unit-scale, and local styled-item memos that may
+    /// reference replaced spans.
+    #[inline]
+    pub(crate) fn invalidate_on_index_replace(
+        &mut self,
+        prev_index: Option<EntityIndexStore>,
+    ) {
+        if prev_index.is_none()
+            && self.cache.is_empty()
+            && self.cache_provenance.is_none()
+            && self.point_cache.is_empty()
+            && self.placement_transform_cache.is_empty()
+            && self.linear_basis_cache.is_empty()
+            && self.project_id_cache.is_none()
+            && self.length_unit_scale_cache.is_none()
+            && self.plane_angle_to_radians_cache.is_none()
+            && self.styled_item_index.get().is_none()
+        {
+            return;
+        }
+        self.invalidate_on_index_replace_slow(prev_index);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn invalidate_on_index_replace_slow(
+        &mut self,
+        prev_index: Option<EntityIndexStore>,
+    ) {
+        self.reconcile_cache_on_index_change(prev_index);
+        self.point_cache.clear();
+        self.placement_transform_cache.clear();
+        self.linear_basis_cache.clear();
+        self.project_id_cache = None;
+        self.length_unit_scale_cache = None;
+        self.plane_angle_to_radians_cache = None;
+        self.styled_item_index = std::sync::OnceLock::new();
     }
 
     /// Drain the populated cache out of this decoder for sharing across
@@ -110,8 +182,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.clear_derived_state();
-        self.cache_spans.clear();
-        self.unverified_cache_count = 0;
+        self.cache_provenance = None;
         std::mem::take(&mut self.cache)
     }
 
@@ -120,8 +191,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
-        self.cache_spans.clear();
-        self.unverified_cache_count = 0;
+        self.cache_provenance = None;
         self.point_cache.clear();
         self.placement_transform_cache.clear();
         self.linear_basis_cache.clear();
@@ -142,8 +212,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
-        self.cache_spans.clear();
-        self.unverified_cache_count = 0;
+        self.cache_provenance = None;
         self.clear_derived_state();
     }
 

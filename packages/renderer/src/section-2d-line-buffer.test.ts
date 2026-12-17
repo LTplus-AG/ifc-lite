@@ -33,10 +33,7 @@ interface MockBuffer {
 }
 
 interface MockBindGroup {
-  id: number;
-  layout: GPUBindGroupLayout;
   buffer: MockBuffer;
-  offset: number;
   size: number;
 }
 
@@ -54,35 +51,24 @@ interface DrawRecord {
   hasClipBindGroup: boolean;
 }
 
-function makeMockGpu() {
+function makeMockGpu(maxBufferSize = 256 * 1024 * 1024) {
   let nextBufferId = 1;
-  let nextBindGroupId = 1;
   const buffers: MockBuffer[] = [];
   const live = new Set<MockBuffer>();
   const writes: BufferWrite[] = [];
-  const bindGroups: MockBindGroup[] = [];
 
   const device = {
     limits: {
       minUniformBufferOffsetAlignment: 256,
-      maxBufferSize: 256 * 1024 * 1024,
+      maxBufferSize,
     },
-    createBindGroupLayout: () => ({}) as GPUBindGroupLayout,
-    createPipelineLayout: () => ({}) as GPUPipelineLayout,
-    createShaderModule: (desc: { code: string }) => ({ code: desc.code }) as unknown as GPUShaderModule,
-    createRenderPipeline: (desc: GPURenderPipelineDescriptor) => ({ desc }) as unknown as GPURenderPipeline,
-    createBindGroup: (desc: GPUBindGroupDescriptor) => {
-      const entry = (desc.entries as GPUBindGroupEntry[])[0];
-      const resource = entry.resource as GPUBufferBinding;
-      const bg: MockBindGroup = {
-        id: nextBindGroupId++,
-        layout: desc.layout,
-        buffer: resource.buffer as unknown as MockBuffer,
-        offset: resource.offset ?? 0,
-        size: resource.size ?? 0,
-      };
-      bindGroups.push(bg);
-      return bg as unknown as GPUBindGroup;
+    createBindGroupLayout: () => ({}),
+    createPipelineLayout: () => ({}),
+    createShaderModule: () => ({}),
+    createRenderPipeline: () => ({}),
+    createBindGroup({ entries }: { entries: { resource: { buffer: MockBuffer; size?: number } }[] }): MockBindGroup {
+      const { buffer, size } = entries[0].resource;
+      return { buffer, size: size ?? 0 };
     },
     createBuffer: (desc: GPUBufferDescriptor) => {
       const buf: MockBuffer = {
@@ -97,11 +83,10 @@ function makeMockGpu() {
       };
       buffers.push(buf);
       live.add(buf);
-      return buf as unknown as GPUBuffer;
+      return buf;
     },
     queue: {
-      writeBuffer: (buffer: GPUBuffer, offset: number, data: ArrayBufferView) => {
-        const mockBuf = buffer as unknown as MockBuffer;
+      writeBuffer: (mockBuf: MockBuffer, offset: number, data: ArrayBufferView) => {
         assert.ok(!mockBuf.destroyed, 'must not write into a destroyed GPUBuffer');
         assert.ok(offset + data.byteLength <= mockBuf.size,
           `write [${offset}, ${offset + data.byteLength}) exceeds buffer size ${mockBuf.size}`);
@@ -114,7 +99,7 @@ function makeMockGpu() {
     },
   } as unknown as GPUDevice;
 
-  return { device, buffers, live, writes, bindGroups };
+  return { device, buffers, live, writes };
 }
 
 function makeMockPass() {
@@ -126,16 +111,16 @@ function makeMockPass() {
 
   const pass = {
     setPipeline() {},
-    setBindGroup(index: number, bindGroup: GPUBindGroup, offsets?: number[]) {
+    setBindGroup(index: number, bindGroup: MockBindGroup, offsets?: number[]) {
       if (index === 0) {
-        currentBindGroup0 = bindGroup as unknown as MockBindGroup;
+        currentBindGroup0 = bindGroup;
         currentDynamicOffset0 = offsets?.[0] ?? 0;
       } else if (index === 1) {
         currentHasClip = true;
       }
     },
-    setVertexBuffer(_slot: number, buffer: GPUBuffer) {
-      currentVertexBuffer = buffer as unknown as MockBuffer;
+    setVertexBuffer(_slot: number, buffer: MockBuffer) {
+      currentVertexBuffer = buffer;
     },
     draw(vertexCount: number) {
       assert.ok(currentBindGroup0, 'bind group 0 must be bound before draw');
@@ -159,7 +144,7 @@ function makeMockPass() {
 describe('WorldLineBuffer & Section2DOverlayRenderer RTE partition scaling (#13050)', () => {
   it('coalesces 1,266 same-site anchored partitions into one GPU vertex buffer and preserves survey precision', () => {
     const gpu = makeMockGpu();
-    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm' as GPUTextureFormat, 4);
+    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm', 4);
 
     // 1,266 individual anchors spread across a 633 m site at 5,000 km survey coordinates.
     const siteBaseX = 5_000_000.125;
@@ -255,7 +240,7 @@ describe('WorldLineBuffer & Section2DOverlayRenderer RTE partition scaling (#130
 
   it('uploads and draws > 256 genuinely far-apart partitions without RangeError using overflow uniforms', () => {
     const gpu = makeMockGpu();
-    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm' as GPUTextureFormat, 4);
+    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm', 4);
 
     // 320 partitions spaced 20,000 m apart in an 18x18 grid — each > 2 * MAX_RTE_LOCAL_METRES
     // apart so none can coalesce, yet all within ±MAX_RTE_EYE_RELATIVE_METRES (1,000 km) of the eye.
@@ -326,7 +311,7 @@ describe('WorldLineBuffer & Section2DOverlayRenderer RTE partition scaling (#130
 
   it('handles 1,266 genuinely far-apart partitions without RangeError and skips out-of-envelope ones without overflow allocation', () => {
     const gpu = makeMockGpu();
-    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm' as GPUTextureFormat, 4);
+    const renderer = new Section2DOverlayRenderer(gpu.device, 'bgra8unorm', 4);
 
     // 1,266 partitions spaced 25 km apart along X (spanning > 31,000 km).
     const step = 25_000;
@@ -377,9 +362,8 @@ describe('WorldLineBuffer & Section2DOverlayRenderer RTE partition scaling (#130
   });
 
   it('respects device.limits.maxBufferSize when coalescing same-site partitions', () => {
-    const gpu = makeMockGpu();
     // Each segment is 6 floats = 24 bytes; cap at 48 bytes so at most 2 segments fit per vertex buffer.
-    (gpu.device.limits as unknown as { maxBufferSize: number }).maxBufferSize = 48;
+    const gpu = makeMockGpu(48);
     const buffer = new WorldLineBuffer(1);
     const inputs: AnchoredLineVertices[] = Array.from({ length: 5 }, (_, index) => ({
       origin: [index, 0, 0] as const,

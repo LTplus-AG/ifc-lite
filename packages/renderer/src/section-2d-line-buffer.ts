@@ -18,8 +18,8 @@
  * {@link WorldLineBuffer.clear} alongside the vertex buffers (#13050).
  */
 
+import { SectionLineOverflow, type OverflowUniformState } from './section-2d-line-overflow.js';
 import {
-  SECTION_2D_UNIFORM_BYTES,
   SECTION_2D_UNIFORM_FLOATS,
   SECTION_2D_MAX_LINE_PARTITIONS,
   SECTION_2D_UNIFORM_SLOTS,
@@ -76,18 +76,9 @@ const FLOATS_PER_SEGMENT = 6;
 /** Default ceiling for one coalesced vertex buffer when `device.limits.maxBufferSize` is absent. */
 const MAX_COALESCED_VERTEX_BYTES = 256 * 1024 * 1024;
 
-interface OverflowUniformState {
-  device: GPUDevice;
-  bindGroupLayout: GPUBindGroupLayout;
-  stride: number;
-  capacity: number;
-  buffer: GPUBuffer;
-  bindGroup: GPUBindGroup;
-}
-
 export class WorldLineBuffer {
   private partitions: Array<{ buffer: GPUBuffer; count: number; anchor: readonly [number, number, number] | null }> = [];
-  private overflowUniform: OverflowUniformState | null = null;
+  private readonly overflow = new SectionLineOverflow();
 
   /**
    * @param uniformSlot Index of this family's record in the shared uniform
@@ -165,10 +156,7 @@ export class WorldLineBuffer {
   clear(): void {
     for (const partition of this.partitions) partition.buffer.destroy();
     this.partitions = [];
-    if (this.overflowUniform) {
-      this.overflowUniform.buffer.destroy();
-      this.overflowUniform = null;
-    }
+    this.overflow.clear();
   }
 
   has(): boolean {
@@ -178,56 +166,6 @@ export class WorldLineBuffer {
   /** Vertex count, for tests and for the caller's own bookkeeping. */
   get vertexCount(): number {
     return this.partitions.reduce((count, partition) => count + partition.count, 0);
-  }
-
-  private ensureOverflowUniform(
-    resources: SectionLinePipelineResources,
-    neededSlots: number,
-  ): OverflowUniformState | null {
-    const layout = resources.bindGroupLayout;
-    if (!layout) return null;
-    const current = this.overflowUniform;
-    if (
-      current
-      && current.device === resources.device
-      && current.bindGroupLayout === layout
-      && current.stride === resources.uniformStride
-      && current.capacity >= neededSlots
-    ) {
-      return current;
-    }
-    if (current) {
-      current.buffer.destroy();
-      this.overflowUniform = null;
-    }
-    const capacity = Math.max(neededSlots, 1);
-    const buffer = resources.device.createBuffer({
-      size: resources.uniformStride * capacity,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    try {
-      const bindGroup = resources.device.createBindGroup({
-        layout,
-        entries: [
-          {
-            binding: 0,
-            resource: { buffer, offset: 0, size: SECTION_2D_UNIFORM_BYTES },
-          },
-        ],
-      });
-      this.overflowUniform = {
-        device: resources.device,
-        bindGroupLayout: layout,
-        stride: resources.uniformStride,
-        capacity,
-        buffer,
-        bindGroup,
-      };
-      return this.overflowUniform;
-    } catch (error) {
-      buffer.destroy();
-      throw error;
-    }
   }
 
   /**
@@ -273,7 +211,7 @@ export class WorldLineBuffer {
         byteOffset = (this.uniformSlot + drawn) * resources.uniformStride;
       } else {
         if (!overflow) {
-          overflow = this.ensureOverflowUniform(resources, this.partitions.length - SECTION_2D_MAX_LINE_PARTITIONS);
+          overflow = this.overflow.ensure(resources, this.partitions.length - SECTION_2D_MAX_LINE_PARTITIONS);
           if (!overflow) break;
         }
         targetBuffer = overflow.buffer;

@@ -1,0 +1,6 @@
+--- a/packages/renderer/src/section-2d-line-overflow.ts
++++ b/packages/renderer/src/section-2d-line-overflow.ts
+@@ -75,2 +75,3 @@
+     } catch (error) {
++      buffer.destroy();
+       throw error;

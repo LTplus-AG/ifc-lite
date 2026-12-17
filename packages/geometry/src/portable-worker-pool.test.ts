@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canRunWorkerPool, GeometryProcessor, planLoadWorkerCount, type StreamingGeometryEvent } from './index.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
 
+const sharedConstructor = globalThis.SharedArrayBuffer;
+
 class PoolWorker extends EventTarget implements Worker {
   onmessage: Worker['onmessage'] = null;
   onmessageerror: Worker['onmessageerror'] = null;
@@ -118,6 +120,24 @@ describe('portable worker pool (#13916)', () => {
     const scan = workers[1].received.find(m => m.type === 'prepass-streaming');
     expect(new TextDecoder().decode(scan?.sharedBuffer)).toBe(await file.text());
     processor.dispose();
+  });
+
+  it('uses copies when a shared constructor exists but isolation is off, including for a binary buffer', async () => {
+    vi.stubGlobal('SharedArrayBuffer', sharedConstructor);
+    vi.stubGlobal('crossOriginIsolated', false);
+    const binary = wasm.slice().buffer;
+    const processor = new GeometryProcessor({ workerFactory: factory, workerWasm: binary });
+    try {
+      await drain(processor.processParallel(new Uint8Array(128)));
+      for (const worker of workers) {
+        expect(worker.received[0]).toEqual({ type: 'init', wasmModule: binary });
+        const source = worker.received.find(m => m.type === 'prepass-streaming' || m.type === 'stream-start');
+        expect(source?.sharedBuffer).toBeInstanceOf(ArrayBuffer);
+      }
+      expect(binary.byteLength).toBe(wasm.length);
+    } finally {
+      processor.dispose();
+    }
   });
 
   it.each(['set-entity-index', 'set-styles'])('fails before meshing if %s cannot be cloned', async type => {

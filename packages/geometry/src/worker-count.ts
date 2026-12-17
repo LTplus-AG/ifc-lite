@@ -279,9 +279,10 @@ export function canShareGeometrySource(): boolean {
   return typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated !== false;
 }
 
-/** The pool can copy the source when workers cannot share memory. */
-export function canRunWorkerPool(factory?: GeometryWorkerOptions['workerFactory']): boolean {
+/** Check worker support. Pass the source length to also check the private-copy budget. */
+export function canRunWorkerPool(byteLength?: number, factory?: GeometryWorkerOptions['workerFactory']): boolean {
   return (typeof factory === 'function' || typeof Worker !== 'undefined')
     && typeof navigator !== 'undefined'
-    && (navigator.hardwareConcurrency ?? 1) > 1;
+    && (navigator.hardwareConcurrency ?? 1) > 1
+    && (byteLength === undefined || hasWorkerMemory(byteLength));
 }

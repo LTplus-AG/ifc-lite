@@ -59,7 +59,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe('portable worker pool (#13916)', () => {
   it('accounts for private sources and the pre-pass even on many cores with a forced count', () => {
     expect(canRunWorkerPool()).toBe(false);
-    expect(canRunWorkerPool(factory)).toBe(true);
+    expect(canRunWorkerPool(8 * 1024 ** 2, factory)).toBe(true);
     expect(planLoadWorkerCount(8, 8).count).toBe(8);
     expect(planLoadWorkerCount(300, 8, true)).toMatchObject({ count: 2, reason: 'memory' });
     vi.stubGlobal('navigator', { hardwareConcurrency: 16, deviceMemory: 2 });
@@ -67,6 +67,7 @@ describe('portable worker pool (#13916)', () => {
     expect(planLoadWorkerCount(136, 8).count).toBe(1);
     expect(planLoadWorkerCount(137, 8)).toMatchObject({ count: 0, reason: 'memory' });
     expect(planLoadWorkerCount(1024, 8, true)).toMatchObject({ count: 0, reason: 'memory' });
+    expect(canRunWorkerPool(1024 ** 3, factory)).toBe(false);
     vi.stubGlobal('SharedArrayBuffer', sharedConstructor);
     vi.stubGlobal('crossOriginIsolated', true);
     expect(planLoadWorkerCount(1024, 8, true).count).toBeGreaterThan(0);

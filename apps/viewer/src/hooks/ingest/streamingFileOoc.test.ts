@@ -99,6 +99,17 @@ describe('canStreamFileOutOfCore', () => {
     assert.equal(canStreamFileOutOfCore(base()), true);
   });
 
+  it('requires shared memory even when private geometry workers fit (#13916)', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    const saved = g.SharedArrayBuffer;
+    try {
+      g.SharedArrayBuffer = undefined;
+      assert.equal(canStreamFileOutOfCore(base()), false);
+    } finally {
+      g.SharedArrayBuffer = saved;
+    }
+  });
+
   it('never streams while out-of-core ingest is not armed, at any size', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     for (const fileSize of [STREAMING_FILE_OOC_MIN_BYTES, 500 * 1024 * 1024, 2 * 1024 * 1024 * 1024]) {

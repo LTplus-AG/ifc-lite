@@ -15,7 +15,7 @@ export interface CompactLoadEnv {
  * small-file tier, in an environment with the geometry worker pool (without it `processAdaptive` meshes f32 on the
  * main thread). It is the cache lookup's `-cg` discriminator; a write keys by the records the load actually returned.
  */
-export function compactGeometryExpected(kind: 'primary' | 'federated', byteLength: number, { workerPool = canRunWorkerPool() }: CompactLoadEnv = {}): boolean {
+export function compactGeometryExpected(kind: 'primary' | 'federated', byteLength: number, { workerPool = canRunWorkerPool(byteLength) }: CompactLoadEnv = {}): boolean {
   return kind === 'primary' && !inSmallFileTier(byteLength) && workerPool;
 }
 

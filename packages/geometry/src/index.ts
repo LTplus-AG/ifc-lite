@@ -612,8 +612,7 @@ export class GeometryProcessor {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
     // A streamed File load passes an empty buffer: size it by the file (#13015).
     const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
-    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool(this.workerOptions.workerFactory)
-      && hasWorkerMemory(effectiveBytes);
+    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool(effectiveBytes, this.workerOptions.workerFactory);
     if (effectiveBytes >= sizeThreshold && !useParallel) {
       yield* this.streamWithoutPool(buffer, options);
       return;

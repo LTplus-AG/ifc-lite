@@ -420,8 +420,10 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
-Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check whether the current
-environment can use the adaptive worker pool.
+Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check worker support.
+Pass the uncompressed source size in bytes to `canRunWorkerPool(byteLength)`
+to include the memory check. Hosts sharing the main engine should serialize
+streaming loads when this returns false.
 
 The worker count is chosen by a cores/memory heuristic; geometry output is
 identical regardless of the count (workers process deterministic, disjoint
@@ -475,7 +477,7 @@ It takes priority over `wasmUrls.wasm` and defaults `deferMainThreadInit` to
 true. The streaming fallback can initialize the main engine from the
 supplied binary offline. The small-file arm of `processAdaptive` and other
 main-thread methods use the normal main engine configuration.
-Pass the factory to `canRunWorkerPool(factory)` to check adaptive eligibility
+Pass the factory to `canRunWorkerPool(byteLength, factory)` to check adaptive eligibility
 when the host supplies workers without a global `Worker` constructor.
 
 ### Sharing one pre-pass with a custom pool

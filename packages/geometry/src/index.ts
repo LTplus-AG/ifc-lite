@@ -716,7 +716,15 @@ export class GeometryProcessor {
   }
 
   /**
-   * Get the WASM API instance for advanced operations (e.g., entity scanning)
+   * Get the WASM API instance for advanced operations (e.g., entity scanning).
+   *
+   * This is the instance this processor's own main-thread loads run on.
+   * Calls that only read their arguments, such as scans and exports, are safe
+   * at any time. Calls that install or clear content on it corrupt a
+   * `processStreaming()` load that is still running: `buildPrePassOnce`,
+   * `setEntityIndex`, `setSourceBytes` and `clearPrePassCache`. The stream's
+   * batches read the source and the index that the load installed there
+   * (#13914). Use another processor for another model.
    */
   getApi() {
     if (!this.bridge || !this.bridge.isInitialized()) {

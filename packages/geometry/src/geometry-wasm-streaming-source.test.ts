@@ -59,8 +59,18 @@ function collection() {
 }
 
 /** The IfcAPI surface the streaming path touches, recording the call order. */
-function fakeApi(options: { sourceHeld?: boolean; totalJobs?: number; failOnBatch?: number; failPrePass?: boolean } = {}) {
-  const { sourceHeld = true, totalJobs = 3, failOnBatch, failPrePass = false } = options;
+interface FakeOptions {
+  sourceHeld?: boolean;
+  totalJobs?: number;
+  failOnBatch?: number;
+  failPrePass?: boolean;
+  /** Throw from the nth `setSourceBytes` call, as a refused copy would. */
+  failInstall?: number;
+}
+
+function fakeApi(options: FakeOptions = {}) {
+  const { sourceHeld = true, totalJobs = 3, failOnBatch, failPrePass = false, failInstall } = options;
+  let installs = 0;
   const calls: string[] = [];
   let batches = 0;
   let held: Uint8Array | null = null;
@@ -83,7 +93,13 @@ function fakeApi(options: { sourceHeld?: boolean; totalJobs?: number; failOnBatc
     clearPrePassCache: vi.fn(() => { calls.push('clearPrePassCache'); held = null; }),
   };
   if (sourceHeld) {
-    api.setSourceBytes = vi.fn((bytes: Uint8Array) => { calls.push('setSourceBytes'); held = bytes; diagnostics = undefined; });
+    api.setSourceBytes = vi.fn((bytes: Uint8Array) => {
+      calls.push('setSourceBytes');
+      installs += 1;
+      if (installs === failInstall) throw new Error('install failed');
+      held = bytes;
+      diagnostics = undefined;
+    });
     api.processGeometryBatchFromSource = batch('processGeometryBatchFromSource', true);
   }
   const bridge = { getApi: () => api } as unknown as IfcLiteBridge;
@@ -177,6 +193,29 @@ describe('processStreamingBytes hands wasm the source once (#13914)', () => {
     await expect(drain(stream(bridge))).rejects.toThrow('pre-pass failed');
 
     expect(calls).toEqual(['setSourceBytes', 'buildPrePassOnce', 'clearPrePassCache']);
+  });
+
+  it('clears when the first install throws, before any pre-pass', async () => {
+    const { bridge, calls } = fakeApi({ failInstall: 1 });
+
+    await expect(drain(stream(bridge))).rejects.toThrow('install failed');
+
+    expect(calls).toEqual(['setSourceBytes', 'clearPrePassCache']);
+  });
+
+  it('clears when installing the source again throws', async () => {
+    const { bridge, calls } = fakeApi({ failInstall: 2 });
+    const generator = stream(bridge);
+
+    await expect((async () => {
+      for await (const event of generator) {
+        if (event.type === 'batch') collectMeshesViaPrePass(bridge, new CoordinateHandler(), BUFFER);
+      }
+    })()).rejects.toThrow('install failed');
+
+    expect(calls.slice(-2)).toEqual(['setSourceBytes', 'clearPrePassCache']);
+    // Only the first batch ran: the failed reinstall stopped the stream before the next.
+    expect(calls.filter((call) => call === 'processGeometryBatchFromSource')).toHaveLength(1);
   });
 
   it('installs the source again when a process() clears it between batches', async () => {

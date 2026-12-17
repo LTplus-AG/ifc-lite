@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/renderer-geometry-pass.ts",
+  "mutation": "tests/evidence/renderer-geometry-pass/splice-every-group.oracle.patch",
+  "test": "packages/renderer/src/renderer-geometry-pass.test.ts",
+  "why": "The external tile layer's opaque stage must splice in once, before the first transparent group, and never again for later transparent groups of the same frame."
+}

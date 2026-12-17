@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/lists/ListSelectedColumns.tsx",
+  "mutation": "tests/evidence/viewer-list-selected-columns/move-column-down.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/lists/ListBuilder.test.tsx",
+  "why": "ListSelectedColumns extraction preserves column reordering; surgical mutation drops onMove(idx, 1) so the ListBuilder DOM witness observes the regression."
+}

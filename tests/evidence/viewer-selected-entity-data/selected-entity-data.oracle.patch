@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/properties/useSelectedEntityData.ts
++++ b/apps/viewer/src/components/viewer/properties/useSelectedEntityData.ts
+@@ -268,5 +268,5 @@ export function useSelectedEntityData({
+   const { occurrenceProperties, inheritedTypeProperties } = useMemo(() => {
+-    const occ: PropertySet[] = [];
++    const occ: PropertySet[] = properties.map((p) => ({ ...p, source: 'instance' as const }));
+     if (!typeProperties || typeProperties.psets.length === 0) return { occurrenceProperties: occ, inheritedTypeProperties: [] as PropertySet[] };
+     return { occurrenceProperties: occ, inheritedTypeProperties: typeProperties.psets.map((tp) => ({ ...tp, source: 'type' as const })) };
+   }, [properties, typeProperties]);

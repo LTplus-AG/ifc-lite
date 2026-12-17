@@ -1,6 +1,6 @@
 --- a/packages/renderer/src/scene-residency.ts
 +++ b/packages/renderer/src/scene-residency.ts
-@@ -223,7 +223,7 @@
+@@ -214,7 +214,7 @@
      const batch = bucket?.batchedMesh;
      if (!bucket || !batch || batch.gpuResident === false) continue;
      destroyGpuResources(batch);

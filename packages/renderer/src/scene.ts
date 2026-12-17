@@ -62,7 +62,6 @@ import {
   hasResidencyRestoreWorkIn,
   markBucketDirtyIn,
   processResidencyRestoresIn,
-  recordBatchDrawnIn,
   requestBatchResidencyIn,
   setColdGeometryProviderIn,
   setGpuResidencyBudgetIn,
@@ -562,7 +561,10 @@ export class Scene {
 
   /** Record that the draw loop drew this batch from its own buffers (full or
    *  LOD1) this frame. Culled, hidden or not-resident batches are not recorded. */
-  recordBatchDrawn(batch: BatchedMesh): void { recordBatchDrawnIn(this, batch); }
+  recordBatchDrawn(batch: BatchedMesh): void {
+    if (this.gpuBudgetBytes === null) return;
+    this.lastDrawnFrame.set(batch.id, this.residencyFrame);
+  }
 
   /** A pass drew this batch only as a partial sub-batch: its pieces stay warm, its own buffers may go (#9034, #9050). */
   recordBatchSubsetDrawn(batch: BatchedMesh, onScreen = true, slot?: string): void { this.subsetResidency.recordSubsetDrawn(batch, onScreen, slot); }

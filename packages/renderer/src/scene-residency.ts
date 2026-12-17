@@ -58,15 +58,6 @@ export function beginResidencyFrameIn(host: Pick<SceneResidencyHost, 'residencyF
   host.residencyFrame++;
 }
 
-/** Record that `batch` drew from its own buffers this frame. */
-export function recordBatchDrawnIn(
-  host: Pick<SceneResidencyHost, 'gpuBudgetBytes' | 'lastDrawnFrame' | 'residencyFrame'>,
-  batch: BatchedMesh,
-): void {
-  if (host.gpuBudgetBytes === null) return;
-  host.lastDrawnFrame.set(batch.id, host.residencyFrame);
-}
-
 /** Queue an evicted warm or cold bucket for time-sliced GPU restore. */
 export function requestBatchResidencyIn(
   host: Pick<SceneResidencyHost, 'buckets' | 'coldBuckets' | 'residencyRestoreQueue' | 'subsetResidency'>,

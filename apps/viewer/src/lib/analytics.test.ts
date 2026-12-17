@@ -639,6 +639,16 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
     value: 'Loading CSS chunk my reports failed.\n(error: http://localhost:3000/my%20reports.css)',
   },
   {
+    label: 'ChunkLoadError for a named chunk with a colon (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading chunk admin:reports failed.\n(error: http://localhost:3000/admin_reports.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError for a named chunk with a colon (#13983 review)',
+    type: 'ChunkLoadError',
+    value: 'Loading CSS chunk admin:reports failed.\n(error: http://localhost:3000/admin_reports.css)',
+  },
+  {
     // ` failed.` inside a name, not ending a sentence, is part of the name.
     label: 'ChunkLoadError for a chunk named with an inner failed. (#13983 review)',
     type: 'ChunkLoadError',
@@ -916,6 +926,29 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'ModelError',
     value: 'Unable to preload CSS for http://localhost/app.css',
   },
+  // An application error built from `String(cause)` carries the prefix, but
+  // its own type says it is ours (#13983 review).
+  {
+    label: 'vite css preload, Error-prefixed, wrapped by an application error (#13983 review)',
+    type: 'ModelError',
+    value: 'Error: Unable to preload CSS for http://localhost/app.css',
+  },
+  {
+    label: 'ChunkLoadError-prefixed value wrapped by an application error (#13983 review)',
+    type: 'ModelError',
+    value: 'ChunkLoadError: Loading chunk 7 failed.\n(error: http://localhost/7.js)',
+  },
+  {
+    label: 'CSS ChunkLoadError-prefixed value wrapped by an application error (#13983 review)',
+    type: 'ModelError',
+    value: 'ChunkLoadError: Loading CSS chunk 7 failed.\n(error: http://localhost/7.css)',
+  },
+  {
+    label: 'webkit module script failure, TypeError-prefixed, wrapped by an application error (#13983 review)',
+    type: 'ModelError',
+    value: 'TypeError: Importing a module script failed.',
+    currentUrl: 'http://localhost:8123/',
+  },
   {
     label: 'vite css preload with our own parenthesised note after the URL (#13763 review)',
     value: 'Unable to preload CSS for http://localhost/app.css(retry-exhausted)',
@@ -1051,6 +1084,27 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     assert.notEqual(scrubEvent(chain({ type: 'Error', value: 'Saving the model failed' }, local)), null);
     assert.notEqual(scrubEvent(chain({ type: 'TypeError', value: 'Importing a module script failed.' }, { type: 'Error', value: 'Saving the model failed' })), null);
     assert.equal(scrubEvent(chain(local, { type: 'TypeError', value: 'Importing a module script failed.' })), null);
+  });
+
+  it('drops an exception list only when every entry is noise, whichever arm matches it (#13983 review)', () => {
+    const chain = (...entries: Array<{ type: string; value: string }>): CaptureEvent => ({
+      event: '$exception',
+      properties: { $exception_list: entries.map((entry) => ({ ...entry, mechanism: { handled: false } })) },
+    });
+    const local = { type: 'Error', value: 'Unable to preload CSS for http://localhost/app.css' };
+    const scriptError = { type: 'Error', value: 'Script error.' };
+    const resizeLoop = { type: 'Error', value: 'ResizeObserver loop completed with undelivered notifications.' };
+    const production = { type: 'ChunkLoadError', value: 'Loading chunk 7 failed.\n(error: https://www.ifclite.com/7.js)' };
+    const ours = { type: 'Error', value: 'Saving the model failed' };
+    // A noise arm used to drop the whole event on ANY entry it matched, taking
+    // the production failure or our own error beside it along.
+    assert.notEqual(scrubEvent(chain(local, scriptError, ours)), null);
+    assert.notEqual(scrubEvent(chain(local, production, scriptError)), null);
+    assert.notEqual(scrubEvent(chain(scriptError, ours)), null);
+    assert.notEqual(scrubEvent(chain(ours, resizeLoop)), null);
+    // All noise, from any mix of arms, still drops.
+    assert.equal(scrubEvent(chain(local, scriptError)), null);
+    assert.equal(scrubEvent(chain(scriptError, resizeLoop)), null);
   });
 
   it('classifies the WebKit failure by page origin and still redacts a kept $current_url (#13763)', () => {

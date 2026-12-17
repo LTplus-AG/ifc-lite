@@ -201,18 +201,13 @@ const POSTHOG_REQUEST_TIMEOUT_STRINGIFIED =
 // drop too: keyed on where the chunk lives, not on whether anyone caught it,
 // both come from the same local copy.
 //
-// EVERY entry of `$exception_list` must be one of these failures, unlike the
-// other arms: an AggregateError or `cause` chain that also carries a production
-// chunk failure, or an error of ours, is not wholly local, so this arm leaves
-// it alone. The arms below keep their any-entry rule: an entry one of them
-// matches (a frameless `Script error.`, say) drops the event whatever else it
-// carries, with or without a loopback entry beside it.
-//
 // Whole value: one engine or loader sentence, then exactly one URL that must
 // parse with a loopback hostname, so `localhost.example.com` stays. IDENTITY is
 // the error name where the wording has one: the bare sentence needs
-// `entry.type` to be that name, any other type needs the explicit `<Name>:`
-// prefix (group 1), the same split as the PostHog timeout arm above. Group 2 is
+// `entry.type` to be that name, and the explicit `<Name>:` prefix (group 1) of
+// a stringified error counts only on a generic carrier type (see
+// STRINGIFIED_CARRIERS), the same split as the PostHog timeout arm above. An
+// application type such as `ModelError` that wraps the text keeps it. Group 2 is
 // the URL. For the #13763 arms it must also name the asset the loader fetches
 // (its pathname ends in that extension, so query and hash are free), and its
 // parentheses must balance: a real route segment like `/(auth)/` passes, while
@@ -232,12 +227,13 @@ const CHUNK_URL = '(\\S{1,2048})';
 // or chunk id carrying one is not what the loader wrote.
 const INVISIBLE = '\\s\\x00-\\x1f\\x7f-\\x9f';
 // A webpack chunk id is a number or a chunk NAME, and names may contain
-// spaces. So it may not swallow a line, a URL or an earlier failure ahead of
-// the one webpack wrote, its characters are visible and colon-free (no line
-// break or `scheme:`), joined only by plain spaces, and it never holds a `//`
-// or runs across a ` failed.` that ends a sentence. Every position but the
-// last is guarded; neither can start at the last, which precedes ` failed.`.
-const CHUNK_CHAR = `[^${INVISIBLE}:]`;
+// spaces or colons (`admin:reports`). So it may not swallow a line, a URL or
+// an earlier failure ahead of the one webpack wrote, its characters are
+// visible (no line break or control character), joined only by plain spaces,
+// and it never holds a `//` (so no `scheme://`) or runs across a ` failed.`
+// that ends a sentence. Every position but the last is guarded; neither can
+// start at the last, which precedes ` failed.`.
+const CHUNK_CHAR = `[^${INVISIBLE}]`;
 const CHUNK_GUARD = '(?!//| failed\\.[ \\n])';
 const CHUNK_ID = `${CHUNK_GUARD}${CHUNK_CHAR}(?:(?:${CHUNK_GUARD}(?:${CHUNK_CHAR}| )){0,254}${CHUNK_CHAR})?`;
 const CSS_ASSET = /\.css$/;
@@ -271,6 +267,10 @@ const LOOPBACK_CHUNK_ARMS: ReadonlyArray<LoopbackChunkArm> = [
   { wording: /^(TypeError:[ \t]*)?Importing a module script failed\.$/, name: 'TypeError', keyedOnPage: true },
 ];
 
+// Types a stringified error arrives under: none, a plain `Error`, or posthog-js's
+// `UnhandledRejection` for a rejection whose reason is not an Error.
+const STRINGIFIED_CARRIERS: ReadonlySet<unknown> = new Set([undefined, 'Error', 'UnhandledRejection']);
+
 const hasBalancedParentheses = (text: string): boolean => {
   let depth = 0;
   for (const ch of text) {
@@ -302,7 +302,7 @@ const isLoopbackChunkFailure = (entry: unknown, value: string, pageUrl: unknown)
   for (const { wording, name, asset, keyedOnPage } of LOOPBACK_CHUNK_ARMS) {
     const match = wording.exec(trimmed);
     if (!match) continue;
-    if (name !== undefined && match[1] === undefined && type !== name) return false;
+    if (name !== undefined && type !== name && (match[1] === undefined || !STRINGIFIED_CARRIERS.has(type))) return false;
     return keyedOnPage ? isLoopbackUrl(pageUrl) : isLoopbackUrl(match[2], asset);
   }
   return false;
@@ -340,13 +340,12 @@ export const isUnactionableThirdPartyException = (
   const list = event.properties?.$exception_list;
   if (!Array.isArray(list)) return false;
   const pageUrl = event.properties?.$current_url;
-  if (list.length > 0 && list.every((entry) => {
-    const value = (entry as { value?: unknown })?.value;
-    return typeof value === 'string' && isLoopbackChunkFailure(entry, value, pageUrl);
-  })) return true;
-  return list.some((entry) => {
+  // Every entry must be noise: an AggregateError or `cause` chain that also
+  // carries a production failure or an error of ours has to survive (#13983).
+  return list.length > 0 && list.every((entry) => {
     const value = (entry as { value?: unknown })?.value;
     if (typeof value !== 'string') return false;
+    if (isLoopbackChunkFailure(entry, value, pageUrl)) return true;
     if (isCesiumRequestError(value)) return true;
     if (OUTLOOK_SAFELINK_NOISE.test(value)) return true;
     // Scoped to the UNCAUGHT form only: the LocationMap's own once-per-session

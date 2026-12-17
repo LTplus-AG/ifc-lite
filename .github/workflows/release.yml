@@ -105,6 +105,7 @@ jobs:
   # #13830. Unchanged train pushes must never enter a privileged job. A
   # malformed dispatch must never fall through to the manual nightly.
   route:
+    if: github.event_name != 'workflow_dispatch' || (github.actor == 'louistrue' && github.actor_id == '78563314' && github.triggering_actor == 'louistrue')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

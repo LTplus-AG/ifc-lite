@@ -511,6 +511,7 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   assert.equal(release.on.workflow_dispatch.inputs.dry_run.type, 'boolean');
   assert.deepEqual(release.on.push.branches, ['main']);
   // npm trusted publishing matches on this file and this environment.
+  assert.equal(release.jobs.route.if, "github.event_name != 'workflow_dispatch' || (github.actor == 'louistrue' && github.actor_id == '78563314' && github.triggering_actor == 'louistrue')");
   assert.equal(nightlyJob.environment, 'release-publish');
   assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', checks: 'read', 'id-token': 'write' });
   assert.equal(nightlyJob.if, "needs.route.outputs.mode == 'nightly' && github.ref == 'refs/heads/main'");

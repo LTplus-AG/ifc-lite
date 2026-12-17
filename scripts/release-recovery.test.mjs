@@ -22,7 +22,9 @@ const head = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
 const phase = 'bootstrap';
 const binding = { head, tree, train: trainHash, versionCommit: train.versionCommit, phase };
-const env = { GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
+const owner = { login: 'louistrue', id: 78563314, type: 'User' };
+const env = { GITHUB_ACTOR: owner.login, GITHUB_ACTOR_ID: String(owner.id), GITHUB_TRIGGERING_ACTOR: owner.login,
+  GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
   GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '42', GITHUB_SHA: head, GITHUB_WORKFLOW_SHA: head,
   GITHUB_WORKFLOW_REF: repo + '/' + workflow + '@refs/heads/main', GITHUB_REF_PROTECTED: 'true',
   RECOVERY_TARGET: [head, tree, trainHash].join(':'), RUNNER_TEMP: '/unused' };
@@ -34,21 +36,28 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: only the reviewed successor after #13861 and #13885, zero changesets cannot reach a writer', () => {
+test('#13830 1–3: only the reviewed successor after #13884, zero changesets cannot reach a writer', () => {
   const guard = '3a7580c576cbfc295da415cfb8db8ed77f463e53';
   const viewer = '7c8591a893a4b9b1893153e5b13ffa5a2187f7df';
   const base = '4d044030d06e8472dca5bcd8e6fafba1c5c03d6a';
-  const paths = ['RELEASE.md', 'scripts/lib/recovery-authority.mjs', 'scripts/release-recovery.test.mjs'];
+  const correction = '3f15cbca0d0706ce0a55f2de73ad7decb65355a0';
+  const pdf = '3ec6c2b45ab3625979159b44aa7d230648eed399';
+  const streaming = 'd9b6e57f2dc76976176c32deeed49352a4009176';
+  const paths = ['.github/workflows/release.yml', 'RELEASE.md', 'scripts/lib/recovery-authority.mjs',
+    'scripts/release-nightly.test.mjs', 'scripts/release-recovery.test.mjs'];
   const landing = {
-    parents: [base], baseTree: train.versionTree,
+    parents: [streaming], baseTree: train.versionTree,
     guard: [guard, '8dacaa17ed16237d87bbc27b7365eed25b950f96', train.versionCommit],
     viewer: [viewer, '722b57e98c2caa5e5cc44abb173b6d152a577d6e', guard],
     prior: [base, 'ef70a579f01d85bcf74757e63b18f5d4208880ab', viewer],
+    correction: [correction, '4a0c152df47dc8f5ad3b6747a6e03aa928b0466a', base],
+    pdf: [pdf, 'e872c1742452ef8175aa0d1a284feee5a6fbbf78', correction],
+    streaming: [streaming, 'bfd05b7bd7bc170dca7137c1f55f8d7f8768aca2', pdf],
     changes: paths.map(path => 'M\t' + path), summary: '',
     pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
   };
   checkProjection(landing);
-  for (const key of ['guard', 'viewer', 'prior']) {
+  for (const key of ['guard', 'viewer', 'prior', 'correction', 'pdf', 'streaming']) {
     for (let i = 0; i < 3; i++) {
       const altered = landing[key].with(i, head);
       assert.throws(() => checkProjection({ ...landing, [key]: altered }));
@@ -120,7 +129,7 @@ test('#13830 6: stale approval cannot turn a review into a publisher', async () 
   await assert.rejects(registryEvidence(phase, [], () => ({})));
 });
 
-test('#13830 7: completed review, immutable artifact and independent protection required', () => {
+test('#13830 7: completed review, immutable artifact and maintainer protection required', () => {
   const repository = { full_name: repo };
   const run = { id: 41, path: workflow, repository, head_repository: repository, head_branch: 'main',
     event: 'workflow_dispatch', head_sha: head, run_attempt: 1, status: 'completed', conclusion: 'success' };
@@ -133,19 +142,19 @@ test('#13830 7: completed review, immutable artifact and independent protection 
     assert.throws(() => checkArtifact(binding, inputs, run, { ...artifact, ...delta }));
   }
   const policy = { custom_branch_policies: true, protected_branches: false };
-  const rule = { type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User' }] };
-  const live = { id: 4, name: 'release-publish', deployment_branch_policy: policy,
+  const rule = { type: 'required_reviewers', prevent_self_review: false, reviewers: [{ type: 'User', reviewer: owner }] };
+  const live = { id: 15417404548, can_admins_bypass: false, name: 'release-publish', deployment_branch_policy: policy,
     protection_rules: [{ type: 'branch_policy' }] };
   const protection = { ...live, protection_rules: [...live.protection_rules, rule] };
   const main = { name: 'main', type: 'branch', id: 22 };
   const policies = { total_count: 1, branch_policies: [main] };
-  const approvals = [{ state: 'approved', environments: [{ id: 4 }] }];
+  const approvals = [{ state: 'approved', user: owner, environments: [{ id: live.id }] }];
   checkProtection(protection, policies, approvals);
   assert.throws(() => checkProtection(live, policies, approvals));
   assert.throws(() => checkProtection(protection, policies, []));
   assert.throws(() => checkProtection(protection, policies, [{ ...approvals[0], state: 'rejected' }]));
   assert.throws(() => checkProtection(protection, policies, [{ ...approvals[0], environments: [{ id: 2 }] }]));
-  for (const change of [{ prevent_self_review: false }, { reviewers: [] }]) {
+  for (const change of [{ prevent_self_review: true }, { reviewers: [] }]) {
     assert.throws(() => checkProtection({ ...live, protection_rules: [{ ...rule, ...change }] }, policies, approvals));
   }
   for (const value of [null, { ...policy, protected_branches: true }, { ...policy, custom_branch_policies: false }]) {
@@ -340,7 +349,7 @@ test('#13830 11: fail-closed crate precheck, expiry and exact crate order', asyn
 
 test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', () => {
   const job = jobs['recovery-execute'];
-  assert.equal(job.environment, 'release-publish');
+  assert.equal(job.environment, jobs['recovery-tags'].environment);
   assert.equal(job.if, "needs.route.outputs.mode == 'execute'");
   const steps = job.steps.slice(job.steps.findIndex(s => s.run === 'node scripts/release-recovery.mjs npm') + 1);
   assert.ok(steps.length);
@@ -397,4 +406,35 @@ test('#13830 7,12–13: one approved run, live manual hold, no active landings t
   }
   assert.throws(() => check(a, { ...h, mainHeld: false }));
   assert.throws(() => check(a, h, q, tree));
+});
+
+test('#13830 solo recovery requires the named maintainer, pinned environment and an actual approval', () => {
+  for (const request of [review, inputs, { ...inputs, phase: 'continue' }, { operation: 'nightly' }]) {
+    for (const delta of [{ GITHUB_ACTOR: 'other' }, { GITHUB_ACTOR_ID: '1' }, { GITHUB_TRIGGERING_ACTOR: 'other' }]) {
+      assert.throws(() => dispatch({ ...env, ...delta }, request));
+    }
+  }
+  assert.throws(() => dispatch(env, { ...inputs, operation: 'solo' }));
+  const rule = { type: 'required_reviewers', prevent_self_review: false, reviewers: [{ type: 'User', reviewer: owner }] };
+  const environment = { name: 'release-publish', id: 15417404548, can_admins_bypass: false, protection_rules: [rule],
+    deployment_branch_policy: { custom_branch_policies: true, protected_branches: false } };
+  const policies = { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] };
+  const approval = { state: 'approved', environments: [{ id: environment.id }], user: owner };
+  const check = (changes = {}, decisions = [approval]) =>
+    checkProtection({ ...environment, ...changes }, policies, decisions);
+  check();
+  assert.throws(() => check({}, [approval, { ...approval, state: 'rejected' }]));
+  for (const change of [{ id: 28 }, { name: 'other' }, { can_admins_bypass: true },
+    { can_admins_bypass: undefined }, { protection_rules: [] }]) assert.throws(() => check(change));
+  for (const reviewers of [[], [...rule.reviewers, ...rule.reviewers], [{ type: 'Team', reviewer: owner }],
+    [{ type: 'User', reviewer: { ...owner, id: 12 } }]]) {
+    assert.throws(() => check({ protection_rules: [{ ...rule, reviewers }] }));
+  }
+  for (const decisions of [[], [{ ...approval, state: 'rejected' }], [{ ...approval, environments: [{ id: 4 }] }],
+    [{ ...approval, user: { ...owner, id: 12 } }], [{ ...approval, user: { ...owner, login: 'other' } }]]) {
+    assert.throws(() => check({}, decisions));
+  }
+  for (const name of ['release', 'nightly', 'recovery-execute', 'recovery-tags']) {
+    assert.equal(jobs[name].environment, 'release-publish');
+  }
 });

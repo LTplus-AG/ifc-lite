@@ -66,15 +66,36 @@ This temporary exception overrides the automatic stable flow above. Never rerun
 the original version push. It still uses the old workflow. Clear obsolete
 approvals and reconcile any outstanding releases before landing this change.
 
+#### Maintainer approval
+
+Only `louistrue` (GitHub user 78563314) may start manual operations here.
+GitHub may accept a dispatch request from another writer, but the route job
+checks both the original and triggering actors before checkout. Scheduled
+nightlies still require approval in the same environment before publishing.
+
+Keep the existing `release-publish` environment (15417404548), its main-only
+policy and registry bindings. Require the named maintainer as the sole user
+reviewer, allow self-review and prohibit admin bypass. This lets the same
+person dispatch and approve, removing independent human approval of the run.
+Keep independent code review, artifact verification and Central's hold.
+GitHub approval history identifies the run and environment, not a specific
+job. Review each deployment prompt separately, including continuation tags.
+Stop if the runner cannot read the policy, bypass flag or approval history.
+
+#### Common recovery procedure
+
 1. **Land without publishing.** The version commit
    `e948ac6af24641e5466746d0f0eb865e8c458dd8` (V) was followed by the inert
    guard in #13843 (`3a7580c576cbfc295da415cfb8db8ed77f463e53`), then
    #13861 (`7c8591a893a4b9b1893153e5b13ffa5a2187f7df`) and
-   #13885 (`4d044030d06e8472dca5bcd8e6fafba1c5c03d6a`). Verify all three
-   pinned trees and their single-parent links. Central may admit the independently
-   reviewed correction only as a single child of that exact #13885 commit.
-   It must modify only this guide, `scripts/lib/recovery-authority.mjs` and
-   `scripts/release-recovery.test.mjs`, keeping all three file modes.
+   #13885 (`4d044030d06e8472dca5bcd8e6fafba1c5c03d6a`), then
+   #13917 (`3f15cbca0d0706ce0a55f2de73ad7decb65355a0`), the #13963 test fix
+   (`3ec6c2b45ab3625979159b44aa7d230648eed399`) and #13884 (`d9b6e57f2dc76976176c32deeed49352a4009176`). Check all six pinned
+   trees and single-parent links. Land this independently reviewed correction
+   as the only child in its batch, directly on #13884. Its only changes are
+   this guide, the Release workflow, `scripts/lib/recovery-authority.mjs`,
+   `scripts/release-nightly.test.mjs` and `scripts/release-recovery.test.mjs`.
+   File modes must stay unchanged.
    Compare the landed tree T to the independently reviewed tree, record the
    actual landing SHA H and verify green CI on H. If main advances, stop for
    fresh review. Changing the target variable alone cannot authorize a new
@@ -94,8 +115,8 @@ approvals and reconcile any outstanding releases before landing this change.
 3. **Authorize one attempt.** After a separate decision, request `execute`
    on the same target and phase with `review_run`, `artifact_id` and `receipt`
    from step 2. Keep the protected job waiting. Require a single custom
-   branch policy for exactly `main`, required reviewers and prevention of
-   self-review on `release-publish`. Keep the main ref itself protected.
+   branch policy for exactly `main`, the sole maintainer reviewer and
+   disabled admin bypass on `release-publish`. Keep the main ref itself protected.
    Verify that the runner can read environment restrictions and approvals.
    If any proof is unavailable, stop. Never grant approval from dispatch inputs.
 4. **Hold main through termination.** Central must prevent all advances,

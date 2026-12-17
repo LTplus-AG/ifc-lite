@@ -27,7 +27,15 @@ const viewerHead = '7c8591a893a4b9b1893153e5b13ffa5a2187f7df';
 const viewerTree = '722b57e98c2caa5e5cc44abb173b6d152a577d6e';
 const recoveryBase = '4d044030d06e8472dca5bcd8e6fafba1c5c03d6a';
 const recoveryBaseTree = 'ef70a579f01d85bcf74757e63b18f5d4208880ab';
-const updates = ['RELEASE.md', 'scripts/lib/recovery-authority.mjs', 'scripts/release-recovery.test.mjs'];
+const correctionHead = '3f15cbca0d0706ce0a55f2de73ad7decb65355a0';
+const correctionTree = '4a0c152df47dc8f5ad3b6747a6e03aa928b0466a';
+const pdfHead = '3ec6c2b45ab3625979159b44aa7d230648eed399';
+const pdfTree = 'e872c1742452ef8175aa0d1a284feee5a6fbbf78';
+const streamingHead = 'd9b6e57f2dc76976176c32deeed49352a4009176';
+const streamingTree = 'bfd05b7bd7bc170dca7137c1f55f8d7f8768aca2';
+const maintainer = { login: 'louistrue', id: 78563314 };
+const updates = ['.github/workflows/release.yml', 'RELEASE.md', 'scripts/lib/recovery-authority.mjs',
+  'scripts/release-nightly.test.mjs', 'scripts/release-recovery.test.mjs'];
 export const command = (tool, args, cwd = process.cwd()) => execFileSync(tool, args, {
   cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024,
 }).trim();
@@ -41,6 +49,9 @@ export function dispatch(env, inputs) {
   assert.equal(env.GITHUB_REF, main);
   if (env.GITHUB_EVENT_NAME === 'schedule') return 'nightly';
   assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch');
+  assert.equal(env.GITHUB_ACTOR, maintainer.login);
+  assert.equal(env.GITHUB_TRIGGERING_ACTOR, maintainer.login);
+  assert.equal(env.GITHUB_ACTOR_ID, String(maintainer.id));
   const { operation, phase, target, review_run, artifact_id, receipt, dry_run, ...extra } = inputs;
   assert.deepEqual(extra, {});
   if (operation === 'nightly') {
@@ -83,17 +94,20 @@ export function classify(env, inputs) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const before = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
   assert.match(before, shaPattern);
-  if (before === train.versionCommit || before === recoveryBase) projection(env.GITHUB_SHA);
+  if (before === train.versionCommit || before === streamingHead) projection(env.GITHUB_SHA);
   assert.equal(git('merge-base', train.versionCommit, 'HEAD'), train.versionCommit);
   return pushRoute(version, pendingChangesets(process.cwd()), true);
 }
 
-export function checkProjection({ parents, baseTree, guard, viewer, prior, changes, summary, pending, dirty, root, cargo, crates }) {
+export function checkProjection({ parents, baseTree, guard, viewer, prior, correction, pdf, streaming, changes, summary, pending, dirty, root, cargo, crates }) {
   assert.equal(baseTree, train.versionTree);
   assert.deepEqual(guard, [guardHead, guardTree, train.versionCommit], 'unexpected original recovery landing');
   assert.deepEqual(viewer, [viewerHead, viewerTree, guardHead], 'unexpected #13861 ancestry or tree');
   assert.deepEqual(prior, [recoveryBase, recoveryBaseTree, viewerHead], 'unexpected #13885 ancestry or tree');
-  assert.deepEqual(parents, [recoveryBase], 'unexpected landing parent');
+  assert.deepEqual(correction, [correctionHead, correctionTree, recoveryBase], 'unexpected #13917 landing');
+  assert.deepEqual(pdf, [pdfHead, pdfTree, correctionHead], 'unexpected #13963 fix landing');
+  assert.deepEqual(streaming, [streamingHead, streamingTree, pdfHead], 'unexpected #13884 landing');
+  assert.deepEqual(parents, [streamingHead], 'unexpected landing parent');
   assert.deepEqual(changes, updates.map(path => 'M\t' + path), 'unexpected recovery delta');
   assert.equal(summary, '', 'recovery files must retain their modes');
   assert.deepEqual(pending, []);
@@ -105,13 +119,16 @@ export function checkProjection({ parents, baseTree, guard, viewer, prior, chang
 
 function projection(head) {
   const history = ref => git('show', '-s', '--format=%H %T %P', ref).split(' ');
-  const delta = flag => git('diff', '--no-renames', flag, recoveryBase, head, '--');
+  const delta = flag => git('diff', '--no-renames', flag, streamingHead, head, '--');
   checkProjection({
     parents: history(head).slice(2),
     baseTree: git('rev-parse', train.versionCommit + '^{tree}'),
-    guard: history(head + '^^^'),
-    viewer: history(head + '^^'),
-    prior: history(head + '^'),
+    guard: history(head + '~6'),
+    viewer: history(head + '~5'),
+    prior: history(head + '~4'),
+    correction: history(head + '~3'),
+    pdf: history(head + '~2'),
+    streaming: history(head + '^'),
     changes: delta('--name-status').split('\n'),
     summary: delta('--summary'),
     pending: pendingChangesets(process.cwd()),
@@ -160,10 +177,27 @@ export function checkProtection(environment, policies, approvals) {
   assert.equal(policies.total_count, 1);
   assert.deepEqual(policies.branch_policies.map(({ name, type }) => ({ name, type })),
     [{ name: 'main', type: 'branch' }], 'only the exact main branch may deploy');
-  const rule = environment.protection_rules.find(r => r.type === 'required_reviewers');
-  assert.ok(rule?.prevent_self_review === true && Array.isArray(rule.reviewers) && rule.reviewers.length, 'protected reviewer required');
-  const decision = approvals.find(a => a.environments.some(e => e.id === environment.id));
-  assert.equal(decision?.state, 'approved', 'missing environment approval');
+  assert.equal(environment.id, 15417404548);
+  assert.equal(environment.can_admins_bypass, false);
+  const rules = environment.protection_rules.filter(r => r.type === 'required_reviewers');
+  assert.equal(rules.length, 1);
+  const [rule] = rules;
+  assert.equal(rule.prevent_self_review, false);
+  assert.equal(rule.reviewers.length, 1);
+  assert.equal(rule.reviewers[0].type, 'User');
+  checkMaintainer(rule.reviewers[0].reviewer);
+  const decisions = approvals.filter(a => a.environments.some(e => e.id === environment.id));
+  assert.ok(decisions.length, 'missing environment approval');
+  for (const decision of decisions) {
+    assert.equal(decision.state, 'approved');
+    checkMaintainer(decision.user);
+  }
+}
+
+function checkMaintainer(user) {
+  assert.equal(user.type, 'User');
+  assert.equal(user.id, maintainer.id);
+  assert.equal(user.login, maintainer.login);
 }
 
 export function verifyWindow(binding, inputs, run, approval, hold, queue, tip, now) {

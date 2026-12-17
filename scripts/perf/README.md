@@ -8,6 +8,49 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Main-thread WASM streaming copies the source once (#13914)
+
+The main-thread streaming path, `processStreamingBytes`, is the fallback used
+without SharedArrayBuffer or workers. It used to pass the whole file to
+`processGeometryBatch` on every batch. Large models run about 30 batches, and
+wasm-bindgen copies a `data` argument into the wasm heap on every call. The
+path now installs the file once with `setSourceBytes` and meshes each batch
+with `processGeometryBatchFromSource`. The worker pool already did this.
+
+**Method.**
+
+- Each side was driven through the real `processStreamingBytes` against the
+  same `packages/wasm/pkg` build in Node 22.
+  - Base was `d9b6e57f2d`; the branch was the change.
+  - Batch config was the default 25 jobs.
+  - Each sample ran in a fresh process, in ABBA order.
+- Parity was checked as a SHA-256 over every emitted mesh, in emit order, plus
+  mesh, triangle, byte and batch counts.
+- It ran on an Apple M5 Pro with a shared load average of 25–47.
+
+**Results.** Every sample matched within each model.
+
+| Model | Size | Samples per side | Base median | Branch median | Meshes / triangles |
+|---|---|---|---|---|---|
+| Holter Tower | 169 MB | 3 | 4.54 s (4.23–4.69) | 3.83 s (3.76–4.07), −15.6 % | 110 633 / 2 933 507 |
+| ISSUE_098 | 68 MB | 5 | 9.94 s (8.98–12.12) | 10.59 s (9.02–12.20) | 30 456 / 1 702 416 |
+| advanced_model | 34 MB | 5 | 4.65 s (3.99–6.48) | 4.44 s (4.07–5.60) | 11 472 / 1 359 830 |
+| schependomlaan | 47 MB | 5 | 1.47 s (1.09–3.13) | 1.45 s (1.28–1.90) | 6 062 / 261 044 |
+
+On every model, base made 30 `processGeometryBatch` calls, each copying the
+file. The branch made one `setSourceBytes` call and 30 batch calls with no copy.
+
+**Verdict.**
+
+- **Parity:** byte-identical output on all four models.
+- **Holter Tower (169 MB):** a win. The branch was faster in all 3 rounds,
+  with no overlap between the two ranges. The first batch also arrived sooner,
+  1.05 s down to 0.90 s.
+- **34–68 MB models:** neutral within noise. Under this load, the saved copies
+  are smaller than the spread between runs.
+- **Issue report:** this matches the issue's 176 MB browser measurement, about
+  25 % faster.
+
 ## Local STEP streaming (#13165)
 
 The exact engine streams standalone local STEP files at the whole-source

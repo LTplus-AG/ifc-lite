@@ -115,10 +115,12 @@ export async function* processStreamingBytes(
   }
 
   const api = bridge.getApi();
-  // try/finally releases the pre-pass cache on every exit: metadata setup throw,
-  // totalJobs===0 early return, a streaming throw, or consumer abandonment.
+  // try/finally releases the pre-pass cache, and with it the source held for
+  // the batches, on every exit: metadata setup throw, totalJobs===0 early
+  // return, a streaming throw, or consumer abandonment.
   try {
     const prePass = buildPrePassWithFinishes(api, buffer);
+    // Read before `setSourceBytes`, which resets the pipeline diagnostics.
     const omitted = omittedTypeRecordsField(readOmittedTypeRecords(api)); // F2 #8341
     const rtc = applyPrePassMetadata(coordinateHandler, prePass, sharedRtcOffset);
 
@@ -143,6 +145,12 @@ export async function* processStreamingBytes(
     const maxBatches = 30;
     const effectiveBatchSize = Math.max(batchSize, Math.ceil(prePass.totalJobs / maxBatches));
     let totalMeshes = 0;
+    // #13914: hand wasm the file once rather than once per batch (wasm-bindgen
+    // copies a `data` argument on every call). Same bytes, same output; a wasm
+    // build without the setter keeps the per-call copy.
+    const sourceHeld = typeof api.setSourceBytes === 'function'
+      && typeof api.processGeometryBatchFromSource === 'function';
+    if (sourceHeld) api.setSourceBytes(buffer);
 
     for (let startJob = 0; startJob < prePass.totalJobs; startJob += effectiveBatchSize) {
       const endJob = Math.min(startJob + effectiveBatchSize, prePass.totalJobs);
@@ -152,11 +160,14 @@ export async function* processStreamingBytes(
       // no concurrent consumer running across `yield` / `yieldForPaint` observes it.
       if (gpuParametric) configureGpuParametric(api, gpuParametric);
       try {
-        collection = api.processGeometryBatch(
-          buffer, jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
+        const args = [
+          jobSlice, prePass.unitScale, rtc.x, rtc.y, rtc.z, rtc.needsShift,
           prePass.voidKeys, prePass.voidCounts, prePass.voidValues, prePass.styleIds, prePass.styleColors,
           prePass.planeAngleToRadians, prePass.materialElementIds, prePass.materialColorCounts, prePass.materialColors,
-        );
+        ] as const;
+        collection = sourceHeld
+          ? api.processGeometryBatchFromSource(...args)
+          : api.processGeometryBatch(buffer, ...args);
       } finally {
         if (gpuParametric) configureGpuParametric(api, false);
       }

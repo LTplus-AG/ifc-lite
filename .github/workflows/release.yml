@@ -112,7 +112,9 @@ jobs:
     outputs:
       mode: ${{ steps.classify.outputs.route }}
     steps:
-      - name: Require the maintainer for manual releases
+      # A partial rerun can reuse route's outputs. Check again in each job before checkout.
+      - &manual-release-guard
+        name: Require the maintainer for manual releases
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] &&
@@ -145,6 +147,7 @@ jobs:
       BUILD_CORE: '1'
       IFC_LITE_REQUIRE_FRESH_WASM: '1'
     steps:
+      - *manual-release-guard
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -199,6 +202,7 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - *manual-release-guard
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -273,7 +277,7 @@ jobs:
 
   recovery-scaffolds:
     needs: recovery-execute
-    if: inputs.phase == 'continue' && needs.recovery-execute.result == 'success'
+    if: github.run_attempt == 1 && inputs.phase == 'continue' && needs.recovery-execute.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/test-templates.yml
@@ -289,6 +293,7 @@ jobs:
       checks: read
       contents: read
     steps:
+      - *manual-release-guard
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           token: ${{ secrets.RELEASE_PAT }}
@@ -1231,6 +1236,7 @@ jobs:
       # the stable path (see the `release` job's env).
       BUILD_CORE: '1'
     steps:
+      - *manual-release-guard
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

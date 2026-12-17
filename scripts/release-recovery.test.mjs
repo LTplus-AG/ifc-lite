@@ -114,7 +114,7 @@ test('#13830 6: stale approval cannot turn a review into a publisher', async () 
   assert.equal(job.if, "needs.route.outputs.mode == 'review'");
   assert.equal(job.environment, undefined);
   assert.deepEqual(job.permissions, { actions: 'read', checks: 'read', contents: 'read' });
-  assert.equal(job.steps[0].with['persist-credentials'], false);
+  assert.equal(job.steps[1].with['persist-credentials'], false);
   assert.doesNotMatch(JSON.stringify(job), /secrets\.|changesets\/action/);
   const writes = [];
   const checksum = await recover('review', { ...env, RECOVERY_APPROVAL: 'stale' }, review, {

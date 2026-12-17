@@ -613,3 +613,25 @@ test('WIRING: the nightly does not share the stable concurrency group', () => {
   // oxlint-disable-next-line no-template-curly-in-string -- literal workflow text, not an interpolation
   assert.equal(release.concurrency.group, "${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.operation == 'review' || inputs.operation == 'execute') && github.ref || 'nightly' }}");
 });
+
+test('#13830 a single-job rerun checks the triggering user even when route succeeded earlier', () => {
+  for (const name of ['nightly', 'recovery-review', 'recovery-execute', 'recovery-tags']) {
+    const [guard, checkout] = release.jobs[name].steps;
+    assert.equal(guard.if, undefined);
+    assert.equal(guard['continue-on-error'], undefined);
+    assert.equal(typeof guard.run, 'string', name);
+    assert.match(checkout.uses, /^actions\/checkout@/);
+    const rerun = (actor) => spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], {
+      env: { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '2',
+        GITHUB_ACTOR: 'louistrue', GITHUB_ACTOR_ID: '78563314', GITHUB_TRIGGERING_ACTOR: actor },
+      encoding: 'utf8',
+    });
+    const denied = rerun('other');
+    assert.equal(denied.status, 1, name);
+    assert.match(denied.stderr, /::error::/);
+    // Recovery independently requires attempt 1 in its source check.
+    assert.equal(rerun('louistrue').status, 0, name);
+  }
+  assert.equal(release.jobs['recovery-scaffolds'].if,
+    "github.run_attempt == 1 && inputs.phase == 'continue' && needs.recovery-execute.result == 'success'");
+});

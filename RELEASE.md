@@ -69,8 +69,10 @@ approvals and reconcile any outstanding releases before landing this change.
 #### Maintainer approval
 
 Only `louistrue` (GitHub user 78563314) may start manual operations here.
-GitHub may accept a dispatch request from another writer, but the route job
-checks both the original and triggering actors before checkout. Scheduled
+GitHub may accept a dispatch request from another writer, but the route, nightly
+and recovery jobs check both actors before checkout, including on a partial
+rerun that reuses earlier routing results. The reusable recovery scaffold
+check runs only on the first attempt. Scheduled
 nightlies still require approval in the same environment before publishing.
 
 Keep the existing `release-publish` environment (15417404548), its main-only

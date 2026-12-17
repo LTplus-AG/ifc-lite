@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-release-and-colors.ts",
+  "mutation": "tests/evidence/renderer-scene-release-and-colors/scene-release-and-colors.oracle.patch",
+  "test": "packages/renderer/src/scene-release-and-colors.test.ts",
+  "why": "Witnesses updateMeshColorsInScene dispatching rebuildPendingBatches when colors change."
+}

@@ -63,7 +63,6 @@
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    648 apps/viewer/src/components/viewer/schedule/generate-schedule.ts
    578 apps/viewer/src/components/viewer/SearchInline.tsx
-   508 apps/viewer/src/components/viewer/SearchModal.filter.editors.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
    880 apps/viewer/src/components/viewer/useMouseControls.ts

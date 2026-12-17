@@ -10,7 +10,7 @@
 
 import type { Camera } from './camera.js';
 import { packClipBox } from './clip-box.js';
-import { resolveEnvironment, type ResolvedEnvironment } from './environment.js';
+import { resolveEnvironment } from './environment.js';
 import { POOL_VIEW_SHADOW, type GpuInstancePool } from './gpu-instance-pool.js';
 import { viewBasis } from './math.js';
 import { packMeshMaterial } from './mesh-material.js';
@@ -23,8 +23,6 @@ import {
 } from './mesh-rte-uniforms.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
-import { rasterSceneShader } from './shaders/color-transfer.wgsl.js';
-import { skyShaderSource } from './shaders/sky.wgsl.js';
 import {
   cameraFrustumFocusCorners,
   fitSunLightMatrix,
@@ -34,8 +32,9 @@ import {
 } from './shadow-light-matrix.js';
 import { collectShadowOccluders, type ShadowOccluderSources } from './shadow-occluders.js';
 import { ShadowPass, resolveShadowMapResolution } from './shadow-pass.js';
-import { SkyPass } from './sky-pass.js';
 import type { BatchedMesh, ExtraClipPlane, Mesh, RenderOptions, Vec3 } from './types.js';
+
+export { drawSkyPass, type SkyPassInput } from './renderer-sky-draw.js';
 
 interface SectionPlaneFrameState {
   normal: [number, number, number];
@@ -88,23 +87,6 @@ export interface SunShadowPassInput {
   textured: ShadowOccluderSources['textured'];
   meshes: ShadowOccluderSources['meshes'];
   state: SunShadowPassState;
-}
-
-interface SkyPassState {
-  getSkyPass(): SkyPass | null;
-  setSkyPass(pass: SkyPass | null): void;
-}
-
-export interface SkyPassInput {
-  device: GPUDevice;
-  pass: GPURenderPassEncoder;
-  pipeline: RenderPipeline;
-  camera: Camera;
-  canvasWidth: number;
-  canvasHeight: number;
-  sceneFormat: GPUTextureFormat;
-  environment: ResolvedEnvironment;
-  state: SkyPassState;
 }
 
 /**
@@ -305,40 +287,4 @@ export function encodeSunShadowPass(input: SunShadowPassInput): boolean {
     state.setShadowPass(null);
   }
   return shadowsThisFrame;
-}
-
-/** Lazily construct and draw the procedural sky background pass when enabled. */
-export function drawSkyPass(input: SkyPassInput): void {
-  const {
-    device,
-    pass,
-    pipeline,
-    camera,
-    canvasWidth,
-    canvasHeight,
-    sceneFormat,
-    environment,
-    state,
-  } = input;
-
-  if (!environment.skyEnabled) return;
-  let skyPass = state.getSkyPass();
-  if (!skyPass) {
-    skyPass = new SkyPass(device, {
-      colorFormat: sceneFormat,
-      objectIdFormat: 'rgba8unorm',
-      depthFormat: pipeline.getDepthFormat(),
-      sampleCount: pipeline.getSampleCount(),
-    }, rasterSceneShader(skyShaderSource, sceneFormat));
-    state.setSkyPass(skyPass);
-  }
-  const camBasis = viewBasis(camera.getPosition(), camera.getTarget(), camera.getUp());
-  skyPass.draw(pass, {
-    forward: [camBasis.forward.x, camBasis.forward.y, camBasis.forward.z],
-    right: [camBasis.right.x, camBasis.right.y, camBasis.right.z],
-    up: [camBasis.up.x, camBasis.up.y, camBasis.up.z],
-    fovY: camera.getFOV(),
-    aspect: canvasHeight > 0 ? canvasWidth / canvasHeight : 1,
-    lensShift: camera.getActiveLensShift(),
-  }, environment);
 }

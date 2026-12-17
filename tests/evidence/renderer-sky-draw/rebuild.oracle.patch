@@ -1,0 +1,7 @@
+--- a/packages/renderer/src/renderer-sky-draw.ts
++++ b/packages/renderer/src/renderer-sky-draw.ts
+@@ -44,3 +44,3 @@
+   if (!environment.skyEnabled) return;
+-  let skyPass: SkyPass | null = null;
++  let skyPass = state.getSkyPass();
+   if (!skyPass) {

@@ -52,7 +52,7 @@ export async function validateIdsAgainst(
   return {
     doc,
     report,
-    output: { text: [head, ...lines].join('\n'), structured: report as unknown as Record<string, unknown> },
+    output: { text: [head, ...lines].join('\n'), structured: report },
   };
 }
 
@@ -60,5 +60,5 @@ export function explainIds(xml: string): ToolOutput {
   const doc = parseIdsXml(xml);
   const head = `IDS '${doc.info?.title ?? 'untitled'}' · ${doc.specifications.length} specification(s).`;
   const lines = doc.specifications.map((s, i) => `${i + 1}. ${s.name ?? '(unnamed)'} — applies to ${s.applicability.facets.length} facet(s); requires ${s.requirements.length} clause(s).`);
-  return { text: [head, ...lines].join('\n'), structured: doc as unknown as Record<string, unknown> };
+  return { text: [head, ...lines].join('\n'), structured: doc };
 }

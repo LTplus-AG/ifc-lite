@@ -81,7 +81,7 @@ const bsdd_class: ModelFreeTool = {
         for (const p of props.slice(0, 10)) lines.push(`    - ${p}`);
         if (props.length > 10) lines.push(`    - … +${props.length - 10} more`);
       }
-      return { text: lines.join('\n'), structured: info as unknown as Record<string, unknown> };
+      return { text: lines.join('\n'), structured: info };
     } catch (err) {
       throw rethrowBsdd(err, 'class lookup');
     }

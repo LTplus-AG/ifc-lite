@@ -82,6 +82,15 @@ it('the permission probe asks loopback-network, falls back to the older names fo
   assert.equal(await withPermissions({ 'local-network-access': 'denied' }, 'ifclite.com'), 'denied', 'older Chrome: a denial still shows');
   assert.equal(await withPermissions({ 'local-network-access': 'prompt' }, 'ifclite.com'), 'unknown', 'older names never claim a pending prompt');
   assert.equal(await withPermissions({}, 'ifclite.com'), 'unknown');
+
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { permissions: {
+    query: async ({ name }: { name: string }) => (name === 'loopback-network' ? { state: 'unexpected' } : { state: 'denied' }),
+  } } });
+  try {
+    assert.equal(await queryLocalNetworkPermission('ifclite.com'), 'denied', 'non-standard state falls through to legacy denial check');
+  } finally {
+    if (real) Object.defineProperty(globalThis, 'navigator', real);
+  }
 });
 
 /**

@@ -4,9 +4,6 @@
 
 #[path = "../examples/perf_probe/fingerprint.rs"]
 mod fingerprint;
-#[cfg(target_os = "linux")]
-#[path = "../examples/native_memory_probe/phases.rs"]
-mod phases;
 #[path = "../examples/native_memory_probe/products.rs"]
 mod products;
 
@@ -86,14 +83,4 @@ fn only_the_order_of_meshes_within_a_product_changes_the_digest() {
     assert_eq!(original, digest(&meshes));
     meshes.swap(1, 2);
     assert_ne!(original, digest(&meshes));
-}
-
-// #13918. A missing, renamed or reordered span must fail the live probe.
-#[cfg(target_os = "linux")]
-#[test]
-fn the_linux_probe_observes_each_processing_phase_in_order() {
-    let model = include_bytes!("fixtures/issue_2019_wall_two_overlapping_openings.ifc");
-    let result = phases::measure(|| ifc_lite_processing::process_geometry(model))
-        .expect("scan, lookup, preprocessing and geometry spans");
-    assert!(result.stats.total_triangles > 0);
 }

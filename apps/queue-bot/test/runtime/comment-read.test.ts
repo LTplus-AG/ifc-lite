@@ -1529,25 +1529,37 @@ describe('comment-read hardening (#13786)', () => {
     const cRes2 = await runTick({ storage: crashStore, client: c2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 50 });
     expect([cRes2.report.recovered, cRes2.report.ok, c2.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 0]);
 
-    // Ambiguous transport drops and gateway 502s on an expiry reply POST must not resend on the next tick.
-    for (const [id, postReply] of [[46, () => { throw new Error('connection reset after write'); }], [47, { status: 502, body: { message: 'Bad Gateway' } }]] as const) {
+    // Ambiguous transport drops and gateway 502s on an expiry/eviction reply POST defer to recovery:
+    // if the reply already landed, recovery records done with 0 duplicate POSTs; if absent, recovery sends it once and clears pendingReplies (#13786).
+    for (const [id, postReply, landed] of [
+      [46, () => { throw new Error('connection reset after write'); }, true],
+      [47, { status: 502, body: { message: 'Bad Gateway' } }, false],
+    ] as const) {
       const dropStore = new MemoryStorage();
       dropStore.data.set('memory', emptyMemory());
       dropStore.data.set('cursor', {
         since: NOW - 7_200_000,
         seen: [],
         readAt: READ_AT,
-        pending: [{ commentId: id, target: 1, author: 'louistrue', authorCanWrite: false, body: '/queue hold', grokRun: null, createdAt: NOW - 3_601_000, held: true }],
+        ...(landed
+          ? { pending: [{ commentId: id, target: 1, author: 'louistrue', authorCanWrite: false, body: '/queue hold', grokRun: null, createdAt: NOW - 3_601_000, held: true }] }
+          : { pendingReplies: [{ target: 1, kind: 'evicted' as const, ids: [[id, id]] as [number, number][] }] }),
       });
       const dDrop = harness();
       scriptRepo(dDrop.gh, { prs: [] });
       dDrop.gh.on('POST', `${API}/issues/1/comments`, postReply);
-      await runTick({ storage: dropStore, client: dDrop.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50 });
+      const rDrop1 = await runTick({ storage: dropStore, client: dDrop.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50 });
+      expect([rDrop1.report.ok, (dropStore.data.get('cursor') as CommandCursor).pendingReplies !== undefined]).toEqual([false, true]);
       const dDrop2 = harness();
       scriptRepo(dDrop2.gh, { prs: [] });
+      const landedBody = `<!-- queue-bot -->\nNo action was taken: this command could not be verified before it expired. Post a fresh comment to retry.\n<!-- queue-bot:reply-to=${id} -->`;
+      dDrop2.gh.on('GET', `${API}/issues/1/comments`, {
+        status: 200,
+        body: landed ? [{ id: 998, body: landedBody, created_at: iso(NOW), user: { login: 'queue-bot[bot]', type: 'Bot' } }] : [],
+      });
       dDrop2.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
-      await runTick({ storage: dropStore, client: dDrop2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 50 });
-      expect(dDrop2.gh.calls('POST', `${API}/issues/1/comments`)).toHaveLength(0);
+      const rDrop2 = await runTick({ storage: dropStore, client: dDrop2.client, repo: REPO, now: () => NOW + 5_000, grokManagerEnabled: false, budget: 50, botLogin: 'queue-bot' });
+      expect([rDrop2.report.recovered, rDrop2.report.ok, dDrop2.gh.calls('POST', `${API}/issues/1/comments`).length, (dropStore.data.get('cursor') as CommandCursor).pendingReplies]).toEqual([true, true, landed ? 0 : 1, undefined]);
     }
 
     const fifoStore = new MemoryStorage();
@@ -3790,11 +3802,36 @@ describe('comment-read hardening (#13786)', () => {
     scriptRepo(hu.gh, { prs: [] });
     hu.gh.on('GET', `${API}/issues/1/comments`, {
       status: 200,
-      body: [{ body: '<!-- queue-bot -->\n`/queue release` did not take effect: 422 err\n\nComment again to retry.', created_at: iso(NOW - 4_000), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+      body: [{ id: 1300, body: '<!-- queue-bot -->\n`/queue release` did not take effect: 422 err\n\nComment again to retry.', created_at: iso(NOW - 4_000), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
     });
     hu.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
     const ru = await runTick({ storage: upgStore, client: hu.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50, botLogin: 'queue-bot' });
     expect([ru.report.recovered, ru.report.ok, hu.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 0]);
+
+    // Legacy untagged reply with an identical earlier-command reply within 15 min (id < inReplyTo, created_at < startedAt) still sends the new reply.
+    const upgStore2 = new MemoryStorage();
+    upgStore2.data.set('memory', emptyMemory());
+    upgStore2.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    upgStore2.data.set('journal', {
+      tickId: 't-old2',
+      startedAt: NOW - 5_000,
+      controlIssue: 0,
+      holdLabel: 'queue:hold',
+      memory: emptyMemory(),
+      items: [
+        { prepared: { key: null, action: { kind: 'label', pr: 1, add: [], remove: ['queue:hold'] } }, state: 'failed', detail: '422 err' },
+        { prepared: { key: '-|1|1299|comment', action: { kind: 'comment', target: 1, inReplyTo: 1299, body: '#1 is released from hold.', confirms: { from: 0, to: 1, command: '/queue release' } } }, state: 'started' },
+      ],
+    } as Journal);
+    const huOld = harness();
+    scriptRepo(huOld.gh, { prs: [] });
+    huOld.gh.on('GET', `${API}/issues/1/comments`, {
+      status: 200,
+      body: [{ id: 1250, body: '<!-- queue-bot -->\n`/queue release` did not take effect: 422 err\n\nComment again to retry.', created_at: iso(NOW - 120_000), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    huOld.gh.on('POST', `${API}/issues/1/comments`, { status: 201, body: {} });
+    const ruOld = await runTick({ storage: upgStore2, client: huOld.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 50, botLogin: 'queue-bot' });
+    expect([ruOld.report.recovered, ruOld.report.ok, huOld.gh.calls('POST', `${API}/issues/1/comments`).length]).toEqual([true, true, 1]);
 
     // Astra R3 #3: starting unheld, `hold -> release -> hold` + newer held `release` (perm 502) tracks final ADD index and counts so tick 2 applies release (1 DELETE).
     const multiStore = new MemoryStorage();

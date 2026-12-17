@@ -39,6 +39,7 @@ export interface JournalItem {
   /** `appliedOrder` entry recorded once a journaled label mutation succeeds or ends ambiguously (#13786). */
   order?: { key: string; at: Millis; id: number };
   recoveryResumeUrl?: string;
+  recoveryMatchedIds?: number[];
   outcomeUnknown?: true;
 }
 

@@ -573,15 +573,66 @@ describe('recoverAction reply comments', () => {
   });
 
   it('ignores an older identical untagged reply and fails retryably when comments cannot be read', async () => {
-    const hOld = harness();
-    hOld.gh.on('GET', `${API}/issues/5/comments`, {
+    for (const prior of [
+      { id: 50, created_at: new Date(T - 3_600_000).toISOString() },
+      { id: 50, created_at: new Date(T - 120_000).toISOString() }, // within 15 min for an earlier command (#13786)
+      { id: 80, created_at: new Date(T - 120_000).toISOString() }, // timestamp older than journalStartedAt
+      { id: 50, created_at: new Date(T).toISOString() }, // comment id <= inReplyTo (77)
+    ]) {
+      const hOld = harness();
+      hOld.gh.on('GET', `${API}/issues/5/comments`, {
+        status: 200,
+        body: [{ ...prior, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+      });
+      hOld.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+      const outOld = await recoverAction(prep('#5 is on hold.'), { ...ctx(hOld), journalStartedAt: T });
+      expect([outOld.status, hOld.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+    }
+    // Same-tick earlier identical untagged reply (priorSameReplyCount: 1) does not suppress the second reply.
+    const hSame = harness();
+    hSame.gh.on('GET', `${API}/issues/5/comments`, {
       status: 200,
-      body: [{ body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T - 3_600_000).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+      body: [{ id: 80, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
     });
-    hOld.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
-    const outOld = await recoverAction(prep('#5 is on hold.'), { ...ctx(hOld), journalStartedAt: T });
-    expect(outOld.status).toBe('done');
-    expect(hOld.gh.calls('POST', `${API}/issues/5/comments`)).toHaveLength(1);
+    hSame.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const outSame = await recoverAction(prep('#5 is on hold.'), { ...ctx(hSame), journalStartedAt: T, priorSameReplyCount: 1 });
+    expect([outSame.status, hSame.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+
+    // Interrupted pagination across two pages with two landed identical legacy replies preserves matched IDs across resume (0 duplicate POSTs) and deduplicates overlapping pages.
+    const baseUrl = 'https://api.github.com';
+    const hSplit = harness();
+    let failPage1 = true;
+    hSplit.gh.on('GET', `${API}/issues/5/comments`, (req) => {
+      const p = new URL(req.url).searchParams.get('page');
+      if (!p) return { status: 200, body: [], headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=2>; rel="last"` } };
+      if (p === '2') {
+        return {
+          status: 200,
+          body: [{ id: 82, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+          headers: { link: `<${baseUrl}${API}/issues/5/comments?per_page=100&page=1>; rel="prev"` },
+        };
+      }
+      if (failPage1) { failPage1 = false; return { status: 502, body: { message: 'transient' } }; }
+      return { status: 200, body: [{ id: 80, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }] };
+    });
+    hSplit.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const split1 = await recoverAction(prep('#5 is on hold.'), { ...ctx(hSplit), journalStartedAt: T, priorSameReplyCount: 1 });
+    expect(split1).toMatchObject({ status: 'failed', retryable: true, recoveryResumeUrl: `${baseUrl}${API}/issues/5/comments?per_page=100&page=1`, recoveryMatchedIds: [82] });
+    const split2 = await recoverAction(prep('#5 is on hold.'), { ...ctx(hSplit), journalStartedAt: T, priorSameReplyCount: 1, recoveryResumeUrl: split1.recoveryResumeUrl, recoveryMatchedIds: split1.recoveryMatchedIds });
+    expect([split2.status, hSplit.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 0]);
+    // Overlapping page repeating the same id (82) does not double-count as 2 distinct replies.
+    const hOverlap = harness();
+    hOverlap.gh.on('GET', `${API}/issues/5/comments`, { status: 200, body: [{ id: 82, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }] });
+    hOverlap.gh.on('POST', `${API}/issues/5/comments`, { status: 201, body: {} });
+    const outOverlap = await recoverAction(prep('#5 is on hold.'), { ...ctx(hOverlap), journalStartedAt: T, priorSameReplyCount: 1, recoveryResumeUrl: `${baseUrl}${API}/issues/5/comments?per_page=100&page=1`, recoveryMatchedIds: [82] });
+    expect([outOverlap.status, hOverlap.gh.calls('POST', `${API}/issues/5/comments`).length]).toEqual(['done', 1]);
+    // Malformed single-page response still preserves matched IDs seen before the null element on unread exit.
+    const hNull = harness();
+    hNull.gh.on('GET', `${API}/issues/5/comments`, {
+      status: 200,
+      body: [null, { id: 82, body: `${BOT_COMMENT_MARKER}\n#5 is on hold.`, created_at: new Date(T).toISOString(), user: { login: 'queue-bot[bot]', type: 'Bot' } }],
+    });
+    expect(await recoverAction(prep('#5 is on hold.'), { ...ctx(hNull), journalStartedAt: T, priorSameReplyCount: 1 })).toMatchObject({ status: 'failed', retryable: true, recoveryMatchedIds: [82] });
 
     const hErr = harness();
     hErr.gh.on('GET', `${API}/issues/5/comments`, { status: 502, body: { message: 'err' } });

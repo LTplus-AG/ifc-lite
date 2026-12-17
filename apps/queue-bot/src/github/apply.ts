@@ -47,7 +47,9 @@ export interface ExecuteContext {
   deferMultiPrMerge?: boolean; // true when a recovering `started` merge belongs to a multi-PR batch (#13786)
   siblingPrs?: ReadonlyArray<{ pr: number; headSha: string }>; // unmerged batch siblings revalidated before merge PUT (#13786)
   recoveryResumeUrl?: string; // persisted `prev` page URL for resuming a capped reply-recovery scan (#13786)
-  beforeReplyPost?: () => Promise<void>; // durably clears `recoveryResumeUrl` before recovery POSTs a confirmed-absent reply (#13786)
+  recoveryMatchedIds?: readonly number[]; // distinct comment IDs already matched across interrupted legacy reply pages (#13786)
+  beforeReplyPost?: () => Promise<void>; // durably clears recovery cursor before recovery POSTs a confirmed-absent reply (#13786)
+  priorSameReplyCount?: number; // earlier `done` identical untagged replies in the same legacy journal (#13786)
 }
 
 /** Resolves inputs and keys. Uses the memory before the step for batch membership. */

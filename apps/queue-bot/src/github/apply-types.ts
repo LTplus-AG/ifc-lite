@@ -66,6 +66,8 @@ export interface ApplyOutcome {
   retryable?: boolean;
   /** Next `prev` comments URL to resume scanning on the next tick when reply recovery hits its per-tick page cap (#13786). */
   recoveryResumeUrl?: string;
+  /** Distinct comment IDs already matched during an interrupted legacy untagged reply recovery scan (#13786). */
+  recoveryMatchedIds?: number[];
   /** True when an in-flight write's outcome could not be verified after restart, so confirming replies report unknown rather than unapplied (#13786). */
   outcomeUnknown?: true;
   /** Labels from `remove` that returned 404 (already absent on GitHub, so no `UnlabeledEvent` was created, #13786). */

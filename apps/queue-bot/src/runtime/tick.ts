@@ -290,22 +290,23 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     let retryable = false, keepPendingReply = false, definitelyNotApplied = false, recoveryDefer = false, ordinaryUnsent = false;
     try {
       const run = reportFailures(p, journal.items);
-      const beforeReplyPost = item.recoveryResumeUrl ? async () => { delete item.recoveryResumeUrl; await deps.storage.put({ journal }); } : undefined;
+      const beforeReplyPost = item.recoveryResumeUrl || item.recoveryMatchedIds ? async () => { delete item.recoveryResumeUrl; delete item.recoveryMatchedIds; await deps.storage.put({ journal }); } : undefined;
       const mergeAct = p.action.kind === 'mergeEntry' ? p.action : null;
       const siblingPrs = mergeAct
         ? journal.memory.batches.find((b) => b.id === mergeAct.batchId)?.entries.filter((e) => !e.merged && e.pr !== mergeAct.pr).map((e) => ({ pr: e.pr, headSha: e.headSha }))
         : undefined;
       const deferMultiPrMerge = (siblingPrs?.length ?? 0) > 0;
-      outcome = resuming
-        ? await recoverAction(run, { ...ctx, recoveryResumeUrl: item.recoveryResumeUrl, beforeReplyPost, deferMultiPrMerge, siblingPrs })
-        : await executeAction(run, siblingPrs?.length ? { ...ctx, siblingPrs } : ctx);
+      const untaggedReply = resuming && run.action.kind === 'comment' && run.action.inReplyTo !== null && !run.action.body.includes(`<!-- queue-bot:reply-to=${run.action.inReplyTo} -->`) ? run.action : null;
+      const priorSameReplyCount = untaggedReply
+        ? journal.items.slice(0, i).filter((it) => { const d = it.state === 'done' && it.prepared.action.kind === 'comment' && it.prepared.action.target === untaggedReply.target ? reportFailures(it.prepared, journal.items).action : null; return d?.kind === 'comment' && d.body === untaggedReply.body; }).length : 0;
+      outcome = resuming ? await recoverAction(run, { ...ctx, recoveryResumeUrl: item.recoveryResumeUrl, recoveryMatchedIds: item.recoveryMatchedIds, beforeReplyPost, deferMultiPrMerge, siblingPrs, priorSameReplyCount }) : await executeAction(run, siblingPrs?.length ? { ...ctx, siblingPrs } : ctx);
     } catch (error) {
-      // Budget/rate-limit/429/token errors fail before the write is sent; 502/503 and transport drops on the write fail closed (#13786).
+      // Budget/rate-limit/429/token errors fail before the write is sent; 502/503 and transport drops on reply comments defer to journal recovery so `checkReplyPosted` verifies delivery (#13786).
       const definitelyUnsent = error instanceof BudgetExceededError || error instanceof RateLimitError || (error instanceof GitHubApiError && error.status === 429) || isTokenAcquisitionError(error);
       const replyTo = p.action.kind === 'comment' ? p.action.inReplyTo : null;
       const isReplyComment = replyTo !== null;
       const permanent4xx = !isTokenAcquisitionError(error) && error instanceof GitHubApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
-      if (resuming && isReplyComment && !permanent4xx) recoveryDefer = true;
+      if (isReplyComment && !permanent4xx && (resuming || !definitelyUnsent)) recoveryDefer = true;
       else if (!resuming && replyTo !== null && definitelyUnsent && !hasPendingReply(state.cursor.pendingReplies, replyTo)) ordinaryUnsent = true;
       retryable = !isReplyComment || definitelyUnsent;
       keepPendingReply = isReplyComment && definitelyUnsent;
@@ -315,11 +316,13 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     if ((ordinaryUnsent || recoveryDefer || (resuming && outcome.retryable === true)) && p.action.kind === 'comment' && p.action.inReplyTo !== null) {
       if (ordinaryUnsent) { item.state = 'pending'; if (p.key) delete state.ledger[p.key]; }
       if (!recoveryDefer && !ordinaryUnsent && outcome.recoveryResumeUrl) item.recoveryResumeUrl = outcome.recoveryResumeUrl; else delete item.recoveryResumeUrl;
+      if (!recoveryDefer && !ordinaryUnsent && outcome.recoveryMatchedIds) item.recoveryMatchedIds = outcome.recoveryMatchedIds; else delete item.recoveryMatchedIds;
       await deps.storage.put({ journal, ledger: state.ledger });
       record(report, p, 'failed', outcome.detail);
       throw new Error(outcome.detail);
     }
     delete item.recoveryResumeUrl;
+    delete item.recoveryMatchedIds;
     for (const effect of outcome.effects ?? []) {
       journal.memory = applyEffect(journal.memory, effect, deps.now());
       if (effect.kind === 'pause') {
@@ -386,8 +389,7 @@ function reportFailures(p: PreparedAction, items: Journal['items']): PreparedAct
 }
 
 function followUp(action: Extract<Action, { kind: 'alert' }>): Journal['items'][number] {
-  const prepared: PreparedAction = { key: null, action };
-  return { prepared, state: 'pending' };
+  return { prepared: { key: null, action }, state: 'pending' };
 }
 
 function record(report: TickReport, p: PreparedAction, status: string, detail: string): void {

@@ -35,6 +35,7 @@ const MAX_RECOVERY_COMMENT_PAGES = 10;
 const REPLY_RECOVERY_FLOOR_MS = 15 * 60_000;
 
 interface RestRecoveryComment {
+  id?: number;
   body?: string | null;
   created_at?: string;
   user?: { login?: string; type?: string } | null;
@@ -48,18 +49,26 @@ function isBotReplyAuthor(user: RestRecoveryComment['user'], botLogin: string | 
   return true;
 }
 
-function commentMatchesReply(c: RestRecoveryComment, expectedBody: string, hasUniqueTag: boolean, startedAt: Millis | undefined, botLogin: string | undefined): boolean {
+function commentMatchesReply(
+  c: RestRecoveryComment,
+  expectedBody: string,
+  hasUniqueTag: boolean,
+  inReplyTo: number,
+  startedAt: Millis | undefined,
+  botLogin: string | undefined,
+): boolean {
   if (c.body !== expectedBody || !isBotReplyAuthor(c.user, botLogin)) return false;
-  if (hasUniqueTag || startedAt === undefined) return true;
+  if (hasUniqueTag) return true;
+  if (startedAt === undefined || typeof c.id !== 'number' || c.id <= inReplyTo) return false;
   const at = typeof c.created_at === 'string' ? Date.parse(c.created_at) : Number.NaN;
-  return !Number.isFinite(at) || at >= startedAt - REPLY_RECOVERY_FLOOR_MS;
+  return Number.isFinite(at) && at >= Math.floor(startedAt / 1_000) * 1_000;
 }
 
 type ReplyCheckResult =
   | { kind: 'found' }
   | { kind: 'absent' }
   | { kind: 'missing-issue' }
-  | { kind: 'unread'; resumeUrl?: string };
+  | { kind: 'unread'; resumeUrl?: string; matchedIds?: number[] };
 
 async function checkReplyPosted(
   ctx: ExecuteContext,
@@ -69,13 +78,26 @@ async function checkReplyPosted(
   inReplyTo: number,
 ): Promise<ReplyCheckResult> {
   const hasUniqueTag = expectedBody.includes(`<!-- queue-bot:reply-to=${inReplyTo} -->`);
-  const floor = ctx.journalStartedAt !== undefined ? ctx.journalStartedAt - REPLY_RECOVERY_FLOOR_MS : null;
+  const floor = ctx.journalStartedAt !== undefined
+    ? hasUniqueTag ? ctx.journalStartedAt - REPLY_RECOVERY_FLOOR_MS : Math.floor(ctx.journalStartedAt / 1_000) * 1_000
+    : null;
+  const needed = hasUniqueTag ? 1 : (ctx.priorSameReplyCount ?? 0) + 1;
+  const matchedIds = new Set<number>(hasUniqueTag ? [] : (ctx.recoveryMatchedIds ?? []));
+  const unreadProgress = (nextUrl?: string): ReplyCheckResult => ({
+    kind: 'unread',
+    ...(nextUrl ? { resumeUrl: nextUrl } : {}),
+    ...(!hasUniqueTag && matchedIds.size > 0 ? { matchedIds: [...matchedIds] } : {}),
+  });
   const scanPage = (data: unknown): 'found' | 'older' | 'continue' | 'unread' => {
     if (!Array.isArray(data)) return 'unread';
     for (let i = data.length - 1; i >= 0; i--) {
       const item = data[i] as RestRecoveryComment | null;
       if (item === null || typeof item !== 'object') return 'unread';
-      if (commentMatchesReply(item, expectedBody, hasUniqueTag, ctx.journalStartedAt, ctx.botLogin)) return 'found';
+      if (commentMatchesReply(item, expectedBody, hasUniqueTag, inReplyTo, ctx.journalStartedAt, ctx.botLogin)) {
+        if (hasUniqueTag) return 'found';
+        matchedIds.add(item.id!);
+        if (matchedIds.size >= needed) return 'found';
+      }
     }
     if (floor !== null && data.length > 0) {
       const oldest = (data[0] as RestRecoveryComment).created_at;
@@ -91,10 +113,10 @@ async function checkReplyPosted(
       const first = await ctx.client.get<RestRecoveryComment[]>(`${api}/issues/${issue}/comments`, { query: { per_page: 100 }, cache: false, retry: false });
       const firstLink = first.headers.get('link');
       const last = linkRel(firstLink, 'last', ctx.client.baseUrl);
-      if (!last && linkRel(firstLink, 'next', ctx.client.baseUrl)) return { kind: 'unread' };
+      if (!last && linkRel(firstLink, 'next', ctx.client.baseUrl)) return unreadProgress();
       if (!last) {
         const hit = scanPage(first.data);
-        return hit === 'unread' ? { kind: 'unread' } : hit === 'found' ? { kind: 'found' } : { kind: 'absent' };
+        return hit === 'unread' ? unreadProgress() : hit === 'found' ? { kind: 'found' } : { kind: 'absent' };
       }
       url = last;
     }
@@ -102,19 +124,19 @@ async function checkReplyPosted(
     for (let read = 1; url && read <= MAX_RECOVERY_COMMENT_PAGES; read++) {
       const page = await ctx.client.get<RestRecoveryComment[]>(url, { cache: false, retry: false });
       const link = page.headers.get('link');
-      if (!resumed && read === 1 && linkRel(link, 'next', ctx.client.baseUrl)) return { kind: 'unread' };
+      if (!resumed && read === 1 && linkRel(link, 'next', ctx.client.baseUrl)) return unreadProgress();
       const hit = scanPage(page.data);
       if (hit === 'found') return { kind: 'found' };
-      if (hit === 'unread') return { kind: 'unread', ...(resumeUrl ? { resumeUrl } : {}) };
+      if (hit === 'unread') return unreadProgress(resumeUrl);
       if (hit === 'older') return { kind: 'absent' };
       url = linkRel(link, 'prev', ctx.client.baseUrl);
       resumeUrl = url;
     }
-    return url ? { kind: 'unread', resumeUrl: url } : { kind: 'absent' };
+    return url ? unreadProgress(url) : { kind: 'absent' };
   } catch (error) {
     if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410) && !isTokenAcquisitionError(error)) return { kind: 'missing-issue' };
     /* swallow-ok: unread comments leave recovery retryable so an in-flight reply is neither duplicated nor dropped */
-    return { kind: 'unread', ...(resumeUrl ? { resumeUrl } : {}) };
+    return unreadProgress(resumeUrl);
   }
 }
 
@@ -145,6 +167,7 @@ export async function recoverAction(p: PreparedAction, ctx: ExecuteContext): Pro
       status: 'failed',
       retryable: true,
       ...(state.resumeUrl ? { recoveryResumeUrl: state.resumeUrl } : {}),
+      ...(state.matchedIds ? { recoveryMatchedIds: state.matchedIds } : {}),
       detail: `reply to ${a.inReplyTo} was in flight at restart and its delivery could not be verified`,
     };
   }

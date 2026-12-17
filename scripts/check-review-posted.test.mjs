@@ -501,6 +501,18 @@ test('the SHIPPED config is the one the gate validates', () => {
   assert.ok(SHIPPED.mode === 'advisory' || SHIPPED.mode === 'enforcing');
 });
 
+test('the SHIPPED config stays non-blocking (advisory) when a same-repo PR has no posted review', () => {
+  // Runs against the real shipped config (no --config override) so reverting
+  // `mode: "advisory"` back to `"enforcing"` turns this check red immediately.
+  const path = join(TMP, 'p-shipped-not-posted.json');
+  writeFileSync(path, JSON.stringify({ headRepo: SAME_REPO, issueComments: [] }));
+  const r = spawnSync(process.execPath, [GATE, '--pr', '1', '--sha', SHA, '--repo', SAME_REPO, '--state-file', path], { encoding: 'utf8' });
+  const out = `${r.stdout}${r.stderr}`;
+  assert.equal(r.status, 0, out);
+  assert.match(out, /NOT_POSTED/);
+  assert.match(out, /ADVISORY MODE/);
+});
+
 // ================================================================ advisory mode
 
 test('ADVISORY: a failing verdict prints in full and exits 0', () => {

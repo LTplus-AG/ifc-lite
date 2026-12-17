@@ -135,7 +135,9 @@ describe('ifc-lite flow: reviewed AI pause and resume', () => {
     const stored = (await new FileCheckpointStore(checkpoint).load()).checkpoint;
     expect(stored.sourceDigest).toBe(sourceDigestOf(await readFile(pausedModel)));
     await flowCommand(['review', checkpoint, '--approve', stored.proposalDigest]);
-    await flowCommand(['resume', AI_FLOW, pausedModel, '--checkpoint', checkpoint, '--out', done, '--no-tracking']);
+    // #13789: a final resume never writes the unused next checkpoint.
+    await flowCommand(['resume', AI_FLOW, pausedModel, '--checkpoint', checkpoint, '--next-checkpoint', pausedModel, '--out', done, '--no-tracking']);
+    expect(sourceDigestOf(await readFile(pausedModel))).toBe(stored.sourceDigest);
     const written = await roles(done);
     expect(written.Facade).toBe(written.external);
     expect(written.Facade + written.Partition).toBe(4);
@@ -529,7 +531,10 @@ it('#7039 malformed resume flags leave the approved checkpoint unclaimed for ret
   const hardlinkPath = join(dir, 'hardlinked.json');
   await symlink(checkpoint, symlinkPath);
   await link(checkpoint, hardlinkPath);
-  for (const flags of [['--out', symlinkPath], ['--out', hardlinkPath], ['--out', checkpoint], ['--tracking', checkpoint], ['--next-checkpoint', checkpoint]]) {
+  for (const flags of [
+    ['--out', symlinkPath], ['--out', hardlinkPath], ['--out', checkpoint], ['--tracking', checkpoint],
+    ['--next-checkpoint', checkpoint], ['--next-checkpoint', hardlinkPath], ['--next-checkpoint', symlinkPath],
+  ]) {
     await expect(flowCommand(['resume', AI_FLOW, SAMPLE_IFC, '--checkpoint', checkpoint, ...flags])).rejects.toThrow('exit 1');
     expect((await new FileCheckpointStore(checkpoint).load()).checkpoint.state).toBe('reviewed');
     expect(model.calls).toHaveLength(requestCount);

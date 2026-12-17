@@ -48,7 +48,7 @@ async function fixture(text = source) {
   const write = () => new TextDecoder().decode(new StepExporter(store, view).export({
     schema: 'IFC4', applyMutations: true,
   }).content);
-  return { view, write };
+  return { view, write, store };
 }
 
 describe('shared namesakes (#13829)', () => {
@@ -105,6 +105,24 @@ describe('shared namesakes (#13829)', () => {
     const result = await parse(write());
     expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good]);
     expect(extractPropertiesOnDemand(result, 2).find(s => s.globalId === junk)?.name).toBe('Renamed');
+  });
+
+  it('matches the edited identity when a live extractor observes a native rename first', async () => {
+    const { store, view, write } = await fixture();
+    view.setOnDemandExtractor((id, current, owner) => extractPropertiesOnDemand(store, id, current, owner));
+    view.setAttribute(32, 'Name', 'Renamed');
+    expect(view.getForEntity(1).find(s => s.globalId === junk)?.name).toBe('Renamed');
+    view.deletePropertySet(1, 'Renamed', { globalId: junk });
+    expect(extractPropertiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([good]);
+  });
+
+  it('rebuilds native member edits without a detached duplicate in the base', async () => {
+    const { view, write } = await fixture();
+    view.deletePropertySet(1, 'Pset_WallCommon', { globalId: junk });
+    view.deleteEntity(11);
+    view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI90');
+    const sets = extractPropertiesOnDemand(await parse(write()), 1);
+    expect(sets.map(set => set.properties.map(p => p.name))).toEqual([['FireRating']]);
   });
 
   it('retains definitions and members named by a template after the last owner leaves', async () => {

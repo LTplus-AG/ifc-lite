@@ -11,11 +11,11 @@ export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
 }
 
-export function attached<T extends { name: string; globalId?: string }>(
+export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
   masks: DetachedSets, id: number, kind: Kind, sets: T[],
 ): T[] {
   const rows = masks.get(id);
-  return rows ? sets.filter(({ name, globalId }) => !globalId || !rows.has(detachKey({ kind, name, globalId }))) : sets;
+  return rows ? sets.filter(({ name, globalId, predefined }) => predefined || !globalId || !rows.has(detachKey({ kind, name, globalId }))) : sets;
 }
 
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string): string[] {
@@ -46,6 +46,7 @@ export function liveJournal(rows: Mutation[], masks: DetachedSets): Mutation[] {
 }
 
 interface DetachContext {
+  refusePredefinedSet(id: number, name: string, action: string): void;
   getBasePropertiesForEntity(id: number): { name: string; globalId?: string; predefined?: boolean }[];
   modelId: string;
   detachedSets: DetachedSets;
@@ -58,9 +59,11 @@ interface DetachContext {
  * A replay can precede installation of the base extractor. */
 export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
-  if (kind === 'property' && ctx.getBasePropertiesForEntity(entityId).some(
-    set => set.predefined && set.name === name && set.globalId === globalId,
-  )) throw new Error('Cannot detach a predefined property set.');
+  if (kind === 'property') {
+    const matches = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === name && set.globalId === globalId);
+    // An unset predefined record may only be known to the name lookup.
+    if (!matches.length || matches.some(set => set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
+  }
   const before = ctx.captureSetOverlay(kind, entityId, name);
   const row = { kind, name, globalId };
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();

@@ -94,7 +94,8 @@ export function undoRecordedMutationOperations(
           throw new TypeError('Undo dispatchers must be synchronous');
         }
         const state = access.capture();
-        state.mutationHistory = history.slice(0, -1);
+        // An undone selector still occupies its original undo checkpoint.
+        state.mutationHistory = state.mutationHistory.filter(row => row.id !== last.id);
         access.publish(state);
         reverted++;
       }

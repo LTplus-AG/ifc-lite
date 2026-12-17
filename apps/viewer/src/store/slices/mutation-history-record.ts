@@ -186,10 +186,10 @@ function hasMutationFields(type: MutationType, row: Record<string, unknown>): bo
       return hasSet && hasSetMembers(row.newValue, isPropertyValue);
     case 'DETACH_PROPERTY_SET':
     case 'DETACH_QUANTITY_SET':
-      return hasSet && hasName(row.setGlobalId);
+      return hasSet && hasName(row.setGlobalId) && row.setGlobalId.trim().length > 0;
     case 'DELETE_PROPERTY_SET':
     case 'DELETE_QUANTITY_SET':
-      return hasSet;
+      return hasSet && row.setGlobalId === undefined;
     case 'CREATE_QUANTITY':
       // Whole-set creation and single-member creation share this history type.
       return row.propName === undefined

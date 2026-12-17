@@ -5,11 +5,25 @@ import type { EffectiveChange } from '@ifc-lite/mutations';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { currentSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 import type { PropertyMutationGroups } from './step-property-set-collection.js';
+import { decodeRange } from './source-ref-bounds.js';
 import { namedExpressIds } from './step-ref-scan.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { entityLineText, getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { isTypeClass } from './type-owned-psets.js';
+
+function readableLine(ctx: PropertySetContext, id: number): string | null {
+  try {
+    const current = currentSetLine(ctx, id);
+    if (current) return current;
+  } catch {
+    // swallow-ok: an unwritable edit cannot replace the original reference graph. Use source bytes below.
+  }
+  const deferred = ctx.dataStore.deferredEntityIndex?.get(id);
+  return deferred && ctx.isReadableSourceRef(deferred)
+    ? decodeRange(ctx.dataStore.source, deferred.byteOffset, deferred.byteOffset + deferred.byteLength)
+    : entityLineText(ctx, id);
+}
 
 /** A selective deletion changes ownership only. Sending the name through the
  * regeneration path would replace every namesake on this host (#13829). */
@@ -19,20 +33,19 @@ export function collectDetachedSets(
 ): PropertyMutationGroups['relDefinesByEntity'] {
   if (!groups.detachedSets.length) return groups.relDefinesByEntity;
   const attached = new Map(groups.relDefinesByEntity);
-  const identities = new Map<number, readonly unknown[]>();
+  const identities = new Map<number, readonly (readonly unknown[])[]>();
   function matches(id: number, change: EffectiveChange): boolean {
     const type = change.kind === 'pset-deleted' ? 'IFCPROPERTYSET' : 'IFCELEMENTQUANTITY';
     if (pass.effective.typeOf(id) !== type || pass.effective.isDeleted(id)) return false;
     let identity = identities.get(id);
     if (!identity) {
-      // Select against the same source identity the extractor saw. Native
-      // edits to the definition still belong to its remaining owners.
-      const line = entityLineText(ctx, id) ?? currentSetLine(ctx, id);
-      if (!line) return false;
-      identity = decodeNativeSetLine(line, id).attributes.slice(0, 3);
+      // Source-only extractors see the original pair, live extractors see
+      // the edited pair. Never combine the name from one with the other id.
+      const lines = new Set([entityLineText(ctx, id), readableLine(ctx, id)]);
+      identity = [...lines].flatMap(line => line ? [decodeNativeSetLine(line, id).attributes.slice(0, 3)] : []);
       identities.set(id, identity);
     }
-    return identity[0] === change.setGlobalId && identity[2] === change.setName;
+    return identity.some(row => row[0] === change.setGlobalId && row[2] === change.setName);
   }
 
   for (const change of groups.detachedSets) {
@@ -80,7 +93,7 @@ export function retainDetachedReferences(pass: ExportPass, ctx: PropertySetConte
   if (!omitted.size) return;
   const pending: number[] = [];
   function visit(id: number): void {
-    const line = currentSetLine(ctx, id);
+    const line = readableLine(ctx, id);
     if (!line) return;
     for (const ref of namedExpressIds(line.slice(line.indexOf('(')), omitted)) {
       if (omitted.delete(ref)) pending.push(ref);

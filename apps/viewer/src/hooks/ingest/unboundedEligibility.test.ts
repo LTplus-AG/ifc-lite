@@ -34,3 +34,30 @@ it('automatically streams standalone local STEP at the exact whole-source limit 
     assert.equal(wantsLocalStreaming(input, false), false);
   }
 });
+
+it('gates the optional 500 MiB PostHog rollout variant strictly to 500 MiB..2 GiB (#13627)', () => {
+  const file = new File(['ISO-10303-21;'], 'Campus.ifc');
+  const input = { file, primary: true, exact: true, merging: false, overlays: false };
+  const minPosthogBytes = 500 * 1024 * 1024;
+  const below = minPosthogBytes - 1;
+  const atMin = minPosthogBytes;
+  const mid = 1024 * 1024 * 1024;
+  const belowGa = 2 ** 31 - 1;
+
+  for (const variant of ['500mib', '500MiB', '500mb', '500m']) {
+    Object.defineProperty(file, 'size', { configurable: true, value: below });
+    assert.equal(wantsLocalStreaming(input, variant), false, `${variant} must not stream files under 500 MiB`);
+
+    for (const size of [atMin, mid, belowGa]) {
+      Object.defineProperty(file, 'size', { configurable: true, value: size });
+      assert.equal(wantsLocalStreaming(input, variant), true, `${variant} must opt in ${size} bytes`);
+      assert.equal(wantsLocalStreaming(input, false), false, `default off must remain unchanged at ${size} bytes`);
+      assert.equal(wantsLocalStreaming(input, undefined), false, `default unset must remain unchanged at ${size} bytes`);
+    }
+  }
+
+  Object.defineProperty(file, 'size', { configurable: true, value: atMin });
+  for (const patch of [{ primary: false }, { exact: false }, { merging: true }, { overlays: true }]) {
+    assert.equal(wantsLocalStreaming({ ...input, ...patch }, '500mib'), false);
+  }
+});

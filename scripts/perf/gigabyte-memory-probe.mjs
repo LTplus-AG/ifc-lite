@@ -288,7 +288,7 @@ export async function runGigabyteProbe(opts) {
         console.warn(`[gigabyte-probe] SCENE_STATS evaluation failed: ${err?.message ?? err}`);
         return null;
       });
-      const requireUnbounded = (fixtureBytes >= 2 ** 31 && /\.ifc$/i.test(fixturePath)) || /(?:^|&)perf\.unbounded=(?:1|true)(?:&|$)/i.test(cleanQuery);
+      const requireUnbounded = /\.ifc$/i.test(fixturePath) && (fixtureBytes >= 2 ** 31 || ((u) => ['1', 'true'].includes(u) || (fixtureBytes >= 500 * 2 ** 20 && ['500mib', '500mb', '500m'].includes(u)))(new URLSearchParams(cleanQuery).get('perf.unbounded')?.trim().toLowerCase() ?? ''));
       result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000, { required: requireUnbounded });
       if (result.unboundedIndex?.ok) {
         await new Promise((r) => setTimeout(r, 800));

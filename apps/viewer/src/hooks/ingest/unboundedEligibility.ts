@@ -5,6 +5,12 @@
 import { WASM_SOURCE_BYTE_LIMIT } from '@ifc-lite/parser';
 import { readPerfFlag } from '../../lib/perf/flags.js';
 
+/** Minimum local STEP size eligible for the optional PostHog `perf-unbounded` rollout (`500mib`). */
+export const UNBOUNDED_POSTHOG_MIN_BYTES = 500 * 1024 * 1024;
+
+const FORCE_ALL_VALUES: readonly unknown[] = [true, 'true', 1, '1'];
+const ROLLOUT_500MIB_VALUES: readonly unknown[] = ['500mib', '500mb', '500m'];
+
 interface Candidate {
   file?: File;
   primary: boolean;
@@ -13,9 +19,22 @@ interface Candidate {
   overlays: boolean;
 }
 
-/** Standalone local STEP only. The rollout flag governs files the ordinary loader can accept. */
+/**
+ * Standalone local STEP only.
+ * - Default (`false` / unset): auto-routes only at `>= 2 GiB` (`WASM_SOURCE_BYTE_LIMIT`).
+ * - PostHog variant `'500mib'` (or `'500mb'`): opts in `500 MiB .. < 2 GiB` while keeping `< 500 MiB` on the full-edit loader.
+ * - Explicit override (`true` / `'1'`): forces streaming at any size (e.g. `?perf.unbounded=1`).
+ */
 export const wantsLocalStreaming = (
-  { file, primary, exact, merging, overlays }: Candidate, flag = readPerfFlag('unbounded'),
-): boolean =>
-  !!file?.size && /\.ifc$/i.test(file.name) && primary && exact && !merging && !overlays &&
-  (file.size >= WASM_SOURCE_BYTE_LIMIT || ([true, 'true', 1, '1'] as readonly unknown[]).includes(flag));
+  { file, primary, exact, merging, overlays }: Candidate,
+  flag = readPerfFlag('unbounded'),
+): boolean => {
+  if (!file?.size || !/\.ifc$/i.test(file.name) || !primary || !exact || merging || overlays) {
+    return false;
+  }
+  if (file.size >= WASM_SOURCE_BYTE_LIMIT || FORCE_ALL_VALUES.includes(flag)) {
+    return true;
+  }
+  const normalized = typeof flag === 'string' ? flag.trim().toLowerCase() : flag;
+  return ROLLOUT_500MIB_VALUES.includes(normalized) && file.size >= UNBOUNDED_POSTHOG_MIN_BYTES;
+};

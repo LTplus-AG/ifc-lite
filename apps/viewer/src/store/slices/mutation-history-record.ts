@@ -126,7 +126,7 @@ export function moveChangeSetEntries(s: ChangeSetState, moved: readonly Mutation
 
 const mutationTypes = {
   CREATE_PROPERTY: true, UPDATE_PROPERTY: true, DELETE_PROPERTY: true,
-  CREATE_PROPERTY_SET: true, DELETE_PROPERTY_SET: true,
+  CREATE_PROPERTY_SET: true, DELETE_PROPERTY_SET: true, DETACH_PROPERTY_SET: true, DETACH_QUANTITY_SET: true,
   CREATE_QUANTITY: true, UPDATE_QUANTITY: true, DELETE_QUANTITY: true, DELETE_QUANTITY_SET: true,
   UPDATE_ATTRIBUTE: true, UPDATE_POSITIONAL_ATTRIBUTE: true, UPDATE_ENTITY_TYPE: true,
   CREATE_ENTITY: true, DELETE_ENTITY: true, SESSION_EDIT: true,
@@ -184,6 +184,9 @@ function hasMutationFields(type: MutationType, row: Record<string, unknown>): bo
       return hasMember;
     case 'CREATE_PROPERTY_SET':
       return hasSet && hasSetMembers(row.newValue, isPropertyValue);
+    case 'DETACH_PROPERTY_SET':
+    case 'DETACH_QUANTITY_SET':
+      return hasSet && hasName(row.setGlobalId);
     case 'DELETE_PROPERTY_SET':
     case 'DELETE_QUANTITY_SET':
       return hasSet;

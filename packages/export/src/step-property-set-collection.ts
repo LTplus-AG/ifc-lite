@@ -10,7 +10,7 @@
 import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { ComplexPropertyBudget, extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
-import { collectDetachedSets } from './step-detached-sets.js';
+import { collectDetachedSets, retainDetachedReferences } from './step-detached-sets.js';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
@@ -67,12 +67,12 @@ export function collectPropertyAndQuantitySetMutations(
   groups: PropertyMutationGroups,
   ctx: PropertySetContext,
 ): void {
-  const { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel } = groups;
-  // The caller already checked that overlay edits are enabled.
+  const { entityPropMutations, entityQuantMutations, relatedByRel } = groups;
   const mutationView = ctx.mutationView as MutablePropertyView;
   // A shared set reached by an edit is only withheld once nothing else is
   // left on it; see `step-pset-copy-on-write.ts` (#5794).
   const detachments = new SharedSetDetachments();
+  const relDefinesByEntity = collectDetachedSets(pass, ctx, options, groups, detachments);
   const complexBudget = ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
   // Collect modified property sets and find original psets to skip
   for (const [entityId, psetNames] of entityPropMutations) {
@@ -143,7 +143,7 @@ export function collectPropertyAndQuantitySetMutations(
     }
 
     if (isTypeClass(pass.effective.typeOf(entityId))) {
-      const typeOwnedPsetIds = getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
+      const typeOwnedPsetIds = pass.typeOwnedPsetIdsByEntity.get(entityId) ?? getTypeOwnedHasPropertySetIds(ctx, entityId, pass.effective);
       const typeOwnedAffected = new Set<string>();
 
       for (const psetId of typeOwnedPsetIds) {
@@ -388,8 +388,8 @@ export function collectPropertyAndQuantitySetMutations(
 
   // Both loops have named every shared relation they reached; only now is it
   // known which of them still relate somebody else.
-  collectDetachedSets(pass, ctx, options, groups, detachments);
-  detachments.settle(pass, ctx, { relatedByRel, relDefinesByEntity });
+  detachments.settle(pass, ctx, { relatedByRel, relDefinesByEntity: groups.relDefinesByEntity });
+  if (groups.detachedSets.length) retainDetachedReferences(pass, ctx);
   retainReusedSourceMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.
   for (const { sourceSets } of pass.newQuantitySets) {

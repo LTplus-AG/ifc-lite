@@ -34,7 +34,19 @@ export function restoreDetached(masks: DetachedSets, snapshot: SetOverlaySnapsho
   else masks.delete(entityId);
 }
 
+// Keep the indexed journal intact for undo/redo, but do not replay or publish
+// a selector that has since been undone. The cursor still indexes the journal.
+export function liveJournal(rows: Mutation[], masks: DetachedSets): Mutation[] {
+  return rows.filter(row => {
+    if (row.type !== 'DETACH_PROPERTY_SET' && row.type !== 'DETACH_QUANTITY_SET') return true;
+    const kind = row.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity';
+    return row.psetName !== undefined && row.setGlobalId !== undefined && masks.get(row.entityId)?.has(
+      detachKey({ kind, name: row.psetName, globalId: row.setGlobalId }));
+  });
+}
+
 interface DetachContext {
+  getBasePropertiesForEntity(id: number): { name: string; globalId?: string; predefined?: boolean }[];
   modelId: string;
   detachedSets: DetachedSets;
   captureSetOverlay(kind: Kind, id: number, name: string): SetOverlaySnapshot;
@@ -46,6 +58,9 @@ interface DetachContext {
  * A replay can precede installation of the base extractor. */
 export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
+  if (kind === 'property' && ctx.getBasePropertiesForEntity(entityId).some(
+    set => set.predefined && set.name === name && set.globalId === globalId,
+  )) throw new Error('Cannot detach a predefined property set.');
   const before = ctx.captureSetOverlay(kind, entityId, name);
   const row = { kind, name, globalId };
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();
@@ -53,7 +68,7 @@ export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name
   ctx.detachedSets.set(entityId, rows);
   const mutation: Mutation = {
     id: generateMutationId(), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName: name, setGlobalId: globalId,
-    type: kind === 'property' ? 'DELETE_PROPERTY_SET' : 'DELETE_QUANTITY_SET',
+    type: kind === 'property' ? 'DETACH_PROPERTY_SET' : 'DETACH_QUANTITY_SET',
   };
   ctx.stampSetOverlay(mutation, before);
   ctx.pushHistory(mutation);

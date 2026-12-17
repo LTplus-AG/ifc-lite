@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { attached, detachSet } from './detached-sets.js';
+import { attached, detachSet, liveJournal } from './detached-sets.js';
 import { registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
@@ -305,9 +305,9 @@ export class MutablePropertyView extends MutableOverlayState {
     return readAttributeMutationsByEntity(this.overlayState());
   }
   removeAttributeMutation(entityId: number, attrName: string): void { this.deleteAttributeMutation(entityId, attributeKey(entityId, attrName)); }
-  getMutations(since = 0): Mutation[] { return this.mutationHistory.slice(since); }
+  getMutations(since = 0): Mutation[] { return liveJournal(this.mutationHistory.slice(since), this.detachedSets); }
   getMutationCount(): number { return this.mutationHistory.length; }
-  getMutationsForEntity(entityId: number): Mutation[] { return historyForEntity(this.mutationHistory, entityId); }
+  getMutationsForEntity(entityId: number): Mutation[] { return liveJournal(historyForEntity(this.mutationHistory, entityId), this.detachedSets); }
   getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined {
     return readPropertyMutation(this.propertyMutations, this.propertyTargets, entityId, psetName, propName);
   }
@@ -346,11 +346,12 @@ export class MutablePropertyView extends MutableOverlayState {
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
           if (retainHistory) draft.mutationHistory.push(mutation);
         },
+        (id, kind, name, guid) => detachSet(draft.overlayContext(), id, kind, name, guid),
       );
     });
   }
   exportMutations(): string {
-    return JSON.stringify({ modelId: this.modelId, mutations: this.mutationHistory, exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);
+    return JSON.stringify({ modelId: this.modelId, mutations: this.getMutations(), exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);
   }
   importMutations(json: string): void {
     const data = JSON.parse(json, decodeNonFiniteNumbers);

@@ -97,4 +97,36 @@ describe('shared namesakes (#13829)', () => {
     view.restoreSetOverlay(mutation.setOverlay!.after);
     expect(extractPropertiesOnDemand(await parse(write()), 1).map(s => s.globalId)).toEqual([good]);
   });
+
+  it('matches the original set when a native identity edit follows the detach', async () => {
+    const { view, write } = await fixture();
+    view.deletePropertySet(1, 'Pset_WallCommon', { globalId: junk });
+    view.setAttribute(32, 'Name', 'Renamed');
+    const result = await parse(write());
+    expect(extractPropertiesOnDemand(result, 1).map(s => s.globalId)).toEqual([good]);
+    expect(extractPropertiesOnDemand(result, 2).find(s => s.globalId === junk)?.name).toBe('Renamed');
+  });
+
+  it('retains definitions and members named by a template after the last owner leaves', async () => {
+    const { view, write } = await fixture(source.replace('DATA;', `DATA;
+#60=IFCPROPERTYSETTEMPLATE('1NNNNNNNNNNNNNNNNNNNNN',$,'Template',$,$,$,());
+#61=IFCRELDEFINESBYTEMPLATE('1OOOOOOOOOOOOOOOOOOOOO',$,$,$,(#32),#60);`));
+    for (const id of [1, 2]) view.deletePropertySet(id, 'Pset_WallCommon', { globalId: junk });
+    const result = await parse(write());
+    expect(result.entityIndex.byId.has(33)).toBe(false);
+    for (const id of [30, 31, 32, 61]) expect(result.entityIndex.byId.has(id)).toBe(true);
+  });
+
+  it('regenerates the surviving private set without borrowing detached members', async () => {
+    const { view, write } = await fixture(source.replaceAll('(#1,#2)', '(#1)'));
+    view.deletePropertySet(1, 'Pset_WallCommon', { globalId: junk });
+    view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI90');
+    const text = write();
+    const sets = extractPropertiesOnDemand(await parse(text), 1);
+    expect(sets).toHaveLength(1);
+    expect(sets[0].properties.map(p => p.name).sort()).toEqual(['FireRating', 'Width']);
+    expect(sets[0].properties.find(p => p.name === 'FireRating')?.value).toBe('EI90');
+    expect(text).toContain('#11=IFCPROPERTYSINGLEVALUE');
+    expect(text).not.toContain('#31=IFCPROPERTYSINGLEVALUE');
+  });
 });

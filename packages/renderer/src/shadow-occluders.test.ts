@@ -20,11 +20,17 @@ import { ShadowPass } from './shadow-pass.js';
 import { INSTANCED_VERTEX_BUFFERS } from './instanced-vertex-layout.js';
 import { INSTANCE_FLAGS_OFFSET } from './instanced-render.js';
 import type { BatchedMesh, Mesh } from './types.js';
-import type { InstancedTemplateGPU, TexturedMesh } from './scene.js';
+import type { InstancedTemplateGPU } from './scene.js';
 
 /** A distinct buffer stand-in per call so occluders can be told apart. */
 function buf(tag: string): GPUBuffer {
-  return { label: tag } as unknown as GPUBuffer;
+  return {
+    __brand: 'GPUBuffer', label: tag, size: 0, usage: 0, mapState: 'unmapped',
+    mapAsync() { throw new Error('Unexpected shadow buffer mapping'); },
+    getMappedRange() { throw new Error('Unexpected shadow buffer readback'); },
+    unmap() { throw new Error('Unexpected shadow buffer unmap'); },
+    destroy() { return undefined; },
+  };
 }
 
 function flatBatch(id: number): BatchedMesh {
@@ -64,16 +70,12 @@ function instancedTemplate(): InstancedTemplateGPU {
   };
 }
 
-function texturedMesh(): TexturedMesh {
+function texturedMesh(): ShadowOccluderSources['textured'][number] {
   return {
     expressId: 900,
     vertexBuffer: buf('tex-v'),
     indexBuffer: buf('tex-i'),
     indexCount: 12,
-    uniformBuffer: buf('tex-u'),
-    texture: {} as unknown as GPUTexture,
-    sampler: {} as unknown as GPUSampler,
-    bindGroup: {} as unknown as GPUBindGroup,
     color: [1, 1, 1, 1],
     origin: [4, 5, 6],
   };
@@ -107,7 +109,7 @@ describe('collectShadowOccluders', () => {
     const inst = draws.find((d) => d.kind === 'instanced');
     assert.ok(inst?.instanceBuffer, 'instance buffer missing');
     assert.equal(inst?.instanceCount, 5);
-    assert.equal((inst?.rteDeltas?.buffer as unknown as { label: string }).label, 'inst-rte', 'the template\'s own delta stream (#6393)');
+    assert.equal(inst?.rteDeltas?.buffer.label, 'inst-rte', 'the template\'s own delta stream (#6393)');
   });
 
   it('skips an instanced occluder with no delta stream instead of drawing stale deltas (#6393)', () => {
@@ -148,7 +150,7 @@ describe('collectShadowOccluders', () => {
       color: [1, 1, 1, 1],
       transform: { m: originModelMatrix(undefined) },
       hydrated: false,
-    } as unknown as Mesh;
+    };
     const draws = collectShadowOccluders(
       { batches: [], instanced: [], textured: [texturedMesh()], meshes: [mesh] },
       { isolatedIds: new Set<number>() },
@@ -217,14 +219,14 @@ describe('collectShadowOccluders', () => {
   });
 
   it('casts individual meshes (the addMesh / no-batch fallback path)', () => {
-    const mesh = {
+    const mesh: Mesh = {
       expressId: 500,
       vertexBuffer: buf('mesh-v'),
       indexBuffer: buf('mesh-i'),
       indexCount: 18,
       transform: { m: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1]) },
-      color: [1, 1, 1, 1] as [number, number, number, number],
-    } as unknown as Mesh;
+      color: [1, 1, 1, 1],
+    };
     const draws = collectShadowOccluders({ batches: [], instanced: [], textured: [], meshes: [mesh] });
     assert.equal(draws.length, 1);
     assert.equal(draws[0].kind, 'flat');
@@ -234,28 +236,28 @@ describe('collectShadowOccluders', () => {
   });
 
   it('skips a hydrated mesh (selection copy) so it does not double-cast', () => {
-    const hydrated = {
+    const hydrated: Mesh = {
       expressId: 500,
       vertexBuffer: buf('h-v'),
       indexBuffer: buf('h-i'),
       indexCount: 18,
       transform: { m: new Float32Array(16) },
-      color: [1, 1, 1, 1] as [number, number, number, number],
+      color: [1, 1, 1, 1],
       hydrated: true,
-    } as unknown as Mesh;
+    };
     const draws = collectShadowOccluders({ batches: [], instanced: [], textured: [], meshes: [hydrated] });
     assert.equal(draws.length, 0);
   });
 
   it('skips a transparent individual mesh (glass)', () => {
-    const glass = {
+    const glass: Mesh = {
       expressId: 500,
       vertexBuffer: buf('g-v'),
       indexBuffer: buf('g-i'),
       indexCount: 18,
       transform: { m: new Float32Array(16) },
-      color: [0.6, 0.8, 1, 0.3] as [number, number, number, number],
-    } as unknown as Mesh;
+      color: [0.6, 0.8, 1, 0.3],
+    };
     const draws = collectShadowOccluders({ batches: [], instanced: [], textured: [], meshes: [glass] });
     assert.equal(draws.length, 0);
   });
@@ -286,18 +288,15 @@ interface DeviceRecord {
 
 function mockShadowDevice(rec?: DeviceRecord): GPUDevice {
   const queue = {
-    writeBuffer(buffer: { label?: string }, _offset: number, data: ArrayBufferView) {
-      if (rec && buffer?.label === 'shadow-clip-uniform') {
-        rec.clipWrite = new Float32Array(
-          (data as Float32Array).slice() as unknown as ArrayLike<number>,
-        );
-      }
-      if (rec && buffer?.label === 'shadow-per-draw-uniform') {
-        rec.drawWrite = new Float32Array((data as Float32Array).slice() as unknown as ArrayLike<number>);
-      }
-      if (rec && buffer?.label === 'shadow-light-uniform') {
-        rec.lightWrite = new Float32Array((data as Float32Array).slice() as unknown as ArrayLike<number>);
-      }
+    writeBuffer(buffer: GPUBuffer, _offset: number, data: Float32Array | ArrayBuffer, start = 0, size?: number) {
+      if (!rec) return;
+      // WebGPU counts ArrayBuffer ranges in bytes and typed-array ranges in elements.
+      const copy = () => data instanceof Float32Array
+        ? data.slice(start, size === undefined ? undefined : start + size)
+        : new Float32Array(data.slice(start, size === undefined ? undefined : start + size));
+      if (buffer.label === 'shadow-clip-uniform') rec.clipWrite = copy();
+      if (buffer.label === 'shadow-per-draw-uniform') rec.drawWrite = copy();
+      if (buffer.label === 'shadow-light-uniform') rec.lightWrite = copy();
     },
   };
 
@@ -342,13 +341,14 @@ function mockEncoder(rec: MockRecord): GPUCommandEncoder {
   return {
     beginRenderPass: () => {
       rec.passesBegun++;
+      let pipelineLabel = '';
       return new Proxy({} as Record<string | symbol, unknown>, {
         get(_t, prop) {
           switch (prop) {
             case 'setPipeline':
-              return (p: { label?: string }) => { (rec as unknown as { _cur: string })._cur = p?.label ?? ''; };
+              return (p: { label?: string }) => { pipelineLabel = p?.label ?? ''; };
             case 'drawIndexed':
-              return () => { rec.drawPipelines.push((rec as unknown as { _cur: string })._cur); };
+              return () => { rec.drawPipelines.push(pipelineLabel); };
             case 'setBindGroup':
               return (_i: number, _bg: unknown, offsets?: number[]) => {
                 if (offsets) rec.dynamicOffsets.push(...offsets);
@@ -411,6 +411,7 @@ describe('ShadowPass.render', () => {
     assert.ok(data);
     // Both f32 translations round to the camera position. The two eye-relative offsets must survive.
     const stride = 256 / Float32Array.BYTES_PER_ELEMENT;
+    assert.strictEqual(data.length, 2 * stride);
     assert.strictEqual(data[20] + data[24], 0.03125);
     assert.strictEqual(data[stride + 20] + data[stride + 24], 0.015625);
     pass.destroy();

@@ -18,7 +18,7 @@ import {
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
 import { GPU_PAGE_BYTES, pageRoundedBytes, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
-import type { ExternalTileLayer } from './external-tile-layer.js';
+import type { ExternalTileEncodeInput, ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
 const g = globalThis as Record<string, unknown>;
@@ -44,6 +44,10 @@ interface FakeTexture extends GPUTexture {
   destroyed: boolean;
 }
 
+function attachmentView(label: string): GPUTextureView {
+  return { __brand: 'GPUTextureView', label };
+}
+
 interface FakeTextureView {
   readonly label: string;
   readonly texture?: FakeTexture;
@@ -58,6 +62,8 @@ interface FakeRenderPassRecord {
   colorAttachments: ReadonlyArray<{ view: unknown; resolveTarget?: unknown; loadOp: string; storeOp: string }>;
   depthStoreOp?: string;
   depthLoadOp?: string;
+  stencilLoadOp?: string;
+  stencilStoreOp?: string;
   scissor?: { x: number; y: number; width: number; height: number };
   pipelines: string[];
   vertexBuffers: Array<{ slot: number; buffer: FakeBuffer; offset: number; size: number }>;
@@ -218,6 +224,8 @@ function createFakeGpuDevice(opts?: {
             })),
             depthStoreOp: desc.depthStencilAttachment?.depthStoreOp,
             depthLoadOp: desc.depthStencilAttachment?.depthLoadOp,
+            stencilLoadOp: desc.depthStencilAttachment?.stencilLoadOp,
+            stencilStoreOp: desc.depthStencilAttachment?.stencilStoreOp,
             pipelines: [],
             vertexBuffers: [],
             draws: [],
@@ -601,6 +609,41 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(isPointClipped([-5.01, 3, 0], f32, u32), true);
     assert.equal(isPointClipped([1.001, 3, 0], f32, u32, true), false);
     assert.equal(isPointClipped([-5.01, 3, 0], f32, u32, true), true);
+  });
+
+  it('resolves the original colour attachment and preserves depth and stencil without tile draws (#13378)', () => {
+    const fake = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(fake.device, { tilePoolBytes: 8 * GPU_PAGE_BYTES, protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const input: ExternalTileEncodeInput = {
+      device: fake.device, encoder: fake.device.createCommandEncoder(),
+      colorView: attachmentView('msaa'), depthView: attachmentView('depth'),
+      colorFormat: 'bgra8unorm', depthFormat: 'depth24plus-stencil8', sampleCount: 4,
+      width: 800, height: 600, frame: makeCameraFrame([0, 0, 10]),
+      fovYRadians: 1, ortho: false, orthoHalfHeight: 10, selectedExpressId: null,
+    };
+    const target = attachmentView('resolve');
+    function checkResolve(format: GPUTextureFormat) {
+      const before = fake.passes.length;
+      assert.equal(layer.encode(input).resolved, false);
+      assert.equal(fake.passes.length, before, 'no pass needed without a resolve');
+      const result = layer.encode({ ...input, depthFormat: format, resolveTarget: target });
+      assert.deepEqual(result, { drawCalls: 0, triangles: 0, resolved: true });
+      assert.equal(fake.passes.length, before + 1);
+      const pass = fake.passes[before]!;
+      const color = pass.colorAttachments[0]!;
+      assert.equal(color.view, input.colorView);
+      assert.equal(color.resolveTarget, target);
+      assert.equal(color.loadOp, 'load');
+      assert.equal(color.storeOp, 'discard');
+      assert.equal(pass.depthLoadOp, 'load');
+      assert.equal(pass.depthStoreOp, 'store');
+      assert.equal(pass.stencilLoadOp, format === 'depth32float' ? undefined : 'load');
+      assert.equal(pass.stencilStoreOp, format === 'depth32float' ? undefined : 'store');
+      assert.equal(pass.ended, true);
+    }
+    checkResolve('depth24plus-stencil8');
+    layer.destroy();
+    checkResolve('depth32float');
   });
 
   it('deduplicates prototypes by 64-bit content hash, enforces proactive LRU eviction with GPU retirement, and resolves MSAA on empty frames', async () => {

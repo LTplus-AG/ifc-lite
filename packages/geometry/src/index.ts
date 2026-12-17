@@ -133,6 +133,9 @@ import {
 
 export { DEFAULT_GEOM_HASH_TOLERANCE, type DynamicBatchConfig, type StreamingGeometryEvent };
 
+export { buildGeometryPrePass, type GeometryPrePass } from './geometry-prepass.js';
+import type { GeometryWorkerOptions } from './geometry-worker-options.js';
+export type { GeometryWorkerOptions } from './geometry-worker-options.js';
 export type { GeometryProcessorOptions } from './geometry-processor-options.js';
 import type { GeometryProcessorOptions } from './geometry-processor-options.js';
 
@@ -168,6 +171,7 @@ export class GeometryProcessor {
   private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
   globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; gpuParametric?: boolean;
+  private readonly workerOptions: GeometryWorkerOptions;
   private readonly gpuParametricClassMask?: number;
 
   constructor(options: GeometryProcessorOptions = {}) {
@@ -181,7 +185,8 @@ export class GeometryProcessor {
     this.skipVoids = options.skipVoids === true;
     this.gpuParametric = options.gpuParametric ?? Boolean(options.gpuParametricClassMask);
     this.gpuParametricClassMask = options.gpuParametricClassMask;
-    this.deferMainThreadInit = options.deferMainThreadInit === true;
+    this.workerOptions = { workerFactory: options.workerFactory, workerWasm: options.workerWasm };
+    this.deferMainThreadInit = options.deferMainThreadInit ?? (options.workerWasm !== undefined);
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
     }
@@ -517,7 +522,7 @@ export class GeometryProcessor {
       stallPhaseHandle, trace, outOfCore: this.outOfCore, onOutOfCoreDecision: this.onOutOfCoreDecision,
       ...this.meshingSettings(),
       compactCellSize: this.compactCellSize, globalInstancing: this.globalInstancing, onGlobalInstancingDecision: this.onGlobalInstancingDecision,
-      wasmUrls, workerCountOverride,
+      ...this.workerOptions, wasmUrls, workerCountOverride,
       ...fileOptions,
     });
   }
@@ -578,7 +583,7 @@ export class GeometryProcessor {
     const batchConfig = options.batchSize ?? 25;
     // A streamed File load passes an empty buffer: size it by the file (#13015).
     const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
-    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool();
+    const useParallel = effectiveBytes >= sizeThreshold && canRunWorkerPool(this.workerOptions.workerFactory);
 
     // Initialize main-thread bridge unless delegating straight to workers with deferMainThreadInit.
     if (this.isNative) {

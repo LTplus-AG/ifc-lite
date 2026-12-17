@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { GeometryWorkerOptions } from './geometry-worker-options.js';
 import type { TessellationQuality } from './types.js';
 
-export interface GeometryProcessorOptions {
+export interface GeometryProcessorOptions extends GeometryWorkerOptions {
   preferNative?: boolean; // Default: true in Tauri
   /**
    * When true, the underlying IFC-Lite WASM API merges Revit-style
    * multilayer walls — `IfcBuildingElementPart` meshes whose parent
-   * wall is sliceable are suppressed. Default `false` keeps the
+   * wall is sliceable are suppressed. Defaults to true with `workerWasm`. Otherwise the default `false` keeps the
    * existing per-layer rendering behaviour. See issue #540.
    */
   mergeLayers?: boolean;

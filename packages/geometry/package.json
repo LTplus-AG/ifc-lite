@@ -17,6 +17,10 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./worker": {
+      "types": "./dist/geometry.worker.d.ts",
+      "default": "./dist/geometry.worker.js"
+    },
     "./compact": {
       "types": "./dist/compact.d.ts",
       "import": "./dist/compact.js",

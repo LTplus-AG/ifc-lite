@@ -2,9 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { isCompactCellSize } from './compact-geometry.js';
 import { compactGeometryLoaded } from './compact-mesh.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
+
+export type WorkerWasm = NonNullable<ProcessParallelOptions['workerWasm']>;
 
 /** The geometry worker bundle, freshly instantiated for each load. */
 export function spawnGeometryWorker(): Worker {
@@ -20,7 +23,7 @@ export function spawnGeometryWorker(): Worker {
 export function postGeometryWorkerInit(
   worker: Worker,
   options: ProcessParallelOptions | undefined,
-  sharedWasmModule: WebAssembly.Module | null,
+  sharedWasmModule: WorkerWasm | null,
 ): void {
   // Instantiate WASM. When the host compiled the module once (`compileSharedWasmModule`), each
   // worker `initSync`s it (cheap); otherwise it falls back to compiling from
@@ -107,4 +110,14 @@ function compactRecordsFor(options: ProcessParallelOptions): boolean {
     }
   }
   return on;
+}
+
+/** Factory and binary overrides cannot reuse a standby initialized with a different engine. */
+export function acquirePoolWorker(role: 'geometry' | 'prepass', options?: ProcessParallelOptions): Worker {
+  if (options?.workerFactory) return options.workerFactory(role);
+  if (!options?.workerWasm) {
+    const warm = takeWarmGeometryWorker(role === 'prepass', options?.wasmUrls?.wasm);
+    if (warm) return warm;
+  }
+  return spawnGeometryWorker();
 }

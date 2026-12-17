@@ -2,19 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { GeometryWorkerOptions } from './geometry-worker-options.js';
 import type { TessellationQuality } from './types.js';
 import type { BatchSizingConfig } from './batch-sizing.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 
-export interface ProcessParallelOptions {
+export interface ProcessParallelOptions extends GeometryWorkerOptions {
   /** Fresh per-load fingerprint cell shared only with the matching parser. */
   sourceFingerprint?: SharedArrayBuffer;
   /**
    * Fires when the streaming pre-pass finishes building the entity index
-   * (after styles), with SAB-backed Uint32Array views over the shared
-   * column buffers. The parser worker uses this to skip its own
+   * (after styles), with Uint32Array columns shared where possible
+   * and copied on hosts without shared memory. The parser worker uses this to skip its own
    * `scanEntitiesFastBytes` call (~10 s on 1 GB files under WASM
    * contention with the geometry workers).
    */

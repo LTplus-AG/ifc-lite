@@ -25,7 +25,7 @@
  */
 
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
-import { postGeometryWorkerInit, spawnGeometryWorker } from './geometry-worker-init.js';
+import { postGeometryWorkerInit, acquirePoolWorker, type WorkerWasm } from './geometry-worker-init.js';
 import type { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 import { processBatchBounds, unpackBatchInstancing, unpackBatchMeshes } from './worker-batch-meshes.js';
@@ -33,7 +33,7 @@ import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result
 import type { StreamingGeometryEvent } from './index.js';
 import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostics.js';
 import { omittedTypeRecordsField, parseOmittedTypeRecords } from './omitted-type-records.js';
-import { planLoadWorkerCount } from './worker-count.js';
+import { canShareGeometrySource, planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readOutOfCoreOptOut, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
@@ -46,7 +46,6 @@ import { restashWasmPanicLocation } from './wasm-panic-forward.js';
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
-import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds, prepareWholeFileFallback } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
 import { resolveRtcFrame } from './rtc-frame.js';
@@ -141,10 +140,16 @@ export async function* processParallel(
   const instancing = options?.enableInstancing !== false;
   const globalPlan = instancing && globalInstancingApplies(sourceTotalBytes, options?.globalInstancing);
   if (instancing && !globalPlan) options?.onGlobalInstancingDecision?.(false);
-  const wasmModulePromise = compileSharedWasmModule(options?.wasmUrls?.wasm);
+  // Keep an exact snapshot for the pre-pass, process workers and replacement
+  // workers. Posting without a transfer list clones it without detaching it.
+  const shared = canShareGeometrySource();
+  const snapshot = shared ? undefined : fileSource ? await fileSource.arrayBuffer() : new Uint8Array(buffer).buffer;
+  if (options?.signal?.aborted) return;
+  const wasmModulePromise = options?.workerWasm
+    ? Promise.resolve(options.workerWasm) : compileSharedWasmModule(options?.wasmUrls?.wasm);
 
   let sharedBuffer: SharedArrayBuffer | null = null;
-  if (!fileSource) {
+  if (shared && !fileSource) {
     const inputBuffer = buffer.buffer;
     if (existingSab && existingSab.byteLength === buffer.byteLength) {
       sharedBuffer = existingSab;
@@ -163,7 +168,7 @@ export async function* processParallel(
   // `geometry.worker.ts` (one `@ifc-lite/wasm` instance per worker).
   // #6957: `accountWorkerMessages` counts each pool's messages per direction (identity when counters are off).
   const acquireWorker = (role: 'geometry' | 'prepass', thread: string): Worker => enableWorkerTrace(
-    accountWorkerMessages(takeWarmGeometryWorker(role === 'prepass', options?.wasmUrls?.wasm) ?? spawnGeometryWorker(), role), trace, thread);
+    accountWorkerMessages(acquirePoolWorker(role, options), role), trace, thread);
   const makeGeometryWorker = () => acquireWorker('geometry', `geom-${tracedWorkers++}`);
   const makePrepassWorker = () => acquireWorker('prepass', 'prepass');
 
@@ -231,7 +236,7 @@ export async function* processParallel(
   })));
   const sparse = sparsePoolFor(sharedBuffer ?? sourceTotalBytes, {
     broadcast: (setup) => broadcastSetup(setup), shareIndex, onReady: () => drainQueuedChunksIfReady(), onDecision: options?.onOutOfCoreDecision,
-  }, { mergeLayers: options?.mergeLayers, globalInstancing: globalPlan, outOfCore: options?.outOfCore ?? (fileSource ? !readOutOfCoreOptOut() : undefined) });
+  }, { mergeLayers: options?.mergeLayers, globalInstancing: globalPlan, outOfCore: shared ? options?.outOfCore ?? (fileSource ? !readOutOfCoreOptOut() : undefined) : false });
   if (!sparse) options?.onOutOfCoreDecision?.(false); // the arm is what ran: a sparse pool reports once its scan decides
   const shardScanEnabled = readShardScanFlag();
   let entityIndexDeliveredEarly = false;
@@ -242,11 +247,12 @@ export async function* processParallel(
     if (unsupported && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
   let pendingPrepassColumnsBroadcast: (() => void) | null = null;
-  const sabHungReadSource = (sab: SharedArrayBuffer): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({
+  const hungSource = (sab: ArrayBufferLike): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({
     size: sab.byteLength,
     read: (offset, length) => new Uint8Array(sab, offset, length),
   });
-  let hungReadSource: Pick<OutOfCoreByteSource, 'size' | 'read'> | null = sharedBuffer ? sabHungReadSource(sharedBuffer) : null;
+  const source = sharedBuffer ?? snapshot;
+  let hungReadSource: Pick<OutOfCoreByteSource, 'size' | 'read'> | null = source ? hungSource(source) : null;
   // Forward ref: assigned at the pre-pass dispatch site (which executes during
   // synchronous setup, long before any shard result can arrive).
   let startPrepass: (
@@ -463,7 +469,8 @@ export async function* processParallel(
   let prepassColumnsFailed = false;
   // Spawn workers BEFORE awaiting wasmModulePromise so Worker thread creation
   // and JS bundle load overlap the shared WASM download/compile.
-  let sharedWasmModule: WebAssembly.Module | null = null;
+  let sharedWasmModule: WorkerWasm | null = null;
+  let prepassWorker: Worker;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
   const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
   const abortInit = () => { freezeStallPhase(); for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
@@ -476,7 +483,7 @@ export async function* processParallel(
       workers.push(worker);
       installWorkerHandlers(worker, i);
     }
-    sharedWasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+    sharedWasmModule = await new Promise<WorkerWasm | null>((resolve, reject) => {
       const sig = options?.signal;
       if (sig?.aborted) { resolve(null); return; }
       const onSigAbort = () => resolve(null);
@@ -487,9 +494,10 @@ export async function* processParallel(
       );
     });
     if (options?.signal?.aborted) return;
-    if (sharedWasmModule) console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
+    if (sharedWasmModule && !options?.workerWasm) console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
     setupLog.record(postInitMessages);
     for (const worker of workers) postInitMessages(worker);
+    prepassWorker = makePrepassWorker();
     initDone = true;
   } finally {
     options?.signal?.removeEventListener('abort', abortInit);
@@ -579,7 +587,7 @@ export async function* processParallel(
     broadcastSetup((worker) => {
       worker.postMessage({
         type: 'stream-start' as const, sourceSessionId,
-        ...(sharedBuffer ? { sharedBuffer } : {}),
+        ...(sharedBuffer || snapshot ? { sharedBuffer: sharedBuffer ?? snapshot } : {}),
         unitScale: frameMeta.unitScale,
         planeAngleToRadians: frameMeta.planeAngleToRadians,
         rtcX, rtcY, rtcZ,
@@ -752,7 +760,7 @@ export async function* processParallel(
   ) => {
     console.log(`[stream] entity-index (${source}) @ ${elapsed()}ms (${ids.length} entries)`);
     trace.milestone('geometry.entityIndex');
-    if (typeof SharedArrayBuffer !== 'undefined') {
+    if (shared) {
       let sabIds: SharedArrayBuffer;
       let sabStarts: SharedArrayBuffer;
       let sabLengths: SharedArrayBuffer;
@@ -819,7 +827,7 @@ export async function* processParallel(
       if (aborted) return;
       const fresh = sharedBuffer !== sab;
       sharedBuffer = sab;
-      hungReadSource = sabHungReadSource(sab);
+      hungReadSource = hungSource(sab);
       if (fresh) {
         if (updateSparse) sparse?.setSource(sab);
         broadcastSetup((w) => w.postMessage({ type: 'set-source-buffer' as const, sharedBuffer: sab }));
@@ -862,25 +870,11 @@ export async function* processParallel(
   // workers. The workers' tail-promise serialiser runs these after their `init`.
   const SHARD_MIN_BYTES = 8 * 1024 * 1024;
   const shardActive = shardScanEnabled // the kill switch holds for File inputs too: they then read one whole-file buffer
-    && typeof SharedArrayBuffer !== 'undefined'
+    && shared
     && sourceTotalBytes >= SHARD_MIN_BYTES
     && workers.length >= 2;
-  if (shardActive) {
-    shardPrepass.start(sourceTotalBytes, () =>
-      dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
-  }
 
-  const prepassWorker = makePrepassWorker();
-
-  // Wrap the rest of the pipeline so worker teardown runs not only on
-  // normal completion / error / zero-jobs branches, but also when the
-  // consumer abandons the generator via `.return()` / `.throw()` while it
-  // is suspended at a `yield` or the `resolveWaiting` await. The viewer's
-  // `watchedGeometryStream` relies on this `finally` to tear down workers
-  // on break / abort / watchdog (see boundedIteratorReturn). The existing
-  // Abandonment and hung-call recovery (#4884). `return()` cannot reach this
-  // `finally` while the loop is parked on a silent worker, so a stalled load
-  // leaked its pool (hung worker included) into the retry: abort terminates it.
+  // Abort wakes a stalled generator so finally can terminate the pool.
   let aborted = false;
   const onAbort = () => {
     aborted = true;
@@ -892,6 +886,10 @@ export async function* processParallel(
   const skippedHungElements = new SkippedHungElementsCollector();
   let stopHungJobMonitor = () => {};
   try {
+  if (shardActive) {
+    shardPrepass.start(sourceTotalBytes, () =>
+      dispatchWorkerShardScans(workers, sourceTotalBytes, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId));
+  }
   if (options?.signal?.aborted) onAbort();
   else options?.signal?.addEventListener('abort', onAbort, { once: true });
   stopHungJobMonitor = startHungJobMonitor({
@@ -900,23 +898,15 @@ export async function* processParallel(
     replaySetup: (w) => setupLog.replayTo(w),
     postChunk: (idx, sub, maxBatchJobs) => { sparseWorkQueue?.noteExternalDispatch(idx); postChunk(idx, sub, maxBatchJobs); },
     streamEndSent: () => endSentToWorkers,
-    terminate: terminateWorkerQuietly, source: sharedBuffer ? new Uint8Array(sharedBuffer) : new Uint8Array(0),
+    terminate: terminateWorkerQuietly, source: source ? new Uint8Array(source) : new Uint8Array(0),
     readJobRange: (start, end) => readJobRangeFromSource(hungReadSource, start, end),
     skipped: skippedHungElements,
     isLive: () => !aborted && !workerError && !prepassError,
     onLiveness: () => { sparseWorkQueue?.pump(); eventQueue.push({ type: 'progress', phase: 'workers' }); wake(); },
     onFailed: (error) => { workerError ??= error; wake(); },
   }, hungJobTimeoutMs);
-  // Forward the consumer-supplied wasm URL to the pre-pass worker so it
-  // doesn't fall back to wasm-bindgen's `import.meta.url` default. The
-  // pre-pass worker uses the same `geometry.worker.ts` bundle and the
-  // legacy (non-threaded) wasm, so `wasmUrls.wasm` is the right key.
-  // Skipped entirely when no URL was provided — keeps Vite/webpack
-  // consumers on the bundler-native resolution path.
-  // The pre-pass worker runs the same bundle + legacy wasm, so give it the ONE
-  // shared compiled module too (else it independently compiles the binary, the
-  // 4th/5th parallel compile that fed the cold-start stagger). Falls back to the
-  // explicit URL, then to wasm-bindgen's `import.meta.url` default.
+  // Use the same binary as the geometry workers. Otherwise the bundled
+  // worker initializes lazily from the explicit URL or its default asset.
   if (sharedWasmModule) {
     prepassWorker.postMessage({ type: 'init', wasmModule: sharedWasmModule });
   } else if (options?.wasmUrls?.wasm) {
@@ -931,6 +921,13 @@ export async function* processParallel(
   // onerror with an EMPTY message, so the wasm matcher alone never fires).
   let prepassSpoke = false;
   prepassWorker.onmessage = (e: MessageEvent) => {
+    if (aborted || prepassError) return;
+    try { handlePrepass(e); } catch (err) {
+      prepassError = err instanceof Error ? err : new Error(String(err));
+      wake();
+    }
+  };
+  const handlePrepass = (e: MessageEvent) => {
     prepassSpoke = true;
     const data = e.data;
     if (isTraceSpansMessage(data)) { trace.merge(data.payload, poolSpan); return; }
@@ -1220,7 +1217,7 @@ export async function* processParallel(
     sharded: boolean,
     indexColumns?: { ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array; classes: Uint8Array },
   ) => {
-    if (!sharedBuffer && fileSource) {
+    if (!sharedBuffer && !snapshot && fileSource) {
       ensureSharedBuffer(() => startPrepass(sharded, indexColumns));
       return;
     }
@@ -1257,8 +1254,8 @@ export async function* processParallel(
     } else {
       prepassWorker.postMessage({
         type: 'prepass-streaming',
-        sourceFingerprint: options?.sourceFingerprint, ...globalKeyPlanningField(globalPlan),
-        sharedBuffer: sharedBuffer!,
+        sourceFingerprint: shared ? options?.sourceFingerprint : undefined, ...globalKeyPlanningField(globalPlan),
+        sharedBuffer: sharedBuffer ?? snapshot,
         chunkSize: 50_000,
         ...(sparse && !sparse.ready ? { emitSparseFacts: true } : {}),
         ...(visibilityFilter?.disabledTypes ? { disabledTypes: visibilityFilter.disabledTypes } : {}),

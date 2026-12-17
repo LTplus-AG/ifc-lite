@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/streamingCameraFit.ts
++++ b/apps/viewer/src/components/viewer/streamingCameraFit.ts
+@@ -82,5 +82,5 @@
+   if (!fitBounds && sb) {
+     const maxSize = Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z);
+-    if (Number.isFinite(maxSize)) {
++    if (maxSize > 0 && Number.isFinite(maxSize)) {
+       fitBounds = { min: { ...sb.min }, max: { ...sb.max } };
+       sceneBoundsFull = fitBounds;

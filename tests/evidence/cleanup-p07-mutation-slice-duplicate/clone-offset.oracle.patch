@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/store/slices/mutationSlice.duplicate.ts b/apps/viewer/src/store/slices/mutationSlice.duplicate.ts
+--- a/apps/viewer/src/store/slices/mutationSlice.duplicate.ts
++++ b/apps/viewer/src/store/slices/mutationSlice.duplicate.ts
+@@ -51,7 +51,7 @@ function cloneMeshesWithOffset(
+     // original-world + offset without re-quantizing vertices at world scale.
+     const positions = new Float32Array(m.positions);
+     const origin: [number, number, number] = [
+-      (m.origin?.[0] ?? 0),
++      (m.origin?.[0] ?? 0) + viewerOffset.x,
+       (m.origin?.[1] ?? 0) + viewerOffset.y,
+       (m.origin?.[2] ?? 0) + viewerOffset.z,
+     ];

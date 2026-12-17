@@ -117,9 +117,9 @@ the worker, even if a Parquet data model is still pending. The slot and
 charge return once the worker has exited and outstanding writes have ended.
 The client sees a truncated stream and should check for `complete`.
 This bound also applies with `IFC_STREAM_IDLE_TIMEOUT_SECS=0`. A shorter
-idle timeout still runs from the start of the blocked write. While the
-worker owes the Parquet data model, the rate bound covers the final
-buffered event until the socket flush succeeds. After that, a later
+idle timeout still runs from the start of the blocked write. The rate
+bound covers the final buffered bytes until the socket flush succeeds,
+even if the worker has exited and the response body has ended. A later
 keep-alive request cannot cancel the background fill. Cache replays and
 other responses keep their usual idle timeout.
 

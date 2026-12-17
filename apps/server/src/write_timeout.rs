@@ -80,8 +80,8 @@ impl<T> WriteTimeoutIo<T> {
         io::Error::new(io::ErrorKind::NotConnected, "connection already closed")
     }
 
-    // The worker can finish while the final bytes are buffered. Recompute
-    // the applicable bound without restarting the socket's idle clock.
+    // Both limits run from the first stalled write, including while
+    // Hyper drains buffered bytes after the worker finishes.
     fn expires_at(&self) -> Option<Instant> {
         let start = self.blocked_since?;
         let timeout = self

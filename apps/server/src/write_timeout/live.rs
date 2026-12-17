@@ -51,9 +51,9 @@ impl LiveConnection {
     }
 
     pub(super) fn allowance(&self) -> Option<Duration> {
-        let live = self.0.lock().unwrap();
-        let rate = live.as_ref()?;
-        (rate.body.strong_count() != 0 || !rate.worker.is_finished()).then_some(rate.left)
+        // Hyper may still have bytes to write after both the worker and
+        // body finish. Only a successful final flush retires the bound.
+        self.0.lock().unwrap().as_ref().map(|rate| rate.left)
     }
 
     pub(super) fn progress(&self, blocked: Duration, bytes: usize) {
@@ -170,28 +170,61 @@ mod tests {
         worker.abort();
     }
 
-    /// #13752: when both the body and worker are gone, the ordinary idle
-    /// policy alone governs the buffered tail.
+    /// #13752: Hyper can buffer the tail until after the worker exits
+    /// and the response body drops. The first stall still gets a deadline.
     #[tokio::test(start_paused = true)]
-    async fn buffered_tail_does_not_inherit_a_dead_streams_deadline() {
+    async fn completed_stream_tail_times_out_on_its_first_blocked_write() {
         for idle in [None, Some(GRACE * 4)] {
             let (socket, mut peer) = duplex(1);
             let mut socket = WriteTimeoutIo::new(socket, idle);
-            let worker = tokio::spawn(std::future::pending::<()>());
+            let worker = tokio::spawn(async {});
             let owner = Arc::new(worker.abort_handle());
             LiveConnection::bind(Some(Extension(ConnectInfo(socket.live.clone()))), &owner);
             socket.write_all(b"a").await.unwrap();
+            socket.flush().await.unwrap(); // Intermediate flush while the body is live.
+            worker.await.unwrap();
+            drop(owner);
+
             let write = socket.write_all(b"b");
             tokio::pin!(write);
             assert!(futures::poll!(&mut write).is_pending());
-            drop(owner);
-            worker.abort();
-            assert!(worker.await.unwrap_err().is_cancelled());
-            advance(GRACE * 2).await;
+            advance(GRACE - Duration::from_secs(1)).await;
             assert!(futures::poll!(&mut write).is_pending());
+            advance(Duration::from_secs(1)).await;
+            assert!(matches!(
+                futures::poll!(&mut write),
+                std::task::Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut
+            ));
             assert_eq!(peer.read_u8().await.unwrap(), b'a');
-            write.await.unwrap();
+            assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
         }
+    }
+
+    /// #13752: finishing a response during a blocked write must neither
+    /// cancel the timer nor buy a fresh 30 seconds for the buffered tail.
+    #[tokio::test(start_paused = true)]
+    async fn completed_stream_keeps_the_original_tail_deadline() {
+        let (socket, _peer) = duplex(1);
+        let mut socket = WriteTimeoutIo::new(socket, None);
+        let (finish, done) = tokio::sync::oneshot::channel::<()>();
+        let worker = tokio::spawn(done);
+        let owner = Arc::new(worker.abort_handle());
+        LiveConnection::bind(Some(Extension(ConnectInfo(socket.live.clone()))), &owner);
+        socket.write_all(b"a").await.unwrap();
+        let tail = [IoSlice::new(b"b")];
+        let write = socket.write_vectored(&tail);
+        tokio::pin!(write);
+        assert!(futures::poll!(&mut write).is_pending());
+        advance(GRACE / 2).await;
+        finish.send(()).unwrap();
+        worker.await.unwrap().unwrap();
+        drop(owner);
+        assert!(futures::poll!(&mut write).is_pending());
+        advance(GRACE / 2).await;
+        assert!(matches!(
+            futures::poll!(&mut write),
+            std::task::Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut
+        ));
     }
 
     /// #13752 review: dropping the body cannot restart a shorter idle

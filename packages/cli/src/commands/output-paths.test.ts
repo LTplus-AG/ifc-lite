@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,15 +57,9 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     expect(readFileSync(input, 'utf8')).toBe('unchanged input');
   });
 
-  it('leaves missing or read-only parent errors to the writer for distinct Unicode names', () => {
-    for (const parent of [join(dir, 'missing'), dir]) {
-      chmodSync(dir, 0o555);
-      try {
-        expect(isSameFile(join(parent, 'Gebäude.glb'), join(parent, 'Gebäude.lod1.json'))).toBe(false);
-      } finally {
-        chmodSync(dir, 0o700);
-      }
-    }
+  it('leaves missing parent errors to the writer for distinct Unicode names', () => {
+    const parent = join(dir, 'missing');
+    expect(isSameFile(join(parent, 'Gebäude.glb'), join(parent, 'Gebäude.lod1.json'))).toBe(false);
   });
 
   const commands = [
@@ -168,15 +162,21 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     expect(isSameFile(obj, join(dir, 'report.json'))).toBe(false);
   });
 
-  it('resolves an existing case variant even in a read-only directory', () => {
+  it('recognises a case variant naming an existing file even on a case-sensitive disk', () => {
     const variant = join(dir, 'MODEL.IFC');
-    chmodSync(dir, 0o555);
-    try {
-      expect(isSameFile(input, variant)).toBe(existsSync(variant));
-      expect(isSameFile(variant, input)).toBe(existsSync(variant));
-    } finally {
-      chmodSync(dir, 0o700);
-    }
+    if (!existsSync(variant)) linkSync(input, variant);
+    expect(isSameFile(input, variant)).toBe(true);
+    expect(isSameFile(variant, input)).toBe(true);
+  });
+
+  it('checks short aliases before writing a model and GUID map, in either order', () => {
+    const first = join(dir, 'Longfilename.ifc');
+    const short = join(dir, 'LONGFI~1.IFC');
+    const before = readdirSync(dir);
+    const pending = [isSameFile(first, short), isSameFile(short, first)];
+    expect(readdirSync(dir)).toEqual(before);
+    writeFileSync(first, 'model');
+    expect(pending).toEqual(existsSync(short) ? [true, true] : [false, false]);
   });
 
   it.each(['report.', 'report '])('matches the writer for pending %j', (name) => {

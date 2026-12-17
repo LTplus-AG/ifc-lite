@@ -27,8 +27,9 @@ export function isSameFile(a: string, b: string): boolean {
   // Cheap rejection only for ASCII. Filesystems may fold Unicode case or
   // canonical equivalents differently from JavaScript (#13789).
   // Windows path handling can also depend on trailing dots or spaces.
-  const windowsSuffix = process.platform === 'win32' && (/[. ]$/.test(firstName) || /[. ]$/.test(secondName));
-  if (!windowsSuffix && /^\p{ASCII}*$/u.test(firstName + secondName)
+  const windowsSuffix = /[. ]$/.test(firstName) || /[. ]$/.test(secondName);
+  const shortName = mayGenerateAlias(firstName, secondName) || mayGenerateAlias(secondName, firstName);
+  if (!windowsSuffix && !shortName && /^\p{ASCII}*$/u.test(firstName + secondName)
     && firstName.toLowerCase() !== secondName.toLowerCase()) return false;
   const parent = dirname(left);
   if (parent !== dirname(right)) {
@@ -40,7 +41,17 @@ export function isSameFile(a: string, b: string): boolean {
   // On a case-insensitive directory both spellings of an existing leaf
   // would have resolved. Avoid probing (or needing write access) here.
   if (Boolean(x) !== Boolean(y)) return false;
+  // NTFS also exposes short names through mounts on non-Windows hosts.
+  // A sibling may already own ~1, so the exact suffix assigned in an empty
+  // directory is not predictive. Detect generation and refuse ambiguous pairs.
+  if (shortName && equivalentNames(parent, 'Longfilename.ifc', 'LONGFI~1.IFC')) return true;
   return equivalentNames(parent, firstName, secondName);
+}
+
+function mayGenerateAlias(long: string, short: string): boolean {
+  const candidate = short.replace(/[. ]+$/, '');
+  return /^[^.]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/.test(candidate)
+    && !/^[a-z0-9_-]{1,8}(?:\.[a-z0-9_-]{1,3})?$/i.test(long);
 }
 
 /**

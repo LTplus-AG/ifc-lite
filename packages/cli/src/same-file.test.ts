@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MPL-2.0
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { isSameFile } from './same-file.js';
+
+// Exercise folding and access failures on every CI host, including root on
+// Linux. Only the lookups below vary. The actual candidate files stay absent.
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    mkdtempSync: vi.fn(fs.mkdtempSync),
+    statSync(path: string, options: import('node:fs').StatOptions) {
+      const folded = path.normalize('NFC').replace(/LONGFI~1\.IFC$/, 'Longfilename.ifc')
+        .replace(/MODEL\.IFC$/, 'model.ifc').replace(/REPORT\.JSON$/, 'report.json');
+      return fs.statSync(folded, options);
+    },
+  };
+});
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ifc-short-'));
+  vi.mocked(mkdtempSync).mockClear();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+it.each(['EACCES', 'EROFS'])('leaves unrelated Unicode names distinct when the probe fails with %s (#13789)', code => {
+  vi.mocked(mkdtempSync).mockImplementationOnce(() => { throw Object.assign(new Error(code), { code }); });
+  expect(isSameFile(join(dir, 'Gebäude.glb'), join(dir, 'Gebäude.lod1.json'))).toBe(false);
+  expect(mkdtempSync).toHaveBeenCalledOnce();
+});
+
+it('resolves an existing case variant without writing to its directory (#13789)', () => {
+  const model = join(dir, 'model.ifc');
+  writeFileSync(model, 'source');
+  expect(isSameFile(model, join(dir, 'MODEL.IFC'))).toBe(true);
+  expect(mkdtempSync).not.toHaveBeenCalled();
+});
+
+it('prevents pending case and Unicode collisions on a folding volume (#13789)', () => {
+  expect(isSameFile(join(dir, 'report.json'), join(dir, 'REPORT.JSON'))).toBe(true);
+  expect(isSameFile(join(dir, 'é.json'), join(dir, 'e\u0301.json'))).toBe(true);
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+it.each(['LONGFI~1.IFC', 'LONGFI~2.IFC'])('protects both output orders against generated %s (#13789)', name => {
+  const model = join(dir, 'Longfilename.ifc');
+  const map = join(dir, name);
+  expect(isSameFile(model, map)).toBe(true);
+  expect(isSameFile(map, model)).toBe(true);
+  expect(readdirSync(dir)).toEqual([]);
+});

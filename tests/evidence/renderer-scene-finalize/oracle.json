@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-finalize.ts",
+  "mutation": "tests/evidence/renderer-scene-finalize/keep-finalizing-on-rollback.oracle.patch",
+  "test": "packages/renderer/src/scene-finalize.test.ts",
+  "why": "A time-sliced finalize that fails must clear the in-progress flag on rollback, or every later settle-sensitive consumer waits on a finalize that will never finish."
+}

@@ -12,10 +12,22 @@ export function detachKey({ kind, name, globalId }: DetachedSet): string {
 }
 
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
-  masks: DetachedSets, id: number, kind: Kind, sets: T[],
+  masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal?: () => T[],
 ): T[] {
   const rows = masks.get(id);
-  return rows ? sets.filter(({ name, globalId, predefined }) => predefined || !globalId || !rows.has(detachKey({ kind, name, globalId }))) : sets;
+  if (!rows) return sets;
+  const selected = new Set([...rows.values()].filter(row => row.kind === kind).map(row => row.globalId));
+  let original: Set<string> | undefined;
+  return sets.filter(({ name, globalId, predefined }) => {
+    if (predefined || !globalId) return true;
+    if (rows.has(detachKey({ kind, name, globalId }))) return false;
+    // A live extractor can report a native rename after the detach. Like STEP,
+    // require the original pair to match before hiding a different name.
+    if (!readOriginal || !selected.has(globalId)) return true;
+    original ??= new Set(readOriginal().flatMap(set => !set.predefined && set.globalId &&
+      rows.has(detachKey({ kind, name: set.name, globalId: set.globalId })) ? [set.globalId] : []));
+    return !original.has(globalId);
+  });
 }
 
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string): string[] {
@@ -70,7 +82,7 @@ export interface DetachContext {
 
 /** Keep name-based member edits intact for the remaining instances (#13829).
  * A replay can precede installation of the base extractor. */
-export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string): Mutation {
+export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string | undefined): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
   if (kind === 'property') {
     // A repeated selector must still identify a masked ordinary namesake during replay.

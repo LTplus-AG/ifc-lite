@@ -71,6 +71,9 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
   it('never widens a missing or invalid identifier to a name-only deletion', () => {
     const view = fixture();
     expect(() => view.deletePropertySet(1, name, { globalId: '' })).toThrow(/GlobalId/);
+    expect(() => view.deletePropertySet(1, name, { globalId: undefined })).toThrow(/GlobalId/);
+    expect(() => view.deleteQuantitySet(1, name, { globalId: undefined })).toThrow(/GlobalId/);
+    expect(view.getMutations()).toEqual([]);
     view.deletePropertySet(1, name, { globalId: 'absent' });
     view.deleteQuantitySet(1, 'Other', { globalId: 'good' });
     expect(ids(view)).toEqual([['bad', 'good'], ['bad', 'good']]);

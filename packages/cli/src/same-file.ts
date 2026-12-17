@@ -48,13 +48,21 @@ export function isSameFile(a: string, b: string): boolean {
   return equivalentNames(parent, firstName, secondName);
 }
 
+// Printable ASCII characters allowed in either component of a DOS name.
+const DOS_NAME = /^[a-z0-9!#$%&'()@^_`{}~-]{1,8}(?:\.[a-z0-9!#$%&'()@^_`{}~-]{1,3})?$/i;
+
 function mayGenerateAlias(long: string, short: string): boolean {
   const candidate = short.replace(/[. ]+$/, '');
-  if (!/^[^.]{1,6}~[0-9]+(?:\.[^.]{1,3})?$/.test(candidate)
-    || /^[a-z0-9_~-]{1,8}(?:\.[a-z0-9_~-]{1,3})?$/i.test(long)) return false;
+  const name = long.replace(/[. ]+$/, '');
+  const stem = candidate.split('.')[0]!;
+  if (stem.length > 8 || !/^[^.\s]{1,6}~[1-9][0-9]*(?:\.[^.\s]{1,3})?$/.test(candidate)
+    || DOS_NAME.test(name) || (/^\p{ASCII}+$/u.test(candidate) && !DOS_NAME.test(candidate))) return false;
+  // NTFS may hash the end of a stem under contention, but retains
+  // the leading alphanumeric character of an ordinary ASCII name.
+  if (/^[a-z0-9]/i.test(name) && /^[a-z0-9]/i.test(stem)
+    && name.charAt(0).toUpperCase() !== stem.charAt(0).toUpperCase()) return false;
   // The numeric suffix depends on siblings, but an ordinary ASCII
   // extension is always truncated to its first three characters.
-  const name = long.replace(/[. ]+$/, '');
   if (name.startsWith('.')) return true;
   const ext = name.slice(name.lastIndexOf('.') + 1);
   if (!name.includes('.')) return !candidate.includes('.');

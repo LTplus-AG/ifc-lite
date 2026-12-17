@@ -51,6 +51,19 @@ describe('protect inputs and sibling outputs before writing (#13789)', () => {
     rmSync(dir, { force: true, recursive: true });
   });
 
+  it.each(['IFC2X3', 'IFC4', 'IFC4X3'])('rejects same-file %s conversion before opening even a missing input', async schema => {
+    const missing = join(dir, 'missing.ifc');
+    await expect(convertCommand([missing, '--schema', schema, '--out', missing])).rejects.toThrow('refused');
+    expect(stderr).toContain('would overwrite the input file');
+    expect(stderr).not.toContain('Loading');
+  });
+
+  it('refuses an IFC5 conversion that would replace a non-IFCX input', async () => {
+    await expect(convertCommand([input, '--schema', 'IFC5', '--out', linked])).rejects.toThrow('refused');
+    expect(stderr).toContain('would overwrite the input file');
+    expect(readFileSync(input, 'utf8')).toBe('unchanged input');
+  });
+
   it('validates IFCX before accepting a byte-preserving IFC5 pass-through to the same file', async () => {
     const bytes = '\uFEFF{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"wall"}]}\n';
     writeFileSync(input, bytes);

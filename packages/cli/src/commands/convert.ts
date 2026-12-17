@@ -55,20 +55,22 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   const jsonOutput = hasFlag(args, '--json');
   const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;
+  const local = !filePath.startsWith('oci://');
+  // Only IFC5 can be a byte-preserving pass-through. Every other target
+  // can reject an alias before reading a potentially large model.
+  if (local && targetSchemaVersion !== 'IFC5') guardOutputs([filePath], { '--out': outPath });
 
   process.stderr.write(`Loading ${filePath}...\n`);
   const input = await readModelInput(filePath);
   const isIfcx = startsWithJsonObject(input.bytes);
-  const local = !filePath.startsWith('oci://');
-  const verbatim = isIfcx && targetSchemaVersion === 'IFC5';
-  if (local && !verbatim) guardOutputs([filePath], { '--out': outPath });
+  if (local && targetSchemaVersion === 'IFC5' && !isIfcx) guardOutputs([filePath], { '--out': outPath });
 
   let stepBytes = input.bytes;
   let sourceSchema: IfcSchemaVersion | undefined;
   let extraWarnings: string[] = [];
 
   if (isIfcx) {
-    if (verbatim) {
+    if (targetSchemaVersion === 'IFC5') {
       // Strictly validate UTF-8 (stripping optional BOM) and IFCX structure before saving verbatim.
       let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
       try {

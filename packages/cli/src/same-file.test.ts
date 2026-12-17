@@ -60,6 +60,21 @@ it('keeps distinct DOS extensions separate on a volume generating short names (#
   expect(isSameFile(join(dir, 'out~1.csv'), join(dir, 'out~2.csv'))).toBe(false);
 });
 
+it.each([
+  ['model~202601.ifc', 'model~202602.ifc'],
+  ['Longfilename.ifc', 'LONGFI~100.IFC'],
+  ['Longfilename.ifc', 'LONGFI~0.IFC'],
+  ['Longfilename.ifc', 'LONG F~1.IFC'],
+  ['Longfilename.ifc', 'REPORT~1.IFC'],
+  ['out$1~1.csv', 'out$1~2.csv'],
+])('does not treat %s and %s as a possible DOS alias pair (#13789)', (first, second) => {
+  const a = join(dir, first);
+  const b = join(dir, second);
+  expect(isSameFile(a, b)).toBe(false);
+  expect(isSameFile(b, a)).toBe(false);
+  expect(mkdtempSync).not.toHaveBeenCalled();
+});
+
 it('resolves an existing case variant without writing to its directory (#13789)', () => {
   const model = join(dir, 'model.ifc');
   writeFileSync(model, 'source');

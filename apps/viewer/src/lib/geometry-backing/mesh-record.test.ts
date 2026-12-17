@@ -53,6 +53,42 @@ describe('mesh-record typed scalar codec', () => {
     assert.equal(decoded.materialId, 271);
   });
 
+  it('preserves scalar and nested object property insertion order across structuredClone round-trip', () => {
+    const serialize = (value: unknown) => JSON.stringify(value, (_key, v) => (typeof v === 'bigint' ? `bigint:${v}` : v));
+    const pool = new SourcePool();
+    const bitmaps = new TextureBitmapTable();
+    const source = Uint32Array.from([0, 1, 2]);
+    // fullMesh places ifcType and modelIndex ahead of color; reversed nested keys exercise every plain-object decoder.
+    const original: MeshData = {
+      ...fullMesh(10, source),
+      material: { roughness: 0.75, metallic: 0.25 },
+      textureRef: { repeatT: false, repeatS: true, url: 'brick.png', textureId: 77 },
+      geometryAabb: { max: [4, 5, 6], min: [1, 2, 3] },
+      localBounds: { max: [1, 1, 1], min: [0, 0, 0] },
+    };
+    const encoded = encodeMeshRecord(original, pool, bitmaps);
+    const cloned = structuredClone(encoded.record);
+    const sources = new Map(encoded.sources.map((entry) => [entry.id, entry.indices]));
+    const decoded = decodeMeshRecord(cloned, decodeContext(sources));
+
+    assert.deepEqual(Object.keys(describeMesh(decoded)), Object.keys(describeMesh(original)));
+    assert.deepEqual(Object.keys(decoded.material ?? {}), ['roughness', 'metallic']);
+    assert.deepEqual(Object.keys(decoded.textureRef ?? {}), ['repeatT', 'repeatS', 'url', 'textureId']);
+    assert.deepEqual(Object.keys(decoded.geometryAabb ?? {}), ['max', 'min']);
+    assert.deepEqual(Object.keys(decoded.localBounds ?? {}), ['max', 'min']);
+    assert.equal(serialize(describeMesh(decoded)), serialize(describeMesh(original)));
+
+    const explicitUndefined: MeshData = {
+      ...baseMesh(12),
+      material: { roughness: undefined, metallic: 0.25 },
+    };
+    const undefEncoded = encodeMeshRecord(explicitUndefined, new SourcePool(), new TextureBitmapTable());
+    const undefDecoded = decodeMeshRecord(structuredClone(undefEncoded.record), decodeContext());
+    assert.deepEqual(Object.keys(undefDecoded.material ?? {}), ['roughness', 'metallic']);
+    assert.equal(undefDecoded.material?.roughness, undefined);
+    assert.equal(undefDecoded.material?.metallic, 0.25);
+  });
+
   it('rejects records missing expressId or valid RGBA color on decode', () => {
     const encoded = encodeMeshRecord(baseMesh(7), new SourcePool(), new TextureBitmapTable());
 

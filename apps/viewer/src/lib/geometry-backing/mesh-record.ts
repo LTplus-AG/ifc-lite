@@ -46,29 +46,18 @@ const MESH_FIELDS = {
 type ScalarFieldKey = {
   [K in keyof MeshData]-?: (typeof MESH_FIELDS)[K] extends 'scalar' ? K : never;
 }[keyof MeshData];
-type OptionalScalarFieldKey = Exclude<ScalarFieldKey, 'expressId' | 'color'>;
 
 /** Scalar and plain-object fields of `MeshData`, derived exhaustively from `MESH_FIELDS`. */
 export type MeshScalarFields = Pick<MeshData, ScalarFieldKey>;
 
-const SCALAR_COPIERS = {
-  ifcType: (target, source) => { if (source.ifcType !== undefined) target.ifcType = source.ifcType; },
-  modelIndex: (target, source) => { if (source.modelIndex !== undefined) target.modelIndex = source.modelIndex; },
-  shadingColor: (target, source) => { if (source.shadingColor !== undefined) target.shadingColor = source.shadingColor; },
-  geometryItemId: (target, source) => { if (source.geometryItemId !== undefined) target.geometryItemId = source.geometryItemId; },
-  appearanceStyleId: (target, source) => { if (source.appearanceStyleId !== undefined) target.appearanceStyleId = source.appearanceStyleId; },
-  materialId: (target, source) => { if (source.materialId !== undefined) target.materialId = source.materialId; },
-  material: (target, source) => { if (source.material !== undefined) target.material = source.material; },
-  textureRef: (target, source) => { if (source.textureRef !== undefined) target.textureRef = source.textureRef; },
-  geometryHash: (target, source) => { if (source.geometryHash !== undefined) target.geometryHash = source.geometryHash; },
-  geometryAabb: (target, source) => { if (source.geometryAabb !== undefined) target.geometryAabb = source.geometryAabb; },
-  geometryVolume: (target, source) => { if (source.geometryVolume !== undefined) target.geometryVolume = source.geometryVolume; },
-  geometryClass: (target, source) => { if (source.geometryClass !== undefined) target.geometryClass = source.geometryClass; },
-  origin: (target, source) => { if (source.origin !== undefined) target.origin = source.origin; },
-  occurrenceKey: (target, source) => { if (source.occurrenceKey !== undefined) target.occurrenceKey = source.occurrenceKey; },
-  localBounds: (target, source) => { if (source.localBounds !== undefined) target.localBounds = source.localBounds; },
-  localToWorld: (target, source) => { if (source.localToWorld !== undefined) target.localToWorld = source.localToWorld; },
-} satisfies Record<OptionalScalarFieldKey, (target: MeshScalarFields, source: MeshScalarFields) => void>;
+function copyScalarField<K extends ScalarFieldKey>(
+  target: Partial<MeshScalarFields>,
+  source: MeshData,
+  key: K,
+): void {
+  const value = source[key];
+  if (value !== undefined) target[key] = value;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -76,93 +65,94 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function isMeshFieldKey(key: string): key is keyof MeshData {
-  return Object.hasOwn(MESH_FIELDS, key);
+const isMeshFieldKey = (key: string): key is keyof MeshData => Object.hasOwn(MESH_FIELDS, key);
+const isScalarFieldKey = (key: string): key is ScalarFieldKey => isMeshFieldKey(key) && MESH_FIELDS[key] === 'scalar';
+const hasRequiredScalars = (f: Partial<MeshScalarFields>): f is MeshScalarFields =>
+  typeof f.expressId === 'number' && f.color !== undefined;
+const isTextureRef = (v: Partial<MeshTextureRef>): v is MeshTextureRef =>
+  typeof v.textureId === 'number' && typeof v.url === 'string' && typeof v.repeatS === 'boolean' && typeof v.repeatT === 'boolean';
+const isBounds3 = (v: Partial<EntityWorldAabb>): v is EntityWorldAabb => v.min !== undefined && v.max !== undefined;
+
+function invalid(field: string): never { throw new TypeError(`Backing record has invalid ${field}`); }
+const expectNumber = (v: unknown, f: string): number => (typeof v === 'number' ? v : invalid(f));
+const expectString = (v: unknown, f: string): string => (typeof v === 'string' ? v : invalid(f));
+const expectBoolean = (v: unknown, f: string): boolean => (typeof v === 'boolean' ? v : invalid(f));
+const expectBigInt = (v: unknown, f: string): bigint => (typeof v === 'bigint' ? v : invalid(f));
+
+function expectTuple3(v: unknown, f: string): [number, number, number] {
+  if (!Array.isArray(v) || v.length !== 3 || typeof v[0] !== 'number' || typeof v[1] !== 'number' || typeof v[2] !== 'number') invalid(f);
+  return [v[0], v[1], v[2]];
 }
 
-function expectNumber(value: unknown, field: string): number {
-  if (typeof value !== 'number') throw new TypeError(`Backing record has invalid ${field}`);
-  return value;
-}
-
-function expectString(value: unknown, field: string): string {
-  if (typeof value !== 'string') throw new TypeError(`Backing record has invalid ${field}`);
-  return value;
-}
-
-function expectTuple3(value: unknown, field: string): [number, number, number] {
-  if (!Array.isArray(value) || value.length !== 3
-    || typeof value[0] !== 'number' || typeof value[1] !== 'number' || typeof value[2] !== 'number') {
-    throw new TypeError(`Backing record has invalid ${field}`);
-  }
-  return [value[0], value[1], value[2]];
-}
-
-function expectTuple4(value: unknown, field: string): [number, number, number, number] {
-  if (!Array.isArray(value) || value.length !== 4
-    || typeof value[0] !== 'number' || typeof value[1] !== 'number'
-    || typeof value[2] !== 'number' || typeof value[3] !== 'number') {
-    throw new TypeError(`Backing record has invalid ${field}`);
-  }
-  return [value[0], value[1], value[2], value[3]];
+function expectTuple4(v: unknown, f: string): [number, number, number, number] {
+  if (!Array.isArray(v) || v.length !== 4 || typeof v[0] !== 'number' || typeof v[1] !== 'number' || typeof v[2] !== 'number' || typeof v[3] !== 'number') invalid(f);
+  return [v[0], v[1], v[2], v[3]];
 }
 
 function expectMatrix16(value: unknown, field: string): number[] {
-  if (!Array.isArray(value) || value.length !== 16) throw new TypeError(`Backing record has invalid ${field}`);
+  if (!Array.isArray(value) || value.length !== 16) invalid(field);
   const out: number[] = [];
   for (let i = 0; i < 16; i++) {
-    if (typeof value[i] !== 'number') throw new TypeError(`Backing record has invalid ${field}`);
-    out.push(value[i]);
+    const entry = value[i];
+    if (typeof entry !== 'number') invalid(field);
+    out.push(entry);
   }
   return out;
 }
 
 function expectMaterial(value: unknown): NonNullable<MeshData['material']> {
-  if (!isPlainRecord(value)) throw new TypeError('Backing record has invalid material');
-  for (const key of Object.keys(value)) {
-    if (key !== 'metallic' && key !== 'roughness') throw new TypeError('Backing record has invalid material');
-  }
+  if (!isPlainRecord(value)) invalid('material');
   const out: NonNullable<MeshData['material']> = {};
-  if (value.metallic !== undefined) out.metallic = expectNumber(value.metallic, 'material.metallic');
-  if (value.roughness !== undefined) out.roughness = expectNumber(value.roughness, 'material.roughness');
+  for (const key of Object.keys(value)) {
+    if (key === 'metallic') {
+      out.metallic = value.metallic === undefined ? undefined : expectNumber(value.metallic, 'material.metallic');
+    } else if (key === 'roughness') {
+      out.roughness = value.roughness === undefined ? undefined : expectNumber(value.roughness, 'material.roughness');
+    } else {
+      invalid('material');
+    }
+  }
   return out;
 }
 
 function expectTextureRef(value: unknown): MeshTextureRef {
-  if (!isPlainRecord(value)) throw new TypeError('Backing record has invalid textureRef');
+  if (!isPlainRecord(value)) invalid('textureRef');
+  const out: Partial<MeshTextureRef> = {};
   for (const key of Object.keys(value)) {
-    if (key !== 'textureId' && key !== 'url' && key !== 'repeatS' && key !== 'repeatT') {
-      throw new TypeError('Backing record has invalid textureRef');
-    }
+    if (key === 'textureId') out.textureId = expectNumber(value.textureId, 'textureRef');
+    else if (key === 'url') out.url = expectString(value.url, 'textureRef');
+    else if (key === 'repeatS') out.repeatS = expectBoolean(value.repeatS, 'textureRef');
+    else if (key === 'repeatT') out.repeatT = expectBoolean(value.repeatT, 'textureRef');
+    else invalid('textureRef');
   }
-  if (typeof value.textureId !== 'number' || typeof value.url !== 'string'
-    || typeof value.repeatS !== 'boolean' || typeof value.repeatT !== 'boolean') {
-    throw new TypeError('Backing record has invalid textureRef');
-  }
-  return { textureId: value.textureId, url: value.url, repeatS: value.repeatS, repeatT: value.repeatT };
+  if (!isTextureRef(out)) invalid('textureRef');
+  return out;
 }
 
 function expectBounds3(value: unknown, field: string): EntityWorldAabb {
-  if (!isPlainRecord(value)) throw new TypeError(`Backing record has invalid ${field}`);
+  if (!isPlainRecord(value)) invalid(field);
+  const out: Partial<EntityWorldAabb> = {};
   for (const key of Object.keys(value)) {
-    if (key !== 'min' && key !== 'max') throw new TypeError(`Backing record has invalid ${field}`);
+    if (key === 'min') out.min = expectTuple3(value.min, `${field}.min`);
+    else if (key === 'max') out.max = expectTuple3(value.max, `${field}.max`);
+    else invalid(field);
   }
-  return { min: expectTuple3(value.min, `${field}.min`), max: expectTuple3(value.max, `${field}.max`) };
+  if (!isBounds3(out)) invalid(field);
+  return out;
 }
 
 const SCALAR_DECODERS = {
+  expressId: (t, v) => { t.expressId = expectNumber(v, 'expressId'); },
   ifcType: (t, v) => { t.ifcType = expectString(v, 'ifcType'); },
   modelIndex: (t, v) => { t.modelIndex = expectNumber(v, 'modelIndex'); },
+  color: (t, v) => { t.color = expectTuple4(v, 'color'); },
   shadingColor: (t, v) => { t.shadingColor = expectTuple4(v, 'shadingColor'); },
   geometryItemId: (t, v) => { t.geometryItemId = expectNumber(v, 'geometryItemId'); },
   appearanceStyleId: (t, v) => { t.appearanceStyleId = expectNumber(v, 'appearanceStyleId'); },
   materialId: (t, v) => { t.materialId = expectNumber(v, 'materialId'); },
   material: (t, v) => { t.material = expectMaterial(v); },
   textureRef: (t, v) => { t.textureRef = expectTextureRef(v); },
-  geometryHash: (t, v) => {
-    if (typeof v !== 'bigint') throw new TypeError('Backing record has invalid geometryHash');
-    t.geometryHash = v;
-  },
+  geometryHash: (t, v) => { t.geometryHash = expectBigInt(v, 'geometryHash'); },
   geometryAabb: (t, v) => { t.geometryAabb = expectBounds3(v, 'geometryAabb'); },
   geometryVolume: (t, v) => { t.geometryVolume = expectNumber(v, 'geometryVolume'); },
   geometryClass: (t, v) => { t.geometryClass = expectNumber(v, 'geometryClass'); },
@@ -170,28 +160,44 @@ const SCALAR_DECODERS = {
   occurrenceKey: (t, v) => { t.occurrenceKey = expectString(v, 'occurrenceKey'); },
   localBounds: (t, v) => { t.localBounds = expectBounds3(v, 'localBounds'); },
   localToWorld: (t, v) => { t.localToWorld = expectMatrix16(v, 'localToWorld'); },
-} satisfies Record<OptionalScalarFieldKey, (target: MeshScalarFields, value: unknown) => void>;
+} satisfies Record<ScalarFieldKey, (target: Partial<MeshScalarFields>, value: unknown) => void>;
 
-function copyScalarFields(source: MeshScalarFields): MeshScalarFields {
-  const target: MeshScalarFields = { expressId: source.expressId, color: source.color };
-  for (const copy of Object.values(SCALAR_COPIERS)) copy(target, source);
+function copyScalarFields(source: MeshData): MeshScalarFields {
+  // Preserve producer own-property order so JSON-serialized round-trip checks stay identical.
+  const target: Partial<MeshScalarFields> = {};
+  for (const key of Object.keys(source)) {
+    if (!isMeshFieldKey(key)) {
+      throw new UnsupportedBackingFieldError(`Mesh ${source.expressId} carries unknown field "${key}"`);
+    }
+    if (isScalarFieldKey(key)) copyScalarField(target, source, key);
+  }
+  if (target.expressId === undefined) target.expressId = source.expressId;
+  if (target.color === undefined) target.color = source.color;
+  if (!hasRequiredScalars(target)) {
+    throw new TypeError(`Mesh ${String(source.expressId)} is missing required scalar fields`);
+  }
   return target;
 }
 
 function decodeScalarFields(rawFields: unknown): MeshScalarFields {
   if (!isPlainRecord(rawFields)) throw new TypeError('Backing record is missing its scalar fields');
-  for (const key of Object.keys(rawFields)) {
-    if (!isMeshFieldKey(key) || MESH_FIELDS[key] !== 'scalar') {
+  const keys = Object.keys(rawFields);
+  for (const key of keys) {
+    if (!isScalarFieldKey(key)) {
       throw new UnsupportedBackingFieldError(`Backing record carries unexpected scalar field "${key}"`);
     }
   }
-  const fields: MeshScalarFields = {
-    expressId: expectNumber(rawFields.expressId, 'expressId'),
-    color: expectTuple4(rawFields.color, 'color'),
-  };
-  for (const [key, decode] of Object.entries(SCALAR_DECODERS)) {
-    if (Object.hasOwn(rawFields, key) && rawFields[key] !== undefined) decode(fields, rawFields[key]);
+  const fields: Partial<MeshScalarFields> = {};
+  for (const key of keys) {
+    if (!isScalarFieldKey(key)) continue;
+    const value = rawFields[key];
+    if (key === 'expressId' || key === 'color' || value !== undefined) {
+      SCALAR_DECODERS[key](fields, value);
+    }
   }
+  if (fields.expressId === undefined) expectNumber(rawFields.expressId, 'expressId');
+  if (fields.color === undefined) expectTuple4(rawFields.color, 'color');
+  if (!hasRequiredScalars(fields)) throw new TypeError('Backing record is missing required scalar fields');
   return fields;
 }
 
@@ -272,11 +278,6 @@ function copyOf<T extends StoredArray>(view: T): T {
 }
 
 export function encodeMeshRecord(mesh: MeshData, pool: SourcePool, bitmaps: TextureBitmapTable): EncodedMesh {
-  for (const key of Object.keys(mesh)) {
-    if (!isMeshFieldKey(key)) {
-      throw new UnsupportedBackingFieldError(`Mesh ${mesh.expressId} carries unknown field "${key}"`);
-    }
-  }
   const fields = copyScalarFields(mesh);
   const arrays: StoredArray[] = [];
   const slotOf = new Map<StoredArray, number>();

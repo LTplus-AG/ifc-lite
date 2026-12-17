@@ -161,9 +161,8 @@ function parseCoordinateInfo(value: unknown): CoordinateInfo | null {
   if (lengthUnitScale.value !== undefined && lengthUnitScale.value <= 0) return null;
   let wasmRtcOffset: Vec3 | undefined;
   if (value.wasmRtcOffset !== undefined) {
-    const parsed = parseVec3(value.wasmRtcOffset);
-    if (!parsed) return null;
-    wasmRtcOffset = parsed;
+    wasmRtcOffset = parseVec3(value.wasmRtcOffset) ?? undefined;
+    if (!wasmRtcOffset) return null;
   }
   let wasmRtcFrame: RtcFrame | undefined;
   if (value.wasmRtcFrame !== undefined) {

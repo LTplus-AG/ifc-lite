@@ -43,6 +43,8 @@ export interface DiscardedApprovals {
   unverified?: ReadonlySet<number>;
   /** Subset of `unverified` with an author-identity mismatch or unreadable identity (#13786). */
   identityUnverified?: ReadonlySet<number>;
+  /** Observed non-bot logins (`''` if unreadable) for ids in `identityUnverified`, so outsider-only author conflicts never withdraw maintainer approvals (#13786). */
+  identityAuthors?: ReadonlyMap<number, ReadonlySet<string>>;
   /** Subset of `unverified` where at least one conflicting copy could constitute a qualifying approval (#13786). */
   approvalUnverified?: ReadonlySet<number>;
 }
@@ -117,14 +119,22 @@ export async function resolveWorkflowApproval(
         (!best || (c.databaseId === null ? Date.parse(c.createdAt) >= Date.parse(best.createdAt) : byCreation(c, best) >= 0)),
     );
   const isUnverified = (c: RawComment): boolean => c.databaseId !== null && discarded.unverified?.has(c.databaseId) === true;
+  const hasQualifyingLogin = (logins: Iterable<string>, writesByLogin?: ReadonlyMap<string, boolean>): boolean => {
+    for (const rawLogin of logins) {
+      const login = rawLogin.toLowerCase();
+      if (!login) return true;
+      if (maintainers.has(login) && (writesByLogin ? writesByLogin.get(login) !== false : true)) return true;
+    }
+    return false;
+  };
   const isBlockingUnverified = (c: RawComment, writesByLogin?: ReadonlyMap<string, boolean>): boolean => {
     if (c.databaseId === null || isDiscarded(c.databaseId)) return false;
-    if (discarded.identityUnverified?.has(c.databaseId) === true) return true;
+    if (discarded.identityUnverified?.has(c.databaseId) === true) {
+      const seen = discarded.identityAuthors?.get(c.databaseId);
+      return seen && seen.size > 0 ? hasQualifyingLogin(seen, writesByLogin) : true;
+    }
     if (discarded.approvalUnverified?.has(c.databaseId) !== true) return false;
-    const login = c.author?.login.toLowerCase() ?? '';
-    if (!login) return true;
-    if (!maintainers.has(login)) return false;
-    return writesByLogin ? writesByLogin.get(login) !== false : true;
+    return hasQualifyingLogin([c.author?.login ?? ''], writesByLogin);
   };
   const hasUnverifiedAtOrAfter = (
     best: RawComment | null,
@@ -177,17 +187,23 @@ export async function resolveWorkflowApproval(
     if (writes && c.databaseId !== null && c.restOnly !== true && !isUnverified(c) && !winner) winner = c;
   }
   for (const c of raw.comments.nodes) {
-    if (c === null || c.databaseId === null || isDiscarded(c.databaseId) || discarded.approvalUnverified?.has(c.databaseId) !== true || discarded.identityUnverified?.has(c.databaseId) === true) continue;
+    if (c === null || c.databaseId === null || isDiscarded(c.databaseId)) continue;
+    const isId = discarded.identityUnverified?.has(c.databaseId) === true;
+    const isApp = discarded.approvalUnverified?.has(c.databaseId) === true;
+    if (!isId && !isApp) continue;
     if (winner && byCreation(c, winner) < 0) continue;
-    const login = (c.author?.login ?? '').toLowerCase();
-    if (!login || !maintainers.has(login) || writesByLogin.has(login)) continue;
-    const res = await ask(c.author?.login ?? '');
-    if (res === 'unread') {
-      if (hasUnreadableAuthorBarrier(winner)) state.approvalUnread = true;
-      state.workflowApproval = null;
-      return true;
+    const logins = isId ? [...(discarded.identityAuthors?.get(c.databaseId) ?? [])] : [c.author?.login ?? ''];
+    for (const rawLogin of logins) {
+      const login = rawLogin.toLowerCase();
+      if (!login || !maintainers.has(login) || writesByLogin.has(login)) continue;
+      const res = await ask(rawLogin);
+      if (res === 'unread') {
+        if (hasUnreadableAuthorBarrier(winner)) state.approvalUnread = true;
+        state.workflowApproval = null;
+        return true;
+      }
+      writesByLogin.set(login, res);
     }
-    writesByLogin.set(login, res);
   }
   const isQualifying = (c: RawComment): boolean =>
     isSyntaxCandidate(c) && !isUnverified(c) && writesByLogin.get((c.author?.login ?? '').toLowerCase()) === true;

@@ -73,6 +73,8 @@ export function holdLabelContinuity(raw: RawPr, holdLabel: string, botLogin?: st
   if (!complete) {
     const tailIncomplete =
       Boolean(tl.pageInfo?.hasNextPage) ||
+      tl.nodes.length > count ||
+      (count > tl.nodes.length && tl.pageInfo?.hasPreviousPage !== true) ||
       hasUnreadable ||
       tl.nodes.length < Math.min(100, count) ||
       badHoldDate ||

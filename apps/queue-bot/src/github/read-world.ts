@@ -151,24 +151,26 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const held: PendingCommand[] = [];
   const expired: ExpiredCommand[] = [];
   const retired: number[] = [];
-  const unverifiedIds = new Set<number>();
+  const unverifiedAuthors = new Map<number, Set<string>>();
   // HTTP Date truncates sub-seconds down (true GitHub time <= serverNow + 1s), so lower-bounding skew keeps safeguard checks fail-closed (#13786).
   const skewMs = raws.serverNow !== null ? now - (raws.serverNow + 1_000) : 0;
   const commands = await collectCommands(
     client, api, read, cursor, new Map(raws.prs.map((pr) => [pr.number, pr])), seenAt, waits, held, ask, commentNow, expired,
-    memory, new Map(prs.map((p) => [p.number, p])), policy.labels.hold, skewMs, policy.controlIssue, retired, unverifiedIds, raws.holdInfo,
+    memory, new Map(prs.map((p) => [p.number, p])), policy.labels.hold, skewMs, policy.controlIssue, retired, unverifiedAuthors, raws.holdInfo,
   );
   // Resolve workflow approvals after `collectCommands` so expiring/unverified/conflicted approvals cannot authorize (#13786).
   const expiredThisTick = new Set(expired.map((c) => c.commentId));
-  const unverified = new Set([...unverifiedIds, ...read.conflictedIds]);
-  const identityUnverified = new Set([...unverifiedIds, ...read.identityConflictedIds]);
+  const unverified = new Set([...unverifiedAuthors.keys(), ...read.conflictedIds]);
+  const identityAuthors = new Map<number, ReadonlySet<string>>(read.approvalConflictAuthors);
+  for (const [id, authors] of unverifiedAuthors) identityAuthors.set(id, new Set([...(identityAuthors.get(id) ?? []), ...authors]));
+  const identityUnverified = new Set(identityAuthors.keys());
   for (let i = 0; i < raws.prs.length; i++) {
     const raw = raws.prs[i];
     if (raws.headConflict.has(raw.number)) {
       prs[i].workflowApproval = null; prs[i].approvalUnread = true; keepAnchor.add(raw.number); continue;
     }
     if (await resolveWorkflowApproval(raw, prs[i], policy, seenAt(raw), ask, {
-      ranges: opts.cursor.evictedIds, floor: opts.cursor.discardedFloor, thisTick: expiredThisTick, unverified, identityUnverified, approvalUnverified: read.approvalConflictedIds,
+      ranges: opts.cursor.evictedIds, floor: opts.cursor.discardedFloor, thisTick: expiredThisTick, unverified, identityUnverified, identityAuthors, approvalUnverified: read.approvalConflictedIds,
     })) keepAnchor.add(raw.number);
   }
   const staging = stagingPrefix(policy.queueRef.prefix);

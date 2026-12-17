@@ -38,6 +38,8 @@ export interface CommentConflict {
   identity: boolean;
   /** True when at least one conflicting copy was an unedited, unmarked non-bot `/queue approve-workflows` comment (#13786). */
   approval: boolean;
+  /** Non-bot author logins observed across conflicting copies (`''` when unreadable), so outsider-only author conflicts never block maintainer approvals (#13786). */
+  authors: Set<string>;
 }
 
 /**
@@ -74,9 +76,12 @@ export function mergeComment(byId: Map<number, RawComment>, c: RawComment, confl
     if (differs) {
       if (conflicts) {
         const hasApproval = isUneditedApproval(prev) || isUneditedApproval(c);
+        const copyAuthors = [prev, c].filter((x) => !isBotComment(x)).map((x) => x.author?.login ?? '');
         const prior = conflicts.get(c.databaseId);
-        if (!prior || nextRank > prior.rank) conflicts.set(c.databaseId, { rank: nextRank, identity: authorDiffers, approval: hasApproval });
-        else if (nextRank === prior.rank) conflicts.set(c.databaseId, { rank: nextRank, identity: prior.identity || authorDiffers, approval: prior.approval || hasApproval });
+        if (!prior || nextRank > prior.rank) conflicts.set(c.databaseId, { rank: nextRank, identity: authorDiffers, approval: hasApproval, authors: new Set(copyAuthors) });
+        else if (nextRank === prior.rank) {
+          conflicts.set(c.databaseId, { rank: nextRank, identity: prior.identity || authorDiffers, approval: prior.approval || hasApproval, authors: new Set([...prior.authors, ...copyAuthors]) });
+        }
       }
       const chosen = equalRankOrder(c, prev) < 0 ? c : prev;
       const other = chosen === c ? prev : c;

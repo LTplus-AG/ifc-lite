@@ -133,8 +133,8 @@ export interface CommentRead {
   fill(target: number | 'control', nodes: ReadonlyArray<RawComment | null>): ReadonlyArray<RawComment | null>;
   /** Numbered comment ids whose duplicate copies had equal editRank with conflicting body/author or window absence (#13786). */
   conflictedIds: ReadonlySet<number>;
-  /** Subset of `conflictedIds` whose duplicate copies disagreed on author login or typename (#13786). */
-  identityConflictedIds: ReadonlySet<number>;
+  /** Subset of `conflictedIds` where at least one conflicting copy could constitute a qualifying approval, mapped to observed non-bot logins (`''` if unreadable, #13786). */
+  approvalConflictAuthors: ReadonlyMap<number, ReadonlySet<string>>;
   /** Subset of `conflictedIds` where at least one conflicting copy could constitute a qualifying approval (#13786). */
   approvalConflictedIds: ReadonlySet<number>;
 }
@@ -169,24 +169,25 @@ export async function readComments(client: GitHubClient, api: string, windows: r
     const limit = target === 'control' ? CONTROL_COMMENT_WINDOW : PR_COMMENT_WINDOW;
     for (const id of absentAcrossCompleteWindows(ws.map((w) => w.nodes), mergedList, limit)) {
       const prev = conflicts.get(id);
-      conflicts.set(id, { rank: Number.POSITIVE_INFINITY, identity: prev?.identity === true, approval: prev?.approval === true || (byId.has(id) && isUneditedApproval(byId.get(id)!)) });
+      const copy = byId.get(id);
+      conflicts.set(id, { rank: Number.POSITIVE_INFINITY, identity: prev?.identity === true, approval: prev?.approval === true || (copy !== undefined && isUneditedApproval(copy)), authors: new Set([...(prev?.authors ?? []), ...(copy && !isBotComment(copy) ? [copy.author?.login ?? ''] : [])]) });
     }
   }
   const covered = (target: number | 'control', at: Millis) => (viaRest.has(target) && at >= floorOf(target)) || (byTarget.get(target) ?? []).some((w) => covers(w, at));
   const fill = (target: number | 'control', nodes: ReadonlyArray<RawComment | null>) =>
     reconcileCommentWindows(nodes.filter(beforeTick), (byTarget.get(target) ?? []).map((w) => w.nodes.filter(beforeTick)), comments.get(target) ?? [], viaRest.get(target), floorOf(target), target === 'control' ? CONTROL_COMMENT_WINDOW : PR_COMMENT_WINDOW, maintainers);
-  const pickConflicts = (pred: (v: CommentConflict) => boolean) => new Set([...conflicts.entries()].flatMap(([id, v]) => (pred(v) ? [id] : [])));
-  return { comments, covered, capped, fill, conflictedIds: new Set(conflicts.keys()), identityConflictedIds: pickConflicts((v) => v.identity && v.approval), approvalConflictedIds: pickConflicts((v) => v.approval) };
+  const approvalConflictAuthors = new Map<number, ReadonlySet<string>>([...conflicts.entries()].flatMap(([id, v]) => (v.approval ? [[id, v.authors] as const] : [])));
+  return { comments, covered, capped, fill, conflictedIds: new Set(conflicts.keys()), approvalConflictAuthors, approvalConflictedIds: new Set(approvalConflictAuthors.keys()) };
 }
 
-type RefreshedPending =
-  | { kind: 'ok'; command: Command }
-  | { kind: 'gone' }
-  | { kind: 'unread'; command: PendingCommand };
+type RefreshedPending = { kind: 'ok'; command: Command } | { kind: 'gone' } | { kind: 'unread'; command: PendingCommand };
 
 /** Pending command about to apply, re-read as it stands now; preserves refreshed content when only permission/identity is unread (#13724, #13786). */
-async function refreshPending(client: GitHubClient, api: string, c: PendingCommand, read: CommentRead, ask: WriteAccess, unverified?: Set<number>): Promise<RefreshedPending> {
-  if (read.conflictedIds.has(c.commentId)) return { kind: 'unread', command: c };
+async function refreshPending(client: GitHubClient, api: string, c: PendingCommand, read: CommentRead, ask: WriteAccess, unverified?: Map<number, Set<string>>): Promise<RefreshedPending> {
+  if (read.conflictedIds.has(c.commentId)) {
+    if (unverified && read.approvalConflictedIds.has(c.commentId)) unverified.set(c.commentId, new Set([...(unverified.get(c.commentId) ?? []), c.author]));
+    return { kind: 'unread', command: c };
+  }
   const list = read.comments.get(c.target);
   let now: RawComment | null | 'unread' | undefined = list?.find((x) => x.databaseId === c.commentId);
   // A window with a missing-id comment cannot prove `c.commentId` was deleted, so fall back to `commentById` (#13786).
@@ -202,7 +203,7 @@ async function refreshPending(client: GitHubClient, api: string, c: PendingComma
       const { held: _held, heldAt: _heldAt, ...plain } = refreshed;
       return { kind: 'ok', command: { ...plain, author: '', authorCanWrite: false } };
     }
-    if (isUneditedApproval(now)) unverified?.add(c.commentId);
+    if (isUneditedApproval(now) && unverified) unverified.set(c.commentId, new Set([...(unverified.get(c.commentId) ?? []), c.author, author]));
     return { kind: 'unread', command: refreshed };
   }
   const writes = author ? await ask(author) : false;
@@ -254,7 +255,7 @@ export async function collectCommands(
   skewMs = 0,
   controlIssue = 0,
   retired: number[] = [],
-  unverified?: Set<number>,
+  unverified?: Map<number, Set<string>>,
   holdInfo?: ReadonlyMap<number, HoldLabelInfo>,
 ): Promise<Command[]> {
   const stored = cursor.pending ?? [];

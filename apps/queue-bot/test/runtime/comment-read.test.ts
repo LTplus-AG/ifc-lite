@@ -4020,5 +4020,110 @@ describe('comment-read hardening (#13786)', () => {
     const r6Merges = rr6.report.actions.filter((a) => a.kind === 'mergeEntry');
     expect([rr6.report.recovered, rr6.report.ok, r6Merges.length, r6Merges.every((a) => a.status === 'skipped'), hr6.gh.calls('GET', `${API}/pulls/2`).length, hr6.gh.calls('PUT', `${API}/pulls/1/merge`).length]).toEqual([true, true, 2, true, 1, 0]);
     expect((r6Store.data.get('ledger') as Record<string, unknown>)[`b-0006|1|${r6Pr1.headRefOid}|mergeEntry`]).toBeUndefined();
+
+    // Claude PRRT_kwDOQ3UF-87FoMZ3: filteredCount=150 with 100 oldest nodes and both pageInfo flags false is unproven (falls back to REST and expires release predating newer hold).
+    const oldest100 = [
+      ...Array.from({ length: 99 }, () => ({ __typename: 'LabeledEvent' as const, label: { name: 'queue' }, actor: { login: 'louistrue', __typename: 'User' } })),
+      { __typename: 'LabeledEvent' as const, id: 'H_OLD', createdAt: iso(NOW - 600_000), label: { name: 'queue:hold' }, actor: { login: 'louistrue', __typename: 'User' } },
+    ];
+    const hGap = harness();
+    scriptRepo(hGap.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: { filteredCount: 150, pageInfo: { hasPreviousPage: false, hasNextPage: false }, nodes: oldest100 }, comments: { nodes: [louis(1400, '/queue release', NOW - 120_000)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    hGap.gh.on('GET', `${API}/issues/1/events`, { status: 200, body: [{ event: 'labeled', label: { name: 'queue:hold' }, created_at: iso(NOW - 60_000) }] });
+    hGap.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 200, body: [] });
+    hGap.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    hGap.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const gapStore = new MemoryStorage();
+    gapStore.data.set('memory', emptyMemory());
+    gapStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const rGap = await runTick({ storage: gapStore, client: hGap.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    expect([rGap.report.ok, hGap.gh.calls('GET', `${API}/issues/1/events`).length, hGap.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 1, 0]);
+
+    // Genuine tail page (filteredCount=150, 100 nodes, hasPreviousPage:true, hasNextPage:false) still proves the tail without REST fallback.
+    const hTail = harness();
+    scriptRepo(hTail.gh, {
+      prs: [rawPr(1, { labels: withHoldLabels, timelineItems: { filteredCount: 150, pageInfo: { hasPreviousPage: true, hasNextPage: false }, nodes: oldest100 }, comments: { nodes: [louis(1401, '/queue release', NOW - 120_000)] } })],
+      queueEnabled: { status: 200, body: { name: 'QUEUE_ENABLED', value: 'true' } },
+    });
+    hTail.gh.on('DELETE', /\/issues\/1\/labels\//, { status: 200, body: [] });
+    hTail.gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+    hTail.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const tailStore = new MemoryStorage();
+    tailStore.data.set('memory', emptyMemory());
+    tailStore.data.set('cursor', { since: CURSOR.since, seen: [], readAt: READ_AT });
+    const rTail = await runTick({ storage: tailStore, client: hTail.client, repo: REPO, now: () => NOW, grokManagerEnabled: false, budget: 200 });
+    expect([rTail.report.ok, hTail.gh.calls('GET', `${API}/issues/1/events`).length, hTail.gh.calls('DELETE', /\/issues\/1\/labels\//).length]).toEqual([true, 0, 1]);
+
+    // Claude PRRT_kwDOQ3UF-87FoMco: duplicate snapshots disagreeing between two non-maintainer authors on a newer approval
+    // comment must NOT withdraw an earlier valid maintainer approval (while an outsider-vs-maintainer disagreement still blocks it).
+    for (const [secondAuthor, expectApproved] of [['outsider2', true], ['louistrue', false]] as const) {
+      for (const wfFiles of [[], ['.github/workflows/ci.yml']] as const) {
+        const hDup = harness();
+        const memDup = emptyMemory();
+        memDup.batches.push({ id: 'b-dup', ref: 'queue/main/b-dup', baseSha: MAIN_SHA, refSha: 'bd'.padEnd(40, '0'), status: 'testing', createdAt: NOW - 60_000, testingSince: NOW - 30_000, singleton: false, conflict: null, entries: [{ pr: 1, headSha: 'h1'.padEnd(40, '0'), tree: 't1'.padEnd(40, '0'), merged: false }] });
+        const validAppr = louis(1410, '/queue approve-workflows', NOW - 120_000);
+        const dupCopy1 = gql(1420, '/queue approve-workflows', NOW - 60_000, 'outsider1');
+        const dupCopy2 = gql(1420, '/queue approve-workflows', NOW - 60_000, secondAuthor);
+        const filesNode = { pageInfo: { hasNextPage: false }, nodes: wfFiles.map((path) => ({ path })) };
+        const prListing = rawPr(1, { headRefOid: 'h1'.padEnd(40, '0'), files: filesNode, comments: { nodes: [validAppr, dupCopy1] } });
+        const prAlias = rawPr(1, { headRefOid: 'h1'.padEnd(40, '0'), files: filesNode, comments: { nodes: [validAppr, dupCopy2] } });
+        scriptRepo(hDup.gh, { prs: [prListing], extras: { 1: prAlias }, writers: ['louistrue'] });
+        const rd = await read(hDup.client, CURSOR, memDup);
+        const prState = rd.world.prs.find((p) => p.number === 1);
+        expect([secondAuthor, wfFiles.length > 0, prState?.workflowApproval?.commentId ?? null, prState?.approvalUnread ?? false]).toEqual([
+          secondAuthor,
+          wfFiles.length > 0,
+          expectApproved ? 1410 : null,
+          !expectApproved,
+        ]);
+      }
+    }
+
+    // Astra R15: a pending maintainer approval (#1431) whose next-tick duplicate snapshots conflict as outsider-only (`eve1`/`eve2`)
+    // preserves the pending maintainer identity and still blocks #1430, whereas a pending outsider (`eve0`) -> `eve1`/`eve2` conflict does NOT withdraw #1430.
+    for (const [pendingAuthor, expectApproved] of [['louistrue', false], ['eve0', true]] as const) {
+      const h15 = harness();
+      const mem15 = emptyMemory();
+      mem15.batches.push({ id: 'b-r15', ref: 'queue/main/b-r15', baseSha: MAIN_SHA, refSha: 'b15'.padEnd(40, '0'), status: 'testing', createdAt: NOW - 60_000, testingSince: NOW - 30_000, singleton: false, conflict: null, entries: [{ pr: 1, headSha: 'h1'.padEnd(40, '0'), tree: 't1'.padEnd(40, '0'), merged: false }] });
+      const valid1430 = louis(1430, '/queue approve-workflows', NOW - 120_000);
+      const conflict1 = gql(1431, '/queue approve-workflows', NOW - 60_000, 'eve1');
+      const conflict2 = gql(1431, '/queue approve-workflows', NOW - 60_000, 'eve2');
+      const wfNodes = { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/ci.yml' }] };
+      const prL = rawPr(1, { headRefOid: 'h1'.padEnd(40, '0'), files: wfNodes, comments: { nodes: [valid1430, conflict1] } });
+      const prA = rawPr(1, { headRefOid: 'h1'.padEnd(40, '0'), files: wfNodes, comments: { nodes: [valid1430, conflict2] } });
+      scriptRepo(h15.gh, { prs: [prL], extras: { 1: prA }, writers: ['louistrue'] });
+      const pendingCursor: CommandCursor = {
+        ...CURSOR,
+        pending: [{ commentId: 1431, target: 1, author: pendingAuthor, authorCanWrite: false, body: '/queue approve-workflows', grokRun: null, createdAt: NOW - 60_000, held: true }],
+      };
+      const r15 = await read(h15.client, pendingCursor, mem15);
+      const pr15 = r15.world.prs.find((p) => p.number === 1);
+      expect([pendingAuthor, pr15?.workflowApproval?.commentId ?? null, pr15?.approvalUnread ?? false]).toEqual([
+        pendingAuthor,
+        expectApproved ? 1430 : null,
+        !expectApproved,
+      ]);
+    }
+
+    // Astra R16: pending outsider (`eve0`) must NOT mask a current maintainer body-only conflict (`louistrue` approval vs hold)
+    // or window-absence conflict (`louistrue` approval vs absent) on #1431 — both must still block #1430.
+    for (const aliasNodes of [[louis(1430, '/queue approve-workflows', NOW - 120_000), louis(1431, '/queue hold', NOW - 60_000)], [louis(1430, '/queue approve-workflows', NOW - 120_000)]] as const) {
+      const h16 = harness();
+      const mem16 = emptyMemory();
+      mem16.batches.push({ id: 'b-r16', ref: 'queue/main/b-r16', baseSha: MAIN_SHA, refSha: 'b16'.padEnd(40, '0'), status: 'testing', createdAt: NOW - 60_000, testingSince: NOW - 30_000, singleton: false, conflict: null, entries: [{ pr: 1, headSha: 'h1'.padEnd(40, '0'), tree: 't1'.padEnd(40, '0'), merged: false }] });
+      const wfNodes = { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/ci.yml' }] };
+      const prL = rawPr(1, { headRefOid: 'h1'.padEnd(40, '0'), files: wfNodes, comments: { nodes: [louis(1430, '/queue approve-workflows', NOW - 120_000), louis(1431, '/queue approve-workflows', NOW - 60_000)] } });
+      const prA = rawPr(1, { headRefOid: 'h1'.padEnd(40, '0'), files: wfNodes, comments: { nodes: [...aliasNodes] } });
+      scriptRepo(h16.gh, { prs: [prL], extras: { 1: prA }, writers: ['louistrue'] });
+      const pendingEve0: CommandCursor = {
+        ...CURSOR,
+        pending: [{ commentId: 1431, target: 1, author: 'eve0', authorCanWrite: false, body: '/queue approve-workflows', grokRun: null, createdAt: NOW - 60_000, held: true }],
+      };
+      const r16 = await read(h16.client, pendingEve0, mem16);
+      const pr16 = r16.world.prs.find((p) => p.number === 1);
+      expect([aliasNodes.length, pr16?.workflowApproval?.commentId ?? null, pr16?.approvalUnread ?? false]).toEqual([aliasNodes.length, null, true]);
+    }
   });
 });

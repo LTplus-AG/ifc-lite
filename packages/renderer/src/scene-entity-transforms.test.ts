@@ -111,6 +111,7 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
       color: [1, 1, 0, 1],
       uniformBuffer: makeBuf(),
       bindGroup: {} as unknown as GPUBindGroup,
+      transform: { m: new Float32Array(16) },
     });
 
     const revBefore = scene.getPickGeometryRevision();
@@ -291,7 +292,7 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
       if (swapped) return;
       swapped = true;
       scene.clearFlatGeometry();
-      scene.appendToBatches([makeMesh(71, [2, 0, 0, 3, 0, 0, 2, 1, 0])], device, pipeline);
+      scene.appendToBatches([makeMesh(71, [2, 0, 0, 3, 0, 0, 2, 1, 0], { color: [0.1, 0.2, 0.9, 1] })], device, pipeline);
     }), 2);
     scene.rebuildPendingBatches(device, pipeline);
     assert.equal(scene.getBatchedMeshes()[0]?.bounds?.min[0], 22); // model 0 already translated +10, mesh 71 at x=2, then +10 => 22

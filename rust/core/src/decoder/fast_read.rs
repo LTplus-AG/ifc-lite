@@ -139,8 +139,8 @@ impl<'a> EntityDecoder<'a> {
         }
         Some(self.cache.get(&entity_id).and_then(|entity| {
             let is_outer = entity.ifc_type == crate::IfcType::IfcFaceOuterBound;
-            let loop_id = entity.get_ref(0)?;
-            let orientation = match entity.get(1) {
+            let loop_id = entity.get_ref(crate::slot::IfcFaceBound::BOUND.index())?;
+            let orientation = match entity.get(crate::slot::IfcFaceBound::ORIENTATION.index()) {
                 Some(crate::AttributeValue::Enum(e)) => !e.eq_ignore_ascii_case("F"),
                 _ => true,
             };
@@ -194,15 +194,20 @@ pub(crate) fn parse_point_coordinates_end(
 pub(super) fn extract_point_tuple_entity(
     entity: &crate::DecodedEntity,
 ) -> Option<(f64, f64, f64)> {
-    let coords = entity.get(0)?.as_list()?;
-    let x = coords.first()?.as_float().filter(|v| v.is_finite())?;
-    let y = coords.get(1)?.as_float().filter(|v| v.is_finite())?;
-    match coords.len() {
-        2 => Some((x, y, 0.0)),
-        3 => {
-            let z = coords.get(2)?.as_float().filter(|v| v.is_finite())?;
-            Some((x, y, z))
-        }
+    // Type-agnostic fast probe (matches `StepRecord::point_at(0)` on both
+    // `IfcCartesianPoint.Coordinates` and `IfcDirection.DirectionRatios`).
+    let coords = entity.attributes.first()?.as_list()?;
+    match coords {
+        [x, y] => Some((
+            x.as_float().filter(|v| v.is_finite())?,
+            y.as_float().filter(|v| v.is_finite())?,
+            0.0,
+        )),
+        [x, y, z] => Some((
+            x.as_float().filter(|v| v.is_finite())?,
+            y.as_float().filter(|v| v.is_finite())?,
+            z.as_float().filter(|v| v.is_finite())?,
+        )),
         _ => None,
     }
 }
@@ -221,7 +226,9 @@ pub(super) fn extract_ref_list_entity(
     ids: &mut Vec<u32>,
 ) -> Option<()> {
     ids.clear();
-    let list = entity.get(0)?.as_list()?;
+    // Type-agnostic fast probe (matches `StepRecord::ref_list_at(0)` across
+    // `IfcPolyLoop`, `IfcFace`, `IfcConnectedFaceSet`, etc.).
+    let list = entity.attributes.first()?.as_list()?;
     if list.is_empty() {
         return None;
     }

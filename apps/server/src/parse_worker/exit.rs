@@ -5,7 +5,7 @@
 //! How a worker's exit status becomes the request's answer.
 
 use super::cap_alloc::EXIT_MEMORY_LIMIT;
-use super::child::EXIT_ABANDONED;
+use super::child::{EXIT_ABANDONED, EXIT_POOL_FAILED};
 use crate::error::ApiError;
 use std::process::ExitStatus;
 
@@ -16,6 +16,11 @@ pub(super) fn exit_error(status: ExitStatus, limit: u64, stopped: bool) -> Optio
     // Abandoned: it saw its input end. Clean only when the server ended it.
     if status.success() || (stopped && status.code() == Some(EXIT_ABANDONED)) {
         return None;
+    }
+    if status.code() == Some(EXIT_POOL_FAILED) {
+        return Some(ApiError::ParseWorkerDied(
+            "could not initialize the large-stack geometry thread pool".into(),
+        ));
     }
     if status.code() == Some(EXIT_MEMORY_LIMIT) {
         tracing::warn!(limit, "Parse worker passed its memory limit");
@@ -58,6 +63,10 @@ mod tests {
             matches!(over, Some(ApiError::ParseMemoryLimit { limit_mb: 300 })),
             "{over:?}"
         );
+        assert!(matches!(
+            exit_error(ExitStatus::from_raw(EXIT_POOL_FAILED << 8), MIB, false),
+            Some(ApiError::ParseWorkerDied(reason)) if reason.contains("geometry thread pool")
+        ));
         let killed = exit_error(ExitStatus::from_raw(9), MIB, true);
         assert!(
             matches!(killed, Some(ApiError::ParseWorkerDied(ref m)) if m.contains("signal 9")),

@@ -187,6 +187,31 @@ fn assert_still_serving(server: &mut Server, after: &str) {
     );
 }
 
+/// #13750: force the OS to refuse some of the 16 × 256 MiB stacks. Only the
+/// child gets the address-space limit. Keep stdin open through its exit so
+/// it cannot take the abandoned-job path instead.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_worker_without_its_large_stacks_exits_before_parsing() {
+    let mut worker = Command::new("bash")
+        .args(["-c", r#"ulimit -v 2097152 && exec "$1" --parse-worker"#, "worker"])
+        .arg(env!("CARGO_BIN_EXE_ifc-lite-server"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = worker.stdin.take().unwrap();
+    let job = br#"{"kind":"Json","query":"","cache_key":"","worker_threads":16,"initial_batch_size":1,"max_batch_size":1,"frame_bytes":8388608}"#;
+    let model = walls(1);
+    for bytes in [job.as_slice(), model.as_bytes()] {
+        input.write_all(&(bytes.len() as u64).to_le_bytes()).unwrap();
+        input.write_all(bytes).unwrap();
+    }
+    let output = worker.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(88), "{}", output.status);
+    assert!(output.stdout.is_empty(), "the worker emitted parse output");
+}
+
 #[test]
 fn a_parse_over_its_memory_limit_fails_alone_and_the_server_keeps_serving() {
     let mut server = start("full");

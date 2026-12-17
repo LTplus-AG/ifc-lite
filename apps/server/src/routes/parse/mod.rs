@@ -154,7 +154,9 @@ async fn charged_job(
         kind,
         query: raw_query.unwrap_or_default(),
         cache_key: cache_key.to_string(),
-        worker_threads: state.config.worker_threads,
+        // #13750: concurrent workers share the thread budget. Never pass
+        // zero, which would let Rayon choose a full machine-sized pool.
+        worker_threads: (state.config.worker_threads / state.config.max_concurrent_parses.max(1)).max(1),
         initial_batch_size: state.config.initial_batch_size,
         max_batch_size: state.config.max_batch_size,
         frame_bytes: crate::parse_worker::stream_limits(limit).frame_cut(),

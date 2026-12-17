@@ -1896,6 +1896,7 @@ dependencies = [
  "flate2",
  "futures",
  "hex",
+ "http-body",
  "ifc-lite-core",
  "ifc-lite-geometry",
  "ifc-lite-processing",

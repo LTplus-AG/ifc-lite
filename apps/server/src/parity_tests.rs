@@ -90,7 +90,7 @@ const BOUNDARY: &str = "ifclite900parityboundary";
 
 /// Build a `multipart/form-data` body with a single `file` field, returning the
 /// `(content_type, body_bytes)` pair.
-fn multipart_body(content: &[u8]) -> (String, Vec<u8>) {
+pub(crate) fn multipart_body(content: &[u8]) -> (String, Vec<u8>) {
     let mut body = Vec::new();
     body.extend_from_slice(
         format!(

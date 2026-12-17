@@ -12,7 +12,9 @@
 //! permits and response-specific encoders retained by that body.
 
 mod live;
+mod pipeline;
 pub(crate) use live::{Connection, LiveConnection};
+pub(crate) use pipeline::serialize;
 
 use axum::serve::Listener;
 use std::{
@@ -294,36 +296,95 @@ mod pipeline_tests {
         next.abort();
     }
 
-    /// #13752: a successful flush drains all completed tails and leaves a
-    /// still-open pipelined response responsible for its own next stall.
-    #[tokio::test(start_paused = true)]
-    async fn flush_hands_the_deadline_to_the_next_open_response() {
-        let (socket, _peer) = duplex(1);
+    /// #13752: a later parse cannot start its upload behind an ordinary
+    /// buffered tail, even after an intermediate flush and a partial write.
+    #[tokio::test]
+    async fn pipelined_upload_waits_for_the_previous_final_flush() {
+        use crate::parity_tests::{multipart_body, test_state, FIXTURE};
+        use axum::{body::Body, http::Request};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tower::ServiceExt;
+
+        let app = crate::build_router(test_state("pipeline-gate").await);
+        let (socket, mut peer) = duplex(1);
         let mut socket = WriteTimeoutIo::new(socket, None);
-        let connection = Some(Extension(ConnectInfo(socket.live.clone())));
-        let fills = [
-            tokio::spawn(std::future::pending::<()>()),
-            tokio::spawn(std::future::pending::<()>()),
-        ];
-        for fill in &fills {
-            let body = Arc::new(fill.abort_handle());
-            LiveConnection::bind(connection.clone(), &body);
-        }
-        let next = tokio::spawn(std::future::pending::<()>());
-        let next_body = Arc::new(next.abort_handle());
-        LiveConnection::bind(connection, &next_body);
+        let connection = ConnectInfo(socket.live.clone());
+        let first = Request::get("/api/v1/health")
+            .extension(connection.clone())
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(first).await.unwrap();
+        assert!(response.status().is_success());
         socket.write_all(b"a").await.unwrap();
         socket.flush().await.unwrap();
-        let result = timeout(Duration::from_secs(60), socket.write_all(b"b")).await;
-        assert_eq!(result.unwrap().unwrap_err().kind(), ErrorKind::TimedOut);
-        assert!(timeout(Duration::from_secs(1), next)
+        drop(response);
+
+        let (kind, bytes) = multipart_body(FIXTURE.as_bytes());
+        let started = Arc::new(AtomicBool::new(false));
+        let seen = started.clone();
+        let upload = Body::from_stream(futures::stream::once(async move {
+            seen.store(true, Ordering::SeqCst);
+            Ok::<_, std::convert::Infallible>(bytes)
+        }));
+        let request = Request::post("/api/v1/parse/stream")
+            .extension(connection)
+            .header("content-type", kind)
+            .body(upload)
+            .unwrap();
+        let second = app.oneshot(request);
+        tokio::pin!(second);
+        let tail = socket.write_all(b"b");
+        tokio::pin!(tail);
+        assert!(futures::poll!(&mut tail).is_pending());
+        assert!(futures::poll!(&mut second).is_pending());
+        assert!(
+            !started.load(Ordering::SeqCst),
+            "upload started before flush"
+        );
+        assert_eq!(peer.read_u8().await.unwrap(), b'a');
+        tail.await.unwrap();
+        assert!(futures::poll!(&mut second).is_pending());
+        assert!(!started.load(Ordering::SeqCst));
+        socket.flush().await.unwrap();
+        let response = timeout(Duration::from_secs(10), second)
             .await
-            .expect("next worker still running")
-            .unwrap_err()
-            .is_cancelled());
-        for fill in fills {
-            assert!(!fill.is_finished());
-            fill.abort();
-        }
+            .unwrap()
+            .unwrap();
+        assert!(response.status().is_success());
+        assert!(started.load(Ordering::SeqCst));
+    }
+
+    /// #13752: send two requests in one TCP write. The final flush of the
+    /// live response must release the next handler on the same connection.
+    #[tokio::test]
+    async fn hyper_drains_pipelined_live_and_health_responses_in_order() {
+        use crate::parity_tests::{multipart_body, test_state, FIXTURE};
+        use tokio::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let listener = super::WriteTimeoutListener::new(listener, Duration::ZERO);
+        let app = crate::build_router(test_state("pipeline-tcp").await)
+            .into_make_service_with_connect_info::<LiveConnection>();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let (kind, body) = multipart_body(FIXTURE.as_bytes());
+        let mut requests = format!(
+            "POST /api/v1/parse/stream HTTP/1.1\r\nHost: localhost\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        ).into_bytes();
+        requests.extend(body);
+        requests.extend_from_slice(
+            b"GET /api/v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client.write_all(&requests).await.unwrap();
+        let mut replies = String::new();
+        let result = timeout(Duration::from_secs(15), client.read_to_string(&mut replies)).await;
+        server.abort();
+        result.expect("pipelined connection stalled").unwrap();
+        let (live, health) = replies.rsplit_once("HTTP/1.1 200 OK").unwrap();
+        assert!(live.starts_with("HTTP/1.1 200 OK"));
+        assert!(live.contains("\"type\":\"complete\""));
+        assert!(health.contains("application/json"));
     }
 }

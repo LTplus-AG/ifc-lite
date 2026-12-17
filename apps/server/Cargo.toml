@@ -28,6 +28,7 @@ mimalloc = { workspace = true, optional = true }
 
 # Web framework
 axum = { version = "0.8", features = ["multipart", "tokio"] }
+http-body = "1"
 tower = "0.5"
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "compression-gzip", "catch-panic"] }
 

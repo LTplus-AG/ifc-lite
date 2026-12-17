@@ -14,7 +14,7 @@ replica.
 | `IFC_MEM_BUDGET_MB` | 70% of the tightest readable ceiling (cgroup, else physical RAM), else 0 | Total admitted bytes at once (models plus their parse limits); `0` is an explicit opt-out that disables the byte gate and the worker's cap |
 | `IFC_ADMISSION_QUEUE_DEPTH` | `2 * WORKER_THREADS` | Requests allowed to wait for a slot before immediate 503 |
 | `IFC_ADMISSION_QUEUE_TIMEOUT_SECS` | `5` | Longest a queued request waits before 503 |
-| `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress for this long; `0` disables |
+| `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection after this many seconds without socket write progress. `0` disables the idle timer. Live parse streams still enforce the rate limit below. |
 | `IFC_MEM_SHED_PCT` | `85` | RSS percentage of the budget above which new work is shed |
 | `IFC_METRICS_ENABLED` | off | Expose `GET /api/v1/metrics` (Prometheus text; behind the bearer token when one is set) |
 
@@ -120,11 +120,11 @@ This bound also applies with `IFC_STREAM_IDLE_TIMEOUT_SECS=0`. A shorter
 idle timeout still runs from the start of the blocked write. The rate
 bound covers the final buffered bytes until the socket flush succeeds,
 even if the worker has exited and the response body has ended. For
-pipelined HTTP/1 requests, the oldest unflushed live response keeps its
-remaining allowance and is the only worker targeted by a timeout. A
-successful flush retires completed responses, so a later keep-alive
-request cannot cancel an earlier background fill. Cache replays and
-other responses keep their usual idle timeout.
+pipelined HTTP/1 requests, the next handler waits for that flush before
+it can start a worker or acquire admission. Each response therefore has
+its own deadline. A later keep-alive request cannot cancel an earlier
+background fill. Cache replays and other responses keep their usual
+idle timeout.
 
 While the server turns a frame into an event it holds copies of it (the
 frame, the decoded meshes, the JSON or base64 event, the SSE line), measured

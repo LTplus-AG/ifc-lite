@@ -11,7 +11,6 @@ use super::WriteTimeoutListener;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::serve::IncomingStream;
 use axum::Extension;
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::task::AbortHandle;
@@ -19,11 +18,13 @@ use tokio::task::AbortHandle;
 const GRACE: Duration = Duration::from_secs(30);
 const BYTES_PER_SEC: usize = 8 * 1024;
 
-/// HTTP/1 writes responses in request order. Keep each binding until
-/// its final flush, even if a pipelined handler binds another worker
-/// while Hyper still has bytes buffered for the previous response.
+/// The HTTP/1 pipeline admits one handler through its final flush.
+/// The body may end while the child still owes the Parquet data model.
 #[derive(Default, Clone)]
-pub(crate) struct LiveConnection(Arc<Mutex<VecDeque<Rate>>>);
+pub(crate) struct LiveConnection {
+    rate: Arc<Mutex<Option<Rate>>>,
+    pub(super) pipeline: Arc<super::pipeline::Pipeline>,
+}
 
 struct Rate {
     body: Weak<AbortHandle>,
@@ -44,7 +45,9 @@ pub(crate) type Connection = Option<Extension<ConnectInfo<LiveConnection>>>;
 impl LiveConnection {
     pub(crate) fn bind(connection: Connection, task: &Arc<AbortHandle>) {
         if let Some(Extension(ConnectInfo(live))) = connection {
-            live.0.lock().unwrap().push_back(Rate {
+            // Never displace a pending tail, even for direct callers
+            // outside the router's per-connection serialization.
+            live.rate.lock().unwrap().get_or_insert_with(|| Rate {
                 body: Arc::downgrade(task),
                 worker: task.as_ref().clone(),
                 left: GRACE,
@@ -55,12 +58,12 @@ impl LiveConnection {
     pub(super) fn allowance(&self) -> Option<Duration> {
         // Hyper may still have bytes to write after both the worker and
         // body finish. Only a successful final flush retires the bound.
-        self.0.lock().unwrap().front().map(|rate| rate.left)
+        self.rate.lock().unwrap().as_ref().map(|rate| rate.left)
     }
 
     pub(super) fn progress(&self, blocked: Duration, bytes: usize) {
-        let mut live = self.0.lock().unwrap();
-        if let Some(rate) = live.front_mut() {
+        let mut live = self.rate.lock().unwrap();
+        if let Some(rate) = live.as_mut() {
             let credit = Duration::from_secs_f64(bytes as f64 / BYTES_PER_SEC as f64);
             rate.left = rate
                 .left
@@ -71,22 +74,22 @@ impl LiveConnection {
     }
 
     pub(super) fn flushed(&self) {
-        // One successful transport flush can cover multiple completed
-        // HTTP/1 responses. A still-open body keeps its own allowance.
-        let mut live = self.0.lock().unwrap();
-        while live
-            .front()
+        // A later keep-alive response must not cancel a background fill
+        // whose response has already drained successfully.
+        let mut live = self.rate.lock().unwrap();
+        if live
+            .as_ref()
             .is_some_and(|rate| rate.body.strong_count() == 0)
         {
-            live.pop_front();
+            *live = None;
         }
+        drop(live);
+        self.pipeline.flushed();
     }
 
     pub(super) fn abort(&self) {
-        // The socket is closing. Only the oldest unflushed response
-        // timed out. Later workers follow the normal disconnect path.
-        let mut live = std::mem::take(&mut *self.0.lock().unwrap());
-        if let Some(rate) = live.pop_front() {
+        let rate = self.rate.lock().unwrap().take();
+        if let Some(rate) = rate {
             if !rate.worker.is_finished() {
                 tracing::warn!("Closing slow parse stream and stopping its worker");
                 rate.worker.abort();

@@ -44,7 +44,7 @@
  */
 
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
-import type { FrameRecord } from './frame-probe.js';
+import type { FrameProbeHandle, FrameRecord } from './frame-probe.js';
 import { FRAME_BUDGET_MS, type DrivenFrame } from './frame-stats.js';
 import type { CdpInput } from './frame-scenarios.js';
 
@@ -160,11 +160,11 @@ export class BeginFrameDriver {
     return tracked;
   }
 
-  private take(): Promise<FrameRecord[]> {
+  private take() {
     return this.page.evaluate(() => {
-      const probe = (globalThis as unknown as { __ifc_lite_frame_probe__?: { take(): FrameRecord[] } }).__ifc_lite_frame_probe__;
+      const probe = (globalThis as { __ifc_lite_frame_probe__?: FrameProbeHandle }).__ifc_lite_frame_probe__;
       if (!probe) throw new Error('frame probe not installed');
-      return probe.take();
+      return { records: probe.take(), pendingWork: probe.hasPendingWork() };
     });
   }
 
@@ -197,7 +197,7 @@ export class BeginFrameDriver {
     let idle = 0, spent = 0;
     while (idle < idleFrames && spent < maxFrames) {
       for (let i = 0; i < 10; i++, spent++) await this.frame();
-      idle = (await this.take()).some((record) => record.presents > 0) ? 0 : idle + 10;
+      idle = (await this.take()).records.some((record) => record.presents > 0) ? 0 : idle + 10;
     }
     if (idle < idleFrames) throw new Error(`viewer did not go idle within ${maxFrames} frames`);
     return spent;
@@ -218,9 +218,9 @@ export class BeginFrameDriver {
     const bySlot = new Map<number, FrameRecord>();
     // Join on the slot both sides share: rAF ts + offset lies on the t0 + k * 8.333 grid.
     const collect = async () => {
-      const records = await this.take();
+      const { records, pendingWork } = await this.take();
       for (const record of records) bySlot.set(Math.round((record.ts + offset - this.t0) / FRAME_BUDGET_MS), record);
-      return records.length;
+      return { closed: records.length, pendingWork };
     };
     let settled = until === undefined;
     let lookahead: CdpFrame | undefined;
@@ -271,11 +271,15 @@ export class BeginFrameDriver {
         // Count skipped frames and advance one at a time until a record
         // closes, so a periodic callback cannot miss every batch end.
         lookahead = await this.frame();
-        while (await collect() === 0) {
+        let boundary = await collect();
+        while (boundary.closed === 0) {
           await step(); // retain the lookahead under the same frame cap
           lookahead = await this.frame();
+          boundary = await collect();
         }
-        if (idle()) break;
+        // The callback closing the previous record can itself render.
+        // Retain it in the next batch so its work is joined exactly once.
+        if (!boundary.pendingWork && idle()) break;
       }
       if (!lookahead) await this.frame(); // scripted scenario without idle settling
     } finally {

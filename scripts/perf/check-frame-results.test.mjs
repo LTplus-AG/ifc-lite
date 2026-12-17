@@ -10,12 +10,13 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createContext, runInContext } from 'node:vm';
 import { CRITERIA } from './frame-ratchet-evidence.mjs';
 
 const { FRAME_FIXTURES, FRAME_SCENARIOS, MAX_ATTEMPTS, requireFrameEvidence } = await tsImport('../../tests/benchmark/frames/frame-evidence.ts', import.meta.url);
 const { drivenFrameRows, uploadTrace, FRAME_BUDGET_MS, UPLOAD_BREAKDOWN_METRICS } = await tsImport('../../tests/benchmark/frames/frame-stats.ts', import.meta.url);
 const { gpuHealthFrom } = await tsImport('../../tests/benchmark/gpu-health.ts', import.meta.url);
-const { installFrameProbe, prepareFramePipelines, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
+const { installFrameProbe, frameProbeInitScript, prepareFramePipelines, FRAME_PROBE_GLOBAL } = await tsImport('../../tests/benchmark/frames/frame-probe.ts', import.meta.url);
 
 function evidence() {
   // Stated invariant: every fixture/scenario contains the full statistics
@@ -215,21 +216,37 @@ async function clockRig(t, replyDelays, present, timestampShift = 0, keepOpen = 
   t.mock.method(process.hrtime, 'bigint', () => BigInt(now * 1e6));
   const records = [];
   let issued = 0;
+  const callbacks = [];
+  const page = createContext({
+    performance: { now: () => now - 900 },
+    window: { addEventListener() {} }, document: { addEventListener() {} },
+    requestAnimationFrame: callback => callbacks.push(callback),
+    GPUCanvasContext: class { getCurrentTexture() {} },
+    GPUQueue: class { writeBuffer() {} },
+  });
+  if (keepOpen) runInContext(frameProbeInitScript({ workDone: false, traceUploads: true }), page);
+  else page[FRAME_PROBE_GLOBAL] = { take: () => records.splice(0), hasPendingWork: () => false };
   const cdp = {
     async send(method, params) {
       if (method === 'Performance.getMetrics') return { metrics: [] };
       if (method === 'HeadlessExperimental.beginFrame') {
         const rendered = present(issued++);
-        if (rendered !== null) records.push({ ts: params.frameTimeTicks - 900 + timestampShift, presents: Number(rendered) });
+        const ts = params.frameTimeTicks - 900 + timestampShift;
+        if (keepOpen && rendered !== null) {
+          page.requestAnimationFrame(() => {
+            if (rendered === true) new page.GPUCanvasContext().getCurrentTexture();
+            if (rendered) new page.GPUQueue().writeBuffer({}, 0, new Uint8Array(16));
+          });
+          callbacks.shift()(ts);
+        } else if (rendered !== null) records.push({ ts, presents: Number(rendered) });
         now += 25; // Three slots between issued frames.
       }
     },
   };
   const driver = await BeginFrameDriver.attach({ newCDPSession: async () => cdp }, {
     async evaluate(fn) {
-      if (!String(fn).includes('performance.now')) return records.splice(0, keepOpen ? records.length - 1 : records.length);
-      const sample = now - 900;
-      now += replyDelays.shift() ?? 0;
+      const sample = runInContext(`(${fn})()`, page);
+      if (typeof sample === 'number') now += replyDelays.shift() ?? 0;
       return sample;
     },
   });
@@ -283,6 +300,22 @@ test('#13694 a presentation on the last open frame restarts the full idle window
   assert.ok(frames.slice(40).every(frame => frame.page?.presents === 0));
   assert.equal(issued, 71, 'only the final closing frame is outside the recording');
 });
+
+for (const late of [true, 'upload-only']) {
+  test(`#13694 retain a closing callback with ${late === true ? 'a presentation' : 'only an upload'}`, async (t) => {
+    let issued = 0;
+    const driver = await clockRig(t, [1], i => {
+      issued++;
+      return i === 40 ? late : i === 0;
+    }, 0, true);
+    await driver.calibrate();
+    const frames = await driver.record({ settleIdleFrames: 30, maxFrames: 80 });
+    assert.deepEqual(uploadTrace(frames).writes.map(w => [w.frame, w.bytes]), [[0, 16], [40, 16]]);
+    assert.equal(frames[40].page.presents, Number(late === true));
+    if (late === true) assert.ok(frames.length - 41 >= 30);
+    assert.equal(issued, frames.length + 1);
+  });
+}
 
 for (const phase of [0, 1]) {
   test(`#13694 alternating rAF callbacks (phase ${phase}) can close the idle window`, async (t) => {

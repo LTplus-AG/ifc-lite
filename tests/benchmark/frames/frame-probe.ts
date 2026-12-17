@@ -91,6 +91,8 @@ export interface FrameRecord {
 export interface FrameProbeHandle {
   /** Drain and return every completed frame record since the last take(). */
   take(): FrameRecord[];
+  /** Presentations or GPU work still outside the drained records. */
+  hasPendingWork(): boolean;
   /** Whether the page saw a WebGPU device being requested with 'timestamp-query'. */
   timestampQueryRequested(): boolean;
   /** Start a new foreground admission interval after boot/settling (#6975). */
@@ -266,6 +268,8 @@ export function installFrameProbe(config: FrameProbeConfig): void {
       for (const frame of out) if (frame.workDoneMs !== null && frame.workDoneMs < 0) frame.workDoneMs = null;
       return out;
     },
+    hasPendingWork: () => Boolean(current?.presents || current?.uploads.writes || current?.submits ||
+      outside.uploads.writes || outside.submits),
     timestampQueryRequested: () => timestampQuery,
     beginForegroundGuard() {
       foregroundInterruptions = document.visibilityState === 'visible' && document.hasFocus() ? 0 : 1;

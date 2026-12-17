@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop readEntityPosition's collab-placement fallback so a recipient's IFCX store hides the move gizmo and mutationSlice.collab-gate.test.ts fails (#13379 mutationSlice split, layer 4).",
+  "key": "apps/viewer/src/store/slices/mutationSlice.placementActions.ts",
+  "mutation": "tests/evidence/cleanup-p07-mutation-slice-placement/collab-position.oracle.patch",
+  "test": "apps/viewer/src/store/slices/mutationSlice.collab-gate.test.ts"
+}

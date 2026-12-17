@@ -184,6 +184,7 @@ impl EntityDecoder<'_> {
         clear_point_cache: bool,
     ) {
         self.reconcile_cache_on_index_change(prev_index);
+        self.bump_derived_cache_revision();
         if clear_point_cache {
             self.point_cache.clear();
         }
@@ -208,7 +209,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.clear_derived_state();
-        self.cache_provenance = None;
+        self.clear_provenance_and_override_memos();
         std::mem::take(&mut self.cache)
     }
 
@@ -217,7 +218,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
-        self.cache_provenance = None;
+        self.clear_provenance_and_override_memos();
         self.point_cache.clear();
         self.placement_transform_cache.clear();
         self.linear_basis_cache.clear();
@@ -238,7 +239,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
-        self.cache_provenance = None;
+        self.clear_provenance_and_override_memos();
         self.clear_derived_state();
     }
 

@@ -1621,3 +1621,151 @@ fn lazy_build_index_invalidates_derived_memos_13690() {
         "lazy build_index must invalidate pre-index linear basis memo"
     );
 }
+
+/// Regression for #13690 (`PRRT_kwDOQ3UF-87Fm60U`): `grid_of_axis` must follow
+/// the decoder's active index (and injected overrides), detach on hash index
+/// replacement, and isolate shared `GridAxisIndex` memos across distinct hash
+/// indexes.
+#[test]
+fn grid_of_axis_follows_active_index_replacement_and_overrides_13690() {
+    const DUP_GRID: &str = concat!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n",
+        "#1=IFCGRIDAXIS('A',$,.T.);\n",
+        "#2=IFCGRIDAXIS('B',$,.T.);\n",
+        "#3=IFCGRIDAXIS('C',$,.T.);\n",
+        "#9=IFCGRID('g1',$,$,$,$,$,$,(#1),(),$);\n",
+        "#9=IFCGRID('g2',$,$,$,$,$,$,(),(#2),$);\n",
+        "ENDSEC;\nEND-ISO-10303-21;\n",
+    );
+    let mut scanner = EntityScanner::new(DUP_GRID.as_bytes());
+    let mut first_spans = EntityIndex::default();
+    let mut last_spans = EntityIndex::default();
+    while let Some((id, _, start, end)) = scanner.next_entity() {
+        first_spans.entry(id).or_insert((start, end));
+        last_spans.insert(id, (start, end));
+    }
+    let idx_first = Arc::new(first_spans);
+    let idx_last = Arc::new(last_spans);
+
+    // 1. Unindexed decoder follows last-occurrence-wins (matching decode_by_id).
+    let mut unindexed = EntityDecoder::new(DUP_GRID);
+    assert_eq!(unindexed.grid_of_axis(1), None);
+    assert_eq!(unindexed.grid_of_axis(2), Some(9));
+
+    // 2. Indexed decoder + `set_entity_index` replacement switches axis owners cleanly.
+    let mut dec = EntityDecoder::new(DUP_GRID);
+    dec.set_entity_index(Arc::clone(&idx_first));
+    assert_eq!(dec.grid_of_axis(1), Some(9));
+    assert_eq!(dec.grid_of_axis(2), None);
+    dec.set_entity_index(Arc::clone(&idx_last));
+    assert_eq!(dec.grid_of_axis(1), None);
+    assert_eq!(dec.grid_of_axis(2), Some(9));
+
+    // 3. Shared `GridAxisIndex` across two decoders with distinct hash indexes
+    // must not cross-contaminate in either warming order.
+    for warm_first in [true, false] {
+        let shared = Arc::new(crate::GridAxisIndex::default());
+        let mut d1 = EntityDecoder::new(DUP_GRID);
+        d1.set_entity_index(Arc::clone(&idx_first));
+        d1.set_grid_axis_index(Arc::clone(&shared));
+        let mut d2 = EntityDecoder::new(DUP_GRID);
+        d2.set_entity_index(Arc::clone(&idx_last));
+        d2.set_grid_axis_index(Arc::clone(&shared));
+        if warm_first {
+            assert_eq!(d1.grid_of_axis(1), Some(9));
+            assert_eq!(d1.grid_of_axis(2), None);
+            assert_eq!(d2.grid_of_axis(1), None);
+            assert_eq!(d2.grid_of_axis(2), Some(9));
+        } else {
+            assert_eq!(d2.grid_of_axis(2), Some(9));
+            assert_eq!(d2.grid_of_axis(1), None);
+            assert_eq!(d1.grid_of_axis(1), Some(9));
+            assert_eq!(d1.grid_of_axis(2), None);
+        }
+    }
+
+    // 3b. Empty shared `GridAxisIndex` attached to both an unindexed decoder
+    // and a first-occurrence indexed decoder must isolate both warming orders.
+    for warm_unindexed_first in [true, false] {
+        let shared = Arc::new(crate::GridAxisIndex::default());
+        let mut unidx = EntityDecoder::new(DUP_GRID);
+        unidx.set_grid_axis_index(Arc::clone(&shared));
+        let mut first = EntityDecoder::new(DUP_GRID);
+        first.set_entity_index(Arc::clone(&idx_first));
+        first.set_grid_axis_index(Arc::clone(&shared));
+        if warm_unindexed_first {
+            assert_eq!(unidx.grid_of_axis(2), Some(9));
+            assert_eq!(unidx.grid_of_axis(1), None);
+            assert_eq!(first.grid_of_axis(1), Some(9));
+            assert_eq!(first.grid_of_axis(2), None);
+        } else {
+            assert_eq!(first.grid_of_axis(1), Some(9));
+            assert_eq!(first.grid_of_axis(2), None);
+            assert_eq!(unidx.grid_of_axis(2), Some(9));
+            assert_eq!(unidx.grid_of_axis(1), None);
+        }
+    }
+
+    // 3c. Late attachment of a shared `GridAxisIndex` warmed by a known indexed
+    // decoder must NOT bypass owner verification on a differently indexed decoder.
+    let late_shared = Arc::new(crate::GridAxisIndex::default());
+    let mut late_first = EntityDecoder::new(DUP_GRID);
+    late_first.set_entity_index(Arc::clone(&idx_first));
+    late_first.set_grid_axis_index(Arc::clone(&late_shared));
+    assert_eq!(late_first.grid_of_axis(1), Some(9));
+    assert_eq!(late_first.grid_of_axis(2), None);
+    let mut late_last = EntityDecoder::new(DUP_GRID);
+    late_last.set_entity_index(Arc::clone(&idx_last));
+    late_last.set_grid_axis_index(Arc::clone(&late_shared));
+    assert_eq!(late_last.grid_of_axis(1), None);
+    assert_eq!(late_last.grid_of_axis(2), Some(9));
+
+    // 3d. Late attachment of a shared `GridAxisIndex` warmed by an unindexed
+    // decoder must NOT override a custom hash index selecting an earlier #9.
+    let late_unidx_shared = Arc::new(crate::GridAxisIndex::default());
+    let mut late_unidx = EntityDecoder::new(DUP_GRID);
+    late_unidx.set_grid_axis_index(Arc::clone(&late_unidx_shared));
+    assert_eq!(late_unidx.grid_of_axis(2), Some(9));
+    assert_eq!(late_unidx.grid_of_axis(1), None);
+    let mut late_first_from_unidx = EntityDecoder::new(DUP_GRID);
+    late_first_from_unidx.set_entity_index(Arc::clone(&idx_first));
+    late_first_from_unidx.set_grid_axis_index(Arc::clone(&late_unidx_shared));
+    assert_eq!(late_first_from_unidx.grid_of_axis(1), Some(9));
+    assert_eq!(late_first_from_unidx.grid_of_axis(2), None);
+
+    // 4. Overwritten `IfcGrid` replaced by a non-grid entity is excluded.
+    const OVERWRITTEN_GRID: &str = concat!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n",
+        "#1=IFCGRIDAXIS('A',$,.T.);\n",
+        "#9=IFCGRID('g1',$,$,$,$,$,$,(#1),(),$);\n",
+        "#9=IFCWALL();\n",
+        "ENDSEC;\nEND-ISO-10303-21;\n",
+    );
+    let mut ov_unindexed = EntityDecoder::new(OVERWRITTEN_GRID);
+    assert_eq!(ov_unindexed.grid_of_axis(1), None);
+    let mut ov_indexed = EntityDecoder::with_index(
+        OVERWRITTEN_GRID,
+        crate::build_entity_index(OVERWRITTEN_GRID),
+    );
+    assert_eq!(ov_indexed.grid_of_axis(1), None);
+
+    // 5. Injected override for #9 governs `grid_of_axis` without polluting shared index.
+    let mut donor = EntityDecoder::new("#9=IFCGRID('g3',$,$,$,$,$,$,(#3),(),$);");
+    let override_grid = Arc::new(donor.decode_by_id(9).unwrap());
+    let mut overrides = FxHashMap::default();
+    overrides.insert(9, override_grid);
+
+    let shared = Arc::new(crate::GridAxisIndex::default());
+    let mut clean = EntityDecoder::new(DUP_GRID);
+    clean.set_entity_index(Arc::clone(&idx_last));
+    clean.set_grid_axis_index(Arc::clone(&shared));
+    let mut with_override = EntityDecoder::new(DUP_GRID);
+    with_override.set_entity_index(Arc::clone(&idx_last));
+    with_override.set_grid_axis_index(Arc::clone(&shared));
+    with_override.inject_shared_cache(&overrides);
+
+    assert_eq!(with_override.grid_of_axis(3), Some(9));
+    assert_eq!(with_override.grid_of_axis(2), None);
+    assert_eq!(clean.grid_of_axis(2), Some(9));
+    assert_eq!(clean.grid_of_axis(3), None);
+}

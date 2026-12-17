@@ -107,6 +107,7 @@ impl SourceBundle {
         }
         self.index.install(decoder);
         decoder.set_grid_axis_index(Arc::clone(&self.grid_axes));
+        decoder.trusted_prepopulated_grid_axis_index = false;
         decoder.source_bundle = Some(Arc::clone(self));
         decoder.cache_revision = 0;
         decoder.execution_owner.publish_cache_source(Some(self));
@@ -132,6 +133,7 @@ impl SourceBundle {
         let mut decoder = EntityDecoder::new(self.bytes.as_slice());
         self.index.install(&mut decoder);
         decoder.set_grid_axis_index(Arc::clone(&self.grid_axes));
+        decoder.trusted_prepopulated_grid_axis_index = false;
         decoder.source_bundle = Some(Arc::clone(self));
         decoder.cache_revision = 0;
         decoder.execution_owner.publish_cache_source(Some(self));

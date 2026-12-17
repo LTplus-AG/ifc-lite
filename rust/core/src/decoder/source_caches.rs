@@ -19,6 +19,8 @@ enum CacheEntryOrigin {
 pub struct SourceCache<T> {
     source: Option<Arc<SourceBundle>>,
     revision: u64,
+    derived_revision: u64,
+    index_owner: Option<super::schema_layout::SitePlacementOwner>,
     entries: FxHashMap<u32, T>,
     /// Per-entry provenance for `SourceCache<Arc<DecodedEntity>>` (empty for
     /// point/placement caches and unrevoked `SourceBundle` transfers whose
@@ -32,6 +34,8 @@ impl<T> Default for SourceCache<T> {
         Self {
             source: None,
             revision: 0,
+            derived_revision: 0,
+            index_owner: None,
             entries: Default::default(),
             origins: Default::default(),
         }
@@ -78,6 +82,7 @@ impl EntityDecoder<'_> {
     }
     pub(crate) fn can_bind_source(&self) -> bool {
         self.cache_revision == 0
+            && self.derived_cache_revision == 0
             && self.cache.is_empty()
             && self.cache_provenance.is_none()
             && self.point_cache.is_empty()
@@ -111,17 +116,40 @@ impl EntityDecoder<'_> {
             _ => false,
         }
     }
+    fn accepts_derived_cache<T>(&self, cache: &SourceCache<T>) -> bool {
+        if cache.entries.is_empty()
+            && cache.source.is_none()
+            && cache.revision == 0
+            && cache.derived_revision == 0
+            && cache.index_owner.is_none()
+        {
+            return true;
+        }
+        if !self.accepts_cache(cache) || self.derived_cache_revision != cache.derived_revision {
+            return false;
+        }
+        match (&cache.index_owner, self.entity_index.as_ref()) {
+            (Some(owner), Some(index)) => owner.matches(index),
+            (None, None) => true,
+            _ => false,
+        }
+    }
     pub fn take_source_point_cache(&mut self) -> SourceCache<(f64, f64, f64)> {
         SourceCache {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
+            derived_revision: self.derived_cache_revision,
+            index_owner: self
+                .entity_index
+                .as_ref()
+                .map(super::schema_layout::SitePlacementOwner::from_store),
             entries: self.take_point_cache(),
             origins: Default::default(),
         }
     }
     /// False leaves this decoder unchanged; the foreign cache is not installed.
     pub fn set_source_point_cache(&mut self, cache: SourceCache<(f64, f64, f64)>) -> bool {
-        if !self.accepts_cache(&cache) {
+        if !self.accepts_derived_cache(&cache) {
             return false;
         }
         self.execution_owner.cache_changed();
@@ -133,6 +161,11 @@ impl EntityDecoder<'_> {
         SourceCache {
             source: self.source_bundle.clone(),
             revision: self.cache_revision,
+            derived_revision: self.derived_cache_revision,
+            index_owner: self
+                .entity_index
+                .as_ref()
+                .map(super::schema_layout::SitePlacementOwner::from_store),
             entries: self.take_placement_transform_cache(),
             origins: Default::default(),
         }
@@ -140,7 +173,7 @@ impl EntityDecoder<'_> {
     /// The memo writer retains its documented canonical-transform precondition;
     /// this checks transfer provenance, not the correctness of extension code.
     pub fn set_source_placement_cache(&mut self, cache: SourceCache<[f64; 16]>) -> bool {
-        if !self.accepts_cache(&cache) {
+        if !self.accepts_derived_cache(&cache) {
             return false;
         }
         self.execution_owner.cache_changed();
@@ -148,6 +181,45 @@ impl EntityDecoder<'_> {
         self.placement_transform_cache = cache.entries;
         true
     }
+    /// Advance the derived-memo epoch so previously detached point/placement
+    /// `SourceCache`s cannot be reinstalled after overrides, index selection,
+    /// or unit scales change (`#13690`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn bump_derived_cache_revision(&mut self) {
+        static NEXT_DERIVED: AtomicU64 = AtomicU64::new(1);
+        self.derived_cache_revision = NEXT_DERIVED
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .expect("decoder derived cache revision exhausted");
+    }
+
+    /// Clear derived memos that depend on entity values returned by
+    /// `decode_by_id` whenever spanless overrides are installed or removed
+    /// (`#13690`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn clear_override_invalidated_memos(&mut self) {
+        self.bump_derived_cache_revision();
+        self.point_cache.clear();
+        self.placement_transform_cache.clear();
+        self.linear_basis_cache.clear();
+        self.length_unit_scale_cache = None;
+        self.plane_angle_to_radians_cache = None;
+        self.project_id_cache = None;
+        self.uniform_precision_cache = Default::default();
+        self.styled_item_index = std::sync::OnceLock::new();
+    }
+
+    /// Drop cache provenance, clearing override-derived memos if any spanless
+    /// overrides were active (`#13690`).
+    #[inline]
+    pub(crate) fn clear_provenance_and_override_memos(&mut self) {
+        if self.has_injected_overrides() {
+            self.clear_override_invalidated_memos();
+        }
+        self.cache_provenance = None;
+    }
+
     pub fn drain_source_cache(&mut self) -> SourceCache<Arc<DecodedEntity>> {
         let source = self.source_bundle.clone();
         let revision = self.cache_revision;
@@ -176,6 +248,8 @@ impl EntityDecoder<'_> {
         SourceCache {
             source,
             revision,
+            derived_revision: 0,
+            index_owner: None,
             entries: self.drain_cache(),
             origins,
         }
@@ -203,6 +277,7 @@ impl EntityDecoder<'_> {
             }
             return true;
         }
+        let mut imported_override = false;
         for (&id, entity) in &cache.entries {
             match cache.origins.get(&id) {
                 Some(CacheEntryOrigin::Span(start, end, bytes)) => {
@@ -236,6 +311,7 @@ impl EntityDecoder<'_> {
                 Some(CacheEntryOrigin::Override) => {
                     // Genuinely spanless override (installed via `inject_shared_cache`
                     // on the donor): preserve spanless authority on the receiver.
+                    imported_override = true;
                     self.cache.insert(id, Arc::clone(entity));
                     let prov = self.cache_provenance.get_or_insert_with(Default::default);
                     prov.injected_ids.insert(id);
@@ -245,6 +321,12 @@ impl EntityDecoder<'_> {
                 }
                 None => {}
             }
+        }
+        if imported_override {
+            if self.source_bundle.is_none() {
+                self.cache_revision = self.cache_revision.max(1);
+            }
+            self.clear_override_invalidated_memos();
         }
         true
     }

@@ -93,6 +93,7 @@ pub struct EntityDecoder<'a> {
     pub(crate) content: &'a [u8],
     pub(crate) source_bundle: Option<Arc<crate::SourceBundle>>,
     pub(crate) cache_revision: u64,
+    pub(crate) derived_cache_revision: u64,
     /// Cache of decoded entities (entity_id -> `Arc<DecodedEntity>`)
     /// Using Arc avoids expensive clones on cache hits and allows zero-copy `drain_cache`.
     cache: FxHashMap<u32, Arc<DecodedEntity>>,
@@ -156,6 +157,7 @@ pub struct EntityDecoder<'a> {
     /// Declared `FILE_SCHEMA`, resolved on first use (see `schema_layout`).
     schema_version_cache: Option<Option<crate::generated::schema_registry::SchemaVersion>>,
     grid_axis_index: Arc<GridAxisIndex>,
+    pub(crate) trusted_prepopulated_grid_axis_index: bool,
     /// Input admission (#7678): `false` (the default) reads a record that
     /// holds a REAL `f64` cannot represent as before, the literal as a signed
     /// infinity, which every data-model reader relies on; `true` (geometry
@@ -181,6 +183,7 @@ impl<'a> EntityDecoder<'a> {
             content,
             source_bundle: None,
             cache_revision: 0,
+            derived_cache_revision: 0,
             cache: FxHashMap::default(),
             cache_provenance: None,
             entity_index: None,
@@ -200,6 +203,7 @@ impl<'a> EntityDecoder<'a> {
             styled_item_index: std::sync::OnceLock::new(),
             schema_version_cache: None,
             grid_axis_index: Arc::default(),
+            trusted_prepopulated_grid_axis_index: false,
             strict_reals: false,
             refused_records: std::sync::Mutex::default(),
         }

@@ -90,6 +90,7 @@ impl EntityDecoder<'_> {
             || self.plane_angle_to_radians_cache != Some(plane_angle_to_radians)
         {
             // Length scale controls sample density and angles shape the curve.
+            self.bump_derived_cache_revision();
             self.linear_basis_cache.clear();
             // World transforms can include a sampled linear placement.
             self.placement_transform_cache.clear();
@@ -159,6 +160,7 @@ impl EntityDecoder<'_> {
         if shared.is_empty() {
             return;
         }
+        self.clear_override_invalidated_memos();
         self.cache.reserve(shared.len());
         let prov = self.cache_provenance.get_or_insert_with(Default::default);
         prov.injected_ids.reserve(shared.len());

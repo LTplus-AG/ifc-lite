@@ -74,8 +74,16 @@ impl EntityDecoder<'_> {
             if edges > 1_000_000 {
                 return Err("StyledItem inverse lookup edge budget exceeded".into());
             }
-            let styled = self
-                .decode_at_uncached(start, end)
+            // Lossless whatever this decoder's mode: the index is shared by
+            // every decoder of the source, so a strict builder refusing an
+            // unrepresentable REAL elsewhere in the record (`Name`) cached
+            // that failure for lossless readers too, and counted a refusal
+            // later strict readers never replayed. Only `Item` is read here;
+            // the style itself is admitted where it is decoded.
+            let (styled_id, ifc_type, tokens) = self
+                .parse_at(start, end, "styled_item_ids")
+                .map_err(|e| e.to_string())?;
+            let (styled, _) = Self::admit_tokens(false, &self.refused_records, styled_id, ifc_type, &tokens)
                 .map_err(|e| e.to_string())?;
             let Some(item) = styled.attr(crate::slot::IfcStyledItem::ITEM) else {
                 return Err("StyledItem missing Item".into());
@@ -175,6 +183,30 @@ mod tests {
             assert_eq!(decoder.styled_item_ids(10).unwrap(), &[1], "keyword {keyword}");
             assert_eq!(decoder.styled_item_ids(11).unwrap(), &[2], "keyword {keyword}");
             assert!(decoder.styled_item_ids(12).unwrap().is_empty(), "keyword {keyword}");
+        }
+    }
+
+    /// The source-shared index must not depend on which decoder builds it.
+    /// A strict decoder refused `#2` for its unrepresentable `Name` and cached
+    /// that refusal as the index for every later decoder, lossless ones
+    /// included; a lossless builder first gave strict decoders the index.
+    #[test]
+    fn styled_lookup_is_the_same_whichever_mode_builds_the_shared_index() {
+        let source = "#1=IFCSTYLEDITEM(#10,(#20),$);#2=IFCSTYLEDITEM(#11,(#21),1.E400);";
+        for strict_first in [true, false] {
+            let index = Arc::new(ColumnarEntityIndex::from_scan(source.as_bytes()).unwrap());
+            let strict = || EntityDecoder::with_arc_columnar_index(source, index.clone()).with_strict_reals();
+            let lossless = || EntityDecoder::with_arc_columnar_index(source, index.clone());
+            let (mut first, mut second) = if strict_first { (strict(), lossless()) } else { (lossless(), strict()) };
+            for decoder in [&mut first, &mut second] {
+                assert_eq!(decoder.styled_item_ids(11).unwrap(), &[2], "strict first: {strict_first}");
+                assert_eq!(decoder.styled_item_ids(10).unwrap(), &[1], "strict first: {strict_first}");
+                assert_eq!(decoder.refused_records(), 0, "the lookup admits nothing");
+            }
+            // The style record itself is still refused where it is decoded.
+            let mut strict = strict();
+            assert!(matches!(strict.decode_by_id(2), Err(crate::Error::UnrepresentableReal(2))));
+            assert_eq!(strict.refused_records(), 1);
         }
     }
 

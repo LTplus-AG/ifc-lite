@@ -15,7 +15,17 @@ impl EntityDecoder<'_> {
     /// geometry cache probe must not scan the project or diagnose a unit
     /// that the selected processor would never have read.
     pub fn cached_unit_scales(&self) -> Option<(f64, f64)> {
-        Some((self.length_unit_scale_cache?, self.plane_angle_to_radians_cache?))
+        Some((self.cached_length_unit_scale()?, self.plane_angle_to_radians_cache?))
+    }
+
+    /// The cached length scale when it still answers for this decoder's mode:
+    /// a seeded one always does; a resolved one only under the `strict_reals`
+    /// mode it was resolved in, since a lossless read keeps an unusable
+    /// factor's value that a strict one replaces with a counted refusal.
+    #[inline]
+    fn cached_length_unit_scale(&self) -> Option<f64> {
+        self.length_unit_scale_cache
+            .filter(|_| self.unit_scales_seeded || self.length_unit_scale_strict == self.strict_reals)
     }
 
     /// Multiplier that converts file plane-angle units to radians.
@@ -52,7 +62,7 @@ impl EntityDecoder<'_> {
     /// e.g. a curve-tessellation chord-deviation budget that stays constant in
     /// millimetres whether the file is authored in mm or m.
     pub fn length_unit_scale(&mut self) -> f64 {
-        if let Some(cached) = self.length_unit_scale_cache {
+        if let Some(cached) = self.cached_length_unit_scale() {
             return cached;
         }
 
@@ -73,6 +83,7 @@ impl EntityDecoder<'_> {
             _ => 1.0,
         };
         self.length_unit_scale_cache = Some(scale);
+        self.length_unit_scale_strict = self.strict_reals;
         scale
     }
 

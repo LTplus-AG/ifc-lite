@@ -161,8 +161,12 @@ impl GeoRefExtractor {
         // Neither a parsed operation nor a declared CRS: try the IFC2X3
         // property set fallback, then the legacy IfcSite lat/long fallback
         // (TS parity, #4695). A refused operation left `georef` untouched, so
-        // it counts as no operation here.
+        // it counts as no operation here. A fallback answers with its own
+        // provenance: the WKT and MapUnit reading of a CRS that declared
+        // nothing (a blank Name) do not describe the ePSet's CRS or the
+        // site's `EPSG:4326`, and the TS twin's fallbacks carry neither.
         if !georef.has_georef() {
+            let mut details = GeoReferenceDetails::default();
             let pset = if property_sets {
                 Self::extract_from_pset(decoder, entity_types, &mut details.well_known_text)?
             } else {
@@ -244,12 +248,16 @@ impl GeoRefExtractor {
         if let Some(h) = entity.real_at(slot::IfcMapConversion::ORTHOGONAL_HEIGHT) {
             georef.orthogonal_height = h;
         }
-        // Index 5: XAxisAbscissa (optional)
-        if let Some(xa) = entity.real_at(slot::IfcMapConversion::X_AXIS_ABSCISSA) {
+        // Index 5..6: XAxisAbscissa/XAxisOrdinate (optional), a direction
+        // only as a pair. One alone is no rotation, as in the TS twin
+        // (`computeTransformMatrix`): defaulting the other turned a lone
+        // abscissa of `-1.` into a 180° turn and a lone ordinate into a
+        // rotation of `atan(ordinate)`.
+        if let (Some(xa), Some(xo)) = (
+            entity.real_at(slot::IfcMapConversion::X_AXIS_ABSCISSA),
+            entity.real_at(slot::IfcMapConversion::X_AXIS_ORDINATE),
+        ) {
             georef.x_axis_abscissa = xa;
-        }
-        // Index 6: XAxisOrdinate (optional)
-        if let Some(xo) = entity.real_at(slot::IfcMapConversion::X_AXIS_ORDINATE) {
             georef.x_axis_ordinate = xo;
         }
         // Index 7: Scale (optional, default 1.0)

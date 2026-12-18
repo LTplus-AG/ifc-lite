@@ -16,10 +16,13 @@
  * write (it uses the terrain-clamped bridge origin).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { sunPosition, sunTimes, azimuthAltitudeToEnu } from '@ifc-lite/solar';
+import { sunPosition, azimuthAltitudeToEnu } from '@ifc-lite/solar';
+import { siteTimeZone, useSolarLocation } from './useSolarLocation';
+import { solarEvents } from '@/lib/solar-events';
+import { studyClock } from '@/lib/solar-time';
 import { useViewerStore } from '@/store';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
@@ -43,7 +46,7 @@ interface SiteOrigin {
 export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void {
   const solarEnabled = useViewerStore((s) => s.solarEnabled);
   const solarDateMs = useViewerStore((s) => s.solarDateMs);
-  const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
+  const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled && s.cesiumAvailable);
   const setSolarSunDirection = useViewerStore((s) => s.setSolarSunDirection);
   const setSolarSunInfo = useViewerStore((s) => s.setSolarSunInfo);
 
@@ -59,13 +62,20 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const projectedCRS = georef?.projectedCRS;
   const coordinateInfo = georef?.coordinateInfo;
   const lengthUnitScale = georef?.lengthUnitScale ?? 1;
-  const origin = solarEnabled && mapConversion && projectedCRS
+  const projected = solarEnabled && mapConversion && projectedCRS
     && originState?.mapConversion === mapConversion
     && originState.projectedCRS === projectedCRS
     && originState.coordinateInfo === coordinateInfo
     && originState.lengthUnitScale === lengthUnitScale
     ? originState.origin
     : null;
+
+  const { site, anchor } = useSolarLocation(solarEnabled && !projected && !cesiumEnabled);
+  const origin = projected ?? site;
+  const previousAnchor = useRef(anchor);
+  const solarClockMode = useViewerStore(s => s.solarClockMode);
+  const solarTimeZone = useMemo(() => origin ? siteTimeZone(origin.latitude, origin.longitude) : null, [origin]);
+  const solarTimeZoneOverride = useViewerStore(s => s.solarTimeZoneOverride);
 
   // Map-absolute geometry (#2526): `computeCesiumModelOrigin` neutralises the
   // conversion internally, so the sun rotation below must read the SAME
@@ -107,7 +117,8 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
               : null,
           });
         }
-      } catch {
+      } catch (error) {
+        console.warn('[Sun study] Unable to project site', error);
         if (!cancelled) {
           setOriginState({ mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, origin: null });
         }
@@ -116,10 +127,24 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     return () => { cancelled = true; };
   }, [solarEnabled, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
 
+  const events = useRef<{ key: string; times: ReturnType<typeof solarEvents> } | null>(null);
+
   // Publish the viewer-space sun direction for the studied instant.
   useEffect(() => {
+    const state = useViewerStore.getState();
+    const previous = previousAnchor.current;
+    previousAnchor.current = anchor;
+    // Loading the first IFC store hydrates the existing anchor. A different
+    // model ID or replacement of an existing store changes the site identity.
+    if (previous.id !== anchor.id || (previous.store != null && previous.store !== anchor.store)) {
+      state.setSolarManualSite(null);
+      state.setSolarTimeZoneOverride(null);
+      if (state.solarManualSite || state.solarTimeZoneOverride) return;
+    }
+    if (state.solarTimeZone !== solarTimeZone) state.setSolarTimeZone(solarTimeZone);
     if (!solarEnabled || !origin) {
       setSolarSunDirection(null);
+      if (!cesiumEnabled) setSolarSunInfo(null);
       return;
     }
     const date = new Date(solarDateMs);
@@ -127,28 +152,28 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     const enu = azimuthAltitudeToEnu(sp.azimuth, sp.altitude);
     setSolarSunDirection(enuToViewerDirection(
       enu,
-      effectiveConversion?.xAxisAbscissa ?? 1,
-      effectiveConversion?.xAxisOrdinate ?? 0,
-      origin.gamma,
+      projected ? effectiveConversion?.xAxisAbscissa ?? 1 : 1,
+      projected ? effectiveConversion?.xAxisOrdinate ?? 0 : 0,
+      projected?.gamma ?? (site?.north ?? 0) * Math.PI / 180,
     ));
 
     // Panel readout — only when CesiumOverlay isn't publishing it.
     if (!cesiumEnabled) {
-      const times = sunTimes(date, origin.latitude, origin.longitude);
-      setSolarSunInfo({
-        latitude: origin.latitude,
-        longitude: origin.longitude,
-        azimuth: sp.azimuth,
-        altitude: sp.altitude,
-        sunriseMs: times.sunrise ? times.sunrise.getTime() : null,
-        sunsetMs: times.sunset ? times.sunset.getTime() : null,
-        solarNoonMs: times.solarNoon.getTime(),
-      });
+      const { latitude, longitude } = origin;
+      const position = { latitude, longitude, siteNorth: site?.north, northAssumed: site?.northAssumed, azimuth: sp.azimuth, altitude: sp.altitude };
+      const clock = studyClock({ solarClockMode, solarTimeZone, solarTimeZoneOverride,
+        solarSunInfo: position });
+      const bounds = clock.bounds(solarDateMs);
+      const key = [latitude, longitude, ...bounds].join('/');
+      if (events.current?.key !== key) {
+        events.current = { key, times: solarEvents(solarDateMs, latitude, longitude, bounds) };
+      }
+      setSolarSunInfo({ ...position, ...events.current.times });
     }
   }, [
     solarEnabled,
     solarDateMs,
-    origin,
+    anchor, origin, projected, site, solarClockMode, solarTimeZone, solarTimeZoneOverride,
     cesiumEnabled,
     effectiveConversion?.xAxisAbscissa,
     effectiveConversion?.xAxisOrdinate,

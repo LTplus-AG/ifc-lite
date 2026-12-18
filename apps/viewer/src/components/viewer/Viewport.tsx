@@ -11,6 +11,7 @@ import { useAppearanceSourceGeometry } from './useAppearanceSourceGeometry.js';
 import { useCallback, useEffect, useEffectEvent, useRef, useState, useMemo } from 'react';
 import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
+import { studyShadowsEnabled } from '@/store/slices/solarSlice';
 import { useViewerStore } from '@/store';
 import { LIGHTING_PRESETS } from '@/lib/lighting-presets';
 import { isGeometryLoadStreaming } from '@/lib/pick-gating';
@@ -384,12 +385,11 @@ export function Viewport({
 
   // Sun cast shadows (#2670) — driven by the Environment panel. Standalone
   // WebGPU only: in world-context Cesium casts its own shadows, so pass null
-  // (the renderer then skips the depth pre-pass entirely).
-  const shadowsEnabled = useViewerStore((s) => s.envShadowsEnabled);
+  const shadowsEnabled = useViewerStore((s) => studyShadowsEnabled(s, realTime || s.envShadowsEnabled));
   const shadowSunAngle = useViewerStore((s) => s.envSunAngle);
   const shadowResolution = useViewerStore((s) => s.envShadowResolution);
   const sunShadows = useMemo<SunShadowSettings | null>(() => {
-    if (cesiumActive || (!realTime && !shadowsEnabled)) return null;
+    if (cesiumActive || !shadowsEnabled) return null;
     return { enabled: true, resolution: realTime && !shadowResolution ? (draft ? 1024 : 2048) : shadowResolution, sunAngleDeg: shadowSunAngle };
   }, [realTime, draft, cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
   const sunShadowsRef = useLatestRef(sunShadows);

@@ -90,7 +90,7 @@ it('commits a bSDD quantity once it parses and clears a property search', () => 
   type(quantity, '12.5');
   click(add);
   assert.deepEqual(added, [12.5]);
-  const search = ui.querySelector<HTMLInputElement>('[role="searchbox"]')!;
+  const search = ui.querySelector<HTMLInputElement>('input[type="search"]')!;
   type(search, 'area');
   assert.equal(search.value, 'area');
   click([...ui.querySelectorAll('button')].at(-1)!);

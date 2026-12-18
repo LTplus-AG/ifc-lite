@@ -94,3 +94,26 @@ fn issue_8042_ordered_sidecars_do_not_change_other_json_consumers() {
     let ordered = parse_ordered_json(r#"{"z":1,"a":{"b":2,"a":3},"z":4}"#).unwrap();
     assert_eq!(serialize_sidecar(&ordered), "{\n  \"z\": 4,\n  \"a\": {\n    \"b\": 2,\n    \"a\": 3\n  }\n}\n");
 }
+
+/// TS `pinnedModelMismatches` compares `keyProperty ?? ''` and prints
+/// `keyProperty ?? 'GlobalId'`: an empty key is the GlobalId default when
+/// compared, but is printed verbatim. Strings are the TS oracle's output.
+#[test]
+fn pinned_key_scheme_treats_empty_as_the_globalid_default_like_typescript() {
+    let identity = |hash: &str| ModelIdentity { hash: hash.into(), path: None };
+    let models = |key: Option<&str>| SidecarModels { base: identity("old"), head: identity("new"), key_property: key.map(Into::into) };
+    let check = |pinned, actual, expected: &[&str]| {
+        let problems: Vec<String> = pinned_model_mismatches(&models(pinned), &models(actual), "lineage").iter().map(ToString::to_string).collect();
+        assert_eq!(problems, expected, "{pinned:?} vs {actual:?}");
+    };
+    check(Some(""), None, &[]);
+    check(None, Some(""), &[]);
+    check(Some("Tag"), Some("Tag"), &[]);
+    check(None, Some("Tag"), &["key scheme does not match the lineage (lineage GlobalId, got Tag)"]);
+    check(Some(""), Some("Tag"), &["key scheme does not match the lineage (lineage , got Tag)"]);
+    check(Some("Tag"), None, &["key scheme does not match the lineage (lineage Tag, got GlobalId)"]);
+    let mut moved = models(None);
+    moved.head.hash = "other".into();
+    let problems: Vec<String> = pinned_model_mismatches(&models(Some("")), &moved, "identity map").iter().map(ToString::to_string).collect();
+    assert_eq!(problems, ["head model does not match the identity map (identity map new, got other)"]);
+}

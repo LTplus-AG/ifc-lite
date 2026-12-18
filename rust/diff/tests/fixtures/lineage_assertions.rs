@@ -19,7 +19,12 @@ pub fn assert_lineage(vector: &Value, core: &KeyDiff<'_, Value>, matches: &[Cont
         provenance.reasons.insert(pair[0].as_str().unwrap().into(), pair[1].as_str().unwrap().into());
     }
     for pair in vector["aliasRelations"].as_array().into_iter().flatten() {
-        provenance.relations.insert(pair[0].as_str().unwrap().into(), if pair[1] == "identity" { LineageRelation::Identity } else { LineageRelation::Replaced });
+        let relation = match pair[1].as_str() {
+            Some("identity") => LineageRelation::Identity,
+            Some("replaced") => LineageRelation::Replaced,
+            other => panic!("unknown alias relation {other:?} in case {}", vector["name"]),
+        };
+        provenance.relations.insert(pair[0].as_str().unwrap().into(), relation);
     }
     let lineage = lineage_of_diff(core, matches, splits, accepted, &provenance);
     let entries: Vec<_> = lineage.entries.iter().map(|e| {
@@ -42,4 +47,22 @@ pub fn assert_lineage(vector: &Value, core: &KeyDiff<'_, Value>, matches: &[Cont
         "conflicts":lineage_conflicts(&lineage.entries),"aliases":key_aliases_from_lineage(&lineage.entries),
         "identity":identity(identity_map_from_content_matches(matches)),"accepted":identity(identity_map_from_successors(accepted)),"rekey":rekey});
     assert_eq!(actual, vector["expectedLineage"], "lineage case {}", vector["name"]);
+}
+
+/// #8088 made sidecar dedup structural because a NUL-joined signature merges
+/// `("a\0b", "c")` with `("a", "b\0c")`. The successor identity map still joins
+/// with NUL, in Rust and in the TS oracle alike, and silently drops the second
+/// of two distinct accepted pairs.
+#[test]
+#[ignore = "identity_map_from_successors dedups on base+NUL+here, merging distinct pairs (TS oracle has the same defect)"]
+fn successor_identity_map_keeps_pairs_whose_nul_join_collides() {
+    use ifc_lite_diff::{model::EntityFingerprint, successor::SuccessorConfidence};
+    let entity = |key: &str| EntityFingerprint { key: key.into(), ifc_type: "IfcWall".into(), data_hash: "d".into(),
+        geometry_hash: None, aabb: None, volume: None, components: None, container: None, reference: () };
+    let rows = [entity("a\0b"), entity("c"), entity("a"), entity("b\0c")];
+    let claim = |base, head| SuccessorClaim { confidence: SuccessorConfidence::Position, base: &rows[base], head: &rows[head],
+        overlap: 0.0, distance: 0.0, agreeing_components: None, cross_class: false };
+    let entries = identity_map_from_successors(&[claim(0, 1), claim(2, 3)]);
+    let pairs: Vec<_> = entries.iter().map(|e| (e.base.to_string(), e.here.to_string())).collect();
+    assert_eq!(pairs, [("a\0b".to_owned(), "c".to_owned()), ("a".to_owned(), "b\0c".to_owned())]);
 }

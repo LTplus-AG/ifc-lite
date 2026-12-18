@@ -53,6 +53,24 @@ fn pr_8104_typed_maps_use_javascript_integer_index_key_order() {
 }
 
 #[test]
+fn pr_8104_duplicate_serialized_keys_resolve_like_json_parse() {
+    // serde_json writes every entry; JSON.parse and the host's defineProperty
+    // keep the first position and the last value. A document must carry the
+    // same object: its text form, and typed reads, agree with parsed JSON.
+    let pairs = Pairs(vec![("a", 1), ("b", 2), ("7", 3), ("a", 4), ("7", 5), ("c", 6)]);
+    let json = serde_json::to_string(&pairs).unwrap();
+    assert_eq!(json, r#"{"a":1,"b":2,"7":3,"a":4,"7":5,"c":6}"#);
+    let parsed = parse(&json);
+    assert_eq!(parsed, Value::Object(vec![("7".into(), Value::Number(5.0)), ("a".into(), Value::Number(4.0)),
+        ("b".into(), Value::Number(2.0)), ("c".into(), Value::Number(6.0))]));
+    let doc = to_document(&pairs).unwrap();
+    assert_eq!(parse(&serialize_sidecar(&doc)), parsed);
+    let expected = BTreeMap::from([("7".to_owned(), 5), ("a".to_owned(), 4), ("b".to_owned(), 2), ("c".to_owned(), 6)]);
+    assert_eq!(serde_json::from_str::<BTreeMap<String, i32>>(&json).unwrap(), expected);
+    assert_eq!(from_document::<BTreeMap<String, i32>>(doc).unwrap(), expected);
+}
+
+#[test]
 fn pr_8104_struct_fields_follow_the_same_key_order() {
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Renamed { name: i32, #[serde(rename = "10")] ten: i32, #[serde(rename = "2")] two: i32 }

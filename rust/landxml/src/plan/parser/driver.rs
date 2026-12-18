@@ -59,9 +59,10 @@ impl FamilyHandler for PlanHandler {
         if frame.target && self.active_depths.last().is_some_and(|open| *open == depth) {
             self.finish_active()?;
         }
-        if frame.target && &*frame.local == "CgPoints" {
-            let closing_scope = self.scope_stack.last().map(|(_, scope)| scope.clone());
-            self.scope_stack.retain(|(open, _)| *open != depth);
+        // Only a `CgPoints` that opened a scope closes one; any other target
+        // `CgPoints` leaves the active reference scope as it was.
+        if frame.target && &*frame.local == "CgPoints" && self.scope_stack.last().is_some_and(|(open, _)| *open == depth) {
+            let closing_scope = self.scope_stack.pop().map(|(_, scope)| scope);
             self.reference_scope = self.scope_stack.last().map(|(_, scope)| scope.clone()).or(closing_scope);
         }
         Ok(())
@@ -194,7 +195,11 @@ impl PlanHandler {
             self.capture = Some(Capture::Title { attributes: attributes.clone(), depth, text: String::new() });
             return Ok(true);
         }
-        if self.geometry.is_none() && local == "Location" && all_features(&frames[active_depth..depth.saturating_sub(1)]) {
+        if self.geometry.is_none()
+            && local == "Location"
+            && matches!(self.active.last(), Some(Active::Feature(_)))
+            && all_features(&frames[active_depth..depth.saturating_sub(1)])
+        {
             self.capture = Some(Capture::Point {
                 role: "__location".to_owned(),
                 depth,

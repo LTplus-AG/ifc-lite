@@ -294,7 +294,12 @@ if (process.argv[1] && process.argv[1].endsWith('scan-dirty-prs.mjs')) {
       // labelling the PRs it named, clearing the label from the rest -- must
       // be able to tell those apart, or a transient HTTP 502 reads as "no PR
       // is silent any more" and clears correct state.
-      process.exitCode = 2;
+      // Flush stderr then exit explicitly so a stalled sibling `gh` fetch from
+      // `Promise.all` cannot keep the failure path alive indefinitely (#14088).
+      if (process.stderr.writableEnded || process.stderr.destroyed) {
+        process.exit(2);
+      }
+      process.stderr.write('', () => process.exit(2));
     } else {
       throw err;
     }

@@ -359,30 +359,34 @@ function runPipedWithBackpressure(prs, { workflow = workflowFixture(), pauseMs =
     });
     let stdout = '';
     let stderr = '';
-    let paused = false;
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-      if (!paused) {
-        paused = true;
-        child.stdout.pause();
-        setTimeout(() => child.stdout.resume(), pauseMs);
-      }
-    });
+    // Delay attaching the stdout reader until the child saturates the OS pipe
+    // buffer across platforms before draining begins.
+    const timer = setTimeout(() => {
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+    }, pauseMs);
     child.stderr.on('data', (chunk) => {
       stderr += chunk;
     });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
   });
 }
 
-test('flushes >128 KiB piped stdout intact including trailing silent-prs= marker on exit 1 (#14088)', async () => {
-  const count = 400;
+test('flushes >256 KiB piped stdout intact including trailing silent-prs= marker on exit 1 (#14088)', async () => {
+  const count = 600;
   const prs = Array.from({ length: count }, (_, i) => ({
     number: 1000 + i,
-    title: `stacked PR #${1000 + i} ${'x'.repeat(400)}`,
+    title: `stacked PR #${1000 + i} ${'x'.repeat(500)}`,
     url: `https://github.com/LTplus-AG/ifc-lite/pull/${1000 + i}`,
     baseRefName: `feature/stack-${i}`,
     mergeable: 'CONFLICTING',
@@ -394,16 +398,16 @@ test('flushes >128 KiB piped stdout intact including trailing silent-prs= marker
 
   const { code, stdout, stderr } = await runPipedWithBackpressure(prs);
   assert.equal(code, 1, stderr);
-  assert.ok(Buffer.byteLength(stdout, 'utf8') > 128 * 1024, `expected >128 KiB stdout, got ${Buffer.byteLength(stdout, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(stdout, 'utf8') > 256 * 1024, `expected >256 KiB stdout, got ${Buffer.byteLength(stdout, 'utf8')} bytes`);
   const trailing = stdout.trimEnd().split('\n').at(-1);
   assert.equal(trailing, `silent-prs=${expectedNumbers}`);
 });
 
-test('flushes >128 KiB piped stdout intact including trailing silent-prs= marker on exit 0 (#14088)', async () => {
-  const count = 400;
+test('flushes >256 KiB piped stdout intact including trailing silent-prs= marker on exit 0 (#14088)', async () => {
+  const count = 600;
   const prs = Array.from({ length: count }, (_, i) => ({
     number: 2000 + i,
-    title: `advisory PR #${2000 + i} ${'y'.repeat(400)}`,
+    title: `advisory PR #${2000 + i} ${'y'.repeat(500)}`,
     url: `https://github.com/LTplus-AG/ifc-lite/pull/${2000 + i}`,
     baseRefName: 'main',
     mergeable: 'UNKNOWN',
@@ -414,7 +418,7 @@ test('flushes >128 KiB piped stdout intact including trailing silent-prs= marker
 
   const { code, stdout, stderr } = await runPipedWithBackpressure(prs);
   assert.equal(code, 0, stderr);
-  assert.ok(Buffer.byteLength(stdout, 'utf8') > 128 * 1024, `expected >128 KiB stdout, got ${Buffer.byteLength(stdout, 'utf8')} bytes`);
+  assert.ok(Buffer.byteLength(stdout, 'utf8') > 256 * 1024, `expected >256 KiB stdout, got ${Buffer.byteLength(stdout, 'utf8')} bytes`);
   const trailing = stdout.trimEnd().split('\n').at(-1);
   assert.equal(trailing, 'silent-prs=');
 });

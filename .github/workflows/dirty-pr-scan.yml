@@ -171,11 +171,11 @@ jobs:
           gh label create "$LABEL" --repo "$REPO" --color d93f0b \
             --description "No pull_request CI can run on this PR's current head (stacked base, or conflicted)." 2>/dev/null || true
 
-          named_line="$(grep -oE '^silent-prs=.*' "$RUNNER_TEMP/scan.log" | tail -1 || true)"
-          if [ -z "$named_line" ]; then
-            echo "::error::scan.log did not contain a trailing silent-prs= marker; refusing to clear $LABEL."
+          if ! matches="$(grep -oE '^silent-prs=.*' "$RUNNER_TEMP/scan.log")"; then
+            echo "::error::Failed to read silent-prs= marker from scan.log (missing or read error); refusing to clear $LABEL."
             exit 1
           fi
+          named_line="$(printf '%s\n' "$matches" | tail -1)"
           named="$(printf '%s\n' "$named_line" | cut -d= -f2 | tr ',' ' ')"
           echo "silent set: ${named:-<none>}"
 

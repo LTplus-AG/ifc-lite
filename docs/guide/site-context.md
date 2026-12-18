@@ -18,7 +18,7 @@ The **Site context** section of a model's Georeference panel (in the
 Information panel) loads the same layers around a georeferenced model. The
 **Site context** ribbon button and the **Load site context** palette command
 open that section; neither fetches anything. Pick a radius (100, 200, 300 or
-500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**) and
+500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**, **Vegetation**) and
 whether to **Drape aerial imagery**, then choose **Load site context**.
 Requests go from the browser straight to geo.admin.ch, only on that click.
 Each layer arrives as its own federated model that the hierarchy can hide like
@@ -108,11 +108,76 @@ ifc-lite site-context --egrid CH294676423526 --radius 150 --out context.glb
 | `--subject-egid N` | | The model's own building among the neighbours, by EGID |
 | `--tile-requests N` | 64 | Request budget of the buildings tile read; cache hits are free |
 | `--resolution R\|auto` | `auto` | Terrain node spacing: `max(0.5, 2·radius/500)` m, rounded up to 1/16 m |
-| `--out F` | required | The GLB to write |
+| `--out F` | required for generation/import/freeze | GLB destination for generation/import; a new package directory with `--freeze` |
+| `--format 1\|2` | `1` | Generation export schema; the viewer supports both schemas |
+| `--inspect F` | | Inspect a local snapshot offline; only `--json` may accompany it |
+| `--import-city-model F` | | Import local CityJSON or `.gml` CityGML into schema 2 offline; requires `--out` and accepts optional `--json` only |
+| `--freeze F` | | Freeze a permitted schema-2 GLB into a new `--out` directory; accepts optional `--json` only |
+| `--verify-frozen D` | | Verify a frozen package directory offline without writing; accepts optional `--json` only |
 | `--json` | | Print the summary as JSON |
 | `--cache-dir D` | `$XDG_CACHE_HOME/ifc-lite/geodata` | Response cache on disk, keyed by URL and Range; building tiles go in its `tiles3d` folder |
 | `--offline` | | Answer only from the cache; nothing is sent |
 | `--rate R` | 5 | Requests per second per host |
+
+Generation defaults to schema 1 and keeps its existing JSON report shape.
+Pass `--format 2` to write a snapshot with an explicit frame, source identities,
+operations, rights and coverage. Converting the Swiss document preserves source
+rights as `unknown`; it does not grant display, analysis, export, offline or cache
+permission. The viewer imports both schemas. Schema 2 shows its declared frame,
+source policies and query coverage, and requires declared compatible vertical
+CRSs for federation. Explicit usage denials refuse import until the viewer can
+honor restrictions per action. Unknown rights remain unknown; check the source
+terms before using the data. The Swiss shared-height assumption and imagery
+controls apply only to legacy schema 1.
+
+Inspect either schema without contacting geodata services or writing any files:
+
+```bash
+ifc-lite site-context --inspect context.glb --json
+```
+
+Inspection reports the original schema, frame, source declarations (including
+unknown values), counts, coverage, issues and attribution. Schema 1 is upgraded
+conservatively for this report. Inputs must be regular local files of at most
+128 MiB. Model paths, `--out` and all generation options conflict with `--inspect`.
+
+Import a local CityJSON or CityGML file through the shared Rust parser, without
+contacting a provider:
+
+```bash
+ifc-lite site-context --import-city-model source.city.json --out context.glb --json
+ifc-lite site-context --import-city-model source.gml --out context.glb --json
+```
+
+The `.gml` extension selects CityGML; other filenames are parsed as CityJSON.
+Inputs must be regular local files of at most 64 MiB. The output is always
+schema 2; `--format` and generation flags conflict with import. Original source
+IDs, attributes, parser diagnostics and completeness are retained. Declared
+projected metre frames are admitted; an undeclared frame remains unlocated.
+No coordinates or height datums are implicitly converted. Imported source rights
+remain unknown, so import alone does not authorize freezing or redistribution.
+`--out` must identify a different file from the input, including symlink and
+hard-link aliases. An existing distinct output is replaced only after parsing
+and snapshot encoding succeed.
+
+Freeze an existing permitted rendered snapshot and verify its finite package:
+
+```bash
+ifc-lite site-context --freeze context.glb --out frozen-context --json
+ifc-lite site-context --verify-frozen frozen-context --json
+```
+
+`--freeze` requires a new directory and writes `snapshot.glb` and `manifest.json`;
+an existing directory is refused and its contents remain intact. Every source
+must explicitly permit export, offline use and caching. Missing or unknown rights
+are refused before creating the directory. Only optional `--json` may accompany
+these command modes; model paths, network/cache flags and other modes conflict.
+`--verify-frozen` reads both files, checks the exact byte digest and recorded
+declarations, and writes nothing. GLB input is capped at 128 MiB; the manifest
+is capped at 1 MiB and must be valid UTF-8. A mismatch produces an error, never
+a successful verification report. The package replays rendered snapshot bytes;
+it does not reproduce upstream transformations or manufacture missing coverage.
+A self-contained package can preserve a partial source-query result honestly.
 
 Network access is on by default, at the geodata client's rate limit, and
 every response is cached, so a second run of the same site sends nothing.
@@ -167,7 +232,48 @@ for (const layer of summarizeSiteContext(doc).layers) {
 }
 ```
 
+`planContext` discovers eligible datasets before fetching. It takes WGS84 bounds,
+requested layers and explicitly admitted adapter/operation capabilities. Its
+per-layer patches retain ordered source alternatives and gaps; bounds in a catalog
+are hints rather than proof that a service query will return data. The default
+catalog contains only the existing Swiss services. Their mutable releases remain
+`null` with an `unversioned-source` gap, so a plan does not promise immutable
+retries. `buildSwissContextFromPlan(plan, options)` executes admitted Swiss choices
+through the existing builder, preserving LN02 heights and EGID subject matching.
+
+```ts
+import { planContext } from '@ifc-lite/site-context';
+
+const plan = planContext({
+  bounds: [7.43, 46.94, 7.46, 46.96],
+  layers: ['terrain', 'parcel', 'buildings'],
+});
+for (const layer of plan.layers) {
+  console.log(layer.kind, layer.status, layer.gaps.map(gap => gap.reason));
+}
+```
+
+The regional pilot can fetch one explicit Dutch BAG building with
+`fetchThreeDBagBuilding({ bagId, signal })`. Its CityJSON bytes and trusted source
+declaration feed the existing shared Rust decoder; `contextSnapshotFromCityModel`
+accepts that declaration to preserve publisher attribution, permissions, provider
+identity and provenance. Ordinary local files still establish no usage rights by
+default. The source remains RD New / NAP, and a compatible federation operation is
+required before placing it with another model. A single-building response does
+not certify neighborhood coverage.
+
+`prepareBasemapContext()` refuses before network access: the current publisher
+terms permit runtime service use but prohibit the persistent storage used by the
+viewer file path. See [worldwide context architecture](../architecture/worldwide-context.md)
+for the primary terms, exact supported sources and unresolved control points.
+
 ## What is in the file
+
+Format 1 declares EPSG:2056 coordinates with EPSG:5728 heights and the fixed site
+axes described below. Encoding and decoding reject foreign CRS declarations,
+non-finite origins, incompatible axes/transforms and invalid height provenance.
+Older files without the optional `originHeight` record remain readable. This
+validation does not reproject a model or convert its vertical datum.
 
 - **One frame.** The document origin `[E0, N0, H0]` is the centre rounded to
   whole metres. H0 is the terrain height
@@ -216,3 +322,202 @@ for (const layer of summarizeSiteContext(doc).layers) {
 
 The full format, including how node translations keep full precision, is in
 the [`@ifc-lite/site-context` README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/site-context#glb-format-version-1).
+
+## Freeze a permitted snapshot for offline replay
+
+Use `freezeContextSnapshot(glbBytes)` to produce a small content-addressed
+manifest for an existing revision-2 context GLB. Keep the exact GLB bytes and the
+JSON manifest together. `verifyFrozenContextSnapshot(glbBytes, manifestJson)`
+returns the decoded snapshot only after its SHA-256 and recorded frame, sources,
+permissions and coverage match. Both operations remain offline.
+
+```ts
+import { freezeContextSnapshot, verifyFrozenContextSnapshot } from '@ifc-lite/site-context';
+
+async function prepareOfflineReplay(permittedSnapshotBytes: Uint8Array) {
+  const frozenManifest = await freezeContextSnapshot(permittedSnapshotBytes);
+  const frozenReplay = await verifyFrozenContextSnapshot(
+    permittedSnapshotBytes, JSON.stringify(frozenManifest),
+  );
+  console.log(frozenReplay.layers.map(layer => layer.coverage.status));
+  return { frozenManifest, frozenReplay };
+}
+```
+
+Every source must explicitly permit export, offline use and caching. Legacy
+unknown rights are refused. The package retains geometry and metadata, with
+original attribution and rights; images/textures and external assets are
+unsupported. Package completeness is separate from source-query coverage: a
+self-contained package can honestly preserve a partial query result. This replays
+rendered bytes rather than reproducing raw source transformations or supplying
+missing datum grids. A valid digest proves matching bytes, not publisher identity.
+
+
+The current city-model adapter admits only `Building`, `BuildingPart` and
+`TINRelief`. Bridges, roads, water bodies and other classes are refused explicitly,
+including in mixed files. They are not displayed or exported under an invented
+terrain category.
+
+### Local Overture footprint preparation
+
+The server binary can prepare a finite local GeoParquet extract without starting
+HTTP or fetching source data:
+
+```sh
+cargo run -p ifc-lite-server -- --context-pilot ./manifest.json 7.222,46.776,7.225,46.778 ./context-artifacts
+```
+
+The manifest supplies `release` (currently `2026-11-18.0`), `license`,
+`attribution`, `source_scope` and `shards`. Each shard supplies a relative `path`,
+its exact `sha256`, and `feature_type` (`building` or `building_part`). Source
+admission and selected-row decode budgets remain enforced. Required fields are
+`id`, `bbox`, WKB `geometry`, nullable `height` and `min_height`, provenance
+`sources`, and `has_parts` or `building_id` as appropriate. Height and bounding
+box numbers accept Float32 and Float64; source identifiers remain strings.
+
+A successful nonempty report names an immutable artifact directory containing
+`catalog.json` and `footprints.citymodel.json`. This serialized Rust `CityModel`
+is an intermediate: mesh positions are longitude/latitude degree offsets from
+the feature's f64 origin, with an **unmeasured visualization-plane Z of zero**.
+It requires the existing geographic conversion before display. It is not a GLB,
+a terrain-placed building, or qualified measured massing. Original WKB, source
+IDs, parent links, nullable source heights and provenance remain in feature
+attributes. Polygon holes and multipart geometry reuse the Rust city-model
+polygon tessellator. A ring crossing the dateline is refused until partitioned;
+a query crossing the dateline may select independent features on both sides.
+
+Identical input/query/policy keys reuse validated artifacts and report
+`cache_hit`. Files and digests validate before a complete directory becomes
+visible through an atomic rename; failed/cancelled preparation exposes no partial
+catalog. A nonblocking OS writer lock covers quota admission, crash recovery and
+publication across processes; a busy writer is refused without queueing. The lock
+releases on process termination. Before starting another transaction, preparation
+validates the bounded namespace and removes only recognized `.tmp-PID-SERIAL`
+transaction remnants. Unexpected names, symlinks and nonregular files are refused
+and preserved for operator inspection. Failed jobs remain in the bounded
+process-local job table; there is no persistent failure retry daemon. The shared
+local store has a fixed disk/entry quota; tenant quotas remain an operational
+concern. The intermediate retains license/attribution and an
+explicit pending artifact-specific rights classification; external serving or
+export needs that classification. This command does not qualify worldwide
+coverage, elevation placement, operational costs or production readiness.
+
+## Prepared baseline footprints
+
+The Rust server's finite local GeoParquet preparation command produces a bounded
+`footprints.citymodel.json` intermediate. Import it offline through the existing
+snapshot codec and canonical viewer file loader:
+
+```sh
+ifc-lite site-context --import-footprints footprints.citymodel.json --target-crs EPSG:32619 --out footprints.glb --json
+```
+
+The target must be an explicit projected metre CRS. This is a planar footprint
+preview: zero is a visualization plane, not ground elevation. Original WKB,
+source coordinates, nullable height fields, parent references and contributor
+provenance survive. Declared credit/release is retained without granting usage
+rights. The output states unknown vertical reference and horizontal operation
+accuracy; it cannot qualify engineering placement or imply building massing.
+Input/output aliases are refused. `--target-crs` belongs only to this import mode.
+
+## Browser relief through a scoped service
+
+On the existing Rust server, `IFC_LITE_ELEVATION_RELAY=1` enables
+`GET /api/context/elevation/{source_id}?start=N&end=M`. It accepts only the shared
+admitted-source catalog, caps each range at 2 MiB and concurrent transfers at four,
+and enforces a 15-second whole-transfer deadline. Exact ETag, source length, range
+and body length are required; arbitrary URLs, forwarded client headers, redirects
+and full-file fallback are refused. The route uses the server's existing bearer
+policy and configured CORS origins, with readable range validators. It is off by
+default and has no public unauthenticated exception.
+
+The viewer uses a same-origin endpoint by default; an operator may explicitly set
+`VITE_ELEVATION_SERVICE_URL` to a trusted HTTPS route prefix (HTTP is allowed for
+localhost development). Bearer-protected deployments require a credential
+integration; the current worker does not embed or forward a bearer secret and
+reports protected/unavailable service rather than bypassing authentication.
+Source URLs, original EGM2008 heights, DSM classification, uncertainty and licence
+notices remain attached. An operator-prepared global catalog supplies individually
+pinned Copernicus objects through bounded AOI queries. The committed two-tile
+catalog remains a development default; see the server guide for preparation and
+activation. Independent tile grids retain open pixel-centre seams; ocean and
+polar raster coverage remain unqualified.
+
+Received coverage uses the shared Rust planner only after all requested samples
+are decoded, finite and usable within pixel centres with an unclipped halo.
+Nodata, unavailable runtime, partial responses or incompatible surface/height
+identity preserve baseline planning patches. The snapshot records the result and
+shows source-query completeness separately from survey accuracy. Geometry bounds
+and catalog hints are never completion certificates. Complete terrain with an
+explicit matching surface/datum/sampling identity may replace the actual received
+triangle footprint of earlier terrain. Hidden, partial, incompatible or removed
+regional sources retain or restore baseline geometry. Unknown identity never
+authorizes removal; a dataset rectangle never removes neighboring buildings.
+
+
+### Prepared footprint service
+
+An `IfcLiteContextSource` descriptor can request the operator's bounded local
+GeoParquet preparation service:
+
+```json
+{"type":"IfcLiteContextSource","version":1,"provider":"prepared-footprints","bounds":[-71.068,42.353,-71.058,42.363],"targetCrs":"EPSG:32619"}
+```
+
+The host configures the service endpoint using `VITE_FOOTPRINT_SERVICE_URL`, or
+routes `/api/context/footprints` on the same origin. Descriptor files cannot name
+URLs, paths or credentials. The worker verifies the artifact SHA-256 before
+using the shared intermediate adapter and canonical loader. This is explicitly a
+planar visualization: nullable source heights remain properties, and Z=0 is not
+measured ground. All use permissions remain unknown; preview does not grant permission for
+export, offline or persistent cache. Frozen export remains refused until those
+permissions are explicitly allowed. Source notices and rights-review warnings
+remain visible. The server guide describes opt-in fixed-manifest configuration.
+
+### Finite camera replay
+
+`site-context --camera-trace trace.json --out report.json` runs a finite decoded
+3D Tiles window session. For example:
+
+```json
+{"version":1,"url":"https://example.org/tileset.json","identityProperty":"gml_id","frames":[{"bounds":[7.4,46.9,7.41,46.91],"maxGeometricError":10}]}
+```
+
+A source-declared identity column is required. Traversal and decoding use the
+existing 3D Tiles reader. Network requests/bytes, encoded LRU cache, decoded
+residency, lifetime identities and update count remain finite across the entire
+trace. A complete next query replaces atomically; failed or partial queries keep
+the previous view. IDs survive eviction and are never recycled within a session.
+Exhaustion requires a fresh scene/session or narrower request. The report measures
+headless decoded residency; it does not measure GPU/codec heaps or establish
+progressive per-child viewer streaming. An application sink must reserve actual
+renderer allocations before its atomic adoption.
+
+### Finite elevation materialization
+
+Request the region and provider overview explicitly, independently of camera
+cache contents:
+
+```json
+{"version":1,"provider":"copernicus-pilot","bounds":[18.423,-33.926,18.425,-33.924],"imageIndex":3}
+```
+
+```bash
+ifc-lite site-context --materialize-elevation request.json --elevation-service http://localhost:18080/api/context/elevation --out new-package --json
+ifc-lite site-context --verify-frozen new-package --json
+```
+
+Omit `--elevation-service` to use the finite committed catalog directly. The
+viewer and CLI share the same snapshot adapter, existing geo operations and Rust
+height-grid mesher. A single snapshot must fit one UTM/hemisphere applicability
+partition. The output contains exact rendered bytes, source releases/pins,
+requested bounds and overview, notices and gap/seam declarations. It preserves
+source EGM2008 heights and does not claim survey accuracy or raw transformation
+reproduction. A materialization with no received mesh is refused.
+
+The new package's `manifest.json` is the atomic completion marker. Snapshot bytes
+and a pending manifest are read back and verified before that marker appears;
+interrupted packages without it cannot replay as complete. Existing output
+packages are never overwritten. Offline replay needs no upstream source access;
+application assets still need to be available locally. Rights denial/unknown
+permissions continue to block freezing.

@@ -76,7 +76,7 @@ import {
     activateRendererRasterPipeline, applyRendererRasterResolveOptions, createDefaultLivePipeline,
     createDefaultPickingDepthProbe, hasRendererActiveClipping, pickRendererAt, pickRendererRect,
     probeRendererSurface, setRendererLiveRendering,
-} from './renderer-picking-and-view.js';
+} from './renderer-live-hdr-and-picking.js';
 import { resolveSectionPlaneFrame } from './render-section-plane.js';
 import type { Intersection } from './raycaster.js';
 import type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from './snap-detector.js';
@@ -1331,6 +1331,13 @@ export class Renderer {
     setRasterResolveOptions(options: RasterResolveOptions): void {
         applyRendererRasterResolveOptions(this.rasterResolveOptions, () => this.rasterResolve, options, () => this.requestRender());
     }
+    /**
+     * Temporarily render IFC in HDR on an SDR viewport. Keep the scene, device,
+     * camera and SDR-only overlays alive. Last request wins during shader warmup.
+     */
+    setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
+        return setRendererLiveRendering(this.liveRenderingHost(), enabled, onExit);
+    }
 
     private liveRenderingHost() {
         return {
@@ -1359,11 +1366,6 @@ export class Renderer {
             createDepthProbe: createDefaultPickingDepthProbe,
             requestRender: () => this.requestRender(),
         };
-    }
-
-    /** Temporarily render IFC in HDR on an SDR viewport while keeping scene and SDR overlays alive. */
-    setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
-        return setRendererLiveRendering(this.liveRenderingHost(), enabled, onExit);
     }
 
     private activateRasterPipeline(next: RenderPipeline): void {
@@ -2068,62 +2070,137 @@ export class Renderer {
         }
     }
 
-    private pickingHost() {
+    /** Built once; every field reads the live Renderer, because recovery replaces the device and the layer can change mid-pick. */
+    private readonly _pickingHost = Renderer.createPickingHost(this);
+    private static createPickingHost(owner: Renderer) {
         return {
-            pickPathAlive: () => this.pickPathAlive(), activePickClip: () => this.activePickClip(),
-            getExternalTileLayer: () => this.externalTileLayer,
-            device: this.device, canvas: this.canvas, camera: this.camera,
-            pickingManager: this.pickingManager,
+            pickPathAlive: () => owner.pickPathAlive(), activePickClip: () => owner.activePickClip(),
+            getExternalTileLayer: () => owner.externalTileLayer, getDepthProbe: () => owner.depthProbe,
+            get device() { return owner.device; }, get canvas() { return owner.canvas; }, get camera() { return owner.camera; },
+            get pickingManager() { return owner.pickingManager; },
             pickWithExternalTileLayer, pickRectWithExternalTileLayer,
-            getDepthProbe: () => this.depthProbe,
-            readCanvasCssSize: () => this.canvasCssSize.read(),
+            readCanvasCssSize: () => owner.canvasCssSize.read(),
         };
     }
 
-    /** Pick object at CSS pixel coordinates; resolves null once the device is gone (#1901). */
+    /**
+     * Pick object at screen coordinates
+     *
+     * Note: x, y are CSS pixel coordinates relative to the canvas element.
+     * These are scaled internally to match the actual canvas pixel dimensions.
+     *
+     * Resolves null once the device is gone — see `pickPathAlive()`.
+     */
     pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
-        return pickRendererAt(this.pickingHost(), x, y, options);
+        return pickRendererAt(this._pickingHost, x, y, options);
     }
 
-    /** The nearest opaque surface the last frame drew under a CSS-px point, or null; renders nothing (#8769). */
+    /** The nearest opaque surface the last frame drew under a CSS-px point, or null; renders nothing (#8769, `FrameDepthProbe.probe`). */
     probeSurface(x: number, y: number): Promise<{ x: number; y: number; z: number } | null> {
-        return probeRendererSurface(this.pickingHost(), x, y);
+        return probeRendererSurface(this._pickingHost, x, y);
     }
 
-    private pickPathAlive(): boolean { return !this.deviceLost && this.device.isInitialized(); }
+    /**
+     * Whether the GPU pick path can still run — the same liveness contract
+     * `render()` and `getGPUDevice()` apply, which the pick path used to skip.
+     *
+     * A pick is a full GPU round trip (render pass, `copyTextureToBuffer`,
+     * `mapAsync` readback). Once the device is destroyed or lost, that readback
+     * never completes: Chromium rejects the pending map with an AbortError
+     * ("A valid external Instance reference no longer exists"). Nothing on the
+     * pick path is in a position to handle it — the DOM click/contextmenu
+     * handlers that reach here are `async` listeners whose promise nobody
+     * awaits — so it escapes as an unhandled rejection, once per click, for as
+     * long as the user keeps clicking a frozen viewport (#1901).
+     *
+     * Callers therefore degrade to "no hit" instead of throwing, matching how
+     * `render()` degrades to "skip the frame". This is not a swallow: the GPU
+     * call is never issued, so no error is being hidden. Consumers that want to
+     * react to the loss subscribe to `onDeviceLost()`.
+     */
+    private pickPathAlive(): boolean {
+        return !this.deviceLost && this.device.isInitialized();
+    }
 
+    /**
+     * Section plane + clip box from the last render(), so the picker discards the
+     * same fragments and clipped-away geometry can't be selected.
+     */
     private activePickClip(): PickClipState {
         return { sectionExcludedIds: this._sectionExcludedIds, sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox };
     }
 
-    /** GPU-based rectangle pick; resolves an empty set once the device is gone (#1901). */
-    pickRect(x0: number, y0: number, x1: number, y1: number, options?: PickOptions): Promise<Set<number>> {
-        return pickRendererRect(this.pickingHost(), x0, y0, x1, y1, options);
+    /**
+     * GPU-based rectangle pick. Drag-select returns the set of
+     * `expressId`s touched by any pixel inside `[x0,y0]..[x1,y1]`
+     * (CSS pixels, canvas-relative). Both meshes and point clouds
+     * participate.
+     *
+     * See `PickingManager.pickRect` for the visibility-filter +
+     * limitation notes.
+     *
+     * Resolves an empty set once the device is gone — see `pickPathAlive()`.
+     */
+    pickRect(
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number,
+        options?: PickOptions,
+    ): Promise<Set<number>> {
+        return pickRendererRect(this._pickingHost, x0, y0, x1, y1, options);
     }
 
     /** Bumped when the clip that picks mirror from the last rendered frame changes (#8886). */
     getPickClipRevision(): number { return this._pickClipRevision.revision; }
-    /** Bumped when what a pick can hit changes (#8998, #9029, #9030). */
+    /** Bumped when what a pick can hit changes: an edit or its undo, a move, a stream (#8998), points (#9029), source curves (#9030). */
     getPickGeometryRevision(): number { return this.scene.getPickGeometryRevision() + this.pickSources.revision(); }
     /** Whether the last rendered frame clipped surfaces (section, terrain or box). */
-    hasActiveClipping(): boolean { return hasRendererActiveClipping(this._activePickSection, this._activePickExtraPlanes, this._activePickClipBox); }
+    hasActiveClipping(): boolean {
+        return hasRendererActiveClipping(this._activePickSection, this._activePickExtraPlanes, this._activePickClipBox);
+    }
 
     /** Exact visible-surface raycast in CSS canvas coordinates. */
-    raycastScene(x: number, y: number, options?: PickOptions & { snapOptions?: Partial<SnapOptions> }): { intersection: Intersection; snap?: SnapTarget } | null {
+    raycastScene(
+        x: number,
+        y: number,
+        options?: PickOptions & { snapOptions?: Partial<SnapOptions> }
+    ): { intersection: Intersection; snap?: SnapTarget } | null {
         return this.raycastEngine.raycastScene(x, y, options, this.activePickClip());
     }
 
-    /** Released CPU geometry read back from local storage for the next raycast and snap (#10264). */
+    /**
+     * Released CPU geometry read back from local storage for the next raycast
+     * and snap (#10264). `raycastScene` / `raycastSceneMagnetic` test these
+     * pieces beside the resident ones, under the same visibility and section
+     * clip. Pass `null` to clear. Place them in the current model frame first
+     * (`getScene().placeAppearanceSource`); the caller keeps them alive.
+     *
+     * With `at`, the pieces answer only the ray through that canvas point under
+     * the current view (`readbackRaycastCovers`): a neighbourhood is not the
+     * whole scene, so another ray could pass an unfed front surface.
+     */
     setReadbackRaycastMeshes(meshes: readonly MeshData[] | null, at?: { x: number; y: number }): void { this.raycastEngine.setReadbackMeshes(meshes, at); }
+
     /** Whether the readback pieces were prepared for the ray at (x, y) under the current view. */
     readbackRaycastCovers(x: number, y: number): boolean { return this.raycastEngine.readbackCovers(x, y); }
     /** The view readback coverage is stamped with: capture it before the pick, install only while it is unchanged. */
     readbackRaycastViewKey(): string { return this.raycastEngine.readbackViewKey(); }
-    /** The snap markers (#11504) of the latest magnetic pick whose `screenCornerSnap` set `markers`. */
+    /** The snap markers (#11504) of the latest magnetic pick whose `screenCornerSnap` set `markers`: `get()` them, `subscribe` to changes. */
     get cornerMarkers() { return this.raycastEngine.cornerMarkers; }
 
-    /** Raycast with magnetic edge snapping in CSS canvas coordinates. */
-    raycastSceneMagnetic(x: number, y: number, currentEdgeLock: EdgeLockInput, options?: PickOptions & { snapOptions?: Partial<SnapOptions> }): MagneticSnapResult & { intersection: Intersection | null } {
+    /**
+     * Raycast with magnetic edge snapping: the "stick and slide along edges" experience.
+     *
+     * Note: x, y are CSS pixel coordinates relative to the canvas element.
+     * These are scaled internally to match the actual canvas pixel dimensions.
+     */
+    raycastSceneMagnetic(
+        x: number,
+        y: number,
+        currentEdgeLock: EdgeLockInput,
+        options?: PickOptions & { snapOptions?: Partial<SnapOptions> }
+    ): MagneticSnapResult & { intersection: Intersection | null } {
         return this.raycastEngine.raycastSceneMagnetic(x, y, currentEdgeLock, options, this.activePickClip());
     }
 
@@ -2134,24 +2211,57 @@ export class Renderer {
 
     /** Invalidate BVH cache (call when geometry changes). */
     invalidateBVHCache(): void { this.raycastEngine.invalidateBVHCache(); }
+
     /** True when the flat index is warm; ray-hit instance geometry may still materialize per ray. */
     isRaycastCacheWarm(): boolean { return this.raycastEngine.isCacheWarm(); }
-    /** Clear all caches (call when geometry changes). */
-    clearCaches(): void { this.raycastEngine.clearCaches(); }
 
-    /** Request a render on the next animation frame. */
-    requestRender(): void { this._renderRequested = true; }
-    /** Check whether a render has been requested without clearing the flag. */
-    peekRenderRequest(): boolean { return this._renderRequested; }
-    /** Consume the render request flag. */
+    /**
+     * Clear all caches (call when geometry changes)
+     */
+    clearCaches(): void {
+        this.raycastEngine.clearCaches();
+    }
+
+    // ─── Dirty-flag render scheduling ────────────────────────────────────
+    // The animation loop is THE render path.  Everything else (mouse, touch,
+    // keyboard, streaming, visibility changes, theme changes) calls
+    // requestRender() to set the dirty flag.  The loop drains scene queues,
+    // resolves render options via refs, and issues a single render() call.
+
+    /**
+     * Request a render on the next animation frame.
+     * Safe to call many times per frame — only one render will happen.
+     */
+    requestRender(): void {
+        this._renderRequested = true;
+    }
+
+    /**
+     * Check whether a render has been requested without clearing the flag.
+     * Used by the animation loop to test the dirty flag before committing
+     * to render (e.g. when throttling may skip the frame).
+     */
+    peekRenderRequest(): boolean {
+        return this._renderRequested;
+    }
+
+    /**
+     * Consume the render request flag.  Returns true (and resets the flag)
+     * if a render was requested since the last call.  Used by the animation
+     * loop to decide whether to render.
+     */
     consumeRenderRequest(): boolean {
         if (!this._renderRequested) return false;
         this._renderRequested = false;
         return true;
     }
 
-    /** Resize canvas. */
-    resize(width: number, height: number): void { resizeRendererViewport(this.canvas, this.camera, width, height); }
+    /**
+     * Resize canvas
+     */
+    resize(width: number, height: number): void {
+        resizeRendererViewport(this.canvas, this.camera, width, height);
+    }
 
     /** Cap the drawing buffer's device-pixel ratio, trading sharpness for fill on HiDPI screens; see computeDrawingBufferSize. */
     setMaxPixelRatio(ratio: number): void { this.maxPixelRatio = ratio; this.requestRender(); }

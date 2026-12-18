@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Pure delegation helpers for `Renderer`'s live HDR raster-resolve lifecycle
- * (`setRasterResolveOptions`, `setLiveRendering`, `activateRasterPipeline`)
- * and GPU picking / surface-probe / clip-state helpers.
+ * The two `Renderer` paths that run beside the frame loop: temporary HDR live
+ * rendering on an SDR viewport (warm up, swap and restore the raster pipeline)
+ * and GPU picking (point, rectangle, surface probe, active clip).
  *
- * Keeps point-cloud VALUE imports out of `@ifc-lite/renderer/core`.
+ * `Renderer` passes its state in through host objects, so tests can drive both
+ * paths without a GPU.
  */
 
 import type { WebGPUDevice } from './device.js';

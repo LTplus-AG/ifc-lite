@@ -72,6 +72,7 @@ describe('Scene ephemeral finish, CPU release, color updates, and batch creation
     assert.deepEqual(storedAfter.color, blue);
     const newBucketKey = scene.meshDataBucket.get(storedAfter)?.key;
     assert.ok(newBucketKey && newBucketKey !== oldBucketKey);
+    assert.equal(scene.dirtyBuckets.has(oldBucketKey), true);
     assert.equal(scene.dirtyBuckets.has(newBucketKey), true);
     const destBatch = scene.getBatchedMeshes().find((batch) => batch.colorKey === newBucketKey);
     assert.ok(destBatch, 'rebuilt destination batch must be published in batchedMeshes');

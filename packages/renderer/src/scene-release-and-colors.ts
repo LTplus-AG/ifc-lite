@@ -6,36 +6,41 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
-import type { createSceneBatch as CreateSceneBatchFn } from './scene-batch-upload.js';
+import { createSceneBatch } from './scene-batch-upload.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { cachedWorldAabb, topologySafeBatchOrigin } from './scene-geometry.js';
 import { LATTICE_KEY_SUFFIX } from './scene-bucket-routing.js';
 import type { Scene } from './scene.js';
 
 export interface SceneReleaseAndColorsBridge {
-  setStreamingFragmentIndexBudget(value: number): void;
-  freeCodec(): void;
-  setCodecDevice(device: GPUDevice): void;
-  resolveActiveBucket(baseColorKey: string, meshData: MeshData): string;
-  markBucketDirty(key: string): void;
-  sharedFrame(modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined;
-  createSceneBatch: typeof CreateSceneBatchFn;
+  setStreamingFragmentIndexBudget(scene: Scene, value: number): void;
+  freeCodec(scene: Scene): void;
+  setCodecDevice(scene: Scene, device: GPUDevice): void;
+  resolveActiveBucket(scene: Scene, baseColorKey: string, meshData: MeshData): string;
+  markBucketDirty(scene: Scene, key: string): void;
+  sharedFrame(scene: Scene, modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined;
 }
 
 /** Finalize ephemeral streaming mode by caching world AABBs and releasing CPU geometry. */
 export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneReleaseAndColorsBridge): void {
   scene.instancePool.trim();
-  scene.compact?.demote();
+  scene.compact?.demote(); // pages cannot follow this: draw from buckets first
   scene.snapshots.dropCapture();
   scene.streamWork.clear();
-  bridge.freeCodec();
-  bridge.setStreamingFragmentIndexBudget(Number.POSITIVE_INFINITY);
-  scene.modelTranslations.forgetPlacements();
+  bridge.freeCodec(scene);
+  bridge.setStreamingFragmentIndexBudget(scene, Number.POSITIVE_INFINITY);
+  scene.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
   if (scene.streamingFragments.length === 0) {
     scene.ephemeralStreamingMode = false;
     return;
   }
 
+  // Preserve lightweight per-entity bounds so large-model picking and
+  // selection can continue to work after we discard CPU mesh arrays. An
+  // entity with no usable vertex gets NO entry: after release, the keys of
+  // `boundingBoxes` become the authoritative id set (`getAllMeshDataExpressIds`),
+  // so caching the inverted-empty sentinel here would publish a geometry-less
+  // entity to every CPU consumer with a garbage box (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
     cachedWorldAabb(expressId, pieces, scene.boundingBoxes);
   }
@@ -47,6 +52,7 @@ export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneRelea
   scene.meshDataBucket = new Map();
   scene.meshDataMap.clear();
   scene.bumpPickGeometryRevision();
+  // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
   scene.activeBucketKey.clear();
   scene.lastDrawnFrame.clear();
@@ -64,13 +70,14 @@ export function finishEphemeralStreamingInScene(scene: Scene, bridge: SceneRelea
 
 /** Release JS-side CPU mesh geometry arrays after GPU batches have been built. */
 export function releaseGeometryDataInScene(scene: Scene): void {
-  scene.compact?.demote();
+  scene.compact?.demote(); // pages cannot follow this: draw from buckets first
   if (scene.geometryReleased) return;
   if (scene.instanceSuppression.retained) {
     console.warn('[Appearance] Retained occurrence history still needs CPU geometry');
     return;
   }
 
+  // Guard: releasing while async batch work is in-flight would corrupt GPU state
   if (scene.pendingBatchKeys.size > 0 || scene.streamingFragments.length > 0) {
     console.warn(
       `[Scene] releaseGeometryData() called with ${scene.pendingBatchKeys.size} pending batches ` +
@@ -84,15 +91,22 @@ export function releaseGeometryDataInScene(scene: Scene): void {
   scene.streamWork.clear();
   scene.appearanceController?.forget();
 
+  // 1. Precompute and cache ALL entity bounding boxes before releasing data.
+  // Same rule as `finishEphemeralStreaming`: an entity with no usable vertex
+  // gets no entry rather than the inverted-empty sentinel (#2480).
   for (const [expressId, pieces] of scene.meshDataMap) {
     cachedWorldAabb(expressId, pieces, scene.boundingBoxes);
   }
 
   scene.modelTranslations.retainEntityBounds(scene.meshDataMap);
-  scene.modelTranslations.forgetPlacements();
+  scene.modelTranslations.forgetPlacements(); // placed copies share the source arrays
+  // 2. Clear the heavy data structures — typed arrays become GC-eligible
   scene.meshDataMap.clear();
   scene.bumpPickGeometryRevision();
+  // Keep occurrence transforms for placement; release heavy template vertices.
   scene.releaseInstancedCpuGeometry();
+  // Clear meshData arrays in each bucket (typed arrays become GC-eligible)
+  // but keep the bucket shells so batchedMesh references remain valid
   for (const bucket of scene.buckets.values()) {
     bucket.meshData = [];
   }
@@ -101,9 +115,12 @@ export function releaseGeometryDataInScene(scene: Scene): void {
   scene.lastDrawnFrame.clear();
   scene.residencyRestoreQueue.clear();
   scene.subsetResidency.clear();
+  // Released mode has no restore source at all — drop the cold tier state
+  // (the geometryReleased guards stop any further cold activity).
   scene.coldBuckets.clear();
   scene.dirtyBuckets.clear();
 
+  // 3. Clear partial batch cache (would need mesh data to rebuild), and the piece records partials are cut from
   scene.dropAllPartialCaches();
   scene.fragmentPieces.retainOnly([]);
 
@@ -116,7 +133,7 @@ export function releaseGeometryDataInScene(scene: Scene): void {
 }
 
 /** True when Scene holds no CPU-side flat, queued, compact, pending, fragment, or instanced template pieces. */
-export function holdsNoCpuPieceInScene(scene: Scene): boolean {
+function holdsNoCpuPiece(scene: Scene): boolean {
   return scene.meshDataMap.size === 0 && !scene.hasQueuedMeshes() && !scene.compact?.meshCount
     && scene.pendingBatchKeys.size === 0 && scene.streamingFragments.length === 0 && !scene.instanceSuppression.retained
     && scene.instancedTemplateCpu.every((template) => !template || template.positions.length === 0);
@@ -124,7 +141,9 @@ export function holdsNoCpuPieceInScene(scene: Scene): boolean {
 
 /** Whether JS geometry data has been released (GPU-resident mode, including released-recovery awaiting rebuild). */
 export function isGeometryDataReleasedInScene(scene: Scene): boolean {
-  return scene.geometryReleased || (scene.releasedMembership?.awaitsRebuild(scene) === true && holdsNoCpuPieceInScene(scene));
+  // A released recovery's reset, and any reshape since, clears the flag: content awaiting its rebuild
+  // still reads released while it holds no CPU piece and a release would not refuse (#12259).
+  return scene.geometryReleased || (scene.releasedMembership?.awaitsRebuild(scene) === true && holdsNoCpuPiece(scene));
 }
 
 /** Update colors for existing meshes, move them between buckets, and rebuild affected GPU batches. */
@@ -136,13 +155,14 @@ export function updateMeshColorsInScene(
   pipeline: RenderPipeline,
 ): void {
   if (updates.size === 0) return;
-  scene.compact?.demote({ ids: updates.keys() });
+  scene.compact?.demote({ ids: updates.keys() }); // a recolour moves meshes between buckets
 
   if (scene.geometryReleased) {
     console.warn('[Scene] updateMeshColors called after geometry data was released — skipping.');
     return;
   }
 
+  // Cache max buffer size if not yet set
   if (scene.cachedMaxBufferSize === 0) {
     scene.cachedMaxBufferSize = scene.getMaxBufferSize(device);
   }
@@ -150,55 +170,83 @@ export function updateMeshColorsInScene(
   const affectedOldKeys = new Set<string>();
   const affectedNewKeys = new Set<string>();
 
+  // Update colors in meshDataMap and track affected batches
   for (const [expressId, newColor] of updates) {
     scene.appearanceController?.cancelFor(expressId);
     const meshDataList = scene.meshDataMap.get(expressId);
     if (!meshDataList) continue;
 
     for (const meshData of meshDataList) {
+      // Per-mesh, not per-entity: with spatial chunking the base key
+      // carries the mesh's grid cell, which differs between an entity's
+      // pieces. A recolour changes the colour part only — the mesh stays
+      // in its cell.
       const newBaseKey = scene.bucketBaseKey(meshData, newColor);
+      // Use reverse-map for O(1) old bucket lookup
       const oldBucket = scene.meshDataBucket.get(meshData);
       const oldBucketKey = oldBucket?.key ?? scene.bucketBaseKey(meshData);
+      // Derive old color from bucket key, NOT meshData.color.
+      // meshData.color may have been mutated in-place by external code
+      // (applyColorUpdatesToMeshes), making it unreliable for change detection.
       const oldBaseKey = scene.baseColorKey(oldBucketKey);
 
       if (oldBaseKey !== newBaseKey) {
-        const newBucketKey = bridge.resolveActiveBucket(newBaseKey, meshData);
+        // Route into the correct (possibly new) bucket for the target color
+        const newBucketKey = bridge.resolveActiveBucket(scene, newBaseKey, meshData);
 
         affectedOldKeys.add(oldBucketKey);
         affectedNewKeys.add(newBucketKey);
-        bridge.markBucketDirty(oldBucketKey);
-        bridge.markBucketDirty(newBucketKey);
+        // Both buckets now diverge from the cache entry: never cold-evict
+        // them (a disk restore would resurrect the pre-recolour geometry).
+        bridge.markBucketDirty(scene, oldBucketKey);
+        bridge.markBucketDirty(scene, newBucketKey);
 
+        // Remove from old bucket data using indexOf (O(N) within one color bucket, typically <100 items)
         if (oldBucket) {
           const idx = oldBucket.meshData.indexOf(meshData);
           if (idx >= 0) {
+            // Swap-remove for O(1)
             const last = oldBucket.meshData.length - 1;
             if (idx !== last) oldBucket.meshData[idx] = oldBucket.meshData[last];
             oldBucket.meshData.pop();
           }
+          // Do NOT delete an emptied bucket here: it is queued in
+          // affectedOldKeys, and rebuildPendingBatches both destroys its
+          // batchedMesh GPU buffers and removes the shell. Deleting the
+          // map entry early orphaned those buffers (rebuild skips keys it
+          // can't resolve) — a GPU memory leak on every recolour that
+          // emptied a colour group.
         }
 
+        // Decrease old bucket size tracking
         const meshBytes = (meshData.positions.length / 3) * BATCH_CONSTANTS.BYTES_PER_VERTEX;
         if (oldBucket) {
           oldBucket.vertexBytes = Math.max(0, oldBucket.vertexBytes - meshBytes);
         }
 
+        // Update mesh color
         meshData.color = newColor;
 
+        // Add to new bucket data (resolveActiveBucket already updated size tracking)
         let newBucket = scene.buckets.get(newBucketKey);
         if (!newBucket) {
           newBucket = { key: newBucketKey, meshData: [], batchedMesh: null, vertexBytes: 0 };
           scene.buckets.set(newBucketKey, newBucket);
         }
         newBucket.meshData.push(meshData);
+
+        // Update reverse mapping
         scene.meshDataBucket.set(meshData, newBucket);
       }
     }
   }
 
+  // Mark affected batches for rebuild
   for (const key of affectedOldKeys) scene.pendingBatchKeys.add(key);
   for (const key of affectedNewKeys) scene.pendingBatchKeys.add(key);
 
+  // Rebuild affected batches (rebuildPendingBatches handles empty-bucket
+  // cleanup and O(1) flat-array updates internally)
   if (scene.pendingBatchKeys.size > 0) {
     scene.rebuildPendingBatches(device, pipeline);
   }
@@ -223,23 +271,27 @@ export function createBatchedMeshInScene(
       ? 'exact'
       : scene.quantizedBatchesEnabled ? 'auto' : 'off';
   }
+  // Keep main's model-local frame and translation registration while staging
+  // every GPU allocation before publishing Scene state.
   const modelIndex = meshes[0]?.modelIndex ?? 0;
   const offset = scene.modelTranslations.get(modelIndex);
   const origin = topologySafeBatchOrigin(
     meshes,
     frameOrigin ?? scene.meshDataBucket.get(meshes[0])?.batchedMesh?.origin,
-    bridge.sharedFrame(modelIndex, meshes),
+    bridge.sharedFrame(scene, modelIndex, meshes),
     scene.meshDataBucket.get(meshes[0])?.frameOrigin,
     scene.ephemeralStreamingMode ? undefined : scene.streamWork.topology ?? undefined,
   );
   if (!origin) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
   const onMerged = scene.snapshots.mergedSink(bucketKey, scene.nextBatchId);
   const fragmentOf = bucketKey === undefined && !scene.ephemeralStreamingMode ? ownerKey : undefined;
-  let kept: ArrayBuffer | Float32Array | undefined;
-  bridge.setCodecDevice(device);
+  let kept: ArrayBuffer | Float32Array | undefined; // a fragment's bytes, for a capture's assembled batch
+  bridge.setCodecDevice(scene, device);
   const result = (bucketKey !== undefined && scene.streamWork.assemble(meshes, color, device, pipeline,
     { id: scene.nextBatchId, colorKey: bucketKey, origin, quantized: quantization, lod: scene.lodBuildsEnabled, onMerged, arenaCopySource: scene.arenaCopySource }))
-    || bridge.createSceneBatch(meshes, color, device, pipeline, {
+    || createSceneBatch(meshes, color, device, pipeline, {
+      // A derived batch (no bucketKey) is a subset of ONE material-uniform
+      // bucket, so its first piece's finish labels it like bucketBaseKey does (#5582).
       id: scene.nextBatchId,
       colorKey: bucketKey ?? ownerKey ?? scene.colorKey(color, meshes[0]?.material),
       origin,

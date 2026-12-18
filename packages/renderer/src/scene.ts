@@ -17,7 +17,11 @@ import type { InstancedTemplateGPU, InstancedOccurrence, InstancedTemplateCpu } 
 import { EMPTY_INSTANCED_CLASH_SNAPSHOT, iterateInstancedPieces, type InstancedClashSnapshot } from './scene-instance-materialization.js';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch } from './scene-batch-upload.js'; import { gpuCodec } from './gpu-codec-loader.js';
+import { gpuCodec } from './gpu-codec-loader.js';
+import {
+  createBatchedMeshInScene, finishEphemeralStreamingInScene, isGeometryDataReleasedInScene,
+  releaseGeometryDataInScene, updateMeshColorsInScene, type SceneReleaseAndColorsBridge,
+} from './scene-release-and-colors.js';
 import { SceneSnapshotLifecycle } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
@@ -143,11 +147,6 @@ export type SceneInternalHostMember =
   | 'splitMeshForStreaming' | 'streamWork' | 'streamedBucketKeys' | 'streamingFragments' | 'subsetResidency'
   | 'texturedDevice' | 'texturedMeshes' | 'texturedSources' | 'triangleCounts' | 'unionInstancedWorldAabb'
   | 'writeInstanceFlags';
-import {
-  createBatchedMeshInScene, finishEphemeralStreamingInScene, isGeometryDataReleasedInScene,
-  releaseGeometryDataInScene, updateMeshColorsInScene, type SceneReleaseAndColorsBridge,
-} from './scene-release-and-colors.js';
-const sceneReleaseAndColorsBridges = new WeakMap<Scene, SceneReleaseAndColorsBridge>();
 export class Scene {
   meshes: Mesh[] = [];
   batchedMeshes: BatchedMesh[] = [];                        // flat render array (rebuilt from buckets)
@@ -1376,31 +1375,32 @@ export class Scene {
     return finalizeStreamingAsyncIn(this, device, pipeline, () => freeSceneCodec(this, device), budgetMs, trace);
   }
 
-  private releaseAndColorsBridge(): SceneReleaseAndColorsBridge {
-    let bridge = sceneReleaseAndColorsBridges.get(this);
-    if (!bridge) {
-      bridge = {
-        setStreamingFragmentIndexBudget: (value) => { this.streamingFragmentIndexBudget = value; },
-        freeCodec: () => { freeSceneCodec(this); },
-        setCodecDevice: (device) => { sceneCodecDevices.set(this, device); },
-        resolveActiveBucket: (baseColorKey, meshData) => this.resolveActiveBucket(baseColorKey, meshData),
-        markBucketDirty: (key) => { this.markBucketDirty(key); },
-        sharedFrame: (modelIndex, meshes) => this.sharedFrame(modelIndex, meshes),
-        createSceneBatch,
-      };
-      sceneReleaseAndColorsBridges.set(this, bridge);
-    }
-    return bridge;
-  }
+  private static readonly releaseAndColorsBridge: SceneReleaseAndColorsBridge = {
+    setStreamingFragmentIndexBudget: (s, value) => { s.streamingFragmentIndexBudget = value; },
+    freeCodec: (s) => { freeSceneCodec(s); },
+    setCodecDevice: (s, device) => { sceneCodecDevices.set(s, device); },
+    resolveActiveBucket: (s, baseColorKey, meshData) => s.resolveActiveBucket(baseColorKey, meshData),
+    markBucketDirty: (s, key) => { s.markBucketDirty(key); },
+    sharedFrame: (s, modelIndex, meshes) => s.sharedFrame(modelIndex, meshes),
+  };
 
   finishEphemeralStreaming(): void {
-    finishEphemeralStreamingInScene(this, this.releaseAndColorsBridge());
+    finishEphemeralStreamingInScene(this, Scene.releaseAndColorsBridge);
   }
 
   /**
    * Release JS-side mesh geometry data (positions, normals, indices) after
    * GPU batches have been built. This frees the ~1.9GB of typed arrays that
    * duplicate data already resident in GPU vertex/index buffers.
+   *
+   * After calling this method:
+   *  - Bounding boxes are precomputed and cached for all entities
+   *  - meshDataMap and bucket meshData arrays are cleared (typed arrays become GC-eligible)
+   *  - Color updates (updateMeshColors) are no longer available
+   *  - Partial batch creation is no longer available; color overrides still
+   *    work through the GPU-resident per-entity table
+   *  - CPU raycasting falls back to bounding-box-only (no triangle intersection)
+   *  - Selection highlighting must use GPU picking instead of CPU mesh reconstruction
    *
    * Call this after finalizeStreaming() when all color updates have been applied.
    */
@@ -1418,17 +1418,23 @@ export class Scene {
   /**
    * Update colors for existing meshes and rebuild affected batches
    * Call this when deferred color parsing completes
+   *
+   * OPTIMIZATION: Uses meshDataBucket reverse-map for O(1) batch lookup
+   * instead of O(N) indexOf scan per mesh. Critical for bulk IDS validation updates.
    */
   updateMeshColors(
     updates: Map<number, [number, number, number, number]>,
     device: GPUDevice,
     pipeline: RenderPipeline
   ): void {
-    updateMeshColorsInScene(this, this.releaseAndColorsBridge(), updates, device, pipeline);
+    updateMeshColorsInScene(this, Scene.releaseAndColorsBridge, updates, device, pipeline);
   }
 
   /**
    * Upload `meshes` as one GPU batch. `bucketKey` marks it as that bucket's live batch.
+   * Without it the batch is derived, and its `colorKey` is `ownerKey` (the bucket a
+   * streaming fragment's pieces live in, with model/cell/id-page/`#N`) or else the bare
+   * colour key (overlay / partial batches).
    * @param quantization - Overrides the bucket policy for derived batches that inherit their source (#4832).
    */
   createBatchedMesh(
@@ -1436,7 +1442,7 @@ export class Scene {
     device: GPUDevice, pipeline: RenderPipeline, bucketKey?: string,
     quantization?: BatchQuantization, frameOrigin?: [number, number, number], ownerKey?: string,
   ): BatchedMesh {
-    return createBatchedMeshInScene(this, this.releaseAndColorsBridge(), meshes, color, device, pipeline, bucketKey, quantization, frameOrigin, ownerKey);
+    return createBatchedMeshInScene(this, Scene.releaseAndColorsBridge, meshes, color, device, pipeline, bucketKey, quantization, frameOrigin, ownerKey);
   }
 
   /**

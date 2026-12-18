@@ -6,14 +6,15 @@
 //!
 //! Usage: `mesh_census [--no-voids] [--ids 1,2,3] <model.ifc>...` — one JSON
 //! line per mesh on stdout, models in argument order, meshes in output order.
-//! `--no-voids` cuts no openings (`OpeningFilterMode::IgnoreAll`): thin
+//! Flags may come in any order before or between the models.
+//! `--no-voids` cuts no openings (`ProcessingRequest::skip_voids`): thin
 //! material a host has only WITH its voids cut is material the cut made.
-//! `IgnoreAll` clears voids only in a model that has an `IfcWindow` or
-//! `IfcDoor` job (`processor/opening_filter.rs`); elsewhere it cuts as usual.
+//! Hosts are meshed gross in every model, and windows and doors still emit.
 //!
 //! Every row carries the metrics the void-cut gate compares base against
-//! branch: open and nonmanifold edges (welded bit for bit, and at 10 um in
-//! world coordinates with the mesh origin folded in), slivers above 50:1,
+//! branch: open and nonmanifold edges (welded bit for bit, and at 10 um on a
+//! grid in the processing frame with the mesh origin folded in, before the
+//! frame's rigid restore to world), slivers above 50:1,
 //! the maximum aspect, the area, and THIN MATERIAL. Thin material is the
 //! area of triangles that have an anti-parallel triangle less than 200 um
 //! BEHIND them, overlapping in projection: the two faces of a sheet of material
@@ -26,7 +27,7 @@
 //! look the same, so "facing away" decides nothing.
 //! `scripts/mesh-census-compare.mjs` reads two of these files.
 
-use ifc_lite_processing::{process, MeshData, OpeningFilterMode, ProcessingRequest};
+use ifc_lite_processing::{process, MeshData, ProcessingRequest};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -49,24 +50,66 @@ const NORMAL_BUCKET: f64 = 1.0e-3;
 /// measured, and the compare script refuses to read that as a clean result.
 const MAX_CANDIDATES: usize = 2048;
 
+const USAGE: &str = "usage: mesh_census [--no-voids] [--ids 1,2,3] <model.ifc>...";
+
+/// A parsed command line: what to mesh and which models to read.
+struct Cli {
+    no_voids: bool,
+    ids: Option<HashSet<u32>>,
+    models: Vec<String>,
+}
+
+impl Cli {
+    fn request(&self) -> ProcessingRequest {
+        ProcessingRequest::full_pass()
+            .skip_voids(self.no_voids)
+            .ids(self.ids.clone().map(Arc::new))
+    }
+}
+
+/// Parse the arguments after the program name. Every `-`-prefixed argument
+/// is a flag, so a misspelt one is an error rather than a model path.
+fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
+    let mut cli = Cli { no_voids: false, ids: None, models: Vec::new() };
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--no-voids" => cli.no_voids = true,
+            "--ids" => {
+                let list = args.next().ok_or("--ids needs a comma-separated list of express ids")?;
+                let ids = list
+                    .split(',')
+                    .map(|id| id.trim().parse().map_err(|_| format!("--ids: {id:?} is not an express id")))
+                    .collect::<Result<HashSet<u32>, String>>()?;
+                cli.ids = Some(ids);
+            }
+            flag if flag.starts_with('-') => return Err(format!("unknown flag {flag:?}")),
+            model => cli.models.push(model.to_string()),
+        }
+    }
+    if cli.models.is_empty() {
+        return Err("pass at least one model".into());
+    }
+    Ok(cli)
+}
+
 fn main() {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut request = ProcessingRequest::full_pass();
-    if args.first().map(String::as_str) == Some("--no-voids") {
-        request = request.opening_filter(OpeningFilterMode::IgnoreAll);
-        args.remove(0);
+    let cli = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
+        eprintln!("mesh_census: {message}\n{USAGE}");
+        std::process::exit(2);
+    });
+    if let Err(message) = run(&cli) {
+        eprintln!("mesh_census: {message}");
+        std::process::exit(1);
     }
-    if args.first().map(String::as_str) == Some("--ids") {
-        let list = args.get(1).expect("--ids needs a list");
-        let ids: HashSet<u32> = list.split(',').map(|s| s.trim().parse().expect("express id")).collect();
-        request = request.ids(Some(Arc::new(ids)));
-        args.drain(..2);
-    }
-    assert!(!args.is_empty(), "usage: mesh_census [--no-voids] [--ids 1,2,3] <model.ifc>...");
+}
+
+fn run(cli: &Cli) -> Result<(), String> {
+    let request = cli.request();
     let out = std::io::stdout();
     let mut out = BufWriter::new(out.lock());
-    for path in &args {
-        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    for path in &cli.models {
+        let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
         let started = std::time::Instant::now();
         let result = process(&bytes, &request, &mut ());
         let mut ordinal: HashMap<u32, u32> = HashMap::new();
@@ -89,13 +132,13 @@ fn main() {
                     "thinCapped": row.thin_capped, "badIndices": row.bad_indices,
                 })
             )
-            .expect("write row");
+            .map_err(|e| format!("write row: {e}"))?;
             *n += 1;
             meshes += 1;
         }
         eprintln!("{path}: {meshes} meshes in {:.1} s", started.elapsed().as_secs_f64());
     }
-    out.flush().expect("flush");
+    out.flush().map_err(|e| format!("flush: {e}"))
 }
 
 #[derive(Default)]
@@ -117,7 +160,8 @@ struct Row {
     bad_indices: usize,
 }
 
-fn world(mesh: &MeshData, i: usize) -> [f64; 3] {
+/// Vertex `i` in the processing frame, with the mesh origin folded in.
+fn frame_point(mesh: &MeshData, i: usize) -> [f64; 3] {
     [0, 1, 2].map(|k| mesh.positions[i * 3 + k] as f64 + mesh.origin[k])
 }
 
@@ -173,7 +217,7 @@ fn census(mesh: &MeshData) -> Row {
     // vanishing (a dropped open triangle would otherwise read as closed).
     let bad_indices = mesh.indices.len() / 3 - tris.len() + usize::from(!mesh.indices.len().is_multiple_of(3));
     let mut row = Row { tris: tris.len(), bad_indices, ..Row::default() };
-    let p: Vec<[f64; 3]> = (0..count).map(|i| world(mesh, i)).collect();
+    let p: Vec<[f64; 3]> = (0..count).map(|i| frame_point(mesh, i)).collect();
 
     let exact = weld(count, |i| [0, 1, 2].map(|k| mesh.positions[i * 3 + k].to_bits()));
     let uses = edge_uses(&tris, &exact);
@@ -378,5 +422,45 @@ fn thin_material(tris: &[[usize; 3]], p: &[[f64; 3]], row: &mut Row) {
             row.coincident_area += f.area;
         }
         row.thin_capped += usize::from(*c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+    use ifc_lite_processing::OpeningFilterMode;
+
+    fn parse(args: &[&str]) -> Result<super::Cli, String> {
+        parse_args(args.iter().map(|arg| arg.to_string()))
+    }
+
+    #[test]
+    fn flags_are_read_in_any_order() {
+        let cli = parse(&["--ids", "1, 2", "--no-voids", "a.ifc", "b.ifc"]).expect("parses");
+        assert!(cli.no_voids);
+        assert_eq!(cli.ids, Some([1, 2].into()));
+        assert_eq!(cli.models, ["a.ifc", "b.ifc"]);
+        let cli = parse(&["a.ifc", "--no-voids"]).expect("parses");
+        assert!(cli.no_voids);
+        assert_eq!(cli.models, ["a.ifc"]);
+    }
+
+    #[test]
+    fn bad_arguments_are_errors_not_model_paths() {
+        assert!(parse(&["--no-void", "a.ifc"]).is_err());
+        assert!(parse(&["--ids"]).is_err());
+        assert!(parse(&["--ids", "1,x", "a.ifc"]).is_err());
+        assert!(parse(&["--no-voids"]).is_err());
+    }
+
+    /// `--no-voids` must skip every void, not only those of a model with a
+    /// window or door (`IgnoreAll`), and must keep the filling meshes.
+    #[test]
+    fn no_voids_skips_voids_and_keeps_fillings() {
+        let request = parse(&["--no-voids", "a.ifc"]).expect("parses").request();
+        assert!(request.skip_voids);
+        assert_eq!(request.opening_filter, OpeningFilterMode::Default);
+        let request = parse(&["a.ifc"]).expect("parses").request();
+        assert!(!request.skip_voids);
     }
 }

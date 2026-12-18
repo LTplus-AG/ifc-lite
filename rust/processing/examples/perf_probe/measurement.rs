@@ -30,6 +30,37 @@ pub(super) fn validate_cold(cold: bool, iters: usize, fixtures: usize) -> Result
     }
 }
 
+/// Why a fixture produced no measurement.
+pub(super) enum RunError {
+    /// The file could not be read.
+    Unreadable(std::io::Error),
+    /// `--precise-phases` was asked for and the pipeline published none.
+    MissingPhaseTimings,
+    /// Zero iterations were asked for, so there is no run to report.
+    NoRuns,
+}
+
+/// The iteration kept as best-of-N. Everything reported per run comes from
+/// this one iteration, so the stats, census and fingerprint describe the same
+/// pass.
+struct Kept {
+    total_ms: f64,
+    stats: ProcessingStats,
+    phase_timings: Option<phase_timings::Timings>,
+    census: Option<CensusSummary>,
+    result_fingerprint: Option<String>,
+    /// `ModelMetadata::entity_count` of the pass, in warm and cold mode alike.
+    entities: usize,
+}
+
+/// Keep `candidate` when it is at least as fast as the run kept so far (ties
+/// go to the later run).
+fn keep_best(kept: &mut Option<Kept>, candidate: Kept) {
+    if kept.as_ref().is_none_or(|k| candidate.total_ms <= k.total_ms) {
+        *kept = Some(candidate);
+    }
+}
+
 pub(super) fn run(
     path: &str,
     iters: usize,
@@ -38,44 +69,34 @@ pub(super) fn run(
     want_result_fingerprint: bool,
     mode: TimingMode,
     cache: Option<&result_cache::CacheArgs>,
-) -> Option<Probe> {
+) -> Result<Probe, RunError> {
     let TimingMode { cold, precise_phases } = mode;
     let read_started = Instant::now();
-    let content = match std::fs::read(path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("skip {path}: {e}");
-            return None;
-        }
-    };
+    let content = std::fs::read(path).map_err(RunError::Unreadable)?;
     let file_read_ms = read_started.elapsed().as_secs_f64() * 1e3;
     let file_mb = content.len() as f64 / 1.048_576e6;
 
     // Isolated scan: build_entity_index alone times the pure structural scan
     // that the pipeline otherwise folds into entity_scan_ms. Best-of-3.
     let mut index_build_ms = f64::INFINITY;
-    let mut entities = 0usize;
     for _ in 0..if cold { 0 } else { 3 } {
         let t = Instant::now();
         let idx = build_entity_index(&content);
         let ms = t.elapsed().as_secs_f64() * 1e3;
-        entities = idx.len();
+        // Read after the clock stops: keeps the scan live without timing its drop.
+        std::hint::black_box(&idx);
         index_build_ms = index_build_ms.min(ms);
     }
 
     // Full pipeline, best-of-N by measured total time. Census (if requested) is
     // drained from the run that was kept, so the op counts match the timing.
-    let mut best: Option<ProcessingStats> = None;
-    let mut best_total = f64::INFINITY;
-    let mut best_phase_timings = None;
     let recorder = precise_phases.then(phase_timings::Recorder::new);
-    let mut best_census: Option<CensusSummary> = None;
+    let mut kept: Option<Kept> = None;
     let mut all_totals_ms = Vec::with_capacity(iters);
     let mut all_wall_ms = Vec::with_capacity(iters);
     let mut fingerprints = want_fingerprint.then(Vec::new);
     let mut cache_report = None;
-    let mut result_fingerprint = None;
-    for _ in 0..iters.max(1) {
+    for _ in 0..iters {
         if want_census {
             reset_csg_census();
         }
@@ -98,54 +119,90 @@ pub(super) fn run(
         };
         all_wall_ms.push(started.elapsed().as_secs_f64() * 1e3);
         if precise_phases && phase_timings.is_none() {
-            eprintln!("precise phase timings missing for {path}");
-            std::process::exit(1);
+            return Err(RunError::MissingPhaseTimings);
         }
-        if want_result_fingerprint {
-            result_fingerprint = Some(ifc_lite_processing::result_fingerprint(&result, true));
-        }
-        if cold { entities = result.metadata.entity_count; }
         if let Some(hashes) = &mut fingerprints {
             hashes.push(fingerprint::mesh_fingerprint(&result.meshes));
         }
-        let census = if want_census {
-            Some(summarize_census())
-        } else {
-            None
-        };
         let total_ms = phase_timings.map_or(result.stats.total_time_ms as f64, |t| phase_timings::ms(t.total_ns));
         all_totals_ms.push(total_ms);
-        if total_ms <= best_total {
-            best_total = total_ms;
-            best_phase_timings = phase_timings;
-            best = Some(result.stats);
-            best_census = census;
-        }
+        keep_best(&mut kept, Kept {
+            total_ms,
+            census: want_census.then(summarize_census),
+            result_fingerprint: want_result_fingerprint
+                .then(|| ifc_lite_processing::result_fingerprint(&result, true)),
+            entities: result.metadata.entity_count,
+            phase_timings,
+            stats: result.stats,
+        });
     }
+    let kept = kept.ok_or(RunError::NoRuns)?;
 
-    Some(Probe {
+    Ok(Probe {
         path: path.to_string(),
         file_mb,
-        entities,
+        entities: kept.entities,
         index_build_ms: (!cold).then_some(index_build_ms),
         cold_timing: cold.then(|| ColdTiming {
             file_read_ms, full_load_wall_ms: file_read_ms + all_wall_ms[0],
         }),
-        stats: best?,
-        phase_timings: best_phase_timings,
+        stats: kept.stats,
+        phase_timings: kept.phase_timings,
         all_totals_ms,
         all_wall_ms,
         fingerprints,
-        census: best_census,
+        census: kept.census,
         cache_report,
-        result_fingerprint,
+        result_fingerprint: kept.result_fingerprint,
     })
 }
 
-
 #[cfg(test)]
 mod tests {
-    use super::validate_cold;
+    use super::{keep_best, run, validate_cold, Kept, TimingMode};
+    use ifc_lite_processing::ProcessingStats;
+
+    fn kept(total_ms: f64, fingerprint: &str) -> Kept {
+        Kept {
+            total_ms,
+            stats: ProcessingStats { total_time_ms: total_ms as u64, ..ProcessingStats::default() },
+            phase_timings: None,
+            census: None,
+            result_fingerprint: Some(fingerprint.to_string()),
+            entities: total_ms as usize,
+        }
+    }
+
+    #[test]
+    fn the_fingerprint_comes_from_the_kept_run() {
+        let mut best = None;
+        for (total_ms, fingerprint) in [(5.0, "slow"), (3.0, "fast"), (4.0, "last")] {
+            keep_best(&mut best, kept(total_ms, fingerprint));
+        }
+        let best = best.expect("three runs were offered");
+        assert_eq!(best.stats.total_time_ms, 3);
+        assert_eq!(best.result_fingerprint.as_deref(), Some("fast"));
+        assert_eq!(best.entities, 3);
+    }
+
+    /// A duplicated id (#7682): the isolated scan keeps one record per id,
+    /// the pipeline counts both. Warm and cold report the same count.
+    #[test]
+    fn warm_and_cold_report_the_same_entity_count() {
+        let model = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n\
+            FILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+            #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n\
+            #2=IFCCARTESIANPOINT((2.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;\n";
+        let path = std::env::temp_dir().join(format!("perf-probe-duplicate-id-{}.ifc", std::process::id()));
+        std::fs::write(&path, model).expect("write the fixture");
+        let path_str = path.to_str().expect("utf-8 temp path");
+        let measure = |cold| run(path_str, 1, false, false, false, TimingMode { cold, precise_phases: false }, None);
+        let (warm, cold) = (measure(false), measure(true));
+        std::fs::remove_file(&path).expect("remove the fixture");
+        let (Ok(warm), Ok(cold)) = (warm, cold) else { panic!("the fixture is readable") };
+        assert_eq!(warm.entities, cold.entities);
+        assert_eq!(warm.entities, 3);
+    }
 
     #[test]
     fn cold_rejects_repetition_or_multiple_fixtures() {

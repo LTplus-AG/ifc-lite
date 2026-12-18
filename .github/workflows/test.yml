@@ -3985,6 +3985,14 @@ jobs:
       - name: Clippy (canonical opening work diagnostic)
         run: cargo clippy -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe -- -D warnings
 
+      # `csg_scaling_bench` requires `csg-capture`, which no other lane turns
+      # on for this crate, so `--all-targets` never compiled it.
+      - name: Rust tests (CSG scaling bench example)
+        run: cargo test -p ifc-lite-processing --features csg-capture --example csg_scaling_bench
+
+      - name: Clippy (CSG scaling bench example)
+        run: cargo clippy -p ifc-lite-processing --features csg-capture --example csg_scaling_bench -- -D warnings
+
       - name: Rust tests (precise native probe phases)
         run: cargo test --locked -p ifc-lite-processing --features probe-phase-timings --test probe_phase_timings --example perf_probe
       - name: Disk left on the runner

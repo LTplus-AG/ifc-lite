@@ -2263,8 +2263,8 @@ export class Scene {
     return this.boundingBoxes.get(expressId) ?? null;
   }
 
-  *snapOccurrences() {
-    yield* snapOccurrencesIn(this, Scene.instancedLifecycleBridge);
+  snapOccurrences() {
+    return snapOccurrencesIn(this, Scene.instancedLifecycleBridge);
   }
 
   /** Lazily materialize per-occurrence world-space MeshData for an instanced entity (not retained). */

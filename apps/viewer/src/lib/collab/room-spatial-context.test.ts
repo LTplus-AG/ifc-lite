@@ -421,8 +421,27 @@ describe('room spatial context (#6499)', () => {
       { ...valid, georeferencing: { hasGeoreference: true, projectedCRS: { id: 0, name: 'EPSG:32760', mapUnitScale: NaN } } },
       // #12262: an ePSet_RigidOperation reports the ePSet source; it is refused like an IfcRigidOperation.
       { ...valid, georeferencing: { hasGeoreference: true, source: 'ePSetMapConversion',
-        mapConversion: { id: 1, operation: 'rigidOperation', sourceCRS: 0, targetCRS: 0, eastings: 8.5, northings: 47.25, orthogonalHeight: 0 } } }]) {
+        mapConversion: { id: 1, operation: 'rigidOperation', sourceCRS: 0, targetCRS: 0, eastings: 8.5, northings: 47.25, orthogonalHeight: 0 } } },
+      // #13379: coerced non-string sources, invalid CRS kind, and non-finite siteOrigin are refused.
+      { ...valid, georeferencing: { hasGeoreference: true, source: ['mapConversion'] } },
+      { ...valid, georeferencing: { hasGeoreference: true, source: { toString: () => 'siteLocation' } } },
+      { ...valid, georeferencing: { hasGeoreference: true, source: 'toString' } },
+      { ...valid, georeferencing: { hasGeoreference: true, projectedCRS: { id: 0, name: 'EPSG:4326', kind: 'projected' } } },
+      { ...valid, coordinateInfo: { ...frame, siteOrigin: { x: Number.NaN, y: 0, z: 0 } } }]) {
       assert.throws(() => decodeRoomSpatialContext(bad), /invalid or unsupported spatial metadata/);
     }
+    const rich = decodeRoomSpatialContext({
+      ...valid,
+      georeferencing: {
+        hasGeoreference: true,
+        source: 'mapConversion',
+        projectedCRS: { id: 0, kind: 'geographic', name: 'EPSG:4326', mapUnitResolved: true, wellKnownText: 'GEOGCS["WGS 84"]' },
+      },
+      coordinateInfo: { ...frame, siteOrigin: { x: 1, y: 2, z: 3 } },
+    });
+    assert.equal(rich?.georeferencing?.projectedCRS?.kind, 'geographic');
+    assert.equal(rich?.georeferencing?.projectedCRS?.mapUnitResolved, true);
+    assert.equal(rich?.georeferencing?.projectedCRS?.wellKnownText, 'GEOGCS["WGS 84"]');
+    assert.deepEqual(rich?.coordinateInfo?.siteOrigin, { x: 1, y: 2, z: 3 });
   });
 });

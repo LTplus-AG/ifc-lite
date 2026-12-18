@@ -33,17 +33,19 @@ pub fn check_all(data: &[u8]) {
     totality(data);
     agreement(data);
     fast_vs_decoded(data);
-    for head in [
-        &b"#1=IFCX("[..],
-        b"#1=IFCCARTESIANPOINT(",
-        b"#1=IFCCARTESIANPOINT((",
-        b"#1=IFCPOLYLOOP(",
-        b"#1=IFCCLOSEDSHELL(",
-        b"#1=IFCFACEOUTERBOUND(",
+    // Each head with the tail that balances it: `((` closed by `);` left
+    // the point shape unparsed, so the point readers were never compared.
+    for (head, tail) in [
+        (&b"#1=IFCX("[..], &b");"[..]),
+        (b"#1=IFCCARTESIANPOINT(", b");"),
+        (b"#1=IFCCARTESIANPOINT((", b"));"),
+        (b"#1=IFCPOLYLOOP(", b");"),
+        (b"#1=IFCCLOSEDSHELL(", b");"),
+        (b"#1=IFCFACEOUTERBOUND(", b");"),
     ] {
         let mut record = head.to_vec();
         record.extend_from_slice(data);
-        record.extend_from_slice(b");");
+        record.extend_from_slice(tail);
         totality(&record);
         agreement(&record);
         fast_vs_decoded(&record);

@@ -55,12 +55,9 @@ import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
 import {
-  beginResidencyFrameIn,
   drainColdTierIn,
   enforceGpuBudgetIn,
   enforceHostBudgetIn,
-  hasResidencyRestoreWorkIn,
-  markBucketDirtyIn,
   processResidencyRestoresIn,
   requestBatchResidencyIn,
   setColdGeometryProviderIn,
@@ -68,7 +65,6 @@ import {
   setHostResidencyBudgetIn,
   type SceneResidencyHost,
 } from './scene-residency.js';
-const sceneResidencyHosts = new WeakMap<Scene, SceneResidencyHost>();
 import {
   applyInstancedOccurrenceOverride,
   bumpTemplateSelectedCount as bumpTemplateSelectedCountIn,
@@ -557,7 +553,9 @@ export class Scene {
 
   /** Called once at the start of every Renderer.render() — residency ages
    *  are measured in RENDERED frames, so idle scenes never age out. */
-  beginResidencyFrame(): void { beginResidencyFrameIn(this); }
+  beginResidencyFrame(): void {
+    this.residencyFrame++;
+  }
 
   /** Record that the draw loop drew this batch from its own buffers (full or
    *  LOD1) this frame. Culled, hidden or not-resident batches are not recorded. */
@@ -582,7 +580,9 @@ export class Scene {
   /** A partial sub-batch wants an evicted batch's CPU pieces, not its GPU buffers (#9050). */
   requestBatchPieces(batch: BatchedMesh): boolean { return this.subsetResidency.requestPieces(batch); }
 
-  hasResidencyRestoreWork(): boolean { return hasResidencyRestoreWorkIn(this); }
+  hasResidencyRestoreWork(): boolean {
+    return this.residencyRestoreQueue.size > 0;
+  }
 
   /**
    * Rebuild evicted batches from their buckets' CPU meshData, up to
@@ -682,14 +682,21 @@ export class Scene {
   /** Diagnostic (#10264): every CPU geometry array the scene references, by holder; views only, nothing when not called. */
   visitCpuGeometry(visit: CpuGeometryVisitor): void { visitSceneCpuGeometry(this, visit); }
 
-  /** A bucket whose content diverged from what the cache entry holds must never be cold-evicted. */
-  private markBucketDirty(key: string): void { markBucketDirtyIn(this, key); }
+  /** A bucket whose content diverged from what the cache entry holds
+   *  (recolour / move / removal) must never be cold-evicted: restoring it
+   *  from disk would resurrect the pre-edit geometry. */
+  private markBucketDirty(key: string): void {
+    this.dirtyBuckets.add(key);
+  }
 
   private enforceHostBudget(): void { enforceHostBudgetIn(this.residencyHost()); }
 
   /**
    * Restore EVERY cold bucket to warm (used before the cold provider goes
-   * away). Resolves when all in-flight restores settle.
+   * away, e.g. a federated add invalidates the entry-backed provider while
+   * primary chunks are cold — without this they would be stranded shells).
+   * Resolves when all in-flight restores settle; failures are logged by the
+   * per-bucket restore path and leave those buckets cold.
    */
   async drainColdTier(): Promise<void> { return drainColdTierIn(this.residencyHost()); }
 
@@ -699,17 +706,17 @@ export class Scene {
 
   /**
    * Evict least-recently-drawn bucket batches until the resident set fits
-   * the budget. Called after each frame's submit; never evicts a batch drawn this frame.
+   * the budget. Called after each frame's submit; destroying just-submitted
+   * buffers is safe (WebGPU defers destruction past in-flight work). Never
+   * evicts a batch drawn this frame — a visible set larger than the budget
+   * renders correctly and stays over budget (warned once).
    */
   enforceGpuBudget(): void { enforceGpuBudgetIn(this.residencyHost()); }
 
+  private _residencyHost?: SceneResidencyHost;
+
   private residencyHost(): SceneResidencyHost {
-    let host = sceneResidencyHosts.get(this);
-    if (!host) {
-      host = Scene.residencyHostFor(this);
-      sceneResidencyHosts.set(this, host);
-    }
-    return host;
+    return (this._residencyHost ??= Scene.residencyHostFor(this));
   }
 
   private static residencyHostFor(owner: Scene): SceneResidencyHost {

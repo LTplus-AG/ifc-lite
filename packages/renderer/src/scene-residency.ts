@@ -53,11 +53,6 @@ export function setGpuResidencyBudgetIn(host: SceneResidencyHost, bytes: number 
   host.residencyOverBudgetWarned = false;
 }
 
-/** Advance the rendered-frame counter used for LRU residency age. */
-export function beginResidencyFrameIn(host: Pick<SceneResidencyHost, 'residencyFrame'>): void {
-  host.residencyFrame++;
-}
-
 /** Queue an evicted warm or cold bucket for time-sliced GPU restore. */
 export function requestBatchResidencyIn(
   host: Pick<SceneResidencyHost, 'buckets' | 'coldBuckets' | 'residencyRestoreQueue' | 'subsetResidency'>,
@@ -65,14 +60,11 @@ export function requestBatchResidencyIn(
 ): void {
   const bucket = host.buckets.get(batch.colorKey);
   if (!bucket || bucket.batchedMesh !== batch) return;
+  // Warm (CPU kept) OR cold (disk-restorable) — both are restorable.
   if (bucket.meshData.length > 0 || host.coldBuckets.has(bucket.key)) {
     host.residencyRestoreQueue.add(bucket.key);
     host.subsetResidency.warmOnly.delete(bucket.key);
   }
-}
-
-export function hasResidencyRestoreWorkIn(host: Pick<SceneResidencyHost, 'residencyRestoreQueue'>): boolean {
-  return host.residencyRestoreQueue.size > 0;
 }
 
 /** Rebuild evicted batches from bucket CPU meshData within `budgetMs`. */
@@ -89,17 +81,21 @@ export function processResidencyRestoresIn(
     host.residencyRestoreQueue.delete(key);
     const bucket = host.buckets.get(key);
     const old = bucket?.batchedMesh;
+    // Only restore a still-evicted bucket batch — a recolour/finalize may
+    // have rebuilt (or emptied) it in the meantime.
     if (!bucket || !old || old.gpuResident !== false) {
       host.subsetResidency.warmOnly.delete(key);
       continue;
     }
+    // Cold bucket: geometry is on disk — kick off the async provider fetch
+    // (it re-queues the key as warm when the meshes land).
     if (bucket.meshData.length === 0) {
       if (host.coldBuckets.has(key)) startColdRestoreIn(host, key);
       continue;
     }
     if (host.subsetResidency.warmOnly.delete(key)) {
       restored++;
-      continue;
+      continue; // warm again, only a subset wanted it: no parent rebuild
     }
     host.subsetResidency.rebuildEvicted(bucket, old, device, pipeline);
     restored++;
@@ -128,17 +124,20 @@ export function setHostResidencyBudgetIn(host: SceneResidencyHost, bytes: number
   host.hostBudgetWarning.emitted = false;
 }
 
-/** Mark a bucket diverged from disk so it is never cold-evicted. */
-export function markBucketDirtyIn(host: Pick<SceneResidencyHost, 'dirtyBuckets'>, key: string): void {
-  host.dirtyBuckets.add(key);
-}
-
-/** Demote eligible warm buckets to cold shells until CPU bytes fit `hostBudgetBytes`. */
+/**
+ * Demote warm buckets (GPU-evicted, CPU kept) to cold (shell only) until
+ * bucket CPU bytes fit the host budget. Same LRU policy as the GPU tier.
+ * Eligibility is strict: pristine, non-overflow ("#N" sub-buckets are
+ * excluded — their piece membership cannot be re-derived unambiguously),
+ * GPU-evicted, provider present. Cold eviction removes the bucket's meshes
+ * from meshDataMap/meshDataBucket too — that is what actually frees the
+ * typed arrays.
+ */
 export function enforceHostBudgetIn(host: SceneResidencyHost): void {
   const budget = host.hostBudgetBytes;
   if (budget === null || !host.coldProvider) return;
   if (host.geometryReleased || host.ephemeralStreamingMode) return;
-  if (host.streamingFragments.length > 0 || host.finalizeInProgress) return;
+  if (host.streamingFragments.length > 0 || host.finalizeInProgress) return; // see enforceGpuBudget
   host.getColdResidency()?.evictColdBuckets(host.coldHost, budget, host.hostBudgetWarning, host.coldResidencyDeps);
 }
 
@@ -152,7 +151,8 @@ export async function drainColdTierIn(host: SceneResidencyHost): Promise<void> {
   await Promise.all(Array.from(host.coldRestoresInFlight.values()));
 }
 
-/** Kick off the async disk restore for one cold bucket. */
+/** Kick off the async disk restore for a cold bucket the draw loop wants.
+ *  On completion the bucket is warm again and re-queued for GPU rebuild. */
 function startColdRestoreIn(host: SceneResidencyHost, key: string): void {
   if (host.geometryReleased || host.ephemeralStreamingMode) return;
   if (host.coldRestoresInFlight.has(key)) return;
@@ -177,6 +177,9 @@ function startColdRestoreIn(host: SceneResidencyHost, key: string): void {
 
 /** Evict least-recently-drawn bucket GPU buffers until resident bytes fit `gpuBudgetBytes`. */
 export function enforceGpuBudgetIn(host: SceneResidencyHost): void {
+  // Host (CPU) tier rides the same post-submit hook on a slow cadence —
+  // warm->cold demotion is not latency-sensitive and the CPU-bytes walk is
+  // O(total meshes).
   if (host.hostBudgetBytes !== null && --host.hostEnforceCountdown <= 0) {
     host.hostEnforceCountdown = 120;
     host.enforceHostBudget();
@@ -186,8 +189,13 @@ export function enforceGpuBudgetIn(host: SceneResidencyHost): void {
   if (budget === null) return;
   if (host.geometryReleased || host.ephemeralStreamingMode) return;
   host.subsetResidency.sweep();
+  // Start once the scene is stable: not while streaming, nor in a sliced finalize, whose unpublished
+  // batches look never-drawn and whose old fragments still cut subsets from meshDataMap (#9254).
   if (host.streamingFragments.length > 0 || host.finalizeInProgress) return;
 
+  // Sizes only first: this runs after every frame, and under budget (the
+  // common case) the eviction bookkeeping below, whose ownership scan is
+  // O(meshes) per undrawn bucket, is never needed.
   let residentBytes = 0;
   for (const bucket of host.buckets.values()) {
     const b = bucket.batchedMesh;
@@ -201,8 +209,8 @@ export function enforceGpuBudgetIn(host: SceneResidencyHost): void {
     if (!b || b.gpuResident === false) continue;
     const bytes = residentBatchBytes(b);
     const lastDrawn = host.lastDrawnFrame.get(b.id) ?? -1;
-    if (lastDrawn === host.residencyFrame) continue;
-    if (bucket.meshData.length === 0) continue;
+    if (lastDrawn === host.residencyFrame) continue;      // drawn this frame: not evictable
+    if (bucket.meshData.length === 0) continue;           // no rebuild source: keep resident
     if (bucket.meshData.some((part) => host.appearanceController?.owns(part.expressId))) continue;
     shells.push({ key: bucket.key, bytes, lastDrawnFrame: lastDrawn });
   }

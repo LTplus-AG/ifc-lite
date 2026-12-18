@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/perf_probe/summary.rs
++++ b/rust/processing/examples/perf_probe/summary.rs
+@@ -28,5 +28,8 @@ pub(super) fn verdict(measured: usize, missing: &[String]) -> Result<(), String>
+     if !missing.is_empty() {
+         return Err(format!("fixture(s) not readable: {}", missing.join(", ")));
+     }
++    if measured == 0 {
++        return Err("no fixtures measured (all missing?). Fetch with: pnpm fixtures <path>".into());
++    }
+     Ok(())
+ }

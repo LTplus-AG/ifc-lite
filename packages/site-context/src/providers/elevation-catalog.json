@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "revision": "copernicus-regional-2026-12-09",
+  "tiles": [
+    {
+      "id": "Copernicus_DSM_COG_10_N46_00_E007_00_DEM",
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E007_00_DEM/Copernicus_DSM_COG_10_N46_00_E007_00_DEM.tif",
+      "etag": "\"d75ca33280e101b7e83b2fbef81e853b\"",
+      "byteLength": 41776750,
+      "bounds": [
+        7,
+        46,
+        8,
+        47
+      ],
+      "lastModified": "2022-05-09T14:25:45Z"
+    },
+    {
+      "id": "Copernicus_DSM_COG_10_N46_00_E008_00_DEM",
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E008_00_DEM/Copernicus_DSM_COG_10_N46_00_E008_00_DEM.tif",
+      "etag": "\"0e7068e0cc74d941c7af5cda6a640a7b\"",
+      "byteLength": 42038015,
+      "bounds": [
+        8,
+        46,
+        9,
+        47
+      ],
+      "lastModified": "2022-05-09T14:25:46Z"
+    }
+  ]
+}

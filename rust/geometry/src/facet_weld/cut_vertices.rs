@@ -9,15 +9,16 @@ use crate::mesh::Mesh;
 const SLIVER_ASPECT: f64 = 8.0;
 
 /// Shortest and longest edge of a triangle. `f64::min`/`max` would drop a NaN
-/// edge (a NaN corner) and rate the triangle by its finite edge alone, so any
-/// NaN edge yields `(NaN, NaN)`, which every caller treats as degenerate.
+/// edge (a NaN corner) and rate the triangle by its finite edge alone, and
+/// three infinite edges rate `inf / inf = NaN`, so any non-finite edge yields
+/// `(NaN, NaN)`, which every caller treats as degenerate.
 #[inline]
 fn edge_extremes(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> (f64, f64) {
     let d = |p: [f64; 3], q: [f64; 3]| {
         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
     };
     let (e0, e1, e2) = (d(a, b), d(b, c), d(c, a));
-    if e0.is_nan() || e1.is_nan() || e2.is_nan() {
+    if !(e0.is_finite() && e1.is_finite() && e2.is_finite()) {
         return (f64::NAN, f64::NAN);
     }
     (e0.min(e1).min(e2), e0.max(e1).max(e2))

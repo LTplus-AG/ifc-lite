@@ -335,7 +335,7 @@ fn test_resample_loop_preserves_total_length() {
     assert!(total > 26.5 && total <= 28.0 + 1e-6, "resampled perimeter = {}", total);
 }
 
-/// Every extrusion entry point refuses a NaN or infinite depth: `depth <= 0.0`
+/// #14048. Every extrusion entry point refuses a NaN or infinite depth: `depth <= 0.0`
 /// is false for both, so each returned `Ok` with NaN / infinite cap and
 /// side-wall `z` coordinates.
 #[test]
@@ -350,7 +350,7 @@ fn every_extrusion_entry_point_refuses_non_finite_depth() {
     }
 }
 
-/// Side walls face outward at survey-scale profile coordinates too. A 0.1 m
+/// #14048. Side walls face outward at survey-scale profile coordinates too. A 0.1 m
 /// CCW square at 1e8 m has `2·area = +0.02`, but the unanchored shoelace
 /// `a.x·b.y − b.x·a.y` cancels to −4 there, so every wall faced into the solid.
 #[test]
@@ -383,7 +383,7 @@ fn side_walls_face_outward_at_survey_scale_profile_coordinates() {
     }
 }
 
-/// A zero-perimeter loop (one repeated point) still resamples to `target`
+/// #14048. A zero-perimeter loop (one repeated point) still resamples to `target`
 /// points: returning the short input made the lofted pair mismatch, tripping
 /// the outer-loop length assertion and silently dropping every hole wall.
 #[test]
@@ -392,7 +392,7 @@ fn resample_loop_of_a_repeated_point_returns_target_points() {
     assert_eq!(resample_loop(&[p, p, p], 4), vec![p; 4]);
 }
 
-/// Finite coordinates whose squared edge lengths overflow (above ~1e154)
+/// #14048. Finite coordinates whose squared edge lengths overflow (above ~1e154)
 /// resample to finite points; the `+inf` perimeter turned the first sample
 /// into `0 · inf = NaN`.
 #[test]
@@ -404,33 +404,78 @@ fn resample_loop_survives_squared_length_overflow() {
     assert_eq!(out[0], pts[0]);
 }
 
-/// A lofted hole whose end loop collapses to a point (fewer vertices than its
-/// start loop) still gets its side walls, so the solid stays closed.
+/// A lofted hole whose loop collapses to a point at either end (fewer
+/// vertices than its partner, or the same count) still gets its side walls,
+/// facing into the cavity (#14048). With the apex at the BOTTOM the
+/// zero-area bottom loop read as CCW and turned every wall inside out.
 #[test]
-fn lofted_hole_collapsing_to_a_point_keeps_its_walls() {
-    let hole = vec![
+fn lofted_hole_collapsing_to_a_point_keeps_outward_walls_14048() {
+    let square = vec![
         Point2::new(-1.0, -1.0),
         Point2::new(-1.0, 1.0),
         Point2::new(1.0, 1.0),
         Point2::new(1.0, -1.0),
     ];
     let apex = Point2::new(0.0, 0.0);
-    let mut start = create_rectangle(10.0, 10.0);
-    start.add_hole(hole);
-    let mut end = create_rectangle(10.0, 10.0);
-    end.add_hole(vec![apex, apex, apex]);
-    let mesh = extrude_profile_lofted(&start, &end, 2.0, None).unwrap();
-    let at = |i: u32| {
-        let b = i as usize * 3;
-        [mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]]
+    let with_hole = |hole: Vec<Point2<f64>>| {
+        let mut p = create_rectangle(10.0, 10.0);
+        p.add_hole(hole);
+        p
     };
-    let hole_wall_tris = mesh
-        .indices
-        .chunks_exact(3)
-        // A wall triangle spans the depth: one corner on the bottom, one at the apex.
-        .filter(|t| t.iter().any(|&i| at(i)[2] == 0.0) && t.iter().any(|&i| at(i) == [0.0, 0.0, 2.0]))
-        .count();
-    assert_eq!(hole_wall_tris, 4, "one wall triangle per hole edge up to the apex");
+    let depth = 2.0f32;
+    let cases = [
+        ("top apex, 3 points", with_hole(square.clone()), with_hole(vec![apex; 3]), depth),
+        ("bottom apex, 4 points", with_hole(vec![apex; 4]), with_hole(square.clone()), 0.0),
+        ("bottom apex, 3 points", with_hole(vec![apex; 3]), with_hole(square.clone()), 0.0),
+    ];
+    for (label, start, end, apex_z) in cases {
+        let mesh = extrude_profile_lofted(&start, &end, f64::from(depth), None).unwrap();
+        let at = |i: u32| {
+            let b = i as usize * 3;
+            nalgebra::Vector3::new(mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2])
+        };
+        let is_apex = |i: u32| at(i) == nalgebra::Vector3::new(0.0, 0.0, apex_z);
+        let mut walls = 0;
+        for t in mesh.indices.chunks_exact(3) {
+            // A wall spans the depth and touches the apex; caps lie flat.
+            let spans = t.iter().any(|&i| at(i).z == 0.0) && t.iter().any(|&i| at(i).z == depth);
+            if !(spans && t.iter().any(|&i| is_apex(i))) {
+                continue;
+            }
+            walls += 1;
+            let normal = (at(t[1]) - at(t[0])).cross(&(at(t[2]) - at(t[0])));
+            let centroid = (at(t[0]) + at(t[1]) + at(t[2])) / 3.0;
+            // The cavity is around the axis, so its walls face toward it.
+            assert!(
+                normal.x * centroid.x + normal.y * centroid.y < 0.0,
+                "{label}: wall {t:?} faces into the solid (normal {normal:?})"
+            );
+            let shaded = nalgebra::Vector3::new(
+                mesh.normals[t[0] as usize * 3],
+                mesh.normals[t[0] as usize * 3 + 1],
+                mesh.normals[t[0] as usize * 3 + 2],
+            );
+            assert!(shaded.dot(&normal) > 0.0, "{label}: shading normal {shaded:?} opposes winding");
+        }
+        assert_eq!(walls, 4, "{label}: one wall triangle per hole edge up to the apex");
+    }
+}
+
+/// A loop whose perimeter is not finite cannot be resampled, so the loft is
+/// refused instead of silently collapsing that loop to its first point
+/// (#14048).
+#[test]
+fn lofted_loop_with_a_non_finite_perimeter_is_refused_14048() {
+    let mut start = create_rectangle(10.0, 10.0);
+    start.add_hole(vec![Point2::new(-1.0, -1.0), Point2::new(f64::NAN, 1.0), Point2::new(1.0, 1.0)]);
+    let mut end = create_rectangle(10.0, 10.0);
+    end.add_hole(vec![
+        Point2::new(-1.0, -1.0),
+        Point2::new(-1.0, 1.0),
+        Point2::new(1.0, 1.0),
+        Point2::new(1.0, -1.0),
+    ]);
+    assert!(extrude_profile_lofted(&start, &end, 2.0, None).is_err());
 }
 
 /// Twice the area of each triangle, from the mesh's f32 positions.
@@ -445,7 +490,7 @@ fn triangle_area2s(mesh: &Mesh) -> Vec<f32> {
         .collect()
 }
 
-/// A lofted quad pinched on its bottom edge (`v0 == v1`) still emits its one
+/// #14048. A lofted quad pinched on its bottom edge (`v0 == v1`) still emits its one
 /// real triangle, and one pinched on its top edge emits no zero-area triangle.
 /// The quad normal came from `(v1 − v0) × (v3 − v0)` alone, so the bottom
 /// pinch skipped the whole quad (a crack) and the top pinch kept a collapsed

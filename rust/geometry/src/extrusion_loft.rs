@@ -10,7 +10,7 @@
 
 use crate::error::{Error, Result};
 use crate::extrusion::apply_transform;
-use crate::extrusion_generic::{create_cap_mesh, outward_is_right_hand, Ring};
+use crate::extrusion_generic::{create_cap_mesh, outward_is_right_hand, ring_signed_area2, Ring};
 use crate::math::tol;
 use crate::mesh::Mesh;
 use crate::profile::Profile2D;
@@ -47,7 +47,10 @@ pub fn extrude_profile_lofted(
     }
 
     // Match outer-loop vertex counts so we can pair sides 1:1.
-    let (outer_start, outer_end) = match_loop_lengths(&start.outer, &end.outer);
+    let unparametrisable =
+        || Error::InvalidProfile("Lofted loop perimeter is not finite".to_string());
+    let (outer_start, outer_end) =
+        match_loop_lengths(&start.outer, &end.outer).ok_or_else(unparametrisable)?;
     let n = outer_start.len();
     debug_assert_eq!(n, outer_end.len());
 
@@ -61,7 +64,8 @@ pub fn extrude_profile_lofted(
         .zip(end.holes.iter())
         .filter(|(s, e)| s.len() >= 3 && e.len() >= 3)
         .map(|(s, e)| match_loop_lengths(s, e))
-        .collect();
+        .collect::<Option<_>>()
+        .ok_or_else(unparametrisable)?;
 
     // Build filtered profiles so cap triangulation only sees the holes we loft.
     let mut start_profile = Profile2D::new(outer_start.clone());
@@ -95,26 +99,34 @@ pub fn extrude_profile_lofted(
 }
 
 /// Resample the shorter loop to the longer one's vertex count via arc-length
-/// interpolation, returning owned copies of both loops at equal length.
+/// interpolation, returning owned copies of both loops at equal length, or
+/// `None` when the loop to resample has a non-finite perimeter.
 fn match_loop_lengths(
     a: &[Point2<f64>],
     b: &[Point2<f64>],
-) -> (Vec<Point2<f64>>, Vec<Point2<f64>>) {
+) -> Option<(Vec<Point2<f64>>, Vec<Point2<f64>>)> {
     if a.len() == b.len() {
-        return (a.to_vec(), b.to_vec());
+        return Some((a.to_vec(), b.to_vec()));
     }
-    if a.len() > b.len() {
-        (a.to_vec(), resample_loop(b, a.len()))
+    Some(if a.len() > b.len() {
+        (a.to_vec(), try_resample_loop(b, a.len())?)
     } else {
-        (resample_loop(a, b.len()), b.to_vec())
-    }
+        (try_resample_loop(a, b.len())?, b.to_vec())
+    })
 }
 
-/// Resample a closed polyline to `target` evenly-spaced points (by arc length).
+/// [`try_resample_loop`], with an unparametrisable loop as no points.
+#[cfg(test)]
 pub(crate) fn resample_loop(loop_pts: &[Point2<f64>], target: usize) -> Vec<Point2<f64>> {
+    try_resample_loop(loop_pts, target).unwrap_or_default()
+}
+
+/// Resample a closed polyline to `target` evenly-spaced points (by arc length),
+/// or `None` when its perimeter is NaN or infinite.
+fn try_resample_loop(loop_pts: &[Point2<f64>], target: usize) -> Option<Vec<Point2<f64>>> {
     let n = loop_pts.len();
     if n == 0 || target == 0 {
-        return Vec::new();
+        return Some(Vec::new());
     }
     // Cumulative arc length around the closed loop
     let mut cum = Vec::with_capacity(n + 1);
@@ -132,12 +144,14 @@ pub(crate) fn resample_loop(loop_pts: &[Point2<f64>], target: usize) -> Vec<Poin
         cum.push(cum[i] + d);
     }
     let total = *cum.last().unwrap_or(&0.0);
+    if !total.is_finite() {
+        return None; // NaN corner, or an extent past ~1e308: no arc length
+    }
     // A zero-perimeter loop is one repeated point, and resampling must still
     // return exactly `target` points: the caller pairs the loops 1:1, and a
     // short copy dropped every side wall (or tripped its length assertion).
-    // A non-finite perimeter cannot be parametrised either.
-    if !(total > 0.0) || total.is_infinite() {
-        return vec![loop_pts[0]; target];
+    if total <= 0.0 {
+        return Some(vec![loop_pts[0]; target]);
     }
     let mut out = Vec::with_capacity(target);
     for k in 0..target {
@@ -159,13 +173,16 @@ pub(crate) fn resample_loop(loop_pts: &[Point2<f64>], target: usize) -> Vec<Poin
             p0.y + (p1.y - p0.y) * t,
         ));
     }
-    out
+    Some(out)
 }
 
 /// Side walls between two paired loops at z=0 and z=depth, wound outward from
 /// the solid by the same rule as [`crate::extrusion_generic::create_side_walls`]:
 /// `ring` says which side of the loop the solid is on, the bottom loop's winding
-/// says which way the loop runs.
+/// says which way the loop runs. A bottom loop collapsed to a point (or a
+/// line) has no winding, so the top loop, which runs the same way (IFC WR2),
+/// decides instead; the bottom rule read it as CCW and turned the walls of a
+/// cavity opening upward from a bottom apex inside out.
 fn create_lofted_side_walls(
     bottom: &[Point2<f64>],
     top: &[Point2<f64>],
@@ -179,7 +196,8 @@ fn create_lofted_side_walls(
     }
     // The shared rule, on the bottom loop: `edge_a × edge_b` and the
     // unmirrored quad face out of a CCW outer loop and a CW hole.
-    let outward_is_right_hand = outward_is_right_hand(bottom, ring);
+    let winding = if ring_signed_area2(bottom) == 0.0 { top } else { bottom };
+    let outward_is_right_hand = outward_is_right_hand(winding, ring);
     let winding_sign = if outward_is_right_hand { 1.0 } else { -1.0 };
     let base_index = mesh.vertex_count() as u32;
     let mut quad_count = 0u32;

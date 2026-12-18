@@ -48,7 +48,7 @@ fn arc_wire_is_center_basis_radius_and_signed_angles_and_bounds_contain_surface(
         _ => bad.loops[0].segments.pop().map(|_| ()).unwrap(),
     }; assert!(bad.lower().is_err()); }
 }
-// A finite direction whose squared length overflows is still a direction:
+// #14048. A finite direction whose squared length overflows is still a direction:
 // `[1e200, 0, 1e200]` is the 45° unit vector, but `d.norm()` was `inf` and
 // the prism was refused as an invalid sweep extent.
 #[test]

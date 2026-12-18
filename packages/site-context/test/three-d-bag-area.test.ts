@@ -141,6 +141,26 @@ describe('3DBAG area query', () => {
     expect(result.coverage.status).toBe('complete');
   });
 
+  it('omits whole pages before their source metadata would overflow the snapshot validation budget', async () => {
+    let requests = 0;
+    const fetch = async () => {
+      const offset = 101 + 100 * requests;
+      const ids = Array.from({ length: 8 }, (_, i) => `NL.IMBAG.Pand.${String(8 * requests + i).padStart(16, '0')}`);
+      requests += 1;
+      const fixture = page(ids, 50, offset);
+      for (const entry of fixture.features) {
+        Object.assign(entry.CityObjects[entry.id], { attributes: { sourceNote: 'x'.repeat(55_000) } });
+      }
+      return Response.json(fixture);
+    };
+    const result = await fetchThreeDBagArea({ bounds, fetch });
+    expect(requests).toBe(5);
+    expect(result.pages).toHaveLength(4);
+    expect(result.source.provenance).toMatchObject({ uniqueParents: 32, uniqueParts: 32 });
+    expect(result.coverage.status).toBe('partial');
+    expect(result.coverage.reasons.join(' ')).toMatch(/snapshot metadata work budget.*page.*omitted/);
+  });
+
   it('keeps admitted pages on an upstream throttle and does not retry or split the failure', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockImplementationOnce(async () => Response.json(page([first], 2, 101)))

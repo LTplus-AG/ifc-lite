@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The England DTM marks missing samples for downstream mesh and coverage consumers.",
+  "key": "packages/site-context/src/providers/england-terrain-raster.ts",
+  "mutation": "tests/evidence/context-england-dtm-nodata/behaviour.oracle.patch",
+  "test": "packages/site-context/src/providers/england-terrain.test.ts"
+}

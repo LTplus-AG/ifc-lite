@@ -2956,6 +2956,9 @@ importers:
       earcut:
         specifier: ^3.2.4
         version: 3.2.4
+      geotiff:
+        specifier: ^3.0.5
+        version: 3.0.5
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8

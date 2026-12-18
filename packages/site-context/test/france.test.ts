@@ -153,6 +153,59 @@ describe('mainland IGN context', () => {
     }
   });
 
+  it('starts at the project, deduplicates across windows and replays a normal page-cap stop', async () => {
+    const dense: ContextBounds = [652210, 6861010, 654210, 6863010];
+    const raw = JSON.parse(buildings.toString());
+    const requested: URLSearchParams[] = [];
+    const transport = vi.fn<typeof fetch>(async input => {
+      const params = new URL(String(input)).searchParams;
+      requested.push(params);
+      const index = requested.length;
+      const id = index <= 2 ? 'BATIMENTTEST1' : `BATIMENTTEST${index}`;
+      const feature = { ...raw.features[0], properties: { ...raw.features[0].properties, cleabs: id } };
+      return wfs(JSON.stringify({ ...raw, numberMatched: index === 1 ? 1 : 50, numberReturned: 1, features: [feature] }));
+    });
+    vi.stubGlobal('fetch', transport);
+    try {
+      const first = (await fetchFranceContext({ bounds: dense, layers: ['buildings'] })).layers[0];
+      const [west, south, east, north] = requested[0].get('BBOX')!.split(',').slice(0, 4).map(Number);
+      expect((west + east) / 2).toBeCloseTo(653210, 8);
+      expect((south + north) / 2).toBeCloseTo(6862010, 8);
+      expect(requested[1].get('BBOX')).not.toBe(requested[0].get('BBOX'));
+      expect(first.provenance?.overlapRows).toBe(1);
+      expect(first.features).toHaveLength(11);
+      expect(first.issues.map(issue => issue.code)).toEqual(['ign-buildings-budget']);
+      expect(transport).toHaveBeenCalledTimes(12);
+      const second = (await fetchFranceContext({ bounds: dense, layers: ['buildings'] })).layers[0];
+      expect(transport).toHaveBeenCalledTimes(12);
+      expect(second.provenance?.cacheHit).toBe(true);
+      expect(second.coverage).toEqual(first.coverage);
+      expect(second.features.map(f => f.id)).toEqual(first.features.map(f => f.id));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fetches again after a transient failure, then caches the recovered query', async () => {
+    const other: ContextBounds = [653081, 6861881, 653341, 6862141];
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(wfs());
+    vi.stubGlobal('fetch', transport);
+    try {
+      const first = (await fetchFranceContext({ bounds: other, layers: ['buildings'] })).layers[0];
+      expect(first.issues[0].code).toBe('ign-buildings-incomplete');
+      expect(first.features).toHaveLength(0);
+      const second = (await fetchFranceContext({ bounds: other, layers: ['buildings'] })).layers[0];
+      expect(second.features).toHaveLength(200);
+      const third = (await fetchFranceContext({ bounds: other, layers: ['buildings'] })).layers[0];
+      expect(third.provenance?.cacheHit).toBe(true);
+      expect(transport).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('refuses invalid bounds before transport and propagates an in-flight abort', async () => {
     const transport = vi.fn(replay);
     await expect(fetchFranceContext({ bounds: [0, 0, 50, 50], fetch: transport })).rejects.toThrow('IGN69');

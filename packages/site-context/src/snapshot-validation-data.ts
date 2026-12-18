@@ -45,6 +45,8 @@ export function epsg(value: unknown, name: string): void {
 }
 
 /** Shared validation budget bounds DAG expansion as well as individual JSON trees. */
+export const SNAPSHOT_METADATA_WORK_LIMIT = 2_000_000;
+
 export interface ValidationBudget { remaining: number }
 export function spend(budget: ValidationBudget, amount: number): void {
   budget.remaining -= amount;

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { AreaPageLimit, cityObjectWork, geometryWork, PAGE_METADATA_WORK_LIMIT } from './three-d-bag-area-work.js';
 import { bagObject, THREE_D_BAG_ID, THREE_D_BAG_ITEMS_URL } from './three-d-bag.js';
 
 export type BagBounds = [number, number, number, number];
@@ -64,10 +65,10 @@ interface PageAssembly {
   vertices: unknown[];
   indices: number;
   boundaryLists: number;
+  metadataWork: number;
   missingLod: number;
 }
 
-export class AreaPageLimit extends Error {}
 
 const PAGE_VERTICES = 80_000;
 const PAGE_OBJECTS = 512;
@@ -98,10 +99,16 @@ function appendFeature(feature: Record<string, unknown>, id: string, entries: Re
     if (seenObjects.has(key) || out.objects.has(key) || (key === id ? object.type !== 'Building' : object.type !== 'BuildingPart')) {
       throw new Error('Conflicting 3DBAG object identity or unsupported CityObject type');
     }
+    out.metadataWork += cityObjectWork(object);
     const geometry = array(object.geometry ?? [], 'geometry')
       .map(value => bagObject(value, 'geometry'))
       .filter(g => g.lod === '2.2' || g.lod === 2.2)
-      .map(g => ({ ...g, boundaries: offsetBoundaries(g.boundaries, source.length, out) }));
+      .map(g => {
+        const boundaries = offsetBoundaries(g.boundaries, source.length, out);
+        out.metadataWork += geometryWork({ ...g, boundaries });
+        return { ...g, boundaries };
+      });
+    if (out.metadataWork > PAGE_METADATA_WORK_LIMIT) throw new AreaPageLimit('3DBAG page exceeds its snapshot metadata work cap');
     hasLod22 ||= geometry.length > 0;
     missingPart ||= key !== id && geometry.length === 0;
     out.objects.set(key, { ...object, geometry });
@@ -116,7 +123,7 @@ export function assembleAreaPage(
   knownObjects: ReadonlySet<string>,
   windowParents: ReadonlySet<string>,
 ) {
-  const out: PageAssembly = { parents: new Map(), objects: new Map(), vertices: [], indices: 0, boundaryLists: 0, missingLod: 0 };
+  const out: PageAssembly = { parents: new Map(), objects: new Map(), vertices: [], indices: 0, boundaryLists: 0, metadataWork: 0, missingLod: 0 };
   const observed = new Set<string>();
   let cursorDuplicates = 0;
   let windowOverlaps = 0;

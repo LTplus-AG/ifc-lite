@@ -761,3 +761,7 @@ totalled zero bytes in each query, with times of 701, 1,015 and 3,016 ms.
 That measurement used an in-process Node transport sending the saved ETag.
 It excludes HTTP headers and includes traversing and decoding the
 revalidated bodies. Browser end-to-end timing was outside this run.
+
+## Vienna municipal context
+
+The [Vienna provider guide](../../docs/guide/site-context-vienna.md) documents the LoD2.1 and DGM adapters, the native M34 and Wiener Null frame, tested survey controls, asset budgets and browser transport requirements.

@@ -272,6 +272,9 @@ coverage. The 3DBAG-specific decoder uses the declared source grid for display
 meshing. These meshes carry no shell-closure or quantitative-shadow qualification.
 Building footprints remain available as a separate explicit action.
 
+The [Vienna municipal provider guide](site-context-vienna.md) covers the LoD2.1 and DGM adapters,
+Wiener Null placement and the download transport needed for browser access.
+
 
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the

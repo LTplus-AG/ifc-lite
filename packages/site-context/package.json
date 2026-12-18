@@ -26,7 +26,9 @@
     "@ifc-lite/solar": "workspace:^",
     "@ifc-lite/tiles3d": "workspace:^",
     "earcut": "^3.2.4",
-    "geotiff": "^3.0.5"
+    "fflate": "^0.8.3",
+    "geotiff": "^3.0.5",
+    "saxes": "^5.0.1"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

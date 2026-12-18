@@ -161,12 +161,9 @@ impl GeoRefExtractor {
         // Neither a parsed operation nor a declared CRS: try the IFC2X3
         // property set fallback, then the legacy IfcSite lat/long fallback
         // (TS parity, #4695). A refused operation left `georef` untouched, so
-        // it counts as no operation here. A fallback answers with its own
-        // provenance: the WKT and MapUnit reading of a CRS that declared
-        // nothing (a blank Name) do not describe the ePSet's CRS or the
-        // site's `EPSG:4326`, and the TS twin's fallbacks carry neither.
+        // it counts as no operation here. A nameless native CRS's WKT stays
+        // with the ePSet placement unless the set brings its own (#12421).
         if !georef.has_georef() {
-            let mut details = GeoReferenceDetails::default();
             let pset = if property_sets {
                 Self::extract_from_pset(decoder, entity_types, &mut details.well_known_text)?
             } else {
@@ -176,8 +173,11 @@ impl GeoRefExtractor {
                 details.map_unit_resolved = map_unit_resolved;
                 return Ok(Some((georef, details)));
             }
+            // The site answers in its own `EPSG:4326` degrees, so a native
+            // CRS's WKT or MapUnit reading would describe a CRS it is not in
+            // (the TS twin's site fallback carries neither).
             return Self::extract_from_site(decoder, entity_types)
-                .map(|result| result.map(|georef| (georef, details)));
+                .map(|result| result.map(|georef| (georef, GeoReferenceDetails::default())));
         }
 
         georef.sanitize_transform();

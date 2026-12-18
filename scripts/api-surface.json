@@ -12188,6 +12188,12 @@
     "TerrainMeshInput: interface",
     "ThreeDBagAreaOptions: interface",
     "ThreeDBagAreaResult: interface",
+    "VIENNA_BUILDINGS_DATASET: const",
+    "VIENNA_TERRAIN_DATASET: const",
+    "ViennaAreaOptions: interface",
+    "ViennaBuildingsOptions: interface",
+    "ViennaTerrainOptions: interface",
+    "ViennaTransport: interface",
     "WORLDWIDE_CONTEXT_CATALOG: const",
     "analyzeSiteSolarShadows: function",
     "berlinLod2Snapshot: function",
@@ -12208,6 +12214,8 @@
     "fetchBerlinLod2: function",
     "fetchThreeDBagArea: function",
     "fetchThreeDBagBuilding: function",
+    "fetchViennaBuildings: function",
+    "fetchViennaTerrain: function",
     "freezeContextSnapshot: function",
     "isAllowedSwisstopoUrl: function",
     "loadHelsinkiBuildings: function",
@@ -12229,7 +12237,8 @@
     "summarizeSiteContext: function",
     "swisstopoOnlyFetch: function",
     "validateThreeDBagAreaBounds: function",
-    "verifyFrozenContextSnapshot: function"
+    "verifyFrozenContextSnapshot: function",
+    "viennaHeightToAdria: function"
   ],
   "@ifc-lite/solar": [
     "AnalemmaOptions: interface",

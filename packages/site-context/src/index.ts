@@ -129,3 +129,8 @@ export type { BerlinAreaOptions } from './providers/berlin/request.js';
 export { HELSINKI_CONTEXT_CATALOG } from './providers/helsinki/catalog.js';
 export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } from './providers/helsinki/terrain.js';
 export { loadHelsinkiBuildings, type HelsinkiBuilding, type HelsinkiBuildingsResult } from './providers/helsinki/buildings.js';
+
+export { VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET, viennaHeightToAdria } from './providers/vienna/catalog.js';
+export { fetchViennaBuildings, type ViennaBuildingsOptions } from './providers/vienna/buildings.js';
+export { fetchViennaTerrain, type ViennaTerrainOptions } from './providers/vienna/terrain.js';
+export type { ViennaAreaOptions, ViennaTransport } from './providers/vienna/tiles.js';

@@ -836,3 +836,86 @@ fn a_part_above_the_plane_keeps_its_corners_beside_a_welded_section() {
         assert!(ledger.strictly_paired(), "offset {offset}, plate first {plate_first}: the cap must meet the wall");
     }
 }
+
+/// [`unit_box`] scaled by `size`.
+fn scaled_box(size: f32) -> Mesh {
+    let mut m = unit_box();
+    m.positions.iter_mut().for_each(|c| *c *= size);
+    m
+}
+
+/// A cone over `ring` (on z = 0) from `apex` (off it): every triangle has
+/// area, and the ring is the mesh's only open boundary.
+fn cone(ring: &[[f32; 3]], apex: [f32; 3]) -> Mesh {
+    let mut m = Mesh::new();
+    m.positions.extend_from_slice(&apex);
+    ring.iter().for_each(|p| m.positions.extend_from_slice(p));
+    m.normals = [0.0, 0.0, 1.0].repeat(ring.len() + 1);
+    let n = ring.len() as u32;
+    for i in 0..n {
+        m.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
+    }
+    m
+}
+
+#[test]
+fn a_span_whose_f32_square_overflows_is_still_capped_a068() {
+    // (2e19)² overflows f32: the diagonal was infinite, so was the weld
+    // tolerance, every vertex quantised into one cell and the cap failed.
+    let size = 2.0e19_f32;
+    let plane = Point3::new(0.0, 0.0, f64::from(size) * 0.5);
+    let mut mesh = ClippingProcessor::new().clip_mesh(&scaled_box(size), &Plane::new(plane, Vector3::z())).unwrap();
+    let before = mesh.indices.len();
+    assert!(cap_half_space_clip(&mut mesh, plane, Vector3::z()));
+    assert!(mesh.indices.len() > before);
+}
+
+#[test]
+fn a_mesh_with_a_non_finite_vertex_is_left_uncapped_a068() {
+    let plane = Point3::new(0.0, 0.0, 0.5);
+    let mut mesh = ClippingProcessor::new().clip_mesh(&unit_box(), &Plane::new(plane, Vector3::z())).unwrap();
+    assert!(cap_half_space_clip(&mut mesh.clone(), plane, Vector3::z()));
+    mesh.positions.extend_from_slice(&[f32::NAN, 0.0, 0.0]);
+    mesh.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+    let before = mesh.clone();
+    assert!(!cap_half_space_clip(&mut mesh, plane, Vector3::z()));
+    assert_eq!(mesh.indices, before.indices);
+}
+
+#[test]
+fn a_weld_cells_on_plane_verdict_does_not_depend_on_vertex_order_a068() {
+    use super::halfspace_section_weld::weld_section;
+    // Both vertices round into cell z = 1 of a unit grid; the near one lies
+    // within the tolerance of the plane z = 0, the far one does not. Far
+    // first used to leave the cell off the plane.
+    let (near, far) = ([0.0f32, 0.0, 0.8], [0.0f32, 0.0, 1.2]);
+    for order in [[near, far], [far, near]] {
+        let mut mesh = Mesh::new();
+        mesh.positions = order.concat();
+        let (pos, on_plane, welded) = weld_section(&mesh, Point3::origin(), Vector3::z(), 1.0);
+        assert_eq!(welded, [0, 0], "{order:?}");
+        assert_eq!(on_plane, [true], "{order:?}");
+        assert_eq!(pos, [Point3::new(0.0, 0.0, f64::from(near[2]))], "{order:?}");
+    }
+}
+
+#[test]
+fn a_section_ring_that_yields_no_triangles_is_not_a_cap_a068() {
+    // Nine collinear section vertices: the triangulator returns them with no
+    // triangles. They were appended as orphans and the cut reported capped.
+    let ring: Vec<[f32; 3]> = (0..9u8).map(|i| [f32::from(i), 0.0, 0.0]).collect();
+    let mut mesh = cone(&ring, [4.0, 1.0, 1.0]);
+    let before = mesh.clone();
+    assert!(!cap_half_space_clip(&mut mesh, Point3::origin(), Vector3::z()));
+    assert_eq!(mesh.positions, before.positions);
+    assert_eq!(mesh.indices, before.indices);
+}
+
+#[test]
+fn a_cap_on_a_mesh_without_normals_adds_none_a068() {
+    let plane = Point3::new(0.0, 0.0, 0.5);
+    let mut mesh = ClippingProcessor::new().clip_mesh(&unit_box(), &Plane::new(plane, Vector3::z())).unwrap();
+    mesh.normals.clear();
+    assert!(cap_half_space_clip(&mut mesh, plane, Vector3::z()));
+    assert!(mesh.normals.is_empty(), "{} normals for {} positions", mesh.normals.len(), mesh.positions.len());
+}

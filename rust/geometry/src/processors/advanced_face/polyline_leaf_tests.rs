@@ -86,3 +86,32 @@ fn standalone_ellipse_preserves_placement_and_unequal_radii_13373() {
         assert!((r2 - 1.).abs() < 1e-12 && p.z == 5.);
     }
 }
+
+#[test]
+fn line_with_overflowing_direction_ratios_keeps_its_direction_a068() {
+    // |(1e200, 0, 0)|² overflows: normalised raw it divided by an infinite
+    // norm into a zero vector and the line collapsed onto its start point.
+    let source = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCDIRECTION((1.E200,0.,0.));#3=IFCVECTOR(#2,5.);#4=IFCLINE(#1,#3);";
+    assert_eq!(sample(source, 4).unwrap(), [Point3::new(0., 0., 0.), Point3::new(5., 0., 0.)]);
+}
+
+#[test]
+fn line_whose_end_leaves_f64_range_refuses_a068() {
+    let source = "#1=IFCCARTESIANPOINT((1.E308,0.,0.));#2=IFCDIRECTION((1.,0.,0.));#3=IFCVECTOR(#2,1.E308);#4=IFCLINE(#1,#3);";
+    assert!(sample(source, 4).is_err());
+}
+
+#[test]
+fn cartesian_trimmed_ellipse_draws_only_its_trimmed_arc_a068() {
+    // A quarter arc from (4,0) to (0,2): falling through to the basis drew
+    // the whole 360° ellipse, reaching x = -4 and y = -2.
+    let source = "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);#2=IFCELLIPSE(#1,4.,2.);#3=IFCCARTESIANPOINT((4.,0.,0.));#4=IFCCARTESIANPOINT((0.,2.,0.));#5=IFCTRIMMEDCURVE(#2,(#3),(#4),.T.,.CARTESIAN.);";
+    let points = sample(source, 5).unwrap();
+    assert_eq!(points.first(), Some(&Point3::new(4., 0., 0.)));
+    assert_eq!(points.last(), Some(&Point3::new(0., 2., 0.)));
+    for p in &points {
+        assert!(p.x >= -1e-9 && p.y >= -1e-9, "{p:?} leaves the first quadrant");
+        let on_ellipse = (p.x / 4.).powi(2) + (p.y / 2.).powi(2);
+        assert!((on_ellipse - 1.).abs() < 1e-9, "{p:?} is off the ellipse");
+    }
+}

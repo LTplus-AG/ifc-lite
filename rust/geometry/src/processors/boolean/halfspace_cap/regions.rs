@@ -5,7 +5,9 @@
 //! Project the section into a shared plane and fill its nested regions.
 
 use crate::bool2d::{compute_signed_area, point_in_contour};
-use crate::triangulation::{project_to_2d, triangulate_polygon_with_holes_refined};
+use crate::triangulation::{
+    project_to_2d, triangulate_polygon_with_holes_refined_bounded, EARCUT_FALLBACK_MAX_VERTICES,
+};
 use crate::{Mesh, Point2, Point3, Vector3};
 
 struct SectionPlane {
@@ -52,10 +54,15 @@ impl SectionPlane {
             .map(|p| self.origin + self.u * p.x + self.v * p.y)
             .collect();
         let base = (mesh.positions.len() / 3) as u32;
+        // A mesh without normals stays without them: one cap's worth of
+        // normals on it left them ragged against the positions.
+        let with_normals = mesh.normals.len() == mesh.positions.len();
         for p in &lifted {
             mesh.positions
                 .extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
-            mesh.normals.extend_from_slice(&normal);
+            if with_normals {
+                mesh.normals.extend_from_slice(&normal);
+            }
         }
         for &[i, j, k] in indices.as_chunks::<3>().0 {
             let (a, b, c) = (lifted[i], lifted[j], lifted[k]);
@@ -138,9 +145,13 @@ pub(super) fn fill(
                 "forced CDT failure (test seam)".to_string(),
             ))
         } else {
-            triangulate_polygon_with_holes_refined(&outer, &holes)
+            // Bounded like every other caller: a degenerate section the
+            // quality CDT declines would otherwise reach a quadratic earcut.
+            triangulate_polygon_with_holes_refined_bounded(&outer, &holes, EARCUT_FALLBACK_MAX_VERTICES)
         };
-        if let Ok((vertices, indices)) = result {
+        // No triangles is no cap: appended, its vertices were orphans and the
+        // ring counted as filled.
+        if let Some((vertices, indices)) = result.ok().filter(|(_, indices)| !indices.is_empty()) {
             plane.append(mesh, &vertices, &indices);
             filled += 1;
         }

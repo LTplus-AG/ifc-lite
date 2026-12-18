@@ -91,3 +91,83 @@ fn ribbon_is_ccw_from_plus_z_with_left_vertices_on_the_left() {
         assert!(normal.z > 0., "triangle {triangle:?} faces down");
     }
 }
+
+/// An alignment heading east along the northing 5,500,000, where one f32 ULP
+/// is 0.5: the ribbon's ±0.25 edges both round onto the axis.
+const GEOREFERENCED: &str = "#1=IFCCARTESIANPOINT((500000.,5500000.,0.));
+#2=IFCCARTESIANPOINT((500004.,5500000.,0.));
+#3=IFCPOLYLINE((#1,#2));
+#15=IFCALIGNMENT('id',$,$,$,$,$,#3,$,$);";
+
+/// Every cross-section's width, left vertex to right, in the mesh's frame.
+fn widths(mesh: &crate::Mesh) -> Vec<f64> {
+    mesh.positions
+        .chunks_exact(6)
+        .map(|pair| {
+            let d = |k: usize| pair[k + 3] as f64 - pair[k] as f64;
+            (d(0).powi(2) + d(1).powi(2) + d(2).powi(2)).sqrt()
+        })
+        .collect()
+}
+
+#[test]
+fn georeferenced_ribbon_keeps_its_width_on_the_product_path_a068() {
+    use crate::router::GeometryProcessor;
+    let mut decoder = EntityDecoder::new(GEOREFERENCED);
+    let entity = decoder.decode_by_id(15).unwrap();
+    let schema = ifc_lite_core::IfcSchema::new();
+    let mesh = IfcAlignmentProcessor::new()
+        .process(&entity, &mut decoder, &schema, crate::TessellationQuality::Medium)
+        .unwrap();
+    // Narrowed whole, both edges landed on 5,500,000: zero width, zero area.
+    assert_eq!(widths(&mesh), [0.5; 5]);
+    assert!((area(&mesh) - 2.).abs() < 1e-9);
+    assert_eq!(mesh.origin, [500_002., 5_500_000., 0.]);
+    let first = [mesh.positions[0] as f64 + mesh.origin[0], mesh.positions[1] as f64 + mesh.origin[1]];
+    assert_eq!(first, [500_000., 5_500_000.25]);
+}
+
+#[test]
+fn georeferenced_ribbon_subtracts_the_router_rtc_before_narrowing_a068() {
+    let mut decoder = EntityDecoder::new(GEOREFERENCED);
+    let entity = decoder.decode_by_id(15).unwrap();
+    let rtc = (500_000., 5_500_000., 0.);
+    // The owned path used to decline an RTC frame (`None`) altogether.
+    let mesh = crate::router::GeometryProcessor::lower_owned(
+        &IfcAlignmentProcessor::new(), &entity, &mut decoder, crate::TessellationQuality::Medium, Some(rtc),
+    )
+    .expect("the alignment lowers in the RTC frame")
+    .unwrap()
+    .evaluate()
+    .unwrap();
+    assert!(mesh.rtc_applied);
+    assert_eq!(widths(&mesh), [0.5; 5]);
+    assert_eq!(mesh.origin, [0.; 3]);
+    assert_eq!(&mesh.positions[..3], [0., 0.25, 0.]);
+}
+
+#[test]
+fn a_ribbon_near_the_origin_meshes_absolute_bit_for_bit_a068() {
+    use crate::router::GeometryProcessor;
+    let source = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((0.,4.,0.));#3=IFCPOLYLINE((#1,#2));#15=IFCALIGNMENT('id',$,$,$,$,$,#3,$,$);";
+    let mut decoder = EntityDecoder::new(source);
+    let entity = decoder.decode_by_id(15).unwrap();
+    let schema = ifc_lite_core::IfcSchema::new();
+    let mesh = IfcAlignmentProcessor::new()
+        .process(&entity, &mut decoder, &schema, crate::TessellationQuality::Medium)
+        .unwrap();
+    assert_eq!(mesh.origin, [0.; 3]);
+    assert!(!mesh.rtc_applied);
+    assert_eq!(mesh.positions, lower(4.).evaluate().positions);
+}
+
+#[test]
+fn an_alignment_that_evaluates_to_non_finite_points_is_refused_a068() {
+    // dz overflows to infinity over a unit run: the gradient is infinite and
+    // the height at station 0 is `inf * 0`, NaN.
+    let source = "#1=IFCCARTESIANPOINT((0.,0.,-1.7E308));#2=IFCCARTESIANPOINT((0.,1.,1.7E308));#3=IFCPOLYLINE((#1,#2));#15=IFCALIGNMENT('id',$,$,$,$,$,#3,$,$);";
+    let mut decoder = EntityDecoder::new(source);
+    let entity = decoder.decode_by_id(15).unwrap();
+    let error = IfcAlignmentProcessor::new().lower(&entity, &mut decoder).unwrap_err();
+    assert!(error.to_string().contains("non-finite"), "{error}");
+}

@@ -32,7 +32,7 @@ impl IfcAlignmentProcessor {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<plan::AlignmentPlan> {
-        plan::lower(entity, decoder)
+        plan::lower(entity, decoder, None)
     }
 }
 
@@ -71,8 +71,11 @@ impl GeometryProcessor for IfcAlignmentProcessor {
         _quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
         use crate::program::constructor::Constructor;
-        if rtc_file_units.is_some() { return None; }
-        Some(self.lower(entity, decoder).map(|plan| crate::program::OwnedConstructor::new(Constructor::Alignment(plan))))
+        // The samples are f64 until the mesh is built, which subtracts the
+        // RTC first: declining it narrowed georeferenced coordinates to f32
+        // whole, where a 0.5 m ribbon is one ULP wide (#14048, A068).
+        Some(plan::lower(entity, decoder, rtc_file_units)
+            .map(|plan| crate::program::OwnedConstructor::new(Constructor::Alignment(plan))))
     }
 
     fn process(
@@ -82,7 +85,10 @@ impl GeometryProcessor for IfcAlignmentProcessor {
         _schema: &IfcSchema,
         _quality: TessellationQuality,
     ) -> Result<Mesh> {
-        Ok(self.lower(entity, decoder)?.evaluate())
+        // The product path (`GeometryRouter::alignment_mesh`) has no RTC in
+        // the alignment's frame: a far ribbon is meshed about an f64 anchor in
+        // `Mesh::origin` (file units, scaled there with the positions).
+        Ok(self.lower(entity, decoder)?.evaluate_anchored())
     }
 
     fn supported_types(&self) -> Vec<IfcType> {

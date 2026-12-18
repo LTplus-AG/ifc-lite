@@ -8,7 +8,7 @@ use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
-use super::conics::{read_axis2_placement_frame, sample_circle_edge_curve};
+use super::conics::{read_axis2_placement_frame, sample_circle_edge_curve, sample_ellipse_edge_curve};
 use super::curves::{
     resolve_present, sample_bspline_curve_polyline,
     sample_bspline_edge_curve_range, trim_parameter_range, Refused,
@@ -93,10 +93,18 @@ fn sample_curve_polyline_guarded(
             .direction3_at(&vector, slot::IfcVector::ORIENTATION.index())
             .map_err(|_| Refused)?
             .ok_or(Refused)?;
-        let dir = nalgebra::Vector3::new(x, y, z)
+        // Ratios whose squared length overflows are rescaled first: normalised
+        // raw, `(1e200, 0, 0)` divides by an infinite norm into a zero vector
+        // and the line collapses onto its start point.
+        let dir = nalgebra::Vector3::from(crate::math::v3::unoverflowed([x, y, z]))
             .try_normalize(tol::DIRECTION_MIN_LEN).ok_or(Refused)?;
         let mag = vector.real_at(slot::IfcVector::MAGNITUDE).unwrap_or(1.0);
-        return Ok(vec![start, start + dir * mag]);
+        let end = start + dir * mag;
+        // A magnitude that carries the end past f64 range draws no segment.
+        if !(end.x.is_finite() && end.y.is_finite() && end.z.is_finite()) {
+            return Err(Refused);
+        }
+        return Ok(vec![start, end]);
     }
     if kind == "IFCCIRCLE" {
         let radius = curve.real_at(slot::IfcCircle::RADIUS).unwrap_or(0.0);
@@ -165,16 +173,17 @@ fn sample_curve_polyline_guarded(
         let p1 = read_trim_point(slot::IfcTrimmedCurve::TRIM1)?;
         let p2 = read_trim_point(slot::IfcTrimmedCurve::TRIM2)?;
 
-        if basis_kind == "IFCCIRCLE" {
+        if basis_kind == "IFCCIRCLE" || basis_kind == "IFCELLIPSE" {
             if let (Some(p_start), Some(p_end)) = (p1, p2) {
                 // Edge-loop callers consume `start..pre_end` and rely on the
                 // *next* edge to add the end vertex. When this helper is used
                 // standalone (e.g. as a surface-of-revolution generator
                 // profile) we have to append the terminal point ourselves so
                 // the polyline isn't truncated by one segment.
-                // Per CodeRabbit feedback on PR #605.
-                let mut pts =
-                    sample_circle_edge_curve(&basis, &p_start, &p_end, sense, decoder, quality)?;
+                // Per CodeRabbit feedback on PR #605. An ellipse trims the
+                // same way; falling through drew its whole 360° outline.
+                let sample = if basis_kind == "IFCCIRCLE" { sample_circle_edge_curve } else { sample_ellipse_edge_curve };
+                let mut pts = sample(&basis, &p_start, &p_end, sense, decoder, quality)?;
                 pts.push(p_end);
                 return Ok(pts);
             }

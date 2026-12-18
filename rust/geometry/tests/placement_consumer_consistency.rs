@@ -271,3 +271,28 @@ fn issue_7880_mapped_items_refuse_non_operator_records() {
         }
     }
 }
+
+#[test]
+fn mirrored_composite_preserves_region_order_and_repeated_members_13373() {
+    let mut decoder = EntityDecoder::new(
+        "#1=IFCCARTESIANPOINT((3.,0.));
+         #2=IFCAXIS2PLACEMENT2D(#1,$);
+         #3=IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,2.,2.);
+         #4=IFCCARTESIANPOINT((-6.,0.));
+         #5=IFCAXIS2PLACEMENT2D(#4,$);
+         #6=IFCRECTANGLEPROFILEDEF(.AREA.,$,#5,2.,2.);
+         #7=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#3,#6,#3),$);
+         #8=IFCMIRROREDPROFILEDEF(.AREA.,$,#7,$,$);",
+    );
+    let profile = decoder.decode_by_id(8).unwrap();
+    let regions = ProfileProcessor::new(IfcSchema::new())
+        .process_regions(&profile, &mut decoder, TessellationQuality::Medium)
+        .unwrap();
+    assert_eq!(regions.len(), 3);
+    for (region, center) in regions.iter().zip([-3., 6., -3.]) {
+        assert!(region.holes.is_empty());
+        let xs = region.outer.iter().map(|p| p.x);
+        assert_eq!(xs.clone().fold(f64::INFINITY, f64::min), center - 1.);
+        assert_eq!(xs.fold(f64::NEG_INFINITY, f64::max), center + 1.);
+    }
+}

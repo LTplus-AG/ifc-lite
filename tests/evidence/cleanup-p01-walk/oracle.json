@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "A transition code cannot determine segment direction. Losing a reversed occurrence shortens the nested out-and-back profile in both samplers (#13373).",
+  "key": "rust/geometry/src/profiles/curve_walk.rs",
+  "mutation": "tests/evidence/cleanup-p01-walk/return-segment.oracle.patch",
+  "test": "rust/geometry/src/profiles/curve_fanout_tests.rs"
+}

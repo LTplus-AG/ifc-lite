@@ -177,7 +177,7 @@ mod tests {
         let mut mesh = Mesh::new();
         let nan = f32::NAN;
         mesh.positions = vec![0.0, 0.0, 0.0, nan, nan, nan, 0.0, nan, 0.0, 0.0, 0.0, 0.0];
-        let (weld, _) = weld_positions(&mesh, 1e-6);
+        let (weld, _) = weld_positions(&mesh, 0.5);
         assert_eq!(weld, vec![0, 1, 2, 0], "only the two origin vertices weld");
     }
 }

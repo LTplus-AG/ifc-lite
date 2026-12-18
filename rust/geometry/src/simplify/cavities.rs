@@ -214,10 +214,10 @@ mod tests {
     fn non_finite_shells_are_never_enclosure_candidates() {
         let outer = shell([-5.0; 3], [5.0; 3], 600.0);
         let finite = shell([1.0; 3], [2.0; 3], 6.0);
-        assert!(enclosure_samples(&finite, &outer, 1e-8).is_some(), "control: a small inner box is a candidate");
+        assert!(enclosure_samples(&finite, &outer, 0.0).is_some(), "control: a small inner box is a candidate");
         let all_nan = shell([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], f64::NAN);
-        assert!(enclosure_samples(&all_nan, &outer, 1e-8).is_none());
+        assert!(enclosure_samples(&all_nan, &outer, 0.0).is_none());
         let nan_area = shell([1.0; 3], [2.0; 3], f64::NAN);
-        assert!(enclosure_samples(&nan_area, &outer, 1e-8).is_none());
+        assert!(enclosure_samples(&nan_area, &outer, 0.0).is_none());
     }
 }

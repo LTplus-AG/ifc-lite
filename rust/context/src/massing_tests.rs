@@ -1,0 +1,154 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+use crate::geom2d::cross_2d;
+use serde_json::json;
+
+fn roof_signed_area(mesh: &MassingMesh) -> f64 {
+    let roof = mesh.parts.iter().find(|p| p.name == "roof").expect("roof part");
+    let start = roof.first_index as usize;
+    let end = start + roof.index_count as usize;
+    let mut sum = 0.0;
+    for t in mesh.indices[start..end].chunks_exact(3) {
+        let p = |idx: u32| {
+            let i = idx as usize * 3;
+            [f64::from(mesh.positions[i]), f64::from(mesh.positions[i + 1])]
+        };
+        let cr = cross_2d(p(t[0]), p(t[1]), p(t[2]));
+        assert!(cr > 0.0, "roof triangle must be CCW (positive area), got {cr}");
+        sum += cr * 0.5;
+    }
+    sum
+}
+
+#[test]
+fn extrudes_source_measured_and_estimated_prisms_with_holes_into_valid_glb() {
+    let outer = vec![[100.0, 200.0], [120.0, 200.0], [120.0, 220.0], [100.0, 220.0], [100.0, 200.0]];
+    let hole = vec![[105.0, 205.0], [105.0, 215.0], [115.0, 215.0], [115.0, 205.0], [105.0, 205.0]];
+
+    let measured = extrude_footprint_massing(&MassingFeatureInput {
+        id: "bldg-1".into(),
+        rings: vec![outer.clone(), hole],
+        height: MassingHeight::SourceAttribute { height_m: 18.0, min_height_m: 2.0 },
+        source_wkb_hex: "0103000000".into(),
+        attributes: json!({"source_height": 18.0}),
+        base_elevation_m: 0.0,
+        foundation_depth_m: 0.0,
+    }).unwrap();
+    assert!(!measured.estimated);
+    assert_eq!(measured.height_provenance, "source-attribute-relative");
+    assert_eq!(measured.origin, [100.0, 200.0, 0.0]);
+    assert!(measured.indices.len() >= 18);
+    assert_eq!(measured.parts.len(), 2);
+    assert_eq!(measured.parts[0].name, "roof");
+    assert_eq!(measured.parts[1].name, "wall");
+    assert_eq!(
+        measured.parts[0].index_count + measured.parts[1].index_count,
+        measured.indices.len() as u32
+    );
+    // 20x20 outer - 10x10 courtyard hole = exact 300 m2 roof area, zero inverted triangles.
+    assert!((roof_signed_area(&measured) - 300.0).abs() < 1e-4);
+
+    let estimated = extrude_footprint_massing(&MassingFeatureInput {
+        id: "bldg-2".into(),
+        rings: vec![outer],
+        height: MassingHeight::Estimated { height_m: 9.0 },
+        source_wkb_hex: "0103000000".into(),
+        attributes: json!({}),
+        base_elevation_m: 0.0,
+        foundation_depth_m: 0.0,
+    }).unwrap();
+    assert!(estimated.estimated);
+    assert_eq!(estimated.height_provenance, "estimated-massing");
+
+    let glb = encode_massing_glb(&[measured, estimated], json!({"artifact_kind": "context-massing-glb-v1"})).unwrap();
+    assert_eq!(&glb[..4], b"glTF");
+    assert_eq!(u32::from_le_bytes(glb[4..8].try_into().unwrap()), 2);
+    assert_eq!(u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize, glb.len());
+    let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let doc: Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+    assert_eq!(doc["nodes"][0]["extras"]["estimated"], json!(false));
+    assert_eq!(doc["nodes"][1]["extras"]["estimated"], json!(true));
+    assert_eq!(doc["nodes"][1]["extras"]["height_provenance"], json!("estimated-massing"));
+}
+
+#[test]
+fn grounds_massing_on_base_elevation_with_foundation_skirt() {
+    // Also verify serde defaults work when optional fields are omitted in JSON.
+    let raw = json!({
+        "id": "hillside-bldg",
+        "rings": [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]],
+        "height": { "kind": "estimated", "height_m": 12.0 },
+        "source_wkb_hex": "0103000000",
+        "attributes": {},
+        "base_elevation_m": 415.0,
+        "foundation_depth_m": 3.5
+    });
+    let input: MassingFeatureInput = serde_json::from_value(raw).unwrap();
+    let mesh = extrude_footprint_massing(&input).unwrap();
+    assert_eq!(mesh.origin, [0.0, 0.0, 415.0]);
+    assert!((mesh.min_height_m - 411.5).abs() < 1e-6);
+    assert!((mesh.height_m - 427.0).abs() < 1e-6);
+    let min_z = mesh.positions.chunks_exact(3).map(|p| mesh.origin[2] + f64::from(p[2])).fold(f64::INFINITY, f64::min);
+    let max_z = mesh.positions.chunks_exact(3).map(|p| mesh.origin[2] + f64::from(p[2])).fold(f64::NEG_INFINITY, f64::max);
+    assert!((min_z - 411.5).abs() < 1e-4);
+    assert!((max_z - 427.0).abs() < 1e-4);
+}
+
+#[test]
+fn bridges_hole_in_concave_exterior_with_verified_line_of_sight() {
+    // Concave exterior with a deep bay on the right at y in [6, 14]:
+    // The naive nearest vertex with x >= hole_max_x sits behind the notch wall,
+    // so line-of-sight verification must pick an unobstructed reflex/corner vertex.
+    let outer = vec![
+        [0.0, 0.0], [20.0, 0.0], [20.0, 6.0], [12.0, 6.0], [12.0, 14.0],
+        [20.0, 14.0], [20.0, 20.0], [0.0, 20.0], [0.0, 0.0],
+    ];
+    let hole = vec![
+        [3.0, 8.0], [3.0, 12.0], [8.0, 12.0], [8.0, 8.0], [3.0, 8.0],
+    ];
+    // Outer area = 400 - (8 * 8) = 336; hole area = 5 * 4 = 20; expected roof = 316 m2.
+    let mesh = extrude_footprint_massing(&MassingFeatureInput {
+        id: "concave-courtyard".into(),
+        rings: vec![outer, hole],
+        height: MassingHeight::Estimated { height_m: 10.0 },
+        source_wkb_hex: "0103000000".into(),
+        attributes: Value::Null,
+        base_elevation_m: 0.0,
+        foundation_depth_m: 0.0,
+    }).unwrap();
+    let area = roof_signed_area(&mesh);
+    assert!((area - 316.0).abs() < 1e-3, "expected 316.0 m2 roof area, got {area}");
+}
+
+#[test]
+fn refuses_invalid_heights_and_degenerate_rings() {
+    let square = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]];
+    assert!(extrude_footprint_massing(&MassingFeatureInput {
+        id: "bad-h".into(), rings: vec![square.clone()],
+        height: MassingHeight::SourceAttribute { height_m: 5.0, min_height_m: 5.0 },
+        source_wkb_hex: "00".into(), attributes: Value::Null,
+        base_elevation_m: 0.0, foundation_depth_m: 0.0,
+    }).is_err());
+    assert!(extrude_footprint_massing(&MassingFeatureInput {
+        id: "bad-est".into(), rings: vec![square.clone()],
+        height: MassingHeight::Estimated { height_m: -1.0 },
+        source_wkb_hex: "00".into(), attributes: Value::Null,
+        base_elevation_m: 0.0, foundation_depth_m: 0.0,
+    }).is_err());
+    assert!(extrude_footprint_massing(&MassingFeatureInput {
+        id: "bad-foundation".into(), rings: vec![square],
+        height: MassingHeight::Estimated { height_m: 10.0 },
+        source_wkb_hex: "00".into(), attributes: Value::Null,
+        base_elevation_m: 0.0, foundation_depth_m: -2.0,
+    }).is_err());
+    let degenerate = vec![[0.0, 0.0], [5.0, 0.0], [10.0, 0.0], [0.0, 0.0]];
+    assert!(extrude_footprint_massing(&MassingFeatureInput {
+        id: "flat".into(), rings: vec![degenerate],
+        height: MassingHeight::Estimated { height_m: 10.0 },
+        source_wkb_hex: "00".into(), attributes: Value::Null,
+        base_elevation_m: 0.0, foundation_depth_m: 0.0,
+    }).is_err());
+}

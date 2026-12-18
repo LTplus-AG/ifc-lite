@@ -96,12 +96,12 @@ pub struct EdgeLedger {
     rejected: bool,
 }
 
-/// Vertex `i`'s xyz. An index past the buffer panics. The product is checked:
+/// Vertex `i`'s xyz. An index past the buffer panics. The product saturates:
 /// `usize` is 32 bits on wasm32, where a wrapping `i * 3` would land back in
 /// range and read another vertex instead of panicking.
 #[inline]
 fn position(positions: &[f32], i: u32) -> [f32; 3] {
-    let b = (i as usize).checked_mul(3).unwrap_or(usize::MAX);
+    let b = (i as usize).saturating_mul(3);
     [positions[b], positions[b + 1], positions[b + 2]]
 }
 

@@ -66,10 +66,10 @@ pub fn signed_volume_about(mesh: &Mesh, o: &[f64; 3]) -> f64 {
         / 6.0
 }
 
-/// Vertex `i` widened to f64. Checked like `ledger::position`: on wasm32 a
+/// Vertex `i` widened to f64. Saturating like `ledger::position`: on wasm32 a
 /// wrapping `i * 3` would read another vertex instead of panicking.
 #[inline]
 fn vertex(mesh: &Mesh, i: u32) -> [f64; 3] {
-    let b = (i as usize).checked_mul(3).unwrap_or(usize::MAX);
+    let b = (i as usize).saturating_mul(3);
     [mesh.positions[b] as f64, mesh.positions[b + 1] as f64, mesh.positions[b + 2] as f64]
 }

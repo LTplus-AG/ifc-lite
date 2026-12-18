@@ -1,0 +1,274 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// #13091: behavior invariants, independent of tessellator triangle ordering.
+use ifc_lite_city_model::{parse_cityjson, CityModel, ParseOptions};
+use serde_json::{json, Value};
+
+fn source(boundaries: Value, kind: &str) -> Value {
+    json!({"type":"CityJSON","version":"2.0","CityObjects":{"building":{
+        "type":"Building","attributes":{"name":"Surveyed","height":3},
+        "geometry":[{"type":kind,"lod":"2.2","boundaries":boundaries}]}},
+        "vertices":[[0,0,0],[10,0,0],[10,10,0],[0,10,0],[2,2,0],[2,4,0],[4,4,0],[4,2,0]],
+        "metadata":{"referenceSystem":"https://www.opengis.net/def/crs/EPSG/0/7415"}})
+}
+fn parse(value: &Value) -> CityModel {
+    parse_cityjson(
+        &serde_json::to_vec(value).unwrap(),
+        &ParseOptions::default(),
+    )
+    .unwrap()
+}
+fn area(model: &CityModel) -> f64 {
+    let m = &model.features[0].mesh;
+    m.indices
+        .chunks_exact(3)
+        .map(|t| {
+            let p = |i: u32| {
+                let k = i as usize * 3;
+                [
+                    m.positions[k] as f64,
+                    m.positions[k + 1] as f64,
+                    m.positions[k + 2] as f64,
+                ]
+            };
+            let a = p(t[0]);
+            let b = p(t[1]);
+            let c = p(t[2]);
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            n.iter().map(|v| v * v).sum::<f64>().sqrt() * 0.5
+        })
+        .sum()
+}
+#[test]
+fn issue_13091_surface_forms_holes_and_semantic_provenance() {
+    for (kind, depth) in [
+        ("MultiSurface", 1),
+        ("CompositeSurface", 1),
+        ("Solid", 2),
+        ("MultiSolid", 3),
+        ("CompositeSolid", 3),
+    ] {
+        let mut boundaries = json!([[0, 1, 2, 3], [4, 5, 6, 7]]);
+        let mut values = json!(0);
+        for _ in 0..depth {
+            boundaries = json!([boundaries]);
+            values = json!([values]);
+        }
+        let mut value = source(boundaries, kind);
+        value["CityObjects"]["building"]["geometry"][0]["semantics"] =
+            json!({"surfaces":[{"type":"RoofSurface","material":"brick"}],"values":values});
+        let model = parse(&value);
+        assert!(model.complete, "{:?}", model.diagnostics);
+        assert!((area(&model) - 96.0).abs() < 1e-8);
+        let part = &model.features[0].mesh.parts[0];
+        assert_eq!(part.name, "RoofSurface");
+        assert_eq!(part.semantic.as_ref().unwrap()["material"], "brick");
+        assert_eq!(part.boundary_path.len(), depth);
+        assert_eq!(part.index_count, model.features[0].mesh.indices.len());
+    }
+}
+#[test]
+fn issue_13091_transform_origin_and_vertical_winding() {
+    let mut value = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
+    value["vertices"] = json!([[0, 0, 0], [10, 0, 0], [10, 0, 10], [0, 0, 10]]);
+    value["transform"] =
+        json!({"scale":[0.1,0.1,0.1],"translate":[4_000_000.125,2_000_000.25,40.5]});
+    let model = parse(&value);
+    let f = &model.features[0];
+    assert!(model.complete);
+    assert_eq!(f.origin, [4_000_000.125, 2_000_000.25, 40.5]);
+    assert_eq!(&f.mesh.positions[0..3], &[0.0, 0.0, 0.0]);
+    assert!((area(&model) - 1.0).abs() < 1e-8);
+    assert!(f
+        .mesh
+        .normals
+        .chunks_exact(3)
+        .all(|n| n == [0.0, -1.0, 0.0]));
+    assert_eq!(
+        model.metadata["referenceSystem"],
+        "https://www.opengis.net/def/crs/EPSG/0/7415"
+    );
+}
+#[test]
+fn issue_13091_lod_hierarchy_and_attributes() {
+    let mut value = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
+    let mut low = value["CityObjects"]["building"]["geometry"][0].clone();
+    low["lod"] = json!(1.0);
+    value["CityObjects"]["building"]["geometry"]
+        .as_array_mut()
+        .unwrap()
+        .push(low);
+    value["CityObjects"]["building"]["children"] = json!(["part"]);
+    value["CityObjects"]["part"] =
+        json!({"type":"BuildingPart","parents":["building"],"attributes":{"source":"survey"}});
+    let model = parse(&value);
+    assert!(model.complete);
+    assert_eq!(model.features[0].id, "building");
+    assert_eq!(model.features[0].children, ["part"]);
+    assert_eq!(model.features[0].attributes["height"], 3);
+    assert_eq!(model.features[0].mesh.parts[0].lod.as_deref(), Some("2.2"));
+    let options = ParseOptions {
+        preferred_lod: Some("1.0".into()),
+        ..Default::default()
+    };
+    let model = parse_cityjson(&serde_json::to_vec(&value).unwrap(), &options).unwrap();
+    assert_eq!(model.features[0].mesh.parts[0].lod.as_deref(), Some("1.0"));
+}
+#[test]
+fn issue_13091_refusals_are_explicit_and_negative_indices_never_alias() {
+    let mut value = source(json!([[[-1, 1, 2, 3]]]), "MultiSurface");
+    let model = parse(&value);
+    assert!(!model.complete);
+    assert!(model.features[0].mesh.indices.is_empty());
+    assert_eq!(model.diagnostics[0].code, "surface_refused");
+    value["CityObjects"]["building"]["geometry"][0]["type"] = json!("GeometryInstance");
+    value["geometry-templates"] = json!({});
+    value["extensions"] = json!({"+test":{}});
+    let model = parse(&value);
+    for code in [
+        "unsupported_templates",
+        "unsupported_extensions",
+        "unsupported_geometry",
+    ] {
+        assert!(model.diagnostics.iter().any(|d| d.code == code));
+    }
+    assert!(!model.complete);
+}
+#[test]
+fn issue_13091_allocation_and_expansion_budgets_reject() {
+    let value = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
+    let bytes = serde_json::to_vec(&value).unwrap();
+    for field in 0..10 {
+        let mut o = ParseOptions::default();
+        match field {
+            0 => o.limits.max_bytes = 1,
+            1 => o.limits.max_nesting = 2,
+            2 => o.limits.max_values = 2,
+            3 => o.limits.max_vertices = 2,
+            4 => o.limits.max_objects = 0,
+            5 => o.limits.max_references = 2,
+            6 => o.limits.max_surfaces = 0,
+            7 => o.limits.max_polygon_vertices = 2,
+            8 => o.limits.max_output_vertices = 2,
+            _ => o.limits.max_output_indices = 2,
+        }
+        assert!(
+            matches!(
+                parse_cityjson(&bytes, &o),
+                Err(ifc_lite_city_model::CityError::Limit(_))
+            ),
+            "budget {field}"
+        );
+    }
+}
+#[test]
+fn issue_13091_ordinary_json_versions_and_malformed_semantics_reject() {
+    assert!(parse_cityjson(br#"{"type":"SomethingElse"}"#, &ParseOptions::default()).is_err());
+    let mut v = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
+    v["version"] = json!("1.0");
+    assert!(parse_cityjson(&serde_json::to_vec(&v).unwrap(), &ParseOptions::default()).is_err());
+    v["version"] = json!("1.1");
+    v["CityObjects"]["building"]["geometry"][0]["semantics"] = json!({"values":[5],"surfaces":[]});
+    assert!(parse_cityjson(&serde_json::to_vec(&v).unwrap(), &ParseOptions::default()).is_err());
+}
+
+#[test]
+fn issue_13091_pinned_cjio_delft_source_world_coordinates() {
+    // Research source: cityjson/cjio commit 35728539127f71b1d5ae458169ff84050e5e20ad,
+    // tests/data/delft_1b.json, SHA256
+    // 801108bbd09fa0e62bceeaeaf3cf15c379041ae11489828190584914841e0cda.
+    // Redistribution rights are unreviewed, so supply the local research copy.
+    let Ok(path) = std::env::var("CITYJSON_DELFT_FIXTURE") else {
+        eprintln!("SKIP real CityJSON source: set CITYJSON_DELFT_FIXTURE to the pinned cjio delft_1b.json (research-only; not in pnpm fixtures)");
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let source: Value = serde_json::from_slice(&bytes).unwrap();
+    let model = parse_cityjson(&bytes, &ParseOptions::default()).unwrap();
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert_eq!(model.features.len(), 1);
+    let feature = &model.features[0];
+    assert_eq!(feature.id, "b1105d28c-00ba-11e6-b420-2bdcc4ab5d7f");
+    let source_geometry = &source["CityObjects"][&feature.id]["geometry"][0];
+    let shells = source_geometry["boundaries"].as_array().unwrap();
+    let surfaces: Vec<_> = shells.iter().flat_map(|s| s.as_array().unwrap()).collect();
+    assert_eq!(
+        feature.mesh.parts.len(),
+        surfaces.len(),
+        "every source surface survives"
+    );
+    for (part, surface) in feature.mesh.parts.iter().zip(surfaces) {
+        let ring = surface[0].as_array().unwrap();
+        let mut expected = Vec::new();
+        for index in ring {
+            let raw = &source["vertices"][index.as_u64().unwrap() as usize];
+            expected.push(std::array::from_fn::<_, 3, _>(|k| {
+                raw[k].as_f64().unwrap() * source["transform"]["scale"][k].as_f64().unwrap()
+                    + source["transform"]["translate"][k].as_f64().unwrap()
+            }));
+        }
+        for &index in &feature.mesh.indices[part.first_index..part.first_index + part.index_count] {
+            let i = index as usize * 3;
+            let actual = std::array::from_fn::<_, 3, _>(|k| {
+                feature.origin[k] + feature.mesh.positions[i + k] as f64
+            });
+            assert!(
+                expected
+                    .iter()
+                    .any(|p| (0..3).all(|k| (p[k] - actual[k]).abs() < 0.00001)),
+                "triangle vertex must match an independently transformed source ring vertex"
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_13091_repeated_semantic_attributes_cannot_expand_without_budget() {
+    let mut v = source(
+        json!([[[0, 1, 2, 3]], [[0, 1, 2, 3]], [[0, 1, 2, 3]]]),
+        "MultiSurface",
+    );
+    v["CityObjects"]["building"]["geometry"][0]["semantics"] =
+        json!({"surfaces":[{"type":"RoofSurface","large":"x".repeat(200)}],"values":[0,0,0]});
+    let mut options = ParseOptions::default();
+    options.limits.max_output_metadata_bytes = 600;
+    assert!(matches!(
+        parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options),
+        Err(ifc_lite_city_model::CityError::Limit(_))
+    ));
+}
+
+#[test]
+fn issue_13862_f32_quantization_collapse_marks_surface_incomplete() {
+    let mut v = source(json!([[[0, 1, 2, 3]], [[4, 5, 6]]]), "MultiSurface");
+    v["vertices"] = json!([
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1_000_000.0, 0.0, 0.0],
+        [1_000_000.01, 0.0, 0.0],
+        [1_000_000.0, 1.0, 0.0]
+    ]);
+    let model = parse(&v);
+    assert!(
+        !model.complete,
+        "f32-collapsed triangle must never claim complete coverage"
+    );
+    assert!(
+        model
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("f32 coordinate quantization")),
+        "expected f32 collapse diagnostic, got {:?}",
+        model.diagnostics
+    );
+}

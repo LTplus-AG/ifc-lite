@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { pickGreenCommit } from './release-nightly.mjs';
 import { batches, cohort } from './release-param-runtime.mjs';
@@ -173,6 +173,22 @@ function packs(t, mode) {
   const dir = mkdtempSync(join(tmpdir(), 'offline-recovery-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'approved-packs');
+  // #14045: model the historical source tree alongside its archives. The
+  // checkout may already contain the next train's package versions.
+  const sourceFile = name => join(dir, 'packages', name.split('/')[1], 'package.json');
+  if (mode === phase) {
+    for (const { name, version } of batches.flat()) {
+      mkdirSync(dirname(sourceFile(name)), { recursive: true });
+      const manifest = read('packages/' + name.split('/')[1] + '/package.json');
+      write(sourceFile(name), { ...manifest, version });
+      for (const [dep, range] of Object.entries(manifest.dependencies ?? {})) {
+        if (range !== 'workspace:^' || cohort.some(row => row.name === dep)) continue;
+        mkdirSync(dirname(sourceFile(dep)), { recursive: true });
+        write(sourceFile(dep), read('packages/' + dep.split('/')[1] + '/package.json'));
+      }
+    }
+    t.mock.method(process, 'cwd', () => dir);
+  }
   const b = { ...binding, phase: mode };
   const state = { plan: mode === phase ? plan : rest, seven: [] };
   state.selected = selectPlan(mode, state.plan);
@@ -186,10 +202,10 @@ function packs(t, mode) {
       const tmp = join(dir, row.name);
       const folder = join(tmp, 'package');
       mkdirSync(folder, { recursive: true });
-      const manifest = cohort.some(r => r.name === row.name) ? read('packages/' + row.name.split('/')[1] + '/package.json') :
+      const manifest = cohort.some(r => r.name === row.name) ? read(sourceFile(row.name)) :
         { name: row.name, version: row.version, publishConfig: { access: 'public' } };
       for (const [name, range] of Object.entries(manifest.dependencies ?? {})) {
-        if (range === 'workspace:^') manifest.dependencies[name] = '^' + read('packages/' + name.split('/')[1] + '/package.json').version;
+        if (range === 'workspace:^') manifest.dependencies[name] = '^' + read(sourceFile(name)).version;
       }
       write(join(folder, 'package.json'), manifest);
       const add = target => {
@@ -223,8 +239,17 @@ function packs(t, mode) {
     const bytes = readFileSync(join(path, 'packs', tarball.path));
     return { name, version, dist: { integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') } };
   };
-  return { path, request, receipt, writes, publish, state, registry };
+  return { path, request, receipt, writes, publish, state, registry, sourceFile };
 }
+
+test('#14045 a source version change after review blocks the first write', async t => {
+  const { path, receipt, request, writes, publish, registry, sourceFile } = packs(t, phase);
+  const file = sourceFile('@ifc-lite/data');
+  write(file, { ...read(file), version: '99.0.0' });
+  assert.throws(() => openReceipt(path, binding, request), /99\.0\.0/);
+  await assert.rejects(publishBatches(path, receipt, () => {}, publish, registry), /99\.0\.0/);
+  assert.deepEqual(writes, []);
+});
 
 test('#13830 8 + 13: exactly 3/2/1, stop on corruption, partial failure and a lost hold', async t => {
   const { path, request, receipt, writes, publish, registry } = packs(t, phase);

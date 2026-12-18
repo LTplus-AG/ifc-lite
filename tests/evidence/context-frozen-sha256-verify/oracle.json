@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Offline frozen context verification refuses GLB bytes whose SHA-256 differs from the manifest.",
+  "key": "packages/site-context/src/frozen.ts",
+  "mutation": "tests/evidence/context-frozen-sha256-verify/behaviour.oracle.patch",
+  "test": "packages/site-context/test/frozen.test.ts"
+}

@@ -1,5 +1,18 @@
 # @ifc-lite/flow-nodes
 
+## 0.16.1
+
+### Patch Changes
+
+- [#13986](https://github.com/LTplus-AG/ifc-lite/pull/13986) [`de3ba1d`](https://github.com/LTplus-AG/ifc-lite/commit/de3ba1ded61d75c7287d5ecc5fd12a3836ae60af) Thanks [@louistrue](https://github.com/louistrue)! - Match exact network.fetch host grants case-insensitively and accept DNS labels beginning with digits. The viewer requires separate approval for each requested host on each run.
+- Updated dependencies [[`de3ba1d`](https://github.com/LTplus-AG/ifc-lite/commit/de3ba1ded61d75c7287d5ecc5fd12a3836ae60af), [`2b83102`](https://github.com/LTplus-AG/ifc-lite/commit/2b83102f4c0e3f4b962526581d5b7c33b083c8ff), [`f5a8117`](https://github.com/LTplus-AG/ifc-lite/commit/f5a8117160f591ac054bbfb74fd0ef85a31b92bc), [`2d56233`](https://github.com/LTplus-AG/ifc-lite/commit/2d5623321da7b4437befe49852b1bf760f8244e8), [`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1), [`01859c9`](https://github.com/LTplus-AG/ifc-lite/commit/01859c993d05d98973e7e6569d935eadcbe915b2)]:
+  - @ifc-lite/extensions@0.14.1
+  - @ifc-lite/ids@5.0.0
+  - @ifc-lite/export@8.0.2
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/ids-authoring@0.4.2
+  - @ifc-lite/sdk@12.0.1
+
 ## 0.16.0
 
 ### Minor Changes

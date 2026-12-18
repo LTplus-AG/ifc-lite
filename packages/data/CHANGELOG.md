@@ -1,5 +1,11 @@
 # @ifc-lite/data
 
+## 7.3.1
+
+### Patch Changes
+
+- [#13981](https://github.com/LTplus-AG/ifc-lite/pull/13981) [`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1) Thanks [@louistrue](https://github.com/louistrue)! - Split `@ifc-lite/create` geometry and element type definitions and extract the `@ifc-lite/data` upstream properties parser from `generate-ifc-schema.ts` into bounded sibling modules under 400 lines.
+
 ## 7.3.0
 
 ### Minor Changes

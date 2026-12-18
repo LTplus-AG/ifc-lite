@@ -1,5 +1,13 @@
 # @ifc-lite/codegen
 
+## 1.21.5
+
+### Patch Changes
+
+- [#13973](https://github.com/LTplus-AG/ifc-lite/pull/13973) [`59b92d3`](https://github.com/LTplus-AG/ifc-lite/commit/59b92d3e9870a5889f7e6454e3c9c9d986b720f7) Thanks [@louistrue](https://github.com/louistrue)! - Resolve older IFC attribute names to their canonical Rust slots, including structural connection axes and approval fields. Reject undeclared canonical names and overlapping rename chains.
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1)]:
+  - @ifc-lite/data@7.3.1
+
 ## 1.21.4
 
 ### Patch Changes

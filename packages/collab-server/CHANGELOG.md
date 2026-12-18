@@ -1,5 +1,17 @@
 # @ifc-lite/collab-server
 
+## 0.11.0
+
+### Minor Changes
+
+- [#13958](https://github.com/LTplus-AG/ifc-lite/pull/13958) [`4c6fa51`](https://github.com/LTplus-AG/ifc-lite/commit/4c6fa51b431ebf34dbf360b5946ed3c8ab7c4a2c) Thanks [@louistrue](https://github.com/louistrue)! - Require explicit layer-registry authorization. The standalone server accepts a dedicated `COLLAB_REGISTRY_TOKEN` bearer credential; an enabled registry without one denies access. For embedded servers, supply a registry authorizer, opt into your configured WebSocket authenticator with `authorizeRegistry: 'authenticate'`, or set `authorizeRegistry: null` for intentional anonymous access. Direct callers of `handleLayerRegistryRequest` can explicitly allow anonymous access with `authorize: null`. Room tokens for reserved HTTP scopes are refused at signing and verification.
+
+### Patch Changes
+
+- [#14042](https://github.com/LTplus-AG/ifc-lite/pull/14042) [`1512981`](https://github.com/LTplus-AG/ifc-lite/commit/151298184d382bd170b9a045d4e73eeb6de1a583) Thanks [@louistrue](https://github.com/louistrue)! - Reject invalid keepalive intervals before starting the room expiry sweep so failed starts leave no timer running.
+
+- [#14019](https://github.com/LTplus-AG/ifc-lite/pull/14019) [`01859c9`](https://github.com/LTplus-AG/ifc-lite/commit/01859c993d05d98973e7e6569d935eadcbe915b2) Thanks [@louistrue](https://github.com/louistrue)! - Narrow extension inputs through the existing validators, use the Yjs and proj4 declarations directly, and document how storage and socket cleanup handle failures.
+
 ## 0.10.1
 
 ### Patch Changes

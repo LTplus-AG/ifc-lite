@@ -1,5 +1,17 @@
 # @ifc-lite/geometry
 
+## 11.2.0
+
+### Minor Changes
+
+- [#14038](https://github.com/LTplus-AG/ifc-lite/pull/14038) [`93970b8`](https://github.com/LTplus-AG/ifc-lite/commit/93970b8b55702b387bee30f41d8b62ab68a8f580) Thanks [@louistrue](https://github.com/louistrue)! - Run parallel geometry on pages without shared memory. Hosts can supply classic workers and WASM bytes or a compiled module. Custom pools can share a single structured-cloneable geometry pre-pass.
+
+### Patch Changes
+
+- [#13966](https://github.com/LTplus-AG/ifc-lite/pull/13966) [`ecc7967`](https://github.com/LTplus-AG/ifc-lite/commit/ecc7967c39e8bc8336c742e607111994ac4cec40) Thanks [@louistrue](https://github.com/louistrue)! - Group symbolic, alignment and grid parsing on the same bridge engine while preserving frame selection and recovery after a WebAssembly trap.
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1)]:
+  - @ifc-lite/data@7.3.1
+
 ## 11.1.0
 
 ### Minor Changes

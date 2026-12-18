@@ -1,5 +1,15 @@
 # @ifc-lite/export
 
+## 8.0.2
+
+### Patch Changes
+
+- [#13859](https://github.com/LTplus-AG/ifc-lite/pull/13859) [`2d56233`](https://github.com/LTplus-AG/ifc-lite/commit/2d5623321da7b4437befe49852b1bf760f8244e8) Thanks [@louistrue](https://github.com/louistrue)! - Preserve IFC2X3 image texture URLs during appearance cleanup by reading the URL from the source schema. The cleanup regression in `authored-resource-cleanup.test.ts` covers IFC2X3, IFC4 and IFC4X3 ([#13807](https://github.com/LTplus-AG/ifc-lite/issues/13807)).
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1), [`93970b8`](https://github.com/LTplus-AG/ifc-lite/commit/93970b8b55702b387bee30f41d8b62ab68a8f580), [`59b92d3`](https://github.com/LTplus-AG/ifc-lite/commit/59b92d3e9870a5889f7e6454e3c9c9d986b720f7), [`ecc7967`](https://github.com/LTplus-AG/ifc-lite/commit/ecc7967c39e8bc8336c742e607111994ac4cec40)]:
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/geometry@11.2.0
+  - @ifc-lite/codegen@1.21.5
+
 ## 8.0.1
 
 ### Patch Changes

@@ -1,5 +1,34 @@
 # @ifc-lite/renderer
 
+## 9.3.0
+
+### Minor Changes
+
+- [#14039](https://github.com/LTplus-AG/ifc-lite/pull/14039) [`cc71e41`](https://github.com/LTplus-AG/ifc-lite/commit/cc71e418811e6efea03906244c1f5613048d6fd0) Thanks [@louistrue](https://github.com/louistrue)! - Add multi-level octree HLOD (`UnboundedHlodOctree`) with perspective/orthographic projection support and `hlodDrawnBoxes`/`hlodOctreeLevels` telemetry on `UnboundedTileLayer` for local IFC streaming ([#13627](https://github.com/LTplus-AG/ifc-lite/issues/13627)).
+
+### Patch Changes
+
+- [#13929](https://github.com/LTplus-AG/ifc-lite/pull/13929) [`ebda302`](https://github.com/LTplus-AG/ifc-lite/commit/ebda3027807c92fa5e8df3afdaba718bfc27ce93) Thanks [@louistrue](https://github.com/louistrue)! - Isolate CPU ray and rectangle selection while preserving flat, instanced and GPU batch picking behavior.
+
+- [#13947](https://github.com/LTplus-AG/ifc-lite/pull/13947) [`fe0d04c`](https://github.com/LTplus-AG/ifc-lite/commit/fe0d04c5e1c25257e7dae6c8565f017df8ec8ed0) Thanks [@louistrue](https://github.com/louistrue)! - Isolate overflow uniform allocation for section overlay lines and preserve cleanup and retry behavior when binding fails.
+
+- [#13925](https://github.com/LTplus-AG/ifc-lite/pull/13925) [`679936e`](https://github.com/LTplus-AG/ifc-lite/commit/679936e3d59b10eb213e9a9e1e07b05d5d43996c) Thanks [@louistrue](https://github.com/louistrue)! - Group raster pipeline compilation and caching by device while keeping transparent, textured, quantized and X-Ray pipelines lazy.
+
+- [#13984](https://github.com/LTplus-AG/ifc-lite/pull/13984) [`7818c21`](https://github.com/LTplus-AG/ifc-lite/commit/7818c21366bc26fd8860ba9d1eef105171e063af) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: the main colour pass's geometry draws (batched, instanced, textured, partial, transparent and selection draws, plus the per-mesh fallback) move out of the renderer's frame body into their own module. Rendering and the public API are unchanged.
+
+- [#14005](https://github.com/LTplus-AG/ifc-lite/pull/14005) [`d70631a`](https://github.com/LTplus-AG/ifc-lite/commit/d70631aded26d45451db0a8bb908913a59b59379) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: extract `Renderer` barrel re-exports to `renderer-exports.ts` and move GPU teardown, authored-owner staging, overlay theme repainting, and external tile-layer wiring helpers into `renderer-lifecycle-helpers.ts`. Rendering behavior and public API are unchanged.
+
+- [#13993](https://github.com/LTplus-AG/ifc-lite/pull/13993) [`080cec9`](https://github.com/LTplus-AG/ifc-lite/commit/080cec91f52e619eb0f343ba77b593dc883ec196) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: the scene's streaming finalize (re-grouping streamed meshes and rebuilding their batches, synchronously or time-sliced, with rollback on failure) moves into its own module. Rendering and the public API are unchanged.
+
+- [#14014](https://github.com/LTplus-AG/ifc-lite/pull/14014) [`5c8b514`](https://github.com/LTplus-AG/ifc-lite/commit/5c8b51437f0dbc53c777af6e7ab0a9c858cf7a94) Thanks [@louistrue](https://github.com/louistrue)! - Extract point-cloud, placement-transform, deviation, EDL, batched geometry upload, camera-fit, and highlight-upload helpers from `renderer.ts` into `renderer-uploads-and-clouds.ts`.
+
+- [#13968](https://github.com/LTplus-AG/ifc-lite/pull/13968) [`7fe6d53`](https://github.com/LTplus-AG/ifc-lite/commit/7fe6d535a865a8b42394d95f3812059d10b8f8ef) Thanks [@louistrue](https://github.com/louistrue)! - Isolate procedural sky drawing and retain the sky pass across background toggles.
+
+- [#13957](https://github.com/LTplus-AG/ifc-lite/pull/13957) [`0a627fd`](https://github.com/LTplus-AG/ifc-lite/commit/0a627fd5ba469a09c0dff2c7645275a8e3b68eaa) Thanks [@louistrue](https://github.com/louistrue)! - Share render attachment handling across streamed tile draws and empty MSAA resolves while preserving scene depth and stencil.
+- Updated dependencies [[`2565347`](https://github.com/LTplus-AG/ifc-lite/commit/2565347f6097543a7f91f2b6b182a131127c7db1), [`93970b8`](https://github.com/LTplus-AG/ifc-lite/commit/93970b8b55702b387bee30f41d8b62ab68a8f580), [`ecc7967`](https://github.com/LTplus-AG/ifc-lite/commit/ecc7967c39e8bc8336c742e607111994ac4cec40)]:
+  - @ifc-lite/data@7.3.1
+  - @ifc-lite/geometry@11.2.0
+
 ## 9.2.0
 
 ### Minor Changes

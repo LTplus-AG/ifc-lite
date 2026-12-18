@@ -23,6 +23,7 @@
 import type { StateCreator } from 'zustand';
 import type { Attribution } from '@ifc-lite/geodata-ch';
 import type { ContextSnapshot, GeodeticPlacementReceipt, SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
+import type { OwnedStreetscapePlan } from '@/lib/site-context/streetscape-plan';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { defineSliceTeardown } from '../teardown.js';
 
@@ -98,6 +99,7 @@ export interface SiteContextModelInfo {
   legacySwiss?: boolean;
   /** Retire a live-derived layer when its project's declared location changes. */
   worldwideAnchor?: { modelId: string; declaration: string };
+  drawableBagParents?: readonly string[];
 }
 
 /** What the user last asked for, kept after the run ends so the section can offer it again. */
@@ -127,6 +129,7 @@ export interface SiteContextSlice {
   siteContextError: string | null;
   siteContextModels: Map<string, SiteContextModelInfo>;
   siteContextVisualStyle: ContextVisualStyle;
+  siteStreetscapePlan: OwnedStreetscapePlan | null;
 
   /** Start a request: every requested category is `fetching`, others are left out. Replaces (and aborts) a running one. */
   beginSiteContextRequest: (request: SiteContextRequest, abort: AbortController) => void;
@@ -145,6 +148,7 @@ export interface SiteContextSlice {
   recordArrivedSiteContextCategory: (kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   registerSiteContextModel: (modelId: string, info: SiteContextModelInfo) => void;
   updateSiteContextModel: (modelId: string, patch: Partial<SiteContextModelInfo>) => void;
+  setStreetscapePlan: (run: AbortController, plan: OwnedStreetscapePlan) => void;
   setSiteContextVisualStyle: (style: ContextVisualStyle) => void;
 }
 
@@ -196,6 +200,7 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
   siteContextError: null,
   siteContextModels: new Map(),
   siteContextVisualStyle: 'architectural-clay',
+  siteStreetscapePlan: null,
 
   beginSiteContextRequest: (request, abort) => {
     get().siteContextAbort?.abort();
@@ -267,6 +272,8 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     return { siteContextModels: models };
   }),
 
+  setStreetscapePlan: (run, plan) => set(state => state.siteContextAbort === run ? { siteStreetscapePlan: plan } : {}),
+
   setSiteContextVisualStyle: (style) => set({ siteContextVisualStyle: style }),
 });
 
@@ -279,7 +286,7 @@ export const siteContextTeardown = defineSliceTeardown(
   'siteContextSlice',
   [
     'siteContextRequest', 'siteContextLastChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
-    'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle',
+    'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle', 'siteStreetscapePlan',
   ],
   {
     'session-reset': () => ({
@@ -292,6 +299,7 @@ export const siteContextTeardown = defineSliceTeardown(
       siteContextError: null,
       siteContextModels: new Map(),
       siteContextVisualStyle: 'architectural-clay',
+      siteStreetscapePlan: null,
     }),
     'model-removed': (scope, state) => {
       const categories = state.siteContextCategories ?? {};
@@ -299,7 +307,9 @@ export const siteContextTeardown = defineSliceTeardown(
       // Removing the model a run fetches around ends that run: the handle is dropped (a teardown
       // may not act), the run sees it is no longer current and aborts itself (site-context-fetch).
       const endsRun = state.siteContextRequest?.anchorModelId === scope.modelId;
-      if (!state.siteContextModels?.has(scope.modelId) && stale.length === 0 && !endsRun) return {};
+      const plan = state.siteStreetscapePlan;
+      const dropsPlan = plan?.modelId === scope.modelId || plan?.buildingModelId === scope.modelId;
+      if (!state.siteContextModels?.has(scope.modelId) && stale.length === 0 && !endsRun && !dropsPlan) return {};
       const models = new Map(state.siteContextModels);
       models.delete(scope.modelId);
       // A category that loaded as the removed model is no longer loaded: back to idle (#10481 review).
@@ -309,11 +319,12 @@ export const siteContextTeardown = defineSliceTeardown(
       return {
         siteContextModels: models,
         siteContextCategories: next,
+        ...(dropsPlan ? { siteStreetscapePlan: null } : {}),
         ...(endsRun ? { siteContextRequest: null, siteContextProgress: null, siteContextAbort: null } : {}),
       };
     },
     'all-models-cleared': () => ({
-      siteContextModels: new Map(), siteContextCategories: {}, siteContextRequest: null, siteContextProgress: null, siteContextAbort: null,
+      siteContextModels: new Map(), siteContextCategories: {}, siteStreetscapePlan: null, siteContextRequest: null, siteContextProgress: null, siteContextAbort: null,
     }),
   },
 );

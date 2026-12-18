@@ -106,6 +106,7 @@ const CHANNEL_EXPANDS_MODEL_BOUNDS: Record<LineOverlayChannel, boolean> = {
     dxf: false,
     // A LandXML source may consist entirely of authored terrain lines.
     terrain: true,
+    streetscape: false,
     centreline: false, // Selected source never reframes the model or camera.
 };
 

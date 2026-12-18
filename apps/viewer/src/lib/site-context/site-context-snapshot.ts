@@ -54,7 +54,7 @@ export async function encodeViewerCategory(doc: ViewerContextDocument, layer: Si
 export function snapshotAdmissionRefusal(snapshot: ContextSnapshot, anchor?: ModelSpatialReference | null): string | null {
   for (const source of snapshot.sources) {
     const denied = Object.entries(source.rights).filter(([, permission]) => permission === 'deny').map(([use]) => use);
-    if (denied.length) return `Source ${source.id} denies ${denied.join(', ')}. This viewer cannot enforce restricted uses after loading, so the snapshot was not loaded.`;
+    if (denied.length) return `Source ${source.id} denies ${denied.join(', ')}. Load a snapshot whose sources permit shared scene use, or ask the supplier for an unrestricted version.`;
   }
   if (snapshot.sources.some((source) => source.operation.kind === 'assumed' || source.operation.kind === 'unknown')) {
     return 'The snapshot contains an assumed or unknown source operation. Use offline inspection to review its declarations; viewer placement requires a declared identity or converted operation.';

@@ -11,8 +11,12 @@
 
 import type { ContextCatalog, ContextDatasetDescriptor } from '../catalog/types.js';
 import { BERLIN_DGM1_DATASET, BERLIN_LOD2_DATASET } from './berlin/catalog.js';
+import { DUTCH_BAG_FOOTPRINTS_DATASET } from './dutch-bag-footprints.js';
 import { DUTCH_CONTEXT_DATASETS } from './dutch-catalog.js';
 import { englandTerrainDataset } from './england-terrain-catalog.js';
+import { englandCogTerrainDataset } from './england-cog.js';
+import { englandBuildingsDataset } from './england-buildings.js';
+import { VIENNA_TREES_DATASET } from './vienna/trees.js';
 import { VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET } from './vienna/catalog.js';
 import { HELSINKI_CONTEXT_CATALOG } from './helsinki/catalog.js';
 import { FRANCE_CONTEXT_DATASETS } from './france-catalog.js';
@@ -91,10 +95,12 @@ export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
     ...THREE_D_BAG_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 15 })),
     ...FRANCE_CONTEXT_DATASETS,
     ...DUTCH_CONTEXT_DATASETS,
+    DUTCH_BAG_FOOTPRINTS_DATASET,
     BERLIN_LOD2_DATASET, BERLIN_DGM1_DATASET,
     ...HELSINKI_CONTEXT_CATALOG.datasets,
     englandTerrainDataset,
-    VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET,
+    VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET, VIENNA_TREES_DATASET,
+    englandCogTerrainDataset, englandBuildingsDataset,
     ...PLATEAU_CONTEXT_CATALOG.datasets,
     COPERNICUS_GLOBAL_DESCRIPTOR,
     FOOTPRINT_BASELINE_DESCRIPTOR,

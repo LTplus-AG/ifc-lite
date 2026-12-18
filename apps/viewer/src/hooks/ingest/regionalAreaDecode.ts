@@ -11,6 +11,22 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
   const { provider, layer, bounds } = request;
   const catalog = await import('@ifc-lite/site-context');
   switch (provider) {
+    case 'england-cog':
+      return catalog.loadEnglandContext({ bounds, buildings: false });
+    case 'vienna': {
+      const fetch = catalog.createViennaSameOriginFetch(self.location.origin);
+      await Promise.all([init(), initExtras()]);
+      const api = new IfcAPI();
+      try {
+        const result = layer === 'buildings'
+          ? await catalog.fetchViennaBuildings({ bounds, fetch, parseCityGml: bytes => JSON.parse(api.parseCityGmlBytes(bytes, '2')) })
+          : await catalog.fetchViennaTerrain({ bounds, fetch, buildHeightGrid: bytes => JSON.parse(api.buildHeightGridBytes(bytes)) });
+        if (!result.snapshot) throw new Error(result.coverage.reasons.join(' ') || 'Vienna context is unavailable.');
+        return result.snapshot;
+      } finally {
+        api.free();
+      }
+    }
     case 'ign-france':
       return catalog.fetchFranceContext({ bounds, layers: [layer] });
     case 'berlin-lod2': {

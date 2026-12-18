@@ -173,16 +173,21 @@ export function useLandXmlOverlayLines(): RendererLineVertices {
   }, [models, selectedSource, placement]);
 }
 
-/** Keep the renderer's terrain channel synchronized with authored LandXML lines. */
-export function useLandXmlRendererOverlay(
-  rendererRef: RefObject<LandXmlOverlayUploadTarget | null>,
+/** Attach auxiliary ground-dependent lines to the same renderer epoch. */
+export type TerrainOverlayMount<Target> = (renderer: Target) => (() => void) | undefined;
+
+/** Keep authored LandXML and derived ground lines synchronized with the active renderer. */
+export function useLandXmlRendererOverlay<Target extends LandXmlOverlayUploadTarget>(
+  rendererRef: RefObject<Target | null>,
   isInitialized: boolean,
   gpuRecoveryEpoch: number,
+  mountGroundLines?: TerrainOverlayMount<Target>,
 ): void {
   const vertices = useLandXmlOverlayLines();
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
     uploadLandXmlOverlayGuarded(renderer, vertices);
-  }, [vertices, isInitialized, rendererRef, gpuRecoveryEpoch]);
+    return mountGroundLines?.(renderer);
+  }, [vertices, isInitialized, rendererRef, gpuRecoveryEpoch, mountGroundLines]);
 }

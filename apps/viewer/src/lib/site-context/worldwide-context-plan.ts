@@ -26,6 +26,7 @@ import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import type { StreetscapeQuery } from './streetscape-plan';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
 import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
 
@@ -38,6 +39,7 @@ export interface WorldwideContextPlanResult {
   verticalCrs: string | null;
   placementKey: string;
   layers: WorldwideLayer[];
+  streetscape: StreetscapeQuery[];
 }
 
 type Dataset = ContextPlan['layers'][number]['patches'][number]['choices'][number];
@@ -45,6 +47,7 @@ export interface WorldwideLayer {
   kind: 'buildings' | 'terrain';
   dataset: Dataset;
   bounds: WorldwideContextPlanResult['bounds'];
+  fallback?: WorldwideLayer;
 }
 
 const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
@@ -52,6 +55,9 @@ const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: numbe
   'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
   'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
   'helsinki-v1': { provider: 'helsinki', maxWidth: 398 },
+  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
+  'stadt-wien-lod21-v1': { provider: 'vienna', maxWidth: 1000 },
+  'stadt-wien-dgm-v1': { provider: 'vienna', maxWidth: 1000 },
   'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
   [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
 };
@@ -77,12 +83,13 @@ export function buildWorldwideLayerFile(
 
 const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
 const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'elevation-relay', 'footprint-service',
-  'citygml-1.0', 'height-grid'];
+  'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];
 
-let ahnRelayProbe: { expires: number; result: Promise<boolean> } | undefined;
-function ahnRelayAvailable(cache?: CachedPlanEntry): Promise<boolean> {
-  if (!ahnRelayProbe || ahnRelayProbe.expires <= Date.now()) {
-    ahnRelayProbe = { expires: Date.now() + 60_000, result: fetch('/api/context/dutch-ahn', {
+const relayProbes = new Map<string, { expires: number; result: Promise<boolean> }>();
+function relayAvailable(path: string, capability: string, cache?: CachedPlanEntry): Promise<boolean> {
+  let probe = relayProbes.get(path);
+  if (!probe || probe.expires <= Date.now()) {
+    probe = { expires: Date.now() + 60_000, result: fetch(path, {
       signal: AbortSignal.timeout(2000), credentials: 'omit', redirect: 'error',
     }).then(async response => {
       if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) {
@@ -91,14 +98,15 @@ function ahnRelayAvailable(cache?: CachedPlanEntry): Promise<boolean> {
       }
       const capabilities: unknown = await response.json();
       return typeof capabilities === 'object' && capabilities !== null && 'capability' in capabilities
-        && capabilities.capability === 'dutch-ahn-relay' && 'revision' in capabilities && capabilities.revision === 1;
+        && capabilities.capability === capability && 'revision' in capabilities && capabilities.revision === 1;
     }).catch((error: unknown) => {
-      console.debug('[site-context] AHN relay capability unavailable:', error);
+      console.debug('[site-context] Context relay capability unavailable:', error);
       return false;
     }) };
+    relayProbes.set(path, probe);
   }
-  if (cache) cache.expires = ahnRelayProbe.expires;
-  return ahnRelayProbe.result;
+  if (cache) cache.expires = Math.min(cache.expires, probe.expires);
+  return probe.result;
 }
 
 /** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
@@ -154,11 +162,15 @@ export async function resolveWorldwideContextPlan(
   const height = frame.spatialReference.vertical?.id;
   const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
   const capabilities = [...DEFAULT_CAPABILITIES];
-  const needsAhn = verticalCrs && radiusMetres * 2 <= AREA_ADAPTERS['ahn4-dtm-05m-v1'].maxWidth
-    && WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset => dataset.requiredCapabilities.includes('dutch-ahn-relay')
-      && dataset.frame.verticalCrs === verticalCrs
-      && dataset.coverage.bounds.some(([w, s, e, n]) => lon >= w && lat >= s && lon <= e && lat <= n));
-  if (needsAhn && await ahnRelayAvailable(cache)) capabilities.push('dutch-ahn-relay');
+  const coversCentre = (dataset: Dataset) => dataset.coverage.bounds.some(([w, s, e, n]) => lon >= w && lat >= s && lon <= e && lat <= n);
+  for (const [capability, path, maxWidth] of [
+    ['dutch-ahn-relay', '/api/context/dutch-ahn', 250],
+    ['vienna-download-transport', '/api/context/vienna', 1000],
+  ] as const) {
+    if (verticalCrs && radiusMetres * 2 <= maxWidth && WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset =>
+      dataset.requiredCapabilities.includes(capability) && dataset.frame.verticalCrs === verticalCrs && coversCentre(dataset))
+      && await relayAvailable(path, capability, cache)) capabilities.push(capability);
+  }
   const plan = planContext({
     bounds: geoBounds,
     layers: ['terrain', 'buildings'],
@@ -180,21 +192,46 @@ export async function resolveWorldwideContextPlan(
     // Each load replaces a category. A single dataset must cover the request until
     // the snapshot can combine patches without duplicate buildings or terrain.
     const choices = patches[0]?.choices ?? [];
+    let preferred: WorldwideLayer | undefined;
     for (const dataset of choices) {
       if (!patches.every(patch => patch.choices.some(choice =>
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
         const extent = await layerBounds(dataset, crs, projected, geoBounds, radiusMetres);
         if (!extent) continue;
-        layers.push({ kind, dataset, bounds: extent });
-        break;
+        const candidate = { kind, dataset, bounds: extent };
+        if (preferred) {
+          preferred.fallback = candidate;
+          break;
+        }
+        preferred = candidate;
+        layers.push(preferred);
       } catch (error) {
         console.warn('[site-context] Could not plan the provider extent:', error);
       }
     }
   }
+  const streetscape: StreetscapeQuery[] = [];
+  for (const [adapterId, provider, geographic] of [
+    ['pdok-bag-footprints-v1', 'bag', false], ['bgt-context-v1', 'bgt', false],
+    ['helsinki-v1', 'helsinki', false], ['ign-france-v1', 'france', false],
+    ['berlin-dgm1', 'berlin', true], ['stadt-wien-baumkataster-v1', 'vienna', true],
+    ['os-openmap-buildings-v1', 'england', false],
+  ] as const) {
+    const dataset = WORLDWIDE_CONTEXT_CATALOG.datasets.find(dataset => dataset.adapterId === adapterId && coversCentre(dataset));
+    if (!dataset?.frame.crs) continue;
+    try {
+      const radius = Math.min(radiusMetres, geographic ? 240 : 450);
+      const bounds = geographic ? boundsAroundWgs84(lon, lat, radius) : await nativeBounds(dataset.frame.crs, crs, projected, radius);
+      if (!bounds) continue;
+      const area = radius < radiusMetres ? { bounds, limitedRadius: radius } : { bounds };
+      streetscape.push(provider === 'bag' ? { provider, ...area, coveredParentIds: [] } : { provider, ...area });
+    } catch (error) {
+      console.warn('[site-context] Could not project street plan extent:', error);
+    }
+  }
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers }
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, streetscape }
     : null;
 }
 
@@ -209,6 +246,15 @@ async function layerBounds(
   if (!adapter) return wgs84;
   const target = dataset.frame.crs;
   if (!target || dataset.frame.horizontalUnitToMetres !== 1 || radius * 2 > adapter.maxWidth) return null;
+  return nativeBounds(target, crs, projected, radius);
+}
+
+async function nativeBounds(
+  target: string,
+  crs: string,
+  projected: readonly [number, number, number],
+  radius: number,
+): Promise<WorldwideContextPlanResult['bounds'] | null> {
   const sourceProjection = target === crs ? null : await resolveProjectionId(crs);
   const targetProjection = target === crs ? null : await resolveProjectionId(target);
   if (target !== crs && (!sourceProjection || !targetProjection)) return null;

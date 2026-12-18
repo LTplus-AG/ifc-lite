@@ -8,6 +8,7 @@ import type { ContextSnapshot, ContextSnapshotFeature, ContextSnapshotLayer } fr
 import { buildTerrainMeshes, sampleTerrain, type TerrainGrid } from '../terrain-mesh.js';
 import { englandBuildingsDataset, loadEnglandBuildings, type EnglandBuildingsResult } from './england-buildings.js';
 import { englandCogTerrainDataset, loadEnglandCogTerrain } from './england-cog.js';
+import { clipStreetscapeGeometry } from './osm-streetscape-geometry.js';
 import type { EnglandTerrainOptions, EnglandTerrainResult } from './england-terrain.js';
 
 export interface EnglandContextOptions extends EnglandTerrainOptions {
@@ -47,15 +48,17 @@ async function makeBuildingLayer(result: EnglandBuildingsResult, grid: TerrainGr
   const features: ContextSnapshotFeature[] = [];
   let missingGround = 0, refused = 0;
   for (const building of result.features) {
-    const parts = building.polygons.entries();
-    for (const [part, rings] of parts) {
+    const clipped = clipStreetscapeGeometry({ type: 'MultiPolygon', coordinates: building.polygons }, [...result.bounds], [...result.bounds]);
+    if (!clipped || (clipped.type !== 'MultiPolygon' && clipped.type !== 'Polygon')) continue;
+    const parts = clipped.type === 'Polygon' ? [clipped.coordinates] : clipped.coordinates;
+    for (const [part, rings] of parts.entries()) {
       signal?.throwIfAborted();
       const base = samplePolygonGroundElevation(rings[0], (x, y) => {
         const h = sampleTerrain(grid, x, y);
         return Number.isFinite(h) ? h : null;
       });
       if (base === null) { missingGround++; continue; }
-      const key = building.polygons.length === 1 ? building.id : `${building.id}/${part}`;
+      const key = parts.length === 1 ? building.id : `${building.id}/${part}`;
       let decoded: MeshResult;
       try {
         // For planar output the shared Rust extruder's triangulated roof is used
@@ -139,7 +142,7 @@ export async function loadEnglandContext(options: EnglandContextOptions): Promis
     snapshot.sources.push({
       id: dataset.datasetId, providerId: dataset.providerId, datasetId: dataset.datasetId, release: buildings.release,
       frame: dataset.frame, rights: estimate === undefined ? dataset.rights : { ...dataset.rights, analysis: 'deny' },
-      operation: { kind: 'converted', description: 'Native BNG footprints seated on the Environment Agency terrain; source carries no vertical positions or building heights.',
+      operation: { kind: 'converted', description: 'Native BNG footprints clipped to the request and seated on Environment Agency terrain; source carries no vertical positions or building heights.',
         accuracyMetres: null },
       provenance: { geometrySource: dataset.endpoint.urls[0], sourceRevision: dataset.sourceRevision,
         groundSource: terrain.source.id, previewHeight: estimate ?? null },

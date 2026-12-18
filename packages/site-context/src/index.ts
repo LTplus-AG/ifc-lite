@@ -145,3 +145,8 @@ export {
   readBerlinStreetscape, type BerlinStreetscapeOptions, type BerlinStreetscapeResult,
   type BerlinStreetscapeFeature, type BerlinStreetscapeGeometry, type BerlinStreetscapeKind,
 } from './providers/berlin/streetscape.js';
+
+export { fetchFranceStreetscape } from './providers/france-streetscape.js';
+export { englandCogTerrainDataset } from './providers/england-cog.js';
+export { englandBuildingsDataset, loadEnglandBuildings } from './providers/england-buildings.js';
+export { loadEnglandContext } from './providers/england-context.js';

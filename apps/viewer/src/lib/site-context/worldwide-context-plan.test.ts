@@ -93,6 +93,9 @@ test('the rotated project centre selects native IGN datasets only with declared 
     const unknownHeight = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
     assert.equal(unknownHeight?.verticalCrs, null);
     assert.deepEqual(unknownHeight?.layers, []);
+    assert.deepEqual(unknownHeight?.streetscape, [
+      { provider: 'france', bounds: [653114, 6861938, 653314, 6862138] },
+    ]);
   } finally {
     useViewerStore.setState({ models: original });
     clearWorldwideContextPlanCache();
@@ -490,6 +493,47 @@ test('reopening a Dutch plan retries the failed relay at the original probe dead
     assert.equal(probe.mock.callCount(), 2);
     assert.equal(probe.mock.calls[1].arguments[0], '/api/context/dutch-ahn');
     assert.ok(current());
+  } finally {
+    useViewerStore.setState({ models: original });
+    clearWorldwideContextPlanCache();
+  }
+});
+
+test('Maastricht municipal overlap and capped 500 m plan requests (#13883)', async () => {
+  const original = useViewerStore.getState().models;
+  const crs = 'EPSG:32631';
+  proj4.defs('EPSG:2154', '+proj=lcc +lat_1=49 +lat_2=44 +lat_0=46.5 +lon_0=3 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+  const coordinateInfo: CoordinateInfo = {
+    shiftedBounds: bounds, originalBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+  };
+  const base = fixtureModel('maastricht');
+  const locate = async (lon: number, lat: number) => {
+    const [eastings, northings] = proj4('EPSG:4326', crs, [lon, lat]);
+    const model = {
+      ...base, geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+      spatialReference: spatialReferenceFromIfc({
+        coordinateInfo, lengthUnitScale: 1, projectedCRS: { id: 3, name: crs, mapUnitScale: 1 },
+        mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings,
+          orthogonalHeight: 1, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+      }),
+    };
+    useViewerStore.setState({ models: new Map([[base.id, model]]) });
+    return worldwideContextPlan.resolveWorldwideContextPlan(base.id, 500);
+  };
+  try {
+    const plan = await locate(5.69, 50.85);
+    const france = plan?.streetscape.find(query => query.provider === 'france');
+    assert.ok(plan && france);
+    assert.ok(WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset => dataset.adapterId === 'bgt-context-v1'
+      && dataset.coverage.bounds.some(([w, s, e, n]) => w <= plan.lon && plan.lon <= e && s <= plan.lat && plan.lat <= n)));
+    assert.equal(france.limitedRadius, 450);
+    assert.equal(france.bounds[2] - france.bounds[0], 900);
+    const berlin = await locate(13.4, 52.52);
+    const local = berlin?.streetscape.find(query => query.provider === 'berlin');
+    assert.ok(berlin && local);
+    assert.equal(local.limitedRadius, 240);
+    assert.deepEqual(local.bounds, boundsAroundWgs84(berlin.lon, berlin.lat, 240));
   } finally {
     useViewerStore.setState({ models: original });
     clearWorldwideContextPlanCache();

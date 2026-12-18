@@ -27,6 +27,8 @@ import {
   worldwideContextPlanKey,
 } from '@/lib/site-context/worldwide-context-plan';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
+import { StreetscapePlanView } from './StreetscapePlanView';
 import { WorldContextToggle } from './WorldContextToggle';
 
 const STYLE_LABEL_KEY = {
@@ -51,6 +53,10 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
   const categories = useViewerStore(s => s.siteContextCategories);
   const visualStyle = useViewerStore(s => s.siteContextVisualStyle);
   const running = useViewerStore(s => s.siteContextAbort !== null);
+  const progress = useViewerStore(s => s.siteContextProgress);
+  const planError = useViewerStore(s => s.siteContextError);
+  const streetPlan = useViewerStore(s => s.siteStreetscapePlan);
+  const [includePlan, setIncludePlan] = useState(true);
   const [radius, setRadius] = useState<SiteContextRadius>(100);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(KINDS));
   const [massing, setMassing] = useState<FootprintMassingMode>('source-heights');
@@ -168,9 +174,13 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
               onValueChange={value => setMassing(value as FootprintMassingMode)}
             />
           )}
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" disabled={busy} checked={includePlan} onChange={event => setIncludePlan(event.currentTarget.checked)} />
+            {t('siteContext.plan.load')}
+          </label>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={busy || !layers.length} onClick={() => {
-              void loadWorldwideContext(modelId, plan, radius, layers, massing, addModel, removeModel);
+            <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={busy || (!layers.length && !includePlan)} onClick={() => {
+              void loadWorldwideContext(modelId, plan, radius, layers, massing, addModel, removeModel, includePlan);
             }}>
               <Mountain className="h-3 w-3" />{t('siteContext.section.load')}
             </Button>
@@ -186,6 +196,11 @@ export function WorldwideContextSection({ modelId, addModel, removeModel }: {
             )}
           </div>
           <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
+          {streetPlan?.modelId === modelId && streetPlan.radius === radius
+            && streetPlan.declaration === worldwideAnchorDeclaration(modelId) && <StreetscapePlanView plan={streetPlan} />}
+          {running && progress && <output className="block text-2xs text-muted-foreground">{t(progress.stage === 'terrain-grid' ? 'siteContext.worldwide.loadingTerrain'
+              : progress.stage === 'buildings' ? 'siteContext.worldwide.loadingBuildings' : 'siteContext.worldwide.loadingPlan')}</output>}
+          {planError && <p role="alert" className="text-xs text-error">{planError}</p>}
           {error && <p role="alert" className="text-xs text-error">{error}</p>}
         </>
       )}

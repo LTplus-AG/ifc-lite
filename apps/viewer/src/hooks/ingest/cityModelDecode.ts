@@ -7,12 +7,11 @@ import { contextSnapshotFromCityModel, type CityModelData, type CityModelSource,
 
 let initialized: Promise<unknown> | undefined;
 
-export async function parseCityModelSource(bytes: Uint8Array, format: 'CityJSON' | 'CityGML' | '3DBAG'): Promise<CityModelData> {
+export async function parseCityModelSource(bytes: Uint8Array, format: 'CityJSON' | 'CityGML'): Promise<CityModelData> {
   if (bytes.byteLength > 64 * 1024 * 1024) throw new Error('City model input exceeds the 64 MiB snapshot import limit');
   await (initialized ??= Promise.all([init(), initExtras()]));
   const api = new IfcAPI();
   try {
-    if (format === '3DBAG') return JSON.parse(api.parseThreeDBagCityJsonBytes(bytes));
     return JSON.parse(format === 'CityGML' ? api.parseCityGmlBytes(bytes) : api.parseCityJsonBytes(bytes));
   } finally {
     api.free();

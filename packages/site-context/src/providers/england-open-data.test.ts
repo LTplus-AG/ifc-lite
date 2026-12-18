@@ -91,7 +91,18 @@ describe('England public context data', () => {
     expect(snapshot.frame).toMatchObject({ crs: 'EPSG:27700', verticalCrs: 'EPSG:5701' });
     expect(snapshot.layers.every(layer => layer.features.length > 0)).toBe(true);
     const buildings = snapshot.layers.find(l => l.kind === 'buildings');
-    expect(buildings?.features.some(f => Number(f.provenance.interiorRings) > 0)).toBe(true);
-    for (const feature of buildings?.features ?? []) expect(feature.attributes.height_provenance).toBe('unknown');
+    expect(buildings?.features.every(f => !f.attributes.estimated_height)).toBe(true);
+    for (const feature of buildings?.features ?? []) {
+      expect(feature.attributes.height_provenance).toBe('unknown');
+      const positions = feature.mesh?.positions ?? [];
+      for (let index = 0; index < positions.length; index += 3) {
+        const east = feature.origin[0] + positions[index];
+        const north = feature.origin[1] + positions[index + 1];
+        expect(east).toBeGreaterThanOrEqual(bounds[0] - 1e-4);
+        expect(east).toBeLessThanOrEqual(bounds[2] + 1e-4);
+        expect(north).toBeGreaterThanOrEqual(bounds[1] - 1e-4);
+        expect(north).toBeLessThanOrEqual(bounds[3] + 1e-4);
+      }
+    }
   }, 25000);
 });

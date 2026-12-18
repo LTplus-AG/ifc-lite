@@ -130,12 +130,18 @@ fn issue_14048_an_oblique_cut_has_a_section_volume_and_an_unmodelled_one_bounds_
     assert_eq!(openings::prism_result_volume(&s, 22, &[8107]), None);
     let e = openings::expected(&s, 22, &[8107]).expect("an oblique opening");
     assert!((e.result_volume.expect("section fallback") - 3.).abs() < 1e-10 && !e.curved, "{e:?}");
-    // A hollow cutter is two loops: neither integral models it, and only the bounds remain.
-    let hollow = "#8000=IFCCARTESIANPOINT((1.,-1.5));\n#8001=IFCAXIS2PLACEMENT2D(#8000,$);\n#8002=IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,#8001,1.,1.,0.1,$,$);\n";
-    let e = openings::expected(&sources(&with(&format!("{hollow}{}", across(8100, "#8002")))), 22, &[8107])
+    // A cutter with a void is two loops: neither integral models it, and only the bounds
+    // remain. Square x 0.5..1.5, z 1..2 less x 0.8..1.2, z 1.3..1.7: 0.84 m2, 0.8 m deep.
+    let ring = |id: u32, [x0, y0, x1, y1]: [f64; 4]| format!(
+        "#{id}=IFCCARTESIANPOINT(({x0},{y0}));\n#{a}=IFCCARTESIANPOINT(({x1},{y0}));\n#{b}=IFCCARTESIANPOINT(({x1},{y1}));\n\
+#{c}=IFCCARTESIANPOINT(({x0},{y1}));\n#{d}=IFCPOLYLINE((#{id},#{a},#{b},#{c},#{id}));\n", a = id + 1, b = id + 2, c = id + 3, d = id + 4);
+    let voided = format!("{}{}#8010=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#8004,(#8009));\n",
+        ring(8000, [0.5, -1., 1.5, -2.]), ring(8005, [0.8, -1.3, 1.2, -1.7]));
+    let e = openings::expected(&sources(&with(&format!("{voided}{}", across(8100, "#8010")))), 22, &[8107])
         .expect("nominal bounds");
     assert_eq!(e.result_volume, None, "{e:?}");
-    assert!((e.volume_bounds[1] - 3.6).abs() < 1e-12 && e.volume_bounds[0] < 3.6, "{e:?}");
+    let [low, high] = e.volume_bounds;
+    assert!((high - 3.6).abs() < 1e-12 && (low - (3.6 - 0.84 * 0.8)).abs() < 1e-9, "{e:?}");
 }
 
 #[test]

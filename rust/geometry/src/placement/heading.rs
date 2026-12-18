@@ -26,10 +26,15 @@ pub fn rotation_angle_about_z(matrix: &[f64; 16]) -> Option<f64> {
     if !(x.is_finite() && y.is_finite() && z.is_finite()) {
         return None;
     }
-    // `hypot` neither underflows on tiny scales nor overflows on huge ones,
-    // as the squared sum would.
-    let planar = x.hypot(y);
-    if planar == 0.0 || planar < 1e-5 * planar.hypot(z) {
+    // Compared on the axis divided by its largest component, so neither a
+    // tiny scale (squares underflow) nor a huge one (the length overflows,
+    // even through `hypot`) changes the answer. `atan2` reads the raw XY.
+    let largest = x.abs().max(y.abs()).max(z.abs());
+    if largest == 0.0 {
+        return None;
+    }
+    let planar = (x / largest).hypot(y / largest);
+    if planar == 0.0 || planar < 1e-5 * planar.hypot(z / largest) {
         return None;
     }
     Some(y.atan2(x))

@@ -141,18 +141,11 @@ fn grid_axis_line(
     let start = &pts[0];
     let end = &pts[pts.len() - 1];
     let mut dir = Vector2::new(end.x - start.x, end.y - start.y);
-    // A chord that overflows `f64` has no direction to offset along.
-    if !(dir.x.is_finite() && dir.y.is_finite()) {
-        return Ok(None);
-    }
-    let norm = dir.norm();
-    if norm.is_infinite() {
-        // Finite chord components can overflow the squared norm, and the left
-        // normal `n / |n|` would then be zero (the offsets silently dropped)
-        // or NaN. Rescale only this case, as `grid_ref_direction_vector` does,
-        // so every ordinary axis keeps its exact chord.
-        dir /= dir.x.abs().max(dir.y.abs());
-    } else if norm < 1e-9 {
+    // A chord that overflows `f64` has no direction to offset along. A chord
+    // whose squared norm overflows (`norm() == inf`) is kept as authored: the
+    // parallel decision is taken on it, and only the normal and intersection
+    // arithmetic use its rescaled copy (`unoverflowed`).
+    if !(dir.x.is_finite() && dir.y.is_finite()) || dir.norm() < 1e-9 {
         return Ok(None);
     }
     // `IfcGridAxis.SameSense = .F.`: the axis runs against its curve, so its
@@ -224,6 +217,7 @@ fn orient_x_in_plane(x_dir: Vector2<f64>) -> Matrix4<f64> {
 /// Left-hand (+90°) unit normal of a 2D direction, or zero when the input is
 /// degenerate. Used to shift a grid axis parallel to itself by an offset.
 fn left_normal(dir: Vector2<f64>) -> Vector2<f64> {
+    let dir = unoverflowed(dir);
     let n = Vector2::new(-dir.y, dir.x);
     let len = n.norm();
     if len < 1e-9 {
@@ -233,15 +227,42 @@ fn left_normal(dir: Vector2<f64>) -> Vector2<f64> {
     }
 }
 
+/// `dir` itself, bit for bit, when its squared norm is finite; otherwise
+/// `dir` divided by its largest component. Finite components from about 1e154
+/// up overflow `|dir|`, and `dir / |dir|` is then zero (an offset silently
+/// dropped) or NaN; the rescaled vector has the same direction.
+fn unoverflowed(dir: Vector2<f64>) -> Vector2<f64> {
+    if dir.norm().is_finite() {
+        dir
+    } else {
+        dir / dir.x.abs().max(dir.y.abs())
+    }
+}
+
 /// Intersect two lines given as point + direction in 2D. Returns `None` when
 /// the directions are parallel (no unique intersection).
+///
+/// Ordinary chords go through `line_intersection_dir` unchanged. When a chord's
+/// squared norm overflows, parallelism is still decided on the AUTHORED chords
+/// (rescaling first would shrink a long axis's cross product under the cutoff
+/// and refuse a well-conditioned intersection), and only the arithmetic uses
+/// the rescaled ones; the caller refuses a non-finite result.
 fn line_intersection_2d(
     p1: Point2<f64>,
     d1: Vector2<f64>,
     p2: Point2<f64>,
     d2: Vector2<f64>,
 ) -> Option<Point2<f64>> {
-    crate::math::geom2d::line_intersection_dir([p1.x, p1.y], [d1.x, d1.y], [p2.x, p2.y], [d2.x, d2.y])
-        .map(|p| Point2::new(p[0], p[1]))
+    let (s1, s2) = (unoverflowed(d1), unoverflowed(d2));
+    if s1 == d1 && s2 == d2 {
+        return crate::math::geom2d::line_intersection_dir([p1.x, p1.y], [d1.x, d1.y], [p2.x, p2.y], [d2.x, d2.y])
+            .map(|p| Point2::new(p[0], p[1]));
+    }
+    if (d1.x * d2.y - d1.y * d2.x).abs() < crate::math::geom2d::PARALLEL_EPS {
+        return None;
+    }
+    let denom = s1.x * s2.y - s1.y * s2.x;
+    let t = ((p2.x - p1.x) * s2.y - (p2.y - p1.y) * s2.x) / denom;
+    Some(Point2::new(p1.x + t * s1.x, p1.y + t * s1.y))
 }
 

@@ -39,6 +39,17 @@ fn heading_is_scale_invariant() {
 }
 
 #[test]
+fn heading_of_a_huge_tilted_axis_matches_its_proportional_axis() {
+    // #14114 review: |(1e308, 0, 1.7e308)| overflows even through `hypot`, so
+    // a length-relative test on the raw components refused it, while the
+    // proportional (1, 0, 1.7) has heading 0. Both must agree.
+    assert_eq!(rotation_angle_about_z(&column0(1.0, 0.0, 1.7)), Some(0.0));
+    assert_eq!(rotation_angle_about_z(&column0(1e308, 0.0, 1.7e308)), Some(0.0));
+    // The near-vertical refusal holds at that scale too.
+    assert_eq!(rotation_angle_about_z(&column0(1e300, 0.0, 1.7e308)), None);
+}
+
+#[test]
 fn heading_of_a_degenerate_axis_is_none() {
     assert_eq!(rotation_angle_about_z(&[0.0; 16]), None);
     // A near-vertical X-axis projects to nothing stable.

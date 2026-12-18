@@ -301,6 +301,16 @@ DATA;
 #14=IFCGRIDAXIS('R',#13,.T.);
 #15=IFCVIRTUALGRIDINTERSECTION((#14,#8),(5.,0.,0.));
 #16=IFCGRIDPLACEMENT($,#15,$);
+#21=IFCCARTESIANPOINT((0.,0.));
+#22=IFCCARTESIANPOINT((2.E200,0.));
+#23=IFCPOLYLINE((#21,#22));
+#24=IFCGRIDAXIS('A',#23,.T.);
+#25=IFCCARTESIANPOINT((0.,-1.E-12));
+#26=IFCCARTESIANPOINT((1.,0.));
+#27=IFCPOLYLINE((#25,#26));
+#28=IFCGRIDAXIS('B',#27,.T.);
+#29=IFCVIRTUALGRIDINTERSECTION((#24,#28),(0.,0.,0.));
+#30=IFCGRIDPLACEMENT($,#29,$);
 ENDSEC;
 END-ISO-10303-21;
 "#;
@@ -317,6 +327,17 @@ END-ISO-10303-21;
         // y = 5. With |dir| overflowing, the normal was (0,0) and it was dropped.
         let m = resolve(10).expect("#10");
         assert_eq!(Point3::new(m[(0, 3)], m[(1, 3)], m[(2, 3)]), Point3::new(0.0, 5.0, 0.0));
+    }
+
+    #[test]
+    fn a_long_axis_keeps_a_shallow_crossing_at_its_authored_scale() {
+        // #14114 review: A = (0,0)->(2e200,0), B rises 1e-12 over 1 to meet it
+        // at (1,0). The authored chords cross by ~2e188, far above the 1e-9
+        // parallel cutoff; deciding on A's rescaled chord would give 1e-12 and
+        // refuse this well-defined intersection as parallel.
+        let m = resolve(30).expect("#30");
+        let origin = Point3::new(m[(0, 3)], m[(1, 3)], m[(2, 3)]);
+        assert!((origin - Point3::new(1.0, 0.0, 0.0)).norm() < 1e-9, "origin={origin:?}");
     }
 
     #[test]

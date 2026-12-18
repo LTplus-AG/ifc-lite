@@ -53,3 +53,11 @@ The JSON maps paths relative to the [official root](https://kartta.hel.fi/3d/dat
 to base64-encoded bytes as received on 16 December 2026. City of Helsinki,
 CC BY 4.0. The recording narrows the request area and does not modify the
 downloaded responses.
+
+`helsinki-suomenlinna-footprints.json.gz` and
+`helsinki-suomenlinna-massing.tif.gz` record City of Helsinki WFS
+building-register footprints and a matching WCS N2000 elevation grid.
+CC BY 4.0. The footprint AOI is E/N
+`25499117,6670178,25499217,6670278`. The 102 × 102 grid includes one
+additional pixel on each side of the footprint request. gzip preserves
+the original response bytes.

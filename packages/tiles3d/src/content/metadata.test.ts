@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { readTilesetRegion } from '../read.js';
 import { buildGlb, mapFetch, regionRad } from '../../test/support.js';
@@ -65,6 +65,14 @@ describe.skipIf(!hasRuntime)('#13091 explicit-tree structural metadata (build co
     expect(result.complete).toBe(true);
     expect(result.features.map(f => f.sourceObjectId)).toEqual(['__proto__','constructor']);
     expect(Object.getPrototypeOf(result.features[0].attributes)).toBe(Object.prototype);
+  });
+  it('joins Helsinki parent building IDs using table rows instead of the per-primitive count', async () => {
+    const bytes = readFileSync(new URL('../../fixtures/helsinki-lod2-dense-leaf.glb', import.meta.url));
+    const result = await read(bytes, { metadataIdentityProperty: 'id', metadataTableRowIdLabel: 'features0' });
+    expect(result.complete).toBe(true);
+    expect(result.features.map(feature => feature.featureId)).toEqual([0, 4, 5, 8]);
+    expect(result.features.find(feature => feature.featureId === 8)?.sourceObjectId).toBe('BID_80c53f54-9ffd-4adc-87b1-acfbcad4f9f0');
+    expect(result.features.map(feature => feature.indices.length).reduce((sum, length) => sum + length, 0)).toBe(3294);
   });
   it('reports a missing runtime as unsupported without discarding decoded meshes', async () => {
     const result = await read(content(),{decodeMetadata:async () => { throw new Error('WASM artifact unavailable'); }});

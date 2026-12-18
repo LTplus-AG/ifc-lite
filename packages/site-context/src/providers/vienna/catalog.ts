@@ -4,9 +4,9 @@
 
 import type { ContextDatasetDescriptor } from '../../catalog/types.js';
 import type { ContextSourceFrame } from '../../snapshot-types.js';
+import { VIENNA_DOWNLOADS } from './zip-transport.js';
 
 export const VIENNA_INDEX = 'https://data.wien.gv.at/daten/geo';
-export const VIENNA_DOWNLOADS = 'https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/';
 export const VIENNA_FRAME: ContextSourceFrame = {
   crs: 'EPSG:31256', verticalCrs: 'EPSG:8881', horizontalUnitToMetres: 1,
   verticalUnitToMetres: 1, axes: ['east', 'north', 'up'],
@@ -23,7 +23,7 @@ function dataset(
   geometry: string, folder: string, capability: string,
 ): ContextDatasetDescriptor {
   return {
-    providerId: 'stadt-wien', datasetId, adapterId, adapterRevision: '1',
+    providerId: 'stadt-wien', datasetId, adapterId, adapterRevision: '2',
     sourceRevision: 'ma41-geobasisdaten-live', release: null, layers: [layer],
     coverage: { bounds: [[16.18, 48.11, 16.59, 48.33]], confidence: 'hint' },
     status: 'degraded', health: 'unknown', requiredCapabilities: [capability, 'vienna-download-transport'],

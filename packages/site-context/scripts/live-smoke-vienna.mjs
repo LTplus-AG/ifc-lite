@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { cpus, release } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { decodeContextSnapshotGlb, encodeContextSnapshotGlb, fetchViennaBuildings, fetchViennaTerrain } from '../dist/index.js';
+import { createViennaSameOriginFetch, decodeContextSnapshotGlb, encodeContextSnapshotGlb, fetchViennaBuildings, fetchViennaTerrain } from '../dist/index.js';
 
 const wasmModule = process.env.VIENNA_SMOKE_WASM_DIR
   ? pathToFileURL(join(resolve(process.env.VIENNA_SMOKE_WASM_DIR), 'ifc-lite.js'))
@@ -18,12 +18,18 @@ await init({ module_or_path: await readFile(new URL('ifc-lite_bg.wasm', wasmModu
 const output = process.env.VIENNA_SMOKE_OUTPUT_DIR;
 if (output) await mkdir(output, { recursive: true });
 const api = new IfcAPI();
-const sites = [
+const relay = process.env.VIENNA_SMOKE_RELAY_ORIGIN;
+const transport = relay ? createViennaSameOriginFetch(relay) : globalThis.fetch;
+const display = process.env.VIENNA_SMOKE_DISPLAY === '1';
+if (display && typeof api.parseCityGmlDisplayBytes !== 'function') throw new Error('Vienna display smoke requires shared display WASM');
+const allSites = [
   ['Kahlenberg', [285, 348470, 385, 348570]],
   ['Reichsbrücke', [6090, 343200, 6600, 343710]],
   ['Innere Stadt', [2540, 340620, 3540, 341620]],
 ];
-console.log(JSON.stringify({ node: process.version, platform: process.platform, arch: process.arch, release: release(), cpu: cpus()[0].model }));
+const sites = process.env.VIENNA_SMOKE_SITE ? allSites.filter(([site]) => site === process.env.VIENNA_SMOKE_SITE) : allSites;
+if (!sites.length) throw new Error('Unknown Vienna smoke site');
+console.log(JSON.stringify({ transport: relay ? 'relay' : 'direct', display, node: process.version, platform: process.platform, arch: process.arch, release: release(), cpu: cpus()[0].model }));
 
 let decodeMs = 0;
 function decode(fn) {
@@ -36,7 +42,7 @@ function decode(fn) {
 }
 
 const layers = [
-  ['buildings', fetchViennaBuildings, { parseCityGml: (bytes, lod) => decode(() => api.parseCityGmlBytes(bytes, lod)) }],
+  ['buildings', fetchViennaBuildings, { parseCityGml: (bytes, lod) => decode(() => display ? api.parseCityGmlDisplayBytes(bytes, 'vienna-lod21', lod) : api.parseCityGmlBytes(bytes, lod)) }],
   ['terrain', fetchViennaTerrain, { buildHeightGrid: bytes => decode(() => api.buildHeightGridBytes(bytes)) }],
 ];
 for (const [site, bounds] of sites) {
@@ -45,7 +51,7 @@ for (const [site, bounds] of sites) {
     for (const run of ['cold', 'warm']) {
       decodeMs = 0;
       const start = performance.now();
-      const result = await load({ bounds, ...decoder });
+      const result = await load({ bounds, fetch: transport, ...decoder });
       if (run === 'cold' && result.snapshot) snapshots.push(result.snapshot);
       const features = result.snapshot?.layers[0]?.features ?? [];
       console.log(JSON.stringify({
@@ -76,8 +82,8 @@ let requests = 0;
 const timeout = setTimeout(() => controller.abort(new DOMException('Vienna smoke cancellation', 'AbortError')), 150);
 try {
   await fetchViennaBuildings({
-    bounds: sites[2][1], signal: controller.signal, ...layers[0][2],
-    fetch: (url, init) => { requests++; return fetch(url, init); },
+    bounds: sites.at(-1)[1], signal: controller.signal, ...layers[0][2],
+    fetch: (url, init) => { requests++; return transport(url, init); },
   });
   throw new Error('Live cancellation returned normally');
 } catch (error) {

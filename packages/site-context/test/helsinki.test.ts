@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import * as siteContext from '../src/index.js';
@@ -114,7 +114,7 @@ it('places a real LoD2 building and reports a missing tile without claiming cove
       ? new Response(Uint8Array.from(Buffer.from(tiles[path], 'base64'))) : new Response(null, { status: 404 });
   };
   const result = await loadHelsinkiBuildings(bounds, undefined, recordedFetch(false));
-  expect(result).toMatchObject({ kind: 'buildings', complete: true, heightInterpretation: 'source-n2000-in-ecef-height-slot' });
+  expect(result).toMatchObject({ kind: 'buildings', complete: true, frame: { verticalCrs: null }, heightInterpretation: 'unqualified-ecef-height-slot' });
   if (result.kind !== 'buildings') throw new Error(result.code);
   expect(result.features).toHaveLength(1);
   const [{ id, positions, indices }] = result.features;
@@ -131,4 +131,55 @@ it('places a real LoD2 building and reports a missing tile without claiming cove
   expect(await loadHelsinkiBuildings(bounds, undefined, recordedFetch(true))).toMatchObject({
     kind: 'buildings', complete: false, features: [], reasons: [expect.stringContaining('404')],
   });
+});
+
+
+const footprintBounds = [25499117, 6670178, 25499217, 6670278] as const;
+function recordedMunicipalFetch(matched?: number): typeof fetch {
+  return async url => {
+    const request = new URL(String(url));
+    if (request.pathname.endsWith('/wcs')) {
+      const bytes = gunzipSync(readFileSync(new URL('./fixtures/helsinki-suomenlinna-massing.tif.gz', import.meta.url)));
+      return new Response(Uint8Array.from(bytes), { headers: { 'Content-Type': 'image/tiff' } });
+    }
+    const bytes = gunzipSync(readFileSync(new URL('./fixtures/helsinki-suomenlinna-footprints.json.gz', import.meta.url)));
+    const collection = JSON.parse(bytes.toString('utf8'));
+    if (matched !== undefined) collection.numberMatched = matched;
+    return Response.json(collection);
+  };
+}
+
+it('retains native register footprint IDs and reports clipped WFS results as partial', async () => {
+  expect(siteContext.loadHelsinkiVectors).toBeTypeOf('function');
+  const result = await siteContext.loadHelsinkiVectors('buildings', footprintBounds, undefined, recordedMunicipalFetch(401));
+  expect(result).toMatchObject({ kind: 'vectors', horizontalCrs: 'EPSG:3879', verticalCrs: null, complete: false });
+  if (result.kind !== 'vectors') throw new Error(result.code);
+  expect(result.features).toHaveLength(7);
+  expect(new Set(result.features.map(feature => feature.id)).size).toBe(7);
+  expect(result.features.filter(feature => feature.storeys !== null)).toHaveLength(2);
+});
+
+it('accepts a GeoServer confirmed empty offshore response without a CRS tag', async () => {
+  expect(siteContext.loadHelsinkiVectors).toBeTypeOf('function');
+  const result = await siteContext.loadHelsinkiVectors('buildings', footprintBounds, undefined,
+    async () => Response.json({ type: 'FeatureCollection', features: [], numberMatched: 0, crs: null }));
+  expect(result).toMatchObject({ kind: 'vectors', complete: true, features: [] });
+});
+
+const hasMassingRuntime = existsSync(new URL('../../tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url));
+it.skipIf(!hasMassingRuntime)('derives estimated roofs above real WCS N2000 bases and round-trips the resulting snapshot', async () => {
+  expect(siteContext.loadHelsinkiBuildingMassing).toBeTypeOf('function');
+  const snapshot = await siteContext.loadHelsinkiBuildingMassing(footprintBounds, { fetch: recordedMunicipalFetch(), defaultHeightMetres: 9 });
+  const roundTrip = await siteContext.decodeContextSnapshotGlb(await siteContext.encodeContextSnapshotGlb(snapshot));
+  expect(roundTrip.frame).toMatchObject({ crs: 'EPSG:3879', verticalCrs: 'EPSG:3900' });
+  expect(roundTrip.sources.map(source => [source.datasetId, source.operation.kind])).toEqual([
+    ['building-register-massing', 'converted'], ['elevation-model', 'identity'],
+  ]);
+  expect(roundTrip.layers[0].features).toHaveLength(7);
+  for (const feature of roundTrip.layers[0].features) {
+    expect(feature.provenance).toMatchObject({ estimated: true, visibilityOnly: true, groundElevationMetres: feature.origin[2] });
+    expect(feature.mesh?.indices.length).toBeGreaterThan(0);
+    expect(feature.origin[2]).toBeGreaterThan(-6);
+    expect(feature.origin[2]).toBeLessThan(10);
+  }
 });

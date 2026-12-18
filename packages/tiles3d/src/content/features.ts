@@ -14,7 +14,7 @@ import { isCount } from '../bytes.js';
 import { type ContentBudget, invalid } from '../limits.js';
 import type { TileProvenance } from '../traverse.js';
 import { type DracoLoader, decodeDracoPrimitive } from './draco.js';
-import { structuralMetadata, metadataJoin, type MetadataOptions } from './structural-metadata.js';
+import { structuralMetadata, metadataJoin, featureIdSet, type MetadataOptions } from './structural-metadata.js';
 import { groupMetadataFeatures, type SurfaceMembership } from './metadata-groups.js';
 import { accessorCount, bufferViewBytes, type Gltf, type GltfPrimitive, readAccessor, readIndices } from './gltf.js';
 
@@ -90,8 +90,7 @@ interface PrimitiveData {
 function featureIdSemantic(prim: GltfPrimitive, ctx: BuildContext): string | undefined {
   if (Object.hasOwn(prim.attributes, '_BATCHID')) return '_BATCHID';
   if (Object.hasOwn(prim.attributes, 'BATCHID')) return 'BATCHID';
-  const ext = prim.extensions?.EXT_mesh_features as { featureIds?: Array<{ attribute?: number; texture?: unknown }> } | undefined;
-  const first = Array.isArray(ext?.featureIds) ? ext.featureIds[0] : undefined;
+  const first = featureIdSet(prim, ctx.metadataTableRowIdLabel);
   if (first) {
     if (isCount(first.attribute)) return `_FEATURE_ID_${first.attribute}`;
     ctx.warn(first.texture ? 'EXT_mesh_features texture feature ids are not supported; primitive has no feature ids' : 'EXT_mesh_features implicit (per-vertex) feature ids are not supported; primitive has no feature ids');
@@ -256,10 +255,12 @@ export async function buildFeatureMeshes(gltf: Gltf, ctx: BuildContext): Promise
       const key = `${meshIndex}/${p}`;
       let data = decodedPrimitives.get(key);
       if (!data) decodedPrimitives.set(key, (data = await primitiveData(gltf, prim, mode, declared, ctx)));
-      const join = metadataJoin(prim, unsupported);
+      const join = metadataJoin(prim, unsupported, ctx.metadataTableRowIdLabel);
+      const tableRowIds = ctx.metadataTableRowIdLabel !== undefined;
+      const idLimit = join ? (tableRowIds ? metadata?.tables[join.table]?.rows.length ?? 0 : join.featureCount) : 0;
       appendPrimitive(data, m, nm, fid => {
-        if (join && fid !== null && (fid === join.nullFeatureId || !Number.isSafeInteger(fid) || fid < 0 || fid >= join.featureCount)) {
-          if (fid !== join.nullFeatureId) unsupported(`feature id ${fid} outside declared featureCount ${join.featureCount}`);
+        if (join && fid !== null && (fid === join.nullFeatureId || !Number.isSafeInteger(fid) || fid < 0 || fid >= idLimit)) {
+          if (fid !== join.nullFeatureId) unsupported(`feature id ${fid} outside ${tableRowIds ? 'property table row count' : 'declared featureCount'} ${idLimit}`);
           return builderFor(null, join.table);
         }
         return builderFor(fid, join?.table);

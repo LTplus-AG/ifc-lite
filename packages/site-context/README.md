@@ -707,9 +707,9 @@ received. Timings exclude WASM meshing, viewer upload and IFC placement.
 Enable `helsinki-lod2-tiles` in the consumer's capabilities when it can
 display the normalized building inputs. `loadHelsinkiBuildings(bounds,
 signal?, fetch?)` uses the same projected AOI as the terrain adapter.
-It returns absolute float64 vertices, triangle indices, stable city
-building IDs, tile versions, transfer metrics and partial coverage
-reasons. Rebase before converting geometry to float32. The city viewer
+It returns absolute float64 vertices with an unqualified vertical axis,
+triangle indices, stable city building IDs, tile versions, transfer
+metrics and partial coverage reasons. Rebase before converting geometry to float32. The city viewer
 ships [untextured LoD2 3D Tiles](https://kartta.hel.fi/3d/datasource-data/16fc3fd5-df6d-4f48-bfd5-9aeee430a02f/tileset.json)
 under the [city information model's CC BY 4.0 terms](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d).
 The official semantic WFS advertised the expected EPSG:3879/3900
@@ -729,31 +729,30 @@ million decoded indices. Individual requests have a 6 s timeout and
 the complete operation has a 15 s deadline.
 
 The tile transforms place vertices in ECEF. The adapter projects decoded
-longitude and latitude back to GK25FIN and interprets the decoded height
-slot as source N2000. At five Suomenlinna building lows, the mesh minus
-WCS surface difference ranged from −1.37 to +0.13 m (median −0.30 m).
-For Suomenlinna B 10 (`BID_e82f776b-caaf-45a0-9773-2f50619eced1`), the
-lowest mesh vertex was E 25499139.04, N 6670267.30, H 1.04 m against
-the nearest WCS sample at 2.41 m. Foundations and pixel-centre sampling
-can affect this comparison. This is a local display qualification.
-The tile height interpretation is explicit in the result and carries
-no survey-grade accuracy claim.
+longitude and latitude back to GK25FIN. The city declares N2000 for
+the semantic model and WCS. The 3D Tiles export does not identify the
+vertical datum used in its ECEF height slot. In a local check of five
+Suomenlinna buildings, the lowest vertices differed from the WCS
+surface by −1.37 to +0.13 m (median −0.30 m). This is supporting
+evidence only. The raw tiles retain an unqualified vertical datum.
+Use the terrain-grounded footprint adapter for admitted N2000 context.
+
+The decoder selects the labelled parent set `features0` for this
+exporter, with IDs checked against property-table rows. This retains
+triangles from grouped building parts under their parent building ID
+without using the separately quantized part IDs. Repeated identical
+meshes are removed by stable ID. Conflicting meshes for the same ID
+yield one deterministic mesh and a partial coverage reason.
 
 | Area (same AOIs as above) | Named buildings | Requests | Body bytes per Node run | Cold / repeat | Coverage |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Suomenlinna | 7 | 10 | 155,303 | 1,083 / 576 ms | Complete |
-| Eastern Helsinki | 26 | 22 | 438,763 | 972 / 1,053 ms | Complete |
-| Dense centre | 108 | 50 | 1,595,066 | 2,933 / 2,836 ms | Partial |
+| Suomenlinna | 7 | 10 | 155,303 | 912 / 513 ms | Complete |
+| Eastern Helsinki | 26 | 22 | 438,763 | 1,017 / 986 ms | Complete |
+| Dense centre | 119 | 50 | 1,595,066 | 2,667 / 2,684 ms | Complete |
 
-Node made network requests for both trials. The dense request decoded
-93,303 vertices and indices before admission. Several leaves use multiple
-`EXT_mesh_features` ID sets that the shared decoder cannot reliably join.
-The adapter omits leaves whose decode reports errors or unsupported features
-and retains an explicit partial result. Repeated identical building
-meshes are removed by stable ID. Conflicting meshes for the same ID yield
-one deterministic mesh and a partial coverage reason. Aborting a dense
-building request at 50 ms returned a cancellation gap at 52 ms. Keep
-baseline coverage available when the local layer is partial or unavailable.
+Node made network requests for both trials. Aborting a dense tile
+request at 50 ms returned a cancellation gap at 63 ms. Keep baseline
+coverage available when the local layer is partial or unavailable.
 
 In a separate conditional replay of the same three queries, all 10, 22
 and 50 requests respectively returned HTTP 304. Warm response bodies
@@ -761,6 +760,54 @@ totalled zero bytes in each query, with times of 701, 1,015 and 3,016 ms.
 That measurement used an in-process Node transport sending the saved ETag.
 It excludes HTTP headers and includes traversing and decoding the
 revalidated bodies. Browser end-to-end timing was outside this run.
+
+
+### Terrain-grounded building massing and municipal vectors
+
+`loadHelsinkiBuildingMassing(bounds, options?)` is the registered
+`building-register-massing` dataset. Enable `helsinki-footprint-massing`
+when the consumer can show visual estimates and run the shared Rust
+massing mesher. The adapter reads official municipal building footprints
+in EPSG:3879 and assigns base elevations from independently sampled city
+WCS N2000 data. It derives a visible roof height at 3 m per register
+storey or uses an explicit `defaultHeightMetres` supplied by the caller.
+Every mass records its construction method and visual-only policy.
+The adapter reports missing storeys, ungrounded polygons and
+meshing failures as partial coverage. The snapshot preserves both
+sources and their conversion and identity operations. The raw LoD2
+geometry is independent of this derived layer.
+
+`loadHelsinkiVectors(layer, bounds, signal?, fetch?)` also exposes
+the official street-area polygons (`roads`), island polygons
+(`islands`) and generalized water polygons (`water`) in native 2D.
+These sources carry no vertical placement. The city WFS uses anonymous
+CORS, and its [open-data policy](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/make-better-use-of-geospatial-data/open-geographic-data)
+requires City of Helsinki credit under CC BY 4.0. The loader checks the
+response CRS, admits up to 400 features and 100,000 points in a 4 MiB
+body, sorts by the stable city field and preserves provider feature IDs.
+Massing caps individual polygons at 1,024 vertices. The combined
+operation runs under one 15 s deadline. Browser HTTP caching uses
+revalidation. The tested WFS replies provided no ETag or Last-Modified.
+
+In the same Node environment and AOIs, combined WFS + WCS trials with
+an explicit 9 m fallback returned:
+
+| Area | Masses | WFS + WCS body bytes | Cold / repeat | Coverage |
+| --- | ---: | ---: | ---: | --- |
+| Suomenlinna | 7 | 10,150 + 147,893 | 543 / 260 ms | Complete |
+| Eastern Helsinki | 26 | 38,703 + 542,101 | 1,037 / 760 ms | Complete |
+| Dense centre | 121 | 288,350 + 262,549 | 436 / 558 ms | Partial ground sampling |
+| Open water | 0 | 147 + 37,301 | 161 / 301 ms | Confirmed empty footprints |
+
+The Suomenlinna street and island queries returned two polygons each.
+Eastern Helsinki and the dense centre returned 11 and 37 street
+polygons. The generalized water polygon exceeded the 4 MiB transfer
+limit across the tested land/shore sites. Retain baseline shoreline
+coverage when this source returns a gap. Valid offshore WCS zeros
+remain elevations, so they do not replace a shoreline mask. Aborting
+combined massing at 50 ms raised `AbortError` at 53 ms. Requests include
+body transfer, decode and Rust meshing; browser end-to-end timings
+were outside this run.
 
 ## Vienna municipal context
 

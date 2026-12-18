@@ -49,6 +49,7 @@ import { useInstancedShardDrain } from './useInstancedShardDrain.js';
 import { useGpuParametricDrain } from './useGpuParametricDrain.js';
 import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
 import { registerFinalizePending } from '@/lib/scene-settled';
+import { markContextGpuOwnership } from '@/lib/site-context/context-budget-session';
 import type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
 export type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
 
@@ -395,6 +396,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       newMeshes = trace.span('stream.place', () => placeNewMeshesAtCurrentLevel(arrived, currentLevelY ?? new Map()));
       const pipeline = renderer.getPipeline();
       if (pipeline) {
+        markContextGpuOwnership(scene, newMeshes, modelIdToIndex);
         if (isStreaming) {
           // Queue for the animation loop — zero GPU work here.
           const queued = newMeshes;

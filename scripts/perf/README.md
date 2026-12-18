@@ -1436,6 +1436,13 @@ parametric-objects PRs that touch ingest get a before and after.
   not comparable): `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
+- **Pop!_OS Linux A/A noise floor calibrated (#13035).** Completed on `2b83102f4c0e` (exclusive Pop!_OS bench job
+  `fbbcfc46-6e78-4f4c-b798-5321198c0ec8`, `launchMode: "local"`, `fullyCold: true`, `isolation: "process"`, private Xvfb
+  `:97`, NVIDIA RTX 4000 Ada `lovelace`, `n=5` per side, `20/20` rows `ok: true`, `0` stalls, `no significant
+  difference` across all five scoreboard metrics). The run calibrated the local Linux `frameMs`/`interactiveMs` noise
+  floors (`2.0%` floor / `4.0%` 2x threshold on `tekla-house`; `1.0%` floor / `1.9%` 2x threshold on `ifc-hero`). See
+  `LTplus-AG/ifcx-param` `docs/milestones/m05-exit.md` and `docs/implementation.md#performance` for the numeric baseline
+  and the derived M0.5 targets.
 
 ## IFCX commit cost (`ifcx-commit-cost.mjs`)
 
@@ -1468,8 +1475,13 @@ tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTpl
   authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
   parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
   profile the first commit also opens the Layers panel, and later commits run with it open.
-- **Outstanding (M0.5).** A timed bench-host run with an A/A (two runs over one build), for this probe and the load
-  probe's noise floor. The launch above is what it needs; no timed number has been recorded with it yet.
+- **Pop!_OS Linux A/A verdict (M0.5, #13035).** Completed two independent 5x5 cold-session A/A runs on
+  `2b83102f4c0e` (exclusive Pop!_OS bench job `fbbcfc46-6e78-4f4c-b798-5321198c0ec8`, NVIDIA RTX 4000 Ada `lovelace`,
+  private Xvfb `:97`, `launchMode: "local"`, `fullyCold: true`, `timedEvidence: true`, `quietTimeouts: 0`,
+  `dirty: false`). Inter-run repeatability is within `~0.5%` on `tekla-house` and `~1.3%` on `ifc-hero`. Full-reload
+  overlay commit tracks `~55-65%` of cold open (with a repeatable first-commit Layers-panel mount tax), confirming that
+  M1c incremental recompose is warranted to hit sub-second interactive commit targets. Numeric baselines and derived M0.5
+  targets live in `LTplus-AG/ifcx-param` `docs/milestones/m05-exit.md` and `docs/implementation.md#performance`.
 
 ## Presentation layer attribute reads (#9928)
 

@@ -643,3 +643,121 @@ Both sources use ETRS89 / UTM zone 33N (EPSG:25833) and DHHN2016 normal heights
 admission. Supply a compatible IFC height before overlaying; a projected
 horizontal CRS alone does not establish the IFC's vertical reference. See
 [Berlin provider evidence](../../docs/guide/berlin-context.md).
+
+## Helsinki city context
+
+`HELSINKI_CONTEXT_CATALOG` contains individual terrain and semantic building
+descriptors. Pass the catalogue to `planContext` with adapter `helsinki-v1`
+enabled. Geographic bounds are discovery hints. Native requests use
+`loadHelsinkiTerrain(bounds, signal?, fetch?)` with
+`[minE, minN, maxE, maxN]` in ETRS-GK25 metres (EPSG:3879) and preserve
+N2000 heights (EPSG:3900). Run it and the existing height-grid mesher in
+the caller's worker. The result gives the first sample's centre, signed
+steps, dimensions, Float32 height samples and a byte mask where 1 means
+missing. Pass valid samples through to the mesher and keep baseline
+coverage when a grid is partial or the provider returns a gap. Valid zero
+and negative heights are retained. N2000 heights require an independently
+placed IFC model in a compatible vertical datum.
+
+The source is the City of Helsinki 2021 1 m elevation model via
+[WCS](https://avoindata.suomi.fi/data/en_GB/dataset/0cecd391-1461-4246-b119-02069ca18177/resource/ff0231c8-9281-4405-8e5a-addf5b2151f5).
+Attribute the City of Helsinki, link [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+and indicate cropping, sampling or other modifications when sharing.
+The GeoTIFF declares the horizontal frame while the official dataset
+declares N2000. The capability and coverage requests accept anonymous CORS
+requests. The adapter uses one bounded WCS coverage request with omitted
+credentials and redirects refused. It asks the server for a coarser grid
+when needed. The server's coarse resampling method is unqualified.
+The caps are 1,000 m per requested side, 160,000 samples, 8 MiB response
+body, 8 MiB padded TIFF blocks, 256 TIFF blocks and a 15 s deadline.
+A single AOI grid avoids overlapping tile samples. The service is mutable
+and the tested responses supplied neither ETag nor Last-Modified, so the
+adapter bypasses the HTTP cache and stores no reusable payloads.
+
+### Live qualification, 16 December 2026
+
+Measured from macOS 27.0.1 arm64 (48 GiB RAM) with Node 24.22.3 and the package adapters.
+Times include fetch and raster decode, rounded to milliseconds. Repeats
+are immediate calls in the same process. Both made full network requests.
+Bytes are TIFF body bytes as read by the client.
+
+| Area | Native AOI E/N metres | Output | Cold / repeat | Bytes each |
+| --- | --- | ---: | ---: | ---: |
+| Suomenlinna island shore | 25499117,6670178,25499217,6670278 | 102 × 102 | 817 / 467 ms | 147,893 |
+| Eastern Helsinki | 25503036,6676957,25503396,6677317 | 362 × 362 | 793 / 849 ms | 542,101 |
+| Dense centre | 25497085,6672764,25497585,6673264 | 251 × 251 | 513 / 557 ms | 262,549 |
+| Open water south-east of Suomenlinna | 25500530,6668530,25500580,6668580 | 52 × 52 | 120 / 184 ms | 37,301 |
+| Munkkiniemi rock control | 25492716,6676738,25492816,6676838 | 102 × 102 | 345 / 257 ms | 147,893 |
+
+The island grid ranged from −5.14 to 9.45 m. The offshore grid returned
+2,704 valid zeros. Treat these water values as source elevations without
+assuming a shoreline mask, surveyed bathymetry or a water-level model.
+The rocky control ranged from 14.20 to 26.04 m. The closest grid
+sample to [NLS benchmark 44444](https://tiedostopalvelu.maanmittauslaitos.fi/tp/julkinen/lataus/tuotteet/kiintopisterekisteri/pistekortit/4/44444-MML-kiintopistekortti.pdf)
+was 20.28 m versus 20.848 m for the N2000 bolt. PROJ converted its
+published ETRS-TM35FIN position to E 25492766.59, N 6676788.68.
+The registry lists approximate horizontal positioning and a lost mark,
+and the recorded height is for the bolt. This is a frame screening
+check without a survey-grade error bound. Aborting a dense request at
+50 ms returned a cancellation gap at 53 ms with no complete raster
+received. Timings exclude WASM meshing, viewer upload and IFC placement.
+
+### LoD2 buildings
+
+Enable `helsinki-lod2-tiles` in the consumer's capabilities when it can
+display the normalized building inputs. `loadHelsinkiBuildings(bounds,
+signal?, fetch?)` uses the same projected AOI as the terrain adapter.
+It returns absolute float64 vertices, triangle indices, stable city
+building IDs, tile versions, transfer metrics and partial coverage
+reasons. Rebase before converting geometry to float32. The city viewer
+ships [untextured LoD2 3D Tiles](https://kartta.hel.fi/3d/datasource-data/16fc3fd5-df6d-4f48-bfd5-9aeee430a02f/tileset.json)
+under the [city information model's CC BY 4.0 terms](https://www.hel.fi/en/decision-making/information-on-helsinki/maps-and-geospatial-data/helsinki-3d).
+The official semantic WFS advertised the expected EPSG:3879/3900
+compound CRS but the BBOX probes returned errors or timed out. The
+adapter uses the city's indexed 3D Tiles service.
+
+The root advertised 3D Tiles 1.1 and version `310108634835` during
+qualification. Both the root and selected leaves are mutable. Browser
+requests revalidate using the server's HTTP cache policy. A conditional
+root request returned HTTP 304 with a zero-byte body in 259 ms. The
+server allows the calling origin and varies on Origin. The adapter
+stores no decoded or persistent cache and limits requests to the
+official tileset directory. The query caps are 1,000 m per side,
+96 requests, 12 MiB transferred bodies, four concurrent content
+requests, 1,024 nodes, 48 levels, 400,000 decoded vertices and 1.2
+million decoded indices. Individual requests have a 6 s timeout and
+the complete operation has a 15 s deadline.
+
+The tile transforms place vertices in ECEF. The adapter projects decoded
+longitude and latitude back to GK25FIN and interprets the decoded height
+slot as source N2000. At five Suomenlinna building lows, the mesh minus
+WCS surface difference ranged from −1.37 to +0.13 m (median −0.30 m).
+For Suomenlinna B 10 (`BID_e82f776b-caaf-45a0-9773-2f50619eced1`), the
+lowest mesh vertex was E 25499139.04, N 6670267.30, H 1.04 m against
+the nearest WCS sample at 2.41 m. Foundations and pixel-centre sampling
+can affect this comparison. This is a local display qualification.
+The tile height interpretation is explicit in the result and carries
+no survey-grade accuracy claim.
+
+| Area (same AOIs as above) | Named buildings | Requests | Body bytes per Node run | Cold / repeat | Coverage |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Suomenlinna | 7 | 10 | 155,303 | 1,083 / 576 ms | Complete |
+| Eastern Helsinki | 26 | 22 | 438,763 | 972 / 1,053 ms | Complete |
+| Dense centre | 108 | 50 | 1,595,066 | 2,933 / 2,836 ms | Partial |
+
+Node made network requests for both trials. The dense request decoded
+93,303 vertices and indices before admission. Several leaves use multiple
+`EXT_mesh_features` ID sets that the shared decoder cannot reliably join.
+The adapter omits leaves whose decode reports errors or unsupported features
+and retains an explicit partial result. Repeated identical building
+meshes are removed by stable ID. Conflicting meshes for the same ID yield
+one deterministic mesh and a partial coverage reason. Aborting a dense
+building request at 50 ms returned a cancellation gap at 52 ms. Keep
+baseline coverage available when the local layer is partial or unavailable.
+
+In a separate conditional replay of the same three queries, all 10, 22
+and 50 requests respectively returned HTTP 304. Warm response bodies
+totalled zero bytes in each query, with times of 701, 1,015 and 3,016 ms.
+That measurement used an in-process Node transport sending the saved ETag.
+It excludes HTTP headers and includes traversing and decoding the
+revalidated bodies. Browser end-to-end timing was outside this run.

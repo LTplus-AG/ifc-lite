@@ -125,3 +125,7 @@ export { BERLIN_LOD2_DATASET, BERLIN_DGM1_DATASET } from './providers/berlin/cat
 export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
 export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
 export type { BerlinAreaOptions } from './providers/berlin/request.js';
+
+export { HELSINKI_CONTEXT_CATALOG } from './providers/helsinki/catalog.js';
+export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } from './providers/helsinki/terrain.js';
+export { loadHelsinkiBuildings, type HelsinkiBuilding, type HelsinkiBuildingsResult } from './providers/helsinki/buildings.js';

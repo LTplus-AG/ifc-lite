@@ -193,7 +193,7 @@ export function ClashRevisionCompareDialog({ open: openProp, onOpenChange }: Cla
           </IconButton>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-120">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <GitCompare className="h-4 w-4" />

@@ -57,7 +57,7 @@ export function ClashRuleDraftEditor({
     <div className="rounded-md border border-line-strong bg-muted/30 p-2.5 space-y-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium">{draft.id ? t('clashTools.ruleEditor.editTitle') : t('clashTools.ruleEditor.newTitle')}</span>
-        <IconButton label={t('common.cancel')} size="icon-xs" className="size-6 text-muted-foreground [&_svg]:size-3.5" onClick={onCancel}>
+        <IconButton label={t('common.cancel')} size="icon-2xs" className="text-muted-foreground" onClick={onCancel}>
           <X />
         </IconButton>
       </div>

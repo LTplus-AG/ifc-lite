@@ -206,12 +206,12 @@ export function RawStepRow({
           onClick={startEdit}
           className={`min-w-0 text-left font-mono text-xs truncate px-1.5 py-0.5 rounded ${
             editable
-              ?'cursor-text hover:bg-muted'
-              :'disabled:cursor-default text-muted-foreground'
+              ? 'cursor-text hover:bg-muted'
+              : 'disabled:cursor-default'
           } ${
-            display === '$'
-              ? 'text-muted-foreground'
-              : 'text-foreground'
+            editable && display !== '$'
+              ? 'text-foreground'
+              : 'text-muted-foreground'
           }`}
           title={editable ? t('properties.rawStepRow.clickToEditTooltip') : t('properties.rawStepRow.notInlineEditableTooltip')}
         >

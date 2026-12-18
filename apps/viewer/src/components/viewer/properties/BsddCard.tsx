@@ -353,9 +353,9 @@ export function BsddCard({
           onClick={goToProperties}
           className="h-auto w-full gap-1.5 border-2 border-ok-border bg-ok-surface px-3 py-2 text-xs font-semibold text-ok [&_svg]:size-3.5"
         >
-          <Check className="h-3.5 w-3.5 shrink-0" />
+          <Check />
           <span className="truncate">{t('properties.bsdd.editedCount', localeCount(locale, editableAddedCount))}</span>
-          <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+          <ArrowRight />
         </Button>
       )}
 

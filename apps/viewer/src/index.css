@@ -283,11 +283,11 @@
      base colours), so it darkens in both. */
   --color-scrim: #111110;
   --color-scrim-foreground: #ffffff;
-  /* Smallest viewer text step; replace sub-11px arbitrary utilities (#5821). */
   /* Scrolling parts of a dialog, as a share of the window. */
   --max-height-dialog-body: 60vh;
   --max-height-dialog-list: 42vh;
   --max-height-dialog-group: 28vh;
+  /* Smallest viewer text step; replace sub-11px arbitrary utilities (#5821). */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 0.875rem;
   --color-background: var(--ifl-paper);

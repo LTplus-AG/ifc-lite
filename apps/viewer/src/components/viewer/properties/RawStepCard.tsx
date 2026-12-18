@@ -22,6 +22,8 @@ import type { EntityRef } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { cn } from '@/lib/utils';
 import { useViewerStore } from '@/store';
 import { useChanged } from '@/hooks/useChanged';
 import { RawStepRow } from './RawStepRow';
@@ -222,7 +224,7 @@ export function RawStepCard({
         {!isAtRoot && (
           <PlainButton
             onClick={handleResetToRoot}
-            className="mt-3 text-2xs font-mono text-foreground hover:underline"
+            className={cn(TEXT_LINK_CLASS, 'mt-3 font-mono text-2xs')}
           >
             {t('properties.rawStep.backToRoot', { type: entityType, id: entityId })}
           </PlainButton>

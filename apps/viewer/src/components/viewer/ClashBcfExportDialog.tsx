@@ -71,7 +71,7 @@ const GROUPINGS: { key: ClashBcfGroupBy; labelKey: TranslationKey; hintKey: Tran
 
 const DEFAULT_CONFIG: ClashBcfConfig = {
   groupBy: 'cluster',
-  severities: ['critical', 'major', 'minor', 'info'],
+  severities: [...SEVERITY_ORDER],
   includeSnapshots: false,
   maxTopics: 500,
 };
@@ -131,7 +131,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-115 overflow-hidden">
+      <DialogContent className="sm:max-w-md overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Crosshair className="h-4 w-4" />

@@ -8,6 +8,8 @@
 
 import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { cn } from '@/lib/utils';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Link2, Focus, ChevronDown } from 'lucide-react';
 import type { EntityRelationshipsData } from '@ifc-lite/sdk';
@@ -125,7 +127,7 @@ export function RelationshipsCard({ relationships, populationUnavailable = false
               ))}
               {visibleExactRelations.length < exactRelations.length && (
                 <PlainButton
-                  className="mt-1 text-xs text-primary hover:underline"
+                  className={cn(TEXT_LINK_CLASS, 'mt-1 text-xs')}
                   onClick={() => setExactPage({
                     key: exactKey,
                     count: Math.min(visibleExactCount + EXACT_RELATION_PAGE_SIZE, exactRelations.length),
@@ -206,8 +208,8 @@ function GroupItem({ item, onSelect, onIsolateMembers }: {
       {onIsolateMembers && (
         <IconButton
           label={t('properties.relationships.isolateGroupMembersTooltip')}
-          size="icon-xs"
-          className="size-6 shrink-0 text-muted-foreground [&_svg]:size-3.5"
+          size="icon-2xs"
+          className="shrink-0 text-muted-foreground"
           onClick={() => onIsolateMembers(item.id)}
         >
           <Focus />

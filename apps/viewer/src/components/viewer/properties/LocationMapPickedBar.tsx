@@ -41,8 +41,8 @@ export function LocationMapPickedBar({
         </span>
         <IconButton
           label={t('properties.locationMap.removePinTooltip')}
-          size="icon-xs"
-          className="size-6 text-muted-foreground [&_svg]:size-3"
+          size="icon-2xs"
+          className="text-muted-foreground"
           onClick={onClear}
         >
           <X />
@@ -92,7 +92,7 @@ export function LocationMapPickedBar({
           disabled={elevationLoading}
           className="h-auto min-h-7 w-full gap-1.5 whitespace-normal bg-overlay-accent px-2 py-1.5 font-semibold text-overlay-halo hover:bg-overlay-accent/90 [&_svg]:size-3"
         >
-          <Check className="h-3 w-3" />
+          <Check />
           {pickedElevation !== null
             ? t('properties.locationMap.applyToEastingsNorthingsHeight')
             : t('properties.locationMap.applyToEastingsNorthings')}

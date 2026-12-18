@@ -22,6 +22,7 @@
 
 import { useState, useCallback, useMemo, useRef, useEffect, useId } from 'react';
 import { Check, X, PenLine } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -40,6 +41,7 @@ function ValueCell({ clickable, onClick, label, buttonRef, children }: { clickab
 
 // ── Field-specific assistance data ─────────────────────────────────────
 
+const VALUE_INPUT = 'h-auto min-w-0 flex-1 bg-card px-1.5 py-0.5 font-mono text-xs text-foreground';
 const COMMON_DATUMS = ['WGS84', 'ETRS89', 'NAD83', 'NAD27', 'GRS80', 'Bessel 1841', 'Clarke 1866'];
 const COMMON_PROJECTIONS = ['Transverse Mercator', 'UTM', 'Lambert Conformal Conic', 'Mercator', 'Stereographic', 'Oblique Mercator'];
 const MAP_UNITS = ['METRE', 'FOOT', 'US SURVEY FOOT'];
@@ -224,7 +226,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
                     onChange={e => setEditValue(e.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder={hint.placeholderKey ? t(hint.placeholderKey) : undefined}
-                    className="h-auto min-w-0 flex-1 bg-card px-1.5 py-0.5 font-mono text-xs text-foreground"
+                    className={VALUE_INPUT}
                   />
                 )}
                 <IconButton label={t('properties.georef.saveField', { field: label })} onClick={() => commitEdit()} className="h-5 w-5 p-0.5 text-ok hover:bg-ok-surface shrink-0">
@@ -238,13 +240,16 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
               {hint.suggestions && !hint.isSelect && (
                 <div className="flex flex-wrap gap-1">
                   {hint.suggestions.map(s => (
-                    <PlainButton
+                    <Button
                       key={s}
+                      type="button"
+                      variant="outline"
+                      size="segment"
                       onClick={() => selectSuggestion(s)}
-                      className="text-xs font-mono px-1.5 py-0.5 border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="font-mono text-muted-foreground"
                     >
                       {s}
-                    </PlainButton>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -358,7 +363,7 @@ export function AngleRow({ angle, editable, onAngleChange }: AngleRowProps) {
                 onChange={e => setEditValue(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="0.0"
-                className="h-auto min-w-0 flex-1 bg-card px-1.5 py-0.5 font-mono text-xs text-foreground"
+                className={VALUE_INPUT}
               />
               <span className="text-xs text-muted-foreground">{t('properties.georef.degUnit')}</span>
               <IconButton label={t('properties.georef.saveField', { field: label })} onClick={commitEdit} className="h-5 w-5 p-0.5 text-ok hover:bg-ok-surface shrink-0">

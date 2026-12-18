@@ -16,6 +16,7 @@ import { GeorefCompleteRow } from './georef-complete-row.js';
 import { ProjectedCrsSection } from './georef-sections.js';
 import { LocationMapPickedBar } from './LocationMapPickedBar.js';
 import { PropertyFindBox } from './PropertyFindBox.js';
+import { RawStepRow } from './RawStepRow.js';
 import { RelationshipsCard } from './RelationshipsCard.js';
 
 const initial = useViewerStore.getState();
@@ -93,4 +94,16 @@ it('commits a bSDD quantity once it parses and clears a property search', () => 
   assert.equal(search.value, 'area');
   click([...ui.querySelectorAll('button')].at(-1)!);
   assert.equal(search.value, '');
+});
+
+it('shows a raw STEP value it will not edit in the muted ink, and an editable one in full ink', () => {
+  const token = (editable: boolean) => [...render(<RawStepRow modelId="m" entityId={1} index={0} name="Name"
+    displayToken="'Wall'" isMutated={false} enableEditing={editable} />).querySelectorAll('button')]
+    .find((button) => button.textContent === "'Wall'")!;
+  const locked = token(false);
+  assert.ok(locked.disabled);
+  assert.ok(locked.classList.contains('text-muted-foreground') && !locked.classList.contains('text-foreground'));
+  const open = token(true);
+  assert.ok(!open.disabled);
+  assert.ok(open.classList.contains('text-foreground'));
 });

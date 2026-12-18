@@ -74,8 +74,8 @@ export function LocationMapLinks({ googleMapsUrl, openStreetMapUrl, geometryLoca
         </Tipped>
       )}
       {onToggleStyle && (
-        <IconButton label={t('properties.locationMap.toggleStyle')} onClick={onToggleStyle} size="icon-xs"
-          className="ml-auto h-6 w-6 text-muted-foreground [&_svg]:size-3.5">
+        <IconButton label={t('properties.locationMap.toggleStyle')} onClick={onToggleStyle} size="icon-2xs"
+          className="ml-auto text-muted-foreground">
           <Contrast />
         </IconButton>
       )}

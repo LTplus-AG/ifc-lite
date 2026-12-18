@@ -123,7 +123,7 @@ export function ClashSavedReportsDialogContent({ open, onOpenChange }: { open: b
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent className="sm:max-w-130">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Archive className="h-4 w-4" />

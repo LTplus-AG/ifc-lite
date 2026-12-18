@@ -20,7 +20,7 @@ export function PropertyFindBox({ value, onChange, hasMatches }: {
       <Input type="text" role="searchbox" value={value} onChange={(event) => onChange(event.target.value)}
         aria-label={t('properties.panel.findLabel')} placeholder={t('properties.panel.findPlaceholder')}
         className="h-auto min-w-0 flex-1 border-0 px-1 py-0.5 text-foreground shadow-none" />
-      {value && <IconButton label={t('properties.panel.clearFindLabel')} size="icon-xs" className="size-6 shrink-0" onClick={() => onChange('')}><X className="size-3" /></IconButton>}
+      {value && <IconButton label={t('properties.panel.clearFindLabel')} size="icon-2xs" className="shrink-0" onClick={() => onChange('')}><X /></IconButton>}
     </div>
     {value.trim() && !hasMatches && <output className="block border-b p-3 text-sm text-muted-foreground">{t('properties.panel.findEmpty')}</output>}
   </>;

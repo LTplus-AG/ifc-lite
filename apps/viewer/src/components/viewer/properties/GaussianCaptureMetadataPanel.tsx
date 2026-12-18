@@ -109,7 +109,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
                 onClick={() => void reload(model.id).then((result) => {
                   if (!result.ok) toast.error(t(result.reason === 'source-unavailable' ? 'gaussianCapture.reload.sourceUnavailable' : 'gaussianCapture.reload.notLoaded'));
                 })}>
-                <RotateCw className="h-3.5 w-3.5" aria-hidden />{t('gaussianCapture.row.reload')}
+                <RotateCw aria-hidden />{t('gaussianCapture.row.reload')}
               </Button>
             </div>
           )}

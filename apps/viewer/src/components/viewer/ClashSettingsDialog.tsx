@@ -179,7 +179,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
           <IconButton label={t('clashTools.settings.title')} className="h-7 w-7"><Settings2 className="h-4 w-4" /></IconButton>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-135 overflow-hidden">
+      <DialogContent className="sm:max-w-lg overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Settings2 className="h-4 w-4" />

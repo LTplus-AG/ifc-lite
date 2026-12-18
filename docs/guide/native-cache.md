@@ -6,9 +6,9 @@ The format is specified in [`packages/cache/SPEC.md`](https://github.com/LTplus-
 
 ## Installation
 
-The **Cache CLI Binaries** workflow attaches prebuilt binaries to [GitHub releases tagged `cache-cli-v*`](https://github.com/LTplus-AG/ifc-lite/releases?q=cache-cli-v); the tag must be `cache-cli-v` plus the crate version, or the workflow fails. If no such release is listed yet, build from source as shown below. Download the `.tar.gz` for your platform and verify its build provenance with the GitHub CLI before extracting it. The Windows archive contains `ifc-build-cache.exe`. The release notes give the cache format version written by that build. The `linux-x64` and `linux-arm64` builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12); on older x64 systems use `linux-x64-musl`, and on older arm64 systems build from source.
+The **Cache CLI Binaries** workflow attaches prebuilt binaries to [GitHub releases tagged `cache-cli-v*`](https://github.com/LTplus-AG/ifc-lite/releases?q=cache-cli-v); the tag must be `cache-cli-v` plus the crate version, or the workflow fails. If no such release is listed yet, build from source as shown below. Download the `.tar.gz` for your platform and verify its build provenance with the GitHub CLI before extracting it. The Windows archive contains `ifc-build-cache.exe`. The release notes give the cache format version written by that build. The `linux-x64` and `linux-arm64` builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12); on systems with older glibc, choose `linux-x64-musl` or `linux-arm64-musl` for your CPU. If the release lacks that archive, build from source.
 
-Set `tag` and `archive` to the release tag and downloaded filename for your platform (archives are named `ifc-build-cache-<target>.tar.gz`, for `linux-x64`, `linux-arm64`, `linux-x64-musl`, `darwin-x64`, `darwin-arm64` and `win32-x64`):
+Set `tag` and `archive` to the release tag and downloaded filename for your platform (archives are named `ifc-build-cache-<target>.tar.gz`, for `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-x64`, `darwin-arm64` and `win32-x64`):
 
 ```sh
 tag=cache-cli-v30.1.0

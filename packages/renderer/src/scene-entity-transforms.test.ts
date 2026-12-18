@@ -233,7 +233,9 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     assert.equal(liveScene.translateMeshesForEntity(90, [25, 0, 0]), true);
     assert.notEqual(liveScene.meshDataBucket.get(liveScene.meshDataMap.get(90)![0]!)!.key, k0);
     liveScene.meshDataBucket = new Map();
+    liveScene.pendingBatchKeys.clear();
     assert.equal(liveScene.removeMeshesForEntity(90), true);
+    assert.equal(liveScene.pendingBatchKeys.size, 0, 'replaced meshDataBucket must not mark old bucket pending');
   });
 
   it('preserves Scene subclass override polymorphism across bulk and single-entity dispatch', () => {

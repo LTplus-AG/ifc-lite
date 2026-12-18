@@ -14,7 +14,7 @@
  * that is draped.
  */
 
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
@@ -47,7 +47,18 @@ export function SiteContextAttribution() {
       data-testid="site-context-attribution"
       className="pointer-events-none absolute bottom-1 right-2 max-w-[60%] whitespace-normal break-words rounded bg-background/70 px-1.5 py-0.5 text-2xs text-foreground/80 backdrop-blur-sm"
     >
-      {texts.join(' · ')}
+      {texts.map((entry, index) => (
+        <Fragment key={entry}>
+          {index > 0 && ' · '}
+          {entry === '© 3DBAG by tudelft3d and 3DGI' ? (
+            <>
+              <a className="pointer-events-auto underline" href="https://docs.3dbag.nl/en/copyright/" target="_blank" rel="noreferrer">{entry}</a>
+              {' · '}
+              <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+            </>
+          ) : entry}
+        </Fragment>
+      ))}
     </p>
   );
 }

@@ -67,6 +67,7 @@ export function sampleTerrainGroundGrid(grid: TerrainGroundGrid, x: number, y: n
 }
 export type RegionalContextRequest =
   | { provider: 'prepared-footprints'; bounds: [number, number, number, number]; targetCrs: string; massing?: FootprintMassingMode; groundGrid?: TerrainGroundGrid }
+  | { provider: '3dbag-area'; bounds: [number, number, number, number] }
   | { provider: '3dbag'; bagId: string }
   | { provider: 'basemap' }
   | { provider: 'copernicus-pilot'; bounds: [number, number, number, number] };

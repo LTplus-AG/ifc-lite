@@ -17,6 +17,7 @@ import {
   clearWorldwideContextPlanCache,
   extractTerrainGroundGrid,
 } from './worldwide-context-plan';
+import * as worldwideContextPlan from './worldwide-context-plan';
 import { canFreezeContextModel } from './site-context-freeze-export';
 
 test('worldwide request builders produce canonical IfcLiteContextSource descriptors', async () => {
@@ -27,6 +28,13 @@ test('worldwide request builders produce canonical IfcLiteContextSource descript
   const elevFile = buildElevationRequestFile(bounds);
   const elevReq = regionalContextRequest(JSON.parse(await elevFile.text()));
   assert.deepEqual(elevReq, { provider: 'copernicus-pilot', bounds });
+
+  const dutchBounds: [number, number, number, number] = [120600, 487100, 120800, 487300];
+  const bagFile = worldwideContextPlan.buildThreeDBagAreaRequestFile(dutchBounds);
+  assert.deepEqual(regionalContextRequest(JSON.parse(await bagFile.text())), { provider: '3dbag-area', bounds: dutchBounds });
+  assert.throws(() => regionalContextRequest({
+    type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds: dutchBounds, endpoint: 'https://example.com',
+  }), /3DBAG area descriptor/);
 
   const fpFile = buildFootprintRequestFile(bounds, 'EPSG:32654');
   const fpReq = regionalContextRequest(JSON.parse(await fpFile.text()));

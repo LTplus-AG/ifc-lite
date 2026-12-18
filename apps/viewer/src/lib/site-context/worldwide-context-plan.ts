@@ -15,6 +15,8 @@ import {
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
   PLATEAU_ADAPTER_ID,
+  THREE_D_BAG_AREA_ADAPTER_ID,
+  validateThreeDBagAreaBounds,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
 } from '@ifc-lite/site-context';
@@ -34,11 +36,12 @@ export interface WorldwideContextPlanResult {
   projectedCenter?: readonly [number, number];
   bounds: [number, number, number, number];
   plan: ContextPlan;
+  threeDBagBounds: [number, number, number, number] | null;
 }
 
 const DEFAULT_ADAPTERS = [
   'swiss-v1',
-  '3dbag-api-single-building-v1',
+  THREE_D_BAG_AREA_ADAPTER_ID,
   PLATEAU_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
   FOOTPRINT_PREVIEW_ADAPTER_ID,
@@ -47,7 +50,7 @@ const DEFAULT_ADAPTERS = [
 const DEFAULT_CAPABILITIES = [
   'cityjson-2.0',
   'citygml-2.0',
-  'explicit-building-id',
+  '3dbag-rd-area',
   'elevation-relay',
   'footprint-service',
 ];
@@ -105,11 +108,39 @@ export async function resolveWorldwideContextPlan(
       bounds: geoBounds,
       layers: ['terrain', 'buildings'],
       availableAdapters: DEFAULT_ADAPTERS,
-      availableCapabilities: DEFAULT_CAPABILITIES,
+      availableCapabilities: frame.spatialReference.vertical?.id === 'EPSG:5709'
+        ? DEFAULT_CAPABILITIES : DEFAULT_CAPABILITIES.filter(capability => capability !== '3dbag-rd-area'),
     },
     WORLDWIDE_CONTEXT_CATALOG,
   );
-  return { lon, lat, crs, projectedCenter: [projected[0], projected[1]], bounds: geoBounds, plan };
+  let threeDBagBounds: WorldwideContextPlanResult['threeDBagBounds'] = null;
+  const buildingPatches = plan.layers.find(layer => layer.kind === 'buildings')?.patches;
+  if (buildingPatches?.length && buildingPatches.every(patch => patch.choices[0]?.adapterId === THREE_D_BAG_AREA_ADAPTER_ID)) {
+    try {
+      const rd = crs === 'EPSG:28992' ? projected : await projectWgs84ToRd(lon, lat);
+      if (rd) {
+        // Centre the square to millimetre precision in the provider coordinate frame.
+        const [e, n] = rd.map(v => Math.round(v * 1000) / 1000);
+        const extent = [e - radiusMetres, n - radiusMetres, e + radiusMetres, n + radiusMetres];
+        validateThreeDBagAreaBounds(extent);
+        threeDBagBounds = extent;
+      }
+    } catch (error) {
+      console.warn('[site-context] Unable to plan an RD New building extent:', error);
+    }
+  }
+  return { lon, lat, crs, projectedCenter: [projected[0], projected[1]], bounds: geoBounds, plan, threeDBagBounds };
+}
+
+async function projectWgs84ToRd(lon: number, lat: number) {
+  const target = await resolveProjectionId('EPSG:28992');
+  return target ? proj4('EPSG:4326', target, [lon, lat]) : null;
+}
+
+export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {
+  validateThreeDBagAreaBounds(bounds);
+  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds });
+  return new File([payload], '3dbag-area.context.json', { type: 'application/json' });
 }
 
 /** Build a canonical elevation source descriptor File for `useIfcLoader.loadFile`. */
@@ -153,23 +184,24 @@ interface CachedPlanEntry {
 const MAX_PLAN_CACHE_ENTRIES = 64;
 const planCache = new Map<string, CachedPlanEntry>();
 
-function originFingerprint(modelId: string): { crs: string; originKey: string } {
+function originFingerprint(modelId: string): { crs: string; verticalCrs: string; originKey: string } {
   const model = useViewerStore.getState().models.get(modelId);
-  if (!model) return { crs: 'none', originKey: 'missing' };
+  if (!model) return { crs: 'none', verticalCrs: 'none', originKey: 'missing' };
   const { frame } = modelPlacement(model);
   const crs = frame?.spatialReference.horizontal?.id ?? 'none';
+  const verticalCrs = frame?.spatialReference.vertical?.id ?? 'none';
   const op = frame?.spatialReference.localToProjected;
   const opKey = op
     ? `${op.eastings},${op.northings},${op.orthogonalHeight},${op.xAxisAbscissa},${op.xAxisOrdinate},${op.scaleX ?? 1},${op.scaleY ?? 1},${op.scaleZ ?? 1}`
     : 'no-op';
   const shift = frame?.coordinateInfo?.originShift;
   const shiftKey = shift ? `${shift.x},${shift.y},${shift.z}` : '0,0,0';
-  return { crs, originKey: `${opKey}|${shiftKey}` };
+  return { crs, verticalCrs, originKey: `${opKey}|${shiftKey}` };
 }
 
 function planKey(modelId: string, radiusMetres: number): string {
-  const { crs, originKey } = originFingerprint(modelId);
-  return `${modelId}:${radiusMetres}:${crs}:${originKey}`;
+  const { crs, verticalCrs, originKey } = originFingerprint(modelId);
+  return `${modelId}:${radiusMetres}:${crs}:${verticalCrs}:${originKey}`;
 }
 
 /** Clear cached worldwide context plans for one model or the whole session. */

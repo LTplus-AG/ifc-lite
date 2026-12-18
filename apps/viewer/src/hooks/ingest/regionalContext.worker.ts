@@ -5,6 +5,7 @@
 import { encodeContextSnapshotGlb, fetchThreeDBagBuilding, prepareBasemapContext } from '@ifc-lite/site-context';
 import { decodeFootprintContext } from './footprintContextDecode';
 import { decodeElevationContext } from './elevationContextDecode';
+import { decodeThreeDBagArea } from './threeDBagAreaDecode';
 import { decodeCityModelSource } from './cityModelDecode';
 import type { RegionalContextRequest, RegionalContextReply } from './regionalContextClient';
 
@@ -28,6 +29,12 @@ scope.onmessage = async ({ data }): Promise<void> => {
       const bytes = await encodeContextSnapshotGlb(snapshot);
       const buffer = bytes.slice().buffer;
       scope.postMessage({ ok: true, name: 'copernicus-pilot.context.glb', bytes: buffer }, [buffer]);
+      return;
+    }
+    if (data.provider === '3dbag-area') {
+      const snapshot = await decodeThreeDBagArea(data.bounds);
+      const buffer = (await encodeContextSnapshotGlb(snapshot)).slice().buffer;
+      scope.postMessage({ ok: true, name: '3dbag-area.context.glb', bytes: buffer }, [buffer]);
       return;
     }
     if (data.provider !== '3dbag') throw new Error('Unsupported regional context provider');

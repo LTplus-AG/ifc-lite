@@ -42,6 +42,44 @@ It checks every emitted vertex against an independently transformed source ring.
 The fixture is research-only and not redistributed; without it the test prints
 an explicit skip message. Synthetic invariant tests always run.
 
+## 3DBAG display meshes
+
+Use `parse_3dbag_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError>`
+after establishing 3DBAG provenance. Pass one normalized CityJSON page at a time,
+with the page's original transform and EPSG:7415 declaration. When flattening
+3DBAG's feature collection, reindex each feature's boundaries against that
+page's merged vertex array. `ParseOptions::default()` selects the highest
+available LoD per object, including LoD 2.2 parts and LoD 0 parent footprints.
+For native replay use `inspect_cityjson --3dbag page.city.json`.
+
+Source coordinates are easting, northing and NAP height in metres. Add each
+feature's f64 origin to its local XYZ positions in f64 and apply the consumer's
+placement and axis mapping once. Use exact source IDs for identity and
+`geometry_index`, `surface_index` and `boundary_path` for face provenance.
+
+The provider path requires integer grid coordinates and a positive transform
+scale no coarser than 1 mm per axis. It tests the signed distance range over
+the exterior and all holes against the grid cell width projected onto the
+exterior's Newell normal, with a 1 nm allowance for floating-point roundoff.
+This bound applies even to long faces. It uses the existing area check and, for
+faces outside the strict tolerance, requires preserved ring edges and valid
+triangle winding after f32 conversion. Vertices stay at their source positions.
+The grid bound is a conservative test with a fixed normal and cannot determine
+whether an individual deviation came from rounding. CityJSON and CityGML
+entry points keep the strict relative tolerance.
+
+- `surface_quantization_accepted` identifies each face admitted outside the strict
+  tolerance and records its measured band and limit in metres.
+- `surface_refused` identifies each omitted face and sets `complete = false`.
+- `parent_footprint_suppressed` identifies a retained Building record whose LoD 0
+  footprint mesh was removed because a reciprocally linked BuildingPart had
+  drawable solid geometry. A parent keeps its footprint when no linked part
+  draws a solid. A part with some refused faces still makes the page incomplete.
+
+These meshes are for display. Page admission does not establish acquisition
+completeness, shell closure, or suitability for quantitative shadows. Preserve
+diagnostics and the page's incomplete status when moving the data downstream.
+
 ## CityGML building subset
 
 `parse_citygml(bytes, options)` returns the same owned `CityModel`. The native

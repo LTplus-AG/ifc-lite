@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isFeatureEnabled } from '@/lib/features';
 import { regionalContextRequest } from './regionalContextDescriptor.js';
 import { prepareRegionalContextFile } from './regionalContextClient.js';
 import { readCityModelInWorker } from './cityModelClient.js';
@@ -14,6 +15,9 @@ export async function loadCityModel(options: Options): Promise<void> {
   if (options.contentKind === 'context-source') {
     if (options.file.size > 16_384) throw new Error('Context source descriptor exceeds 16 KiB');
     const request = regionalContextRequest(JSON.parse(await options.file.text()));
+    if (request.provider === '3dbag-area' && !isFeatureEnabled('privacy.third-party')) {
+      throw new Error('3DBAG area requests require third-party services to be enabled.');
+    }
     options.setProgress({ phase: 'Reading regional context', percent: 10 });
     const prepared = await prepareRegionalContextFile(request, options.signal);
     if (options.isStale()) return;

@@ -12162,7 +12162,10 @@
     "SolarShadowRequest: interface",
     "SolarShadowResult: interface",
     "SunVectorStep: interface",
+    "THREE_D_BAG_AREA_ADAPTER_ID: const",
     "TerrainMeshInput: interface",
+    "ThreeDBagAreaOptions: interface",
+    "ThreeDBagAreaResult: interface",
     "WORLDWIDE_CONTEXT_CATALOG: const",
     "analyzeSiteSolarShadows: function",
     "buildSiteContext: function",
@@ -12178,6 +12181,7 @@
     "encodeContextSnapshotGlb: function",
     "encodeSiteContextGlb: function",
     "evaluateSiteGeoidGrid: function",
+    "fetchThreeDBagArea: function",
     "fetchThreeDBagBuilding: function",
     "freezeContextSnapshot: function",
     "isAllowedSwisstopoUrl: function",
@@ -12194,6 +12198,7 @@
     "summarizeCorridorCoverage: function",
     "summarizeSiteContext: function",
     "swisstopoOnlyFetch: function",
+    "validateThreeDBagAreaBounds: function",
     "verifyFrozenContextSnapshot: function"
   ],
   "@ifc-lite/solar": [

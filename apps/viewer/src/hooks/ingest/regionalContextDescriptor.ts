@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { validateThreeDBagAreaBounds } from '@ifc-lite/site-context';
 import { validateFootprintRequest } from './footprintContextRequest';
 import type { FootprintMassingMode, RegionalContextRequest, TerrainGroundGrid } from './regionalContextClient';
 
@@ -67,6 +68,13 @@ export function regionalContextRequest(value: unknown): RegionalContextRequest {
     if (!Array.isArray(bounds) || bounds.length !== 4 || bounds.some(value => typeof value !== 'number' || !Number.isFinite(value))
       || Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) throw new Error('Invalid elevation bounds');
     return { provider: 'copernicus-pilot', bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };
+  }
+  if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && entry.provider === '3dbag-area') {
+    if (Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) {
+      throw new Error('Invalid 3DBAG area descriptor');
+    }
+    validateThreeDBagAreaBounds(entry.bounds);
+    return { provider: '3dbag-area', bounds: entry.bounds };
   }
   if (entry.type !== 'IfcLiteContextSource' || entry.version !== 1 || entry.provider !== '3dbag'
     || typeof entry.bagId !== 'string' || !/^NL\.IMBAG\.Pand\.\d{16}$/.test(entry.bagId)

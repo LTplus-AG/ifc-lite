@@ -417,6 +417,18 @@ source declarations to `contextSnapshotFromCityModel`; ordinary local files keep
 unknown rights by default. Host declarations never come from arbitrary file
 attributes.
 
+`fetchThreeDBagArea({ bounds, signal, fetch })` accepts an RD New bounding box
+at most 2 km on either side. It follows the provider's advancing, same-query
+page links within 20 requests, 16 MiB of response data and a 30-second fetch
+budget. It returns one CityJSON document per page with that page's original
+transform, a shared source declaration, and a query coverage receipt. Decode
+the pages separately through the shared Rust decoder and combine the decoded
+features in RD New + NAP. Carry any decoder refusals forward as partial coverage.
+LoD2.2 meshes retain their original whole-building boundaries and part IDs.
+Parent footprints are excluded from the mesh. The source is a live API, so
+preserve the resulting snapshot for repeatable use.
+
+
 `prepareBasemapContext` always refuses snapshot preparation before fetching:
 current published service terms prohibit the persistent source storage used by
 the canonical viewer path, and emitted tile heights are unverified. The internal

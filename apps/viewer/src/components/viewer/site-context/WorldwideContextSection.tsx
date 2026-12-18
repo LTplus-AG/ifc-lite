@@ -21,13 +21,14 @@ import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient'
 import {
   buildElevationRequestFile,
   buildFootprintRequestFile,
+  buildThreeDBagAreaRequestFile,
   extractTerrainGroundGrid,
   getWorldwideContextPlanSnapshot,
   subscribeWorldwideContextPlan,
 } from '@/lib/site-context/worldwide-context-plan';
 import { WorldContextToggle } from './WorldContextToggle';
 
-const WORLDWIDE_RADII = [250, 500, 1000] as const;
+const WORLDWIDE_RADII = [100, 250, 500, 1000] as const;
 let lastWorldwideRadius = 500;
 const STYLE_LABEL_KEY: Record<ContextVisualStyle, 'siteContext.style.clay' | 'siteContext.style.natural' | 'siteContext.style.topo' | 'siteContext.style.shadow'> = {
   'architectural-clay': 'siteContext.style.clay',
@@ -54,13 +55,21 @@ export function WorldwideContextSection({
   const { t } = useTranslation();
   const visualStyle = useViewerStore((s) => s.siteContextVisualStyle);
   const hasLoadedTerrain = useViewerStore((s) => [...s.siteContextModels.values()].some((m) => m.kind === 'terrain'));
+  const bagCoverage = useViewerStore(s => {
+    for (const info of s.siteContextModels.values()) {
+      if (info.snapshot?.sources.some(source => source.providerId === '3dbag' && source.id === '3dbag:area')) {
+        return info.snapshot.coverage;
+      }
+    }
+    return null;
+  });
   const [radius, setRadius] = useState<number>(lastWorldwideRadius);
   const updateRadius = (next: number) => {
     lastWorldwideRadius = next;
     setRadius(next);
   };
   const [massingMode, setMassingMode] = useState<FootprintMassingMode>('estimated');
-  const [loading, setLoading] = useState<'terrain' | 'buildings' | 'cut' | null>(null);
+  const [loading, setLoading] = useState<'terrain' | 'buildings' | '3dbag-area' | 'cut' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const subscribe = useCallback(
@@ -79,17 +88,18 @@ export function WorldwideContextSection({
     plan.plan.layers.flatMap((layer) => layer.patches.flatMap((patch) => patch.choices.map((c) => `${c.providerId}/${c.datasetId}`))),
   )];
 
-  const loadLayer = async (kind: 'terrain' | 'buildings') => {
+  const loadLayer = async (kind: 'terrain' | 'buildings' | '3dbag-area') => {
     setLoading(kind);
     setError(null);
     try {
-      const groundGrid = kind === 'buildings'
-        ? extractTerrainGroundGrid(plan.crs, undefined, plan.projectedCenter)
-        : null;
-      const file = kind === 'terrain'
-        ? buildElevationRequestFile(plan.bounds)
-        : buildFootprintRequestFile(plan.bounds, plan.crs, massingMode, groundGrid);
-      await addModel(file);
+      if (kind === '3dbag-area') {
+        if (plan.threeDBagBounds) await addModel(buildThreeDBagAreaRequestFile(plan.threeDBagBounds));
+      } else if (kind === 'terrain') {
+        await addModel(buildElevationRequestFile(plan.bounds));
+      } else {
+        const groundGrid = extractTerrainGroundGrid(plan.crs, undefined, plan.projectedCenter);
+        await addModel(buildFootprintRequestFile(plan.bounds, plan.crs, massingMode, groundGrid));
+      }
     } catch (failure: unknown) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -155,6 +165,11 @@ export function WorldwideContextSection({
         <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={loading !== null} onClick={() => { void loadLayer('buildings'); }}>
           {t('siteContext.worldwide.loadFootprints')}
         </Button>
+        {plan.threeDBagBounds && (
+          <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={loading !== null} onClick={() => { void loadLayer('3dbag-area'); }}>
+            3DBAG · LoD2.2
+          </Button>
+        )}
         {hasLoadedTerrain && (
           <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={loading !== null} onClick={() => { void cutBuildingPad(); }}>
             <Scissors className="h-3 w-3" />{t('siteContext.worldwide.cutPad')}
@@ -162,6 +177,11 @@ export function WorldwideContextSection({
         )}
       </div>
       <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>
+      {bagCoverage?.status === 'partial' && (
+        <output className="block text-2xs text-muted-foreground">
+          3DBAG · {t('siteContext.card.incomplete')}. {bagCoverage.reasons.join(' ')}
+        </output>
+      )}
       {error && <p role="alert" className="text-xs text-error">{error}</p>}
     </div>
   );

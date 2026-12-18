@@ -3,13 +3,20 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Native admission oracle: cargo run -p ifc-lite-city-model --example
-//! inspect_cityjson -- source.city.json [exact-lod]
-use ifc_lite_city_model::{parse_citygml, parse_cityjson, ParseOptions};
+//! inspect_cityjson -- [--3dbag] source.city.json [exact-lod]
+use ifc_lite_city_model::{parse_3dbag_cityjson, parse_citygml, parse_cityjson, ParseOptions};
 use std::io::{Read, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let path = args.next().ok_or("usage: inspect_cityjson FILE [LOD]")?;
+    let usage = "usage: inspect_cityjson [--3dbag] FILE [LOD]";
+    let first = args.next().ok_or(usage)?;
+    let bag = first == "--3dbag";
+    let path = if bag {
+        args.next().ok_or(usage)?
+    } else {
+        first
+    };
     let options = ParseOptions {
         preferred_lod: args.next(),
         ..Default::default()
@@ -20,7 +27,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .take(options.limits.max_bytes as u64 + 1)
         .read_to_end(&mut bytes)?;
     let xml = bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'<');
-    let model = if xml {
+    let model = if bag {
+        parse_3dbag_cityjson(&bytes, &options)?
+    } else if xml {
         parse_citygml(&bytes, &options)?
     } else {
         parse_cityjson(&bytes, &options)?

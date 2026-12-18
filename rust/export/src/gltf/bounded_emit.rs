@@ -7,6 +7,7 @@ use crate::material_key::MaterialKey;
 
 use super::bounded_plan::{GroupingPlan, Pass1Data, RepBucket};
 use super::bounded_write::{BoundedGlbPlan, StreamedMeshMeta, StreamedWrite};
+use super::chunker::indices_fit_u16;
 use super::element_nodes::SceneNodes;
 use super::material::{make_material, node_extras, push_occurrence_node, Dequant, FlatKey};
 use super::matrix::occurrence_node_matrix_composed;
@@ -131,7 +132,7 @@ fn push_mesh_accessors(
                 ((n * 32767.0).round() as i16) as f32
             };
             let qv = |v: [f32; 3]| [q1(v[0], 0), q1(v[1], 1), q1(v[2], 2)];
-            let small = meta.nverts <= u16::MAX as u32 + 1;
+            let small = indices_fit_u16(meta.nverts);
             (5122, Some(true), if small { 5123 } else { 5125 }, qv(meta.local_min), qv(meta.local_max))
         }
         None => {
@@ -235,7 +236,7 @@ fn plan_mesh_writes(
             tables.stats.meshes += 1;
             tables.stats.vertices += meta.nverts as usize;
             tables.stats.triangles += meta.nidx as usize / 3;
-            let small = meta.nverts <= u16::MAX as u32 + 1;
+            let small = indices_fit_u16(meta.nverts);
             meta.write = Some(StreamedWrite {
                 pos_off: tables.pos_len, norm_off: tables.norm_len, idx_off: tables.idx_len,
                 vertex_offset, quant: quantize.then_some((q_center, q_half, small)),

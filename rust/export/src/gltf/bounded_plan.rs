@@ -12,6 +12,7 @@ use crate::material_key::MaterialKey;
 
 use super::bounded_emit::assemble_bounded_plan;
 use super::bounded_write::{BoundedGlbPlan, Retention, StreamedMeshMeta};
+use super::build::geometry_ok;
 use super::finish::{with_finishes, OnFinishedBatch, SparseFinishes};
 use super::material::{geom_color_key, FlatKey};
 use super::matrix::{affine_inverse, compose_world_meta};
@@ -204,11 +205,7 @@ fn collect_pass1(
                 crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
                 let y = &yscratch;
                 // Same geometry-sanity gate as `view_ok` on the in-memory path.
-                if y.indices.is_empty()
-                    || y.positions.len() < 9
-                    || !y.positions.len().is_multiple_of(3)
-                    || y.normals.len() != y.positions.len()
-                {
+                if !geometry_ok(&y.positions, &y.normals, &y.indices) {
                     continue;
                 }
                 let (lmin, lmax) = local_bounds(&y.positions);

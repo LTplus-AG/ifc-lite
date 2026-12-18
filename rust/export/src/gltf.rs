@@ -269,7 +269,7 @@ fn try_export_glb_from_result(
         );
         refuse_empty(&stats)?;
         let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
-        Ok((pack_glb(&json, &ch.runs()), stats))
+        Ok((pack_glb(&json, &ch.runs())?, stats))
     })
 }
 

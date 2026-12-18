@@ -6,8 +6,9 @@
  * Scene graph and mesh management
  */
 
-import { evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn, type SceneEntityRemovalDeps, type SceneEntityRemovalHost } from './scene-entity-removal.js';
-import { recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, setModelRotationIn, setModelTranslationIn, translateInstancedEntityIn, translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformDeps, type SceneEntityTransformHost } from './scene-entity-transforms.js';
+import { evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn, type SceneEntityRemovalHost } from './scene-entity-removal.js';
+import { recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, translateInstancedEntityIn, translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformHost } from './scene-entity-transforms.js';
+import { setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
 import { unionEntityWorldBounds } from './released-entity-bounds.js';
 import type { ReleasedMembershipHooks } from './released-template-membership.js';
 import { GeometryChangeSignal } from './geometry-change-signal.js';
@@ -39,7 +40,6 @@ import { splitMeshForStreaming } from './scene-stream-split.js';
 import { visitSceneCpuGeometry, type CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import type { Mesh, BatchedMesh, Vec3, PickClipState } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
-import { hostsOtherEntities } from './mesh-entity-hosting.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { IndividualMeshFrame } from './individual-mesh-upload.js';
 import { BATCH_CONSTANTS } from './constants.js';
@@ -47,7 +47,7 @@ import type { BoundingBox, RaycastHit } from './scene-raycaster.js';
 import type { RectangleRteFrame } from './scene-rect-select.js';
 import { raycastScene, selectSceneRect } from './scene-selection.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
-import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
+import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
@@ -76,11 +76,11 @@ import { VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { BatchUseFrames, residentCpuBytes, selectEvictions, type ResidencyShell, type ColdGeometryProvider } from './residency.js';
 import { SubsetParentResidency } from './scene-subset-residency.js';
-import { translateSceneModel, rotateSceneModelInstances, releaseInstanceVertices, refreshTexturedBounds } from './scene-model-translation.js';
-import { ModelTranslations, assertModelTranslation, assertModelYaw, yawEqual, type ModelYaw } from './model-translation.js';
+import { releaseInstanceVertices } from './scene-model-translation.js';
+import { ModelTranslations, type ModelYaw } from './model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
-import { bucketModelIndex, forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
+import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
 import { finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
 import { StreamingFragmentPieces, groupStreamingPieces } from './scene-fragment-pieces.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
@@ -91,12 +91,7 @@ import {
   type PartialBatchCaches,
 } from './partial-batch-cache.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
-import {
-  prepareInstancedRender,
-  foldOccurrenceWorldBox,
-} from './instanced-render.js';
-import { translateInstanceRecord } from './scene-instance-translation.js';
-import { tombstoneInstanceRecords } from './instanced-tombstones.js';
+import { prepareInstancedRender } from './instanced-render.js';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repartitionHydratedRecoveryBucket, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
 
 // The cold tier is prepared only for scenes with a persisted geometry provider.
@@ -112,11 +107,6 @@ function prepareColdResidency(): Promise<void> {
 const coldResidencyDeps = {
   selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
   latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
-};
-const entityRemovalDeps: SceneEntityRemovalDeps = { hostsOtherEntities, tombstoneInstanceRecords };
-const entityTransformDeps: SceneEntityTransformDeps = {
-  originPreservesTriangleTopology, translateSceneModel, rotateSceneModelInstances, refreshTexturedBounds,
-  assertModelTranslation, assertModelYaw, yawEqual, bucketModelIndex, foldOccurrenceWorldBox, translateInstanceRecord,
 };
 
 /**
@@ -1350,6 +1340,21 @@ export class Scene {
    * world frame (Y-up). Modifies `positions` in place and marks
    * the affected bucket(s) for re-batch on the next call to
    * `rebuildPendingBatches`.
+   *
+   * Bounding boxes are cleared for the entity so the next bounds
+   * query recomputes from the new positions; raycast bounds will
+   * therefore lag by exactly one query, which is acceptable for
+   * the drag-end → fresh-pick interaction the gizmo drives.
+   *
+   * Returns `true` when at least one mesh was modified. Used by
+   * the viewer's `translateEntity` action to keep the rendered
+   * mesh in sync with the IFC coords mutation.
+   *
+   * Color-merged meshes (shared by many entities via per-vertex
+   * `entityIds`) cannot be translated for a single entity without
+   * walking the entityIds array vertex by vertex; this helper
+   * skips them and returns `false` so the caller can fall back
+   * to a full reload if needed.
    */
   translateMeshesForEntity(expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
     return translateMeshesForEntityIn(this.entityTransformHost(), expressId, delta, beforeWrite);
@@ -1357,7 +1362,20 @@ export class Scene {
 
   /**
    * Translate every GPU-instanced occurrence of `expressId` by `delta` in the
-   * renderer world frame. Returns `true` when at least one occurrence moved.
+   * renderer world frame. Instanced occurrences live in the per-template instance
+   * buffers (NOT meshDataMap), so the flat translate path can't reach them — this
+   * is what keeps repeated geometry (e.g. windows / mullions emitted via
+   * IfcMappedItem) lifting with its storey in Exploded mode (#1289).
+   *
+   * Mutates BOTH halves so every consumer stays consistent:
+   *   - the CPU instance record (so getInstancedMeshDataPieces / bounds / raycast
+   *     / measure / section / export see the new position), and
+   *   - the GPU instance buffer (so the occurrence renders at the new position).
+   * The cached world AABB is shifted by the same delta — every occurrence of the
+   * entity moves identically, so a recompute is unnecessary.
+   *
+   * Returns `true` when at least one occurrence moved. No-op (returns false) for
+   * a non-instanced id or a zero delta.
    */
   translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean {
     return translateInstancedEntityIn(this.entityTransformHost(), expressId, delta);
@@ -1370,7 +1388,12 @@ export class Scene {
     recomputeInstancedBoundsIn(this.entityTransformHost(), expressId);
   }
 
-  /** Drop the per-entity selection-highlight meshes for `expressId` so the highlight is rebuilt on the next render. */
+  /** Drop the per-entity selection-highlight meshes for `expressId` (frozen
+   *  copies in `this.meshes`) + free their GPU buffers, so the highlight is
+   *  rebuilt from the entity's current geometry on the next render. Used after a
+   *  translate or removal, which mutate the underlying geometry but don't touch
+   *  these standalone highlight meshes. A pooled merge holding the entity (#9835)
+   *  is a frozen copy of it too, so it goes whole and is rebuilt the same way. */
   evictHighlightMeshes(expressId: number, hydratedOnly = false): void {
     evictHighlightMeshesIn(this, expressId, hydratedOnly);
   }
@@ -1381,7 +1404,10 @@ export class Scene {
     return setModelTranslationIn(this.entityTransformHost(), modelIndex, translation);
   }
 
-  /** Absolute workspace yaw, renderer Y-up radians about `(pivot[0], *, pivot[2])` (#4890); `angle === 0` clears it. */
+  /** Absolute workspace yaw, renderer Y-up radians about the render-frame
+   *  pivot `(pivot[0], *, pivot[2])` — the GPU-instanced half of a whole-model
+   *  rotation (#4890); `angle === 0` clears it. Flat/authored/batched geometry
+   *  is rotated by the viewer's bake, not here. */
   getModelRotation(modelIndex: number): ModelYaw | null { return this.modelTranslations.getYaw(modelIndex); }
   setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
     return setModelRotationIn(this.entityTransformHost(), modelIndex, angle, pivot);
@@ -1394,7 +1420,18 @@ export class Scene {
 
   /**
    * Rotate every flat mesh for `expressId` by `angleRad` about the renderer
-   * vertical (+Y) axis through `pivot` (renderer world, Y-up).
+   * vertical (+Y) axis through `pivot` (renderer world, Y-up). This is the Y-up
+   * image of an IFC yaw about the storey-up Z axis. Modifies `positions` and
+   * `normals` in place and marks the affected bucket(s) for re-batch.
+   *
+   * Positions may live in a per-element local frame (`MeshData.origin`, world =
+   * origin + position), so the pivot is folded into each mesh's local frame
+   * before rotating; normals are direction vectors and rotate as-is.
+   *
+   * Same colour-merge caveat as `translateFlatMeshesForEntity` (skips meshes
+   * whose vertices belong to more than this entity). GPU-instanced occurrences
+   * are not rotated (the collab edit path only rotates flat/authored meshes).
+   * Returns true when a mesh was modified.
    */
   rotateMeshesForEntity(expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
     return rotateMeshesForEntityIn(this.entityTransformHost(), expressId, angleRad, pivot, beforeWrite);
@@ -1405,13 +1442,15 @@ export class Scene {
     return rotateMeshesForEntitiesIn(this.entityTransformHost(), updates, beforeWrite);
   }
 
+  private _entityRemovalHost?: SceneEntityRemovalHost;
+  private _entityTransformHost?: SceneEntityTransformHost;
+
   private entityRemovalHost(): SceneEntityRemovalHost {
-    return Scene.removalHostFor(this);
+    return (this._entityRemovalHost ??= Scene.removalHostFor(this));
   }
 
   private static removalHostFor(owner: Scene): SceneEntityRemovalHost {
     return {
-      deps: entityRemovalDeps,
       get compact() { return owner.compact; }, get triangleCounts() { return owner.triangleCounts; },
       get appearanceController() { return owner.appearanceController; }, get modelTranslations() { return owner.modelTranslations; },
       get meshDataMap() { return owner.meshDataMap; }, get boundingBoxes() { return owner.boundingBoxes; },
@@ -1426,19 +1465,17 @@ export class Scene {
       releaseTexturedMeshTexture: (mesh) => owner.releaseTexturedMeshTexture(mesh), removeGpuEntity: (id) => owner.removeGpuEntity(id),
       writeInstanceFlags: (device, id, selected, hidden) => owner.writeInstanceFlags(device, id, selected, hidden),
       bumpTemplateSelectedCount: (id, delta) => owner.bumpTemplateSelectedCount(id, delta),
-      removeMeshesWhere: (remove) => owner.removeMeshesWhere(remove),
       evictHighlightMeshes: (id, hydratedOnly) => owner.evictHighlightMeshes(id, hydratedOnly),
       removeMeshesForEntity: (id) => owner.removeMeshesForEntity(id),
     };
   }
 
   private entityTransformHost(): SceneEntityTransformHost {
-    return Scene.transformHostFor(this);
+    return (this._entityTransformHost ??= Scene.transformHostFor(this));
   }
 
   private static transformHostFor(owner: Scene): SceneEntityTransformHost {
     return {
-      deps: entityTransformDeps,
       get compact() { return owner.compact; }, get appearanceController() { return owner.appearanceController; },
       get gpuBatches() { return owner.gpuBatches; }, get modelTranslations() { return owner.modelTranslations; },
       get meshDataBucket() { return owner.meshDataBucket; }, get spatialChunking() { return owner.spatialChunking; },

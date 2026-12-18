@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/scene-model-placement.ts
++++ b/packages/renderer/src/scene-model-placement.ts
+@@ -43,7 +43,7 @@
+   for (const bucket of host.buckets.values()) {
+     if (!bucket.frameOrigin || bucketModelIndex(bucket.key) !== modelIndex) continue;
+     const [x, y, z] = bucket.frameOrigin;
+-    bucket.frameOrigin = [x, y, z];
++    bucket.frameOrigin = [x + delta[0], y + delta[1], z + delta[2]];
+   }
+   host.streamWork.forgetVerdicts();
+ }

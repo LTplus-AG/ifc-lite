@@ -230,6 +230,7 @@ import type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import {
     awaitRendererReady, createDefaultDepthProbe, createDefaultRenderPipeline, markRendererReady,
     rejectRendererReadyWaiters, runRendererInitOnce, scheduleRendererInit, subscribeRendererDeviceLost,
+    type DeviceLostInfo, type ReadyWaiter, type RendererLifecycleHost,
 } from './renderer-init-lifecycle.js';
 import type { DeviationDistances } from './deviation/deviation-statistics.js';
 export type { DeviationAssetRange, DeviationAssetSummary, DeviationAsyncOptions, DeviationDistances, DeviationHistogram, DeviationHistogramRange, DeviationStatistics, DeviationStatisticsOptions, DeviationToleranceShare } from './deviation/deviation-statistics.js';
@@ -328,7 +329,7 @@ export class Renderer {
      * land in the middle of the init that is about to set it.
      */
     private ready = false;
-    private readyWaiters: Array<{ resolve: () => void; reject: (reason: Error) => void }> = [];
+    private readyWaiters: ReadyWaiter[] = [];
 
     /**
      * Set by the public `destroy()`, cleared synchronously by `init()`. It is
@@ -414,8 +415,8 @@ export class Renderer {
      */
     private deviceLostGeneration: number | null = null;
     /** Retained so a listener registered AFTER the loss still learns of it. */
-    private deviceLostInfo: { message: string; reason: string } | null = null;
-    private deviceLostListeners = new Set<(info: { message: string; reason: string }) => void>();
+    private deviceLostInfo: DeviceLostInfo | null = null;
+    private deviceLostListeners = new Set<(info: DeviceLostInfo) => void>();
     private deviceLossSequence = 0;
     private readonly recovery = {
         inFlight: null as Promise<DeviceRecoveryResult> | null, lostReferenceImages: false, quantizedBatchesRequested: false, omissions: new Set<DeviceRecoveryOmission>(), pointCloudOptions: null as PointCloudRenderOptions | null, replacementLostInfo: null as { message: string; reason: string } | null, releasedRebuild: null as ReleasedSceneRebuild | null, initStartedGeneration: 0,
@@ -557,7 +558,7 @@ export class Renderer {
     private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
     private _sectionFrameInput: SectionFrameInput | null = null;
     private readonly gpuTessellation: RendererGpuTessellation;
-    private readonly _recoveryHost: RendererRecoveryHost;
+    private readonly _recoveryHost: RendererLifecycleHost;
     private readonly _pointCloudStreamHost: PointCloudStreamHost;
     constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
         this.rasterHdr = rasterHdr; this.gpuTessellation = new RendererGpuTessellation(gpuTessellation);
@@ -572,7 +573,7 @@ export class Renderer {
         this._pointCloudStreamHost = Renderer.createPointCloudStreamHost(this);
     }
 
-    private static createRecoveryHost(owner: Renderer): RendererRecoveryHost {
+    private static createRecoveryHost(owner: Renderer): RendererLifecycleHost {
         return {
             get device() { return owner.device; },
             set device(value) { owner.device = value; },
@@ -599,6 +600,10 @@ export class Renderer {
             set deviceLossSequence(value) { owner.deviceLossSequence = value; },
             get deviceLostInfo() { return owner.deviceLostInfo; },
             set deviceLostInfo(value) { owner.deviceLostInfo = value; },
+            get readyWaiters() { return owner.readyWaiters; },
+            set readyWaiters(value) { owner.readyWaiters = value; },
+            get deviceLostListeners() { return owner.deviceLostListeners; },
+            observeCanvasCssSize: () => owner.canvasCssSize.observe(),
             getExternalTileLayer: () => owner.getExternalTileLayer(),
             setPointCloudOptions: (opts) => owner.setPointCloudOptions(opts),
             rejectReadyWaiters: (error) => owner.rejectReadyWaiters(error),
@@ -652,16 +657,7 @@ export class Renderer {
      * rather than adding a second, differently-shaped rule.
      */
     async init(): Promise<void> {
-        return scheduleRendererInit({
-            bumpInitGeneration: () => ++this.initGeneration,
-            setReady: (r) => { this.ready = r; },
-            setQuantizedBatches: (e) => this.scene.setQuantizedBatches(e),
-            setDestroyed: (d) => { this.destroyed = d; },
-            observeCanvasCssSize: () => this.canvasCssSize.observe(),
-            getInitChain: () => this.initChain,
-            setInitChain: (c) => { this.initChain = c; },
-            initOnce: (generation) => this.initOnce(generation),
-        });
+        return scheduleRendererInit(this._recoveryHost);
     }
 
     private initOnce(
@@ -698,38 +694,67 @@ export class Renderer {
         }, generation, options);
     }
 
-    private readinessHost() {
-        return {
-            getInitGeneration: () => this.initGeneration,
-            isDeviceLost: () => this.deviceLost,
-            getDeviceLostGeneration: () => this.deviceLostGeneration,
-            isReady: () => this.ready, setReady: (r: boolean) => { this.ready = r; },
-            isDestroyed: () => this.destroyed,
-            getReadyWaiters: () => this.readyWaiters,
-            setReadyWaiters: (w: Array<{ resolve: () => void; reject: (error: Error) => void }>) => { this.readyWaiters = w; },
-        };
-    }
-
-    /** Resolves once `init()` finishes; rejects on `destroy()` (`RendererDestroyedError`) or device loss (`RendererDeviceLostError`). */
+    /**
+     * Resolves once `init()` has finished and the GPU device + point-cloud
+     * renderer are usable. Callers that may run before init completes — e.g.
+     * dropping a point cloud immediately after the viewport mounts, before
+     * the async WebGPU init resolves — should `await renderer.whenReady()`
+     * before `beginPointCloudStream`, which otherwise throws
+     * "Renderer not initialized".
+     *
+     * REJECTS (with an `Error` whose `name` is `RendererDestroyedError`) if
+     * `destroy()` runs while the caller is waiting, or if it already ran and no
+     * `init()` has been started since. It never resolves against a destroyed
+     * renderer — that is what this method exists to prevent — so the only
+     * alternative would be a promise that never settles, which suspends the
+     * caller's async frame permanently and takes everything the frame captured
+     * with it. The viewer reaches that state on an ordinary path: `Viewport`
+     * builds a NEW `Renderer` per mount and destroys the old one in its effect
+     * cleanup, so a `destroy()` there is FINAL for the instance a consumer
+     * captured — a point-cloud drop that straddles a layout swap or a
+     * StrictMode remount would otherwise hang mid-load, with no error, forever.
+     * Callers should handle the rejection as "the target went away", not as a
+     * load failure.
+     *
+     * It also REJECTS (`RendererDeviceLostError`) while the GPU device is lost.
+     * The device is what this method promises, and a lost one cannot serve the
+     * call the caller is waiting to make — `getGPUDevice()` returns null, so
+     * `beginPointCloudStream` throws "Renderer not initialized" the moment the
+     * wait resolves. The third outcome is the one `destroy()` already ruled out:
+     * parking a waiter that only a host-initiated `init()` could ever settle,
+     * and that the viewer's usual response to a loss (drop this renderer, build
+     * a new one) guarantees will never come. Unlike the destroyed case this is
+     * NOT final — a later `init()` on the same instance re-arms the wait
+     * synchronously, so "retry after re-init" is a contract callers can act on,
+     * which is why the two rejections carry different names.
+     */
     whenReady(): Promise<void> {
-        return awaitRendererReady(this.readinessHost());
+        return awaitRendererReady(this._recoveryHost);
     }
 
     private markReady(generation: number): void {
-        markRendererReady(this.readinessHost(), generation);
+        markRendererReady(this._recoveryHost, generation);
     }
 
     private rejectReadyWaiters(error: Error): void {
-        rejectRendererReadyWaiters(this.readinessHost(), error);
+        rejectRendererReadyWaiters(this._recoveryHost, error);
     }
 
-    /** Subscribe to GPU device loss outside owned teardown; replays an already-latched loss. Returns an unsubscribe function. */
-    onDeviceLost(listener: (info: { message: string; reason: string }) => void): () => void {
-        return subscribeRendererDeviceLost({
-            deviceLostListeners: this.deviceLostListeners,
-            isDeviceLost: () => this.deviceLost,
-            getDeviceLostInfo: () => this.deviceLostInfo,
-        }, listener);
+    /**
+     * Subscribe to GPU device loss outside owned teardown (including browser
+     * destruction, driver reset or VRAM exhaustion). Fired at most once per
+     * device. After it fires, `render()` is a no-op and the renderer reports
+     * itself un-ready (`isReady()` false, `whenReady()` rejecting with
+     * `RendererDeviceLostError`) until it is re-initialised, so the typical
+     * response is to dispose this renderer and reload the model. Returns an
+     * unsubscribe function.
+     *
+     * Camera and model state live on the CPU (JS) and survive device loss, so a
+     * reload restores the model at its current orientation — the loss is a GPU
+     * event, not a data loss.
+     */
+    onDeviceLost(listener: (info: DeviceLostInfo) => void): () => void {
+        return subscribeRendererDeviceLost(this._recoveryHost, listener);
     }
 
     /**
@@ -779,7 +804,7 @@ export class Renderer {
         });
     }
 
-    private handleDeviceLost(info: { message: string; reason: string }, options: { fromDevicePromise?: boolean } = {}): void {
+    private handleDeviceLost(info: DeviceLostInfo, options: { fromDevicePromise?: boolean } = {}): void {
         // Latched: only the current device's `device.lost` signal is a replacement loss; anything else is a duplicate report.
         if (this.deviceLost) { if (options.fromDevicePromise) { this.deviceLossSequence++; this.recovery.replacementLostInfo = info; } return; }
         this.deviceLossSequence++;

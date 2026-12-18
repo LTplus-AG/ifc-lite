@@ -1,13 +1,13 @@
 --- a/packages/renderer/src/renderer-init-lifecycle.ts
 +++ b/packages/renderer/src/renderer-init-lifecycle.ts
-@@ -169,6 +169,10 @@
-     await initializingDevice.init(host.canvas);
-     await codecPreload;
-
+@@ -194,6 +194,10 @@
+     // withholds the readiness PUBLICATION, not the allocation. Release the
+     // device we just brought up and stop here; a queued init will bring up
+     // its own.
 +    if (generation !== host.getInitGeneration()) {
 +        host.getDevice().destroy();
 +        return;
 +    }
 
      const device = host.getDevice();
-     const maxDim = device.getMaxTextureDimension();
+     // Size the buffer to the element's device pixels, the same sizing every

@@ -12,30 +12,33 @@ import {
     scheduleRendererInit,
     subscribeRendererDeviceLost,
     type DeviceLostInfo,
-    type ReadyWaiter,
+    type InitDeviceLike,
+    type InitPipelineLike,
     type RendererInitOnceHost,
     type RendererReadinessHost,
 } from './renderer-init-lifecycle.js';
 import { DEFAULT_OVERLAY_THEME } from './overlay-theme.js';
+import { RasterResolve } from './raster-resolve.js';
+
+type PinCanvas = { width: number; height: number };
+type PinHost = RendererInitOnceHost<PinCanvas, GPUDevice, InitDeviceLike<PinCanvas, GPUDevice>, InitPipelineLike, { destroy(): void }>;
 
 describe('renderer-init-lifecycle', () => {
     it('scheduleRendererInit revokes readiness synchronously and serializes concurrent calls across rejections', async () => {
         const events: string[] = [];
-        let generation = 0;
+        let releaseFirst!: () => void;
         let ready = true;
         let destroyed = true;
-        let quantized = true;
-        let initChain = Promise.resolve();
-        let releaseFirst!: () => void;
 
         const host = {
-            bumpInitGeneration: () => ++generation,
-            setReady: (r: boolean) => { ready = r; events.push(`ready:${r}`); },
-            setQuantizedBatches: (e: boolean) => { quantized = e; events.push(`quantized:${e}`); },
-            setDestroyed: (d: boolean) => { destroyed = d; events.push(`destroyed:${d}`); },
+            initGeneration: 0,
+            initChain: Promise.resolve(),
+            get ready() { return ready; },
+            set ready(r: boolean) { ready = r; events.push(`ready:${r}`); },
+            get destroyed() { return destroyed; },
+            set destroyed(d: boolean) { destroyed = d; events.push(`destroyed:${d}`); },
+            scene: { setQuantizedBatches: (e: boolean) => { events.push(`quantized:${e}`); } },
             observeCanvasCssSize: () => { events.push('observe'); },
-            getInitChain: () => initChain,
-            setInitChain: (c: Promise<void>) => { initChain = c; },
             initOnce: async (gen: number) => {
                 events.push(`initOnce:start:${gen}`);
                 if (gen === 1) {
@@ -50,7 +53,6 @@ describe('renderer-init-lifecycle', () => {
         const first = scheduleRendererInit(host);
         assert.equal(ready, false);
         assert.equal(destroyed, false);
-        assert.equal(quantized, false);
         assert.deepEqual(events, ['ready:false', 'quantized:false', 'destroyed:false', 'observe']);
 
         const second = scheduleRendererInit(host);
@@ -177,56 +179,146 @@ describe('renderer-init-lifecycle', () => {
         ]);
     });
 
-    it('awaitRendererReady, markRendererReady, and rejectRendererReadyWaiters enforce precedence and generation fencing', async () => {
-        let initGeneration = 1;
-        let deviceLost = false;
-        let deviceLostGeneration: number | null = null;
-        let ready = false;
-        let destroyed = false;
-        let waiters: ReadyWaiter[] = [];
+    /** A host whose every step succeeds, recording what the options and guards decide. */
+    function makePinHost(overrides: Partial<PinHost> = {}) {
+        const events: string[] = [];
+        const canvas = { width: 300, height: 150 };
+        const sizes: Array<[number, number]> = [];
+        const device = {
+            onDeviceLost: () => {},
+            init: async () => { events.push('device.init'); },
+            destroy: () => { events.push('device.destroy'); },
+            getMaxTextureDimension: () => 512,
+            getFormat: (): GPUTextureFormat => 'bgra8unorm',
+            getDevice: () => ({}) as GPUDevice,
+        };
+        const host: PinHost = {
+            canvas,
+            setInitStartedGeneration: () => {},
+            getInitGeneration: () => 1,
+            getPipeline: () => null,
+            setPipeline: () => {},
+            getParkedPipeline: () => null,
+            teardown: () => {},
+            setDeviceLost: (lost) => { events.push(`deviceLost:${lost}`); },
+            getDevice: () => device,
+            handleDeviceLost: () => {},
+            isRasterHdr: () => false,
+            loadRasterRuntime: async () => { throw new Error('unexpected hdr'); },
+            preloadGpuCodecRuntime: async () => { events.push('preloadCodec'); },
+            getMaxPixelRatio: () => 1,
+            measureDrawingBuffer: () => null,
+            setPixelRatio: () => {},
+            getRasterResolveOptions: () => ({ toneMapping: 'none', exposure: 1 }),
+            setRasterResolve: () => {},
+            getOverlayTheme: () => DEFAULT_OVERLAY_THEME,
+            resetPicker: () => {},
+            getDepthProbe: () => null,
+            setDepthProbe: () => {},
+            createPipeline: (_device, width, height) => {
+                events.push('createPipeline');
+                sizes.push([width, height]);
+                return { selectionColorUniform: { update: () => {} }, getSampleCount: () => 4 };
+            },
+            createDepthProbe: () => ({ destroy: () => {} }),
+            overlays: { init: () => {} },
+            referenceImages: { init: () => {} },
+            getDeviationComputer: () => null,
+            camera: { setAspect: () => {} },
+            pickingManager: { setPickerFactory: () => {}, setPointPickProvider: () => {} },
+            ensurePicker: () => null,
+            getPointCloudRenderer: () => null,
+            raycastEngine: { setPointCloudProvider: () => {} },
+            markReady: (generation) => { events.push(`markReady:${generation}`); },
+            ...overrides,
+        };
+        return { host, events, canvas, sizes };
+    }
 
+    it('clearDeviceLost:false keeps the loss latched while recovery rebuilds', async () => {
+        const kept = makePinHost();
+        await runRendererInitOnce(kept.host, 1, { clearDeviceLost: false });
+        assert.deepEqual(kept.events, ['preloadCodec', 'device.init', 'createPipeline', 'markReady:1']);
+
+        const cleared = makePinHost();
+        await runRendererInitOnce(cleared.host, 1);
+        assert.equal(cleared.events[0], 'deviceLost:false');
+    });
+
+    it('publishReady:false builds the stack but leaves publication to the caller', async () => {
+        const { host, events } = makePinHost();
+        await runRendererInitOnce(host, 1, { publishReady: false });
+        assert.deepEqual(events, ['deviceLost:false', 'preloadCodec', 'device.init', 'createPipeline']);
+    });
+
+    it('a generation superseded while the HDR runtime loads never touches the device', async () => {
+        let generation = 1;
+        const { host, events } = makePinHost({
+            getInitGeneration: () => generation,
+            isRasterHdr: () => true,
+            loadRasterRuntime: async () => {
+                generation = 2;
+                return { RasterResolve };
+            },
+        });
+        await runRendererInitOnce(host, 1);
+        assert.deepEqual(events, ['deviceLost:false']);
+    });
+
+    it('clamps both axes to the max texture dimension, measured or not', async () => {
+        const measured = makePinHost({ measureDrawingBuffer: () => ({ width: 4096, height: 2048, pixelRatio: 2 }) });
+        await runRendererInitOnce(measured.host, 1);
+        assert.deepEqual(measured.sizes, [[512, 512]]);
+        assert.deepEqual(measured.canvas, { width: 512, height: 512 });
+
+        const unmeasured = makePinHost();
+        unmeasured.canvas.width = 4096;
+        await runRendererInitOnce(unmeasured.host, 1);
+        assert.deepEqual(unmeasured.sizes, [[512, 150]]);
+        assert.deepEqual(unmeasured.canvas, { width: 512, height: 150 });
+    });
+
+    it('awaitRendererReady, markRendererReady, and rejectRendererReadyWaiters enforce precedence and generation fencing', async () => {
         const host: RendererReadinessHost = {
-            getInitGeneration: () => initGeneration,
-            isDeviceLost: () => deviceLost,
-            getDeviceLostGeneration: () => deviceLostGeneration,
-            isReady: () => ready,
-            setReady: (r) => { ready = r; },
-            isDestroyed: () => destroyed,
-            getReadyWaiters: () => waiters,
-            setReadyWaiters: (w) => { waiters = w; },
+            initGeneration: 1,
+            deviceLost: false,
+            deviceLostGeneration: null,
+            ready: false,
+            destroyed: false,
+            readyWaiters: [],
         };
 
         const p1 = awaitRendererReady(host);
-        assert.equal(waiters.length, 1);
+        assert.equal(host.readyWaiters.length, 1);
 
         // Stale generation must not publish readiness or flush waiters.
         markRendererReady(host, 0);
-        assert.equal(ready, false);
-        assert.equal(waiters.length, 1);
+        assert.equal(host.ready, false);
+        assert.equal(host.readyWaiters.length, 1);
 
         // Matching generation publishes readiness and flushes waiters.
         markRendererReady(host, 1);
-        assert.equal(ready, true);
-        assert.equal(waiters.length, 0);
+        assert.equal(host.ready, true);
+        assert.equal(host.readyWaiters.length, 0);
         await p1;
         await awaitRendererReady(host);
 
         // Device loss on the current generation beats ready=true.
-        deviceLost = true;
-        deviceLostGeneration = 1;
+        host.deviceLost = true;
+        host.deviceLostGeneration = 1;
         await assert.rejects(awaitRendererReady(host), (err: Error) => err.name === 'RendererDeviceLostError');
 
         // Destroyed rejects when not ready and not lost.
-        deviceLost = false;
-        ready = false;
-        destroyed = true;
+        host.deviceLost = false;
+        host.ready = false;
+        host.destroyed = true;
         await assert.rejects(awaitRendererReady(host), (err: Error) => err.name === 'RendererDestroyedError');
 
         // Parked waiters reject and clear on rejectRendererReadyWaiters.
-        destroyed = false;
+        host.destroyed = false;
         const p2 = awaitRendererReady(host);
         rejectRendererReadyWaiters(host, new Error('aborted'));
-        assert.equal(waiters.length, 0);
+        assert.equal(host.readyWaiters.length, 0);
         await assert.rejects(p2, /aborted/);
     });
 
@@ -237,8 +329,8 @@ describe('renderer-init-lifecycle', () => {
 
         const host = {
             deviceLostListeners: listeners,
-            isDeviceLost: () => true,
-            getDeviceLostInfo: () => info,
+            deviceLost: true,
+            deviceLostInfo: info,
         };
 
         const unsub = subscribeRendererDeviceLost(host, (i) => { received.push(i); });

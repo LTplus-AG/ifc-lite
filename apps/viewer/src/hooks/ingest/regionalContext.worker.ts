@@ -31,6 +31,13 @@ scope.onmessage = async ({ data }): Promise<void> => {
       scope.postMessage({ ok: true, name: 'copernicus-pilot.context.glb', bytes: buffer }, [buffer]);
       return;
     }
+    if ('layer' in data) {
+      const { decodeRegionalArea } = await import('./regionalAreaDecode');
+      const snapshot = await decodeRegionalArea(data);
+      const buffer = (await encodeContextSnapshotGlb(snapshot)).slice().buffer;
+      scope.postMessage({ ok: true, name: `${data.provider}-${data.layer}.context.glb`, bytes: buffer }, [buffer]);
+      return;
+    }
     if (data.provider === '3dbag-area') {
       const snapshot = await decodeThreeDBagArea(data.bounds);
       const buffer = (await encodeContextSnapshotGlb(snapshot)).slice().buffer;

@@ -33,6 +33,8 @@ export function siteContextAttributionTexts(
   return texts;
 }
 
+const CC_BY_4 = 'CC BY 4.0';
+
 export function SiteContextAttribution() {
   const { t } = useTranslation();
   const records = useViewerStore((s) => s.siteContextModels);
@@ -54,7 +56,7 @@ export function SiteContextAttribution() {
             <>
               <a className="pointer-events-auto underline" href="https://docs.3dbag.nl/en/copyright/" target="_blank" rel="noreferrer">{entry}</a>
               {' · '}
-              <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+              <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
             </>
           ) : entry}
         </Fragment>

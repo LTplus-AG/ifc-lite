@@ -14,7 +14,6 @@ import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
-  PLATEAU_ADAPTER_ID,
   THREE_D_BAG_AREA_ADAPTER_ID,
   validateThreeDBagAreaBounds,
   WORLDWIDE_CONTEXT_CATALOG,
@@ -27,7 +26,8 @@ import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
-import { modelPlacement } from './site-context-anchor';
+import { extractTerrainGroundGrid } from './terrain-ground-grid';
+import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
 
 export interface WorldwideContextPlanResult {
   lon: number;
@@ -35,25 +35,71 @@ export interface WorldwideContextPlanResult {
   crs: string;
   projectedCenter?: readonly [number, number];
   bounds: [number, number, number, number];
-  plan: ContextPlan;
-  threeDBagBounds: [number, number, number, number] | null;
+  verticalCrs: string | null;
+  placementKey: string;
+  layers: WorldwideLayer[];
 }
 
-const DEFAULT_ADAPTERS = [
-  'swiss-v1',
-  THREE_D_BAG_AREA_ADAPTER_ID,
-  PLATEAU_ADAPTER_ID,
-  GLOBAL_ELEVATION_ADAPTER_ID,
-  FOOTPRINT_PREVIEW_ADAPTER_ID,
-];
+type Dataset = ContextPlan['layers'][number]['patches'][number]['choices'][number];
+export interface WorldwideLayer {
+  kind: 'buildings' | 'terrain';
+  dataset: Dataset;
+  bounds: WorldwideContextPlanResult['bounds'];
+}
 
-const DEFAULT_CAPABILITIES = [
-  'cityjson-2.0',
-  'citygml-2.0',
-  '3dbag-rd-area',
-  'elevation-relay',
-  'footprint-service',
-];
+const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
+  'ahn4-dtm-05m-v1': { provider: 'ahn4-dtm', maxWidth: 250 },
+  'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
+  'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
+  'helsinki-v1': { provider: 'helsinki', maxWidth: 398 },
+  'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
+  [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
+};
+
+export function buildWorldwideLayerFile(
+  layer: WorldwideLayer,
+  crs: string,
+  massing: Parameters<typeof buildFootprintRequestFile>[2],
+  projectedCenter?: readonly [number, number] | null,
+): File {
+  if (layer.dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID) return buildElevationRequestFile(layer.bounds);
+  if (layer.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID) {
+    const groundGrid = extractTerrainGroundGrid(crs, undefined, projectedCenter);
+    if (!groundGrid?.verticalCrs) throw new Error('Load complete terrain in the project’s coordinate system before loading building massing.');
+    return buildFootprintRequestFile(layer.bounds, crs, massing, groundGrid);
+  }
+  const adapter = AREA_ADAPTERS[layer.dataset.adapterId];
+  if (!adapter) throw new Error('Unsupported context adapter');
+  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
+  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind });
+  return new File([payload], `${adapter.provider}.context.json`, { type: 'application/json' });
+}
+
+const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
+const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'elevation-relay', 'footprint-service',
+  'citygml-1.0', 'height-grid'];
+
+let ahnRelayProbe: { expires: number; result: Promise<boolean> } | undefined;
+function ahnRelayAvailable(cache?: CachedPlanEntry): Promise<boolean> {
+  if (!ahnRelayProbe || ahnRelayProbe.expires <= Date.now()) {
+    ahnRelayProbe = { expires: Date.now() + 60_000, result: fetch('/api/context/dutch-ahn', {
+      signal: AbortSignal.timeout(2000), credentials: 'omit', redirect: 'error',
+    }).then(async response => {
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) {
+        await response.body?.cancel();
+        return false;
+      }
+      const capabilities: unknown = await response.json();
+      return typeof capabilities === 'object' && capabilities !== null && 'capability' in capabilities
+        && capabilities.capability === 'dutch-ahn-relay' && 'revision' in capabilities && capabilities.revision === 1;
+    }).catch((error: unknown) => {
+      console.debug('[site-context] AHN relay capability unavailable:', error);
+      return false;
+    }) };
+  }
+  if (cache) cache.expires = ahnRelayProbe.expires;
+  return ahnRelayProbe.result;
+}
 
 /** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
 export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
@@ -72,11 +118,13 @@ export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number
 export async function resolveWorldwideContextPlan(
   modelId: string,
   radiusMetres = 500,
+  cache?: CachedPlanEntry,
 ): Promise<WorldwideContextPlanResult | null> {
-  const model = useViewerStore.getState().models.get(modelId);
+  const inputs = captureSiteContextAnchorInputs(modelId);
+  const model = inputs.models.get(modelId);
   if (!model) return null;
-  const { frame } = modelPlacement(model);
-  if (!frame?.spatialReference.horizontal?.id) return null;
+  const { own, frame } = modelPlacement(model);
+  if (!own?.spatialReference.horizontal?.id || !frame?.spatialReference.horizontal?.id) return null;
   const crs = frame.spatialReference.horizontal.id;
   const rendered = canonicalRendererPlacement(frame);
   const bounds = model.geometryResult?.coordinateInfo?.shiftedBounds;
@@ -103,38 +151,73 @@ export async function resolveWorldwideContextPlan(
   }
   if (Math.abs(lon) > 180 || lat < -80 || lat > 84) return null;
   const geoBounds = boundsAroundWgs84(lon, lat, radiusMetres);
-  const plan = planContext(
-    {
-      bounds: geoBounds,
-      layers: ['terrain', 'buildings'],
-      availableAdapters: DEFAULT_ADAPTERS,
-      availableCapabilities: frame.spatialReference.vertical?.id === 'EPSG:5709'
-        ? DEFAULT_CAPABILITIES : DEFAULT_CAPABILITIES.filter(capability => capability !== '3dbag-rd-area'),
-    },
-    WORLDWIDE_CONTEXT_CATALOG,
-  );
-  let threeDBagBounds: WorldwideContextPlanResult['threeDBagBounds'] = null;
-  const buildingPatches = plan.layers.find(layer => layer.kind === 'buildings')?.patches;
-  if (buildingPatches?.length && buildingPatches.every(patch => patch.choices[0]?.adapterId === THREE_D_BAG_AREA_ADAPTER_ID)) {
-    try {
-      const rd = crs === 'EPSG:28992' ? projected : await projectWgs84ToRd(lon, lat);
-      if (rd) {
-        // Centre the square to millimetre precision in the provider coordinate frame.
-        const [e, n] = rd.map(v => Math.round(v * 1000) / 1000);
-        const extent = [e - radiusMetres, n - radiusMetres, e + radiusMetres, n + radiusMetres];
-        validateThreeDBagAreaBounds(extent);
-        threeDBagBounds = extent;
+  const height = frame.spatialReference.vertical?.id;
+  const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
+  const capabilities = [...DEFAULT_CAPABILITIES];
+  const needsAhn = verticalCrs && radiusMetres * 2 <= AREA_ADAPTERS['ahn4-dtm-05m-v1'].maxWidth
+    && WORLDWIDE_CONTEXT_CATALOG.datasets.some(dataset => dataset.requiredCapabilities.includes('dutch-ahn-relay')
+      && dataset.frame.verticalCrs === verticalCrs
+      && dataset.coverage.bounds.some(([w, s, e, n]) => lon >= w && lat >= s && lon <= e && lat <= n));
+  if (needsAhn && await ahnRelayAvailable(cache)) capabilities.push('dutch-ahn-relay');
+  const plan = planContext({
+    bounds: geoBounds,
+    layers: ['terrain', 'buildings'],
+    availableAdapters: DEFAULT_ADAPTERS,
+    availableCapabilities: capabilities,
+  }, {
+    ...WORLDWIDE_CONTEXT_CATALOG,
+    datasets: WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset =>
+      dataset.health !== 'unavailable'
+      // Two absent datums cannot establish compatible heights, even for
+      // footprints that will ultimately be seated on a separate terrain grid.
+      && verticalCrs !== null
+      && (dataset.frame.verticalCrs === verticalCrs || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)
+      && !Object.values(dataset.rights).includes('deny')),
+  });
+  const layers: WorldwideLayer[] = [];
+  for (const { kind, patches } of plan.layers) {
+    if (kind !== 'terrain' && kind !== 'buildings') continue;
+    // Each load replaces a category. A single dataset must cover the request until
+    // the snapshot can combine patches without duplicate buildings or terrain.
+    const choices = patches[0]?.choices ?? [];
+    for (const dataset of choices) {
+      if (!patches.every(patch => patch.choices.some(choice =>
+        choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
+      try {
+        const extent = await layerBounds(dataset, crs, projected, geoBounds, radiusMetres);
+        if (!extent) continue;
+        layers.push({ kind, dataset, bounds: extent });
+        break;
+      } catch (error) {
+        console.warn('[site-context] Could not plan the provider extent:', error);
       }
-    } catch (error) {
-      console.warn('[site-context] Unable to plan an RD New building extent:', error);
     }
   }
-  return { lon, lat, crs, projectedCenter: [projected[0], projected[1]], bounds: geoBounds, plan, threeDBagBounds };
+  return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers }
+    : null;
 }
 
-async function projectWgs84ToRd(lon: number, lat: number) {
-  const target = await resolveProjectionId('EPSG:28992');
-  return target ? proj4('EPSG:4326', target, [lon, lat]) : null;
+async function layerBounds(
+  dataset: Dataset,
+  crs: string,
+  projected: readonly [number, number, number],
+  wgs84: WorldwideContextPlanResult['bounds'],
+  radius: number,
+): Promise<WorldwideContextPlanResult['bounds'] | null> {
+  const adapter = AREA_ADAPTERS[dataset.adapterId];
+  if (!adapter) return wgs84;
+  const target = dataset.frame.crs;
+  if (!target || dataset.frame.horizontalUnitToMetres !== 1 || radius * 2 > adapter.maxWidth) return null;
+  const sourceProjection = target === crs ? null : await resolveProjectionId(crs);
+  const targetProjection = target === crs ? null : await resolveProjectionId(target);
+  if (target !== crs && (!sourceProjection || !targetProjection)) return null;
+  const point = sourceProjection && targetProjection
+    ? proj4(sourceProjection, targetProjection, [projected[0], projected[1]])
+    : projected;
+  const [e, n] = point.map(value => Math.round(value * 1000) / 1000);
+  if (!Number.isFinite(e) || !Number.isFinite(n)) return null;
+  return [e - radius, n - radius, e + radius, n + radius];
 }
 
 export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {
@@ -155,7 +238,6 @@ export function buildElevationRequestFile(bounds: [number, number, number, numbe
 }
 
 export { extractTerrainGroundGrid } from './terrain-ground-grid';
-
 /** Build a canonical footprint preview descriptor File for `useIfcLoader.loadFile`. */
 export function buildFootprintRequestFile(
   bounds: [number, number, number, number],
@@ -176,6 +258,7 @@ export function buildFootprintRequestFile(
 }
 
 interface CachedPlanEntry {
+  expires: number;
   status: 'pending' | 'ready';
   value: WorldwideContextPlanResult | null;
   listeners: Set<() => void>;
@@ -194,14 +277,14 @@ function originFingerprint(modelId: string): { crs: string; verticalCrs: string;
   const opKey = op
     ? `${op.eastings},${op.northings},${op.orthogonalHeight},${op.xAxisAbscissa},${op.xAxisOrdinate},${op.scaleX ?? 1},${op.scaleY ?? 1},${op.scaleZ ?? 1}`
     : 'no-op';
-  const shift = frame?.coordinateInfo?.originShift;
-  const shiftKey = shift ? `${shift.x},${shift.y},${shift.z}` : '0,0,0';
-  return { crs, verticalCrs, originKey: `${opKey}|${shiftKey}` };
+  const shift = frame ? totalYupOffset(canonicalRendererPlacement(frame).coordinateInfo) : null;
+  const bounds = model.geometryResult?.coordinateInfo?.shiftedBounds;
+  const centreKey = bounds ? `${bounds.min.x + bounds.max.x},${bounds.min.y + bounds.max.y},${bounds.min.z + bounds.max.z}` : '';
+  return { crs, verticalCrs, originKey: `${opKey}|${shift ? `${shift.x},${shift.y},${shift.z}` : ''}|${centreKey}` };
 }
 
-function planKey(modelId: string, radiusMetres: number): string {
-  const { crs, verticalCrs, originKey } = originFingerprint(modelId);
-  return `${modelId}:${radiusMetres}:${crs}:${verticalCrs}:${originKey}`;
+export function worldwideContextPlanKey(modelId: string, radiusMetres: number): string {
+  return `${modelId}:${radiusMetres}:${JSON.stringify(originFingerprint(modelId))}:${captureSiteContextAnchorInputs(modelId).placement}`;
 }
 
 /** Clear cached worldwide context plans for one model or the whole session. */
@@ -219,7 +302,7 @@ export function clearWorldwideContextPlanCache(modelId?: string): void {
 registerSiteContextCleanup('plans', clearWorldwideContextPlanCache);
 
 function putPlanEntry(key: string, entry: CachedPlanEntry): void {
-  if (planCache.size >= MAX_PLAN_CACHE_ENTRIES) {
+  if (!planCache.has(key) && planCache.size >= MAX_PLAN_CACHE_ENTRIES) {
     const oldest = planCache.keys().next().value;
     if (oldest !== undefined) planCache.delete(oldest);
   }
@@ -229,23 +312,25 @@ function putPlanEntry(key: string, entry: CachedPlanEntry): void {
 export function getWorldwideContextPlanSnapshot(
   modelId: string,
   radiusMetres: number,
+  key = worldwideContextPlanKey(modelId, radiusMetres),
 ): WorldwideContextPlanResult | null {
-  return planCache.get(planKey(modelId, radiusMetres))?.value ?? null;
+  return planCache.get(key)?.value ?? null;
 }
 
 export function subscribeWorldwideContextPlan(
   modelId: string,
   radiusMetres: number,
   listener: () => void,
+  key = worldwideContextPlanKey(modelId, radiusMetres),
 ): () => void {
-  const key = planKey(modelId, radiusMetres);
   let entry = planCache.get(key);
-  if (!entry) {
-    entry = { status: 'pending', value: null, listeners: new Set() };
+  if (!entry || (entry.status === 'ready' && entry.expires <= Date.now())) {
+    entry = { expires: Infinity, status: 'pending', value: null, listeners: entry?.listeners ?? new Set() };
     putPlanEntry(key, entry);
     const current = entry;
-    void resolveWorldwideContextPlan(modelId, radiusMetres).then(
+    void resolveWorldwideContextPlan(modelId, radiusMetres, current).then(
       (result) => {
+        if (planCache.get(key) !== current) return;
         if (result === null) {
           // Do not permanently cache null results so placement/network retries succeed.
           planCache.delete(key);
@@ -256,6 +341,7 @@ export function subscribeWorldwideContextPlan(
         for (const fn of current.listeners) fn();
       },
       () => {
+        if (planCache.get(key) !== current) return;
         planCache.delete(key);
         for (const fn of current.listeners) fn();
       },

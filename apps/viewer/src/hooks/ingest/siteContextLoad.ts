@@ -30,6 +30,7 @@ import { toast } from '@/components/ui/toast';
 import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTelemetry.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { sourceArrayBuffer } from './sourceBuffers.js';
+import { removeFederatedModel } from './federationRemove.js';
 import { siteContextHeightRefusal } from './ifcGeorefAssumptions.js';
 import { applyInitialHiddenState } from './initialHiddenState.js';
 import { siteContextViewerModel, siteContextModelName, terrainPlanBox } from '@/lib/site-context/site-context-model';
@@ -37,6 +38,7 @@ import { parcelDisplayWidth } from '@/lib/site-context/parcel-outline';
 import { siteContextFileName } from '@/lib/site-context/site-context-glb';
 import { reserveContextSnapshot, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
 import { readViewerContext, encodeViewerCategory, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
+import { markWorldwideSubject } from '@/lib/site-context/worldwide-context-subject';
 import { siteContextPlacementReference } from '@/lib/site-context/site-context-anchor';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
 import type { SiteContextArrival } from '../modelLoadOptions.js';
@@ -167,6 +169,10 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     if (!anchor && useViewerStore.getState().models.size > (options.targetKind === 'federated' ? 0 : 1)) {
       toast.info('No loaded model is georeferenced, so the site context is shown in its own frame, not around a model.');
     }
+    if (doc.snapshot && options.arrival?.wholeCategory && plan.here.kind === 'buildings') {
+      await markWorldwideSubject(doc.snapshot, plan.here, options.arrival.anchorModelId);
+      if (isStale()) return;
+    }
     // A file holding one category keeps its own bytes as the store's source; a
     // split file gives each model the single-category GLB it was loaded from.
     const own = doc.layers.length === 1 && !options.encodeCategorySource ? source : (await encodeViewerCategory(doc, plan.here)).slice().buffer;
@@ -193,8 +199,15 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       loadPath: 'site-context', spatialReference: payload.spatialReference,
     });
     if (isStale()) return;
-    adopted = true;
     const state = useViewerStore.getState();
+    const alignment = state.models.get(options.modelId)?.federationAlignmentStatus;
+    if (options.arrival?.wholeCategory && alignment !== 'same-crs' && alignment !== 'reprojected' && alignment !== 'identity') {
+      removeFederatedModel(options.modelId);
+      options.onError('site-context-placement', 'Could not place this source in the project’s coordinate frame.');
+      settleLoadUi();
+      return;
+    }
+    adopted = true;
     state.updateModel(options.modelId, { sourceFile: categoryFile, fileSize: own.byteLength });
     if (state.models.get(options.modelId)?.name === options.fileName) state.updateModel(options.modelId, { name: siteContextModelName(plan.here.kind) });
     const record = state.models.get(options.modelId);

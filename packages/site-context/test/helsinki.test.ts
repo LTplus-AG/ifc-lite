@@ -53,9 +53,9 @@ it('keeps the discovery fallback when the Helsinki tile capability is absent', (
   const plan = planContext({
     bounds: [24.984, 60.144, 24.986, 60.146], layers: ['buildings', 'terrain'],
     availableAdapters: ['helsinki-v1', ...WORLDWIDE_CONTEXT_CATALOG.datasets.map(dataset => dataset.adapterId)],
-    availableCapabilities: WORLDWIDE_CONTEXT_CATALOG.datasets.flatMap(dataset => dataset.requiredCapabilities),
+    availableCapabilities: ['elevation-relay', 'footprint-service'],
     preferredDatasetIds: ['helsinki/elevation-model'],
-  }, { ...HELSINKI_CONTEXT_CATALOG, datasets: [...HELSINKI_CONTEXT_CATALOG.datasets, ...WORLDWIDE_CONTEXT_CATALOG.datasets] });
+  }, WORLDWIDE_CONTEXT_CATALOG);
   expect(plan.layers.find(layer => layer.kind === 'terrain')?.patches[0].choices[0].datasetId).toBe('elevation-model');
   const buildings = plan.layers.find(layer => layer.kind === 'buildings')?.patches.flatMap(patch => patch.choices);
   expect(buildings?.length).toBeGreaterThan(0);

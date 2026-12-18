@@ -28,7 +28,7 @@ function descriptor(layer: 'buildings' | 'terrain', datasetId: string, title: st
     policyId: 'etalab-open-licence-2.0',
     rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },
     endpoint: { urls: [url], hosts: ['data.geopf.fr'], credentialScope: null },
-    quality: { geometry: layer === 'buildings' ? 'footprint-and-gutter-height-volume' : 'bare-earth-elevation-grid',
+    quality: { geometry: layer === 'buildings' ? 'Building footprints with gutter heights' : 'Bare-earth elevation grid',
       placement: 'declared', acquiredOn: null },
     priority: 0, expectedWork: layer === 'buildings' ? 12 : 1,
   };

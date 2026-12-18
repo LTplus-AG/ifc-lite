@@ -765,3 +765,19 @@ revalidated bodies. Browser end-to-end timing was outside this run.
 ## Vienna municipal context
 
 The [Vienna provider guide](../../docs/guide/site-context-vienna.md) documents the LoD2.1 and DGM adapters, the native M34 and Wiener Null frame, tested survey controls, asset budgets and browser transport requirements.
+
+### Current Dutch building footprints
+
+`readDutchBagFootprints({ bounds, coveredParentIds, signal, fetch })` queries
+Kadaster via PDOK in RD New using the same bounds as the 3DBAG area reader.
+Supply full BAG IDs for parents with drawable LoD2.2 geometry. The supplemental
+records preserve closed Polygon and MultiPolygon rings, including holes, for
+in-use footprint-only buildings. Elevations are unknown. Coverage in this
+receipt describes the in-use footprint query. It leaves 3DBAG coverage and
+geometry diagnostics intact.
+
+The reader allows eight 250-record pages, 4 MiB of decoded response body,
+120,000 ring positions and 12 seconds for the query. Browser requests respect
+publisher HTTP freshness. The adapter adds no persistent or cross-query cache.
+Kadaster BAG via PDOK is marked Public Domain Mark 1.0. Carry the returned
+source descriptor into the viewer's footprint display and attribution.

@@ -28,7 +28,7 @@ export const THREE_D_BAG_CONTEXT_CATALOG: ContextCatalog = {
     frame: { crs: 'EPSG:28992', verticalCrs: 'EPSG:5709', horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
     attribution: [THREE_D_BAG_ATTRIBUTION], policyId: '3dbag-cc-by-4.0', rights: THREE_D_BAG_RIGHTS,
     endpoint: { urls: ['https://api.3dbag.nl/collections/pand/items/'], hosts: ['api.3dbag.nl'], credentialScope: null },
-    quality: { geometry: 'Building/BuildingPart source LoD2.2', placement: 'declared', acquiredOn: null }, priority: 0, expectedWork: 1,
+    quality: { geometry: 'LoD2.2 building solids', placement: 'declared', acquiredOn: null }, priority: 0, expectedWork: 1,
   }, {
     providerId: '3dbag', datasetId: THREE_D_BAG_AREA_ATTRIBUTION.datasetId, adapterId: THREE_D_BAG_AREA_ADAPTER_ID, adapterRevision: '2', sourceRevision: 'live-api', release: null,
     layers: ['buildings'], coverage: { bounds: [[3.2, 50.7, 7.3, 53.7]], confidence: 'hint' }, status: 'experimental', health: 'unknown',
@@ -36,7 +36,7 @@ export const THREE_D_BAG_CONTEXT_CATALOG: ContextCatalog = {
     frame: { crs: 'EPSG:28992', verticalCrs: 'EPSG:5709', horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
     attribution: [THREE_D_BAG_AREA_ATTRIBUTION], policyId: '3dbag-cc-by-4.0', rights: THREE_D_BAG_RIGHTS,
     endpoint: { urls: [THREE_D_BAG_ITEMS_URL], hosts: ['api.3dbag.nl'], credentialScope: null },
-    quality: { geometry: 'Building/BuildingPart source LoD2.2', placement: 'declared', acquiredOn: null }, priority: 0, expectedWork: 3,
+    quality: { geometry: 'LoD2.2 building solids', placement: 'declared', acquiredOn: null }, priority: 0, expectedWork: 3,
   }],
 };
 

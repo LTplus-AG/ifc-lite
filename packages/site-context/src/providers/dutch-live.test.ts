@@ -5,7 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DUTCH_CONTEXT_DATASETS, WORLDWIDE_CONTEXT_CATALOG, planContext, readDutchTerrain, readBgtContext } from '../index.js';
+import { WORLDWIDE_CONTEXT_CATALOG, planContext, readDutchTerrain, readBgtContext } from '../index.js';
 
 const west = { key: 'M_25GN1', bytes: 346218632, etag: '0x8DB16E24BC94A15', fixture: 'ahn-seam-west.tif' };
 const east = { key: 'M_25GN2', bytes: 305828970, etag: '0x8DB16E24BC94A16', fixture: 'ahn-seam-east.tif' };
@@ -69,12 +69,10 @@ describe('Dutch live provider and same-origin relay', () => {
 
   it('qualifies Dutch catalogue discovery and leaves the baseline selectable without the relay', () => {
     const bounds: [number, number, number, number] = [5.118, 52.089, 5.12, 52.091];
-    const datasets = [...DUTCH_CONTEXT_DATASETS, ...WORLDWIDE_CONTEXT_CATALOG.datasets];
-    const catalog = { schemaVersion: 1 as const, revision: 'Dutch tests', datasets };
     const availableAdapters = ['ahn4-dtm-05m-v1', 'copernicus-elevation-v1', 'bgt-context-v1'];
     const choose = (availableCapabilities: string[]) => planContext({
       bounds, layers: ['terrain'], availableAdapters, availableCapabilities,
-    }, catalog).layers[0].patches[0].choices.map(choice => choice.datasetId);
+    }, WORLDWIDE_CONTEXT_CATALOG).layers[0].patches[0].choices.map(choice => choice.datasetId);
     expect(choose(['dutch-ahn-relay', 'elevation-relay'])).toEqual(['ahn4-dtm-05m', 'copernicus-dsm-30m']);
     expect(choose(['elevation-relay'])).toEqual(['copernicus-dsm-30m']);
   });

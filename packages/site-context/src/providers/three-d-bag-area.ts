@@ -142,7 +142,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
   const bounds: BagBounds = [...options.bounds];
   const clipped = clippedBounds(bounds);
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]);
-  const budget: RequestBudget = { requests: 0, admittedBytes: 0, chargedBytes: 0, fetch: options.fetch ?? globalThis.fetch, signal };
+  const budget: RequestBudget = { requests: 0, admittedBytes: 0, chargedBytes: 0, fetch: options.fetch ?? globalThis.fetch.bind(globalThis), signal };
   const pending = clipped ? [windowQuery(clipped)] : [];
   const parents = new Map<string, string[]>();
   const objects = new Set<string>();
@@ -186,19 +186,15 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
         split = true;
         continue;
       }
-      const assembled = assembleAreaPage(receipt, parents, objects, window.parents);
-      if (metadataWork + assembled.metadataWork > AREA_METADATA_WORK_LIMIT) {
-        reasons.push(`3DBAG snapshot metadata work budget reached at ${label(window)}; that page and remaining work were omitted.`);
-        break;
-      }
+      const assembled = assembleAreaPage(receipt, parents, objects, window.parents, AREA_METADATA_WORK_LIMIT - metadataWork);
       if (assembledBytes + (assembled.bytes?.byteLength ?? 0) > MAX_BYTES
         || totalVertices + assembled.vertices.length > MAX_VERTICES || totalIndices + assembled.indices > MAX_BOUNDARY_INDICES
         || objects.size + assembled.objects.size > MAX_OBJECTS) {
         reasons.push(`3DBAG area geometry budget reached at ${label(window)}; that page and remaining work were omitted.`);
         break;
       }
-      accepted += 1;
-      window.pages += 1;
+      if (!assembled.omittedForMetadata || assembled.bytes) accepted += 1;
+      if (!assembled.omittedForMetadata || assembled.bytes) window.pages += 1;
       window.matches.add(receipt.matched);
       for (const parent of assembled.observed) window.parents.add(parent);
       for (const [id, keys] of assembled.parents) parents.set(id, keys);
@@ -214,6 +210,10 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
         pages.push(assembled.bytes);
         transforms.push(assembled.transform);
         assembledBytes += assembled.bytes.byteLength;
+      }
+      if (assembled.omittedForMetadata) {
+        reasons.push(`3DBAG snapshot metadata work budget reached at ${label(window)}; ${assembled.omittedForMetadata} parent groups and any remaining pages were omitted.`);
+        break;
       }
       if (next) {
         window.url = next;

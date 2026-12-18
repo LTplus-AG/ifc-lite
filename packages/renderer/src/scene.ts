@@ -27,7 +27,6 @@ import type { CompactSceneStats, SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
 import { materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
-import { flushQueuedMeshes } from './scene-flush.js';
 import { KeyedInstancing } from './scene-keyed-instancing.js';
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
 import { AppearanceBuckets } from './scene-appearance-buckets.js';
@@ -47,7 +46,7 @@ import { BATCH_CONSTANTS } from './constants.js';
 import type { BoundingBox, RaycastHit } from './scene-raycaster.js';
 import type { RectangleRteFrame } from './scene-rect-select.js';
 import { raycastScene, selectSceneRect } from './scene-selection.js';
-import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
+import { splitMeshDataForBufferLimit, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
@@ -107,7 +106,12 @@ import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
 import { finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
-import { StreamingFragmentPieces, groupStreamingPieces } from './scene-fragment-pieces.js';
+import { StreamingFragmentPieces } from './scene-fragment-pieces.js';
+import {
+  createStreamingFragmentsInScene, flushPendingInScene, getAllMeshDataExpressIdsInScene,
+  getEntityBoundingBoxInScene, getSceneBounds, queueMeshesInScene,
+  type SceneQueueAndBoundsBridge,
+} from './scene-queue-and-bounds.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import {
   dropAllPartialCaches as dropAllPartialCachesIn,
@@ -131,12 +135,6 @@ import {
  */
 export type { InstancedTemplateGPU } from './scene-instance-types.js';
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
-import {
-  createStreamingFragmentsInScene, flushPendingInScene, getAllMeshDataExpressIdsInScene,
-  getEntityBoundingBoxInScene, getSceneBounds, queueMeshesInScene,
-  type SceneQueueAndBoundsBridge,
-} from './scene-queue-and-bounds.js';
-const sceneQueueAndBoundsBridges = new WeakMap<Scene, SceneQueueAndBoundsBridge>();
 export { computeFlushChunkEnd } from './scene-flush.js';
 const sceneCodecDevices = new WeakMap<Scene, GPUDevice>(), freeSceneCodec = (s: Scene, d = sceneCodecDevices.get(s)): void => { gpuCodec?.free(d); };
 /** Package-internal `Scene` host fields/methods exposed to sibling modules; omitted from public `ReleasedSceneRebuildContext`. */
@@ -1220,63 +1218,92 @@ export class Scene {
    * Instant (no GPU work) — safe to call from React effects.
    * The animation loop calls flushPending() each frame to drain the queue.
    */
-  private queueAndBoundsBridge(): SceneQueueAndBoundsBridge {
-    let bridge = sceneQueueAndBoundsBridges.get(this);
-    if (!bridge) {
-      const readGpuBatches = () => this.gpuBatches;
-      bridge = {
-        markGeometryChanged: () => { this.geometryChanges.changed(); },
-        splitMeshDataForBufferLimit: (meshDataArray, maxBufferSize) => this.splitMeshDataForBufferLimit(meshDataArray, maxBufferSize),
-        sharedFrame: (modelIndex, meshes) => this.sharedFrame(modelIndex, meshes),
-        get gpuBatches() { return readGpuBatches(); },
-        deps: {
-          flushQueuedMeshes,
-          groupStreamingPieces,
-          unionOfBoxes,
-          worldAabbOfPieceLists,
-          maxIndicesPerAppend: Scene.STREAMING_FRAGMENT_MAX_INDICES,
-        },
-      };
-      sceneQueueAndBoundsBridges.set(this, bridge);
-    }
-    return bridge;
+  queueMeshes(meshes: MeshData[]): void {
+    queueMeshesInScene(this, Scene.queueAndBoundsBridge, meshes);
   }
 
-  queueMeshes(meshes: MeshData[]): void {
-    queueMeshesInScene(this, this.queueAndBoundsBridge(), meshes);
-  }
+  private static readonly queueAndBoundsBridge: SceneQueueAndBoundsBridge = {
+    markGeometryChanged: (s) => { s.geometryChanges.changed(); },
+    splitMeshDataForBufferLimit: (s, meshDataArray, maxBufferSize) => s.splitMeshDataForBufferLimit(meshDataArray, maxBufferSize),
+    sharedFrame: (s, modelIndex, meshes) => s.sharedFrame(modelIndex, meshes),
+    gpuBatches: (s) => s.gpuBatches,
+    maxIndicesPerAppend: () => Scene.STREAMING_FRAGMENT_MAX_INDICES,
+  };
 
   /** True if the mesh queue has pending work. */
-  hasQueuedMeshes(): boolean { return this.compact?.hasQueued === true || this.meshQueueReadIndex < this.meshQueue.length; }
+  hasQueuedMeshes(): boolean {
+    return this.compact?.hasQueued === true || this.meshQueueReadIndex < this.meshQueue.length;
+  }
 
-  /** True while GPU fragments or retained streamed buckets await finalization. */
-  hasStreamingFragments(): boolean { return this.streamingFragments.length > 0 || this.streamedBucketKeys.size > 0 || this.compact?.unsettled === true; }
+  /** True while GPU fragments or retained streamed buckets await finalization.
+   * Recovery retires old-device fragments without retiring their CPU owner. */
+  hasStreamingFragments(): boolean {
+    return this.streamingFragments.length > 0 || this.streamedBucketKeys.size > 0 || this.compact?.unsettled === true; // pages are trimmed at finalize
+  }
 
-  /** True while a finalize rebuild (sync or time-sliced) is mid-flight. */
-  isFinalizeInProgress(): boolean { return this.finalizeInProgress; }
+  /** True while a finalize rebuild (sync or time-sliced) is mid-flight —
+   *  the fragment list is already cleared then, so settle-sensitive callers
+   *  must check BOTH this and hasStreamingFragments(). */
+  isFinalizeInProgress(): boolean {
+    return this.finalizeInProgress;
+  }
 
-  /** True when streaming runs in ephemeral mode (huge files). */
-  isEphemeralStreaming(): boolean { return this.ephemeralStreamingMode; }
+  /** True when streaming runs in ephemeral mode (huge files) — fragments render
+   *  directly from GPU and geometry is NOT retained for re-batch, so callers
+   *  must NOT finalize (there's nothing to rebuild the batches from). */
+  isEphemeralStreaming(): boolean {
+    return this.ephemeralStreamingMode;
+  }
 
   setEphemeralStreamingMode(enabled: boolean): void {
-    if (enabled) this.compact?.demote();
+    if (enabled) this.compact?.demote(); // an ephemeral scene keeps no geometry to fall back on
     this.ephemeralStreamingMode = enabled;
   }
 
-  /** Stop the current stream's transient fragment pass once `maxIndices` have been drawn. */
-  limitStreamingFragments(maxIndices: number): void { this.streamingFragmentIndexBudget = maxIndices; }
-
-  /** Drain the mesh queue with a per-frame time budget through streaming `appendToBatches`. */
-  flushPending(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 12, trace?: LoadTrace, deterministicUploads = false): boolean {
-    return flushPendingInScene(this, this.queueAndBoundsBridge(), device, pipeline, budgetMs, trace, deterministicUploads);
+  /**
+   * Stop the current stream's transient fragment pass once `maxIndices` have
+   * been drawn. A first-paint target, not a hard limit: the append that crosses
+   * it still draws whole, so the overshoot is at most one append.
+   * Every streamed mesh is merged and uploaded twice: once as a throwaway
+   * fragment so it shows while streaming, then again by finalize. A load that
+   * holds its whole geometry up front (a cache hit) needs fragments only for
+   * first paint; the rest appears at the finalize swap, uploaded once.
+   * Finalize, ending an ephemeral stream and clear() restore the default (no limit).
+   */
+  limitStreamingFragments(maxIndices: number): void {
+    this.streamingFragmentIndexBudget = maxIndices;
   }
 
+  /**
+   * Drain the mesh queue with a per-frame time budget.
+   * Processes queued meshes through appendToBatches in streaming mode
+   * (creates lightweight fragment batches for immediate rendering).
+   *
+   * @param budgetMs Time slice per call. The 12 ms default keeps the main
+   *   thread returning to the worker-message pump while geometry streams; a
+   *   host with nothing else to serve may drain faster (#6436).
+   * @param trace The streaming load's trace (#6979): a call that uploaded
+   *   anything records one `scene.flushPending` span.
+   * @param deterministicUploads Benchmark-only per-mesh fragments with count
+   *   and index-volume bounds. These totals describe a different timing workload.
+   * @returns true if any meshes were processed (caller should render)
+   */
+  flushPending(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 12, trace?: LoadTrace, deterministicUploads = false): boolean {
+    return flushPendingInScene(this, Scene.queueAndBoundsBridge, device, pipeline, budgetMs, trace, deterministicUploads);
+  }
+
+  /**
+   * Create lightweight fragment batches from a single streaming batch.
+   * Fragments are grouped by color and added to batchedMeshes for immediate
+   * rendering, but tracked separately for cleanup in finalizeStreaming().
+   */
   private createStreamingFragments(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline): void {
-    createStreamingFragmentsInScene(this, this.queueAndBoundsBridge(), meshDataArray, device, pipeline);
+    createStreamingFragmentsInScene(this, Scene.queueAndBoundsBridge, meshDataArray, device, pipeline);
   }
 
   splitMeshForStreaming(meshData: MeshData): MeshData[] {
-    return splitMeshForStreaming(meshData, Scene.STREAMING_FRAGMENT_MAX_INDICES, Scene.STREAMING_FRAGMENT_MAX_VERTEX_BYTES);
+    return splitMeshForStreaming(meshData, Scene.STREAMING_FRAGMENT_MAX_INDICES,
+      Scene.STREAMING_FRAGMENT_MAX_VERTEX_BYTES);
   }
 
   /**
@@ -1961,27 +1988,87 @@ export class Scene {
 
   /** Calculate bounding box from actual mesh vertex data (and opt-in GPU batches). */
   getBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
-    return getSceneBounds(this, this.queueAndBoundsBridge());
+    return getSceneBounds(this, Scene.queueAndBoundsBridge);
   }
 
   /** Get all expressIds that have mesh data (cached bounding boxes after geometry release). */
   getAllMeshDataExpressIds(): number[] {
-    return getAllMeshDataExpressIdsInScene(this, this.queueAndBoundsBridge());
+    return getAllMeshDataExpressIdsInScene(this, Scene.queueAndBoundsBridge);
   }
 
   /** Get or compute world-space bounding box for an entity (unioned with GPU-tessellated bounds). */
   getEntityBoundingBox(expressId: number): BoundingBox | null {
-    return getEntityBoundingBoxInScene(this, this.queueAndBoundsBridge(), expressId);
+    return getEntityBoundingBoxInScene(this, Scene.queueAndBoundsBridge, expressId);
   }
 
-  /** Local (pre-placement, object-space) AABB for an entity (#1474). */
+  /**
+   * Local (pre-placement, object-space) AABB for an entity (issue #1474) — the
+   * element's true, un-rotated extent, unlike {@link getEntityBoundingBox}'s
+   * world-space (axis-aligned-to-world) box. Y-up metres, same frame as
+   * `positions`. O(1): no vertex scan, reads `MeshData.localBounds` captured
+   * by the geometry pipeline.
+   *
+   * Unions `localBounds` across all of the entity's mesh pieces — safe with
+   * no reconciliation, since every piece of one element is already expressed
+   * in the same local frame (see `MeshData.localBounds` docs). For a
+   * GPU-instanced entity, unions the local box of every occurrence's
+   * template — one `expressId` can hold multiple occurrence records backed
+   * by DIFFERENT templates (e.g. a mapped-item assembly whose sub-items
+   * split across materials), not just repeats of one template, mirroring the
+   * flat-path union above.
+   *
+   * Returns `null` for a container/assembly with no mesh (e.g.
+   * `IfcElementAssembly`), or when not captured (older cached geometry).
+   */
   getEntityLocalBounds(expressId: number): { min: [number, number, number]; max: [number, number, number] } | null {
-    return computeEntityLocalBounds(this.meshDataMap.get(expressId), this.instancedEntityMap.get(expressId), this.instancedTemplateCpu);
+    return computeEntityLocalBounds(
+      this.meshDataMap.get(expressId),
+      this.instancedEntityMap.get(expressId),
+      this.instancedTemplateCpu,
+    );
   }
 
-  /** Resolved local→world row-major 4×4 placement transform for an entity (#1474). */
+  /**
+   * The resolved local→world placement transform for an entity (issue
+   * #1474): row-major 4×4 (16 numbers), Y-up metres — pairs with
+   * {@link getEntityLocalBounds} to reconstruct the element's true oriented
+   * world box (an OBB), unlike {@link getEntityBoundingBox}'s pre-unioned
+   * world-axis-aligned box.
+   *
+   * A flat entity's mesh pieces all share one placement (one
+   * `IfcLocalPlacement` per element) — returns the first piece that carries
+   * one. For a GPU-instanced entity, reads the FIRST occurrence record's
+   * transform (from the packed instance buffer, column-major, transposed
+   * here so the public contract is row-major regardless of path).
+   *
+   * KNOWN LIMITATION: unlike {@link getEntityLocalBounds} (safe to union),
+   * a transform can't be meaningfully aggregated across multiple occurrence
+   * records — an entity whose shape is internally composed of several
+   * independently-placed mapped sub-items (e.g. a railing with repeated
+   * baluster geometry) has genuinely DIFFERENT per-occurrence transforms
+   * under one `expressId`. This returns one representative transform, not
+   * necessarily the "whole entity's" placement, for such cases.
+   *
+   * Returns `null` for a container/assembly with no mesh, or when not
+   * captured (older cached geometry, or the instancing template was released).
+   *
+   * Returns `Float64Array`, NOT `Float32Array`: `localToWorld` carries the
+   * placement's translation in the *original* (pre-RTC) coordinate frame,
+   * which for a building-scale/georeferenced model can be tens of thousands
+   * of metres from the origin — f32 there loses sub-millimetre precision
+   * (the exact fan-collapse failure mode `MeshData.origin` exists to avoid
+   * for `positions`). The flat path's source data is already f64
+   * (`piece.localToWorld` round-trips from Rust's `[f64; 16]`); the
+   * instanced path's source (the GPU instance buffer) is genuinely f32, so
+   * widening it here is lossless but doesn't recover precision already lost
+   * upstream in that path.
+   */
   getEntityTransform(expressId: number): Float64Array | null {
-    return computeEntityTransform(this.meshDataMap.get(expressId), this.instancedEntityMap.get(expressId), this.instancedTemplateCpu);
+    return computeEntityTransform(
+      this.meshDataMap.get(expressId),
+      this.instancedEntityMap.get(expressId),
+      this.instancedTemplateCpu,
+    );
   }
 
   /**

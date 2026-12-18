@@ -342,3 +342,25 @@ fn closure_outcomes_list_only_their_own_products_7955() {
         assert_eq!(summary[key]["products"].as_array().map(Vec::len), Some(count), "{key}");
     }
 }
+
+/// #14048: a wall the analytic walk omitted (its per-product work ran out) and that published
+/// with no other source check is unverified, named by the walk's final diagnostic for it.
+#[test]
+fn an_analytic_omission_reaches_unverified_14048() {
+    let text = include_bytes!("../../../../tests/fixtures/synthetic-retained/f-c-extrusion.ifc");
+    let mut sources = ifc_lite_processing::extract_analytic_quantity_sources(text, None);
+    let walk = "product #12: representation items exceed work budget";
+    sources.extrusion_definitions.diagnostics.push("product #12: extrusion instances exceed total output budget".into());
+    sources.swept_disk_descriptions.diagnostics.push(walk.into());
+    sources.extrusion_definitions.diagnostics.push("product #123: representation items exceed work budget".into());
+    let mut report = Report::default();
+    report.record_analytic_omission("m:12", &sources, 12, false);
+    // Another product's diagnostic is not this one's, and a checked source needs no row.
+    report.record_analytic_omission("m:1", &sources, 1, false);
+    report.record_analytic_omission("m:123", &sources, 123, true);
+    let summary = report.summary();
+    assert_eq!(summary["unverified"]["count"], 1, "{}", summary["unverified"]);
+    assert_eq!(summary["unverified"]["byFamily"]["analyticSourceOmitted"][walk], 1);
+    assert_eq!(summary["unverified"]["gated"], 0, "report-only: the gates are unchanged");
+    assert!(report.violations.is_empty());
+}

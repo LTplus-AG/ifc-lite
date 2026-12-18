@@ -36,7 +36,7 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: only the reviewed successor after #14045, zero changesets cannot reach a writer', () => {
+test('#13830 1–3: only the reviewed successor after #14059, zero changesets cannot reach a writer', () => {
   const paths = [
     '.github/workflows/release.yml',
     'RELEASE.md',
@@ -49,14 +49,17 @@ test('#13830 1–3: only the reviewed successor after #14045, zero changesets ca
     'scripts/release-recovery.test.mjs',
   ];
   const landing = {
-    parents: [train.versionCommit], baseTree: train.versionTree, versionParents: [train.versionParent],
+    parents: ['619e09598670020de0008c01dc3782460aa0be66'],
+    baseTree: '1bf6afe046fcade433a5fea7bac106575e9870f2',
+    versionTree: train.versionTree, versionParents: [train.versionParent], ancestor: train.versionCommit,
     changes: paths.map(path => 'M\t' + path), summary: '',
     pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
   };
   checkProjection(landing);
   for (const delta of [{ parents: [train.rootVersionCommit] }, { parents: [head] },
     { versionParents: [head] }, { versionParents: [train.versionParent, head] },
-    { parents: [train.versionCommit, head] }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
+    { parents: [train.versionCommit] }, { parents: [...landing.parents, head] },
+    { ancestor: head }, { versionTree: tree }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
     { changes: ['D\tRELEASE.md', ...landing.changes.slice(1)] }, { changes: [...landing.changes, 'M\t' + workflow] },
     { changes: [...landing.changes, 'M\tscripts/lib/param-recovery-train.json'] },
     { pending: ['late.md'] }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },

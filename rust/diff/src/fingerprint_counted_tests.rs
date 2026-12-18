@@ -202,10 +202,225 @@ fn issue_8114_same_name_sets_order_by_hole_count_members_and_utf16_like_material
         let input = DataFingerprintInput { property_sets: order.into(), ..Default::default() };
         let sorted: Vec<String> = sorted_property_sets(&input).iter().map(|(_, set)| stringify(set)).collect();
         // The pre-#8114 reference: a stable sort on name, then materialized text.
+        // Build the canonical `{ name, properties }` object directly rather than
+        // calling production `set_to_json`, so this reference stays independent
+        // of internal helper signatures across base and head revisions.
         let mut expected: Vec<(JsString, JsonValue)> = input.property_sets.present()
-            .map(|set| (set.name.clone(), set_to_json(&set.name, "properties", &sorted_entries(&set.properties)))).collect();
+            .map(|set| (
+                set.name.clone(),
+                JsonValue::Object(vec![
+                    ("name".into(), JsonValue::String(set.name.clone())),
+                    ("properties".into(), JsonValue::Array(sorted_entries(&set.properties))),
+                ]),
+            ))
+            .collect();
         expected.sort_by(|x, y| x.0.cmp(&y.0).then_with(|| cmp_code_units(
             &stringify_sorted(&expand(&x.1, &JsonValue::Holes(1))), &stringify_sorted(&expand(&y.1, &JsonValue::Holes(1))))));
         assert_eq!(sorted, expected.iter().map(|(_, set)| stringify(set)).collect::<Vec<_>>(), "reverse {reverse}");
     }
+}
+
+fn check_solo_and_paired(
+    input: &DataFingerprintInput,
+    expected_data_lengths: &[u64],
+    expected_component_lengths: &[u64],
+    expected_keys: &[&str],
+) -> (String, Vec<(JsString, String)>) {
+    let mut data_seen = Vec::new();
+    let data = build_data_fingerprint_checked(input, |n| {
+        data_seen.push(n);
+        Ok::<(), usize>(())
+    }).unwrap();
+    assert_eq!(data, stable_hash(&materialized(input)));
+    assert_eq!(data_seen, expected_data_lengths);
+
+    let mut comp_seen = Vec::new();
+    let components = build_component_fingerprint_entries_checked(input, |n| {
+        comp_seen.push(n);
+        Ok::<(), usize>(())
+    }).unwrap();
+    assert_eq!(comp_seen, expected_component_lengths);
+    let actual_keys: Vec<JsString> = components.iter().map(|(key, _)| key.clone()).collect();
+    let wanted_keys: Vec<JsString> = expected_keys.iter().map(|key| JsString::from(*key)).collect();
+    assert_eq!(actual_keys, wanted_keys);
+
+    let mut pair_expected = Vec::with_capacity(expected_data_lengths.len() + expected_component_lengths.len());
+    pair_expected.extend_from_slice(expected_data_lengths);
+    pair_expected.extend_from_slice(expected_component_lengths);
+
+    let mut pair_seen = Vec::new();
+    let paired = build_fingerprint_pair_checked(input, |n| {
+        pair_seen.push(n);
+        Ok::<(), usize>(())
+    }).unwrap();
+    assert_eq!(paired, (data.clone(), components.clone()));
+    assert_eq!(pair_seen, pair_expected);
+
+    for reject_at in 0..pair_expected.len() {
+        let mut seen = Vec::new();
+        let err = build_fingerprint_pair_checked(input, |n| {
+            seen.push(n);
+            if seen.len() - 1 == reject_at { Err(reject_at) } else { Ok(()) }
+        }).unwrap_err();
+        assert_eq!(err, reject_at);
+        assert_eq!(seen, pair_expected[..=reject_at]);
+    }
+    (data, components)
+}
+
+#[test]
+fn shared_name_sparse_sets_preserve_solo_and_paired_hashes_order_and_lengths() {
+    let pset = |name: &str, present: Vec<PropertyEntryInput>, count| PropertySetInput {
+        name: name.into(),
+        properties: with(present, count),
+    };
+    let qset = |name: &str, present: Vec<PropertyEntryInput>, count| QuantitySetInput {
+        name: name.into(),
+        quantities: with(present, count),
+    };
+    let surrogate = entry("\u{10000}", PropertyValue::String(JsString::from_units(vec![0xd800, 0x41])));
+    let bmp = entry("b", PropertyValue::String("\u{E000}".into()));
+
+    // Shared-name sets carry the largest hole counts in both property and
+    // quantity collections, so extracting member arrays back out of set JSON
+    // is load-bearing for component length checks.
+    let shared_max = DataFingerprintInput {
+        ifc_type: "IfcWall".into(),
+        property_sets: vec![
+            pset("X#2", vec![], 2),
+            pset("X", vec![bmp], 0),
+            pset("X", vec![surrogate.clone()], 4),
+            pset("X2", vec![], 1),
+            pset("#2:X", vec![], 1),
+            pset("properties", vec![], 1),
+            pset("properties", vec![], 2),
+        ].into(),
+        quantity_sets: vec![
+            qset("Q#2", vec![], 1),
+            qset("Q", vec![surrogate.clone()], 4),
+            qset("Q", vec![entry("a", PropertyValue::Number(1.5))], 1),
+            qset("Q2", vec![], 2),
+            qset("#2:Q", vec![], 1),
+            qset("quantities", vec![], 0),
+            qset("quantities", vec![], 2),
+        ].into(),
+        type_assignments: holes(2),
+        ..Default::default()
+    };
+
+    // Canonical set JSON keeps `"name"` before the members key, even when the
+    // set's own name matches `"properties"` or `"quantities"`.
+    for (_, set) in sorted_property_sets(&shared_max) {
+        let json = stringify(&set);
+        assert!(json.starts_with("{\"name\":"), "{json}");
+        assert!(json.contains(",\"properties\":["), "{json}");
+    }
+    for (_, set) in sorted_quantity_sets(&shared_max) {
+        let json = stringify(&set);
+        assert!(json.starts_with("{\"name\":"), "{json}");
+        assert!(json.contains(",\"quantities\":["), "{json}");
+    }
+
+    let json_has_holes = |value: &JsonValue| -> bool {
+        fn walk(value: &JsonValue) -> bool {
+            match value {
+                JsonValue::Holes(count) => *count > 0,
+                JsonValue::Array(items) => items.iter().any(walk),
+                JsonValue::Object(entries) => entries.iter().any(|(_, item)| walk(item)),
+                _ => false,
+            }
+        }
+        walk(value)
+    };
+
+    let pset_tiebreak_max = sorted_property_sets(&shared_max)
+        .into_iter()
+        .filter(|(n, set)| (*n == "X" || *n == "properties") && json_has_holes(set))
+        .map(|(_, set)| units(&stringify_sorted(&expand(&set, &JsonValue::Holes(1)))))
+        .max()
+        .unwrap();
+    let surrogate_members_json = stringify(&expand(
+        &JsonValue::Array(sorted_entries(&with(vec![surrogate], 4))),
+        &JsonValue::Null,
+    ));
+    let pset_members_max = units(&surrogate_members_json);
+    let qset_tiebreak_max = sorted_quantity_sets(&shared_max)
+        .into_iter()
+        .filter(|(n, set)| (*n == "Q" || *n == "quantities") && json_has_holes(set))
+        .map(|(_, set)| units(&stringify_sorted(&expand(&set, &JsonValue::Holes(1)))))
+        .max()
+        .unwrap();
+    let qset_members_max = pset_members_max;
+    let type_len = units("[null,null]");
+    let data_len = units(&materialized(&shared_max));
+
+    let (_, shared_components) = check_solo_and_paired(
+        &shared_max,
+        &[pset_tiebreak_max, qset_tiebreak_max, data_len],
+        &[pset_tiebreak_max, pset_members_max, qset_tiebreak_max, qset_members_max, type_len],
+        &[
+            "attr:core",
+            "pset:#2:X", "pset:X", "pset#2:X", "pset:X#2", "pset:X2", "pset:properties", "pset#2:properties",
+            "qset:#2:Q", "qset:Q", "qset#2:Q", "qset:Q#2", "qset:Q2", "qset:quantities", "qset#2:quantities",
+            "type-assignment",
+        ],
+    );
+    let expected_surrogate_hash = stable_hash(&surrogate_members_json);
+    assert!(shared_components.contains(&(JsString::from("pset#2:X"), expected_surrogate_hash.clone())));
+    assert!(shared_components.contains(&(JsString::from("qset#2:Q"), expected_surrogate_hash)));
+
+    // Complement: a unique set named `"name"` has more holes than any shared
+    // set, so tiebreak stays on the shared set while members takes the unique.
+    let mut unique_max = shared_max;
+    unique_max.property_sets = vec![
+        pset("X", vec![], 0),
+        pset("X", vec![], 2),
+        pset("name", vec![], 6),
+    ].into();
+    unique_max.quantity_sets = vec![
+        qset("Q", vec![], 1),
+        qset("Q", vec![], 2),
+        qset("name", vec![], 6),
+    ].into();
+    let p_tb = units("{\"name\":\"X\",\"properties\":[,]}");
+    let q_tb = units("{\"name\":\"Q\",\"quantities\":[,]}");
+    let six_nulls = units("[null,null,null,null,null,null]");
+    let unique_data_len = units(&materialized(&unique_max));
+    check_solo_and_paired(
+        &unique_max,
+        &[p_tb, q_tb, unique_data_len],
+        &[p_tb, six_nulls, q_tb, six_nulls, type_len],
+        &["attr:core", "pset:X", "pset#2:X", "pset:name", "qset:Q", "qset#2:Q", "qset:name", "type-assignment"],
+    );
+
+    // Huge shared-name hole counts stay O(1) for both tiebreak and members.
+    let huge = u32::MAX as usize;
+    let huge_ps: SparseCollection<_> = vec![pset("X", vec![], huge), pset("X", vec![], 1)].into();
+    let huge_qs: SparseCollection<_> = vec![qset("Q", vec![], huge), qset("Q", vec![], 1)].into();
+    let mut ps_seen = Vec::new();
+    check_property_sets(&huge_ps, true, &mut |n| { ps_seen.push(n); Ok::<(), ()>(()) }).unwrap();
+    assert_eq!(ps_seen, vec![units("{\"name\":\"X\",\"properties\":[]}") + (huge as u64 - 1), 6 + 5 * (huge as u64 - 1)]);
+    let mut qs_seen = Vec::new();
+    check_quantity_sets(&huge_qs, true, &mut |n| { qs_seen.push(n); Ok::<(), ()>(()) }).unwrap();
+    assert_eq!(qs_seen, vec![units("{\"name\":\"Q\",\"quantities\":[]}") + (huge as u64 - 1), 6 + 5 * (huge as u64 - 1)]);
+}
+
+#[test]
+fn prefix_only_sparse_set_names_skip_tiebreak_checks() {
+    let pset = |name: &str, count| PropertySetInput { name: name.into(), properties: holes(count) };
+    let qset = |name: &str, count| QuantitySetInput { name: name.into(), quantities: holes(count) };
+    let input = DataFingerprintInput {
+        ifc_type: "IfcWall".into(),
+        property_sets: vec![pset("X", 1), pset("X2", 3), pset("X#2", 2), pset("#2:X", 1)].into(),
+        quantity_sets: vec![qset("Q", 1), qset("Q2", 2), qset("Q#2", 3), qset("#2:Q", 1)].into(),
+        ..Default::default()
+    };
+    let data_len = units(&materialized(&input));
+    let three_nulls = units("[null,null,null]");
+    check_solo_and_paired(
+        &input,
+        &[data_len],
+        &[three_nulls, three_nulls],
+        &["attr:core", "pset:#2:X", "pset:X", "pset:X#2", "pset:X2", "qset:#2:Q", "qset:Q", "qset:Q#2", "qset:Q2"],
+    );
 }

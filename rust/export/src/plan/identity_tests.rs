@@ -480,7 +480,7 @@ fn a_commented_unset_optional_owner_history_has_no_finding_11149() {
 /// it was edited, keeps its State, and is reported.
 #[test]
 fn a_modified_read_only_object_is_reported_and_keeps_its_state() {
-    for state in [".READONLY.", ".READONLYLOCKED.", ".LOCKED.", ".READWRITELOCKED."] {
+    for state in [".READONLY.", ".READONLYLOCKED.", ".LOCKED.", ".READWRITELOCKED.", ".readonly."] {
         let schema = "IFC4";
         let src = String::from_utf8(source(schema, false)).unwrap();
         let original = lines(src.as_bytes())[&164].clone();
@@ -490,14 +490,66 @@ fn a_modified_read_only_object_is_reported_and_keeps_its_state() {
             "IFCOWNERHISTORY",
             &[("OwningUser", "#162".into()), ("OwningApplication", "#163".into()), ("State", state.into()), ("ChangeAction", ".ADDED.".into()), ("CreationDate", "1000".into())],
         );
-        let src = src.replace(&original, &locked).into_bytes();
+        let mut src = src.replace(&original, &locked);
+        if state == ".readonly." {
+            src = src
+                .replace("#164,", "/* owner */#164,")
+                .replace("#162,#163,", "/* u */#162,/* a */#163,")
+                .replace(state, "/* state */.readonly.")
+                .replace(",1000);", ",/* t */1000);");
+            assert!(src.contains("/* owner */#164,"));
+            assert!(src.contains("/* state */.readonly."));
+        }
+        let src = src.into_bytes();
         let (out, report) = export(&src, vec![rename(10)], context());
-        assert!(report.findings.iter().any(|f| f.express_id == Some(10) && f.message.contains(state)), "{state}: {:?}", report.findings);
+        assert!(
+            report.findings.iter().any(|f| f.express_id == Some(10) && f.message.contains(state) && !f.message.contains("/* state */")),
+            "{state}: {:?}",
+            report.findings
+        );
         let all = lines(&out);
         assert!(all[&10].contains("'Renamed'"), "{state}");
         let history = target(schema, &all, &all[&10], "IFCWALL", "OwnerHistory");
+        assert_eq!(attr(schema, &history, "IFCOWNERHISTORY", "ChangeAction"), ".MODIFIED.");
+        assert_eq!(attr(schema, &history, "IFCOWNERHISTORY", "OwningUser"), "#162");
+        assert_eq!(attr(schema, &history, "IFCOWNERHISTORY", "OwningApplication"), "#163");
         assert_eq!(attr(schema, &history, "IFCOWNERHISTORY", "State"), state);
+        assert_eq!(attr(schema, &history, "IFCOWNERHISTORY", "CreationDate"), "1000");
     }
+}
+
+#[test]
+fn a_split_token_owner_history_or_state_is_refused() {
+    let schema = "IFC4";
+    let base = String::from_utf8(source(schema, false)).unwrap();
+
+    // A comment splitting `#164` is rejected by slot scanning: no MODIFIED history is written.
+    let split_ref = base.replace("#164,", "#/* split */164,");
+    assert!(split_ref.contains("#/* split */164,"));
+    let (out, report) = export(split_ref.as_bytes(), vec![rename(10)], context());
+    assert!(
+        report.findings.iter().any(|f| f.express_id == Some(10) && f.message.contains("no owner history")),
+        "{:?}",
+        report.findings
+    );
+    assert!(histories(&lines(&out), ".MODIFIED.").is_empty());
+
+    // A comment splitting `.READONLY.` is rejected rather than fused into a read-only state.
+    let original = lines(base.as_bytes())[&164].clone();
+    let locked = build_record(
+        schema,
+        164,
+        "IFCOWNERHISTORY",
+        &[("OwningUser", "#162".into()), ("OwningApplication", "#163".into()), ("State", ".READONLY.".into()), ("ChangeAction", ".ADDED.".into()), ("CreationDate", "1000".into())],
+    );
+    let split_state = base.replace(&original, &locked.replace(".READONLY.", ".READ/* split */ONLY."));
+    assert!(split_state.contains(".READ/* split */ONLY."));
+    let (_, report) = export(split_state.as_bytes(), vec![rename(10)], context());
+    assert!(
+        !report.findings.iter().any(|f| f.express_id == Some(10) && f.message.contains("is marked")),
+        "{:?}",
+        report.findings
+    );
 }
 
 /// With an application the header's time is its change time, whatever

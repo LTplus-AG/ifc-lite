@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/components/mcp/McpLandingInstall.tsx
++++ b/apps/viewer/src/components/mcp/McpLandingInstall.tsx
+@@ -60,3 +60,3 @@
+           <DialogTitle className="sr-only">{t('mcp.mcpLanding.installInstructionsSr')}</DialogTitle>
+-          {false && openClient && <BigInstallDetail client={CLIENTS.find((c) => c.id === openClient)!} />}
++          {openClient && <BigInstallDetail client={CLIENTS.find((c) => c.id === openClient)!} />}
+         </DialogContent>

@@ -9,7 +9,7 @@
 //! rewritten records that carry an owner history, and the set of a value
 //! edited in place.
 
-use crate::step_slot::slot_is;
+use crate::step_slot::without_comments;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ifc_lite_core::SchemaFamily;
@@ -253,12 +253,12 @@ fn mark_modified(index: &FileIndex, schema: &str, ledger: &mut Ledger, patched: 
         let Some(ty) = index.type_of(id) else { continue };
         let Some(slot_idx) = attribute_index(schema, &ty, "OwnerHistory") else { continue };
         let Some(line) = index.raw_line(id) else { continue };
-        let slot = attribute_of(&line, slot_idx).unwrap_or_default();
+        let slot = attribute_of(&line, slot_idx).map(|s| without_comments(&s)).unwrap_or_default();
         let report = |message: String| ValidationFinding { express_id: Some(id), message };
-        let Some(original_id) = ifc_lite_core::parser::parse_ref(slot.trim().as_bytes()) else {
+        let Some(original_id) = ifc_lite_core::parser::parse_ref(slot.as_bytes()) else {
             // Optional in IFC4: the file never recorded an author for this
             // object, and none is invented. IFC2X3 requires one.
-            if !slot_is(&slot, "$") || required {
+            if slot != "$" || required {
                 out.findings.push(report(format!("modified {ty} has no owner history{}; the modification is not recorded on it", if required { ", which IFC2X3 requires" } else { "" })));
             }
             continue;
@@ -268,7 +268,7 @@ fn mark_modified(index: &FileIndex, schema: &str, ledger: &mut Ledger, patched: 
             out.findings.push(report(format!("modified {ty} names #{original_id}, which is not an IfcOwnerHistory; the modification is not recorded on it")));
             continue;
         };
-        if matches!(original.state.as_str(), ".READONLY." | ".READONLYLOCKED." | ".LOCKED." | ".READWRITELOCKED.") {
+        if matches!(original.state.to_ascii_uppercase().as_str(), ".READONLY." | ".READONLYLOCKED." | ".LOCKED." | ".READWRITELOCKED.") {
             out.findings.push(report(format!(
                 "modified {ty} is marked {} by its owner history; it is written as edited and keeps that state",
                 original.state
@@ -290,7 +290,7 @@ fn original_of(index: &FileIndex, schema: &str, id: u32) -> Option<Original> {
     let attr = |name: &str| -> String {
         attribute_index(schema, "IFCOWNERHISTORY", name)
             .and_then(|i| attribute_of(&line, i))
-            .map(|s| s.trim().to_string())
+            .map(|s| without_comments(&s))
             .unwrap_or_else(|| "$".into())
     };
     Some(Original {

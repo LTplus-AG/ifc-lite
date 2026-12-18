@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useMountFocus } from '@/hooks/useMountFocus';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
@@ -39,7 +40,7 @@ export function ClashManualGroupDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[400px]">
+      <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>
             {mode === 'create' ? t('clashGroups.createTitle') : mode === 'rename' ? t('clashGroups.renameTitle') : t('clashGroups.addToGroupTitle')}
@@ -55,7 +56,7 @@ export function ClashManualGroupDialog({
         {mode !== 'addToGroup' && (
           <label className="space-y-1 text-sm">
             <span className="text-muted-foreground">{t('clashGroups.name')}</span>
-            <input
+            <Input
               ref={focusInputRef}
               value={name}
               maxLength={100}
@@ -63,7 +64,7 @@ export function ClashManualGroupDialog({
               onKeyDown={(event) => {
                 if (event.key === 'Enter') submit();
               }}
-              className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-foreground"
+              className="bg-background text-foreground"
             />
           </label>
         )}

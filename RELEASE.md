@@ -89,7 +89,12 @@ Stop if the runner cannot read the policy, bypass flag or approval history.
 1. **Land without publishing.** The consolidated version commit #14045
    `b9181251d0ca001bad60dc30d7e643141d33553d` (V) follows #14082
    `91ef7f0ddb1b88a28240ff40fdb11df95aa18e23`. Check the pinned tree
-   and sole parent. Land the reviewed recovery change alone directly on V.
+   and sole parent. V remains the server tag target. The recovery base is
+   #14059 (`619e09598670020de0008c01dc3782460aa0be66`, tree
+   `1bf6afe046fcade433a5fea7bac106575e9870f2`). Verify that V is its
+   ancestor and land the recovery change alone directly on this base.
+   Review fresh archives from the landing, including the intervening Rust
+   changes. Do not reuse earlier artifacts or approvals.
    Only the nine files listed in `recovery-authority.mjs` may change, with
    unchanged modes. Before either phase, verify the server-v5.0.0 tag on V
    and download all six archives. Check each against its checksum and GitHub

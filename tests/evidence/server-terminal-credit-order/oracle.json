@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Releasing terminal frame credit before tx.reserve or omitting tx.closed in read_frames breaks worker close-before-credit ordering while keeping test-only seams compiling.",
+  "key": "apps/server/src/services/streaming_pump.rs",
+  "mutation": "tests/evidence/server-terminal-credit-order/terminal-credit-order.oracle.patch",
+  "test": "apps/server/src/parse_worker/spawn_tests.rs"
+}

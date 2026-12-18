@@ -1,0 +1,6 @@
+{
+  "issue": 7955,
+  "why": "Omitting confirmed-404 registry failure detection or already-published refusal lets unbootstrapped packages merge and lets bootstrap overwrite live packages.",
+  "key": "scripts/bootstrap-npm-package.mjs",
+  "mutation": "tests/evidence/feat-14090-publish-bootstrap-guard/publish-bootstrap-guard.oracle.patch"
+}

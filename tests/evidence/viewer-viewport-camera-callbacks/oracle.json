@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skipping camera.setProjectionMode in createViewportCameraCallbacks leaves camera projection mode unchanged when switching to orthographic (#13380).",
+  "key": "apps/viewer/src/components/viewer/viewport/viewport-camera-callbacks.ts",
+  "mutation": "tests/evidence/viewer-viewport-camera-callbacks/projection-mode-callback.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/Viewport.part1.test.tsx"
+}

@@ -73,15 +73,16 @@ impl BSplinePlan {
         (self.u_segments, self.v_segments)
     }
 
-    /// The control data for the span evaluator that the trim inverts and
-    /// samples with (`bspline_span.rs`), or `None` when the net does not have
-    /// the shape it indexes by: every row as long as the first, and knots
-    /// covering the net on both axes. [`Self::is_evaluable`] checks the first
-    /// row only, which the untrimmed grid reads by; a ragged net is drawn
-    /// by that grid instead.
+    /// The trim evaluator needs a rectangular net, more controls than the
+    /// degree on each axis, and knots covering both axes. The untrimmed
+    /// grid uses the less restrictive [`Self::is_evaluable`] check.
     pub(super) fn net(&self) -> Option<SpanSurface<'_>> {
         let columns = self.control_points.first().map_or(0, Vec::len);
-        let rectangular = columns > 0 && self.control_points.iter().all(|row| row.len() == columns);
+        // A degree-p span indexes p + 1 consecutive controls, even at an endpoint.
+        if self.control_points.len() <= self.u_degree || columns <= self.v_degree {
+            return None;
+        }
+        let rectangular = self.control_points.iter().all(|row| row.len() == columns);
         (rectangular && self.is_evaluable()).then(|| SpanSurface {
             degrees: (self.u_degree, self.v_degree),
             control_points: &self.control_points,

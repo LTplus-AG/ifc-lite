@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { runRhinoImportJob, type RhinoImportJobDeps, type RhinoImportWorkerRequest } from './rhino-import-job';
+import type { DedicatedWorkerMessageScope } from '../../workers/dedicatedWorkerScope.js';
 
 /** A decode failure has no readable request id. Zero is reserved for worker-wide errors. */
-export function installRhinoImportWorker(scope: Pick<Worker, 'onmessage' | 'onmessageerror' | 'postMessage'>, deps: RhinoImportJobDeps): void {
+export function installRhinoImportWorker(scope: DedicatedWorkerMessageScope<RhinoImportWorkerRequest>, deps: RhinoImportJobDeps): void {
   scope.onmessageerror = () => {
     scope.postMessage({ type: 'error', id: 0, code: 'worker-failed', message: 'The Rhino import worker received an unreadable message' });
   };

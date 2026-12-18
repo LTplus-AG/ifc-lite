@@ -20,6 +20,9 @@ assert.equal(digest(bytes), trainHash);
 export const train = JSON.parse(bytes);
 const main = 'refs/heads/main';
 const maintainer = { login: 'louistrue', id: 78563314 };
+// #14045 owns the version and server tag. The recovery landing follows #14059.
+const landingBase = '619e09598670020de0008c01dc3782460aa0be66';
+const landingTree = '1bf6afe046fcade433a5fea7bac106575e9870f2';
 const updates = [
   '.github/workflows/release.yml',
   'RELEASE.md',
@@ -89,15 +92,18 @@ export function classify(env, inputs) {
   const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   const before = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).before;
   assert.match(before, shaPattern);
-  if (before === train.versionCommit) projection(env.GITHUB_SHA);
+  if (before === landingBase || before === train.versionCommit) projection(env.GITHUB_SHA);
   assert.equal(git('merge-base', train.versionCommit, 'HEAD'), train.versionCommit);
   return pushRoute(version, pendingChangesets(process.cwd()), true);
 }
 
-export function checkProjection({ parents, baseTree, versionParents, changes, summary, pending, dirty, root, cargo, crates }) {
-  assert.equal(baseTree, train.versionTree);
+export function checkProjection({ parents, baseTree, versionTree, versionParents, ancestor,
+  changes, summary, pending, dirty, root, cargo, crates }) {
+  assert.equal(baseTree, landingTree);
+  assert.equal(ancestor, train.versionCommit, 'version commit missing from landing base');
+  assert.equal(versionTree, train.versionTree);
   assert.deepEqual(versionParents, [train.versionParent], 'unexpected #14045 ancestry');
-  assert.deepEqual(parents, [train.versionCommit], 'unexpected landing parent');
+  assert.deepEqual(parents, [landingBase], 'unexpected landing parent');
   assert.deepEqual(changes, updates.map(path => 'M\t' + path), 'unexpected recovery delta');
   assert.equal(summary, '', 'recovery files must retain their modes');
   assert.deepEqual(pending, []);
@@ -109,10 +115,12 @@ export function checkProjection({ parents, baseTree, versionParents, changes, su
 
 function projection(head) {
   const history = ref => git('show', '-s', '--format=%H %T %P', ref).split(' ');
-  const delta = flag => git('diff', '--no-renames', flag, train.versionCommit, head, '--');
+  const delta = flag => git('diff', '--no-renames', flag, landingBase, head, '--');
   checkProjection({
     parents: history(head).slice(2),
-    baseTree: git('rev-parse', train.versionCommit + '^{tree}'),
+    baseTree: git('rev-parse', landingBase + '^{tree}'),
+    ancestor: git('merge-base', train.versionCommit, landingBase),
+    versionTree: git('rev-parse', train.versionCommit + '^{tree}'),
     versionParents: history(train.versionCommit).slice(2),
     changes: delta('--name-status').split('\n'),
     summary: delta('--summary'),

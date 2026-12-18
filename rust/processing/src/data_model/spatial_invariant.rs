@@ -15,7 +15,7 @@
 //! the finished tree instead of any one code path.
 
 use super::super::types::SpatialNode;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 
 /// Check a finished node set for the dangling-reference shape #3973 fixed
@@ -51,8 +51,13 @@ pub(crate) fn spatial_hierarchy_consistency_violations(nodes: &[&SpatialNode]) -
     let by_id: FxHashMap<u32, &&SpatialNode> = nodes.iter().map(|n| (n.entity_id, n)).collect();
     let mut violations = Vec::new();
 
+    // A repeated child duplicates its entire subtree in the viewer (#3973).
     for node in nodes {
+        let mut listed_children = FxHashSet::default();
         for &child_id in &node.children_ids {
+            if node.children_ids.len() > 1 && !listed_children.insert(child_id) {
+                violations.push(format!("node #{} repeats child #{child_id}", node.entity_id));
+            }
             match by_id.get(&child_id) {
                 None => violations.push(format!(
                     "node #{} lists child #{child_id} in children_ids, but no node #{child_id} exists",

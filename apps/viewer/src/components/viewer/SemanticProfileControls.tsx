@@ -6,6 +6,9 @@ import { isFeatureEnabled } from '@/lib/features';
 import { useEffect, useRef, useState } from 'react';
 import { BsddNamespace, type BsddSearchResult } from '@ifc-lite/sdk';
 import { assertProfile, DEFAULT_PROFILE, generateArtifacts, dictionaryToProfile, profileFromBsdd, type ProfileDefinition } from '@ifc-lite/semantic';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { SemanticAction } from './SemanticAction';
 import { useTranslation } from '@/i18n';
 import { downloadFile } from '@/lib/export/download';
 
@@ -14,8 +17,6 @@ export interface SemanticProfileControlsProps {
   onProfile: (profile: ProfileDefinition) => void;
   onError: (message: string) => void;
 }
-const control = 'w-full rounded border border-border bg-background p-2 text-sm';
-const button = 'rounded border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50';
 /** Profiles contain data definitions only. Imported JSON never supplies executable contexts or shapes. */
 export function SemanticProfileControls({ profile, onProfile, onError }: SemanticProfileControlsProps) {
   // bSDD is an outside service and the two exports save files; a host can switch either off (`lib/features`).
@@ -71,20 +72,20 @@ export function SemanticProfileControls({ profile, onProfile, onError }: Semanti
   return <details className="rounded border border-border p-2">
     <summary>{t('semantic.profileControls')}</summary>
     <p className="my-2 break-all text-sm">{profile.id} · {profile.version}</p>
-    <label className="block text-sm">{t('semantic.profileDefinition')}<textarea className={control} rows={6} value={definition} onChange={event => setDefinition(event.target.value)} /></label>
+    <label className="block text-sm">{t('semantic.profileDefinition')}<Textarea className="bg-background" rows={6} value={definition} onChange={event => setDefinition(event.target.value)} /></label>
     <div className="my-2 flex flex-wrap gap-2">
-      <button className={button} disabled={!definition || busy} onClick={importDefinition}>{t('semantic.importProfile')}</button>
-      <button className={button} disabled={!definition || busy} onClick={importDictionary}>{t('semantic.importDictionary')}</button>
-      {exportOn && <button className={button} disabled={!definition || busy} onClick={() => downloadFile(definition, 'semantic-source-definition.json', 'application/json')}>{t('semantic.exportSourceDefinition')}</button>}
-      <button className={button} disabled={busy} onClick={() => { onProfile(DEFAULT_PROFILE); setDefinition(''); setDiagnostics([]); }}>{t('semantic.referenceProfile')}</button>
-      {exportOn && <button className={button} disabled={busy} onClick={() => void exportProfile()}>{t('semantic.exportProfile')}</button>}
+      <SemanticAction disabled={!definition || busy} onClick={importDefinition}>{t('semantic.importProfile')}</SemanticAction>
+      <SemanticAction disabled={!definition || busy} onClick={importDictionary}>{t('semantic.importDictionary')}</SemanticAction>
+      {exportOn && <SemanticAction disabled={!definition || busy} onClick={() => downloadFile(definition, 'semantic-source-definition.json', 'application/json')}>{t('semantic.exportSourceDefinition')}</SemanticAction>}
+      <SemanticAction disabled={busy} onClick={() => { onProfile(DEFAULT_PROFILE); setDefinition(''); setDiagnostics([]); }}>{t('semantic.referenceProfile')}</SemanticAction>
+      {exportOn && <SemanticAction disabled={busy} onClick={() => void exportProfile()}>{t('semantic.exportProfile')}</SemanticAction>}
     </div>
     <p className="my-2 text-xs text-muted-foreground">{t('semantic.dictionaryRetention')}</p>
     {bsdd && <>
-      <label className="block text-sm">{t('semantic.bsddSearch')}<input className={control} value={query} onChange={event => setQuery(event.target.value)} /></label>
-      <button className={`${button} my-2`} disabled={busy || !query.trim()} onClick={() => void search()}>{t('semantic.searchBsdd')}</button>
+      <label className="block text-sm">{t('semantic.bsddSearch')}<Input className="bg-background" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <SemanticAction className="my-2" disabled={busy || !query.trim()} onClick={() => void search()}>{t('semantic.searchBsdd')}</SemanticAction>
       <ul className="space-y-1">{results.map(result => <li key={result.uri}>
-        <button className={`${button} w-full text-left`} disabled={busy} onClick={() => void choose(result)}>{result.name} · {result.dictionaryUri}</button>
+        <SemanticAction className="block w-full break-all text-left" disabled={busy} onClick={() => void choose(result)}>{result.name} · {result.dictionaryUri}</SemanticAction>
       </li>)}</ul>
     </>}
     {diagnostics.length > 0 && <ul className="my-2 text-sm text-muted-foreground">{diagnostics.map(message => <li key={message}>{message}</li>)}</ul>}

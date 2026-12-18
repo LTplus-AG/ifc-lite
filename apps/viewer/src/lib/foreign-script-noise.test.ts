@@ -248,6 +248,81 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
     assert.notEqual(beforeSend(exceptionEvent([wallet, anonymous])), null);
   });
 
+  it('drops unhandled zaloJSV2 ReferenceErrors without viewer frames (#14074)', () => {
+    const cases = [
+      { type: 'ReferenceError', value: "Can't find variable: zaloJSV2" },
+      { value: "ReferenceError: Can't find variable: zaloJSV2" },
+      { type: 'Error', value: "ReferenceError: Can't find variable: zaloJSV2" },
+      { type: 'ReferenceError', value: 'zaloJSV2 is not defined' },
+      { value: 'ReferenceError: zaloJSV2 is not defined' },
+    ];
+    for (const shape of cases) {
+      for (const frames of [undefined, [], [{ filename: '<anonymous>' }]]) {
+        const entry = {
+          ...shape,
+          mechanism: { handled: false },
+          ...(frames ? { stacktrace: { frames } } : {}),
+        };
+        assert.equal(beforeSend(exceptionEvent([entry])), null, JSON.stringify(entry));
+      }
+    }
+  });
+
+  it('keeps zaloJSV2 ReferenceErrors when a viewer frame is present (#14074)', () => {
+    for (const frames of [
+      [appFrame('ViewerBootstrap')],
+      [{ filename: '<anonymous>' }, appFrame('ViewerBootstrap')],
+    ]) {
+      const entry = {
+        type: 'ReferenceError',
+        value: "Can't find variable: zaloJSV2",
+        mechanism: { handled: false },
+        stacktrace: { frames },
+      };
+      assert.notEqual(beforeSend(exceptionEvent([entry])), null, JSON.stringify(frames));
+    }
+  });
+
+  it('keeps handled, mixed, and non-matching zaloJSV2 errors (#14074)', () => {
+    const handled = {
+      type: 'ReferenceError',
+      value: "Can't find variable: zaloJSV2",
+      mechanism: { handled: true },
+    };
+    const handledAnonymous = {
+      ...handled,
+      stacktrace: { frames: [{ filename: '<anonymous>' }] },
+    };
+    const zaloUnhandled = {
+      type: 'ReferenceError',
+      value: "Can't find variable: zaloJSV2",
+      mechanism: { handled: false },
+    };
+    const unrelated = {
+      type: 'Error',
+      value: 'unrelated failure',
+      mechanism: { handled: false },
+      stacktrace: { frames: [{ filename: '<anonymous>' }] },
+    };
+    const nonMatching = [
+      { type: 'ReferenceError', value: "Can't find variable: zaloJSV2Extra", mechanism: { handled: false } },
+      { type: 'ReferenceError', value: "Viewer failed: Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { type: 'ReferenceError', value: "Can't find variable: zaloJSV2 during load", mechanism: { handled: false } },
+      { type: 'ReferenceError', value: "Can't find variable: ZALOJSV2", mechanism: { handled: false } },
+      { type: 'TypeError', value: "Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { value: "Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { type: 'Error', value: "Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { type: 'ReferenceError', value: "Can't find variable: zaloJSV2" },
+    ];
+
+    assert.notEqual(beforeSend(exceptionEvent([handled])), null);
+    assert.notEqual(beforeSend(exceptionEvent([handledAnonymous])), null);
+    assert.notEqual(beforeSend(exceptionEvent([zaloUnhandled, unrelated])), null);
+    for (const entry of nonMatching) {
+      assert.notEqual(beforeSend(exceptionEvent([entry])), null, JSON.stringify(entry));
+    }
+  });
+
   it('guards wallet globals from entering viewer source', async () => {
     const { readdir, readFile } = await import('node:fs/promises');
     const { join } = await import('node:path');

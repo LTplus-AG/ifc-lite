@@ -8,7 +8,7 @@
  * The lane takes over an hour, and the full list (the labelled-PR route's)
  * sent unrelated batches through it (#10595: a CLI test and
  * tests/models/manifest.json). FAILS CLOSED: an unreadable paths list, a
- * checkout that is not the two-parent merge commit, an empty or unreadable
+ * checkout without a known batch base, an empty or unreadable
  * diff, and any change to a file the decision reads (the workflow, the CLI
  * and its imports, read from the batch's HEAD) all answer `run: true`. The
  * CLI and the guard live in scripts/check-native-adapter-triggers.mjs.
@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, posix } from 'node:path';
 import { matchesAny } from './ci-path-coverage.mjs';
+import { QUEUE_PUSH_REF_PREFIX } from './queue-ref.mjs';
 
 /**
  * Globs of `on.pull_request.paths` that do NOT run the lane on a merge-queue
@@ -96,21 +97,32 @@ export function scriptImports(root, entries, read = (rel) => (existsSync(join(ro
 // -z: without it git quotes a non-ASCII path, which then matches no glob.
 const gitPaths = (root, args) => execFileSync('git', ['-C', root, ...args, '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
 
-/**
- * Whether a merge-queue batch must run the lane, given the workflow's paths
- * list `pr` and the `decider` files the decision itself reads. The
- * `pull_request` checkout is the merge of the batch into `main`, so its first
- * parent is `main` and the diff against it is the batch. Every doubt answers
- * `run: true`.
- */
-export function decideBatch(root, pr, decider) {
+export const batchEvent = () => ({ eventName: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF });
+
+// Require an exact queue prefix before allowing a one-parent checkout to skip.
+export const isLinearQueuePush = ({ eventName, ref }) =>
+  eventName === 'push' && typeof ref === 'string' && ref.startsWith(QUEUE_PUSH_REF_PREFIX);
+
+/** PR merges carry main as their first parent. Linear queue pushes can stack
+ * several entries, so only their common ancestor with main bounds the batch.
+ * The CLI prepares the refs. This decision never fetches missing history. */
+export function decideBatch(root, pr, decider, options = batchEvent()) {
   let changed;
   let hits;
   try {
     const parents = execFileSync('git', ['-C', root, 'rev-list', '--parents', '-n', '1', 'HEAD'], { encoding: 'utf8' }).trim().split(' ').filter(Boolean);
-    if (parents.length !== 3) return { run: true, reason: `HEAD has ${Math.max(parents.length - 1, 0)} parent(s), not the two of a PR merge commit; running` };
+    let base;
+    if (parents.length === 3) {
+      base = parents[1];
+    } else if (parents.length === 2 && isLinearQueuePush(options)) {
+      const { queueBaseRef = 'origin/main' } = options;
+      base = execFileSync('git', ['-C', root, 'merge-base', queueBaseRef, 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim();
+      if (!/^[0-9a-f]{40}$/.test(base) || base === parents[0]) return { run: true, reason: 'no distinct queue merge base; running' };
+    } else {
+      return { run: true, reason: `HEAD has ${Math.max(parents.length - 1, 0)} parent(s) and no supported batch base; running` };
+    }
     // --no-renames: a file moved out of a watched directory must count by its old path too.
-    changed = gitPaths(root, ['diff', '--name-only', '--no-renames', parents[1], 'HEAD']);
+    changed = gitPaths(root, ['diff', '--name-only', '--no-renames', base, 'HEAD']);
     if (changed.length === 0) return { run: true, reason: 'the batch diff is empty, which a real batch never is; running' };
     const own = changed.find((f) => decider.has(f));
     if (own) return { run: true, reason: `the batch changes ${own}, which this decision reads; running` };

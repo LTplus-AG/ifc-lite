@@ -1,0 +1,12 @@
+diff --git a/scripts/lib/source-text-assertions-report.mjs b/scripts/lib/source-text-assertions-report.mjs
+--- a/scripts/lib/source-text-assertions-report.mjs
++++ b/scripts/lib/source-text-assertions-report.mjs
+@@ -22,7 +22,7 @@
+ export function reportFindings({ offenders, deadMarkers, staleAllowlistEntries, allowlistSize, ceiling }) {
+   let failed = false;
+
+-  if (false) {
++  if (offenders.length > 0) {
+     failed = true;
+     console.error('\nSource-text assertions found in NEW test files:\n');
+     for (const file of offenders) console.error(`  ${file}`);

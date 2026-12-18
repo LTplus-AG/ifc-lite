@@ -237,7 +237,10 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
       }
       const target = modelWorkspaceTarget(s, opts);
       if (!target) return false;
-      const { modelId, storeyId } = target;
+      const { modelId } = target;
+      // Placement works on the whole project. Starting on the lowest storey
+      // would hide every storey above it, often leaving only a basement.
+      const storeyId = opts.startIn3D ? null : target.storeyId;
       // Re-entering on another model keeps the panel the FIRST entry took over.
       const sidebarRestore = s.session ? s.session.sidebarRestore : showModelInspector(s);
       set({

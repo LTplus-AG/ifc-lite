@@ -54,11 +54,13 @@ async function preparePlacement(choice: Choice, unit: number) {
 export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUnitScale = 1, onCancel, onPlaced }: Props) {
   const { t } = useTranslation();
   const heading = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    heading.current?.scrollIntoView?.({ block: 'start' });
-  }, []);
   const [picked, setPicked] = useState(false);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
+  useEffect(() => {
+    if (!preview) return;
+    const frame = requestAnimationFrame(() => heading.current?.scrollIntoView?.({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [preview]);
   useEffect(() => {
     let live = true;
     void preparePlacement(choice, lengthUnitScale).then(value => {

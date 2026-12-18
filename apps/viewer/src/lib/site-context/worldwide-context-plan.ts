@@ -2,13 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Worldwide site-context discovery and canonical request builders (W11 / P3).
- * Resolves any georeferenced model to WGS84, runs the declarative
- * WORLDWIDE_CONTEXT_CATALOG planner, and constructs standard
- * `IfcLiteContextSource` descriptor files for `useIfcLoader.loadFile`.
- */
-
+/** Discover coverage and build canonical site-context requests for the viewer loader. */
 import { localViewerToProjected } from '@ifc-lite/geometry';
 import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,

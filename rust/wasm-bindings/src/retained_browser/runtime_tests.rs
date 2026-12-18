@@ -59,6 +59,16 @@ fn placed(receipt: &BrowserReceipt) -> Operand<'_, BrowserReceipt> {
         world_from_object: IDENTITY,
     }
 }
+/// The fault class without its driver-supplied message text.
+fn class(fault: &RuntimeFault) -> String {
+    let debug = format!("{fault:?}");
+    debug[..debug.find(", message:").expect("RuntimeFault debug carries a message")].to_owned()
+}
+#[track_caller]
+fn assert_class(fault: Option<RuntimeFault>, expected: RuntimeFault) {
+    let fault = fault.expect("the invocation must be refused");
+    assert_eq!(class(&fault), class(&expected), "{fault}");
+}
 async fn construction(worker: &mut BrowserWorker) -> BrowserReceipt {
     let request = request(RECTANGLE, worker);
     worker
@@ -83,13 +93,19 @@ async fn retained_browser_smlib_free_construction_refusals_preserve_live_inputs(
             set(&peer, "kernelStatus", 4.);
         }
         let recipe = request(RECTANGLE, &worker);
-        assert!(worker
+        let refused = worker
             .invoke(
                 Invocation::Construction(&recipe),
                 limits(if opcode == 0 { 8 } else { 4096 }),
             )
             .await
-            .is_err());
+            .err();
+        // The 8-byte budget is a resource refusal; the peer's injected status 4
+        // (and the upload's domain status 4) must reach the product as kernel 4.
+        assert_class(
+            refused,
+            if opcode == 0 { RuntimeFault::resource_limit("") } else { RuntimeFault::kernel(4, "") },
+        );
         assert_eq!(worker.incarnation(), incarnation);
         source.validate_live().unwrap();
         let objects = js_sys::Reflect::get(&peer, &"objects".into()).unwrap();
@@ -199,30 +215,36 @@ async fn retained_browser_smlib_free_runtime_lifetimes_limits_and_capabilities()
     // Transactional kernel/resource refusals must disarm the Rust flight too.
     set(&peer, "failOpcode", 5.);
     set(&peer, "kernelStatus", 4.);
-    assert!(worker
-        .invoke(
-            Invocation::Boolean {
-                left: placed(&source),
-                right: placed(&source),
-                operation: BoolOp::Union
-            },
-            limits(4096)
-        )
-        .await
-        .is_err());
+    assert_class(
+        worker
+            .invoke(
+                Invocation::Boolean {
+                    left: placed(&source),
+                    right: placed(&source),
+                    operation: BoolOp::Union
+                },
+                limits(4096)
+            )
+            .await
+            .err(),
+        RuntimeFault::kernel(4, ""),
+    );
     source.validate_live().unwrap();
     set(&peer, "failOpcode", 0.);
-    assert!(worker
-        .invoke(
-            Invocation::Boolean {
-                left: placed(&source),
-                right: placed(&source),
-                operation: BoolOp::Union
-            },
-            limits(8)
-        )
-        .await
-        .is_err());
+    assert_class(
+        worker
+            .invoke(
+                Invocation::Boolean {
+                    left: placed(&source),
+                    right: placed(&source),
+                    operation: BoolOp::Union
+                },
+                limits(8)
+            )
+            .await
+            .err(),
+        RuntimeFault::resource_limit(""),
+    );
     source.validate_live().unwrap();
     boolean.validate_live().unwrap();
 
@@ -275,32 +297,40 @@ async fn retained_browser_smlib_free_runtime_lifetimes_limits_and_capabilities()
     let foreign_source = construction(&mut foreign).await;
     let foreign_peer = runtime_peer().await.unwrap();
     let before = commands(&foreign_peer);
-    assert!(foreign
-        .invoke(
-            Invocation::Affine {
-                input: &source,
-                column_major: IDENTITY
-            },
-            limits(4096)
-        )
-        .await
-        .is_err());
+    assert_class(
+        foreign
+            .invoke(
+                Invocation::Affine {
+                    input: &source,
+                    column_major: IDENTITY
+                },
+                limits(4096)
+            )
+            .await
+            .err(),
+        RuntimeFault::retired(""),
+    );
     assert_eq!(commands(&foreign_peer), before);
     foreign_source.validate_live().unwrap();
 
     set(&peer, "failOpcode", 5.);
     set(&peer, "kernelStatus", 8.);
-    assert!(worker
-        .invoke(
-            Invocation::Boolean {
-                left: placed(&source),
-                right: placed(&source),
-                operation: BoolOp::Union
-            },
-            limits(4096)
-        )
-        .await
-        .is_err());
+    // Status 8 is outside the transactional 1..=7 band: still a kernel fault,
+    // but it retires the Worker and every lease below.
+    assert_class(
+        worker
+            .invoke(
+                Invocation::Boolean {
+                    left: placed(&source),
+                    right: placed(&source),
+                    operation: BoolOp::Union
+                },
+                limits(4096)
+            )
+            .await
+            .err(),
+        RuntimeFault::kernel(8, ""),
+    );
     assert_eq!(worker.incarnation(), 0);
     assert!(source.validate_live().is_err());
     assert!(boolean.validate_live().is_err());

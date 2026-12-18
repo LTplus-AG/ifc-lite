@@ -232,6 +232,8 @@ function TreeRow({
               selectedId={selectedId}
               activeIds={activeIds}
               onSelect={onSelect}
+              isFavourite={isFavourite}
+              onToggleFavourite={onToggleFavourite}
               onToggle={onToggle}
             />
           ))}

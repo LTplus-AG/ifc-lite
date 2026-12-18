@@ -1,0 +1,69 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { describe, expect, it } from 'vitest';
+import { TilesetCameraSession, type CameraSessionFeature } from './camera-session.js';
+import { buildB3dm, mapFetch, quadGlb, regionRad } from '../test/support.js';
+
+const url = 'https://tiles.example/tileset.json';
+const region = { west: 7, south: 46, east: 8, north: 47 };
+function source() {
+  const root = { asset: { version: '1.0', tilesetVersion: 'fixed-test-release' }, geometricError: 100,
+    root: { boundingVolume: { region: regionRad(region.west, region.south, region.east, region.north) }, geometricError: 100, refine: 'REPLACE',
+      content: { uri: 'coarse.b3dm' }, children: [{ boundingVolume: { region: regionRad(region.west, region.south, region.east, region.north) }, geometricError: 0, content: { uri: 'fine.b3dm' } }] } };
+  const tile = (names: string[]) => buildB3dm({ featureTable: { BATCH_LENGTH: 2 }, batchTable: { name: names }, glb: quadGlb() });
+  return mapFetch({ [url]: new TextEncoder().encode(JSON.stringify(root)),
+    'https://tiles.example/coarse.b3dm': tile(['a', 'b']), 'https://tiles.example/fine.b3dm': tile(['a', 'c']) });
+}
+
+describe('bounded camera sessions', () => {
+  it('replays twenty replacements with stable IDs, bounded residency/cache and disposal', async () => {
+    let resident: readonly CameraSessionFeature[] = [];
+    const session = new TilesetCameraSession({ url, identityProperty: 'name', fetch: source(), featureFilter: 'tiles',
+      maxRequests: 3, maxResidentBytes: 4096, maxCacheBytes: 8192 }, { replace: next => { resident = next; } });
+    for (let i = 0; i < 20; i++) {
+      expect((await session.update(region, i % 2 ? 0 : 101)).state).toBe('adopted');
+      expect(session.localId('a')).toBe(1);
+      expect(resident.length).toBe(2);
+      expect(session.stats.residentBytes).toBeLessThanOrEqual(4096);
+      expect(session.stats.cacheBytes).toBeLessThanOrEqual(8192);
+    }
+    expect(session.stats.requests).toBe(3);
+    expect(session.stats.allocatedIds).toBe(3);
+    const first = session.localId('b');
+    await session.update(region, 101);
+    expect(session.localId('b')).toBe(first);
+    session.dispose();
+    expect(resident).toEqual([]);
+    expect(session.stats.residentBytes + session.stats.cacheBytes + session.stats.allocatedIds).toBe(0);
+    await expect(session.update(region)).rejects.toThrow('disposed');
+  });
+
+  it('retains the coarse parent on cumulative network or identity exhaustion', async () => {
+    for (const cap of [{ maxRequests: 2 }, { maxEntityIds: 2 }, { maxIdentityBytes: 132 }]) {
+      let keys: string[] = [];
+      const session = new TilesetCameraSession({ url, identityProperty: 'name', fetch: source(), featureFilter: 'tiles', ...cap },
+        { replace: next => { keys = next.map(item => item.key); } });
+      expect((await session.update(region, 101)).state).toBe('adopted');
+      expect((await session.update(region, 0)).state).toBe('retained');
+      expect(keys).toEqual(['a', 'b']);
+      expect(session.localId('c')).toBeUndefined();
+      session.dispose();
+    }
+  });
+
+  it('does not burn IDs on host admission failure and supersedes queued views', async () => {
+    let refuse = true;
+    const session = new TilesetCameraSession({ url, identityProperty: 'name', fetch: source(), featureFilter: 'tiles' },
+      { replace: () => { if (refuse) throw new Error('host-budget'); } });
+    await expect(session.update(region, 101)).rejects.toThrow('host-budget');
+    expect(session.stats.allocatedIds).toBe(0);
+    refuse = false;
+    const old = session.update(region, 101);
+    const latest = session.update(region, 0);
+    expect((await old).state).toBe('superseded');
+    expect((await latest).state).toBe('adopted');
+    expect(session.localId('b')).toBeUndefined();
+    session.dispose();
+  });
+});

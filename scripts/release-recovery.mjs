@@ -9,7 +9,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { authorize, classify, command, digest, dispatch, source, train } from './lib/recovery-authority.mjs';
-import { archiveIntegrities, inspectPlan, metadata, noTags, openReceipt, publishBatches,
+import { archiveIntegrities, inspectPlan, metadata, checkTags, openReceipt, publishBatches,
   reviewPacks } from './lib/recovery-artifacts.mjs';
 import { resolveVersionCommit } from './release-tag-commit.mjs';
 import { parseTokenMintedAtMs, publishAllCrates } from './release-crates.mjs';
@@ -18,13 +18,13 @@ const run = (tool, args) => execFileSync(tool, args, { stdio: 'inherit' });
 function tagCommand(tool, args) {
   assert.ok(process.env.RELEASE_PAT, 'release credential missing');
   if (tool === 'git') return run(tool, args);
-  // RELEASE_PAT is required to emit the server-binaries release event.
+  // Use the release credential for the root release.
   execFileSync(tool, args, { stdio: 'inherit', env: { ...process.env, GH_TOKEN: process.env.RELEASE_PAT } });
 }
 const crateURL = name => 'https://crates.io/api/v1/crates/' + name + '/' + train.cargo;
 
 export async function verifyPublished(receipt, dir, read = metadata) {
-  const expected = [...receipt.seven, ...archiveIntegrities(receipt, dir)];
+  const expected = [...receipt.prerequisites, ...archiveIntegrities(receipt, dir)];
   for (const { name, version, integrity } of expected) {
     const record = await read('https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + version);
     assert.equal(record?.name, name);
@@ -64,13 +64,12 @@ export async function crates(env, guard, read = metadata, publish = run, execute
 export function releaseTags(binding, guard, resolve = resolveVersionCommit, publish = tagCommand, read = command) {
   assert.equal(binding.phase, 'continue');
   const root = 'v' + train.root;
-  const server = 'server-v' + train.serverBin;
-  // Bootstrap and the manual first publish leave all seven prerequisite tags for this step.
+  // Bootstrap and the manual first publish leave all eight prerequisite tags for this step.
   const tags = new Map(train.npm.map(row => [row.name + '@' + row.version, binding.head]));
   tags.set(root, resolve(process.cwd(), 'package.json', train.root));
-  tags.set(server, resolve(process.cwd(), 'packages/server-bin/package.json', train.serverBin));
-  for (const tag of [root, server]) assert.equal(tags.get(tag), train.versionCommit, 'wrong version commit');
-  noTags(read);
+  assert.equal(tags.get(root), train.rootVersionCommit, 'wrong version commit');
+  assert.equal(resolve(process.cwd(), 'packages/server-bin/package.json', train.serverBin), train.versionCommit);
+  checkTags(binding.phase, read);
   // Create only absent refs. An existing tag, even one on the expected SHA,
   // invalidates the transaction rather than silently backfilling a release.
   const refs = [...tags.keys()].map(tag => 'refs/tags/' + tag);
@@ -78,16 +77,10 @@ export function releaseTags(binding, guard, resolve = resolveVersionCommit, publ
   console.log('Attempting atomic tag creation', [...tags.keys()]);
   publish('git', ['push', '--atomic', ...refs.map(ref => '--force-with-lease=' + ref + ':'),
     'origin', ...[...tags].map(([tag, sha]) => sha + ':refs/tags/' + tag)]);
-  for (const tag of [root, server]) {
-    const ref = 'refs/tags/' + tag;
-    assert.equal(read('git', ['ls-remote', '--tags', 'origin', ref]), train.versionCommit + '\t' + ref);
-    guard();
-    console.log('Attempting release', tag);
-    const notes = tag === root ? 'See CHANGELOG.md for details' :
-      'Native server binary for @ifc-lite/server-bin v' + train.serverBin + '. See CHANGELOG.md.';
-    publish('gh', ['release', 'create', tag, '--verify-tag', '--title', tag, '--notes', notes,
-      ...(tag === server ? ['--latest=false'] : [])]);
-  }
+  const ref = 'refs/tags/' + root;
+  assert.equal(read('git', ['ls-remote', '--tags', 'origin', ref]), train.rootVersionCommit + '\t' + ref);
+  guard();
+  publish('gh', ['release', 'create', root, '--verify-tag', '--title', root, '--notes', 'See CHANGELOG.md for details']);
   guard();
 }
 
@@ -103,7 +96,7 @@ export async function recover(stage, env, inputs, services = {}) {
   if (operation === 'review') {
     if (stage === 'check') return;
     assert.equal(stage, 'review');
-    const state = await inspect(binding, env.RECOVERY_SEVEN);
+    const state = await inspect(binding, env.RECOVERY_EIGHT);
     const checksum = prepare(dir, binding, env.GITHUB_RUN_ID, state);
     assert.deepEqual(check(env, inputs), binding);
     console.log('Review only. Receipt SHA-256', checksum);
@@ -114,7 +107,7 @@ export async function recover(stage, env, inputs, services = {}) {
   const guard = permit(env, inputs, binding);
   if (stage === 'check') return;
   const receipt = open(dir, binding, inputs);
-  if (binding.phase === 'continue') assert.equal(digest(JSON.stringify(receipt.seven)), env.RECOVERY_SEVEN);
+  if (binding.phase === 'continue') assert.equal(digest(JSON.stringify(receipt.prerequisites)), env.RECOVERY_EIGHT);
   try {
     await execute();
   } finally {
@@ -124,9 +117,9 @@ export async function recover(stage, env, inputs, services = {}) {
 
   async function execute() {
     if (stage === 'npm') {
-      const state = await inspect(binding, env.RECOVERY_SEVEN);
+      const state = await inspect(binding, env.RECOVERY_EIGHT);
       assert.deepEqual(state.plan, receipt.plan, 'registry plan changed after review');
-      assert.deepEqual(state.seven, receipt.seven);
+      assert.deepEqual(state.prerequisites, receipt.prerequisites);
       assert.deepEqual(check(env, inputs), binding);
       await writer(dir, receipt, guard, args => invoke('pnpm', args), read);
       return;
@@ -134,7 +127,7 @@ export async function recover(stage, env, inputs, services = {}) {
     assert.equal(binding.phase, 'continue');
     await verify(receipt, dir);
     if (stage === 'crates') {
-      noTags();
+      checkTags(binding.phase);
       for (const name of train.cratesInOrder) assert.equal(await read(crateURL(name)), null);
       await crateWriter(env, guard);
     } else {

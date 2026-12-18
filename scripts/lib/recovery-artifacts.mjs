@@ -8,7 +8,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirS
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { batches, cleanInstall, cohort, currentPlan, validatePlan, verifyPacks } from '../release-param-runtime.mjs';
-import { command, digest, train } from './recovery-authority.mjs';
+import { command, digest, repo, train } from './recovery-authority.mjs';
 
 const protectedNames = new Set(cohort.map(r => r.name));
 export const remaining = train.npm.filter(r => !protectedNames.has(r.name));
@@ -35,9 +35,36 @@ export const tagNames = () => [
   ...train.npm.map(r => r.name + '@' + r.version), 'v' + train.root, 'server-v' + train.serverBin,
 ];
 
-export function noTags(run = command) {
+// The first major-5 binary has no compatible fallback. Before either phase
+// the separately approved server release must already be downloadable.
+export function checkTags(phase, run = command) {
+  assert.ok(['bootstrap', 'continue'].includes(phase));
   const refs = tagNames().map(tag => 'refs/tags/' + tag);
-  assert.equal(run('git', ['ls-remote', '--tags', 'origin', ...refs]), '', 'release tags already present');
+  const server = 'server-v' + train.serverBin;
+  const expected = train.versionCommit + '\trefs/tags/' + server;
+  assert.equal(run('git', ['ls-remote', '--tags', 'origin', ...refs]), expected, 'unexpected release refs');
+  const api = 'repos/' + repo + '/releases/';
+  const release = JSON.parse(run('gh', ['api', api + 'tags/' + server]));
+  assert.equal(release.tag_name, server);
+  assert.equal(release.draft, false);
+  assert.equal(release.prerelease, false);
+  const asset = name => {
+    const matches = release.assets.filter(a => a.name === name);
+    assert.equal(matches.length, 1, 'missing or duplicate asset ' + name);
+    const [file] = matches;
+    assert.equal(file.state, 'uploaded');
+    assert.ok(Number.isSafeInteger(file.id) && file.id > 0 && file.size > 0);
+    return file;
+  };
+  for (const target of ['linux-x64', 'linux-arm64', 'linux-x64-musl', 'darwin-x64', 'darwin-arm64', 'win32-x64']) {
+    const name = 'ifc-lite-server-' + target + (target === 'win32-x64' ? '.zip' : '.tar.gz');
+    const archive = asset(name);
+    assert.match(archive.digest, /^sha256:[0-9a-f]{64}$/);
+    const sidecar = asset(name + '.sha256');
+    const line = run('gh', ['api', api + 'assets/' + sidecar.id, '-H', 'Accept: application/octet-stream']);
+    const hash = archive.digest.slice(7);
+    assert.ok([hash + '  ' + name, hash + ' *' + name].includes(line), 'bad checksum ' + name);
+  }
 }
 
 export async function metadata(url) {
@@ -54,7 +81,7 @@ const versionURL = row => 'https://registry.npmjs.org/' + row.name.replace('/', 
 
 export async function registryEvidence(phase, installed, read = metadata) {
   // Exact-version GETs distinguish absence from a failed index or plan read.
-  const seven = [];
+  const prerequisites = [];
   for (const row of train.npm) {
     const data = await read(versionURL(row));
     if (phase === 'bootstrap' || !protectedNames.has(row.name)) {
@@ -70,30 +97,30 @@ export async function registryEvidence(phase, installed, read = metadata) {
     // The human first publish may have no OIDC attestation. Its exact bytes
     // and publisher must be independently verified before the protected pin.
     if (row.name !== '@ifc-lite/param-runtime') assert.equal(provenance, 'https://slsa.dev/provenance/v1');
-    seven.push({ name: row.name, version: row.version, integrity: sri, provenance: provenance ?? null });
+    prerequisites.push({ name: row.name, version: row.version, integrity: sri, provenance: provenance ?? null });
   }
   for (const crate of train.cratesInOrder) {
     assert.equal(await read('https://crates.io/api/v1/crates/' + crate + '/' + train.cargo), null, 'crate already present');
   }
-  return seven;
+  return prerequisites;
 }
 
-export async function inspectPlan(binding, verifiedSeven, run = command, read = metadata) {
-  noTags(run);
+export async function inspectPlan(binding, verifiedEight, run = command, read = metadata) {
+  checkTags(binding.phase, run);
   const { plan, selected, installed } = scratch(dir => {
     const plan = currentPlan(dir, run, 'plan.json');
     const selected = selectPlan(binding.phase, plan);
     const installed = binding.phase === 'continue' ? cleanInstall(dir, run) : [];
     return { plan, selected, installed };
   });
-  const seven = await registryEvidence(binding.phase, installed, read);
+  const prerequisites = await registryEvidence(binding.phase, installed, read);
   if (binding.phase === 'continue') {
-    assert.equal(seven.length, 7);
-    assert.equal(digest(JSON.stringify(seven)), verifiedSeven, 'seven verified registry records required');
+    assert.equal(prerequisites.length, 8);
+    assert.equal(digest(JSON.stringify(prerequisites)), verifiedEight, 'eight verified registry records required');
   }
   const fresh = scratch(dir => currentPlan(dir, run, 'fresh.json'));
   assert.deepEqual(fresh, plan, 'registry plan drift');
-  return { plan, selected, seven };
+  return { plan, selected, prerequisites };
 }
 
 function manifests(packs, evidence) {
@@ -112,7 +139,7 @@ export function reviewPacks(dir, binding, review, state, run = command) {
     run('pnpm', ['exec', 'changeset', 'pack', '--from-publish-plan', file, '--out-dir', packs]);
   });
   const evidence = verifyPacks(packs, process.cwd(), state.selected);
-  const receipt = { binding, review, attempt: 1, plan: state.plan, seven: state.seven,
+  const receipt = { binding, review, attempt: 1, plan: state.plan, prerequisites: state.prerequisites,
     absentCrates: train.cratesInOrder, evidence, manifests: manifests(packs, evidence) };
   const bytes = JSON.stringify(receipt);
   writeFileSync(join(dir, 'receipt.json'), bytes);

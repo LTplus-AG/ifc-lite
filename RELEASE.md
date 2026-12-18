@@ -86,18 +86,20 @@ Stop if the runner cannot read the policy, bypass flag or approval history.
 
 #### Common recovery procedure
 
-1. **Land without publishing.** The version commit
-   `e948ac6af24641e5466746d0f0eb865e8c458dd8` (V) was followed by the inert
-   guard in #13843 (`3a7580c576cbfc295da415cfb8db8ed77f463e53`), then
-   #13861 (`7c8591a893a4b9b1893153e5b13ffa5a2187f7df`) and
-   #13885 (`4d044030d06e8472dca5bcd8e6fafba1c5c03d6a`), then
-   #13917 (`3f15cbca0d0706ce0a55f2de73ad7decb65355a0`), the #13963 test fix
-   (`3ec6c2b45ab3625979159b44aa7d230648eed399`) and #13884 (`d9b6e57f2dc76976176c32deeed49352a4009176`). Check all six pinned
-   trees and single-parent links. Land this independently reviewed correction
-   as the only child in its batch, directly on #13884. Its only changes are
-   this guide, the Release workflow, `scripts/lib/recovery-authority.mjs`,
-   `scripts/release-nightly.test.mjs` and `scripts/release-recovery.test.mjs`.
-   File modes must stay unchanged.
+1. **Land without publishing.** The consolidated version commit #14045
+   `b9181251d0ca001bad60dc30d7e643141d33553d` (V) follows #14082
+   `91ef7f0ddb1b88a28240ff40fdb11df95aa18e23`. Check the pinned tree
+   and sole parent. V remains the server tag target. The recovery base is
+   #14059 (`619e09598670020de0008c01dc3782460aa0be66`, tree
+   `1bf6afe046fcade433a5fea7bac106575e9870f2`). Verify that V is its
+   ancestor and land the recovery change alone directly on this base.
+   Review fresh archives from the landing, including the intervening Rust
+   changes. Do not reuse earlier artifacts or approvals.
+   Only the nine files listed in `recovery-authority.mjs` may change, with
+   unchanged modes. Before either phase, verify the server-v5.0.0 tag on V
+   and download all six archives. Check each against its checksum and GitHub
+   digest. Both phases require the server assets and refuse any existing
+   root or package tag.
    Compare the landed tree T to the independently reviewed tree, record the
    actual landing SHA H and verify green CI on H. If main advances, stop for
    fresh review. Changing the target variable alone cannot authorize a new
@@ -110,7 +112,7 @@ Stop if the runner cannot read the policy, bypass flag or approval history.
    [the exact train](scripts/lib/param-recovery-train.json). On main, the first
    separately authorized Release dispatch uses operation `review`, phase
    `bootstrap`, target H, dry_run false, other fields empty. It builds,
-   verifies and packs six archives without writer credentials. Record the
+   verifies and packs seven archives without writer credentials. Record the
    successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
    Verify the receipt, ordered plan, registry observations, manifests and
    tarball hashes against the approved source. The artifact is internal.
@@ -135,31 +137,32 @@ Stop if the runner cannot read the policy, bypass flag or approval history.
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
 
-   `RECOVERY_APPROVAL` adds only `scope`, either `six-only` or
+   `RECOVERY_APPROVAL` adds only `scope`, either `seven-only` or
    `remaining-npm+crates+tags+releases` for the corresponding phase.
    `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
    exact Unix millisecond timestamp). Each record requires separate owner
    confirmation. Only attempt 1 is eligible. Keep the hold until the sole
    executor reports terminal writers, final tip and inventory to Central.
-5. **Stop after three batches.** Bootstrap publishes data, wasm and
-   wasm-lifecycle, then mutations and pointcloud, then ifcx. No batch four,
+5. **Stop after four batches.** Bootstrap publishes data, wasm and
+   wasm-lifecycle, then geo and mutations, then pointcloud, then ifcx. No fifth batch,
    tags, crates or releases. In both phases, the writer checks every npm
    package's name, version and SHA-512 integrity against its reviewed archive
    after each batch, before starting the next. A missing or unreadable record
-   also stops the run. Verify all six public integrity and provenance
+   also stops the run. Verify all seven public integrity and provenance
    records. Clean-install the exact param-runtime 0.2.0 archive against them.
    Louis alone handles its first publication under a separate artifact-specific
    decision and Central hold. No automatic route performs that publication.
-6. **Review the remainder from scratch.** Verify all seven public artifacts,
+6. **Review the remainder from scratch.** Verify all eight public artifacts,
    provenance, manual publisher and a clean install. Independently pin
-   `RECOVERY_SEVEN` to the SHA-256 of compact JSON in train order for those
-   seven rows. Each object has keys `name`, `version`, `integrity` (SHA-512
+   `RECOVERY_EIGHT` to the SHA-256 of compact JSON in train order for those
+   eight rows. Each object has keys `name`, `version`, `integrity` (SHA-512
    SRI), `provenance` (SLSA predicate type, or null if absent on the manual
    package), in that order. The metadata check complements independent
    attestation verification. Repeat steps 2–4 with phase `continue` and
-   fresh approvals covering the remaining 40 approved archives, ten crates,
-   all 47 package tags on H (including the seven prerequisites), and root
-   and server releases on V. Obtain separate maintainer permission for the
+   fresh approvals covering the remaining 41 approved archives, ten crates,
+   all 49 package tags on H (including the eight prerequisites), and the root
+   release on the original 17.1.0 commit
+   `e948ac6af24641e5466746d0f0eb865e8c458dd8`. Leave the server release intact. Obtain separate maintainer permission for the
    exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.
    The historical 35.0.0 gap is outside this train. Require npm, semver,
    crates and scaffold verification. Recheck the server binaries and checksums

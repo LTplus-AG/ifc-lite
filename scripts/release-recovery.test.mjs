@@ -15,7 +15,7 @@ import { pickGreenCommit } from './release-nightly.mjs';
 import { batches, cohort } from './release-param-runtime.mjs';
 import { checkArtifact, checkProjection, checkProtection, digest, dispatch, pushRoute,
   repo, source, train, trainHash, verifyWindow, windowGuard, workflow } from './lib/recovery-authority.mjs';
-import { openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
+import { inspectPlan, openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
 import { crates, recover, releaseTags, verifyPublished } from './release-recovery.mjs';
 
 const head = 'a'.repeat(40);
@@ -36,36 +36,30 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: only the reviewed successor after #13884, zero changesets cannot reach a writer', () => {
-  const guard = '3a7580c576cbfc295da415cfb8db8ed77f463e53';
-  const viewer = '7c8591a893a4b9b1893153e5b13ffa5a2187f7df';
-  const base = '4d044030d06e8472dca5bcd8e6fafba1c5c03d6a';
-  const correction = '3f15cbca0d0706ce0a55f2de73ad7decb65355a0';
-  const pdf = '3ec6c2b45ab3625979159b44aa7d230648eed399';
-  const streaming = 'd9b6e57f2dc76976176c32deeed49352a4009176';
-  const paths = ['.github/workflows/release.yml', 'RELEASE.md', 'scripts/lib/recovery-authority.mjs',
-    'scripts/release-nightly.test.mjs', 'scripts/release-recovery.test.mjs'];
+test('#13830 1–3: only the reviewed successor after #14059, zero changesets cannot reach a writer', () => {
+  const paths = [
+    '.github/workflows/release.yml',
+    'RELEASE.md',
+    'scripts/lib/param-recovery-train.json',
+    'scripts/lib/recovery-artifacts.mjs',
+    'scripts/lib/recovery-authority.mjs',
+    'scripts/release-param-runtime.mjs',
+    'scripts/release-param-runtime.test.mjs',
+    'scripts/release-recovery.mjs',
+    'scripts/release-recovery.test.mjs',
+  ];
   const landing = {
-    parents: [streaming], baseTree: train.versionTree,
-    guard: [guard, '8dacaa17ed16237d87bbc27b7365eed25b950f96', train.versionCommit],
-    viewer: [viewer, '722b57e98c2caa5e5cc44abb173b6d152a577d6e', guard],
-    prior: [base, 'ef70a579f01d85bcf74757e63b18f5d4208880ab', viewer],
-    correction: [correction, '4a0c152df47dc8f5ad3b6747a6e03aa928b0466a', base],
-    pdf: [pdf, 'e872c1742452ef8175aa0d1a284feee5a6fbbf78', correction],
-    streaming: [streaming, 'bfd05b7bd7bc170dca7137c1f55f8d7f8768aca2', pdf],
+    parents: ['619e09598670020de0008c01dc3782460aa0be66'],
+    baseTree: '1bf6afe046fcade433a5fea7bac106575e9870f2',
+    versionTree: train.versionTree, versionParents: [train.versionParent], ancestor: train.versionCommit,
     changes: paths.map(path => 'M\t' + path), summary: '',
     pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
   };
   checkProjection(landing);
-  for (const key of ['guard', 'viewer', 'prior', 'correction', 'pdf', 'streaming']) {
-    for (let i = 0; i < 3; i++) {
-      const altered = landing[key].with(i, head);
-      assert.throws(() => checkProjection({ ...landing, [key]: altered }));
-    }
-    assert.throws(() => checkProjection({ ...landing, [key]: [...landing[key], head] }));
-  }
-  for (const delta of [{ parents: [viewer] }, { parents: [guard] }, { parents: [train.versionCommit] }, { parents: [head] },
-    { parents: [base, head] }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
+  for (const delta of [{ parents: [train.rootVersionCommit] }, { parents: [head] },
+    { versionParents: [head] }, { versionParents: [train.versionParent, head] },
+    { parents: [train.versionCommit] }, { parents: [...landing.parents, head] },
+    { ancestor: head }, { versionTree: tree }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
     { changes: ['D\tRELEASE.md', ...landing.changes.slice(1)] }, { changes: [...landing.changes, 'M\t' + workflow] },
     { changes: [...landing.changes, 'M\tscripts/lib/param-recovery-train.json'] },
     { pending: ['late.md'] }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },
@@ -125,7 +119,7 @@ test('#13830 6: stale approval cannot turn a review into a publisher', async () 
   assert.deepEqual(writes, []);
   let reads = 0;
   assert.deepEqual(await registryEvidence(phase, [], () => { reads++; return null; }), []);
-  assert.equal(reads, 57);
+  assert.equal(reads, 59);
   await assert.rejects(registryEvidence(phase, [], () => ({})));
 });
 
@@ -190,7 +184,7 @@ function packs(t, mode) {
     t.mock.method(process, 'cwd', () => dir);
   }
   const b = { ...binding, phase: mode };
-  const state = { plan: mode === phase ? plan : rest, seven: [] };
+  const state = { plan: mode === phase ? plan : rest, prerequisites: [] };
   state.selected = selectPlan(mode, state.plan);
   const hash = reviewPacks(path, b, '41', state, (tool, args) => {
     assert.equal(tool, 'pnpm');
@@ -251,9 +245,9 @@ test('#14045 a source version change after review blocks the first write', async
   assert.deepEqual(writes, []);
 });
 
-test('#13830 8 + 13: exactly 3/2/1, stop on corruption, partial failure and a lost hold', async t => {
+test('#13830 8 + 13: exactly 3/2/1/1, stop on corruption, partial failure and a lost hold', async t => {
   const { path, request, receipt, writes, publish, registry } = packs(t, phase);
-  assert.equal(receipt.manifests.length, 6);
+  assert.equal(receipt.manifests.length, 7);
   assert.throws(() => openReceipt(path, binding, inputs));
   assert.throws(() => openReceipt(path, binding, { ...request, review_run: '45' }));
   let valid = false;
@@ -281,8 +275,9 @@ test('#13843 a zero exit cannot advance past missing or mismatched registry byte
   for (const [target, change, expectedBatches] of [
     ['data', row => ({ ...row, dist: { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') } }), 1],
     ['wasm-lifecycle', () => null, 1],
-    ['pointcloud', row => ({ ...row, version: '0.0.0' }), 2],
-    ['ifcx', () => { throw Error('read failed'); }, 3],
+    ['geo', () => null, 2],
+    ['pointcloud', row => ({ ...row, version: '0.0.0' }), 3],
+    ['ifcx', () => { throw Error('read failed'); }, 4],
   ]) {
     writes.length = 0;
     const services = {
@@ -299,15 +294,15 @@ test('#13843 a zero exit cannot advance past missing or mismatched registry byte
   }
 });
 
-test('#13830 9: require all seven exact registry identities and six provenance records', async () => {
+test('#13830 9: require all eight exact registry identities and seven provenance records', async () => {
   const integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
   const installed = cohort.map(r => [r.name, r.version, integrity]);
   const record = url => {
     const row = cohort.find(r => decodeURIComponent(url) === 'https://registry.npmjs.org/' + r.name + '/' + r.version);
     return row ? { ...row, dist: { integrity, attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } } : null;
   };
-  const seven = await registryEvidence('continue', installed, record);
-  assert.equal(seven.length, 7);
+  const prerequisites = await registryEvidence('continue', installed, record);
+  assert.equal(prerequisites.length, 8);
   for (const pkg of ['param-runtime', 'wasm-lifecycle']) {
     await assert.rejects(registryEvidence('continue', installed, url => {
       const row = record(url);
@@ -319,14 +314,14 @@ test('#13830 9: require all seven exact registry identities and six provenance r
     const row = record(url);
     return row?.name === '@ifc-lite/ifcx' ? { ...row, dist: { integrity } } : row;
   }));
-  const receipt = { seven, evidence: { plan: [] } };
+  const receipt = { prerequisites, evidence: { plan: [] } };
   await verifyPublished(receipt, '', record);
   await assert.rejects(verifyPublished(receipt, '', url => ({ ...record(url), dist: { integrity: 'other' } })));
 });
 
 test('#13830 10: no expansion after approval, including withdrawn protected/manual rows', async t => {
   const { path, request, receipt, writes, publish, state, registry } = packs(t, 'continue');
-  const opts = { ...env, RECOVERY_SEVEN: digest(JSON.stringify(receipt.seven)) };
+  const opts = { ...env, RECOVERY_EIGHT: digest(JSON.stringify(receipt.prerequisites)) };
   let current = state;
   const services = { check: () => receipt.binding, permit: () => () => {}, open: () => receipt,
     inspect: () => current, read: registry, invoke: (tool, args) => { assert.equal(tool, 'pnpm'); publish(args); } };
@@ -352,7 +347,7 @@ test('#13830 10: no expansion after approval, including withdrawn protected/manu
     services.invoke(tool, args);
   } });
   assert.deepEqual(writes.flat(), remaining.map(row => row.name));
-  assert.equal(writes.flat().length, 40);
+  assert.equal(writes.flat().length, 41);
 });
 
 test('#13830 11: fail-closed crate precheck, expiry and exact crate order', async () => {
@@ -372,7 +367,7 @@ test('#13830 11: fail-closed crate precheck, expiry and exact crate order', asyn
   assert.deepEqual(writes, train.cratesInOrder);
 });
 
-test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', () => {
+test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', async () => {
   const job = jobs['recovery-execute'];
   assert.equal(job.environment, jobs['recovery-tags'].environment);
   assert.equal(job.if, "needs.route.outputs.mode == 'execute'");
@@ -388,27 +383,54 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   const b = { ...binding, phase: 'continue' };
   const writes = [];
   const invoke = (...args) => writes.push(args);
-  const resolve = () => train.versionCommit;
-  const readRef = (_, args) => args.length === 4 ? train.versionCommit + '\t' + args.at(-1) : '';
+  const resolve = (_, path) => path === 'package.json' ? train.rootVersionCommit : train.versionCommit;
+  const tag = 'server-v' + train.serverBin;
+  const hash = 'b'.repeat(64);
+  const assets = ['linux-x64', 'linux-arm64', 'linux-x64-musl', 'darwin-x64', 'darwin-arm64', 'win32-x64']
+    .flatMap(t => ['', '.sha256'].map(ext => 'ifc-lite-server-' + t + (t.startsWith('win') ? '.zip' : '.tar.gz') + ext))
+    .map((name, i) => ({ name, id: i + 1, size: 99, state: 'uploaded', digest: 'sha256:' + hash }));
+  const release = { tag_name: tag, draft: false, prerelease: false, assets };
+  const endpoint = 'repos/' + repo + '/releases/tags/' + tag;
+  const readRef = (tool, args) => {
+    if (tool === 'pnpm') return write(args.at(-1), plan);
+    if (tool === 'git') return args.length === 4 ? train.rootVersionCommit + '\t' + args.at(-1) : train.versionCommit + '\trefs/tags/' + tag;
+    if (args[1] === endpoint) return JSON.stringify(release);
+    return hash + '  ' + assets[Number(args[1].split('/').at(-1)) - 2].name;
+  };
+  const inspect = run => inspectPlan(binding, undefined, run, () => null);
+  assert.deepEqual((await inspect(readRef)).selected, batches);
+  await assert.rejects(inspect(() => ''), /unexpected release refs/);
+  await assert.rejects(inspect(() => train.rootVersionCommit + '\trefs/tags/' + tag), /unexpected release refs/);
+  assert.throws(() => releaseTags(b, () => {}, () => train.versionCommit, invoke, readRef));
+  assert.throws(() => releaseTags(b, () => {}, resolve, invoke, () => ''), /unexpected release refs/);
+  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: 'other' },
+    ...assets.map(a => ({ assets: assets.filter(b => a !== b) }))]) {
+    const drift = (tool, args) => args[1] === endpoint ? JSON.stringify({ ...release, ...bad }) : readRef(tool, args);
+    await assert.rejects(inspect(drift));
+    assert.throws(() => releaseTags(b, () => {}, resolve, invoke, drift));
+  }
+  const mismatch = (tool, args) => tool === 'gh' && args[1] !== endpoint ? 'bad' : readRef(tool, args);
+  await assert.rejects(inspect(mismatch), /bad checksum/);
+  assert.throws(() => releaseTags(b, () => {}, resolve, invoke, mismatch), /bad checksum/);
   assert.throws(() => releaseTags(b, () => {}, resolve, invoke, () => 'tag already exists'));
   assert.throws(() => releaseTags(b, () => {}, () => head, invoke, readRef));
   assert.throws(() => releaseTags(b, () => { throw Error('hold lost'); }, resolve, invoke, readRef));
   assert.deepEqual(writes, []);
   releaseTags(b, () => {}, resolve, invoke, readRef);
-  assert.equal(writes.length, 3);
+  assert.equal(writes.length, 2);
   const packages = train.npm.map(row => 'refs/tags/' + row.name + '@' + row.version);
-  const releases = ['refs/tags/v17.1.0', 'refs/tags/server-v4.2.4'];
-  assert.equal(packages.length, 47);
+  const releases = ['refs/tags/v17.1.0'];
+  assert.equal(packages.length, 49);
   assert.deepEqual(writes[0], ['git', ['push', '--atomic',
     ...[...packages, ...releases].map(ref => '--force-with-lease=' + ref + ':'),
     'origin', ...packages.map(ref => head + ':' + ref),
-    ...releases.map(ref => train.versionCommit + ':' + ref)]]);
-  assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0', 'server-v4.2.4']);
+    ...releases.map(ref => train.rootVersionCommit + ':' + ref)]]);
+  assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0']);
 });
 
 test('#13830 7,12–13: one approved run, live manual hold, no active landings through completion', () => {
   const unit = { ...binding, run: '42', review: '41', artifact: '33', receipt: inputs.receipt, expires: 400000 };
-  const a = { ...unit, scope: 'six-only' };
+  const a = { ...unit, scope: 'seven-only' };
   const h = { ...unit, mainHeld: true, since: 50 };
   const manual = { kind: 'manual', source: 'command', since: 50, reason: 'hold main' };
   const safety = { kind: 'safety', cause: 'base-moved', since: 51, reason: 'main moved' };

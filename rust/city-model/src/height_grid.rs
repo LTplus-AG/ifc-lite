@@ -274,6 +274,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
             boundary_path: Vec::new(),
             lod: None,
             semantic: Some(json!({"type":"GroundSurface"})),
+            display_tessellation: None,
         });
     }
     let missing = grid.valid.iter().filter(|&&v| !v).count();

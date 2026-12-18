@@ -7,6 +7,8 @@
 mod bag;
 mod citygml;
 mod citygml_geometry;
+mod citygml_polygon;
+mod display;
 mod height_grid;
 mod height_grid_seam;
 mod limits;
@@ -14,9 +16,11 @@ mod parse;
 mod tessellate;
 mod xml_tree;
 
-pub use citygml::parse_citygml;
+pub use citygml::{parse_citygml, parse_citygml_display, CityGmlDisplaySource};
 pub use height_grid::{build_height_grid, parse_height_grid, HeightGrid};
-pub use height_grid_seam::{build_height_grid_seam, parse_height_grid_seam, GridLatticeKey, SeamBridgeInput, SeamSide};
+pub use height_grid_seam::{
+    build_height_grid_seam, parse_height_grid_seam, GridLatticeKey, SeamBridgeInput, SeamSide,
+};
 pub use limits::{Limits, ParseOptions};
 pub use parse::{parse_3dbag_cityjson, parse_cityjson};
 use serde::{Deserialize, Serialize};
@@ -83,4 +87,13 @@ pub struct CityMeshPart {
     pub lod: Option<String>,
     /// Full referenced semantic surface, including its custom attributes.
     pub semantic: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_tessellation: Option<DisplayTessellation>,
+}
+
+/// A surface recovered for display using a bounded source grid plane band.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DisplayTessellation {
+    pub plane_band_m: f64,
+    pub grid_limit_m: f64,
 }

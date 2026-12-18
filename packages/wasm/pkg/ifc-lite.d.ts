@@ -1196,6 +1196,10 @@ export class IfcAPI {
     */
     parseCityGmlBytes(bytes: Uint8Array | number[], lod?: string | null): string;
     /**
+    * Decode provider-attested CityGML for display, with source precision provenance.
+    */
+    parseCityGmlDisplayBytes(bytes: Uint8Array | number[], source: string, lod?: string | null): string;
+    /**
     * The same owned Rust parser used by native tools. No geometry is decoded in JS.
     */
     parseCityJsonBytes(bytes: Uint8Array | number[], lod?: string | null): string;

@@ -40,6 +40,29 @@ impl IfcAPI {
         }
     }
 
+    /// Decode provider-attested CityGML for display, with source precision provenance.
+    #[wasm_bindgen(js_name = parseCityGmlDisplayBytes)]
+    pub fn parse_city_gml_display_bytes(
+        &self,
+        bytes: &[u8],
+        source: &str,
+        lod: Option<String>,
+    ) -> Result<String, JsValue> {
+        use ifc_lite_city_model::CityGmlDisplaySource;
+        let source = match source {
+            "berlin-lod2" => CityGmlDisplaySource::BerlinLod2,
+            "vienna-lod21" => CityGmlDisplaySource::ViennaLod21,
+            _ => return Err(JsValue::from_str("unknown CityGML display source")),
+        };
+        let options = ifc_lite_city_model::ParseOptions {
+            preferred_lod: lod,
+            ..Default::default()
+        };
+        let document = ifc_lite_city_model::parse_citygml_display(bytes, &options, source)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        serialize_city_model(&document)
+    }
+
     /// CityGML uses the same mesh/metadata records and tessellator as CityJSON.
     #[wasm_bindgen(js_name = parseCityGmlBytes)]
     pub fn parse_city_gml_bytes(&self, bytes: &[u8], lod: Option<String>) -> Result<String, JsValue> {

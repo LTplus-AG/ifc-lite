@@ -60,10 +60,11 @@ placement and axis mapping once. Use exact source IDs for identity and
 The provider path requires integer grid coordinates and a positive transform
 scale no coarser than 1 mm per axis. It tests the signed distance range over
 the exterior and all holes against the grid cell width projected onto the
-exterior's Newell normal, with a 1 nm allowance for floating-point roundoff.
+exterior's Newell normal, with a 3 nm allowance for floating-point roundoff.
 This bound applies even to long faces. It uses the existing area check and, for
 faces outside the strict tolerance, requires preserved ring edges and valid
-triangle winding after f32 conversion. Vertices stay at their source positions.
+triangle winding after f32 conversion. An integer-grid winding check rejects triangles that look nondegenerate only
+because of rounding during projection. Vertices stay at their source positions.
 The grid bound is a conservative test with a fixed normal and cannot determine
 whether an individual deviation came from rounding. CityJSON and CityGML
 entry points keep the strict relative tolerance.
@@ -119,6 +120,35 @@ SHA256 `dab44af4b1b2bab21ac2607a7e7feb65fa99d23bdd6a7e3ca82e5d24257075d0`.
 It has seven building polygons referenced by its solid and independently declared
 by boundary surfaces; tests require seven emitted parts and its known source
 bounding box. Its relief and address-point content is explicitly unsupported.
+
+### Municipal CityGML display
+
+`parse_citygml_display(bytes, options, source)` needs an explicit provider
+profile. Berlin LoD2 requires the official ETRS89 / UTM 33N + DHHN2016
+declaration. Vienna LoD2.1 requires the municipal MGI / Austria GK East
+declaration and retains the source Wiener Null heights. This API preserves the
+existing CityGML namespace, semantic surface and local reference handling.
+Normalize repeated Vienna solid/semantic definitions at the provider boundary.
+
+These profiles apply the same millimetre plane-band, boundary and winding
+checks as 3DBAG. A polygon qualifies for that band only when its coordinates
+match the provider's observed millimetre lattice. Off-grid polygons go through
+strict admission. Violations of the band, area coverage, edge preservation or
+winding are refusals. They leave gaps in the mesh and set `complete = false`.
+
+Display entry points label the returned metadata `geometryUse: "display-only"`.
+A recovered part additionally carries `display_tessellation` with the measured
+`plane_band_m` and `grid_limit_m`. For CityGML use the feature ID and the XML
+source node in `boundary_path` to match its diagnostic and the part. The source
+`polygonId` stays in `semantic`. The strict readers remain available for
+quantitative consumers using the original source bytes.
+
+For native replay use `inspect_cityjson --berlin-lod2 source.gml 2` or
+`inspect_cityjson --vienna-lod21 source.gml 2`. The lazy WASM method
+`parseCityGmlDisplayBytes(bytes, source, lod?)` takes `"berlin-lod2"` or
+`"vienna-lod21"` and returns the same serialized model. It is synchronous
+inside the worker. To cancel an active decode, discard or terminate that worker
+and abort outstanding transport requests at the provider boundary.
 
 ## Georeferenced height grids
 

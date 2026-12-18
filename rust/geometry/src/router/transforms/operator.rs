@@ -83,11 +83,13 @@ pub(crate) fn parse_transformation_operator(
     // refused and counted, never a ratio of 0.
     let x_axis_raw = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS1.index())?
-        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), Vector3::from);
+        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)));
 
     // Get Axis2 (raw local Y, attribute 1), used below only when its
     // projection is INCONSISTENT with Axis3 × Axis1 (see the y_axis derivation).
-    let y_axis_raw = decoder.direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?.map(Vector3::from);
+    let y_axis_raw = decoder
+        .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
+        .map(|d| bounded_direction(Vector3::from(d)));
 
     let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
 
@@ -99,7 +101,7 @@ pub(crate) fn parse_transformation_operator(
     } else {
         decoder
             .direction3_at(entity, slot::IfcCartesianTransformationOperator3D::AXIS3.index())?
-            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), Vector3::from)
+            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), |d| bounded_direction(Vector3::from(d)))
     };
 
     // Orthonormalize (Gram-Schmidt), guarding every normalize so a malformed
@@ -176,6 +178,17 @@ fn base_axis_2d_x(
         Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => Vector3::new(d.y, -d.x, 0.0),
         _ => x_axis_raw,
     }
+}
+
+/// An `IfcDirection` carries only a direction, but its ratios are any finite
+/// reals. Squaring a ratio beyond ~1e154 overflows the norm to +inf, so
+/// `try_normalize` returned a ZERO vector instead of refusing, and the frame
+/// built from it had a NaN or zero column. Rescale such a direction by its
+/// largest ratio; ordinary magnitudes keep their exact bits (frozen corpus).
+#[inline]
+fn bounded_direction(v: Vector3<f64>) -> Vector3<f64> {
+    let m = v.amax();
+    if m > 0.0 && !(1e-100..=1e100).contains(&m) { v / m } else { v }
 }
 
 /// A per-axis scale attribute, falling back to `default` when absent or non-finite.
@@ -291,5 +304,32 @@ mod tests {
             b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
             "a consistent Axis2 must not perturb the derived frame"
         );
+    }
+
+    // A finite IfcDirection of magnitude 1e200 overflowed the norm to +inf, so
+    // `try_normalize` returned (0,0,0): Axis3 gave a NaN Y column, Axis2 a zero
+    // one (det 0), and a 2D Axis2 collapsed X and Y. Each must equal the frame
+    // of the same direction at unit magnitude.
+    #[test]
+    fn huge_direction_ratios_build_the_unit_magnitude_frame_14048() {
+        let cases = [
+            ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#2,$,#1);", "(0.,0.,1.0E200)", "(0.,0.,1.)"),
+            ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,#1,#2,$,$);", "(0.,-1.0E200,0.)", "(0.,-1.,0.)"),
+            ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,$,#2,$,$);", "(1.0E200,1.0E200,0.)", "(1.,1.,0.)"),
+            ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,#1,#2,$);", "(1.0E200,1.0E200)", "(1.,1.)"),
+        ];
+        for (record, huge, unit) in cases {
+            let parse = |ratios: &str| {
+                let point = if record.contains("2D(") { "(0.,0.)" } else { "(0.,0.,0.)" };
+                let content = format!("#1=IFCDIRECTION({ratios});\n#2=IFCCARTESIANPOINT({point});\n{record}\n");
+                let mut decoder = EntityDecoder::new(&content);
+                let entity = decoder.decode_by_id(3).unwrap();
+                parse_transformation_operator(&entity, &mut decoder).expect("operator should parse")
+            };
+            let (m, expected) = (parse(huge), parse(unit));
+            assert!(m.iter().all(|v| v.is_finite()), "{record} {huge}: NaN in {m:?}");
+            assert!((m.determinant().abs() - 1.0).abs() < 1e-12, "{record} {huge}: det {}", m.determinant());
+            assert!((m - expected).amax() < 1e-12, "{record} {huge}: {m:?} != {expected:?}");
+        }
     }
 }

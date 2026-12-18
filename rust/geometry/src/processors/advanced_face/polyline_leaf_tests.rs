@@ -115,3 +115,16 @@ fn cartesian_trimmed_ellipse_draws_only_its_trimmed_arc_a068() {
         assert!((on_ellipse - 1.).abs() < 1e-9, "{p:?} is off the ellipse");
     }
 }
+
+#[test]
+fn cartesian_trimmed_ellipse_that_cannot_be_drawn_draws_nothing_a068() {
+    // A zero, negative or missing semi-axis, or a missing placement: the
+    // standalone ellipse draws nothing, and trimmed it drew the chord from
+    // trim to trim.
+    let trims = "#3=IFCCARTESIANPOINT((4.,0.,0.));#4=IFCCARTESIANPOINT((0.,2.,0.));#5=IFCTRIMMEDCURVE(#2,(#3),(#4),.T.,.CARTESIAN.);";
+    let placement = "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);";
+    for ellipse in ["#2=IFCELLIPSE(#1,0.,2.);", "#2=IFCELLIPSE(#1,4.,-2.);", "#2=IFCELLIPSE(#1,$,2.);", "#2=IFCELLIPSE($,4.,2.);"] {
+        let source = format!("{placement}{ellipse}{trims}");
+        assert_eq!(sample(&source, 5).unwrap(), [], "{ellipse}");
+    }
+}

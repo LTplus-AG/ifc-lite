@@ -897,6 +897,21 @@ fn a_weld_cells_on_plane_verdict_does_not_depend_on_vertex_order_a068() {
         assert_eq!(on_plane, [true], "{order:?}");
         assert_eq!(pos, [Point3::new(0.0, 0.0, f64::from(near[2]))], "{order:?}");
     }
+    // Both round into cell 1000001 of a 1e-6 grid and both lie on z = 1 to
+    // f32 rounding, which there exceeds the grid: only the near one is within
+    // it. The far one first left the cell off the plane, as an exact vertex
+    // arriving later never did.
+    let plane = Point3::new(0.0, 0.0, 1.0);
+    let (near, far) = ([0.0f32, 0.0, 1.000_000_834_465_026_9], [0.0f32, 0.0, 1.000_001_192_092_895_5]);
+    for order in [[near, far], [far, near]] {
+        let mut mesh = Mesh::new();
+        mesh.positions = order.concat();
+        let (pos, on_plane, welded) = weld_section(&mesh, plane, Vector3::z(), 1e-6);
+        assert_eq!(welded, [0, 0], "{order:?}");
+        assert_eq!(on_plane, [true], "{order:?}");
+        // The first exact vertex still stands for the cell.
+        assert_eq!(pos, [Point3::new(0.0, 0.0, f64::from(order[0][2]))], "{order:?}");
+    }
 }
 
 #[test]

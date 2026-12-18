@@ -65,8 +65,12 @@ pub(super) fn weld_section(
             }
             None => {
                 let id = pos.len() as u32;
-                on_plane.push((p - plane_point).dot(&n).abs() <= weld_eps);
-                exact.push(lies_on_plane(p, plane_point, n));
+                // A vertex on the plane to f32 rounding admits its cell
+                // whether it comes first or later: that rounding can exceed
+                // `weld_eps`, and a later one already sets the cell on it.
+                let on = lies_on_plane(p, plane_point, n);
+                on_plane.push(on || (p - plane_point).dot(&n).abs() <= weld_eps);
+                exact.push(on);
                 pos.push(p);
                 weld.insert(key, id);
                 id

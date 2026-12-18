@@ -113,7 +113,12 @@ fn sanitize_panic_path(file: &str) -> String {
     // Unrecognised absolute path (a rustc std mapping, a stray local build):
     // drop a home directory outright, then keep at most four segments.
     let segments: Vec<&str> = unified.split('/').filter(|s| !s.is_empty()).collect();
-    let after_home = match segments.iter().position(|s| *s == "Users" || *s == "home") {
+    // Windows paths are case-insensitive: `c:\users\alice\…` is the same home
+    // directory as `C:\Users\alice\…` and must drop the username too.
+    let after_home = match segments
+        .iter()
+        .position(|s| s.eq_ignore_ascii_case("users") || s.eq_ignore_ascii_case("home"))
+    {
         Some(idx) => &segments[(idx + 2).min(segments.len())..],
         None => &segments[..],
     };

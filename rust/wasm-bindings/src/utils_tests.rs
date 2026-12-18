@@ -77,6 +77,17 @@ fn a_local_username_never_survives() {
 }
 
 #[test]
+fn a_lowercase_windows_users_segment_still_drops_the_username() {
+    // NTFS is case-insensitive, so a toolchain can report the home directory as
+    // `c:\users\…`; the username after it must not survive either casing.
+    let out = sanitize_panic_path(r"c:\users\alice\src\lib.rs");
+    assert!(!out.contains("alice"), "username leaked: {out}");
+    assert_eq!(out, "src/lib.rs");
+    let upper = sanitize_panic_path(r"C:\USERS\alice\src\lib.rs");
+    assert!(!upper.contains("alice"), "username leaked: {upper}");
+}
+
+#[test]
 fn unrecognised_absolute_path_keeps_at_most_a_short_tail() {
     let out = sanitize_panic_path("/opt/some/very/deep/build/tree/crate/src/lib.rs");
     assert_eq!(out, "tree/crate/src/lib.rs");

@@ -116,6 +116,18 @@ pub fn try_export_collada_from_meshes(
     // Downcast the centered (small, origin-local) coordinates to f32 only now — the
     // accumulation + AABB centering above ran in f64 to survive georef magnitudes.
     let pos_f32: Vec<f32> = buffers.pos.iter().map(|&c| c as f32).collect();
+    // `scrub_nonfinite` passes a FINITE f64 such as an origin of 1e39, but past `f32::MAX` the
+    // cast saturates to infinity and `<float_array>` would carry a schema-invalid `inf`. Z is not
+    // re-centred, and two meshes ±1e39 apart stay that far apart after centring, so refuse.
+    if let Some(at) = pos_f32.iter().position(|c| !c.is_finite()) {
+        return Err(ExportError::MalformedMeshInput {
+            detail: format!(
+                "vertex {} coordinate {} lies beyond the f32 range COLLADA <float_array> carries",
+                at / 3,
+                buffers.pos[at]
+            ),
+        });
+    }
     Ok(write_dae(&pos_f32, &buffers.nrm, &buffers.mat_colors, &buffers.mat_tris))
 }
 
@@ -279,8 +291,10 @@ fn center_on_horizontal_aabb(pos: &mut [f64]) {
         min_y = min_y.min(v[1]);
         max_y = max_y.max(v[1]);
     }
-    let cx = (min_x + max_x) * 0.5;
-    let cy = (min_y + max_y) * 0.5;
+    // Halve before adding: `(min + max) * 0.5` overflows to infinity for bounds near f64::MAX
+    // (e.g. 1e308), which then turns every vertex into `-inf`.
+    let cx = min_x * 0.5 + max_x * 0.5;
+    let cy = min_y * 0.5 + max_y * 0.5;
     for v in pos.chunks_exact_mut(3) {
         v[0] -= cx;
         v[1] -= cy;

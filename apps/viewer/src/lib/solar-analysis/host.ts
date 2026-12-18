@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import type { Site } from './types';
 
-export type ResolvedSite = Site & { assumed: boolean; projected: boolean };
+export type ResolvedSite = Site & { assumed: boolean; projected: boolean; sourceModelId?: string };
 export const useAnalysisHost = create<{ requested: boolean; showing: boolean; site: ResolvedSite | null }>(() => ({
   requested: false, showing: false, site: null,
 }));

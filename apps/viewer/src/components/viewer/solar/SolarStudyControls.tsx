@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useId, useState, useSyncExternalStore } from 'react';
+import { isPanelAvailable } from '@/lib/panels/availability';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { setStudyEnabled } from '@/lib/solar-enable';
@@ -15,6 +16,7 @@ import { SolarTransport } from './SolarToolbar';
 
 export function SolarStudyControls() {
   const enabled = useViewerStore((s) => s.solarEnabled);
+  const analysisAvailable = useSyncExternalStore(subscribeFeatureSelection, () => isPanelAvailable('solarAnalysis'));
   const titleId = useId();
   const [resetCount, setResetCount] = useState(0);
   const { t } = useTranslation();
@@ -33,6 +35,10 @@ export function SolarStudyControls() {
       </div>
       {enabled && <>
         <SolarLocationControls />
+        {analysisAvailable && <Button size="sm" variant="outline"
+          onClick={() => { if (isPanelAvailable('solarAnalysis')) useViewerStore.getState().openWorkspacePanel('solarAnalysis'); }}>
+          {t('solarAnalysis.analyse')}
+        </Button>}
         <SolarTimeControls key={resetCount} />
         <PlaybackControls />
         <SceneControls onReset={() => {

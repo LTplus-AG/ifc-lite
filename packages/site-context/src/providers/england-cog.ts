@@ -1,0 +1,155 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { openCog } from '@ifc-lite/geodata-ch';
+import type { ContextDatasetDescriptor } from '../catalog/types.js';
+import { elevationRangeClient } from './elevation-range.js';
+import type { ElevationCogSource } from './elevation-types.js';
+import { englandTerrainDataset, ENGLAND_TERRAIN_DOMAIN } from './england-terrain-catalog.js';
+import { ENGLAND_TERRAIN_MAX_SIDE, type EnglandTerrainBounds, type EnglandTerrainOptions, type EnglandTerrainResult } from './england-terrain.js';
+
+const ROOT = 'https://data.source.coop/rebalance-earth/ea-dem/';
+const STAC = `${ROOT}ea-lidar-dtm-1m.json`;
+const ADAPTER = 'ea-dtm-cog-v1';
+const TILE = 5000;
+const BUDGET = { maxRequests: 128, maxBytes: 16 * 1024 * 1024, maxDecodedBytes: 16 * 1024 * 1024, maxSamples: ENGLAND_TERRAIN_MAX_SIDE ** 2 };
+const SOURCE_NODATA = Math.fround(-3.4028234663852886e38);
+
+export const englandCogTerrainDataset: ContextDatasetDescriptor = {
+  ...englandTerrainDataset,
+  adapterId: ADAPTER,
+  sourceRevision: 'ea-2022-rebalance-earth-cog',
+  release: '2022',
+  coverage: { bounds: [[-5.781242539866758, 49.94385255100779, 1.7781957655486482, 55.833229298343845]], confidence: 'hint' },
+  status: 'supported',
+  requiredCapabilities: [ADAPTER],
+  endpoint: { urls: [ROOT], hosts: ['data.source.coop'], credentialScope: null },
+  attribution: englandTerrainDataset.attribution.map(credit => ({
+    ...credit, restrictions: [...credit.restrictions, 'COG conversion by Rebalance Earth, distributed via Source Cooperative.'],
+  })),
+};
+
+interface TilePin { id: string; url: string; etag: string; byteLength: number }
+
+function tileId(e: number, n: number) {
+  const e100 = Math.floor(e / 100000), n100 = Math.floor(n / 100000);
+  const alphabet = 'ABCDEFGHJKLMNOPQRSTUVWXYZ';
+  const first = (19 - n100) - (19 - n100) % 5 + Math.floor((e100 + 10) / 5);
+  const second = (19 - n100) * 5 % 25 + e100 % 5;
+  return `${alphabet[first]}${alphabet[second]}${Math.floor(e / 10000) % 10}${Math.floor(n / 10000) % 10}${n % 10000 ? 'n' : 's'}${e % 10000 ? 'e' : 'w'}_DTM_1m`;
+}
+
+async function readTile(e: number, n: number, bounds: EnglandTerrainBounds, fetcher: typeof fetch,
+  signal: AbortSignal, usage: { requests: number; bytes: number; reservedBytes: number; decodedBytes: number }) {
+  // The STAC collection publishes assets at this deterministic OS 5 km grid path.
+  const id = tileId(e, n), url = `${ROOT}DTM/DEFLATE/${id}.tif`;
+  if (usage.requests >= BUDGET.maxRequests) throw new RangeError('DTM request budget exhausted');
+  usage.requests++;
+  const metadata = await fetcher(url, { method: 'HEAD', signal });
+  if (metadata.status !== 200) throw new Error(`HTTP ${metadata.status}`);
+  const etag = metadata.headers.get('etag'), byteLength = Number(metadata.headers.get('content-length'));
+  if (!etag || !/^"[^"\r\n]+"$/.test(etag) || !Number.isSafeInteger(byteLength) || byteLength < 1024 || byteLength > 200 * 1024 * 1024) {
+    throw new Error('Missing bounded source length or strong ETag');
+  }
+  const pin: TilePin = { id, url, etag, byteLength };
+  const dataset = englandCogTerrainDataset;
+  const source: ElevationCogSource = {
+    ...pin, revision: dataset.sourceRevision, kind: 'DTM', frame: dataset.frame, rights: dataset.rights,
+    bounds: [e, n, e + TILE, n + TILE], attribution: dataset.attribution[0].text,
+    modifiedAttribution: null, liabilityNotice: null, noticeClauses: [], termsUrl: dataset.attribution[0].termsUrl,
+    rightsConditions: dataset.attribution[0].restrictions, accuracyMetres: null, uncertainty: [], acquisition: null, overviewResampling: 'unknown',
+  };
+  const client = elevationRangeClient(source, BUDGET, fetcher, signal, undefined, usage);
+  const tiff = await openCog(client, url, { signal, blockSize: 16384 });
+  const image = await tiff.getImage();
+  const keys = image.getGeoKeys(), directory = image.getFileDirectory();
+  const [dx, dy] = image.getResolution();
+  const tie = await image.getTiePoints();
+  if (keys?.ProjectedCSTypeGeoKey !== 27700 || (keys.GTRasterTypeGeoKey ?? 1) !== 1
+    || (keys.VerticalCSTypeGeoKey != null && keys.VerticalCSTypeGeoKey !== 5701)
+    || directory.hasTag('ModelTransformation') || dx !== 1 || dy !== -1 || tie.length !== 1
+    || tie[0].i !== 0 || tie[0].j !== 0 || tie[0].x !== e || tie[0].y !== n + TILE
+    || image.getWidth() !== TILE || image.getHeight() !== TILE || image.getSamplesPerPixel() !== 1
+    || image.getSampleFormat() !== 3 || image.getBitsPerSample() !== 32
+    || ![8, 32946].includes(directory.getValue('Compression') ?? 1)) throw new Error('Unsupported native BNG Float32 raster');
+  const [w, s, r, t] = bounds;
+  const window = [Math.max(w - e, 0), Math.max(n + TILE - t, 0), Math.min(r - e, TILE), Math.min(n + TILE - s, TILE)] satisfies [number, number, number, number];
+  const bw = image.getTileWidth(), bh = image.getTileHeight();
+  const blocks = (Math.ceil(window[2] / bw) - Math.floor(window[0] / bw)) * (Math.ceil(window[3] / bh) - Math.floor(window[1] / bh));
+  const bytes = blocks * bw * bh * 4;
+  if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > BUDGET.maxDecodedBytes - usage.decodedBytes) throw new RangeError('DTM block budget exceeded');
+  usage.decodedBytes += bytes;
+  const samples = await image.readRasters({ window, interleave: true, samples: [0], signal });
+  if (!(samples instanceof Float32Array) || samples.length !== (window[2] - window[0]) * (window[3] - window[1])) throw new Error('Malformed DTM samples');
+  return { samples, pin, window, noData: image.getGDALNoData() };
+}
+
+/** Native, at most four contiguous OS grid assets. Failed tiles leave their cells missing. */
+export async function loadEnglandCogTerrain(options: EnglandTerrainOptions): Promise<EnglandTerrainResult> {
+  const usage = { requests: 0, bytes: 0, reservedBytes: 0, decodedBytes: 0 };
+  const transport = () => ({ requests: usage.requests, bytes: usage.bytes });
+  const gap = (code: Extract<EnglandTerrainResult, { kind: 'gap' }>['code'], message: string): EnglandTerrainResult =>
+    ({ kind: 'gap', code, message, transport: transport() });
+  if (options.signal?.aborted) return gap('cancelled', 'England DTM request cancelled');
+  const [west, south, east, north] = options.bounds;
+  if (options.bounds.length !== 4 || !options.bounds.every(Number.isFinite) || west >= east || south >= north) return gap('invalid-request', 'Invalid BNG AOI');
+  const window = [Math.floor(west - 0.5), Math.floor(south - 0.5), Math.ceil(east - 0.5) + 1, Math.ceil(north - 0.5) + 1] as const;
+  if (window[2] - window[0] > ENGLAND_TERRAIN_MAX_SIDE || window[3] - window[1] > ENGLAND_TERRAIN_MAX_SIDE) return gap('budget-exceeded', 'DTM window exceeds 1002 samples on one axis');
+  const [minE, minN, maxE, maxN] = ENGLAND_TERRAIN_DOMAIN;
+  const edges = [Math.max(window[0], minE), Math.max(window[1], minN), Math.min(window[2], maxE), Math.min(window[3], maxN)] as const;
+  const [w, s, e, n] = edges;
+  const width = e - w, height = n - s;
+  if (width <= 0 || height <= 0) return gap('outside-source', 'Outside the England DTM extent');
+
+  const timeout = AbortSignal.timeout(15000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const fetcher: typeof fetch = (url, init) => (options.fetch ?? globalThis.fetch)(url, { ...init, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal });
+  const elevations = new Float32Array(width * height).fill(NaN);
+  const nodata = new Uint8Array(elevations.length).fill(1);
+  const reasons = edges.some((value, i) => value !== window[i]) ? ['Clipped to the DTM service extent'] : [];
+  const pins: TilePin[] = [];
+  let missingSamples = elevations.length;
+  for (let tn = Math.floor(s / TILE) * TILE; tn < n && !signal.aborted; tn += TILE) {
+    for (let te = Math.floor(w / TILE) * TILE; te < e && !signal.aborted; te += TILE) {
+      try {
+        const tile = await readTile(te, tn, edges, fetcher, signal, usage);
+        signal.throwIfAborted();
+        pins.push(tile.pin);
+        const [x0, y0, x1, y1] = tile.window;
+        const dx = te + x0 - w, dy = n - (tn + TILE - y0);
+        const noData = Math.fround(tile.noData ?? SOURCE_NODATA);
+        for (let y = 0; y < y1 - y0; y++) {
+          for (let x = 0; x < x1 - x0; x++) {
+            const h = tile.samples[y * (x1 - x0) + x];
+            if (!Number.isFinite(h) || h === noData || h === SOURCE_NODATA) continue;
+            const i = (dy + y) * width + dx + x;
+            elevations[i] = h;
+            nodata[i] = 0;
+            missingSamples--;
+          }
+        }
+      } catch (error) {
+        reasons.push(`${tileId(te, tn)}: ${error instanceof Error ? error.message : 'DTM window unreadable'}`);
+      }
+    }
+  }
+  if (options.signal?.aborted) return gap('cancelled', 'England DTM request cancelled');
+  if (timeout.aborted) reasons.push('DTM request reached its 15 second deadline');
+  if (missingSamples === elevations.length) return gap(timeout.aborted ? 'timeout' : pins.length ? 'no-data' : 'unavailable', reasons.join('; ') || 'DTM window has no samples');
+  if (missingSamples) reasons.push('DTM source has missing samples');
+  const dataset = englandCogTerrainDataset;
+  return {
+    kind: 'grid',
+    grid: { id: `${dataset.datasetId}/${edges.join('/')}`, bounds: edges, width, height, origin: [w + 0.5, n - 0.5],
+      spacing: [1, -1], elevations, nodata, missingSamples },
+    source: {
+      id: dataset.datasetId, providerId: dataset.providerId, datasetId: dataset.datasetId, release: dataset.release,
+      frame: dataset.frame, rights: dataset.rights,
+      operation: { kind: 'identity', description: 'Native BNG/ODN 1 m samples; no resampling or height conversion.', accuracyMetres: 0 },
+      provenance: { catalogue: STAC, tiles: pins.map(pin => ({ ...pin })), sourceRevision: dataset.sourceRevision },
+    },
+    coverage: { status: reasons.length ? 'partial' : 'complete', reasons },
+    transport: transport(), decodedBytes: usage.decodedBytes,
+  };
+}

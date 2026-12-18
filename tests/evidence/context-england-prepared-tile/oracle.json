@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Official OS building tiles cannot be positioned in BNG from a mismatched source CRS declaration.",
+  "key": "packages/site-context/src/providers/england-buildings.ts",
+  "mutation": "tests/evidence/context-england-prepared-tile/behaviour.oracle.patch",
+  "test": "packages/site-context/src/providers/england-open-data.test.ts"
+}

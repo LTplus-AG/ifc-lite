@@ -38,7 +38,9 @@ pub(super) fn instance_key(representation_map: u32, part: &ShapePart) -> [u8; 32
             for normal in values.chunks_exact(3) {
                 let local = ifc_lite_geometry::math::mat4::transform_vector(
                     &part.world_from_object, [normal[0], normal[1], normal[2]]);
-                for value in local { hash.update(value.to_le_bytes()); }
+                // `+ 0.` maps -0.0 to +0.0: a sign-only zero is the same normal and
+                // must not split the key between two placements of one map.
+                for value in local { hash.update((value + 0.).to_le_bytes()); }
             }
         }
     }
@@ -58,4 +60,25 @@ pub(super) fn instance_key(representation_map: u32, part: &ShapePart) -> [u8; 32
         }
     }
     hash.finalize().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{instance_key, ShapePart};
+
+    fn part(normal: [f64; 3]) -> ShapePart {
+        ShapePart { layer: None, capped_volume_m3: None, positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0.],
+            indices: vec![0, 1, 2], revision_local_faces: vec![0],
+            world_from_object: [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.],
+            curved: false, halfspace_clipped: false, normals: Some(normal.repeat(3)), appearance: None, faces: None,
+            instance_key: None, source_exact: false, surface: None }
+    }
+
+    // #14048: -0.0 and +0.0 hashed as different bytes, splitting one instance into two keys.
+    #[test]
+    fn signed_zero_normals_share_one_instance_key() {
+        // Every term of each tangential component is then -0.0, so the transform keeps the sign.
+        assert_eq!(instance_key(7, &part([-0., -0., -1.])), instance_key(7, &part([0., 0., -1.])));
+        assert_ne!(instance_key(7, &part([0., 0., -1.])), instance_key(7, &part([0., 0., 1.])));
+    }
 }

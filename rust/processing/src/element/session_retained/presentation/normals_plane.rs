@@ -22,6 +22,9 @@ pub(in super::super) fn apply(part: &mut ShapePart, from_part: &[f64;16], origin
     // normalPlanarFallbacks; every non-application below reports it.
     let Some(into_part) = mat4::affine_inverse(&mat4::transpose(from_part)) else {return Ok(true);};
     let into_world = mat4::mul(&mat4::transpose(&part.world_from_object),&into_part);
+    // The helper choice below needs a unit normal: a short one along X would pick
+    // X itself and leave no tangent.
+    let source_normal = unit(source_normal)?;
     let helper = if source_normal[0].abs() < 0.9 {[1.,0.,0.]} else {[0.,1.,0.]};
     let u = unit(cross(source_normal,helper))?;
     let v = cross(source_normal,u);
@@ -41,7 +44,10 @@ pub(in super::super) fn apply(part: &mut ShapePart, from_part: &[f64;16], origin
         }
         let facet = cross(world_vector(&part.world_from_object,sub(p[1],p[0])),
             world_vector(&part.world_from_object,sub(p[2],p[0])));
-        if oriented(&p) {majority += if dot(facet,normal) >= 0. {1} else {-1};}
+        // A facet exactly perpendicular to the plane normal (or a NaN product)
+        // carries no polarity, so it casts no vote.
+        let alignment = dot(facet,normal);
+        if oriented(&p) && alignment != 0. && !alignment.is_nan() {majority += if alignment > 0. {1} else {-1};}
     }
     // Cancelling orientation votes (inconsistent winding, or no oriented facet)
     // cannot choose a polarity: keep the per-corner rule and report the fallback.

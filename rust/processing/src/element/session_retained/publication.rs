@@ -185,6 +185,7 @@ impl<R: NumericalReceipt> witness::RuntimeProductWitness<R> {
             // Conservative storage reservation for coordinate-key maps, triangle
             // copies and seam indices. Split growth is charged at each append.
             let units: usize = parts.iter().map(|p| p.positions.len()+p.indices.len()).sum();
+            let positions_before: usize = parts.iter().map(|p| p.positions.len()).sum();
             storage.charge(&self.resources, resource::Cost { live_bytes: (units as u64).saturating_mul(192),
                 work: (units as u64)/3, ..Default::default() })?;
             for part in &mut parts {
@@ -194,6 +195,11 @@ impl<R: NumericalReceipt> witness::RuntimeProductWitness<R> {
             let start = super::phase_timer::PhaseTimer::now();
             max_snap_metres = super::layer_caps::remove(&mut parts,layers)?;
             cap_ms = start.elapsed().as_secs_f64()*1000.;
+            // Rim splits append vertices the product keeps: hold their bytes for its lifetime.
+            let grown = parts.iter().map(|p| p.positions.len()).sum::<usize>().saturating_sub(positions_before);
+            if grown > 0 {
+                storage.charge(&self.resources, resource::Cost { live_bytes: (grown as u64).saturating_mul(8), ..Default::default() })?;
+            }
         }
         let mut remaining = Vec::new();
         storage.reserve(

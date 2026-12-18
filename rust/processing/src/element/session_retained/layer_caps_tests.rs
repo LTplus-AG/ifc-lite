@@ -162,3 +162,18 @@ fn m4_runtime_tolerances_match_preregistered_json() {
             limits["layerCapWeldMetres"][name].as_f64().unwrap());
     }
 }
+// #14048: each rim-split vertex retained its 96 B charge on the account, so the bytes stayed
+// billed after the pass and after the parts that own them were dropped.
+#[test]
+fn m4_rim_split_charges_are_released_after_the_pass() {
+    use ifc_lite_geometry::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
+    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    account.scope(|| {
+        let mut parts = [cube(0.,false),cube(1.,true)];
+        let before = parts[0].positions.len();
+        remove(&mut parts,&layers()).unwrap();
+        assert!(parts[0].positions.len() > before, "the T-junction splits the left band's rim");
+        assert!(account.usage().peak_live_bytes >= 96, "each split vertex is charged before it grows the mesh");
+    });
+    assert_eq!(account.usage().live_bytes, 0, "no split charge outlives its pass");
+}

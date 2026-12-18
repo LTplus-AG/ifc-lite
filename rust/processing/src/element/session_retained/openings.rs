@@ -43,14 +43,22 @@ pub(super) fn validate_openings(context: &OwnedMeshProductionContext, id: u32,
     if next != openings.len() { return Err(RetainedExecutionError::Source(RetainedContextError::Mismatched)); }
     Ok(())
 }
+/// Name `opening` as the context of `error`, unless it already names one.
+pub(super) fn with_opening(error: RetainedExecutionError, opening: Option<u32>) -> RetainedExecutionError {
+    match (error, opening) {
+        (error @ RetainedExecutionError::Opening { .. }, _) | (error, None) => error,
+        (error, Some(opening)) => RetainedExecutionError::Opening { opening, inner: Box::new(error) },
+    }
+}
 impl<'a, R: NumericalReceipt> RuntimeProductExecution<'a, R> {
     pub(super) fn opening_error(&self, error: RetainedExecutionError) -> RetainedExecutionError {
-        if matches!(error, RetainedExecutionError::Opening { .. }) { return error; }
+        with_opening(error, self.current_opening())
+    }
+    /// The opening whose body is being realized, if any.
+    pub(super) fn current_opening(&self) -> Option<u32> {
         match &self.openings {
-            Some(OpeningPhase::Bodies { next, .. }) => RetainedExecutionError::Opening {
-                opening: self.opening_entities[*next].id, inner: Box::new(error),
-            },
-            _ => error,
+            Some(OpeningPhase::Bodies { next, .. }) => Some(self.opening_entities[*next].id),
+            _ => None,
         }
     }
     pub(super) fn start_opening_program(&mut self) -> Result<bool, RetainedExecutionError> {

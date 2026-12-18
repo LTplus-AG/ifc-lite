@@ -463,3 +463,38 @@ fn a_dangling_map_makes_its_whole_context_unusable() {
     let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Guid(gid(1).encode())).expect("refused");
     assert!(refusal.reason.starts_with("a Body map of type #40 names a record the source does not have"), "{}", refusal.reason);
 }
+
+/// `type_with_two_bodies` with both Body maps in context `#100`, and map
+/// `#320` naming `origin` instead of `#301`.
+fn one_context_with_map_320_origin(origin: &str) -> String {
+    let source = String::from_utf8(type_with_two_bodies("IFC4")).unwrap().replace("(#330,'Body','SweptSolid',(#303))", "(#100,'Body','SweptSolid',(#303))");
+    assert!(source.contains("#320=IFCREPRESENTATIONMAP(#301,#321);"), "fixture");
+    source.replace("#320=IFCREPRESENTATIONMAP(#301,#321);", &format!("#320=IFCREPRESENTATIONMAP({origin},#321);"))
+}
+
+/// A broken map the plan deletes is gone from the type, not a reason to
+/// refuse the copy: it instances the map the type keeps (#14097).
+#[test]
+fn a_dangling_map_the_plan_deletes_does_not_refuse_the_copy() {
+    let source = one_context_with_map_320_origin("#997");
+    let plan = vec![(ObjectRef::Id(320), Disposition::Delete), add(mapped_wall(1, TypeLink::Existing(ObjectRef::Id(40)), IDENTITY))];
+    let (out, report) = run(source.as_bytes(), plan);
+    assert_clean(&report, "IFC4");
+    assert_eq!(report.added, 1);
+    let items = ids_of_type(&out, "IFCMAPPEDITEM");
+    let mut decoder = ifc_lite_core::EntityDecoder::new(&out);
+    assert_eq!(items.iter().map(|&i| decoder.decode_by_id(i).unwrap().get_ref(0)).collect::<Vec<_>>(), [Some(300)]);
+}
+
+/// An unset `MappingOrigin` (required) breaks its map like a missing one:
+/// the context is unusable, and the copy is refused rather than given the
+/// other map alone (#14097).
+#[test]
+fn an_unset_map_origin_makes_its_whole_context_unusable() {
+    let source = one_context_with_map_320_origin("$");
+    let (out, report) = run(source.as_bytes(), vec![add(mapped_wall(1, TypeLink::Existing(ObjectRef::Id(40)), IDENTITY))]);
+    assert_eq!(report.added, 0, "{:?}", report.refusals);
+    assert_eq!(count(&out, "IFCMAPPEDITEM"), 0);
+    let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Guid(gid(1).encode())).expect("refused");
+    assert!(refusal.reason.starts_with("a Body map of type #40 names a record the source does not have"), "{}", refusal.reason);
+}

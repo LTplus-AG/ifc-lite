@@ -71,7 +71,7 @@ impl AddState<'_, '_> {
         answer.map_err(|why| match why {
             NoBody::Missing => format!("type {what} has no Body representation map"),
             NoBody::Deleted => format!("the Body maps of type {what} are deleted by this plan"),
-            NoBody::Dangling => format!("a Body map of type {what} names a record the source does not have"),
+            NoBody::Dangling => format!("a Body map of type {what} names a record the source does not have, or leaves a required one unset"),
         })
     }
 
@@ -100,6 +100,11 @@ impl AddState<'_, '_> {
         // that it names records the source does not have.
         let (mut deleted, mut dangling) = (false, false);
         for map in maps {
+            // A map this plan deletes is gone from the type, whatever it names.
+            if !live(&map) {
+                deleted = true;
+                continue;
+            }
             let origin = scalar_attr(index, schema, map, &entity(map), "MappingOrigin");
             let Some(rep) = scalar_attr(index, schema, map, &entity(map), "MappedRepresentation") else {
                 dangling |= !present(&map);
@@ -110,18 +115,23 @@ impl AddState<'_, '_> {
                 continue;
             }
             let Some(rank) = self.body_rank(rep) else { continue };
-            let (Some(origin), Some(context)) = (origin, scalar_attr(index, schema, rep, &entity(rep), "ContextOfItems")) else { continue };
-            // A map naming a missing origin or context is still the type's:
-            // it makes its context unusable, as a missing item does, rather
-            // than dropping out and leaving the rest of the context to stand
-            // in for the whole body.
-            if ![origin, context].iter().all(present) {
+            let Some(context) = scalar_attr(index, schema, rep, &entity(rep), "ContextOfItems") else {
                 dangling = true;
-                body.push((rank, map, context, false));
+                continue;
+            };
+            // Deleting its origin, representation or context takes the map
+            // along: gone, not broken.
+            if ![origin, Some(rep), Some(context)].into_iter().flatten().all(|r| live(&r)) {
+                deleted = true;
                 continue;
             }
-            if ![map, origin, rep, context].iter().all(live) {
-                deleted = true;
+            // A map the type keeps that names a missing (or leaves unset its)
+            // origin, or a missing context, makes its context unusable, as a
+            // missing item does, rather than dropping out and leaving the rest
+            // of the context to stand in for the whole body.
+            if !origin.is_some_and(|o| present(&o)) || !present(&context) {
+                dangling = true;
+                body.push((rank, map, context, false));
                 continue;
             }
             // Items are a list the cascade strips without removing the
@@ -186,7 +196,8 @@ pub(super) enum NoBody {
     Missing,
     /// It has some, and this plan deletes part of each.
     Deleted,
-    /// One names a record the source does not have.
+    /// One names a record the source does not have, or leaves a required
+    /// one unset.
     Dangling,
 }
 

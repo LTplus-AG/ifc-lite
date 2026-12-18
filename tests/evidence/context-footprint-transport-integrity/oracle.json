@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Prepared footprint transport refuses digest substitution before canonical admission.",
+  "key": "apps/viewer/src/hooks/ingest/footprintContextDecode.ts",
+  "mutation": "tests/evidence/context-footprint-transport-integrity/behaviour.oracle.patch",
+  "test": "apps/viewer/src/hooks/ingest/footprintContextDecode.test.ts"
+}

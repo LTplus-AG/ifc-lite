@@ -90,12 +90,11 @@ describe('Environment Agency England DTM', () => {
   });
 
   it('retains independent worldwide fallback and building choices without asserting England coverage', () => {
-    const catalog = { ...WORLDWIDE_CONTEXT_CATALOG, datasets: [...WORLDWIDE_CONTEXT_CATALOG.datasets, englandTerrainDataset] };
     const plan = planContext({
       bounds: [-0.13, 51.49, -0.11, 51.50], layers: ['terrain', 'buildings'],
       availableCapabilities: ['ea-dtm-wcs', 'elevation-relay', 'footprint-service'],
       availableAdapters: ['ea-dtm-wcs', 'copernicus-elevation-v1', 'footprint-preview-v1'],
-    }, catalog);
+    }, WORLDWIDE_CONTEXT_CATALOG);
     const [terrain, buildings] = plan.layers;
     expect(terrain.patches[0].choices.map(choice => choice.frame.verticalCrs)).toEqual(['EPSG:5701', 'EPSG:3855']);
     expect(terrain.gaps.map(gap => gap.reason)).toContain('coverage-hint');

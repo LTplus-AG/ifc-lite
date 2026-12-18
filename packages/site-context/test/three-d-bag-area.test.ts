@@ -29,6 +29,20 @@ function page(ids: string[], matched: number, offset?: number, translate = [1206
 }
 
 describe('3DBAG area query', () => {
+  it('invokes the default browser fetch with its required global receiver', async () => {
+    vi.stubGlobal('fetch', async function (this: unknown) {
+      if (this !== globalThis) return new Response(null, { status: 400 });
+      return Response.json(page([first], 1));
+    });
+    try {
+      const result = await fetchThreeDBagArea({ bounds });
+      expect(result.pages).toHaveLength(1);
+      expect(result.source.provenance).toMatchObject({ uniqueParents: 1 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('preserves page transforms and whole-building identity while rebasing feature-local indices', async () => {
     const third = 'NL.IMBAG.Pand.0363100012168600';
     const fetch = vi.fn<typeof globalThis.fetch>()
@@ -141,7 +155,7 @@ describe('3DBAG area query', () => {
     expect(result.coverage.status).toBe('complete');
   });
 
-  it('omits whole pages before their source metadata would overflow the snapshot validation budget', async () => {
+  it('omits whole parent groups before their source metadata would overflow the snapshot validation budget', async () => {
     let requests = 0;
     const fetch = async () => {
       const offset = 101 + 100 * requests;
@@ -149,16 +163,16 @@ describe('3DBAG area query', () => {
       requests += 1;
       const fixture = page(ids, 50, offset);
       for (const entry of fixture.features) {
-        Object.assign(entry.CityObjects[entry.id], { attributes: { sourceNote: 'x'.repeat(55_000) } });
+        Object.assign(entry.CityObjects[entry.id], { attributes: { sourceNote: 'x'.repeat(53_000) } });
       }
       return Response.json(fixture);
     };
     const result = await fetchThreeDBagArea({ bounds, fetch });
     expect(requests).toBe(5);
-    expect(result.pages).toHaveLength(4);
-    expect(result.source.provenance).toMatchObject({ uniqueParents: 32, uniqueParts: 32 });
+    expect(result.pages).toHaveLength(5);
+    expect(result.source.provenance).toMatchObject({ uniqueParents: 33, uniqueParts: 33 });
     expect(result.coverage.status).toBe('partial');
-    expect(result.coverage.reasons.join(' ')).toMatch(/snapshot metadata work budget.*page.*omitted/);
+    expect(result.coverage.reasons.join(' ')).toMatch(/snapshot metadata work budget.*parent groups.*omitted/);
   });
 
   it('keeps admitted pages on an upstream throttle and does not retry or split the failure', async () => {
@@ -209,5 +223,70 @@ describe('3DBAG area query', () => {
     expect(result.source.provenance).toMatchObject({ pages: 3, uniqueParents: 149, uniqueParts: 151, reportedMatches: [296] });
     expect(result.coverage.status).toBe('partial');
     expect(new Set(result.pages.map(bytes => JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)).transform))).size).toBe(3);
+  });
+});
+
+describe('PDOK BAG footprint supplement', () => {
+  const ring = [[120600, 487100], [120610, 487100], [120610, 487110], [120600, 487100]];
+  function item(id: string, status = 'Pand in gebruik') {
+    return { type: 'Feature', properties: { identificatie: id, status }, geometry: { type: 'Polygon', coordinates: [ring] } };
+  }
+  function response(features: ReturnType<typeof item>[], next?: URL, crs = '<http://www.opengis.net/def/crs/EPSG/0/28992>', numberMatched?: number) {
+    return Response.json({ type: 'FeatureCollection', numberMatched, numberReturned: features.length, features, links: next ? [{ rel: 'next', href: next.href }] : [] },
+      { headers: { 'Content-Crs': crs } });
+  }
+
+  it('retains unmatched current footprints and excludes covered or demolished IDs', async () => {
+    expect(typeof siteContext.readDutchBagFootprints).toBe('function');
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async input => {
+      const next = new URL(String(input));
+      next.searchParams.set('cursor', 'next');
+      return response([item(first.slice(-16)), item(second.slice(-16), 'Pand gesloopt')], next, undefined, 3);
+    }).mockImplementationOnce(async () => response([item('0363100012168596')]));
+    const result = await siteContext.readDutchBagFootprints({ bounds, fetch, coveredParentIds: new Set([first]) });
+    expect(result.footprints).toEqual([{ parentId: 'NL.IMBAG.Pand.0363100012168596', status: 'Pand in gebruik', polygons: [[ring]], elevation: null }]);
+    expect(result.coverage.status).toBe('complete');
+    expect(result.receipt).toMatchObject({ covered: 1, excluded: 1, pages: 2 });
+    expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'default', redirect: 'error' });
+  });
+
+  it('keeps truncated BAG pages drawable without claiming the full extent (#13876)', async () => {
+    const fetch = async () => response([item(first.slice(-16))], undefined, undefined, 2);
+    const result = await siteContext.readDutchBagFootprints({ bounds, fetch });
+    expect(result.footprints).toHaveLength(1);
+    expect(result.coverage).toMatchObject({ status: 'partial', receivedExtent: null });
+    expect(result.coverage.reasons.join(' ')).toMatch(/2 matches.*1 distinct/);
+  });
+
+  it('retains a drawable supplement on a widened cursor and refuses an undeclared CRS', async () => {
+    expect(typeof siteContext.readDutchBagFootprints).toBe('function');
+    const fetch = vi.fn<typeof globalThis.fetch>(async input => {
+      const next = new URL(String(input));
+      next.searchParams.set('cursor', 'next');
+      next.searchParams.set('bbox', '0,0,1,1');
+      return response([item(first.slice(-16))], next);
+    });
+    const result = await siteContext.readDutchBagFootprints({ bounds, fetch });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(result.coverage.status).toBe('partial');
+    expect(result.footprints).toHaveLength(1);
+    const refused = await siteContext.readDutchBagFootprints({ bounds, fetch: async () => response([item(first.slice(-16))], undefined, '') });
+    expect(refused.footprints).toHaveLength(0);
+    expect(refused.coverage.status).toBe('unknown');
+  });
+
+  it('rejects the exact abort reason without returning an earlier footprint page', async () => {
+    expect(typeof siteContext.readDutchBagFootprints).toBe('function');
+    const controller = new AbortController();
+    const reason = new Error('building selection changed');
+    let requests = 0;
+    const fetch: typeof globalThis.fetch = async input => {
+      if (++requests === 2) controller.abort(reason);
+      const next = new URL(String(input));
+      next.searchParams.set('cursor', 'next');
+      return response([item(first.slice(-16))], next);
+    };
+    await expect(siteContext.readDutchBagFootprints({ bounds, signal: controller.signal, fetch })).rejects.toBe(reason);
+    expect(requests).toBe(2);
   });
 });

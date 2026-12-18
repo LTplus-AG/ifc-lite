@@ -30,7 +30,7 @@ function descriptor(kind: 'terrain' | 'buildings'): ContextDatasetDescriptor {
     policyId: 'helsinki-cc-by-4.0',
     rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },
     endpoint: { urls: [terrain ? HELSINKI_WCS : HELSINKI_BUILDINGS_URL], hosts: ['kartta.hel.fi'], credentialScope: null },
-    quality: { placement: 'declared', geometry: terrain ? 'elevation-grid' : 'source-solid', acquiredOn: null },
+    quality: { placement: 'declared', geometry: terrain ? '1 m bare-earth elevation grid' : 'Building solids', acquiredOn: null },
     priority: 0, expectedWork: 1,
   };
 }

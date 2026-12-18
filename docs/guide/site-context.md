@@ -535,3 +535,26 @@ interrupted packages without it cannot replay as complete. Existing output
 packages are never overwritten. Offline replay needs no upstream source access;
 application assets still need to be available locally. Rights denial/unknown
 permissions continue to block freezing.
+
+### Worldwide surroundings
+
+For a georeferenced IFC outside Swiss context coverage, open **Load site context**
+from the model's georeference controls. The panel shows the project centre,
+declared horizontal and vertical references, selected radius and eligible layers.
+Choose which layers to fetch and review their source credits. Loading discloses
+the selected extent to the providers listed in the panel.
+
+The viewer selects one source per layer. It requires a matching declared vertical
+datum and a compatible horizontal placement. Select a smaller radius where a
+detailed source has a tighter request limit. A provider may still report missing
+cells, footprints without heights or incomplete geometry after loading. Review
+**Issues** before interpreting gaps or using the result for shadows. You can
+cancel an in-flight load and toggle each completed layer separately.
+
+The catalogue can select 3DBAG buildings and AHN terrain (when the AHN relay is
+available), IGN buildings and terrain, Berlin buildings and terrain, and Helsinki
+terrain. London and Vienna can replay compatible version-2 snapshots. Their live
+catalogue entries require qualified browser transports. Helsinki LoD2 tiles still
+need a documented vertical operation for viewer admission. Prepared footprint
+massing needs compatible complete ground, and source-provided heights may be
+estimates. The viewer omits footprints it cannot place vertically.

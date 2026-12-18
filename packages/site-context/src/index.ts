@@ -134,3 +134,4 @@ export { VIENNA_BUILDINGS_DATASET, VIENNA_TERRAIN_DATASET, viennaHeightToAdria }
 export { fetchViennaBuildings, type ViennaBuildingsOptions } from './providers/vienna/buildings.js';
 export { fetchViennaTerrain, type ViennaTerrainOptions } from './providers/vienna/terrain.js';
 export type { ViennaAreaOptions, ViennaTransport } from './providers/vienna/tiles.js';
+export { readDutchBagFootprints } from './providers/dutch-bag-footprints.js';

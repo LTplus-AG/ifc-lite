@@ -22,7 +22,7 @@ function offsetBoundaries(value: unknown, length: number, out: PageAssembly, dep
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < length) {
     out.indices += 1;
     if (out.indices > PAGE_INDICES) throw new AreaPageLimit('3DBAG page exceeds its boundary reference cap');
-    return out.vertices.length + value;
+    return out.vertexOffset + value;
   }
   if (Array.isArray(value) && depth < 5) {
     out.boundaryLists += 1;
@@ -66,6 +66,7 @@ interface PageAssembly {
   indices: number;
   boundaryLists: number;
   metadataWork: number;
+  vertexOffset: number;
   missingLod: number;
 }
 
@@ -84,6 +85,10 @@ export function readAreaPage(raw: Uint8Array, limit: number) {
     throw new Error('Invalid 3DBAG area response counts or collection type');
   }
   return { page, features, matched };
+}
+
+function emptyAssembly(vertexOffset = 0): PageAssembly {
+  return { parents: new Map(), objects: new Map(), vertices: [], indices: 0, boundaryLists: 0, metadataWork: 0, missingLod: 0, vertexOffset };
 }
 
 function appendFeature(feature: Record<string, unknown>, id: string, entries: ReadonlyArray<[string, unknown]>, out: PageAssembly, seenObjects: ReadonlySet<string>): void {
@@ -122,8 +127,10 @@ export function assembleAreaPage(
   knownParents: ReadonlyMap<string, string[]>,
   knownObjects: ReadonlySet<string>,
   windowParents: ReadonlySet<string>,
+  remainingMetadata: number,
 ) {
-  const out: PageAssembly = { parents: new Map(), objects: new Map(), vertices: [], indices: 0, boundaryLists: 0, metadataWork: 0, missingLod: 0 };
+  const out = emptyAssembly();
+  let omittedForMetadata = 0;
   const observed = new Set<string>();
   let cursorDuplicates = 0;
   let windowOverlaps = 0;
@@ -144,7 +151,27 @@ export function assembleAreaPage(
       else windowOverlaps += 1;
       if (known.length !== keys.length || known.some((key, index) => key !== keys[index])) membershipConflicts += 1;
     } else {
-      appendFeature(feature, id, entries, out, knownObjects);
+      // Stage a whole parent and its parts before committing their remapped indices.
+      const group = emptyAssembly(out.vertices.length);
+      appendFeature(feature, id, entries, group, knownObjects);
+      if (out.metadataWork + group.metadataWork > remainingMetadata) {
+        omittedForMetadata += 1;
+        continue;
+      }
+      if (out.metadataWork + group.metadataWork > PAGE_METADATA_WORK_LIMIT) throw new AreaPageLimit('3DBAG page exceeds its snapshot metadata work cap');
+      if (out.indices + group.indices > PAGE_INDICES || out.boundaryLists + group.boundaryLists > PAGE_INDICES ||
+        out.vertices.length + group.vertices.length > PAGE_VERTICES || out.objects.size + group.objects.size > PAGE_OBJECTS) {
+        throw new AreaPageLimit('3DBAG page exceeds its assembled geometry cap');
+      }
+      for (const [objectId, object] of group.objects) {
+        if (out.objects.has(objectId)) throw new Error('Conflicting 3DBAG object identity');
+        out.objects.set(objectId, object);
+      }
+      for (const vertex of group.vertices) out.vertices.push(vertex);
+      out.indices += group.indices;
+      out.boundaryLists += group.boundaryLists;
+      out.metadataWork += group.metadataWork;
+      out.missingLod += group.missingLod;
       out.parents.set(id, keys);
     }
     observed.add(id);
@@ -154,5 +181,5 @@ export function assembleAreaPage(
     CityObjects: Object.fromEntries(out.objects), vertices: out.vertices,
   })) : null;
   if (bytes && bytes.byteLength > PAGE_OUTPUT_BYTES) throw new AreaPageLimit('3DBAG page exceeds its assembled byte cap');
-  return { ...out, bytes, transform, observed, cursorDuplicates, windowOverlaps, membershipConflicts };
+  return { ...out, bytes, transform, observed, omittedForMetadata, cursorDuplicates, windowOverlaps, membershipConflicts };
 }

@@ -39,6 +39,7 @@ impl TestProfile {
                 elem_count: ELEM_COUNT.with(Cell::get),
                 elem_cap: ELEM_CAP.with(Cell::get),
                 op_sequence: super::op_sequence(),
+                refunded: refund::refunded(),
                 _thread_bound: PhantomData,
             },
         };

@@ -174,7 +174,7 @@
 # commits, while a through-cut of a host thicker than the opening is not mistaken for one.
 # +9 (#2616): doc-only comments recording the z_tol coalescing rationale at the
 # depth-guard call sites; no code change.
-     608 rust/geometry/src/router/voids/coaxial_union.rs
+     589 rust/geometry/src/router/voids/coaxial_union.rs
 # -47: the exit-cap decision (which cutter caps may be pushed through the host)
 # moved to synthesis/exit_cap.rs, a module under the 400 budget, rather than
 # sitting inline here; 1002 -> 955. The move is NOT verbatim: the occupancy veto

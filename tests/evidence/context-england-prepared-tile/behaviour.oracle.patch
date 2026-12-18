@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/providers/england-buildings.ts
++++ b/packages/site-context/src/providers/england-buildings.ts
+@@ -148,7 +148,7 @@
+         );
+         const data = object(await readPage(response, transport));
+         signal.throwIfAborted();
+-        if (data?.source !== 'os-openmap-local' || data.x !== x || data.y !== y
++        if (data?.source !== 'os-openmap-local' || data.crs !== 'EPSG:27700' || data.x !== x || data.y !== y
+           || typeof data.release !== 'string' || !/^\d{4}-\d{2}$/.test(data.release)
+           || !Array.isArray(data.features) || data.features.length > TILE_FEATURE_CAP) throw new Error('Unexpected OS building tile schema');
+         if (release !== null && release !== data.release) throw new Error('OS building tiles belong to different releases');

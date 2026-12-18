@@ -5,8 +5,9 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { InMemoryFlavorStorage, validateFlavor } from '@ifc-lite/extensions';
+import type { Lens } from '@ifc-lite/lens';
 import { FlavorService } from './flavor-service';
-import { createNativeFlavor, captureNativeFlavor } from './flavor-capture';
+import { createNativeFlavor, captureNativeFlavor, captureFlavorLenses } from './flavor-capture';
 import { deserializeClashConfig } from '@/lib/clash/persistence.flavor';
 import { useViewerStore } from '@/store';
 it('shared native flavor capture survives the real portable archive codec with clash and layout evidence (#10525, #10591)', async () => {
@@ -42,4 +43,18 @@ it('keeps both same-millisecond creations and loads a legacy flavor ID (#10591)'
   }
   assert.equal((await host.list()).length, 3);
   assert.equal((await host.preview(await host.exportFlavor(legacy.id))).flavor.id, legacy.id);
+});
+
+it('snapshots captured lenses as isolated JSON values without undefined properties', () => {
+  const liveLens: Lens = {
+    id: 'custom-lens-1',
+    name: 'Walls',
+    rules: [],
+    autoColor: undefined,
+  };
+  const [captured] = captureFlavorLenses([liveLens]);
+  assert.ok(captured && typeof captured.definition === 'object' && captured.definition !== null && !Array.isArray(captured.definition));
+  assert.equal(Object.hasOwn(captured.definition, 'autoColor'), false);
+  liveLens.name = 'Mutated';
+  assert.equal(captured.definition.name, 'Walls');
 });

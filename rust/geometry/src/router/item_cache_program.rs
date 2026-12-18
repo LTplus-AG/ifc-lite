@@ -158,8 +158,10 @@ impl GeometryRouter {
         // router keeps it: the item-dedup cache's `diagnostic_claimed` set
         // (shared with every router built from the same
         // `enable_content_dedup_shared` cache) lets exactly one racing router
-        // keep the diagnostic for one `item_dedup_key`; every other one
-        // retracts its own copy of the same logical operation's record.
+        // keep the diagnostic for one item (`item_dedup_key` plus express id);
+        // every other one retracts its own copy of the same logical
+        // operation's record. A structurally identical item of another
+        // product is its own operation and keeps its own record (#14149).
         //
         // Fixes ONLY the double-count half of #4083: two racing MISSES each
         // computing (and each initially recording) the same tear now collapse
@@ -168,7 +170,7 @@ impl GeometryRouter {
         // regardless of what the warm MISS recorded.
         if let Some(before) = failure_mark {
             if let Some(processor) = self.processor_for(&item.ifc_type) {
-                if processor.bool_failure_count() > before && !cache.claim_diagnostic(key) {
+                if processor.bool_failure_count() > before && !cache.claim_diagnostic(key, item.id) {
                     processor.truncate_bool_failures_to(before);
                 }
             }

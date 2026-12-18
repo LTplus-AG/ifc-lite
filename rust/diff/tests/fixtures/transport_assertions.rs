@@ -36,14 +36,6 @@ fn restore_many(row: &mut Value, key: &str, source: &[Value]) {
         for index in indices { *index = source[index.as_u64().unwrap() as usize].clone(); }
     }
 }
-fn normalize_numbers(value: &mut Value) {
-    match value {
-        Value::Number(n) => *value = json!(n.as_f64().unwrap()),
-        Value::Array(a) => a.iter_mut().for_each(normalize_numbers),
-        Value::Object(o) => o.values_mut().for_each(normalize_numbers),
-        _ => (),
-    }
-}
 /// #8042: exercise the production column decoder and transport against the
 /// independent TS oracle, restoring row indices exactly as a JS facade must.
 pub fn assert_transport(vector: &Value) {
@@ -91,7 +83,7 @@ pub fn assert_transport(vector: &Value) {
     if let Some(claims) = actual.get_mut("successors").and_then(Value::as_array_mut) {
         for row in claims { restore(row, "base", base); restore(row, "head", head); }
     }
-    let mut expected = vector["expected"].clone();
-    normalize_numbers(&mut actual); normalize_numbers(&mut expected);
-    assert_eq!(actual, expected, "columnar transport case {}", vector["name"]);
+    // Both sides are V8 number text (`serialize_sidecar` and JSON.stringify), so
+    // serde_json reads equal numbers identically: no clone or normalization.
+    assert_eq!(actual, vector["expected"], "columnar transport case {}", vector["name"]);
 }

@@ -200,7 +200,7 @@ function TreeRow({
         <PlainButton
           className={cn(
             'flex flex-1 items-center gap-2 truncate text-left',
-            !isActive && 'cursor-default text-muted-foreground/60',
+            !isActive && 'disabled:cursor-default text-muted-foreground/60',
           )}
           disabled={!isActive}
           onClick={() => isActive && onSelect(node)}

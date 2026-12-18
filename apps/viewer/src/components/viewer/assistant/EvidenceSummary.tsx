@@ -16,7 +16,7 @@ type EvidenceState = 'captured' | 'stale' | 'historical';
 const STATE_LABEL = { captured: 'assistant.stateCaptured', stale: 'assistant.stateStale', historical: 'assistant.stateHistorical' } as const;
 const STATE_TONE: Record<EvidenceState, string> = {
   captured: 'border border-transparent bg-ok-surface text-ok',
-  stale: 'border border-transparent bg-warn-surface text-warn',
+  stale: 'border border-warn-border bg-warn-surface text-warn',
   historical: 'border border-transparent bg-muted text-muted-foreground',
 };
 

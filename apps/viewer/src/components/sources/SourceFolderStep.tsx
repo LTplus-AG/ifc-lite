@@ -287,7 +287,7 @@ export function SourceFolderStep({
                     <PlainButton
                       key={folder.id}
                       className={`rounded border px-2 py-1 text-xs hover:bg-accent ${
-                        inactive ? 'cursor-default text-muted-foreground/60 hover:bg-transparent' : ''
+                        inactive ? 'disabled:cursor-default text-muted-foreground/60 hover:bg-transparent' : ''
                       }`}
                       disabled={inactive}
                       onClick={() => !inactive && onSelectContainer(folder)}

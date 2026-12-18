@@ -12,8 +12,8 @@ const SPAN_LABEL: Record<SpanCheck['status'], TranslationKey> = {
   verified: 'semanticAssist.spanVerified', mismatch: 'semanticAssist.spanMismatch', 'not-captured': 'semanticAssist.spanNotCaptured',
 };
 const SPAN_TONE: Record<SpanCheck['status'], string> = {
-  verified: 'bg-ok-surface text-ok',
-  mismatch: 'bg-destructive/10 text-destructive', 'not-captured': 'bg-warn-surface text-warn',
+  verified: 'border-transparent bg-ok-surface text-ok',
+  mismatch: 'border-transparent bg-destructive/10 text-destructive', 'not-captured': 'border-warn-border bg-warn-surface text-warn',
 };
 
 /** A quoted source span with its exact verification result; a mismatch shows what the source actually says. */
@@ -21,7 +21,7 @@ export function SpanQuote({ span, check }: { span: SourceSpan; check: SpanCheck 
   const { t } = useTranslation();
   return <div className="space-y-0.5">
     <p className="flex flex-wrap items-center gap-1 text-2xs">
-      <span className={`rounded px-1 py-0.5 font-medium ${SPAN_TONE[check.status]}`}>{t(SPAN_LABEL[check.status])}</span>
+      <span className={`rounded border px-1 py-0.5 font-medium ${SPAN_TONE[check.status]}`}>{t(SPAN_LABEL[check.status])}</span>
       <span className="font-mono text-muted-foreground">{t('semanticAssist.spanAt', { source: span.source, start: span.start, end: span.end })}</span>
     </p>
     <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-2">{span.quote}</blockquote>

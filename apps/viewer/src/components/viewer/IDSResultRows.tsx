@@ -135,7 +135,7 @@ export function RequirementGroupRow({ group, onEntityClick }: RequirementGroupRo
   return (
     <div className="rounded-md border border-border/60">
       <PlainButton row
-        className="p-2 flex items-start gap-2 hover:bg-muted/50 rounded-md disabled:hover:bg-transparent"
+        className="p-2 flex items-start gap-2 hover:bg-muted/50 rounded-md disabled:cursor-default disabled:hover:bg-transparent"
         onClick={() => hasFailures && setShowFailures((v) => !v)}
         disabled={!hasFailures}
         aria-expanded={hasFailures ? showFailures : undefined}

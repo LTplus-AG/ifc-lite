@@ -131,6 +131,7 @@ export const propertiesEn = {
   'properties.unitDisplay.kind.force': 'Force',
   // EpsgLookupDialog
   'properties.epsgLookup.triggerButton': 'EPSG',
+  'properties.georef.locationContext': 'Location & context',
   'properties.georef.searchCity': 'Search cities, countries or EPSG codes',
   'properties.georef.placeModel': 'Place model',
   'properties.georef.placeHelp': 'Choose a city to preview its map and available layers, or search for a coordinate system.',

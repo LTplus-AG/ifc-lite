@@ -73,7 +73,10 @@ view.deletePropertySet(entityId, 'Pset_WallCommon', { globalId: '1HHHHHHHHHHHHHH
 view.deleteQuantitySet(entityId, 'Qto_WallBaseQuantities', { globalId: '1LLLLLLLLLLLLLLLLLLLLL' });
 ```
 
-The kind, name and GlobalId must all match. An empty GlobalId is rejected.
+The kind, name and GlobalId must all match. When the extractor lists the
+element's sets of that kind and none matches, the call throws before recording
+an edit, so a set that later takes that GlobalId stays attached. An empty
+GlobalId is rejected.
 A full STEP export keeps the other sets and their GlobalIds. Other elements
 sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.

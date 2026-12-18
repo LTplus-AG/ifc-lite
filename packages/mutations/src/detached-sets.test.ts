@@ -8,6 +8,7 @@ import { prepareMutationViewMerge } from './merge-overlay-state.js';
 import { changeSetToOps } from './change-set-to-ops.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { snapshotOverlay, restoreOverlay } from './overlay-snapshot.js';
+import type { SetOverlaySnapshot } from './types.js';
 
 const name = 'Custom:Common';
 const base = ['bad', 'good'].map((globalId, i) => ({
@@ -83,9 +84,10 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     expect(() => view.deletePropertySet(1, name, { globalId: '' })).toThrow(/GlobalId/);
     expect(() => view.deletePropertySet(1, name, { globalId: undefined })).toThrow(/GlobalId/);
     expect(() => view.deleteQuantitySet(1, name, { globalId: undefined })).toThrow(/GlobalId/);
+    // A selector without a source set would detach a later namesake (#13912).
+    expect(() => view.deletePropertySet(1, name, { globalId: 'absent' })).toThrow(/No source set/);
+    expect(() => view.deleteQuantitySet(1, 'Other', { globalId: 'good' })).toThrow(/No source set/);
     expect(view.getMutations()).toEqual([]);
-    view.deletePropertySet(1, name, { globalId: 'absent' });
-    view.deleteQuantitySet(1, 'Other', { globalId: 'good' });
     expect(ids(view)).toEqual([['bad', 'good'], ['bad', 'good']]);
   });
 
@@ -273,5 +275,17 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     const empty = new MutablePropertyView(null, 'test');
     empty.setPredefinedSetNames(() => [name]);
     expect(() => empty.deletePropertySet(1, name, { globalId: 'bad' })).toThrow(/predefined/);
+  });
+
+  it('rejects malformed detach records before undo changes the live selectors (#13912)', () => {
+    const view = fixture();
+    const mutation = view.deletePropertySet(1, name, { globalId: 'bad' });
+    const malformed = { ...mutation.setOverlay!.before, detachedRecords: 'bad' } as unknown as SetOverlaySnapshot;
+    expect(() => view.restoreSetOverlay(malformed)).toThrow(/detached set records/);
+    expect(ids(view)).toEqual([['good'], ['bad', 'good']]);
+    const options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) };
+    const dto = JSON.parse(snapshotOverlay(view, options));
+    dto.journal[0].setOverlay.after.detachedRecords = [['bad', 0]];
+    expect(() => restoreOverlay(fixture(), JSON.stringify(dto), options)).toThrow(/detached set records/);
   });
 });

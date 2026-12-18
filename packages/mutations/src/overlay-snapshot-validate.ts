@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Mutation } from './types.js';
 import type { OverlaySnapshotHistory, OverlaySnapshotV1 } from './overlay-snapshot-types.js';
+import { checkDetachedFields } from './detached-sets.js';
 
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Expected an overlay snapshot record.');
@@ -81,6 +82,11 @@ function journal(value: unknown): void {
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
     if (row.setExpressId !== undefined) id(row.setExpressId);
+    // Undo and redo restore these sides (#13912).
+    if (row.setOverlay !== undefined) {
+      const overlay = record(row.setOverlay);
+      for (const side of [overlay.before, overlay.after]) if (side !== undefined) checkDetachedFields(record(side));
+    }
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');
     ids.add(row.id);
   }

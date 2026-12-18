@@ -5,16 +5,11 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Mesh } from './types.js';
 import { destroyGpuResources } from './scene-geometry.js';
+import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { PrecisionBucket } from './scene-bucket-routing.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { isEntityVisible } from './entity-visibility.js';
-
-export type MergeSameColorPiecesFn = (
-  pieces: readonly MeshData[],
-  expressId: number,
-  mergedOrigin: [number, number, number] | undefined,
-) => MeshData | null;
 
 export interface SceneMeshDataRegistryOwner {
   removeMeshesWhere(remove: (mesh: Mesh) => boolean): number;
@@ -77,43 +72,48 @@ export function addMeshDataToScene(host: SceneMeshDataRegistryHost, meshData: Me
   else map.set(meshData.expressId, [meshData]);
 }
 
-/** Look up and optionally merge MeshData pieces for `expressId` (and optional `modelIndex`). */
-export function getMeshDataFromScene(
+/** Resolve flat MeshData pieces for `expressId`, applying optional `modelIndex`/`itemId` filters and per-entity extraction. */
+function resolveEntityPieces(
   host: SceneMeshDataRegistryHost,
   expressId: number,
-  modelIndex: number | undefined,
-  mergeSameColorPieces: MergeSameColorPiecesFn,
-): MeshData | undefined {
+  modelIndex?: number,
+  itemId?: number,
+): MeshData[] | undefined {
   let pieces = host.meshDataMap.get(expressId);
   if (!pieces || pieces.length === 0) return undefined;
-
   if (modelIndex !== undefined) {
     pieces = pieces.filter((p) => p.modelIndex === modelIndex);
     if (pieces.length === 0) return undefined;
   }
+  if (itemId !== undefined) {
+    pieces = pieces.filter((p) => p.geometryItemId === itemId);
+    if (pieces.length === 0) return undefined;
+  }
+  if (!pieces.some((p) => p.entityIds)) return pieces;
+  const provenance = host.derivedMeshProvenance;
+  const extracted: MeshData[] = [];
+  for (const piece of pieces) {
+    if (piece.entityIds) {
+      const ex = provenance.extract(piece, expressId);
+      if (ex) extracted.push(ex);
+    } else {
+      extracted.push(piece);
+    }
+  }
+  return extracted.length > 0 ? extracted : undefined;
+}
+
+/** Look up and optionally merge MeshData pieces for `expressId` (and optional `modelIndex`). */
+export function getMeshDataFromScene(
+  host: SceneMeshDataRegistryHost,
+  expressId: number,
+  modelIndex?: number,
+): MeshData | undefined {
+  const pieces = resolveEntityPieces(host, expressId, modelIndex);
+  if (!pieces) return undefined;
+  if (pieces.length === 1) return pieces[0];
 
   const provenance = host.derivedMeshProvenance;
-  if (pieces.length === 1) {
-    const single = pieces[0];
-    if (single.entityIds) return provenance.extract(single, expressId);
-    return single;
-  }
-
-  if (pieces.some((p) => p.entityIds)) {
-    const extracted: MeshData[] = [];
-    for (const piece of pieces) {
-      if (piece.entityIds) {
-        const ex = provenance.extract(piece, expressId);
-        if (ex) extracted.push(ex);
-      } else {
-        extracted.push(piece);
-      }
-    }
-    if (extracted.length === 0) return undefined;
-    if (extracted.length === 1) return extracted[0];
-    pieces = extracted;
-  }
-
   const firstOrigin = pieces[0].origin;
   const translations = host.modelTranslations;
   const bucketMap = host.meshDataBucket;
@@ -205,26 +205,5 @@ export function getMeshDataPiecesFromScene(
   modelIndex?: number,
   itemId?: number,
 ): MeshData[] | undefined {
-  let pieces = host.meshDataMap.get(expressId);
-  if (!pieces || pieces.length === 0) return undefined;
-  if (modelIndex !== undefined) {
-    pieces = pieces.filter((p) => p.modelIndex === modelIndex);
-    if (pieces.length === 0) return undefined;
-  }
-  if (itemId !== undefined) pieces = pieces.filter((p) => p.geometryItemId === itemId);
-  if (pieces.length === 0) return undefined;
-  if (pieces.some((p) => p.entityIds)) {
-    const provenance = host.derivedMeshProvenance;
-    const extracted: MeshData[] = [];
-    for (const piece of pieces) {
-      if (piece.entityIds) {
-        const ex = provenance.extract(piece, expressId);
-        if (ex) extracted.push(ex);
-      } else {
-        extracted.push(piece);
-      }
-    }
-    return extracted.length > 0 ? extracted : undefined;
-  }
-  return pieces;
+  return resolveEntityPieces(host, expressId, modelIndex, itemId);
 }

@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
+import type { PrecisionBucket } from './scene-bucket-routing.js';
 import type { Mesh } from './types.js';
 
 function makeMeshData(
@@ -23,11 +24,27 @@ function makeMeshData(
   };
 }
 
+function makeStubBuffer(onDestroy: () => void): GPUBuffer {
+  return {
+    __brand: 'GPUBuffer',
+    label: '',
+    size: 0,
+    usage: 0,
+    mapState: 'unmapped',
+    mapAsync: async () => undefined,
+    getMappedRange: () => new ArrayBuffer(0),
+    unmap: () => undefined,
+    destroy: () => {
+      onDestroy();
+      return undefined;
+    },
+  };
+}
+
 function makeGpuMesh(expressId: number, opts: { hydrated?: boolean; modelIndex?: number; geometryItemId?: number } = {}) {
-  let vertexDestroyed = 0;
-  let indexDestroyed = 0;
-  const vertexBuffer = { destroy() { vertexDestroyed += 1; } } as unknown as GPUBuffer;
-  const indexBuffer = { destroy() { indexDestroyed += 1; } } as unknown as GPUBuffer;
+  const destroyOrder: Array<'vertex' | 'index'> = [];
+  const vertexBuffer = makeStubBuffer(() => destroyOrder.push('vertex'));
+  const indexBuffer = makeStubBuffer(() => destroyOrder.push('index'));
   const mesh: Mesh = {
     expressId,
     vertexBuffer,
@@ -39,7 +56,7 @@ function makeGpuMesh(expressId: number, opts: { hydrated?: boolean; modelIndex?:
     modelIndex: opts.modelIndex,
     geometryItemId: opts.geometryItemId,
   };
-  return { mesh, getDestroyed: () => ({ vertex: vertexDestroyed, index: indexDestroyed }) };
+  return { mesh, getDestroyOrder: () => destroyOrder };
 }
 
 describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
@@ -111,10 +128,10 @@ describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
     assert.equal(overrideCalls, 1);
     assert.equal(removed, 2);
     assert.deepEqual(scene.meshes, [authored.mesh, keptItem.mesh]);
-    assert.deepEqual(authored.getDestroyed(), { vertex: 0, index: 0 });
-    assert.deepEqual(keptItem.getDestroyed(), { vertex: 0, index: 0 });
-    assert.deepEqual(staleItem.getDestroyed(), { vertex: 1, index: 1 });
-    assert.deepEqual(otherModel.getDestroyed(), { vertex: 1, index: 1 });
+    assert.deepEqual(authored.getDestroyOrder(), []);
+    assert.deepEqual(keptItem.getDestroyOrder(), []);
+    assert.deepEqual(staleItem.getDestroyOrder(), ['vertex', 'index']);
+    assert.deepEqual(otherModel.getDestroyOrder(), ['vertex', 'index']);
 
     // When nothing is removed, the meshes array identity stays untouched.
     const arrayRef = scene.meshes;
@@ -139,7 +156,12 @@ describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
     scene.addMeshData(second);
     const stored = scene.getMeshDataPieceList(7)!;
     assert.equal(stored.length, 2);
-    const bucket = {} as never;
+    const bucket: PrecisionBucket = {
+      key: 'bucket-0',
+      meshData: [...stored],
+      batchedMesh: null,
+      vertexBytes: 0,
+    };
     scene.meshDataBucket.set(stored[0], bucket);
     scene.meshDataBucket.set(stored[1], bucket);
 

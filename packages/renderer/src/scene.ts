@@ -47,7 +47,6 @@ import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, un
 import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
-import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
 import {
@@ -764,6 +763,15 @@ export class Scene {
     retireUnusedAlphaSlotsIn(this.partialCaches, this.subsetResidency.withStandIns(inUse));
   }
 
+  private meshDataRegistryHost(): SceneMeshDataRegistryHost {
+    let host = sceneMeshDataRegistryHosts.get(this);
+    if (!host) {
+      host = createMeshDataRegistryHost(this, () => this.derivedMeshProvenance, () => this.iterateInstancedMeshData());
+      sceneMeshDataRegistryHosts.set(this, host);
+    }
+    return host;
+  }
+
   /** Free the hydrated (pick / selection-highlight) individual meshes that are
    *  no longer selected, destroying their GPU buffers and dropping them from
    *  `this.meshes`. A mesh is kept iff its expressId is in `keep` AND it
@@ -777,15 +785,6 @@ export class Scene {
    *  #4382: a hydrated mesh of `itemFilterExpressId` must ALSO match
    *  `itemFilterItemId`'s `geometryItemId` to survive (frees a stale item on
    *  an in-product item switch); other kept expressIds are unaffected. */
-  private meshDataRegistryHost(): SceneMeshDataRegistryHost {
-    let host = sceneMeshDataRegistryHosts.get(this);
-    if (!host) {
-      host = createMeshDataRegistryHost(this, () => this.derivedMeshProvenance, () => this.iterateInstancedMeshData());
-      sceneMeshDataRegistryHosts.set(this, host);
-    }
-    return host;
-  }
-
   disposeHydratedMeshesExcept(keep: ReadonlySet<number>, keepModelIndex?: number, itemFilterExpressId?: number, itemFilterItemId?: number): number {
     return disposeHydratedMeshesExceptInScene(this, keep, keepModelIndex, itemFilterExpressId, itemFilterItemId);
   }
@@ -834,7 +833,7 @@ export class Scene {
    * @param modelIndex - Optional modelIndex to filter by (for multi-model support)
    */
   getMeshData(expressId: number, modelIndex?: number): MeshData | undefined {
-    return getMeshDataFromScene(this.meshDataRegistryHost(), expressId, modelIndex, mergeSameColorPieces);
+    return getMeshDataFromScene(this.meshDataRegistryHost(), expressId, modelIndex);
   }
 
   /**

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/clash/ClashFiltersSection.tsx",
+  "mutation": "tests/evidence/viewer-clash-filters-section/toggle-hide-touching.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ClashPanel.part1.test.tsx",
+  "why": "ClashFiltersSection extraction preserves Hide touching filter toggling; surgical mutation drops the checkbox checked value so the ClashPanel DOM witness observes the regression."
+}

@@ -66,6 +66,10 @@ export interface StoreyGridAxes {
   skippedAxes: number;
 }
 
+/** Most points one axis curve may have, the cap of the 3D reader
+ *  (`MAX_GRID_AXIS_POINTS` in rust/geometry/src/grid_axis.rs). */
+const MAX_AXIS_POINTS = 4096;
+
 type Reader = (id: number) => { type?: string; attributes: readonly unknown[] } | null;
 
 const refList = (value: unknown): number[] => (Array.isArray(value)
@@ -105,23 +109,31 @@ function pointAt(read: Reader, id: number, type = 'IFCCARTESIANPOINT'): Vec2 | n
   return p ? [p[0], p[1]] : null;
 }
 
-/** One IfcCartesianPointList row in plan, or null when it is not two finite numbers. */
-function coordinateRow(row: unknown): Vec2 | null {
-  if (!Array.isArray(row)) return null;
-  const x = num(authoredScalar(row[0] as never)), y = num(authoredScalar(row[1] as never));
-  return x === null || y === null ? null : [x, y];
+/**
+ * One IfcCartesianPointList row in plan. Null unless it has exactly the list's
+ * `dimension` and every coordinate, Z included, fits the f32 the renderer draws
+ * with: the 3D reader drops such an axis, so snapping must not offer it.
+ */
+function coordinateRow(row: unknown, dimension: number): Vec2 | null {
+  if (!Array.isArray(row) || row.length !== dimension) return null;
+  const values = row.map((value) => num(authoredScalar(value as never)));
+  const [x, y] = values;
+  if (x === null || y === null || values.some((v) => v === null || !Number.isFinite(Math.fround(v)))) return null;
+  return [x, y];
 }
 
-/** The ends of a point run that is one straight segment, or null. */
-function straightEnds(points: ReadonlyArray<Vec2 | null>): [Vec2, Vec2] | null {
-  if (points.length < 2) return null;
-  const a = points[0], b = points[points.length - 1];
+/** The ends of a run of `count` points that is one straight segment, or null.
+ *  Points are read one at a time, and none past {@link MAX_AXIS_POINTS}. */
+function straightEnds(count: number, pointAtIndex: (index: number) => Vec2 | null): [Vec2, Vec2] | null {
+  if (count < 2 || count > MAX_AXIS_POINTS) return null;
+  const a = pointAtIndex(0), b = pointAtIndex(count - 1);
   if (!a || !b) return null;
-  if (points.length > 2) {
+  if (count > 2) {
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const length = Math.hypot(dx, dy);
     if (length <= AXIS_EPS) return null;
-    for (const point of points.slice(1, -1)) {
+    for (let i = 1; i < count - 1; i++) {
+      const point = pointAtIndex(i);
       if (!point) return null;
       const px = point[0] - a[0], py = point[1] - a[1];
       const projection = px * dx + py * dy;
@@ -141,16 +153,20 @@ export function readAxisEnds(read: Reader, curveId: number): [Vec2, Vec2] | null
   const type = curve?.type?.toUpperCase();
   if (!curve) return null;
   if (type === 'IFCPOLYLINE') {
-    return straightEnds(refList(curve.attributes[0]).map((id) => pointAt(read, id)));
+    const points = curve.attributes[0];
+    if (!Array.isArray(points) || points.length > MAX_AXIS_POINTS) return null;
+    const ids = refList(points);
+    return straightEnds(ids.length, (index) => pointAt(read, ids[index]));
   }
   if (type === 'IFCINDEXEDPOLYCURVE') {
     // Segments may hold arcs or reorder the points: only the plain point order is read.
     if (curve.attributes[1] != null) return null;
     const listId = numericAttr(curve.attributes[0] as never);
     const list = listId === null ? null : read(listId);
-    if (!list?.type || !/^IFCCARTESIANPOINTLIST[23]D$/i.test(list.type)) return null;
-    const rows = list.attributes[0];
-    return Array.isArray(rows) ? straightEnds(rows.map(coordinateRow)) : null;
+    const dimension = { IFCCARTESIANPOINTLIST2D: 2, IFCCARTESIANPOINTLIST3D: 3 }[list?.type?.toUpperCase() ?? ''];
+    const rows = list?.attributes[0];
+    if (!dimension || !Array.isArray(rows)) return null;
+    return straightEnds(rows.length, (index) => coordinateRow(rows[index], dimension));
   }
   if (type !== 'IFCTRIMMEDCURVE') return null;
   const basisId = numericAttr(curve.attributes[0] as never);
@@ -251,9 +267,16 @@ export function extractGridAxesForStorey(
   const effective = new AnchorEntityReader(store, nativeView);
   // The public structural OverlayWallReader also accepts lightweight callers
   // without named-edit methods. Preserve that existing positional-only contract.
-  const read: Reader = overlay && !nativeView
+  const readRecord: Reader = overlay && !nativeView
     ? id => readEntity(store, extractor, overlay, id)
     : id => effective.entity(id);
+  // Axes may share one curve or point list: parse each record once per call.
+  const records = new Map<number, ReturnType<Reader>>();
+  const read: Reader = (id) => {
+    let record = records.get(id);
+    if (record === undefined) records.set(id, record = readRecord(id));
+    return record;
+  };
   const scale = store.source.byteLength > 0
     ? safeLengthUnitScale(store.source, store.entityIndex, 'extractGridAxesForStorey') ?? 1
     : 1;

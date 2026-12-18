@@ -54,7 +54,7 @@
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
-  1099 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
+  1097 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    578 apps/viewer/src/components/viewer/SearchInline.tsx

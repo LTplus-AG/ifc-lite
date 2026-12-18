@@ -4,8 +4,8 @@
 
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
-use ifc_lite_geometry::{ProfileProcessor, TessellationQuality};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_geometry::grid_axis_endpoints;
 
 use super::primitives::{SymbolicGridAxis, SymbolicPolyline, SymbolicText};
 use super::transform::Transform2D;
@@ -51,10 +51,9 @@ pub(super) fn extract_grid(
 
             let Some(curve_ref) = axis.ref_at(slot::IfcGridAxis::AXIS_CURVE) else { continue };
             let Ok(curve) = decoder.decode_by_id(curve_ref) else { continue };
-            let Some((p0, p1)) = sample_grid_axis_endpoints(&curve, decoder, unit_scale, transform)
-            else {
-                continue;
-            };
+            let Some((start, end)) = grid_axis_endpoints(&curve, decoder) else { continue };
+            let place = |p: [f64; 3]| transform.transform_point(p[0] * unit_scale, p[1] * unit_scale);
+            let (p0, p1) = (place(start), place(end));
 
             let a = rebase.plan(p0.0, p0.1);
             let b = rebase.plan(p1.0, p1.1);
@@ -144,48 +143,4 @@ fn emit_bubble(axis_id: u32, cx: f32, cy: f32, world_y: f32, tag: &str, out: &mu
         target_px: TAG_TARGET_PX,
         representation: "Axis".to_string(),
     });
-}
-
-/// Sample the two endpoints of an `IfcGridAxis` curve: the first and last
-/// points of an `IfcPolyline`, or of an `IfcIndexedPolyCurve` (what Revit's
-/// IFC4 export writes, #14108) in the order its `Segments` run.
-fn sample_grid_axis_endpoints(
-    curve: &DecodedEntity,
-    decoder: &mut EntityDecoder,
-    unit_scale: f64,
-    transform: &Transform2D,
-) -> Option<((f64, f64), (f64, f64))> {
-    if curve.ifc_type == IfcType::IfcIndexedPolyCurve {
-        let points = ProfileProcessor::new(IfcSchema::new())
-            .get_curve_points(curve, decoder, TessellationQuality::Medium)
-            .ok()?;
-        let [first, .., last] = points.as_slice() else {
-            return None;
-        };
-        let place = |x: f64, y: f64| transform.transform_point(x * unit_scale, y * unit_scale);
-        return Some((place(first.x, first.y), place(last.x, last.y)));
-    }
-    if curve.ifc_type != IfcType::IfcPolyline {
-        return None;
-    }
-    let pts_attr = curve.attr(slot::IfcPolyline::POINTS)?;
-    let point_entities = decoder.resolve_ref_list(pts_attr).ok()?;
-    if point_entities.len() < 2 {
-        return None;
-    }
-    let extract = |pe: &DecodedEntity| -> Option<(f64, f64)> {
-        if pe.ifc_type != IfcType::IfcCartesianPoint {
-            return None;
-        }
-        let coords = pe.attr(slot::IfcCartesianPoint::COORDINATES)?.as_list()?;
-        let [x, y, ..] = coords else {
-            return None;
-        };
-        let x = x.as_float()? * unit_scale;
-        let y = y.as_float()? * unit_scale;
-        Some(transform.transform_point(x, y))
-    };
-    let first = extract(&point_entities[0])?;
-    let last = extract(&point_entities[point_entities.len() - 1])?;
-    Some((first, last))
 }

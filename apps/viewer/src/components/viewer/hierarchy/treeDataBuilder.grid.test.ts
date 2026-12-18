@@ -51,13 +51,13 @@ test('#14108 IfcGrid is a class row and its axes nest under it by AxisTag', asyn
   assert.deepEqual(rows.slice(2, 6).map((r) => r.expressIds[0]), AXES);
 });
 
-test('#14108 a collapsed grid offers to expand, and its class row acts on the axes that are drawn', async () => {
+test('#14108 a collapsed grid offers to expand, and its class row acts on the grid and its axes', async () => {
   const rows = classTree(await parseGrid(), ['type-IfcGrid']);
   const grid = rows.find((r) => r.type === 'element' && r.ifcType === 'IfcGrid');
   assert.equal(grid?.hasChildren, true);
   assert.equal(grid?.isExpanded, false);
   assert.equal(rows.some((r) => r.ifcType === 'IfcGridAxis'), false);
-  assert.deepEqual(rows[0].globalIds, AXES);
+  assert.deepEqual(rows[0].globalIds, [GRID, ...AXES]);
 });
 
 test('#14108 an axis deleted this session leaves the tree', async () => {
@@ -87,4 +87,13 @@ test('#14108 grid and axis rows read as hidden when only the grid id is hidden, 
   for (const row of rows) {
     assert.deepEqual(hierarchyNodeVisibility(row, row.globalIds, hidden), { nodeHidden: true, visibilityAction: 'show' }, row.name);
   }
+});
+
+test('#14108 the class row follows its grids as well as their axes', async () => {
+  const [group] = classTree(await parseGrid(), []);
+  const state = (hidden: number[]) => hierarchyNodeVisibility(group, group.globalIds, new Set(hidden));
+  assert.deepEqual(state([]), { nodeHidden: false, visibilityAction: 'hide' });
+  assert.deepEqual(state([GRID]), { nodeHidden: true, visibilityAction: 'show' });
+  assert.deepEqual(state(AXES), { nodeHidden: true, visibilityAction: 'show' });
+  assert.deepEqual(state([AXES[0]]), { nodeHidden: false, visibilityAction: 'show' });
 });

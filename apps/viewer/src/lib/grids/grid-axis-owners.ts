@@ -65,6 +65,34 @@ function readOwners(store: IfcDataStore, view: MutablePropertyView | null): Grid
   return { axesOf, gridOf };
 }
 
+/** One model's grids, and how its ids map into the federated id space. */
+export interface GridModel {
+  store: IfcDataStore | null | undefined;
+  view: MutablePropertyView | null | undefined;
+  toGlobal: (expressId: number) => number;
+}
+
+/**
+ * The ids a Show has to clear for `ids` to be seen: a grid also brings back its
+ * axes, and an axis also needs its grid. Any tree can hide one by the other's
+ * id (a storey holds the grid, the class tree both), so a Show that cleared
+ * only the ids of its own row could leave the lines hidden.
+ */
+export function withGridCounterparts(ids: readonly number[], models: Iterable<GridModel>): number[] {
+  const asked = new Set(ids);
+  const shown = new Set(ids);
+  for (const { store, view, toGlobal } of models) {
+    if (!store) continue;
+    for (const [gridId, axes] of gridAxisOwners(store, view).axesOf) {
+      const grid = toGlobal(gridId);
+      const axisIds = axes.map((axis) => toGlobal(axis.expressId));
+      if (asked.has(grid)) for (const id of axisIds) shown.add(id);
+      else if (axisIds.some((id) => asked.has(id))) shown.add(grid);
+    }
+  }
+  return [...shown];
+}
+
 /** The grid/axis ownership of one model's current session. Computed once per
  *  store and edit state, so a tree build or a hide costs no source re-read. A
  *  store without an index, or that hydrates on demand, lists none. */

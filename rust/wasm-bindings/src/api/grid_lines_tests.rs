@@ -431,3 +431,13 @@ fn issue_14108_indexed_polycurve_axes_resolve_like_polyline_axes() {
     ];
     assert_eq!(got, expected);
 }
+
+// #14108: this API shares the bounded endpoint reader, so the cap holds here too.
+#[test]
+fn issue_14108_an_axis_curve_past_the_point_cap_is_refused() {
+    let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc");
+    let list = |count: usize| content.replace("((0.,0.),(10000.,0.))", &format!("({}(10000.,0.))", "(0.,0.),".repeat(count - 1)));
+    let count = |content: &str| extract_grid_axes(content, Some(MeshFrame::RawIfc)).len();
+    assert_eq!(count(&list(ifc_lite_geometry::MAX_GRID_AXIS_POINTS)), 4);
+    assert_eq!(count(&list(ifc_lite_geometry::MAX_GRID_AXIS_POINTS + 1)), 3);
+}

@@ -25,7 +25,7 @@ import { entityOwnership } from '@/utils/entity-ownership';
 import { effectiveEntityCount } from '@/lib/effective-entity-count';
 import { mergeObjectCounts, summarizeObjects } from './objectCountSummary';
 import { appendOtherGroupNodes, type OtherBucketEntry } from './otherBucket';
-import { appendClassMemberRows, classMemberParts, type ClassMember } from './classMemberRows';
+import { appendClassMemberRows, classGroupIds, classMemberParts, type ClassMember } from './classMemberRows';
 import { elementRowType, emitElementsWithOtherBucket, makeShapeTest, type ElementRowView } from './elementSubtree';
 import {
   makeAssemblyGeometry,
@@ -727,12 +727,10 @@ export function buildTypeTree(
     // id, so isolating the class actually shows the assemblies in it. NOT
     // index-aligned with `expressIds` (a part-substituted, deduped list can be
     // a different length) — `memberGlobalIds` below is the aligned one.
-    const groupGlobalIds = partsOrOwnIds(entities);
-
     nodes.push({
       id: groupNodeId,
       expressIds: entities.map((e) => e.expressId),
-      globalIds: groupGlobalIds,
+      ...classGroupIds(entities),
       // Index-aligned with `expressIds`: each entity's OWN globalId, never a
       // substituted part. Lets a click resolve "the first member of this
       // class" (e.g. to open it in the Properties panel) to the class's own

@@ -12,6 +12,7 @@ use std::cell::Cell;
 
 pub(crate) mod asymmetric_i;
 mod curves_2d;
+pub(crate) use curves_2d::indexed_segment;
 mod curves_3d;
 pub(crate) mod directrix;
 pub(crate) mod indexed_3d;

@@ -65,3 +65,37 @@ fn an_unreadable_point_list_drops_only_its_axis() {
         assert_eq!(tags, ["B", "1", "2"], "{list}");
     }
 }
+
+/// `count` rows along axis A of the fixture.
+fn rows(count: usize) -> String {
+    let row = |i: usize| format!("({:.3},0.)", 10000.0 * i as f64 / (count - 1) as f64);
+    format!("({})", (0..count).map(row).collect::<Vec<_>>().join(","))
+}
+
+#[test]
+fn an_axis_curve_past_the_point_cap_is_refused_and_one_at_the_cap_is_not() {
+    let tags = |content: &str| axes(content).into_iter().map(|a| a.0).collect::<Vec<_>>();
+    let list = |count| GRID.replace("((0.,0.),(10000.,0.))", &rows(count));
+    assert_eq!(axes(&list(4096))[0], axes(GRID)[0], "only the ends matter");
+    assert_eq!(tags(&list(4097)), ["B", "1", "2"]);
+
+    let segments = |count| {
+        GRID.replace("INDEXEDPOLYCURVE(#50,$", &format!("INDEXEDPOLYCURVE(#50,({})", vec!["IFCLINEINDEX((1,2))"; count].join(",")))
+    };
+    assert_eq!(tags(&segments(4096)), ["A", "B", "1", "2"]);
+    assert_eq!(tags(&segments(4097)), ["B", "1", "2"]);
+
+    let polyline = |count: usize| GRID.replace("((#59,#60))", &format!("(({}#60))", "#59,".repeat(count - 1)));
+    assert_eq!(tags(&polyline(4096)), ["A", "B", "1", "2"]);
+    assert_eq!(tags(&polyline(4097)), ["A", "B", "1"]);
+}
+
+#[test]
+fn a_list_row_must_have_the_dimension_its_list_declares() {
+    for (from, to) in [("LIST2D(((0.,0.),(10000.,0.)))", "LIST3D(((0.,0.),(10000.,0.)))"),
+        ("LIST2D(((0.,0.),(10000.,0.)))", "LIST3D(((0.,0.,0.),(10000.,0.,1.E39)))")] {
+        let broken = GRID.replace(from, to);
+        assert_ne!(broken, GRID);
+        assert_eq!(axes(&broken).len(), 3, "{to}");
+    }
+}

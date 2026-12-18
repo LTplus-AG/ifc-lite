@@ -13,7 +13,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel } from '@/store';
 import { gridAxisOwners } from '@/lib/grids/grid-axis-owners';
-import { resolveTreeGlobalId, type AssemblyGeometry } from './productTree';
+import { partsOrOwnIds, resolveTreeGlobalId, type AssemblyGeometry } from './productTree';
 import type { ExpansionLookup, TreeNode } from './types';
 
 interface ClassMemberAxis {
@@ -52,6 +52,19 @@ export function classMemberParts(
   return axes.length > 0 ? { axes, parts: axes.map((axis) => axis.globalId) } : {};
 }
 
+/** A grid member's axes, each mapped to the grid: see `TreeNode.hiddenWith`. */
+const axisOwners = ({ globalId, axes }: ClassMember): Array<[number, number]> =>
+  (axes ?? []).map((axis) => [axis.globalId, globalId]);
+
+/** The ids a class group's actions cover: what is drawn for its members, and
+ *  for grids also the grids themselves, since either id hides the lines. */
+export function classGroupIds(members: readonly ClassMember[]): Pick<TreeNode, 'globalIds' | 'hiddenWith'> {
+  const globalIds = partsOrOwnIds(members);
+  const grids = members.filter((member) => member.axes);
+  if (grids.length === 0) return { globalIds };
+  return { globalIds: [...grids.map((grid) => grid.globalId), ...globalIds], hiddenWith: new Map(grids.flatMap(axisOwners)) };
+}
+
 /** Append a member's row, and an expanded grid's axis rows under it. */
 export function appendClassMemberRows(
   nodes: TreeNode[],
@@ -80,12 +93,11 @@ export function appendClassMemberRows(
   nodes.push(owner);
   if (!axes) return;
 
-  // Hiding the grid by its own id (a storey, a layer, a lens) hides its axes.
-  owner.hiddenWithGlobalIds = [globalId];
+  owner.hiddenWith = new Map(axisOwners(member));
   owner.hasChildren = true;
   owner.isExpanded = expandedNodes.has(owner.id);
   if (!owner.isExpanded) return;
   for (const axis of axes) {
-    nodes.push({ ...row(axis.expressId, axis.globalId, axis.name, 'IfcGridAxis', 2), hiddenWithGlobalIds: [globalId] });
+    nodes.push({ ...row(axis.expressId, axis.globalId, axis.name, 'IfcGridAxis', 2), hiddenWith: new Map([[axis.globalId, globalId]]) });
   }
 }

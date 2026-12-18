@@ -117,11 +117,11 @@ export interface TreeNode {
    */
   assemblyChildGlobalIds?: number[];
   /**
-   * Ids whose own hidden state keeps this row's drawing off screen whatever
-   * the row's other ids say: the owning IfcGrid, for a grid row and for its
-   * axis rows (#14108). Such a row reads as hidden, and its Show clears them.
+   * For a row about IfcGrids (#14108): each axis the row draws, mapped to the
+   * grid that owns it. An axis is off screen when either of the two is hidden,
+   * so this row's hidden styling is decided over these pairs.
    */
-  hiddenWithGlobalIds?: number[];
+  hiddenWith?: ReadonlyMap<number, number>;
   /**
    * True when this row is a physical element that is known to have no shape
    * — its own Representation is `$` and, if it decomposes via

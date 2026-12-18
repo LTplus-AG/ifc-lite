@@ -4,6 +4,12 @@ use super::{layer_caps::{curved,on}, layer_mesh::*, publication::ShapePart, erro
 use ifc_lite_geometry::{program::transactions::LayerInterface, resource::Reservation};
 use std::collections::{BTreeMap,BTreeSet};
 
+/// Mesh bytes one appended split vertex leaves in the published part: its three
+/// coordinates, plus at most two net triangles (three indices and one face id each).
+/// A fan over a triangle with `k` rim points appends `k + 1` vertices (the points
+/// and its centre) and replaces one triangle with `k + 3`: `k + 2 <= 2 (k + 1)`.
+pub(super) const KEPT_BYTES_PER_SPLIT_VERTEX: u64 = 3 * 8 + 2 * (3 * 4 + 4);
+
 pub(super) fn weld_tolerance(is_curved: bool) -> f64 { if is_curved { 1e-3 } else { 1e-6 } }
 
 type Rim = (BTreeSet<(Key,Key)>,Vec<Point>);

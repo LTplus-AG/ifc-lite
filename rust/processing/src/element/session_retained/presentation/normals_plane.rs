@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! M11-F's attributed source plane supplies the exact planar normal (#7955).
 //! Verify the whole kernel face before replacing its per-corner facet means.
-use super::{cross, dot, sub, unit, work, world_vector,
+use super::{cross, dot, length, sub, unit, work, world_vector,
     OwnedResourceContext, RetainedExecutionError, ShapePart};
 use ifc_lite_geometry::math::mat4;
 
@@ -22,10 +22,10 @@ pub(in super::super) fn apply(part: &mut ShapePart, from_part: &[f64;16], origin
     // normalPlanarFallbacks; every non-application below reports it.
     let Some(into_part) = mat4::affine_inverse(&mat4::transpose(from_part)) else {return Ok(true);};
     let into_world = mat4::mul(&mat4::transpose(&part.world_from_object),&into_part);
-    // The helper choice below needs a unit normal: a short one along X would pick
-    // X itself and leave no tangent.
-    let source_normal = unit(source_normal)?;
-    let helper = if source_normal[0].abs() < 0.9 {[1.,0.,0.]} else {[0.,1.,0.]};
+    // Choose the helper relative to the normal's own length: against a bare 0.9 a
+    // short normal along X picked X itself and left no tangent. The authored
+    // normal still spans the tangents, so unit input keeps its exact bits.
+    let helper = if source_normal[0].abs() < 0.9 * length(source_normal) {[1.,0.,0.]} else {[0.,1.,0.]};
     let u = unit(cross(source_normal,helper))?;
     let v = cross(source_normal,u);
     // Transform tangent directions before taking their cross product: scale

@@ -196,9 +196,12 @@ impl<R: NumericalReceipt> witness::RuntimeProductWitness<R> {
             max_snap_metres = super::layer_caps::remove(&mut parts,layers)?;
             cap_ms = start.elapsed().as_secs_f64()*1000.;
             // Rim splits append vertices the product keeps: hold their bytes for its lifetime.
-            let grown = parts.iter().map(|p| p.positions.len()).sum::<usize>().saturating_sub(positions_before);
-            if grown > 0 {
-                storage.charge(&self.resources, resource::Cost { live_bytes: (grown as u64).saturating_mul(8), ..Default::default() })?;
+            let appended = parts.iter().map(|p| p.positions.len()).sum::<usize>().saturating_sub(positions_before) / 3;
+            if appended > 0 {
+                storage.charge(&self.resources, resource::Cost {
+                    live_bytes: (appended as u64).saturating_mul(super::layer_rims::KEPT_BYTES_PER_SPLIT_VERTEX),
+                    ..Default::default()
+                })?;
             }
         }
         let mut remaining = Vec::new();

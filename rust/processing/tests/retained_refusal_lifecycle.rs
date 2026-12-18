@@ -54,7 +54,7 @@ impl NumericalReceipt for Receipt {
 #[derive(Clone, Copy)]
 enum LateReply { Transport, Kernel, DeadReceipt, HealthyReceipt, ResourceSettled, ResourceDead }
 #[derive(Clone, Copy)]
-enum ReplyFault { None, InputPreparation, ForeignAdmission, BandTransport }
+enum ReplyFault { None, InputPreparation, ForeignAdmission, BandTransport, EmptyConstruction }
 struct Peer(Domain, usize, Option<LateReply>, ReplyFault);
 impl RetainedRuntime for Peer {
     type Receipt = Receipt;
@@ -93,7 +93,7 @@ impl AsyncRetainedExecutor for Peer {
             }
         }
         let frame = request.payload();
-        let mesh = RetainedTessellation {
+        let mut mesh = RetainedTessellation {
             positions: vec![0.,0.,0., 2.,0.,0., 2.,1.,0., 0.,1.,0.,
                 0.,0.,3., 2.,0.,3., 2.,1.,3., 0.,1.,3.],
             indices: vec![0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,
@@ -104,6 +104,11 @@ impl AsyncRetainedExecutor for Peer {
             revision_local_faces: (0..6).flat_map(|i| [i,i]).collect(),
             source_face_count: 6, boundary_edges: 0, spine_edges: 0,
         };
+        if matches!(self.3, ReplyFault::EmptyConstruction) {
+            // A well-framed completion with no triangles, which both real runtimes refuse to send.
+            mesh = RetainedTessellation { positions: Vec::new(), indices: Vec::new(), flat_corner_normals: Vec::new(),
+                revision_local_faces: Vec::new(), source_face_count: 0, boundary_edges: 0, spine_edges: 0 };
+        }
         let admission = if matches!(self.3, ReplyFault::ForeignAdmission) {
             let mut foreign = ifc_lite_geometry::document::GeometryDocument::new();
             let ifc_lite_geometry::document::RetainedRecipe::Extrusion(recipe) = request.recipe()
@@ -373,4 +378,20 @@ fn issue_7955_band_phase_faults_do_not_spend_non_layer_restarts() {
     }
     assert_eq!(domains[4].0.calls.get(), 3, "the fifth layered product made no kernel call");
     assert_eq!(domains[4].0.retired.get(), 0);
+}
+
+// #14048: sealing recorded every construction receipt as non-empty, so the controller's
+// empty-construction check could never fire and an empty receipt surfaced later as an
+// incomplete publication instead of an empty result.
+#[test]
+fn empty_construction_receipt_refuses_as_an_empty_result() {
+    let domain = Domain(Rc::new(Counts::default()));
+    let mut outcomes = Vec::new();
+    ready(run_model(ifc_lite_core::SourceBundle::new(CASCADE.as_bytes().to_vec()),
+        &ModelOptions { ids: Some([104].into_iter().collect()), ..Default::default() },
+        || Ok(Peer(domain.clone(), 0, None, ReplyFault::EmptyConstruction)), |o| outcomes.push(o))).unwrap();
+    assert_eq!(outcomes.len(), 1, "one atomic publication/refusal");
+    let ProductOutcome::Refused { refusal, .. } = &outcomes[0] else { panic!("an empty construction must not publish") };
+    assert_eq!(refusal.code(), RetainedProductRefusal::EmptyResult.code());
+    assert_eq!((domain.0.calls.get(), domain.0.live.get()), (1, 0), "the refused receipt is released");
 }

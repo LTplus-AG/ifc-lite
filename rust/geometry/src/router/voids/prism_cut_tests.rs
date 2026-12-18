@@ -1371,3 +1371,146 @@ fn issue_4627_final_volume_bounds_reject_growth_and_host_over_removal() {
         );
     }
 }
+
+// ───────────── strip lift, pool overflow, merge order, floor index ─────────────
+
+/// Axis-aligned stack of rectangular slabs (`(lo, hi)` per slab) on depth
+/// `planes`, in the identity `(u, v, d)` basis.
+fn rect_stack(planes: &[f64], rects: &[(V2, V2)]) -> PrismFrame {
+    let mut bb = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for (lo, hi) in rects {
+        for k in 0..2 {
+            bb.0[k] = bb.0[k].min(lo[k]);
+            bb.1[k] = bb.1[k].max(hi[k]);
+        }
+    }
+    PrismFrame {
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 1.0, 0.0],
+        d: [0.0, 0.0, 1.0],
+        planes: planes.to_vec(),
+        profiles: rects
+            .iter()
+            .map(|(lo, hi)| vec![*lo, [hi[0], lo[1]], *hi, [lo[0], hi[1]]])
+            .collect(),
+        slab_area: rects.iter().map(|(lo, hi)| (hi[0] - lo[0]) * (hi[1] - lo[1])).collect(),
+        slab_interior: rects
+            .iter()
+            .map(|(lo, hi)| [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5])
+            .collect(),
+        bb,
+    }
+}
+
+/// Closed axis-aligned host box `[lo, hi]` as f64 triangles.
+fn host_box(lo: V3, hi: V3) -> Vec<PTri> {
+    let center = std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5);
+    let half = std::array::from_fn(|k| (hi[k] - lo[k]) * 0.5);
+    ptris_from_mesh(&framed_box_mesh(center, axis_frame(), half)).expect("closed box")
+}
+
+/// Crossing reveal seams on a SIDE STRIP intersect in the strip's own
+/// `(s, w)` coordinates; that crossing must lift onto the strip plane, not be
+/// read as a cap-plane `(u, v)` point (which put it 4.6 m away at
+/// `[1.0, 0.5, 0.0]`).
+#[test]
+fn strip_seam_crossing_lifts_onto_the_strip_plane() {
+    use super::caps::{build_face_cap, cap_plane_breakpoints};
+    use super::face::Seam;
+    let pf = rect_stack(&[0.0, 1.0], &[([2.0, 3.0], [4.0, 5.0])]);
+    let host = host_box([-10.0; 3], [10.0; 3]);
+    let aabbs: Vec<(V3, V3)> = host.iter().map(PTri::aabb).collect();
+    // Strip i = 1 runs from (4, 3) to (4, 5) along +v: s ∈ [0, 2], w ∈ [0, 1].
+    let lift_s = |s: f64, w: f64| pf.lift(4.0, 3.0 + s, w);
+    let seam = |a: V2, b: V2| Seam { a3: lift_s(a[0], a[1]), b3: lift_s(b[0], b[1]), a2: a, b2: b };
+    let seams = [seam([0.2, 0.2], [1.8, 0.8]), seam([0.2, 0.8], [1.8, 0.2])];
+    let plane_pts: Vec<Vec<V2>> = (0..2).map(|j| cap_plane_breakpoints(&pf, j)).collect();
+    let mut caps = Vec::new();
+    assert!(build_face_cap(
+        &pf,
+        Face::Strip { k: 0, i: 1 },
+        &seams,
+        &plane_pts,
+        &host,
+        &aabbs,
+        &mut caps
+    ));
+    assert!(!caps.is_empty(), "a strip inside the host must emit its reveal");
+    for p in caps.iter().flat_map(|t| t.p) {
+        assert!((p[0] - 4.0).abs() <= 1.0e-9, "strip cap vertex {p:?} left the x = 4 strip plane");
+    }
+    let crossing = [4.0, 4.0, 0.5];
+    assert!(
+        caps.iter().flat_map(|t| t.p).any(|p| (0..3).all(|k| (p[k] - crossing[k]).abs() <= 1.0e-9)),
+        "the seam crossing must be a strip-plane vertex at {crossing:?}"
+    );
+}
+
+/// A coordinate whose grid cell saturates `i64` must intern without
+/// overflowing the neighbour offset, and still dedup / separate correctly.
+#[test]
+fn point_pool_interns_saturated_cells_without_overflow() {
+    use super::cap_cdt::PointPool;
+    let mut pool = PointPool::new(1.0e-9);
+    let n = [0.0, 0.0, 1.0];
+    let far = pool.intern([1.0e300, -1.0e300], [0.0; 3], n);
+    assert_eq!(pool.intern([1.0e300, -1.0e300], [1.0; 3], n), far);
+    let mirrored = pool.intern([-1.0e300, 1.0e300], [0.0; 3], n);
+    assert_ne!(mirrored, far, "opposite grid ends must not merge");
+    assert_eq!(pool.pts3[far], [0.0; 3], "first-seen 3D point stays canonical");
+}
+
+/// Welding within `8 * SNAP_GRID` must not stitch a slab THINNER than the
+/// weld (a 110 µm cutter is admitted) into non-monotonic planes.
+#[test]
+fn try_merge_prisms_refuses_a_slab_thinner_than_the_weld() {
+    let a = rect_stack(&[0.0, 1.0], &[([0.0, 0.0], [1.0, 1.0])]);
+    let thin = rect_stack(&[0.99988, 0.99999], &[([0.1, 0.1], [0.9, 0.9])]);
+    assert!(try_merge_prisms(&a, &thin, 1.0e-9).is_none());
+    assert!(try_merge_prisms(&thin, &a, 1.0e-9).is_none());
+    // A genuine stack across the same weld still merges, monotonically.
+    let next = rect_stack(&[1.0 + 1.0e-5, 1.5], &[([0.1, 0.1], [0.9, 0.9])]);
+    for (x, y) in [(&a, &next), (&next, &a)] {
+        let m = try_merge_prisms(x, y, 1.0e-9).expect("abutting stacks merge");
+        assert_eq!(m.planes, vec![0.0, 1.0, 1.5]);
+    }
+}
+
+/// `ExistingFloors` is indexed by stack end. On a two-slab pocket whose TOP
+/// floor is retained, the interior step cap (j = 1) must still be built and
+/// the top cap (j = 2), not j = 1, skipped.
+#[test]
+fn retained_top_floor_skips_the_top_cap_of_a_stepped_stack() {
+    let pf = rect_stack(&[0.0, 0.5, 1.0], &[([1.0, 1.0], [2.0, 2.0]), ([0.0, 0.0], [3.0, 3.0])]);
+    let host = host_box([-5.0, -5.0, 0.25], [5.0, 5.0, 2.0]);
+    let top: Vec<usize> = (0..host.len()).filter(|&i| host[i].p.iter().all(|p| p[2] == 2.0)).collect();
+    assert_eq!(top.len(), 2);
+    let out = cut_prism(&host, &pf, [None, Some([top[0], top[1]])]).expect("pocket cut");
+    let on_plane = |z: f64| out.iter().filter(|t| t.p.iter().all(|p| p[2] == z)).count();
+    assert!(on_plane(0.5) > 0, "the exposed step shoulder (cap j = 1) must be built");
+    assert_eq!(on_plane(1.0), 0, "the retained top floor must replace cap j = 2");
+}
+
+/// The crossing cache must key a vertex stored as `-0.0` by one triangle and
+/// `+0.0` by its neighbour identically, so both get the same crossing bits.
+#[test]
+fn cached_crossing_folds_negative_zero_for_shared_edges() {
+    use super::face::{cached_crossing, CrossCache};
+    let mut cache = CrossCache::default();
+    let (m, c) = ([0.0, 0.0, 1.0], 0.3);
+    let b = [0.7, 0.9, 1.0];
+    let p_neg = cached_crossing(&mut cache, 0, m, c, [-0.0, 0.1, 0.0], b);
+    let p_pos = cached_crossing(&mut cache, 0, m, c, b, [0.0, 0.1, 0.0]);
+    assert_eq!(p_neg.map(f64::to_bits), p_pos.map(f64::to_bits));
+    assert_eq!(cache.len(), 1);
+}
+
+/// A zero-length strip edge has no along-edge axis: its face coordinates
+/// must stay finite instead of dividing by zero.
+#[test]
+fn face_coords_of_a_degenerate_strip_stay_finite() {
+    use super::face::face_coords;
+    let mut pf = rect_stack(&[0.0, 1.0], &[([0.0, 0.0], [1.0, 1.0])]);
+    pf.profiles[0].insert(2, [1.0, 0.0]);
+    assert_eq!(face_coords(&pf, Face::Strip { k: 0, i: 1 }, [1.0, 0.0, 0.5]), [0.0, 0.5]);
+}

@@ -59,9 +59,10 @@ pub(super) fn detect_prism(verts: &[V3], tris: &[[usize; 3]], mesh_vol: f64) -> 
             if a > 0.9999 {
                 let w = dot(verts[t[0]], d);
                 // The whole facet must be planar in depth.
+                // `!(.. <= ..)` so a NaN depth counts as off-plane.
                 if t
                     .iter()
-                    .any(|&i| (dot(verts[i], d) - w).abs() > plane_tol)
+                    .any(|&i| !((dot(verts[i], d) - w).abs() <= plane_tol))
                 {
                     continue 'cand;
                 }
@@ -251,10 +252,16 @@ pub(super) fn try_merge_prisms(a: &PrismFrame, b: &PrismFrame, tol: f64) -> Opti
     // the self-check misses the over/under-cut. Non-touching / overlapping pairs
     // stay unmerged for the overlap veto / exact path. 8·SNAP_GRID (~122 µm) is
     // the kernel's per-axis-snap scatter: ≫ f32 roundoff, ≪ any authored gap.
+    // `hi`'s first slab must also end strictly above the re-anchored
+    // interface: a slab thinner than the weld (a 110 µm cutter is admitted)
+    // would otherwise stitch non-monotonic planes.
     let weld = 8.0 * crate::kernel::mesh_bridge::SNAP_GRID;
-    let (lo, hi) = if (a.d1() - b.d0()).abs() <= weld {
+    let stacks = |lo: &PrismFrame, hi: &PrismFrame| {
+        (lo.d1() - hi.d0()).abs() <= weld && hi.planes[1] > lo.d1()
+    };
+    let (lo, hi) = if stacks(a, b) {
         (a, b)
-    } else if (b.d1() - a.d0()).abs() <= weld {
+    } else if stacks(b, a) {
         (b, a)
     } else {
         return None;

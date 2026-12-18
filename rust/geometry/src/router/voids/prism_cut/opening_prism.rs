@@ -157,6 +157,10 @@ pub(super) fn prepare_prism(op: &CutterKind, host: &Mesh) -> Option<PrismFrame> 
 /// volume and welded cap-boundary topology. Invalid coordinates/indices
 /// keep the existing exact-kernel fallback.
 fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
+    // `chunks_exact` would silently drop a trailing partial triple.
+    if !m.positions.len().is_multiple_of(3) || !m.indices.len().is_multiple_of(3) {
+        return None;
+    }
     // Host-local f64 verts (cutter origin folded, host origin removed).
     let o = m.origin;
     let vc = m.positions.len() / 3;
@@ -172,22 +176,33 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
         }
         raw.push(p);
     }
-    // Enclosed volume from the raw (per-face-vertex) soup.
+    // Enclosed volume from the raw (per-face-vertex) soup, about a local
+    // vertex: summing `a·(b×c)` about the world origin cancels
+    // catastrophically once the cutter sits far from it.
+    let r = raw.first().copied().unwrap_or([0.0; 3]);
     let mut vol6 = 0.0;
     for t in m.indices.chunks_exact(3) {
         if t.iter().any(|&i| i as usize >= vc) {
             return None;
         }
         let (a, b, c) = (raw[t[0] as usize], raw[t[1] as usize], raw[t[2] as usize]);
-        vol6 += dot(a, cross(b, c));
+        vol6 += dot(sub(a, r), cross(sub(b, r), sub(c, r)));
     }
-    // Weld by position for exact edge stitching of the cap boundary.
+    // Weld by position for exact edge stitching of the cap boundary. A
+    // coordinate past the i64 µm grid would saturate and collapse distinct
+    // vertices onto one key: leave such a cutter to the exact kernel.
     let mut wverts: Vec<V3> = Vec::new();
     let mut wmap: FxHashMap<(i64, i64, i64), usize> = FxHashMap::default();
-    let q = |x: f64| (x / 1.0e-6).round() as i64;
+    let q = |x: f64| {
+        let k = (x / 1.0e-6).round();
+        (k.abs() < i64::MAX as f64).then_some(k as i64)
+    };
     let mut idx_of = vec![0usize; raw.len()];
     for (i, p) in raw.iter().enumerate() {
-        let key = (q(p[0]), q(p[1]), q(p[2]));
+        let (Some(kx), Some(ky), Some(kz)) = (q(p[0]), q(p[1]), q(p[2])) else {
+            return None;
+        };
+        let key = (kx, ky, kz);
         let id = *wmap.entry(key).or_insert_with(|| {
             wverts.push(*p);
             wverts.len() - 1

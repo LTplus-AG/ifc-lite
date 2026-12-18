@@ -185,6 +185,34 @@ describe('extractGridAxesForStorey: a file grid (#6232 D3)', () => {
   });
 });
 
+describe('indexed polycurve axes, as Revit exports them (#14108)', () => {
+  /** Axis '1' drawn as an IfcIndexedPolyCurve over the given point list. */
+  const indexed = (list: string, segments = '$') => FILE_GRID.replace('#72=IFCPOLYLINE((#70,#71));',
+    `#69=${list};\n#72=IFCINDEXEDPOLYCURVE(#69,${segments},.F.);`);
+  const line = 'IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,8000.)))';
+
+  it.each([
+    ['2D list', line],
+    ['3D list', 'IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,8000.,0.)))'],
+    ['collinear middle point', 'IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,4000.),(0.,8000.)))'],
+  ])('reads the same segment as the polyline axis from a %s', async (_label, list) => {
+    const { axes, skippedAxes } = extractGridAxesForStorey(await parse(indexed(list)), 50);
+    expect(skippedAxes).toBe(0);
+    const axis = axes.find((item) => item.AxisTag === '1');
+    expect(axis && [round(axis.a), round(axis.b)]).toEqual([[0.5, 0], [-7.5, 0]]);
+  });
+
+  it.each([
+    ['a bent run', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))')],
+    ['explicit segments', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))', '(IFCARCINDEX((1,2,3)))')],
+    ['one point', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.)))')],
+  ])('skips and counts %s instead of inventing a snap line', async (_label, text) => {
+    const { axes, skippedAxes } = extractGridAxesForStorey(await parse(text), 50);
+    expect(axes.map((axis) => axis.AxisTag)).toEqual(['A']);
+    expect(skippedAxes).toBe(1);
+  });
+});
+
 describe('trimmed grid lines require a readable typed basis (#6511 / #6232)', () => {
   const malformed = [
     ['missing magnitude', '#76=IFCVECTOR(#75,1.);', '#76=IFCVECTOR(#75,$);'],

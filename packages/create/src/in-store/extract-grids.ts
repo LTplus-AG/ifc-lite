@@ -16,8 +16,9 @@
  * axis edited or deleted this session reads as it now is.
  *
  * Each axis curve is read as a straight segment: a two-point IfcPolyline (the
- * form `addGridToStore`, Revit and most exporters write), or an IfcTrimmedCurve
- * over an IfcLine trimmed by points or by parameters (ArchiCAD). Other curves
+ * form `addGridToStore` and most exporters write), an IfcIndexedPolyCurve
+ * without Segments (Revit's IFC4 export, #14108), or an IfcTrimmedCurve over an
+ * IfcLine trimmed by points or by parameters (ArchiCAD). Other curves
  * (arcs of a radial grid) are skipped and counted, never guessed at.
  * `IfcGridAxis.SameSense` is honoured by `readGridAxisEnds`: `.F.` means the
  * axis runs against its curve, so the ends are returned swapped and `a` is the
@@ -104,34 +105,52 @@ function pointAt(read: Reader, id: number, type = 'IFCCARTESIANPOINT'): Vec2 | n
   return p ? [p[0], p[1]] : null;
 }
 
+/** One IfcCartesianPointList row in plan, or null when it is not two finite numbers. */
+function coordinateRow(row: unknown): Vec2 | null {
+  if (!Array.isArray(row)) return null;
+  const x = num(authoredScalar(row[0] as never)), y = num(authoredScalar(row[1] as never));
+  return x === null || y === null ? null : [x, y];
+}
+
+/** The ends of a point run that is one straight segment, or null. */
+function straightEnds(points: ReadonlyArray<Vec2 | null>): [Vec2, Vec2] | null {
+  if (points.length < 2) return null;
+  const a = points[0], b = points[points.length - 1];
+  if (!a || !b) return null;
+  if (points.length > 2) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy);
+    if (length <= AXIS_EPS) return null;
+    for (const point of points.slice(1, -1)) {
+      if (!point) return null;
+      const px = point[0] - a[0], py = point[1] - a[1];
+      const projection = px * dx + py * dy;
+      // A bent or backtracking curve extending beyond the endpoints is
+      // not this segment: never offer an invented diagonal snap target.
+      if (Math.abs(px * dy - py * dx) > AXIS_EPS * length
+        || projection < -AXIS_EPS * length
+        || projection > length * length + AXIS_EPS * length) return null;
+    }
+  }
+  return [a, b];
+}
+
 /** The two ends of a straight axis curve in the grid's own frame (raw units), or null. */
 export function readAxisEnds(read: Reader, curveId: number): [Vec2, Vec2] | null {
   const curve = read(curveId);
   const type = curve?.type?.toUpperCase();
   if (!curve) return null;
   if (type === 'IFCPOLYLINE') {
-    const ids = refList(curve.attributes[0]);
-    if (ids.length < 2) return null;
-    const a = pointAt(read, ids[0]);
-    const b = pointAt(read, ids[ids.length - 1]);
-    if (!a || !b) return null;
-    if (ids.length > 2) {
-      const dx = b[0] - a[0], dy = b[1] - a[1];
-      const length = Math.hypot(dx, dy);
-      if (length <= AXIS_EPS) return null;
-      for (const id of ids.slice(1, -1)) {
-        const point = pointAt(read, id);
-        if (!point) return null;
-        const px = point[0] - a[0], py = point[1] - a[1];
-        const projection = px * dx + py * dy;
-        // A bent or backtracking curve extending beyond the endpoints is
-        // not this segment: never offer an invented diagonal snap target.
-        if (Math.abs(px * dy - py * dx) > AXIS_EPS * length
-          || projection < -AXIS_EPS * length
-          || projection > length * length + AXIS_EPS * length) return null;
-      }
-    }
-    return [a, b];
+    return straightEnds(refList(curve.attributes[0]).map((id) => pointAt(read, id)));
+  }
+  if (type === 'IFCINDEXEDPOLYCURVE') {
+    // Segments may hold arcs or reorder the points: only the plain point order is read.
+    if (curve.attributes[1] != null) return null;
+    const listId = numericAttr(curve.attributes[0] as never);
+    const list = listId === null ? null : read(listId);
+    if (!list?.type || !/^IFCCARTESIANPOINTLIST[23]D$/i.test(list.type)) return null;
+    const rows = list.attributes[0];
+    return Array.isArray(rows) ? straightEnds(rows.map(coordinateRow)) : null;
   }
   if (type !== 'IFCTRIMMEDCURVE') return null;
   const basisId = numericAttr(curve.attributes[0] as never);

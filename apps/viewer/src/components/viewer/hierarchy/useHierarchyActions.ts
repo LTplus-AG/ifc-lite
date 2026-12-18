@@ -88,7 +88,7 @@ export function useHierarchyActions({
         clearSelection();
       }
     } else {
-      showEntities(targets);
+      showEntities(node.hiddenWithGlobalIds ? [...targets, ...node.hiddenWithGlobalIds] : targets);
     }
     if (planModels) recordHierarchyOwnState(node, visibilityAction, planModels);
   }, [getNodeElements, hiddenEntities, hideEntities, showEntities, clearSelection, planModels]);

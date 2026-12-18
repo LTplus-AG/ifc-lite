@@ -4,7 +4,8 @@
 
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use ifc_lite_geometry::{ProfileProcessor, TessellationQuality};
 
 use super::primitives::{SymbolicGridAxis, SymbolicPolyline, SymbolicText};
 use super::transform::Transform2D;
@@ -145,15 +146,25 @@ fn emit_bubble(axis_id: u32, cx: f32, cy: f32, world_y: f32, tag: &str, out: &mu
     });
 }
 
-/// Sample the two endpoints of an `IfcGridAxis` curve. In practice always
-/// an `IfcPolyline` of two `IfcCartesianPoint`s, but we accept the general
-/// polyline shape — first + last points of the list.
+/// Sample the two endpoints of an `IfcGridAxis` curve: the first and last
+/// points of an `IfcPolyline`, or of an `IfcIndexedPolyCurve` (what Revit's
+/// IFC4 export writes, #14108) in the order its `Segments` run.
 fn sample_grid_axis_endpoints(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
     transform: &Transform2D,
 ) -> Option<((f64, f64), (f64, f64))> {
+    if curve.ifc_type == IfcType::IfcIndexedPolyCurve {
+        let points = ProfileProcessor::new(IfcSchema::new())
+            .get_curve_points(curve, decoder, TessellationQuality::Medium)
+            .ok()?;
+        let [first, .., last] = points.as_slice() else {
+            return None;
+        };
+        let place = |x: f64, y: f64| transform.transform_point(x * unit_scale, y * unit_scale);
+        return Some((place(first.x, first.y), place(last.x, last.y)));
+    }
     if curve.ifc_type != IfcType::IfcPolyline {
         return None;
     }

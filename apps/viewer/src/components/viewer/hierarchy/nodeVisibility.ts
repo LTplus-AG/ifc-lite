@@ -26,6 +26,7 @@ export function hierarchyNodeVisibility(
   const targets = node.assemblyChildGlobalIds?.length ? node.assemblyChildGlobalIds : elements;
   // A row with a container plan reads as hidden when nothing that comes back
   // with it is drawn, and offers Show while any of that is hidden.
+  if (node.hiddenWithGlobalIds?.some((id) => hidden.has(id))) return { nodeHidden: true, visibilityAction: 'show' };
   const comesBack = models ? planRowTargets(node, models, 'show') : null;
   return {
     nodeHidden: comesBack ? comesBack.every((id) => hidden.has(id)) : targets.length > 0 && targets.every((id) => hidden.has(id)),

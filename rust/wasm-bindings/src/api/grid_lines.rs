@@ -23,9 +23,9 @@
 
 use super::IfcAPI;
 use ifc_lite_core::{
-    build_entity_index, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType,
+    build_entity_index, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcSchema, IfcType,
 };
-use ifc_lite_geometry::GeometryRouter;
+use ifc_lite_geometry::{GeometryRouter, ProfileProcessor, TessellationQuality};
 use ifc_lite_processing::MeshFrame;
 use wasm_bindgen::prelude::*;
 
@@ -118,7 +118,6 @@ fn append_grid_axes(
                 .unwrap_or("")
                 .to_string();
 
-            // In practice always an IfcPolyline.
             let Some(curve_ref) = axis.ref_at(slot::IfcGridAxis::AXIS_CURVE) else {
                 continue;
             };
@@ -142,14 +141,24 @@ fn append_grid_axes(
     }
 }
 
-/// First and last `IfcCartesianPoint` of an axis curve, in raw file units
-/// (3D — the Z component is kept, unlike the 2D symbolic path). Returns `None`
-/// for non-polyline curves, fewer than two points, or an endpoint that is not
-/// a readable `IfcCartesianPoint` (#7779).
+/// First and last point of an axis curve, in raw file units (3D — the Z
+/// component is kept, unlike the 2D symbolic path). Reads an `IfcPolyline` and
+/// an `IfcIndexedPolyCurve` (what Revit's IFC4 export writes, #14108). Returns
+/// `None` for other curves, fewer than two points, or an unreadable endpoint
+/// (#7779).
 fn sample_axis_endpoints(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<([f64; 3], [f64; 3])> {
+    if curve.ifc_type == IfcType::IfcIndexedPolyCurve {
+        let points = ProfileProcessor::new(IfcSchema::new())
+            .get_curve_points(curve, decoder, TessellationQuality::Medium)
+            .ok()?;
+        let [first, .., last] = points.as_slice() else {
+            return None;
+        };
+        return Some((first.coords.into(), last.coords.into()));
+    }
     if curve.ifc_type != IfcType::IfcPolyline {
         return None;
     }

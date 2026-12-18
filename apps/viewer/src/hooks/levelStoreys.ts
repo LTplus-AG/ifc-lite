@@ -17,8 +17,9 @@ interface EffectiveEntity {
   attributes: unknown[];
 }
 
-function readEffectiveEntity(
-  source: LevelSource,
+/** One entity as the current session holds it: deleted reads as null, edits applied. */
+export function readEffectiveEntity(
+  source: Pick<LevelSource, 'getEntity' | 'schemaVersion'>,
   entityId: number,
   view?: MutablePropertyView | null,
 ): EffectiveEntity | null {

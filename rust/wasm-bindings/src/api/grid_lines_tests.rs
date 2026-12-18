@@ -415,3 +415,19 @@ fn issue_7779_grid_bad_placement_skips_only_its_grid() {
         assert_eq!(axes[0].end, [10., 0., 0.]);
     }
 }
+
+// #14108: an `IfcIndexedPolyCurve` axis resolves exactly like a polyline axis,
+// through the grid placement and the storey elevation.
+#[test]
+fn issue_14108_indexed_polycurve_axes_resolve_like_polyline_axes() {
+    let content = include_str!("../../../processing/tests/fixtures/issue_14108_indexed_grid.ifc");
+    let axes = extract_grid_axes(content, Some(MeshFrame::RawIfc));
+    let got: Vec<_> = axes.iter().map(|a| (a.tag.as_str(), a.start, a.end)).collect();
+    let expected = [
+        ("A", [1., 3., -2.], [1., 3., -12.]),
+        ("B", [-4., 3., -2.], [-4., 3., -12.]),
+        ("1", [1., 3., -2.], [-4., 3., -2.]),
+        ("2", [1., 3., -12.], [-4., 3., -12.]),
+    ];
+    assert_eq!(got, expected);
+}

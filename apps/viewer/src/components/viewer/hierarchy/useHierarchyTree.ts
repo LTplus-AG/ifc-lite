@@ -137,10 +137,10 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
     [models]
   );
 
-  // `IfcAnnotation` entities are a fixed set per loaded model (independent of
+  // `IfcAnnotation` and `IfcGrid` entities are a fixed set per loaded model (independent of
   // streaming mesh count), so this is keyed on model identity only. Unioned
-  // into the "By Class" inclusion set so curve-only annotations appear as
-  // selectable / hideable rows (issue #1480).
+  // into the "By Class" inclusion set so curve-only annotations and grids appear as
+  // selectable / hideable rows (issues #1480, #14108).
   const annotationEntityIds = useMemo(
     () => hasGeometrySource ? collectAnnotationEntityIds(models, ifcDataStore) : new Set<number>(),
     // static per model; toGlobalId reads live store

@@ -1,0 +1,37 @@
+diff --git a/scripts/lib/publish-guards.mjs b/scripts/lib/publish-guards.mjs
+--- a/scripts/lib/publish-guards.mjs
++++ b/scripts/lib/publish-guards.mjs
+@@ -267,6 +267,7 @@
+         signal: controller.signal,
+       });
+       if (response.ok) return { pkg, status: 'exists', httpStatus: response.status };
++      if (response.status === 404) return { pkg, status: 'missing', httpStatus: 404 };
+       lastResult = {
+         pkg,
+         status: 'error',
+diff --git a/scripts/check-publish-guards.mjs b/scripts/check-publish-guards.mjs
+--- a/scripts/check-publish-guards.mjs
++++ b/scripts/check-publish-guards.mjs
+@@ -249,6 +249,7 @@
+       sleepFn,
+       concurrency,
+     });
++    registryMissing = res.missing;
+     registryWarnings = res.warnings;
+     registryChecked = res.checked;
+   }
+diff --git a/scripts/bootstrap-npm-package.mjs b/scripts/bootstrap-npm-package.mjs
+--- a/scripts/bootstrap-npm-package.mjs
++++ b/scripts/bootstrap-npm-package.mjs
+@@ -155,5 +155,11 @@
+   const initial = await checkNpmPackageExists(pkg, { fetchFn, registryUrl, sleepFn });
+   if (!trustOnly) {
++    if (initial.status === 'exists') {
++      throw new Error(
++        `Refusing to bootstrap ${pkg}: package already exists on npm (HTTP ${initial.httpStatus}). ` +
++          'Re-run with --trust-only to configure only the GitHub OIDC Trusted Publisher.',
++      );
++    }
+     if (initial.status !== 'missing') {
+       throw new Error(
+         `Refusing to bootstrap ${pkg}: could not confirm HTTP 404 on npm (${initial.error}).`,

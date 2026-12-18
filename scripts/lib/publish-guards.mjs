@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Pre-merge publish guards: two ways a release fails AFTER merge that a PR
- * can be refused for up front. Pure functions; scripts/check-publish-guards.mjs
- * is the CLI that feeds them the real tree.
+ * Pre-merge publish guards: ways a release fails AFTER merge that a PR can be
+ * refused for up front. Pure functions; scripts/check-publish-guards.mjs is
+ * the CLI that feeds them the real tree.
  *
  * (a) CATALOG SPECS. pnpm rewrites `catalog:` / `catalog:<name>` ranges from
  *     pnpm-workspace.yaml when it packs a package. A published package naming
@@ -19,6 +19,13 @@
  *     @ifc-lite/a2ui, source-bimcollab and validate, and the rest of the npm
  *     half never ran (Release run 46256234582). scripts/npm-trusted-publishers.json
  *     lists the packages that have one; a public package missing from it fails.
+ *
+ * (c) LIVE NPM BOOTSTRAP EXISTENCE (#14090). npm OIDC Trusted Publishing
+ *     rejects the very first publish of a brand-new package with HTTP 404 on
+ *     PUT even if the package was added to scripts/npm-trusted-publishers.json.
+ *     Newly introduced or un-privatized public packages (and newly added
+ *     trusted-publisher entries) are checked against registry.npmjs.org so an
+ *     unbootstrapped package fails pre-merge instead of freezing the release.
  */
 
 /** The dependency fields pnpm rewrites `catalog:` in when it packs. */
@@ -130,9 +137,33 @@ export function findUnresolvedCatalogSpecs(manifests, catalogs) {
   return problems;
 }
 
+export const NPM_REGISTRY_URL = 'https://registry.npmjs.org';
+export const TRUST_PUBLISHER_WORKFLOW = 'release.yml';
+export const TRUST_PUBLISHER_REPO = 'LTplus-AG/ifc-lite';
+export const TRUST_PUBLISHER_ENV = 'release-publish';
+
+/** Exact `npm` argv array that configures `pkg`'s GitHub OIDC trusted publisher. */
+export const trustArgs = (pkg) => [
+  'trust',
+  'github',
+  pkg,
+  '--file',
+  TRUST_PUBLISHER_WORKFLOW,
+  '--repo',
+  TRUST_PUBLISHER_REPO,
+  '--env',
+  TRUST_PUBLISHER_ENV,
+  '--allow-publish',
+];
+
 /** The `npm trust` command that configures `pkg`'s trusted publisher. */
-export const trustCommand = (pkg) =>
-  `npm trust github ${pkg} --file release.yml --repo LTplus-AG/ifc-lite --env release-publish --allow-publish`;
+export const trustCommand = (pkg) => `npm ${trustArgs(pkg).join(' ')}`;
+
+/** Maintainer command that bootstraps a missing npm package and its trusted publisher. */
+export const bootstrapCommand = (pkg) => `node scripts/bootstrap-npm-package.mjs ${pkg} --execute`;
+
+/** Encode a scoped or unscoped package name for a registry.npmjs.org path segment. */
+export const encodeNpmPackageName = (pkg) => encodeURIComponent(pkg);
 
 /**
  * Guard (b). Returns `{ problems, stale }`: a problem per public package with
@@ -155,4 +186,146 @@ export function findMissingTrustedPublishers(manifests, listed, listFile = 'scri
   }
   const stale = listed.filter((n) => !publicNames.has(n));
   return { problems, stale };
+}
+
+/**
+ * Compute public workspace packages (`!private`) or `npm-trusted-publishers.json`
+ * entries that were newly added or un-privatized relative to a base ref.
+ * Already-grandfathered packages that were public (and already listed) on base
+ * are excluded so diff-scoped PR checks do not block unrelated PRs.
+ */
+export function computeNewlyIntroducedPublicPackages(currentManifests, baseManifests, currentListed = [], baseListed = []) {
+  const basePublic = new Set();
+  for (const { json } of baseManifests) {
+    if (json && !json.private && json.name) basePublic.add(json.name);
+  }
+  const baseListedSet = new Set(baseListed);
+  const introduced = new Set();
+  for (const { json } of currentManifests) {
+    if (!json || json.private || !json.name) continue;
+    if (!basePublic.has(json.name)) introduced.add(json.name);
+  }
+  for (const pkg of currentListed) {
+    if (pkg && !baseListedSet.has(pkg)) introduced.add(pkg);
+  }
+  return [...introduced].sort();
+}
+
+/**
+ * Collect every public workspace package and every entry listed in
+ * `scripts/npm-trusted-publishers.json` for a full-workspace registry audit.
+ */
+export function collectAllRegistryPackages(manifests, listed = []) {
+  const all = new Set();
+  for (const { json } of manifests) {
+    if (json && !json.private && json.name) all.add(json.name);
+  }
+  for (const pkg of listed) {
+    if (pkg) all.add(pkg);
+  }
+  return [...all].sort();
+}
+
+/** HTTP status codes worth retrying against the npm registry. */
+export const isTransientHttpStatus = (status) => status === 408 || status === 429 || (status >= 500 && status <= 599);
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Query the npm registry for whether `pkg` exists.
+ *
+ * - 2xx -> `{ pkg, status: 'exists', httpStatus }`
+ * - 404 -> `{ pkg, status: 'missing', httpStatus: 404 }` (confirmed; no retry)
+ * - 408 / 429 / 5xx / timeout / network error -> retried up to `retries` times
+ *   with exponential backoff, then `{ pkg, status: 'error', httpStatus?, error }`.
+ * - Unexpected non-404 4xx -> `{ pkg, status: 'error', httpStatus, error }`
+ *   without failing as confirmed 404.
+ */
+export async function checkNpmPackageExists(
+  pkg,
+  {
+    fetchFn = globalThis.fetch,
+    registryUrl = NPM_REGISTRY_URL,
+    retries = 2,
+    baseDelayMs = 500,
+    timeoutMs = 10000,
+    sleepFn = defaultSleep,
+  } = {},
+) {
+  if (typeof fetchFn !== 'function') {
+    return { pkg, status: 'error', error: 'fetch is unavailable in this runtime' };
+  }
+  const url = `${registryUrl.replace(/\/+$/, '')}/${encodeNpmPackageName(pkg)}`;
+  let lastResult = { pkg, status: 'error', error: 'unknown registry error' };
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs) : null;
+    try {
+      const response = await fetchFn(url, {
+        method: 'GET',
+        headers: { accept: 'application/vnd.npm.install-v1+json' },
+        signal: controller.signal,
+      });
+      if (response.ok) return { pkg, status: 'exists', httpStatus: response.status };
+      if (response.status === 404) return { pkg, status: 'missing', httpStatus: 404 };
+      lastResult = {
+        pkg,
+        status: 'error',
+        httpStatus: response.status,
+        error: `HTTP ${response.status} from ${url}`,
+      };
+      if (!isTransientHttpStatus(response.status)) return lastResult;
+    } catch (error) {
+      const message = error?.name === 'AbortError' || controller.signal.aborted
+        ? `request timed out after ${timeoutMs}ms for ${url}`
+        : (error?.message ?? String(error));
+      lastResult = { pkg, status: 'error', error: message };
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+    if (attempt < retries && baseDelayMs > 0) {
+      await sleepFn(baseDelayMs * (2 ** attempt));
+    }
+  }
+  return lastResult;
+}
+
+/**
+ * Guard (c). Check a list of package names against npm with bounded
+ * concurrency. Confirmed HTTP 404s populate `missing` (hard failure);
+ * transient/network errors populate `warnings` (warn-only so npm outages do
+ * not break unrelated PRs).
+ */
+export async function checkRegistryPackages(packages, options = {}) {
+  const { concurrency = 8, ...checkOptions } = options;
+  const unique = [...new Set(packages)].sort();
+  if (unique.length === 0) return { checked: 0, results: [], missing: [], warnings: [] };
+  const results = new Array(unique.length);
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, unique.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < unique.length) {
+        const index = cursor++;
+        results[index] = await checkNpmPackageExists(unique[index], checkOptions);
+      }
+    }),
+  );
+  const missing = [];
+  const warnings = [];
+  for (const result of results) {
+    if (result.status === 'missing') {
+      missing.push(
+        `${result.pkg} does not exist on npm (HTTP 404). ` +
+          'npm OIDC Trusted Publishing rejects the first publish of an unbootstrapped package. ' +
+          `A maintainer with npm 2FA must run \`${bootstrapCommand(result.pkg)}\` before merging.`,
+      );
+    } else if (result.status === 'error') {
+      warnings.push(
+        `Could not verify ${result.pkg} on npm (${result.error}); ` +
+          'continuing with warning so transient registry outages do not block unrelated PRs.',
+      );
+    }
+  }
+  return { checked: unique.length, results, missing, warnings };
 }

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
-import { readPinnedElevationWindow } from './elevation-read.js';
+import { readPinnedElevationWindow, type ElevationReadUsage } from './elevation-read.js';
+import { AHN_ATTRIBUTION, AHN_TERMS, DUTCH_OPEN_POLICY, RD_NAP_FRAME } from './ahn-catalog.js';
 import type { ElevationCogSource, ElevationWindowOptions, ElevationWindowResult } from './elevation-types.js';
 
 export type DutchContextBounds = readonly [west: number, south: number, east: number, north: number];
@@ -25,6 +26,10 @@ export const AMSTERDAM_AHN_TILE: Readonly<AhnTile> = Object.freeze({
 
 /** Full-resolution AHN DTM in RD New and metres NAP. Missing source cells retain their mask. */
 export function readAhnTerrain(options: AhnTerrainOptions): Promise<ElevationWindowResult> {
+  return readAhnTile(options);
+}
+
+export function readAhnTile(options: AhnTerrainOptions, aggregate?: ElevationReadUsage): Promise<ElevationWindowResult> {
   const tile = options.tile ?? AMSTERDAM_AHN_TILE;
   if (!/^https:\/\/service\.pdok\.nl\/rws\/actueel-hoogtebestand-nederland\/atom\/downloads\/dtm_05m\/[A-Za-z0-9_]+\.tif$/.test(tile.url)
     || !Number.isSafeInteger(tile.byteLength) || tile.byteLength < 1 || !tile.etag || !tile.revision || !tile.id) {
@@ -33,14 +38,14 @@ export function readAhnTerrain(options: AhnTerrainOptions): Promise<ElevationWin
   return readPinnedElevationWindow({
     ...tile,
     kind: 'DTM',
-    frame: { crs: 'EPSG:28992', verticalCrs: 'EPSG:5709', horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
-    rights: { display: 'allow', analysis: 'allow', export: 'allow', offline: 'allow', cache: 'allow' },
-    attribution: 'Actueel Hoogtebestand Nederland (AHN4), via Rijkswaterstaat / PDOK',
+    frame: RD_NAP_FRAME,
+    rights: DUTCH_OPEN_POLICY,
+    attribution: AHN_ATTRIBUTION,
     modifiedAttribution: null, liabilityNotice: null, noticeClauses: [],
-    termsUrl: 'https://www.nationaalgeoregister.nl/geonetwork/opensearch/api/records/41daef8b-155e-4608-b49c-c87ea45d931c',
+    termsUrl: AHN_TERMS,
     rightsConditions: [],
     accuracyMetres: null, acquisition: null, overviewResampling: 'unknown',
     uncertainty: ['AHN DTM source raster values; per-cell measurement provenance and accuracy are unknown.',
       'NoData does not identify a cause or establish a water level, building base, or bridge deck.'],
-  }, { ...options, imageIndex: 0, haloPixels: 0, budget: { maxSamples: 262144, maxBytes: 8 * 1024 * 1024, ...options.budget } });
+  }, { ...options, imageIndex: 0, haloPixels: 0, budget: { maxSamples: 262144, maxBytes: 8 * 1024 * 1024, ...options.budget } }, aggregate);
 }

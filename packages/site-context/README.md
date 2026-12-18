@@ -529,21 +529,32 @@ partial, incompatible, hidden or removed alternatives preserve/restore baseline.
 ## Dutch terrain and contextual surfaces
 
 Pass RD New (EPSG:28992) bounds as `[west, south, east, north]` in metres to
-`readAhnTerrain({ bounds })` and `readBgtContext({ bounds })`. Both expose
-an injectable `fetch` and cancellation signal.
+`readDutchTerrain({ bounds, signal })` and `readBgtContext({ bounds, signal })`.
+Both accept an optional fetch implementation for tests or alternate hosts.
 
-- AHN defaults to the pinned Amsterdam `M_25GN1` 0.5 m DTM COG. Supply
-  another pinned PDOK AHN4 `tile` with its bounds, revision, ETag, and byte length.
-  The adapter reads one tile per call at full resolution. Returned samples are
-  pixel-centred from the northwest, with rows running south, and heights in
-  metres NAP (EPSG:5709). The window can include a neighbouring pixel around
-  the requested bounds. Use the `nodata` mask before meshing or analysis.
-  Missing cells carry NaN and do not identify a water level or a cause.
-  The shared reader bounds range requests, bytes, samples, and decoded blocks.
-  Direct browser transport remains unqualified because PDOK does not expose
-  the pinning headers or allow `If-Match` in the observed CORS response. Use a
-  server-side read or inject a bounded same-origin relay that preserves the
-  exact 206 response, Content-Range, Content-Length, and ETag.
+- The AHN adapter discovers sheets from the verified PDOK AHN4 catalogue and
+  accepts an AOI up to 250 m per side. The mosaic uses full-resolution 0.5 m
+  pixel centres, rows running south from the northwest, with heights in metres
+  NAP (EPSG:5709). Adjacent sheets use one lattice. The `nodata` mask marks
+  unknown cells (NaN). A null grid triggers the caller's baseline selection.
+  A partial grid can be shown with holes, and a different height datum needs
+  independent placement before it can be used. Feed the grid and validity
+  mask into the shared Rust HeightGrid boundary.
+- The worker requests fresh ETag and Last-Modified pins through the
+  same-origin `/api/context/dutch-ahn` Edge route. Its empty GET advertises
+  capability `dutch-ahn-relay`. A range is admitted only for an indexed sheet
+  and its pinned metadata. The route accepts sheet names and ranges, uses a
+  fixed upstream, and rejects redirects and non-206 responses. PDOK direct
+  browser preflight for `If-Match` and `Range` returned HTTP 403. In Node,
+  `readAhnTerrain` remains available for an explicit single pinned tile.
+- A terrain query has a 15-second deadline, up to four sheet pins, 32 ranges,
+  16 MiB of transferred range bytes, 16 MiB of decoded TIFF blocks, and
+  262,144 source samples. The route bounds each range to 2 MiB, each upstream
+  request to 10 seconds, and each Edge isolate to four concurrent upstream
+  requests and a per-minute intake of 256 requests and 128 MiB of reserved
+  range bytes. An 8 MiB, eight-entry worker cache reuses a grid only after
+  every sheet's ETag has been rechecked. Partial transport results are never
+  put in the cache.
 - BGT returns active water, road, bridge, and tree features with their original
   2D coordinates, rings, feature IDs, local IDs, and versions. Clip full rings
   to the requested area as needed. Inspect `gaps` before using the returned
@@ -552,8 +563,56 @@ an injectable `fetch` and cancellation signal.
   require independent input. Ground-level roads may drape over valid terrain
   cells for display. Elevated roads and other bridge parts are footprints.
   Tree points are symbols with unspecified heights and crown dimensions.
+  PDOK accepts CQL2 filtering on `eind_registratie`. If a service rejects the
+  filter, the adapter tries the unfiltered query once and applies lifecycle
+  checks locally in either case. Collections run concurrently with independent
+  budgets so slow or dense roads cannot consume the other layers' quotas.
+  The request accepts up to 2 km per side and eight 100-feature pages per
+  collection, with a 15-second shared deadline and an aggregate 8 MiB of
+  admitted decoded JSON. Dense or unavailable collections retain explicit
+  partial gaps. The direct API uses normal HTTP cache freshness and exposes
+  response timestamps; the worker keeps no private BGT result cache.
+
+The ordinary planner can admit `DUTCH_CONTEXT_DATASETS` for AHN and BGT tree
+points. `DUTCH_BGT_SURFACE_DATASETS` describes supplemental planimetry only.
+The descriptors use WGS84 discovery bands derived from verified PDOK sheet
+boxes. They are marked as coverage hints because the bands can include
+uncovered areas. Actual coverage comes from the complete RD New sheet index
+and the BGT collection results. Dataset licences govern data reuse;
+height uncertainty and display assumptions are handled by the consumer.
 
 The offline Amsterdam fixtures use the 200 m canal-block capture from the
 December 2026 spike. The terrain fixture is a lossless COG repack of the GDAL
 crop from `M_25GN1.tif`. The BGT fixture preserves the six captured OGC API
 pages. Dataset credits and rights are carried in the adapter results.
+
+To refresh the AHN4 catalogue, download the [DTM 0.5 m ATOM feed](https://service.pdok.nl/rws/actueel-hoogtebestand-nederland/atom/dtm_05m.xml)
+and its [RD New sheet index](https://service.pdok.nl/rws/actueel-hoogtebestand-nederland/atom/downloads/dtm_05m/kaartbladindex.json).
+Run `python3 packages/site-context/scripts/generate-ahn-catalog.py atom.xml kaartbladindex.json REVISION packages/site-context/src/providers/ahn-catalog.json`.
+The generator cross-checks footprint lattices, unique sheet identities, byte
+lengths and discovery bounds, and records both input hashes.
+
+### Live Dutch provider checks
+
+Run `node --import tsx/esm packages/site-context/scripts/dutch-live-smoke.mjs`
+from the workspace root. The December 16, 2026 run used Node 24.22.3 on a
+macOS arm64 Apple M5 Pro. It called the Edge handler in-process against live
+PDOK HTTPS. Times are single observations in milliseconds. AHN bytes count
+COG ranges; warm calls still checked HEAD pins. BGT bytes count decoded JSON
+and the repeat used Node Fetch, which has no browser HTTP cache.
+
+| AOI | AHN cold / warm ms | AHN cold ranges / bytes | Valid terrain samples | BGT cold / repeat ms | BGT decoded bytes cold / repeat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Amsterdam canal, 60 m | 1,195 / 49 | 2 / 393,216 | 2,793 / 14,400 | 363 / 46 | 20,590 / 20,590 |
+| Utrecht centre, 200 m | 1,302 / 112 | 5 / 1,572,864 | 48,341 / 160,000 | 406 / 180 | 410,743 / 410,743 |
+| Rotterdam, AHN 250 m and BGT 900 m | 908 / 191 | 5 / 1,769,472 | 115,346 / 250,000 | 15,001 / 15,002 | 880,197 / 774,201 |
+| East of Amsterdam, four sheets in 200 m | 2,003 / 495 | 8 / 1,053,992 | 59,072 / 160,000 | — | — |
+
+Warm AHN transferred zero range bytes in all four cases. The Rotterdam
+BGT calls reached their deadlines with partial results for roads and trees.
+They retained 287 and 187 active features respectively, with gaps reported.
+A 250 m query at the same Rotterdam site returned 242 active features with
+no query gaps in 1,945 ms, across five pages and 2,022,816 decoded bytes.
+An abort requested at 10 ms settled at 11 ms with zero range bytes and zero
+BGT body bytes. These checks cover the handler and live sources locally.
+Hosted Edge latency and browser integration still need a deployment check.

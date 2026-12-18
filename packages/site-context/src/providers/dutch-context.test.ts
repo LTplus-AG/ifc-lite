@@ -65,6 +65,8 @@ describe('Amsterdam source fixtures', () => {
   it('follows real PDOK road pages, filters historical records and separates contextual elevations', async () => {
     const fetch = vi.fn(async (href: string) => {
       const url = new URL(href);
+      // The archive contains the historic unfiltered GeoJSON service payloads.
+      if (url.searchParams.has('filter')) return new Response(null, { status: 400 });
       const collection = url.pathname.split('/').at(-2);
       const cursor = url.searchParams.get('cursor');
       const pageIndex = cursor === 'JHIs|zPIR3g' ? 1 : cursor === 'AQ1WPQ|zPIR3g' ? 2 : 0;
@@ -75,6 +77,7 @@ describe('Amsterdam source fixtures', () => {
     const result = await readBgtContext({ bounds, fetch });
     expect(result.gaps).toEqual([]);
     expect(result.source.pages).toHaveLength(6);
+    expect(result.transport.requests).toBe(10);
     expect(result.source.license).toBe('CC0-1.0');
     expect(result.excluded).toBe(74);
     const counts = new Map<string, number>();

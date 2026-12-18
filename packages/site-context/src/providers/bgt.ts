@@ -10,7 +10,9 @@ const ENDPOINT = 'https://api.pdok.nl/kadaster/bgt/ogc/v1';
 const COLLECTIONS = ['waterdeel', 'wegdeel', 'overbruggingsdeel', 'vegetatieobject_punt'] as const;
 const MAX_PAGES = 8;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+// Fixed per-layer allocations keep a dense road response from consuming the
+// budgets for water, bridges and trees. The sum is 8 MiB per AOI.
+const COLLECTION_BYTES = { waterdeel: 1536, wegdeel: 4096, overbruggingsdeel: 1280, vegetatieobject_punt: 1280 } as const;
 
 type Collection = typeof COLLECTIONS[number];
 type Position = readonly [east: number, north: number];
@@ -51,6 +53,7 @@ export interface BgtContextResult {
   gaps: { collection: Collection | null; message: string }[];
   /** Features intentionally excluded from this view, e.g. historical records and non-tree vegetation. */
   excluded: number;
+  transport: { requests: number; decodedBytes: number };
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -143,62 +146,92 @@ function nextPage(page: Record<string, unknown>, first: URL): URL | undefined {
   return url;
 }
 
+type CollectionResult = Pick<BgtContextResult, 'features' | 'gaps' | 'excluded' | 'transport'> & { pages: BgtPageIdentity[] };
+
+async function readCollection(collection: Collection, bounds: DutchContextBounds, signal: AbortSignal,
+  fetchPage: NonNullable<BgtContextOptions['fetch']>): Promise<CollectionResult> {
+  const result: CollectionResult = { features: [], gaps: [], excluded: 0, pages: [], transport: { requests: 0, decodedBytes: 0 } };
+  const cap = COLLECTION_BYTES[collection] * 1024;
+  const budget = { remaining: cap };
+  const first = new URL(`${ENDPOINT}/collections/${collection}/items`);
+  first.search = new URLSearchParams({ bbox: bounds.join(','), 'bbox-crs': CRS, crs: CRS,
+    limit: '100', f: 'json', 'filter-lang': 'cql2-text', filter: 'eind_registratie IS NULL' }).toString();
+  const seen = new Set<string>();
+  const features = new Map<string, BgtContextFeature>();
+  const conflicts = new Set<string>();
+  let rejected = 0;
+  try {
+    let url: URL | undefined = first;
+    while (url) {
+      if (signal.aborted || budget.remaining <= 0) throw new Error('BGT query cancelled or byte budget exhausted');
+      if (seen.size === MAX_PAGES || seen.has(url.href)) throw new Error('BGT page limit reached or pagination repeated');
+      const firstPage = seen.size === 0;
+      seen.add(url.href);
+      result.transport.requests++;
+      const response = await fetchPage(url.href, { signal, redirect: 'error', credentials: 'omit', cache: 'default' });
+      if (firstPage && first.searchParams.has('filter') && [400, 422, 501].includes(response.status)) {
+        // A service without CQL2 can still serve the same bounded AOI. Lifecycle
+        // filtering stays in feature(), even when upstream accepts the predicate.
+        await response.body?.cancel();
+        first.searchParams.delete('filter');
+        first.searchParams.delete('filter-lang');
+        seen.clear();
+        url = first;
+        continue;
+      }
+      const page = await pageJson(response, budget);
+      result.pages.push({ collection, url: url.href, timestamp: typeof page.timeStamp === 'string' ? page.timeStamp : null,
+        etag: response.headers.get('etag') });
+      if (Array.isArray(page.features)) for (const item of page.features) {
+        try {
+          const parsed = feature(item, collection);
+          if (!parsed) { result.excluded++; continue; }
+          const previous = features.get(parsed.localId);
+          if (previous && (previous.version !== parsed.version || previous.id !== parsed.id)) {
+            conflicts.add(parsed.localId);
+            features.delete(parsed.localId);
+          }
+          if (!conflicts.has(parsed.localId)) features.set(parsed.localId, parsed);
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          rejected++;
+        }
+      }
+      url = nextPage(page, first);
+    }
+  } catch (error) {
+    result.gaps.push({ collection, message: error instanceof Error ? error.message : 'BGT page failed' });
+  }
+  if (rejected || conflicts.size) result.gaps.push({ collection, message: `${rejected} invalid features and ${conflicts.size} conflicting active identities omitted` });
+  result.features.push(...features.values());
+  result.transport.decodedBytes = cap - budget.remaining;
+  return result;
+}
+
 /** Bounded BGT footprint query. Full source rings are retained for caller-side clipping. */
 export async function readBgtContext(options: BgtContextOptions): Promise<BgtContextResult> {
   const result: BgtContextResult = {
     crs: 'EPSG:28992', bounds: options.bounds,
     source: { datasetId: 'nl:bgt', attribution: 'Kadaster (LV-BGT), via PDOK', license: 'CC0-1.0',
       termsUrl: `${ENDPOINT}?f=html`, pages: [] },
-    features: [], gaps: [], excluded: 0,
+    features: [], gaps: [], excluded: 0, transport: { requests: 0, decodedBytes: 0 },
   };
   const [west, south, east, north] = options.bounds;
-  if (!options.bounds.every(Number.isFinite) || east <= west || north <= south || east - west > 2000 || north - south > 2000) {
+  if (!options.bounds.every(value => Number.isFinite(value) && Math.abs(value) <= 1000000)
+    || east <= west || north <= south || east - west > 2000 || north - south > 2000) {
     result.gaps.push({ collection: null, message: 'Expected positive RD New bounds up to 2 km on each side' });
     return result;
   }
   const timeout = AbortSignal.timeout(15000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const fetchPage = options.fetch ?? globalThis.fetch;
-  const budget = { remaining: MAX_TOTAL_BYTES };
-  for (const collection of COLLECTIONS) {
-    const first = new URL(`${ENDPOINT}/collections/${collection}/items`);
-    first.search = new URLSearchParams({ bbox: options.bounds.join(','), 'bbox-crs': CRS, crs: CRS, limit: '100', f: 'json' }).toString();
-    const seen = new Set<string>();
-    const features = new Map<string, BgtContextFeature>();
-    const conflicts = new Set<string>();
-    let rejected = 0;
-    try {
-      let url: URL | undefined = first;
-      while (url) {
-        if (signal.aborted || budget.remaining <= 0) throw new Error('BGT query cancelled or byte budget exhausted');
-        if (seen.size === MAX_PAGES || seen.has(url.href)) throw new Error('BGT page limit reached or pagination repeated');
-        seen.add(url.href);
-        const response = await fetchPage(url.href, { signal, redirect: 'error', credentials: 'omit' });
-        const page = await pageJson(response, budget);
-        result.source.pages.push({ collection, url: url.href, timestamp: typeof page.timeStamp === 'string' ? page.timeStamp : null,
-          etag: response.headers.get('etag') });
-        if (Array.isArray(page.features)) for (const item of page.features) {
-          try {
-            const parsed = feature(item, collection);
-            if (!parsed) { result.excluded++; continue; }
-            const previous = features.get(parsed.localId);
-            if (previous && (previous.version !== parsed.version || previous.id !== parsed.id)) {
-              conflicts.add(parsed.localId);
-              features.delete(parsed.localId);
-            }
-            if (!conflicts.has(parsed.localId)) features.set(parsed.localId, parsed);
-          } catch (error) {
-            if (!(error instanceof Error)) throw error;
-            rejected++;
-          }
-        }
-        url = nextPage(page, first);
-      }
-    } catch (error) {
-      result.gaps.push({ collection, message: error instanceof Error ? error.message : 'BGT page failed' });
-    }
-    if (rejected || conflicts.size) result.gaps.push({ collection, message: `${rejected} invalid features and ${conflicts.size} conflicting active identities omitted` });
-    result.features.push(...features.values());
+  const collections = await Promise.all(COLLECTIONS.map(collection => readCollection(collection, options.bounds, signal, options.fetch ?? globalThis.fetch)));
+  for (const collection of collections) {
+    result.features.push(...collection.features);
+    result.gaps.push(...collection.gaps);
+    result.source.pages.push(...collection.pages);
+    result.excluded += collection.excluded;
+    result.transport.requests += collection.transport.requests;
+    result.transport.decodedBytes += collection.transport.decodedBytes;
   }
   return result;
 }

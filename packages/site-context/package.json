@@ -25,7 +25,8 @@
     "@ifc-lite/geodata-ch": "workspace:^",
     "@ifc-lite/solar": "workspace:^",
     "@ifc-lite/tiles3d": "workspace:^",
-    "earcut": "^3.2.4"
+    "earcut": "^3.2.4",
+    "geotiff": "^3.0.5"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

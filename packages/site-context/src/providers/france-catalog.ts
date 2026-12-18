@@ -14,7 +14,7 @@ export const FRANCE_MAINLAND: Readonly<ContextBounds> = [-4.87, 42.33, 8.23, 51.
 
 function descriptor(layer: 'buildings' | 'terrain', datasetId: string, title: string, url: string): ContextDatasetDescriptor {
   return {
-    providerId: 'ign', adapterId: 'ign-france-v1', adapterRevision: '1',
+    providerId: 'ign', adapterId: 'ign-france-v1', adapterRevision: '2',
     datasetId, sourceRevision: 'live-geoplateforme', release: null, layers: [layer],
     coverage: { bounds: [[...FRANCE_MAINLAND]], confidence: 'verified' },
     status: 'supported', health: 'unknown', requiredCapabilities: [],

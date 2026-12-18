@@ -434,7 +434,9 @@ The ceilings are 20 requests and 16 MiB of decoded response data charged
 across the query, 2 MiB per decoded page, 10 seconds per request, and 30 seconds
 overall. Each assembled page is capped at 3 MiB, 80,000 vertices, 512 CityObjects
 and 80,000 boundary references or lists. The assembled query is capped at 16 MiB,
-500,000 vertices, 4,000 CityObjects and 400,000 boundary references.
+500,000 vertices, 4,000 CityObjects and 400,000 boundary references. The
+adapter also budgets the snapshot work of source attributes, hierarchy, and
+per-surface provenance, leaving headroom for query and source declarations.
 The reader stops admitting data at the applicable byte cap. The browser may
 buffer chunks before it observes cancellation.
 

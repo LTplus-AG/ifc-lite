@@ -11,6 +11,7 @@ type Point = [number, number];
 type Polygon = Point[][];
 const MAX_FEATURE_VERTICES = 2048;
 export const FRANCE_MAX_VERTICES = 60_000;
+export class FranceFootprintBudgetError extends Error {}
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Expected a BD TOPO object');
@@ -139,7 +140,7 @@ export function buildFranceBuilding(input: ReturnType<typeof franceBuildingIdent
   remainingVertices: number, terrain?: TerrainGrid): { feature: ContextSnapshotFeature; vertices: number } {
   const polygons = footprint(input.geometry);
   const vertices = polygons.reduce((sum, polygon) => sum + polygon.reduce((total, ring) => total + ring.length, 0), 0);
-  if (vertices > remainingVertices) throw new Error('BD TOPO footprint budget exceeded');
+  if (vertices > remainingVertices) throw new FranceFootprintBudgetError('BD TOPO footprint budget exceeded');
   const [x, y] = polygons[0][0][0];
   const p = input.props;
   const sourceBase = altitude(p.altitude_minimale_sol);

@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/providers/england-terrain-raster.ts
++++ b/packages/site-context/src/providers/england-terrain-raster.ts
+@@ -51,7 +51,7 @@
+     const value = elevations[i];
+     if (!Number.isFinite(value) || value === FLOAT32_MIN || (nodataValue !== null && value === Math.fround(nodataValue))) {
+       elevations[i] = Number.NaN;
+-      nodata[i] = 0;
++      nodata[i] = 1;
+       missingSamples += 1;
+     }
+   }

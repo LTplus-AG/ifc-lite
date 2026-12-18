@@ -5,7 +5,8 @@
 import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import type { CityModelSource } from '../city-model.js';
 import type { ContextSnapshotLayer } from '../snapshot-types.js';
-import { AreaPageLimit, assembleAreaPage, nextPage, readAreaPage, type BagBounds } from './three-d-bag-area-page.js';
+import { assembleAreaPage, nextPage, readAreaPage, type BagBounds } from './three-d-bag-area-page.js';
+import { AreaPageLimit, AREA_METADATA_WORK_LIMIT } from './three-d-bag-area-work.js';
 import { THREE_D_BAG_AREA_ATTRIBUTION, THREE_D_BAG_ITEMS_URL, THREE_D_BAG_RIGHTS } from './three-d-bag.js';
 
 const PAGE_LIMIT = 100;
@@ -156,6 +157,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
   let totalVertices = 0;
   let totalIndices = 0;
   let assembledBytes = 0;
+  let metadataWork = 0;
   let duplicates = 0;
   let overlaps = 0;
   let membershipConflicts = 0;
@@ -185,6 +187,10 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
         continue;
       }
       const assembled = assembleAreaPage(receipt, parents, objects, window.parents);
+      if (metadataWork + assembled.metadataWork > AREA_METADATA_WORK_LIMIT) {
+        reasons.push(`3DBAG snapshot metadata work budget reached at ${label(window)}; that page and remaining work were omitted.`);
+        break;
+      }
       if (assembledBytes + (assembled.bytes?.byteLength ?? 0) > MAX_BYTES
         || totalVertices + assembled.vertices.length > MAX_VERTICES || totalIndices + assembled.indices > MAX_BOUNDARY_INDICES
         || objects.size + assembled.objects.size > MAX_OBJECTS) {
@@ -198,6 +204,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
       for (const [id, keys] of assembled.parents) parents.set(id, keys);
       for (const object of assembled.objects.keys()) objects.add(object);
       totalVertices += assembled.vertices.length;
+      metadataWork += assembled.metadataWork;
       totalIndices += assembled.indices;
       missingLod += assembled.missingLod;
       duplicates += assembled.cursorDuplicates;
@@ -250,7 +257,7 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
       attribution: [{ ...THREE_D_BAG_AREA_ATTRIBUTION, restrictions: [...THREE_D_BAG_AREA_ATTRIBUTION.restrictions] }],
       provenance: {
         apiUrl: startUrl(clipped ?? bounds, PAGE_LIMIT).href, pages: accepted, requests: budget.requests,
-        admittedBytes: budget.admittedBytes, chargedBytes: budget.chargedBytes, assembledBytes, totalVertices, totalIndices,
+        admittedBytes: budget.admittedBytes, chargedBytes: budget.chargedBytes, assembledBytes, totalVertices, totalIndices, metadataWork,
         uniqueParents: parents.size, uniqueParts: objects.size - parents.size, reportedMatches: sortedMatches(reportedMatches),
         pageTransforms: transforms, split, pageLimitFallbacks, overlaps, cache: 'unversioned-live-no-store',
         windows: [...windows.values()].map(window => ({

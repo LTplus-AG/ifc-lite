@@ -97,6 +97,14 @@ fn issue_5698_identity_placed_advanced_brep_is_rebased() {
         })
         .collect();
     assert!(!world.is_empty(), "the patch must mesh");
+    // Both distance checks below fold with `f64::min`/`f64::max`, which drop a
+    // NaN operand: a NaN vertex would read as distance 0 and pass them. Reject
+    // non-finite vertices first.
+    let non_finite = world.iter().find(|v| v.iter().any(|c| !c.is_finite()));
+    assert!(
+        non_finite.is_none(),
+        "a patch vertex is not finite: {non_finite:?}"
+    );
     let corners = [
         [X, Y, 0.0],
         [X + DX, Y, 0.0],

@@ -8,9 +8,30 @@ interface StackFrameLike {
 }
 
 interface ExceptionLike {
+  type?: unknown;
   value?: unknown;
   mechanism?: { handled?: unknown };
   stacktrace?: { frames?: unknown };
+}
+
+const WALLET_PROVIDER_GLOBAL = /window\.(?:ethereum|solana|phantom|tronWeb)\b/i;
+
+// Zalo iOS WKWebView host-app injected script throws when its bridge global is
+// absent (#14074). Anchored to the engine ReferenceError wordings so unrelated
+// errors that merely mention the name survive.
+const ZALO_REFERENCE_ERROR_BARE =
+  /^(?:ReferenceError:[ \t]*)?(?:Can't find variable:[ \t]*\bzaloJSV2\b|\bzaloJSV2\b is not defined)\.?$/;
+const ZALO_REFERENCE_ERROR_PREFIXED =
+  /^ReferenceError:[ \t]*(?:Can't find variable:[ \t]*\bzaloJSV2\b|\bzaloJSV2\b is not defined)\.?$/;
+
+function isUnhandledInjectedGlobalError(entry: ExceptionLike): boolean {
+  if (entry.mechanism?.handled !== false || typeof entry.value !== 'string') return false;
+  if (WALLET_PROVIDER_GLOBAL.test(entry.value)) return true;
+  const trimmed = entry.value.trim();
+  if (entry.type === undefined || entry.type === 'ReferenceError') {
+    return ZALO_REFERENCE_ERROR_BARE.test(trimmed);
+  }
+  return entry.type === 'Error' && ZALO_REFERENCE_ERROR_PREFIXED.test(trimmed);
 }
 
 const EXTENSION_PROTOCOLS = new Set([
@@ -39,7 +60,7 @@ function classifySource(source: unknown, origin: string | undefined): 'viewer' |
   return 'unknown';
 }
 
-/** Drop only when every entry has frames and every frame identifies a foreign script (#11573). */
+/** Drop foreign-script noise when every entry is all-foreign or an unhandled injected global without viewer frames (#11573, #11929, #14074). */
 export function shouldSuppressForeignScriptNoise(
   event: { event?: string; properties?: Record<string, unknown> } | null,
 ): boolean {
@@ -49,11 +70,10 @@ export function shouldSuppressForeignScriptNoise(
 
   const origin = globalThis.location?.origin;
   for (const entry of list) {
-    const { value, mechanism, stacktrace } = (entry ?? {}) as ExceptionLike;
-    const frames = stacktrace?.frames;
-    const walletMessage = mechanism?.handled === false && typeof value === 'string'
-      && /window\.(?:ethereum|solana|phantom|tronWeb)\b/i.test(value);
-    if (walletMessage && (!Array.isArray(frames) || frames.length === 0)) continue;
+    const parsedEntry = (entry ?? {}) as ExceptionLike;
+    const frames = parsedEntry.stacktrace?.frames;
+    const injectedGlobalMessage = isUnhandledInjectedGlobalError(parsedEntry);
+    if (injectedGlobalMessage && (!Array.isArray(frames) || frames.length === 0)) continue;
     if (!Array.isArray(frames) || frames.length === 0) return false;
     let hasViewerFrame = false;
     let everyFrameForeign = true;
@@ -66,7 +86,7 @@ export function shouldSuppressForeignScriptNoise(
       if (filenameSource !== 'foreign' && absolutePathSource !== 'foreign') everyFrameForeign = false;
     }
     if (hasViewerFrame) return false;
-    if (walletMessage) continue;
+    if (injectedGlobalMessage) continue;
     if (!everyFrameForeign) return false;
   }
   return true;

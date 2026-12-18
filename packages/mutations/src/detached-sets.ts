@@ -151,9 +151,11 @@ export function detachSet(
     if (!matches.length || matches.some(set => 'predefined' in set && set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }
   // An unmatched selector would later detach whichever set takes this
-  // GlobalId. Defer only when the extractor exposes no sets of this kind,
-  // as before installation or for type-owned quantities, or on replay.
-  if (!matches.length && source.length && !replay) throw new TypeError('No source set has this name and GlobalId.');
+  // GlobalId. Defer when the extractor exposes no property sets, as before
+  // installation, or on replay. Quantity extractors omit complex-only sets.
+  if (kind === 'property' && !matches.length && source.length && !replay) {
+    throw new TypeError('No source set has this name and GlobalId.');
+  }
   const before = ctx.captureSetOverlay(kind, entityId, name);
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();
   const previous = rows.get(detachKey({ kind, name, globalId }));

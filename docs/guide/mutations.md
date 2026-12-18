@@ -74,9 +74,11 @@ view.deleteQuantitySet(entityId, 'Qto_WallBaseQuantities', { globalId: '1LLLLLLL
 ```
 
 The kind, name and GlobalId must all match. When the extractor lists the
-element's sets of that kind and none matches, the call throws before recording
-an edit, so a set that later takes that GlobalId stays attached. An empty
-GlobalId is rejected.
+element's property sets and none matches, `deletePropertySet` throws before
+recording an edit, so a set that later takes that GlobalId stays attached.
+Quantity extractors omit complex-only sets, so `deleteQuantitySet` records the
+selector and export matches it against the native record. An empty GlobalId
+is rejected.
 A full STEP export keeps the other sets and their GlobalIds. Other elements
 sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.

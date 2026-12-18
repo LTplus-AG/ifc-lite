@@ -86,8 +86,15 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     expect(() => view.deleteQuantitySet(1, name, { globalId: undefined })).toThrow(/GlobalId/);
     // A selector without a source set would detach a later namesake (#13912).
     expect(() => view.deletePropertySet(1, name, { globalId: 'absent' })).toThrow(/No source set/);
-    expect(() => view.deleteQuantitySet(1, 'Other', { globalId: 'good' })).toThrow(/No source set/);
     expect(view.getMutations()).toEqual([]);
+    expect(ids(view)).toEqual([['bad', 'good'], ['bad', 'good']]);
+  });
+
+  it('detaches a complex-only quantity set beside a listed scalar set (#13912)', () => {
+    // The extractor omits a set without flat quantities, so it cannot refuse it.
+    const view = fixture();
+    view.deleteQuantitySet(1, 'Complex', { globalId: 'complex' });
+    expect(view.getMutations()).toMatchObject([{ type: 'DETACH_QUANTITY_SET', psetName: 'Complex', setGlobalId: 'complex' }]);
     expect(ids(view)).toEqual([['bad', 'good'], ['bad', 'good']]);
   });
 

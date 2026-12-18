@@ -8914,3 +8914,15 @@ The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a rec
 Peak memory dropped on every IFC2X3 output measured, each one the pass leaves alone, with byte-identical output (figures in the PR). A section with placement work is scanned twice more by `users` before the table is built.
 
 **Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips to past a `DATA` marker in its header window and re-hunts after a truncated record, so text with no HEADER needs `new_at(.., 0)` and a cut must come before the first malformed record. A `DATA(...)` record in a header-less section once hid every record before it from the pass. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.
+
+### Worldwide context import (#13091, implementation batch)
+
+Performance verdict: unmeasured, with no IFC throughput or neutrality claim.
+CityJSON/CityGML/height-grid decode lives in a feature-gated Rust module and adds
+to the full WASM artifact; metadata property-table decode has a separate tiny
+WASM boundary for standalone tiles users. Viewer surface display ranges coalesce
+adjacent equal styles while retaining every source semantic row, avoiding a full
+vertex upload for each source polygon. Context admission accounts known buffers
+and conservative upload allowances, not worker RSS or derived renderer caches.
+End-to-end base/branch IFC worker-pool measurement and fixed-device context limits
+remain release gates; native decode timing is not a substitute.

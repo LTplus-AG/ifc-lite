@@ -180,7 +180,7 @@ export function ListScheduleTable({
             <div key={vRow.key} className="group absolute left-0 top-0 flex w-full" style={{ transform }}>
               <PlainButton row
                 aria-pressed={selected}
-                className={cn('flex cursor-pointer select-none border-b border-border/30 hover:bg-muted/40', selected && 'bg-primary/10')}
+                className={cn('flex cursor-pointer select-none transition-none border-b border-border/30 hover:bg-muted/40', selected && 'bg-primary/10')}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onRowActivate(vRow.index, event); }
                 }}

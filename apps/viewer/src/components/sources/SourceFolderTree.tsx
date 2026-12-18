@@ -4,12 +4,12 @@
 
 import { useMemo, useState } from 'react';
 import type { SourceContainer } from '@ifc-lite/plugin-api';
-import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import { ChevronRight, Folder, Star } from 'lucide-react';
+import { ChevronRight, Folder } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { SourceFavouriteButton } from './SourceFavouriteButton';
 
 export interface ContainerTreeNode extends SourceContainer {
   children: ContainerTreeNode[];
@@ -209,19 +209,16 @@ function TreeRow({
           <span className="truncate">{node.name}</span>
         </PlainButton>
         {onToggleFavourite && (
-          <IconButton
-            size="icon-2xs"
-            className={cn('-my-0.5 shrink-0', favourited ? 'text-foreground' : 'text-muted-foreground')}
+          <SourceFavouriteButton
+            pressed={favourited}
+            className="-my-0.5"
             label={
               favourited
                 ? t('sources.sourceFolderTree.removeFavouriteAria', { name: node.name })
                 : t('sources.sourceFolderTree.addFavouriteAria', { name: node.name })
             }
-            aria-pressed={favourited}
             onClick={() => onToggleFavourite(node)}
-          >
-            <Star className={favourited ? 'fill-current' : undefined} />
-          </IconButton>
+          />
         )}
       </div>
       {hasChildren && (

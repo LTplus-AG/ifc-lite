@@ -66,7 +66,7 @@ export function ListGroupHeaderRow({
       <PlainButton row
         aria-pressed={selected}
         className={cn(
-          'flex cursor-pointer select-none border-b border-border/40 bg-muted/50 hover:bg-muted/70',
+          'flex cursor-pointer select-none transition-none border-b border-border/40 bg-muted/50 hover:bg-muted/70',
           selected && 'bg-primary/15 hover:bg-primary/20',
         )}
         // Keyboard activation keeps its modifiers (a synthesized click may not).

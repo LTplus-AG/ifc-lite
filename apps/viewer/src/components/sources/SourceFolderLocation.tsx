@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { SourceContainer } from '@ifc-lite/plugin-api';
 import { Star } from 'lucide-react';
-import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
+import { SourceFavouriteButton } from './SourceFavouriteButton';
 
 export function SourceFolderLocation({ trail, folders, selected, searchActive, isFavourite, onSelect, onToggle }: {
   trail: readonly SourceContainer[]; folders: readonly SourceContainer[]; selected: SourceContainer;
@@ -22,11 +22,9 @@ export function SourceFolderLocation({ trail, folders, selected, searchActive, i
           {index < trail.length - 1 && <span aria-hidden>/</span>}
         </span>)}
       </nav>
-      <IconButton size="icon-2xs" className="shrink-0"
+      <SourceFavouriteButton pressed={isFavourite(selected.id)}
         label={t(isFavourite(selected.id) ? 'sources.workspace.unpinFolder' : 'sources.workspace.pinFolder', { name: selected.name })}
-        aria-pressed={isFavourite(selected.id)} onClick={() => onToggle(selected)}>
-        <Star className={isFavourite(selected.id) ? 'fill-current' : undefined} aria-hidden />
-      </IconButton>
+        onClick={() => onToggle(selected)} />
     </div>}
     {pinned.length > 0 && <nav className="border-b px-3 py-2" aria-label={t('sources.workspace.pinnedFolders')}>
       <p className="mb-1 text-xs font-medium text-muted-foreground">{t('sources.workspace.pinnedFolders')}</p>

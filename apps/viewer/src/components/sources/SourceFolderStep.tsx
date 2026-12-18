@@ -15,7 +15,8 @@ import { SourceFolderLocation } from './SourceFolderLocation';
 import { SourceFolderTree } from './SourceFolderTree';
 import { SourceFileRow } from './SourceFileRow';
 import { LoadMoreRow } from './SourceEntityList';
-import { Download, FolderOpen, Search, Star, X } from 'lucide-react';
+import { SourceFavouriteButton } from './SourceFavouriteButton';
+import { Download, FolderOpen, Search, X } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 
@@ -184,21 +185,15 @@ export function SourceFolderStep({
               <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate">{selectedFileArea.name}</span>
             </PlainButton>
-            <IconButton
-              size="icon-2xs"
-              className={`shrink-0 ${
-                isFolderFavourite(selectedFileArea.id) ? 'text-foreground' : 'text-muted-foreground'
-              }`}
+            <SourceFavouriteButton
+              pressed={isFolderFavourite(selectedFileArea.id)}
               label={
                 isFolderFavourite(selectedFileArea.id)
                   ? t('sources.sourceFolderStep.fileAreaRemoveFavouriteAria', { name: selectedFileArea.name })
                   : t('sources.sourceFolderStep.fileAreaAddFavouriteAria', { name: selectedFileArea.name })
               }
-              aria-pressed={isFolderFavourite(selectedFileArea.id)}
               onClick={() => onToggleFolderFavourite(selectedFileArea)}
-            >
-              <Star className={isFolderFavourite(selectedFileArea.id) ? 'fill-current' : undefined} />
-            </IconButton>
+            />
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">

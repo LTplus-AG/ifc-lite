@@ -7,6 +7,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { EntityResult, RequirementResult, SetResult, FailureReasonCode } from '@ifc-lite/ids';
 import type { RequirementGroup } from '@/hooks/ids/idsRequirementGrouping';
 import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -245,7 +247,7 @@ export function SetResultRow({ result, onIsolate }: SetResultRowProps) {
         </PlainButton>
         {result.members.length > 0 && (
           <PlainButton
-            className="shrink-0 text-xs text-primary hover:underline px-1 py-1"
+            className={cn(TEXT_LINK_CLASS, 'shrink-0 p-1 text-xs')}
             onClick={() => onIsolate(result.members)}
           >
             {t('common.isolate')}

@@ -5,14 +5,14 @@
 import type { SourceFile } from '@ifc-lite/plugin-api';
 import type { DownloadedSourceFileStatus } from '@/lib/sources/persistence';
 import type { SourceDownloadState } from '@/lib/sources/downloadProgress';
-import { FileBox, Star } from 'lucide-react';
+import { FileBox } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
-import { IconButton } from '@/components/ui/icon-button';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { SourceResourceDetails } from './SourceResourceDetails';
 import type { ComponentProps } from 'react';
 import { SourceDownloadStatus, SourceSyncIcon } from './SourceDownloadStatus';
+import { SourceFavouriteButton } from './SourceFavouriteButton';
 
 interface SourceFileRowProps {
   file: SourceFile;
@@ -97,19 +97,16 @@ export function SourceFileRow({
           </span>
         </PlainButton>
         {downloadState && <SourceDownloadStatus name={file.name} state={downloadState} />}
-        <IconButton
-          size="icon-2xs"
-          className={`-my-0.5 shrink-0 ${favourited ? 'text-foreground' : 'text-muted-foreground'}`}
+        <SourceFavouriteButton
+          pressed={favourited}
+          className="-my-0.5"
           label={
             favourited
               ? t('sources.sourceFileRow.removeFavouriteAria', { name: file.name })
               : t('sources.sourceFileRow.addFavouriteAria', { name: file.name })
           }
-          aria-pressed={favourited}
           onClick={onToggleFavourite}
-        >
-          <Star className={favourited ? 'fill-current' : undefined} />
-        </IconButton>
+        />
         {isLoadedInHierarchy && (
           <span className="flex shrink-0 items-center gap-1">
             <span
@@ -122,15 +119,15 @@ export function SourceFileRow({
             >
               {t('sources.sourceFileRow.loadedBadge', { count: loadedModelNames.length })}
             </span>
-            <IconButton
-              size="icon-2xs"
-              className="-my-0.5 text-muted-foreground"
-              label={t('sources.sourceFileRow.syncAria', { name: file.name })}
+            <PlainButton
+              className="-my-0.5 flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label={t('sources.sourceFileRow.syncAria', { name: file.name })}
+              title={t('sources.sourceFileRow.syncAria', { name: file.name })}
               disabled={syncingFile || Boolean(file.unavailableReason)}
               onClick={onSyncLoadedFile}
             >
               <SourceSyncIcon name={file.name} syncing={syncingFile} state={syncState} />
-            </IconButton>
+            </PlainButton>
           </span>
         )}
       </div>

@@ -309,7 +309,6 @@ export function ListPanel() {
         />
       )}
 
-      {/* Hidden import input */}
       <HiddenFileInput
         ref={importInputRef}
         accept=".json"

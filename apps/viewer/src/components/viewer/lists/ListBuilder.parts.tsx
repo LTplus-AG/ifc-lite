@@ -59,7 +59,7 @@ export function Chip({
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
         selected
           ? ACTIVE_BORDERED_STATE_CLASS
           : 'border-border bg-background hover:bg-muted',

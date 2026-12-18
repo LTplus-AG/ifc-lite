@@ -64,8 +64,7 @@ export function ManualValidationAnswerRow({ item, answer, canAnswer, onVerdict, 
                 disabled={!canAnswer}
                 onClick={() => onVerdict(active ? null : verdict)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-2xs transition-colors',
-                  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-2xs disabled:opacity-50',
                   active ? 'font-semibold text-foreground' : 'border-border text-muted-foreground hover:bg-muted/60',
                 )}
                 style={active ? { borderColor: RING_COLORS[verdict], backgroundColor: `${RING_COLORS[verdict]}1f` } : undefined}

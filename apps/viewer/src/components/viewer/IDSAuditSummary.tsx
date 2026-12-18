@@ -192,10 +192,7 @@ export function IDSAuditSummary({
     >
       <PlainButton row
         onClick={() => setExpanded((v) => !v)}
-        className={cn(
-          'flex items-center justify-between gap-3 px-3 py-2',
-          'hover:bg-muted/40'
-        )}
+        className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-muted/40"
         aria-expanded={expanded}
       >
         <span className="flex items-center gap-3 text-xs">

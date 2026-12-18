@@ -20,7 +20,7 @@
 // lucide only, never `@/icons`: the store imports this module, so it sits in
 // the viewer-embed bundle too, which has no unplugin-icons resolver for the
 // `~icons/viewer/*` virtual modules (#6315 broke that build).
-import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, History, Info, Leaf, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
+import { BarChart3, Bot, Box, CalendarRange, ChartLine, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, DraftingCompass, FileText, FileWarning, GitBranch, GitCompareArrows, History, Info, Leaf, Link2, Layers as LayersIcon, ListChecks, ListTree, MessageSquare, Move3d, Paintbrush, Palette, PencilRuler, Presentation, Puzzle, Ruler, Scan, Sun, SunDim, Table2, Terminal, type LucideIcon, Users, Workflow } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import { RenderPanelIcon } from '@/components/viewer/render-panel-icon';
 
@@ -51,6 +51,7 @@ export type WorkspacePanelId =
   | 'flow'
   | 'document'
   | 'cost'
+  | 'solarAnalysis'
   | 'environment'
   | 'render'
   | 'drawing'
@@ -172,6 +173,7 @@ export const WORKSPACE_PANELS: readonly WorkspacePanelDef[] = [
   // APPENDED so the frozen Alt+1..0 mapping stays intact (no Alt shortcut).
   // Flag-free like 'zones'/'loadReport'/'cost' above (#1869 precedent) —
   // docks in the right pane, no dedicated envPanelOpen visibility flag.
+  { id: 'solarAnalysis', titleKey: 'solarAnalysis.title', Icon: SunDim, group: 'site', region: 'side', prefersWide: true },
   { id: 'environment', titleKey: 'viewportLighting.sunSkyPanel.header.title', Icon: Sun, group: 'site', region: 'side' },
   // The 2D drawing of the current section (#5493): docks in the bottom strip
   // instead of floating over the 3D view, so it can float or pop out like any

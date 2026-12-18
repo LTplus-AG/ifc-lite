@@ -7,7 +7,7 @@ import {
   BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, Leaf,
   FileCode2, FileSpreadsheet, FileText, FileWarning, GitBranch, GitCompareArrows,
   History, Layout, Layers, Link2, ListChecks, MessageSquare, Palette, PencilLine, PencilRuler, Puzzle,
-  Ruler, Scan, TreeDeciduous, Users, Workflow,
+  Sun, Ruler, Scan, TreeDeciduous, Users, Workflow,
 } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
@@ -115,6 +115,7 @@ export const PANEL_SURFACE_COMMANDS = [
   rightCommand('panel:review', 'review', 'review coordination cards findings clash validation comparison bcf linked records decisions workspace', ListChecks),
   rightCommand('panel:semantic', 'semantic', 'linked records semantic sparql json rdf dbl dpp passport profile validation identity configuration import profile export profile attach source text restore workspace save workspace projection mapping', Link2, true),
   rightCommand('panel:changeSets', 'changeSets', 'change set changeset edits group active export import share discard', GitBranch, true),
+  rightCommand('panel:solarAnalysis', 'solarAnalysis', 'solar roof sun hours exposure irradiation shadow panels energy PV', Sun, true),
   rightCommand('panel:cost', 'cost', '5d cost schedule item quantity budget estimate rates currency subtotal assignments', Coins, true),
   rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf),
   {

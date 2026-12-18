@@ -32,14 +32,22 @@ interface Session {
   revise: ((settings:ContextSettings)=>void)|null;
   begin: ((keys:string[])=>void)|null;
   panels: boolean;
+  selectionRevision: number;
   cell: number|null;
+  pick: { x: number; y: number } | null;
 }
 const defaults: Session = {
   tab: 'setup', study: null, compare: null, stamp: null, weather: null, snapshot: null, snapshotFrame: null, view: null, revise: null,
-  error: '', busy: false, progress: 0, preview: null, begin: null, panels: false, cell: null,
+  error: '', busy: false, progress: 0, preview: null, begin: null, panels: false, selectionRevision: 0, cell: null, pick: null,
 };
 export const useAnalysis = create<Session>(() => defaults);
-export const patch = useAnalysis.setState;
+// Cell-only changes (keyboard navigation, dismissal, study replacement)
+// must not reuse the previous pointer location.
+export function patch(changes: Partial<Session>) {
+  useAnalysis.setState(state => 'cell' in changes
+    ? { pick: null, ...changes, selectionRevision: state.selectionRevision + 1 }
+    : changes);
+}
 export const current = useAnalysis.getState;
 export const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : String(e) });
 export function showMap(showing: boolean) {

@@ -35,6 +35,7 @@ const ClashPanel = lazyChunk(() => Promise.all([
 ]).then(([module]) => ({ default: module.ClashPanel })));
 // Opened on demand; kept off the boot path (eager-bundle ratchet, #8341).
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
+const SolarAnalysisPanel = lazyChunk(() => import('@/components/viewer/solar-analysis/SolarAnalysisPanel'));
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
 import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
@@ -233,6 +234,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'document': return <DocumentPanelBody />;
     case 'cost': return <DeferredPanel id="cost" onClose={onClose} load={loadCostPanel} />;
     case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={stopRenderThen(onClose)} />;
+    case 'solarAnalysis': return <ChunkErrorBoundary key="solarAnalysis" label="Solar analysis"><Suspense fallback={null}><SolarAnalysisPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;

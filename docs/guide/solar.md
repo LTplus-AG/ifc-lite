@@ -122,3 +122,43 @@ Changing clocks preserves the instant. The timeline covers the entire displayed 
 For example, compare 09:00, solar noon and 15:00 on 21 June and 21 December with the same roof view. Check the world layer has loaded before interpreting an unshaded roof. OSM coverage, heights, terrain alignment and shadow-map resolution all affect the result. Use this visual comparison for design review. Estimating photovoltaic yield also requires irradiance, weather and system data.
 
 See the [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/solar) for the full API reference.
+
+## Solar analysis in the viewer
+
+Open **Analyze → Solar analysis** with an IFC model loaded, or choose **Analyse exposure** from the Sun study controls.
+
+1. Check the site, north direction and time zone. Confirm any assumed north direction. Select the participating models. Hidden geometry in those models still casts shadows. IFC triangles are opaque. Every new study also requires an OSM building extract and terrain data.
+2. Choose automatic roof detection or select elements in the viewer. Set the year, full year or individual month, grid spacing and time interval. Smaller intervals and finer grids increase calculation time.
+3. Optionally load a local hourly EnergyPlus weather file (EPW) with 8,760 or 8,784 records from a station within 50 km. Check the station name, distance and standard time offset. Without weather, the study still produces sun and shadow hours.
+4. In **Surroundings**, choose **Load surroundings**. Verify the acquisition time and ground position. See the coverage guidance below.
+5. Choose **Review surfaces**. Check the areas and deselect unwanted faces, including overlapping finishes. Choose **Calculate**. You can cancel the worker from the panel.
+6. In **Results**, change the metric, select a surface and inspect the plan. The table reports area-weighted values. Shadow hours count obstruction of direct sunlight while the sun faces the surface. Night and back-facing hours are excluded. Use **Inspect shadows** for a separate live view.
+
+### Buildings, ground and horizon
+
+The calculation uses a fixed scene in the solar WebAssembly worker. Moving the camera, hiding map layers or changing Cesium tile detail does not change it. For live shadow inspection, Cesium uses its own visible geometry and can look different.
+
+- **Load surroundings** sends the site coordinates and building radius to Overpass. Mapzen Terrarium requests to AWS reveal the tile area. No IFC file is sent. Alternatively, select a local OpenStreetMap JSON extract containing coordinates for all ways and relation members. Overpass JSON with `out geom` and OSM map JSON with referenced nodes are supported. Local building files still require terrain tiles. Verify the file covers the chosen radius.
+- If a provider fails, retry later or reuse the surroundings of a matching saved study. The calculation cannot proceed with a missing source. An empty OSM extract can mean there are no mapped buildings or that coverage is incomplete.
+- The building radius ranges from 100 m to 2 km. The near elevation grid spans a square with half-width 500 m to 5 km. The far grid extends to 10–80 km. The 720-direction horizon chart uses one representative observation height for review. The calculation traces rays from each roof sample against both terrain meshes, with Earth curvature applied to the distant grid. The grid spacing shown in the panel describes sampling. Source data may be coarser.
+- Check the north-up map against the actual site. The ground anchor uses the storey nearest zero within the model bounds or the lower bound. **Adjust ground position** sets the viewer-space point corresponding to the sampled terrain elevation at the site. Y is vertical. Verify alignment for offset, federated or manually located models.
+- Check building parts, estimated heights and detected duplicates. Height and level tags are used where available. The mesher supports flat, gabled and skillion roofs and approximates other forms as flat. Exclude unwanted buildings or edit heights in metres. The map and calculation use the revised geometry.
+- Separate layers show hours blocked by IFC, OSM buildings and terrain. The first obstruction along each ray receives the shadow hours. AC loss by source divides the difference from unshaded reference output in proportion to blocked irradiance. These layers describe a reference module at each sample, so do not sum all grid cells as a system loss.
+
+Building data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). See [Mapzen terrain source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+
+### Weather and panel placement
+
+The geometry schedule uses the site's civil clock. Weather follows the station's fixed standard time. If the weather file lacks February 29, a leap-year study estimates that day using February 28 weather and February 29 sun positions. A non-leap study skips February 29 records. Total irradiation includes direct sunlight, isotropic diffuse sky radiation and ground reflection with an albedo of 0.2.
+
+Open **Panels** after a weather-backed calculation. Set the module dimensions, power, target count, edge setback and gap. Optimisation searches both orientations on each eligible face. Use the roof plan to edit placements. Manual edits pin modules during subsequent optimisation. Exclude surfaces where installation is unsuitable.
+
+The AC layer uses a 430 W reference module with a 400 W inverter limit, a temperature coefficient of −0.35%/°C, 10% system loss and 96% inverter efficiency. The layout estimate scales by module rating. Treat the result as a screening estimate. Check real obstructions, structure, access, wiring and equipment separately.
+
+### Save, compare and export
+
+Use **Saved studies** to save the result, layout and camera view in this browser. Reusing a name replaces that entry. The library holds up to 32 entries, subject to browser storage limits. Saved studies retain OSM geometry, elevation grids, a source hash, height edits, exclusions and the horizon. Choose **Reuse saved surroundings** to run another study of that site without new map requests. Reload the EPW to recompute weather-dependent results. Older IFC-only results are labelled in Results. Reload the same source models and placements to restore the overlay. A study whose identity or site cannot be matched remains available as a snapshot.
+
+Choose **Compare** on a saved entry to see matching roof plans on the same colour scale. Use matching periods, grids and time steps. To compare the same layout under new weather, use **Use comparison positions** in the panel editor.
+
+Under **Export**, select PDF or offline HTML for maps and summaries, CSV for cell and surface values, or JSON for a structured report. Model identifiers and site coordinates are optional. Large visual maps may aggregate cells. CSV and JSON preserve cell resolution.

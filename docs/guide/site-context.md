@@ -10,7 +10,7 @@ map for the parcel, with its ÖREB extract link, through
 3D Tiles through `@ifc-lite/tiles3d`.
 
 This is the headless core. Showing the context in the viewer and writing it
-into IFC build on the same document and GLB format.
+into IFC build on the same document and GLB format. See [Berlin city context](berlin-context.md) for the Berlin provider and placement controls.
 
 ## In the viewer
 

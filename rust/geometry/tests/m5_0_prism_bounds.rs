@@ -48,6 +48,16 @@ fn arc_wire_is_center_basis_radius_and_signed_angles_and_bounds_contain_surface(
         _ => bad.loops[0].segments.pop().map(|_| ()).unwrap(),
     }; assert!(bad.lower().is_err()); }
 }
+// A finite direction whose squared length overflows is still a direction:
+// `[1e200, 0, 1e200]` is the 45° unit vector, but `d.norm()` was `inf` and
+// the prism was refused as an invalid sweep extent.
+#[test]
+fn direction_whose_squared_length_overflows_lowers_like_its_unit_vector() {
+    let mut huge = box_prism(); huge.direction = [1e200, 0., 1e200];
+    let mut unit = box_prism(); unit.direction = [1., 0., 1.];
+    let (huge, unit) = (huge.lower().expect("huge 45° direction lowers"), unit.lower().expect("unit 45° direction lowers"));
+    assert_eq!(huge.bytes, unit.bytes, "same direction, same wire bytes");
+}
 const SOURCE: &str = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
 #1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCDIRECTION((0.,0.,1.));
 #4=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,6.);#5=IFCEXTRUDEDAREASOLID(#4,#2,#3,2.);

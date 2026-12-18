@@ -7,7 +7,7 @@
 //! or hangs. The `parse_entity` fuzz target in `fuzz/` exercises the same
 //! surface continuously; these cases pin specific behaviors in normal CI.
 
-use ifc_lite_core::parse_entity;
+use ifc_lite_core::{parse_entity, Token};
 
 #[test]
 fn truncated_missing_close_paren_is_err() {
@@ -51,24 +51,32 @@ fn empty_and_tiny_inputs_are_err() {
 }
 
 #[test]
-fn embedded_null_byte_in_string_does_not_panic() {
-    // A NUL inside a string body is valid STEP content; must not panic.
-    let _ = parse_entity(b"#1=IFCWALL('a\0b',$,$);".as_slice());
+fn embedded_null_byte_in_string_is_kept_as_text() {
+    // A NUL inside a string body is valid STEP content: kept, not an error.
+    let (id, _, args) = parse_entity(b"#1=IFCWALL('a\0b',$,$);".as_slice()).expect("parses");
+    assert_eq!((id, args), (1, vec![Token::String(b"a\0b"), Token::Null, Token::Null]));
 }
 
 #[test]
-fn float_overflow_does_not_panic() {
-    // 1e400 is out of f64 range; the parser must not panic on it.
-    let _ = parse_entity(b"#1=IFCCARTESIANPOINT((1e400,2.,3.));".as_slice());
+fn float_overflow_is_an_unrepresentable_real() {
+    // 1e400 is out of f64 range: kept as its raw spelling, never infinity.
+    let (_, _, args) = parse_entity(b"#1=IFCCARTESIANPOINT((1e400,2.,3.));".as_slice()).expect("parses");
+    let point = vec![Token::UnrepresentableReal(b"1e400"), Token::Float(2.0), Token::Float(3.0)];
+    assert_eq!(args, vec![Token::List(point)]);
 }
 
 #[test]
-fn deeply_nested_lists_do_not_overflow_the_stack() {
-    // The parser caps nesting depth; a very deep input must return, not crash.
-    let mut input = b"#1=IFCWALL(".to_vec();
-    input.extend(std::iter::repeat_n(b'(', 2000));
-    input.extend_from_slice(b");");
-    let _ = parse_entity(input.as_slice());
+fn deeply_nested_lists_are_refused_not_recursed() {
+    // The parser caps nesting depth (256): a balanced list just past it and
+    // one far past it are both refused with an `Err`, never recursed into
+    // until the stack overflows.
+    for depth in [300, 2000] {
+        let mut input = b"#1=IFCWALL(".to_vec();
+        input.extend(std::iter::repeat_n(b'(', depth));
+        input.extend(std::iter::repeat_n(b')', depth + 1));
+        input.push(b';');
+        assert!(parse_entity(input.as_slice()).is_err(), "depth {depth}");
+    }
 }
 
 /// Deterministic pseudo-random byte sweep: throw many structured-ish inputs at

@@ -125,3 +125,12 @@ fn scan_file_corpus_is_total() {
 fn decode_string_corpus_is_total() {
     replay("decode_string", oracle::decode_string);
 }
+
+/// Found once the oracle's `((` head was balanced: `-0` as a coordinate is
+/// INTEGER zero, which the decoder reads as `+0.0` and the fast point reader
+/// as `-0.0`, so the two disagree bit for bit.
+#[test]
+#[ignore = "defect: EntityDecoder::get_cartesian_point_fast reads the INTEGER -0 as -0.0 where the decoded point is +0.0"]
+fn negative_zero_integer_coordinate_reads_the_same_fast_and_decoded() {
+    oracle::check_all(b"-0,1.");
+}

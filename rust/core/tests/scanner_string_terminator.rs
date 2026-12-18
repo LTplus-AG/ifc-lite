@@ -13,6 +13,16 @@
 
 use ifc_lite_core::build_entity_index;
 
+/// The text of every indexed record, by id.
+fn records(content: &[u8]) -> Vec<(u32, &str)> {
+    let mut out: Vec<(u32, &str)> = build_entity_index(content)
+        .into_iter()
+        .map(|(id, (start, end))| (id, std::str::from_utf8(&content[start..end]).unwrap()))
+        .collect();
+    out.sort_unstable();
+    out
+}
+
 #[test]
 fn in_string_semicolons_and_escaped_quotes_do_not_terminate_a_record() {
     // #1's string contains a bare ';', an escaped '' and another ';'. If the
@@ -22,29 +32,7 @@ fn in_string_semicolons_and_escaped_quotes_do_not_terminate_a_record() {
 #1=IFCLABEL('a;b '' c;d');\n\
 #2=IFCTEXT('plain');\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
-
-    let idx = build_entity_index(content);
-    assert!(idx.contains_key(&1), "entity #1 must be indexed");
-    assert!(idx.contains_key(&2), "entity #2 must be indexed");
-
-    // #1's byte span must reach the REAL terminator (after the closing quote),
-    // so the whole in-string payload is contained.
-    let (s1, e1) = idx[&1];
-    let rec1 = std::str::from_utf8(&content[s1..e1]).unwrap();
-    assert!(
-        rec1.contains("c;d')"),
-        "record #1 was terminated early at an in-string ';': {rec1:?}"
-    );
-    assert!(
-        rec1.trim_end().ends_with(';'),
-        "record #1 must end at the record-terminating ';': {rec1:?}"
-    );
-
-    // #2 must be the plain text record, proving the scan resumed correctly
-    // after #1's string closed.
-    let (s2, e2) = idx[&2];
-    let rec2 = std::str::from_utf8(&content[s2..e2]).unwrap();
-    assert!(rec2.contains("IFCTEXT('plain')"), "record #2 wrong: {rec2:?}");
+    assert_eq!(records(content), [(1, "#1=IFCLABEL('a;b '' c;d');"), (2, "#2=IFCTEXT('plain');")]);
 }
 
 #[test]
@@ -55,12 +43,5 @@ fn trailing_escaped_quote_at_string_end_still_finds_the_terminator() {
     // quote, then find the terminating ';'. A boundary bug here would run the
     // string on and miss #2. Decoded value of #1 is `ab'`.
     let content = b"DATA;\n#1=IFCLABEL('ab''');\n#2=IFCLABEL('next');\nENDSEC;\n";
-    let idx = build_entity_index(content);
-    assert!(idx.contains_key(&1), "entity #1 must be indexed");
-    assert!(idx.contains_key(&2), "entity #2 must be indexed");
-    let (s2, e2) = idx[&2];
-    assert!(
-        std::str::from_utf8(&content[s2..e2]).unwrap().contains("'next'"),
-        "record #2 mis-indexed after a trailing escaped quote"
-    );
+    assert_eq!(records(content), [(1, "#1=IFCLABEL('ab''');"), (2, "#2=IFCLABEL('next');")]);
 }

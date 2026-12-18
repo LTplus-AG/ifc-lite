@@ -52,7 +52,7 @@ import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
-import { residentBatchBytes, sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
+import { residentBatchBytes, type ResidentGpuBytes } from './render-stats.js';
 import {
   applyInstancedOccurrenceOverride,
   bumpTemplateSelectedCount as bumpTemplateSelectedCountIn,
@@ -69,7 +69,7 @@ import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { engageGpuInstancePool, SceneInstancePool, type GpuInstancingStats } from './scene-gpu-instancing.js';
 import { SceneGpuBatches } from './scene-gpu-batches.js';
 import { bucketBaseKeyFor, colorKey, type ChunkAnchorSource, type MaterialKeySource, type SpatialChunkingConfig } from './chunk-grid.js';
-import { cloneOverrides, inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
+import { inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
@@ -97,16 +97,14 @@ import {
 import { translateInstanceRecord } from './scene-instance-translation.js';
 import { tombstoneInstanceRecords } from './instanced-tombstones.js';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repartitionHydratedRecoveryBucket, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
-
-// The cold tier is prepared only for scenes with a persisted geometry provider.
-let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
 import {
   canPartitionBatchInScene, clearColorOverridesInScene,
   getOrCreatePartialBatchInScene, getResidentGpuBytesInScene, setColorOverridesInScene,
   type ScenePartialAndOverridesBridge,
 } from './scene-partial-and-overrides.js';
-const partialAndOverridesDeps = { cloneOverrides, sumResidentGpuBytes };
-const scenePartialAndOverridesBridges = new WeakMap<Scene, ScenePartialAndOverridesBridge>();
+
+// The cold tier is prepared only for scenes with a persisted geometry provider.
+let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
 let loadingColdResidency: Promise<void> | undefined;
 function prepareColdResidency(): Promise<void> {
   return loadingColdResidency ??= import('./scene-cold-residency.js').then(module => { coldResidency = module; })
@@ -2432,40 +2430,27 @@ export class Scene {
    *
    * The caller must fall back to drawing the batch whole when this is false.
    */
-  private partialAndOverridesBridge(): ScenePartialAndOverridesBridge {
-    let bridge = scenePartialAndOverridesBridges.get(this);
-    if (!bridge) {
-      const readCache = () => this.partialBatchCache;
-      const readKeys = () => this.partialBatchCacheKeys;
-      const readVersions = () => this.partialBatchCacheVersions;
-      const readGen = () => this.colorOverrideGeneration;
-      const writeGen = (v: number) => { this.colorOverrideGeneration = v; };
-      const readTable = () => this.entityColorTable;
-      const readExt = () => this.externalGpuBytesProvider;
-      const readGpuBatches = () => this.gpuBatches;
-      bridge = {
-        get partialBatchCache() { return readCache(); },
-        get partialBatchCacheKeys() { return readKeys(); },
-        get partialBatchCacheVersions() { return readVersions(); },
-        get colorOverrideGeneration() { return readGen(); },
-        set colorOverrideGeneration(v) { writeGen(v); },
-        get entityColorTable() { return readTable(); },
-        setInstancedColorOverrides: (overrides) => { this.setInstancedColorOverrides(overrides); },
-        get externalGpuBytesProvider() { return readExt(); },
-        get gpuBatches() { return readGpuBatches(); },
-        deps: partialAndOverridesDeps,
-      };
-      scenePartialAndOverridesBridges.set(this, bridge);
-    }
-    return bridge;
-  }
-
   canPartitionBatch(batch: BatchedMesh): boolean {
     return canPartitionBatchInScene(this, batch);
   }
 
+  private static readonly partialAndOverridesBridge: ScenePartialAndOverridesBridge = {
+    partialBatchCache: (s) => s.partialBatchCache,
+    partialBatchCacheKeys: (s) => s.partialBatchCacheKeys,
+    partialBatchCacheVersions: (s) => s.partialBatchCacheVersions,
+    bumpColorOverrideGeneration: (s) => { s.colorOverrideGeneration++; },
+    entityColorTable: (s) => s.entityColorTable,
+    setInstancedColorOverrides: (s, overrides) => { s.setInstancedColorOverrides(overrides); },
+    externalGpuBytesProvider: (s) => s.externalGpuBytesProvider,
+    gpuBatches: (s) => s.gpuBatches,
+  };
+
   /**
    * Get or create a partial batch for a subset of visible elements from a batch
+   *
+   * PERFORMANCE FIX: Instead of creating 10,000+ individual meshes for partially visible batches,
+   * this creates a single sub-batch containing only the visible elements.
+   * The sub-batch is cached and reused until visibility changes.
    *
    * @param colorKey - The color key of the original batch (unique per bucket, used as cache key)
    * @param visibleIds - Set of visible expressIds from this batch
@@ -2481,7 +2466,7 @@ export class Scene {
     pipeline: RenderPipeline,
     visibilityEpoch?: number
   ): BatchedMesh | undefined {
-    return getOrCreatePartialBatchInScene(this, this.partialAndOverridesBridge(), sourceBatchKey, colorKey, visibleIds, device, pipeline, visibilityEpoch);
+    return getOrCreatePartialBatchInScene(this, Scene.partialAndOverridesBridge, sourceBatchKey, colorKey, visibleIds, device, pipeline, visibilityEpoch);
   }
 
   // Finished-scene snapshot (scene-snapshot-lifecycle.ts).
@@ -2513,12 +2498,12 @@ export class Scene {
     device: GPUDevice,
     _pipeline: RenderPipeline
   ): void {
-    setColorOverridesInScene(this, this.partialAndOverridesBridge(), overrides, device);
+    setColorOverridesInScene(this, Scene.partialAndOverridesBridge, overrides, device);
   }
 
   /** Clear all color overrides — instant, no batch rebuild needed. */
   clearColorOverrides(): void {
-    clearColorOverridesInScene(this, this.partialAndOverridesBridge());
+    clearColorOverridesInScene(this, Scene.partialAndOverridesBridge);
   }
 
   /** Monotonic counter that changes whenever the colour-override set changes.
@@ -2571,7 +2556,7 @@ export class Scene {
   private externalGpuBytesProvider: (() => number) | null = null;
   setExternalGpuBytesProvider(fn: (() => number) | null): void { this.externalGpuBytesProvider = fn; }
   getResidentGpuBytes(): ResidentGpuBytes {
-    return getResidentGpuBytesInScene(this, this.partialAndOverridesBridge());
+    return getResidentGpuBytesInScene(this, Scene.partialAndOverridesBridge);
   }
 
   /**

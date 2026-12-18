@@ -1,8 +1,8 @@
 --- a/packages/renderer/src/scene-partial-and-overrides.ts
 +++ b/packages/renderer/src/scene-partial-and-overrides.ts
-@@ -157,4 +157,4 @@ export function setColorOverridesInScene(
+@@ -184,4 +184,4 @@ export function setColorOverridesInScene(
+   // A caller can mutate a clash-tint tuple after this call (#5490). Keep the
+   // retained map and the uploaded table in sync by copying its values.
 -  scene.colorOverrides = overrides;
-+  scene.colorOverrides = bridge.deps.cloneOverrides(overrides);
-   bridge.entityColorTable.write(device, scene.colorOverrides);
-   bridge.setInstancedColorOverrides(scene.colorOverrides);
- }
++  scene.colorOverrides = cloneOverrides(overrides);
+   bridge.entityColorTable(scene).write(device, scene.colorOverrides);

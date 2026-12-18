@@ -84,6 +84,24 @@ fn sparse_install_accepts_parameterised_and_coalesced_data_sections() {
     }
 }
 
+// #14099 review: a ';' before the opener's ')' ends the statement there, so
+// the list never closed. Balancing parentheses past it framed `#5` as part of
+// the opener and returned Ok(0), silently dropping a requested record. The
+// same ';' inside a quoted name, across lines, or in a comment is text.
+#[test]
+fn sparse_install_rejects_a_terminator_inside_the_data_opener() {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 65_536);
+    for bad in [
+        &b"DATA('x';\n#5=IFCDIRECTION((0.,0.,1.));\n);\n"[..],
+        b"DATA('x',('IFC4';\n#5=IFCDIRECTION((0.,0.,1.));\n));\n",
+    ] {
+        assert!(api.sparse_install_filtered_raw(bad, &[5], 8192).is_err(), "{}", String::from_utf8_lossy(bad));
+    }
+    let good = b"DATA('a;b',\n  /* c; d */ ('IFC4'));\n#5=IFCDIRECTION((0.,0.,1.));\nENDSEC;\n";
+    assert_eq!(api.sparse_install_filtered_raw(good, &[5], 8192), Ok(1));
+}
+
 #[test]
 fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     let api = IfcAPI::new();

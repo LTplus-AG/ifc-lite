@@ -5,7 +5,8 @@
 //! Framing and source positions for the sparse tile prepass.
 
 use super::IfcAPI;
-use ifc_lite_core::parser::{header::close_paren, skip_step_trivia};
+use ifc_lite_core::parser::{skip_step_comment, skip_step_trivia};
+use ifc_lite_core::step_encoding::step_string_literal_end;
 use ifc_lite_core::EntityScanner;
 use ifc_lite_processing::prepass::PrepassSpans;
 use rustc_hash::FxHashMap;
@@ -32,9 +33,41 @@ fn data_marker(bytes: &[u8], start: usize) -> Option<usize> {
     }
     let mut next = skip_step_trivia(bytes, end)?;
     if bytes.get(next) == Some(&b'(') {
-        next = skip_step_trivia(bytes, close_paren(bytes, next)? + 1)?;
+        next = skip_step_trivia(bytes, close_opener(bytes, next)? + 1)?;
     }
     (bytes.get(next) == Some(&b';')).then_some(next + 1)
+}
+
+/// The `)` closing the opener's `(` at `open`. Literals and comments are
+/// text, so a multi-line opener or a `;` inside a quoted name is fine; a
+/// bare `;` first means the list never closed, and balancing past it would
+/// swallow the records that follow as part of the opener.
+fn close_opener(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'\'' => {
+                i = step_string_literal_end(bytes, i)?;
+                continue;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = skip_step_comment(bytes, i)?;
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            b';' => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 type Record = (u32, usize, usize);

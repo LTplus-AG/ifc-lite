@@ -320,3 +320,5 @@ export function analyze(original, fileName = 'source.tsx') {
     unusedMarkers: [...markers.keys()].filter((l) => !usedMarkers.has(l)).sort((a, b) => a - b),
   };
 }
+
+export { reportFindings, reportNewEntries } from './lib/source-text-assertions-report.mjs';

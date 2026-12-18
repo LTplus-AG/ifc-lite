@@ -141,7 +141,7 @@ impl<'a> RelAccumulator<'a> {
     /// All or nothing: every new record and every list text is built first
     /// (an id can run out, a slot can turn out not to be a list), and
     /// `edits_by_id` is written only once all of them have succeeded. On an
-    /// error it is exactly as the caller passed it in.
+    /// error it, and `ids`, are exactly as the caller passed them in.
     pub(crate) fn finish(
         self,
         schema: &str,
@@ -149,19 +149,6 @@ impl<'a> RelAccumulator<'a> {
         owner_history: Option<u32>,
         edits_by_id: &mut HashMap<u32, BTreeMap<usize, String>>,
     ) -> Result<Vec<(u32, String)>, String> {
-        let mut records = Vec::new();
-        for ((kind, relating), (seed, related)) in self.create {
-            let (entity, relating_attr, related_attr) = kind.names();
-            let id = ids.allocate().ok_or("id space exhausted")?;
-            let fields = [
-                ("GlobalId", format!("'{}'", seed.derive(kind.role()).encode())),
-                ("OwnerHistory", ref_or_unset(owner_history)),
-                (relating_attr, format!("#{relating}")),
-                (related_attr, ref_list(&related)),
-            ];
-            records.push((id, build_record(schema, id, entity, &fields)));
-        }
-
         let mut texts = Vec::with_capacity(self.appends.len());
         for ((target, idx), added) in self.appends {
             let current = match edits_by_id.get(&target).and_then(|e| e.get(&idx)) {
@@ -176,6 +163,26 @@ impl<'a> RelAccumulator<'a> {
                 .ok_or_else(|| format!("#{target} attribute {idx} is not a list: {current}"))?;
             texts.push((target, idx, text));
         }
+        // Allocate only once every append has rendered, so a refused list
+        // takes no id; an id space that runs out part way gives back what
+        // it took.
+        let before = *ids;
+        let mut records = Vec::new();
+        for ((kind, relating), (seed, related)) in self.create {
+            let (entity, relating_attr, related_attr) = kind.names();
+            let Some(id) = ids.allocate() else {
+                *ids = before;
+                return Err("id space exhausted".into());
+            };
+            let fields = [
+                ("GlobalId", format!("'{}'", seed.derive(kind.role()).encode())),
+                ("OwnerHistory", ref_or_unset(owner_history)),
+                (relating_attr, format!("#{relating}")),
+                (related_attr, ref_list(&related)),
+            ];
+            records.push((id, build_record(schema, id, entity, &fields)));
+        }
+
         for (target, idx, text) in texts {
             edits_by_id.entry(target).or_default().insert(idx, text);
         }
@@ -261,5 +268,27 @@ mod tests {
 
         assert!(err.contains("not a list"), "{err}");
         assert_eq!(edits_by_id, before, "the append to #1 must not survive the failure on #3");
+    }
+
+    /// A list that will not take an append refuses `finish` before any
+    /// relationship takes an id, so the refused Adds leave the allocator
+    /// where it was (#14048).
+    #[test]
+    fn a_refused_finish_takes_no_ids() {
+        let index = FileIndex::complete(b"");
+        let removed = HashSet::new();
+        let mut rels = RelAccumulator::new(&index, &removed);
+        rels.relate("IFC4", RelRequest { kind: RelKind::Contained, relating: 1, related: 2, seed: GlobalId(1) });
+        rels.append_to_list(3, 0, 98);
+
+        let mut ids = crate::step_ids::IdAllocator::after(100);
+        let before = ids;
+        let mut edits_by_id: HashMap<u32, BTreeMap<usize, String>> = HashMap::new();
+        edits_by_id.insert(3, BTreeMap::from([(0, "#4".to_string())]));
+
+        let err = rels.finish("IFC4", &mut ids, None, &mut edits_by_id).unwrap_err();
+
+        assert!(err.contains("not a list"), "{err}");
+        assert_eq!(ids, before, "a refused finish() must give back every id it took");
     }
 }

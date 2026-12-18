@@ -123,8 +123,24 @@ pub(crate) fn find_body_context(index: &FileIndex, schema: &str, removed: &HashS
         .or_else(|| live("IFCGEOMETRICREPRESENTATIONCONTEXT").find(|&id| three_dimensional(id)))
 }
 
+/// The project a synthesized context is listed by, and its
+/// `RepresentationContexts` slot.
+pub(crate) type ContextOwner = (u32, usize);
+
+/// Where a synthesized context is listed: the first IfcProject the plan
+/// keeps. Refused when there is none, since a context nothing lists is an
+/// orphan the file's geometry would hang off.
+pub(crate) fn context_owner(index: &FileIndex, schema: &str, removed: &HashSet<u32>) -> Result<ContextOwner, String> {
+    let project = index.projects.iter().copied().find(|id| !removed.contains(id));
+    match (project, attribute_index(schema, "IFCPROJECT", "RepresentationContexts")) {
+        (Some(project), Some(idx)) => Ok((project, idx)),
+        _ => Err("the file has no IfcProject to own a new representation context".into()),
+    }
+}
+
 /// A minimal 3D `Model` context at the world origin, for a source with no
-/// representation context at all. The caller attaches it to the project.
+/// representation context at all. The caller attaches it to the project
+/// ([`context_owner`]), which it checks before synthesizing.
 pub(crate) fn synthesize_context(emit: &mut Emit) -> Result<u32, String> {
     let wcs = emit.identity_placement()?;
     emit.record(

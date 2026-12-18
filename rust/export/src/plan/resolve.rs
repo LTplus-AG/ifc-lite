@@ -133,8 +133,8 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
         }
     }
 
-    if let Some(context) = body_context.synthesized {
-        attach_context_to_project(index, schema, context, &removed, &mut list_edits);
+    if let Some(synthesized) = body_context.synthesized {
+        attach_context_to_project(synthesized, &mut list_edits);
     }
 
     let swept = sweep_old_shapes(index, schema, &geometry_cuts, &mut removed, &mut requested_deletes, &mut detach_requests);
@@ -291,16 +291,12 @@ fn protected_ids(
 
 /// Append a synthesized representation context to the project's
 /// `RepresentationContexts`, through the same list accumulator a delete
-/// stripping a context from that list uses.
+/// stripping a context from that list uses. The project was settled when the
+/// context was synthesized ([`super::tessellation::context_owner`]).
 fn attach_context_to_project(
-    index: &FileIndex,
-    schema: &str,
-    context: u32,
-    removed: &HashSet<u32>,
+    (context, (project, idx)): (u32, super::tessellation::ContextOwner),
     list_edits: &mut HashMap<(u32, usize), attrs::ListEdit>,
 ) {
-    let Some(project) = index.projects.iter().copied().find(|id| !removed.contains(id)) else { return };
-    let Some(idx) = attrs::attribute_index(schema, "IFCPROJECT", "RepresentationContexts") else { return };
     list_edits.entry((project, idx)).or_default().append.push(context);
 }
 

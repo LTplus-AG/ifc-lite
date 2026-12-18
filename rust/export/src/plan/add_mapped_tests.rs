@@ -424,3 +424,27 @@ fn a_copy_instances_the_body_maps_its_type_keeps() {
     let mut decoder = ifc_lite_core::EntityDecoder::new(&out);
     assert_eq!(items.iter().map(|&i| decoder.decode_by_id(i).unwrap().get_ref(0)).collect::<Vec<_>>(), [Some(300)]);
 }
+
+/// A source type's Body map naming a record the source does not have (its
+/// origin, its representation's context, or one of its items) is not
+/// instanced: the copy would write a `MappingSource` chain or
+/// `ContextOfItems` that dangles. Refused, as a reused representation with
+/// such a reference is (`add_same_as`) (#14048).
+#[test]
+fn a_body_map_naming_a_missing_record_refuses_the_copy() {
+    let broken = [
+        ("origin", "#300=IFCREPRESENTATIONMAP(#301,#302);", "#300=IFCREPRESENTATIONMAP(#997,#302);"),
+        ("context", "(#100,'Body','SweptSolid',(#303))", "(#998,'Body','SweptSolid',(#303))"),
+        ("item", "(#100,'Body','SweptSolid',(#303))", "(#100,'Body','SweptSolid',(#999))"),
+    ];
+    for (what, from, to) in broken {
+        let source = String::from_utf8(type_with_maps("IFC4")).unwrap();
+        assert!(source.contains(from), "{what}: fixture");
+        let source = source.replace(from, to);
+        let (out, report) = run(source.as_bytes(), vec![add(mapped_wall(1, TypeLink::Existing(ObjectRef::Id(40)), IDENTITY))]);
+        assert_eq!(report.added, 0, "{what}: {:?}", report.refusals);
+        assert_eq!(count(&out, "IFCMAPPEDITEM"), 0, "{what}");
+        let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Guid(gid(1).encode())).expect("refused");
+        assert!(refusal.reason.starts_with("a Body map of type #40 names a record the source does not have"), "{what}: {}", refusal.reason);
+    }
+}

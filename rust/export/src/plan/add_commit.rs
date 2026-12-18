@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 
 use crate::plan::add_types::GlobalId;
-use crate::plan::attrs::attribute_index;
-use crate::plan::tessellation::{synthesize_context, Emit};
+use crate::plan::tessellation::{context_owner, synthesize_context, ContextOwner, Emit};
 use crate::step_ids::IdAllocator;
 
 use super::assoc::SharedKey;
@@ -15,10 +14,6 @@ use super::mapped::MapRef;
 use crate::plan::attribution::Settles;
 
 use super::{Added, AddState};
-
-/// The project a synthesized context is listed by, and its
-/// `RepresentationContexts` slot.
-pub(super) type ContextOwner = (u32, usize);
 
 impl AddState<'_, '_> {
     /// The owner history new records name ([`Histories`]). What it has to
@@ -36,27 +31,16 @@ impl AddState<'_, '_> {
     }
 
     /// The context new geometry goes into: the plan's, else one synthesized
-    /// into `emit`, returned second so the caller can adopt it once its Add
-    /// builds.
-    pub(super) fn body_context_or_new(&self, emit: &mut Emit) -> Result<(u32, Option<u32>), String> {
+    /// into `emit`, returned second with the project that lists it so the
+    /// caller can adopt it once its Add builds. Refused before anything is
+    /// written when the file has no project to own a new context.
+    pub(super) fn body_context_or_new(&self, emit: &mut Emit) -> Result<(u32, Option<(u32, ContextOwner)>), String> {
         match self.body_context {
             Some(existing) => Ok((existing, None)),
-            None => synthesize_context(emit).map(|id| (id, Some(id))),
-        }
-    }
-
-    /// A synthesized context and where it is listed, refused when the file
-    /// has no project to own it.
-    pub(super) fn owned_context(&self, context: Option<u32>) -> Result<Option<(u32, ContextOwner)>, String> {
-        context.map(|c| self.context_owner().map(|owner| (c, owner))).transpose()
-    }
-
-    /// Where a synthesized context is listed: the project and its
-    /// `RepresentationContexts` slot.
-    fn context_owner(&self) -> Result<ContextOwner, String> {
-        match (self.live_project(), attribute_index(self.schema, "IFCPROJECT", "RepresentationContexts")) {
-            (Some(project), Some(idx)) => Ok((project, idx)),
-            _ => Err("the file has no IfcProject to own a new representation context".into()),
+            None => {
+                let owner = context_owner(self.index, self.schema, self.removed)?;
+                synthesize_context(emit).map(|id| (id, Some((id, owner))))
+            }
         }
     }
 

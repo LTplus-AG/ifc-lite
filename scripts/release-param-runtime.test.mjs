@@ -14,8 +14,9 @@ import { release, route, validatePlan } from './release-param-runtime.mjs';
 
 const row = (pkg, version) => ({ kind: 'publish', name: '@ifc-lite/' + pkg, version, tag: 'latest', access: 'public' });
 const first = [
-  [row('data', '7.3.0'), row('wasm', '17.1.0'), row('wasm-lifecycle', '0.3.1')],
-  [row('mutations', '5.1.0'), row('pointcloud', '0.16.1')],
+  [row('data', '7.3.1'), row('wasm', '17.1.0'), row('wasm-lifecycle', '0.3.1')],
+  [row('geo', '0.2.2'), row('mutations', '5.1.0')],
+  [row('pointcloud', '0.16.1')],
   [row('ifcx', '5.0.0')],
 ];
 const manual = row('param-runtime', '0.2.0');
@@ -194,7 +195,7 @@ for (const [key, value, reason] of [
   });
 }
 
-test('the continuation needs all seven resolved, a clean install and separate fresh approval', t => {
+test('the continuation needs all eight resolved, a clean install and separate fresh approval', t => {
   const s = fixture(t);
   s.plan = { version: 1, plan: [others, [manual]] };
   assert.throws(s.execute, /wrong prerequisite/);

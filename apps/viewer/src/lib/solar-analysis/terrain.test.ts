@@ -4,6 +4,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { acquire, normaliseOsm } from './surroundings.js';
+import type { ContextSettings } from './surroundings-types.js';
 import { fetchTerrain } from './terrain.js';
 
 test('terrain decodes relative Terrarium elevations and wraps tiles across the date line', async (t) => {
@@ -65,6 +67,17 @@ test('terrain decodes relative Terrarium elevations and wraps tiles across the d
   assert.ok(result.far.step > result.near.step);
   assert.ok(requested.size <= 128);
   assert.equal(closed, requested.size);
+  requested.clear();
+  // #13853: capture settings before the first await and detach nested objects.
+  const settings: ContextSettings = { radius:500, terrainRadius:2000, horizonRadius:50000,
+    origin:[0,0,0], excluded:[], overrides:{} };
+  const pending = acquire({ latitude:0,longitude:180,zone:'UTC',east:[1,0,0],north:[0,0,-1] },
+    settings,new File(['{"elements":[]}'],'test.json'),new AbortController().signal);
+  settings.radius = 1000;
+  settings.origin[0] = 100;
+  const snapshot = await pending;
+  assert.equal(snapshot.settings.radius, 500);
+  assert.equal(snapshot.settings.origin[0], 0);
 });
 
 test('terrain reports missing coverage and honors an already aborted signal', async (t) => {
@@ -75,6 +88,19 @@ test('terrain reports missing coverage and honors an already aborted signal', as
   await assert.rejects(fetchTerrain(0, 0, 500, 10_000, controller.signal), { name: 'AbortError' });
   assert.equal(fetchMock.mock.callCount(), 0);
   await assert.rejects(fetchTerrain(0, 0, 500, 10_000, new AbortController().signal), /unavailable \(HTTP 404\)/);
+});
+
+test('#13853 share tagged outer geometry and exclude negative building tags', () => {
+  const geometry = [{lat:1,lon:1},{lat:1,lon:2},{lat:2,lon:1},{lat:1,lon:1}];
+  const outer = {type:'way',id:1,tags:{building:'yes'},geometry};
+  const relation = {type:'relation',id:2,tags:{type:'multipolygon',building:'yes'},
+    members:[{type:'way',ref:1,role:'outer',geometry}]};
+  const elements = [relation,outer,{...outer,id:3,tags:{building:'no'}},
+    {...outer,id:4,tags:{building:'no','building:part':'yes'}}];
+  const data = JSON.parse(normaliseOsm(JSON.stringify({elements})));
+  assert.deepEqual(data.elements.map((e:{id:number})=>e.id),[2,1,4]);
+  assert.deepEqual(data.elements[0].members,[{type:'way',ref:1,role:'outer'}]);
+  assert.deepEqual(data.elements[1].geometry,geometry);
 });
 
 test('#13853 preserve a nested courtyard and reject missing ring references', () => {

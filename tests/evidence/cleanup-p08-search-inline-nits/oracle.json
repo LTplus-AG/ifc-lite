@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip removing a Shift+Enter-deselected result from selectedEntityIds in useInlineSearchController.ts so the renderer keeps highlighting the removed entity and SearchInline.controller.test.tsx fails.",
+  "key": "apps/viewer/src/components/viewer/useInlineSearchController.ts",
+  "mutation": "tests/evidence/cleanup-p08-search-inline-nits/deselect-renderer-ids.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/SearchInline.controller.test.tsx"
+}

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
-import { toGlobalIdFromModels } from '@/store/globalId';
+import { toGlobalIdForRef } from '@/store/globalId';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { runTier0Scan, type SearchResult, type ScanModel } from '@/lib/search/tier0-scan';
 import { queryTier1Indexes, type Tier1Index } from '@/lib/search/tier1-index';
@@ -177,19 +177,20 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   const applySelection = useCallback(
     (r: SearchResult, addToSelection: boolean) => {
       const ref = { modelId: r.modelId, expressId: r.expressId };
-      const resolveGlobalId = (target: { modelId: string; expressId: number }) =>
-        target.modelId === 'legacy' || target.modelId === '__legacy__' || models.size === 0
-          ? target.expressId
-          : toGlobalIdFromModels(models, target.modelId, target.expressId);
+      const globalId = toGlobalIdForRef(models, ref);
 
       if (addToSelection) {
         toggleEntitySelection(ref);
+        const after = useViewerStore.getState();
+        // A deselect must also leave the renderer-space multi-selection, or
+        // the viewport keeps highlighting an entity the user just removed.
+        if (!after.isEntitySelected(ref) && after.selectedEntityIds.has(globalId)) {
+          after.removeFromSelection(globalId);
+        }
         const primary = useViewerStore.getState().selectedEntity;
-        setSelectedEntityId(primary ? resolveGlobalId(primary) : null);
+        setSelectedEntityId(primary ? toGlobalIdForRef(models, primary) : null);
         return;
       }
-
-      const globalId = resolveGlobalId(ref);
 
       // Clear multi-selection first (setSelectedEntityIds([]) resets selectedEntityId)
       setSelectedEntityIds([]);
@@ -255,16 +256,20 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
 
   useInlineSearchFocus(inputRef);
 
-  useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', (event) => {
-    if (event.isComposing || event.keyCode === 229) return false;
+  const openAdvancedSearch = useCallback(() => {
     setSearchOpen(false);
     setSearchModalTab('search');
     setSearchModalOpen(true);
+  }, [setSearchOpen, setSearchModalTab, setSearchModalOpen]);
+
+  useEffect(() => registerKeyboardCommand('search.openAdvancedFromField', (event) => {
+    if (event.isComposing || event.keyCode === 229) return false;
+    openAdvancedSearch();
   }, {
     active: () => document.activeElement === inputRef.current,
     allowInTextEntry: true,
     layer: 'popover',
-  }), [inputRef, setSearchOpen, setSearchModalTab, setSearchModalOpen]);
+  }), [inputRef, openAdvancedSearch]);
 
   /** Cycle-context n / N / Esc commands — active only while cycling. */
   useEffect(() => {
@@ -338,12 +343,6 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
   const openAdvancedFilter = useCallback(() => {
     setSearchOpen(false);
     setSearchModalTab('filter');
-    setSearchModalOpen(true);
-  }, [setSearchOpen, setSearchModalTab, setSearchModalOpen]);
-
-  const openAdvancedSearch = useCallback(() => {
-    setSearchOpen(false);
-    setSearchModalTab('search');
     setSearchModalOpen(true);
   }, [setSearchOpen, setSearchModalTab, setSearchModalOpen]);
 

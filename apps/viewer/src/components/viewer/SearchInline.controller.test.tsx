@@ -130,12 +130,39 @@ describe('SearchInline controller behavior', () => {
     assert.strictEqual(useViewerStore.getState().selectedEntityId, null);
   });
 
+  it('drops a Shift+Enter-deselected result from an existing renderer multi-selection', async () => {
+    seedModels();
+    // A viewport Ctrl-click multi-selection already holds Wall Alpha and Wall Gamma in both sets.
+    useViewerStore.setState({
+      selectedEntitiesSet: new Set(['m1:10', 'm1:11']),
+      selectedEntity: { modelId: 'm1', expressId: 11 },
+      selectedEntityIds: new Set([1010, 1011]),
+      selectedEntityId: 1011,
+    });
+    const container = render(<SearchInline />);
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+
+    type(input, 'Wall');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 110));
+    });
+
+    // Highlight Wall Gamma (index 1) and Shift+Enter to deselect it.
+    press(input, 'ArrowDown');
+    press(input, 'Enter', { shiftKey: true });
+
+    const state = useViewerStore.getState();
+    assert.strictEqual(state.isEntitySelected({ modelId: 'm1', expressId: 11 }), false);
+    assert.deepStrictEqual([...state.selectedEntityIds], [1010]);
+    assert.strictEqual(state.selectedEntityId, 1010);
+  });
+
   it('ignores Enter, Escape, and Ctrl+Enter during IME composition (isComposing or keyCode 229)', () => {
     seedModels();
     const container = render(<SearchInline />);
     const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 
-    input.focus();
+    act(() => input.focus());
     type(input, 'Beam');
     assert.strictEqual(useViewerStore.getState().searchOpen, true);
 

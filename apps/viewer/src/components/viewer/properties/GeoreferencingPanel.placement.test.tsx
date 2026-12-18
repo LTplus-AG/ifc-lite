@@ -57,6 +57,8 @@ it('#14151 previews Paris in View, then saves a complete projected position in o
   await choose('Place at Paris');
   await settle();
   const state = useViewerStore.getState();
+  assert.equal(state.session?.startIn3D, true);
+  assert.equal(state.sidebarActivePanel, initial.sidebarActivePanel);
   const placement = state.georefMutations.get('m');
   assert.equal(placement?.projectedCRS?.name, 'EPSG:2154');
   assert.equal(placement?.projectedCRS?.verticalDatum, 'EPSG:5720');

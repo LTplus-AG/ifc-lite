@@ -31,6 +31,7 @@ export function VisualPlacement({ modelId }: { modelId: string }) {
     if (current?.modelId !== modelId || !current.canEdit) return;
     const state = useViewerStore.getState();
     if (!canMutateData(state, modelId)) return;
+    if (!state.session && !state.enterModelWorkspace({ modelId, startIn3D: true })) return;
     state.setCesiumPlacementEditMode(true);
     if (!useViewerStore.getState().cesiumPlacementEditMode) return;
     state.setCesiumEnabled(true);

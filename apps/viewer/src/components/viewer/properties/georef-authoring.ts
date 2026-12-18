@@ -18,7 +18,7 @@ export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTransla
     toast.error(t(mutationDenialKey(permission.reason)));
     return false;
   }
-  if (!state.editEnabled && state.enterModelWorkspace({ modelId })) {
+  if (!state.editEnabled && state.enterModelWorkspace({ modelId, startIn3D: true })) {
     if (state.sidebarActivePanel !== useViewerStore.getState().sidebarActivePanel) {
       state.showWorkspacePanel(state.sidebarActivePanel);
     }

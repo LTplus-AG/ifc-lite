@@ -28,6 +28,13 @@ export async function loadWorldwideContext(
   const wantsPlan = includePlan;
   if (start.placement !== plan.placementKey || !start.geometry || !declaration || (!layers.length && !wantsPlan)) return;
   const store = useViewerStore.getState;
+  // The properties panel implicitly shows a lone model. Keep that same
+  // selection when the first context layer turns it into a federation.
+  const initial = store();
+  if (initial.models.size === 1 && initial.models.has(modelId) && !initial.selectedModelId
+    && initial.selectedEntityId === null && !initial.selectedEntities.length && initial.selectedMaterialId === null) {
+    initial.setSelectedModelId(modelId);
+  }
   const referenceId = findReferenceSpatialModel()?.modelId ?? modelId;
   const run = new AbortController();
   const supersession = watchLoadSupersession('primary');

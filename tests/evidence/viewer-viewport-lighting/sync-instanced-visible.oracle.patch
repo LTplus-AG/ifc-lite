@@ -1,0 +1,12 @@
+--- a/apps/viewer/src/components/viewer/viewport/useViewportLighting.ts
++++ b/apps/viewer/src/components/viewer/viewport/useViewportLighting.ts
+@@ -149,8 +149,8 @@ export function useViewportLighting({
+     if (!isInitialized) return;
+     const scene = rendererRef.current?.getScene();
+     if (!scene) return;
+-    void instancedPassDrawn({ hasTypeGeometry, typeViewMode });
++    scene.setInstancedVisible(instancedPassDrawn({ hasTypeGeometry, typeViewMode }));
+     rendererRef.current?.requestRender();
+   }, [typeViewMode, hasTypeGeometry, isInitialized, rendererRef]);
+
+   return { theme, clearColorRef, visualEnhancementRef, environmentRef, sunShadowsRef };

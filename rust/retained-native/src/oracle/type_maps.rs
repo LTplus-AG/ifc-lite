@@ -80,14 +80,11 @@ pub fn expected_with(mut decoder: EntityDecoder<'_>, sources: &AnalyticQuantityS
                     - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
                 result.volume += determinant.abs() * quantity.nominal_volume;
                 result.parts += 1;
-                let local_bbox = local_bbox(source);
-                match (&mut result.bbox, local_bbox) {
-                    (Some(bbox), Some(local)) => {
-                        for x in [local[0], local[3]] {
-                            for y in [local[1], local[4]] {
-                                for z in [local[2], local[5]] { extend_bbox(bbox, transform(m, [x, y, z])); }
-                            }
-                        }
+                // The swept polygon's vertices bound it under any affine map; a local box's
+                // corners do not: rotated, they bound the box, not the shape inside it.
+                match (&mut result.bbox, solid_vertices(source)) {
+                    (Some(bbox), Some(vertices)) => {
+                        for p in vertices { extend_bbox(bbox, transform(m, p)); }
                     }
                     _ => result.bbox = None,
                 }
@@ -104,23 +101,24 @@ pub fn expected_with(mut decoder: EntityDecoder<'_>, sources: &AnalyticQuantityS
 fn empty_bbox() -> [f64; 6] {
     [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY]
 }
-fn local_bbox(source: &ifc_lite_geometry::analytic::AnalyticExtrusion) -> Option<[f64; 6]> {
+/// Both caps' vertices of a linear-profile extrusion, in its definition's frame.
+fn solid_vertices(source: &ifc_lite_geometry::analytic::AnalyticExtrusion) -> Option<Vec<[f64; 3]>> {
     let profile = source.profile.as_ref()?;
     let solid = source.position_matrix.as_ref().unwrap_or(&IDENTITY);
     let profile_frame = profile.profile_position.as_ref().unwrap_or(&IDENTITY);
     let axis = source.axis_unit_vector?;
     let depth = source.depth?;
-    let mut bbox = empty_bbox();
+    let mut vertices = Vec::new();
     for segment in profile.loops.iter().flat_map(|boundary| &boundary.segments) {
         let AnalyticCurveSegment::Line { start, end } = segment else { return None; };
         for point in [*start, *end] {
             let p = transform(profile_frame, point);
             for height in [0., depth] {
-                extend_bbox(&mut bbox, transform(solid, std::array::from_fn(|i| p[i] + height * axis[i])));
+                vertices.push(transform(solid, std::array::from_fn(|i| p[i] + height * axis[i])));
             }
         }
     }
-    Some(bbox)
+    Some(vertices)
 }
 fn push_items(map: &ifc_lite_core::DecodedEntity, frame: [f64; 16], path: Vec<u32>,
     decoder: &mut EntityDecoder, stack: &mut Vec<Item>) -> Result<(), String> {

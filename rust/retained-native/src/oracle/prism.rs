@@ -12,6 +12,9 @@ pub(super) struct Basis {
 }
 impl Basis {
     pub fn new(frame: &[f64; 16]) -> Option<Self> {
+        if frame.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
         let x = unit(vector(frame, [1., 0., 0.]))?;
         let z = unit(cross(x, vector(frame, [0., 1., 0.])))?;
         Some(Self {
@@ -83,28 +86,35 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
         &i.world_from_source?,
         source.position_matrix.as_ref().unwrap_or(&IDENTITY),
     );
-    let d = basis.vector(vector(
-        &solid,
-        source
-            .axis_unit_vector?
-            .map(|a| a * source.depth.unwrap_or(0.)),
-    ));
-    if !d.iter().all(|x| x.is_finite())
+    // A missing, zero, negative or non-finite depth sweeps no authored solid.
+    let depth = source.depth.filter(|d| d.is_finite() && *d > 0.)?;
+    let d = basis.vector(vector(&solid, source.axis_unit_vector?.map(|a| a * depth)));
+    if frame.iter().any(|x| !x.is_finite())
+        || !d.iter().all(|x| x.is_finite())
         || d[2] == 0.
         || d[0].abs().max(d[1].abs()) > d[2].abs() * 1e-10
     {
         return None;
     }
-    let z = basis.point(transform(&frame, [0.; 3]))[2];
+    // Host-relative without a round trip through absolute world coordinates: the two
+    // frames' translations cancel first, so a georeferenced profile keeps its f64 detail.
+    let offset = sub(transform(&frame, [0.; 3]), basis.origin());
+    let point = |p: [f64; 3]| {
+        let relative = vector(&frame, p);
+        basis.vector(std::array::from_fn(|k| relative[k] + offset[k]))
+    };
+    let z = basis.vector(offset)[2];
+    // NaN fails `<=`, where `f64::max` would drop it and pass.
+    let in_plane = |deviation: [f64; 3]| deviation.iter().all(|x| x.abs() <= 1e-8);
     let mut loops = Vec::new();
     for boundary in &profile.loops {
         let mut edges = Vec::new();
         for segment in &boundary.segments {
             let edge = match *segment {
                 AnalyticCurveSegment::Line { start, end } => {
-                    let a = basis.point(transform(&frame, start));
-                    let b = basis.point(transform(&frame, end));
-                    if (a[2] - z).abs().max((b[2] - z).abs()) > 1e-8 {
+                    let a = point(start);
+                    let b = point(end);
+                    if !in_plane([a[2] - z, b[2] - z, 0.]) || !a.iter().chain(&b).all(|x| x.is_finite()) {
                         return None;
                     }
                     Edge::Line([a[0], a[1]], [b[0], b[1]])
@@ -119,14 +129,17 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
                 } => {
                     if !start_angle.is_finite()
                         || !sweep_angle.is_finite()
+                        || sweep_angle == 0.
                         || sweep_angle.abs() > std::f64::consts::TAU + 1e-12
+                        || !radius.is_finite()
+                        || radius <= 0.
                     {
                         return None;
                     }
-                    let c = basis.point(transform(&frame, center));
+                    let c = point(center);
                     let u = basis.vector(vector(&frame, x_axis.map(|v| v * radius)));
                     let v = basis.vector(vector(&frame, cross(normal, x_axis).map(|v| v * radius)));
-                    if (c[2] - z).abs().max(u[2].abs()).max(v[2].abs()) > 1e-8 {
+                    if !in_plane([c[2] - z, u[2], v[2]]) || !c.iter().chain(&u).chain(&v).all(|x| x.is_finite()) {
                         return None;
                     }
                     Edge::Arc {

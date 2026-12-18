@@ -8,8 +8,10 @@ use super::{
 };
 use ifc_lite_processing::AnalyticQuantitySources;
 
-/// A source-derived post-cut expectation. Missing prism/bbox means unsupported,
-/// never zero. Nominal bounds remain available for nonparallel/oblique prisms.
+/// A source-derived post-cut expectation. Nominal bounds are always present. A cut that
+/// the parallel-prism integral refuses (an oblique or crossing cutter) still gets a
+/// `result_volume` from the section net when every cutter is a single-loop extrusion;
+/// `None` means neither models it (unsupported, never zero), as does a missing bbox.
 #[derive(Clone, Debug)]
 pub struct OpeningExpectation {
     pub nominal_host_volume: f64,

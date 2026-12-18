@@ -62,7 +62,8 @@ import type {
     Mesh,
     BatchedMesh,
 } from './types.js';
-import { normalizeFrameClearColor, prepareRendererFramePasses, prepareRendererFrameVisibility } from './renderer-frame-setup.js';
+import { normalizeFrameClearColor, prepareRendererFramePasses } from './renderer-frame-setup.js';
+import { prepareRendererFrameVisibility } from './renderer-frame-visibility.js';
 import { VisualEnhancementResolver, livePostEffects } from './visual-enhancement.js';
 import { resolveSectionPlaneFrames, type SectionFrameInput, type SectionPlaneFrame } from './section-plane-frames.js';
 import {
@@ -92,7 +93,6 @@ import { renderTargetBytes, type RenderTargetBytes } from './render-target-bytes
 import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
-import { resolveContributionThresholdPx } from './contribution-cull.js';
 import { FullDetailBatches } from './full-detail-batches.js';
 import type { FrameStats } from './render-stats.js';
 import type { SkyPass } from './sky-pass.js';
@@ -108,7 +108,7 @@ import { FrameEntityVisibility } from './entity-visibility-table.js';
 import { captureRendererScreenshot } from './renderer-screenshot.js';
 import { traceRendererColorFrameEncoder, beginRendererColorFrameCapture, cancelRendererColorFrame, discardRendererColorFrameReadback, encodeRendererColorFrameCapture, requestRendererColorFrame, retryRendererColorFrame, settleRendererColorFrameCapture, type RendererColorFrame, type RendererColorFrameCapture } from './renderer-color-readback.js';
 import { shouldRouteMeshTransparent, DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
-import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.js';
+import { XRayAlpha, XRayEpochTracker } from './xray-alpha.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import { loadRasterRuntime } from './raster-runtime.js';

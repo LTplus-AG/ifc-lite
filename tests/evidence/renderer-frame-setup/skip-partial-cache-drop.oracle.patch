@@ -1,9 +1,9 @@
---- a/packages/renderer/src/renderer-frame-setup.ts
-+++ b/packages/renderer/src/renderer-frame-setup.ts
-@@ -130,5 +130,5 @@
+--- a/packages/renderer/src/renderer-frame-visibility.ts
++++ b/packages/renderer/src/renderer-frame-visibility.ts
+@@ -147,5 +147,5 @@
      const hasPartialSources = hasVisibilityFiltering || xrayActive;
      if (host.lastHadPartialSources && !hasPartialSources) {
 -        // oracle mutation: skip partial cache drop
-+        host.scene.dropAllPartialCaches(true);
++        host.scene.dropAllPartialCaches(true); // keeps evicted parents' last subsets: they may stand in (#9227)
      }
      host.lastHadPartialSources = hasPartialSources;

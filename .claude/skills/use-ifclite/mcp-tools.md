@@ -41,7 +41,7 @@ The read-only discovery tools are always on — call them before anything else:
 <!-- skillunit:start mcp-discovery-first -->
 1. `model_list` / `model_info` — what's loaded, schema, counts, units, georeferencing.
 2. `schema_describe` — entity metadata, inheritance chains, attribute shapes.
-<!-- skillunit:end mcp-discovery-first -->
+   <!-- skillunit:end mcp-discovery-first -->
 3. Then query / validate / mutate / export as needed.
 
 ## Tool families (more than 100 tools)
@@ -105,7 +105,7 @@ rule set), `review_findings`, `cost_evaluate`.
 <!-- skillunit:end mcp-bsdd-family -->
 
 <!-- skillunit:start mcp-mutations-family -->
-**Mutations** (hidden under `--read-only`) — `entity_create`, `entity_delete`,
+**Mutations** (hidden under `--read-only`, except read-scoped `mutation_diff`, `storey_plan_add`, `storey_plan_edit`) — `entity_create`, `entity_delete`,
 `entity_set_attribute`, `entity_set_property`, `entity_delete_property`,
 `georeferencing_write` (set/update/remove IfcMapConversion + IfcProjectedCRS, or `site`
 for IfcSite RefLatitude/RefLongitude; refuses rather than guess a CRS, unit or scale),
@@ -179,7 +179,7 @@ the viewer compute them.
 - File-serving server: `present_query` (query + column paths, optional
   `groupBy`), `present_ids_results`, `present_clash_results`. Hosts that render
   MCP Apps show a table with stats; every host gets a text summary.
-<!-- skillunit:end mcp-present-tools -->
+  <!-- skillunit:end mcp-present-tools -->
 - Bridge (`ifc-lite-mcp --bridge`, paired to a viewer tab): `tab_show_ui`
   with a builder spec, e.g.
 

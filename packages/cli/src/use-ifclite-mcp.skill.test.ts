@@ -16,6 +16,8 @@ import {
   buildDefaultPromptRegistry,
   buildDefaultResourceRegistry,
   buildDefaultToolRegistry,
+  readOnlyScope,
+  scopeAllows,
 } from '@ifc-lite/mcp';
 import { MCP_BOOLEAN_FLAGS, MCP_VALUE_FLAGS, parseArgs } from '@ifc-lite/mcp/cli-args';
 
@@ -357,16 +359,19 @@ describe('use-ifclite MCP skill proof', { timeout: 60_000 }, () => {
   });
 
   unit('mcp-mutations-family', { target: './mcp-tools.md' }, (u) => {
-    const readOnlyMutationHelpers = new Set(['mutation_diff', 'storey_plan_add', 'storey_plan_edit']);
+    const roScope = readOnlyScope();
+    const readOnlyMutationHelpers = ['mutation_diff', 'storey_plan_add', 'storey_plan_edit'] as const;
+    const readOnlySet = new Set<string>(readOnlyMutationHelpers);
     for (const name of [...MUTATION_CORE_TOOLS, ...MODELLING_TOOLS, ...STOREY_MUTATION_TOOLS]) {
       const tool = registry.get(name);
       expect(tool, `${name} should be registered`).not.toBeNull();
-      const expectedScope = readOnlyMutationHelpers.has(name) ? 'read' : 'mutate';
+      const expectedScope = readOnlySet.has(name) ? 'read' : 'mutate';
       expect(tool?.scope, `${name} should have ${expectedScope} scope`).toBe(expectedScope);
+      expect(scopeAllows(roScope, tool!.scope), `${name} visibility under --read-only`).toBe(expectedScope === 'read');
     }
     u.markdown(
       [
-        '**Mutations** (hidden under `--read-only`) — `entity_create`, `entity_delete`,',
+        `**Mutations** (hidden under \`--read-only\`, except read-scoped ${code([...readOnlyMutationHelpers]).join(', ')}) — \`entity_create\`, \`entity_delete\`,`,
         '`entity_set_attribute`, `entity_set_property`, `entity_delete_property`,',
         '`georeferencing_write` (set/update/remove IfcMapConversion + IfcProjectedCRS, or `site`',
         'for IfcSite RefLatitude/RefLongitude; refuses rather than guess a CRS, unit or scale),',

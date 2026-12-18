@@ -99,11 +99,11 @@ These are non-negotiable when emitting IFC names or editing models:
 - **Exact IFC EXPRESS names, never aliases.** Types like `IfcWallStandardCase`,
   relationships like `IfcRelAggregates` (not `Aggregates`). Attributes in IFC
   PascalCase: `GlobalId`, `Name`, `Description`, `ObjectType`.
-<!-- skillunit:start skill-entity-type-rule -->
+  <!-- skillunit:start skill-entity-type-rule -->
 - **STEP type names are stored UPPERCASE.** Don't hand-case them — query
   results already carry the resolved IFC type in `EntityData.type` (e.g.
   `entity.type === 'IfcWall'`), so read that instead of reconstructing it.
-<!-- skillunit:end skill-entity-type-rule -->
+  <!-- skillunit:end skill-entity-type-rule -->
 - **Single vs federated models are both first-class.** When multiple files are
   merged/federated, IDs are namespaced; resolve through the federation registry
   rather than assuming `globalId === expressId`. (Single-model fallback: they're
@@ -116,11 +116,11 @@ These are non-negotiable when emitting IFC names or editing models:
 
 <!-- skillunit:start skill-json-tip -->
 1. Pass `--json` on query/info/props/validate/diff (or `--format json` on `export`/`schedule`); pipe to `jq` for filtering.
-<!-- skillunit:end skill-json-tip -->
+   <!-- skillunit:end skill-json-tip -->
 2. Run `ifc-lite schema` before writing `eval`/`run` code.
-<!-- skillunit:start skill-query-count-all-tip -->
+   <!-- skillunit:start skill-query-count-all-tip -->
 3. Use `--count` for quick counts; `--all` to get full entity data in one call.
-<!-- skillunit:end skill-query-count-all-tip -->
+   <!-- skillunit:end skill-query-count-all-tip -->
 4. Use `create --from-json` (reads stdin) for programmatic generation.
 5. Don't loop calling per-entity extraction; fetch in bulk with `query --all`.
 

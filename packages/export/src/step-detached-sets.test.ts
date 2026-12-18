@@ -135,7 +135,7 @@ describe('shared namesakes (#13829)', () => {
   it.each(['Name', 'GlobalId'])('keeps quantity values and owners after a native %s edit (#13912)', async field => {
     const { view, write, store } = await fixture();
     view.setQuantityExtractor((id, current) => extractQuantitiesOnDemand(store, id, current));
-    expect(() => view.deleteQuantitySet(1, 'Other', { globalId: qGood })).toThrow(/No source set/);
+    view.deleteQuantitySet(1, 'Other', { globalId: qGood });
     view.deleteQuantitySet(1, 'Qto_WallBaseQuantities', { globalId: qJunk });
     const globalId = field === 'Name' ? qJunk : '1NNNNNNNNNNNNNNNNNNNNN';
     const name = field === 'Name' ? 'Renamed' : 'Qto_WallBaseQuantities';

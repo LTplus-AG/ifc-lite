@@ -40,14 +40,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "by-id lookup build phase, callgrind Ir of own code, single thread",
-      "ceiling": 7398620,
+      "ceiling": 7391559,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "77a23bcafbfaccbd73b1cc5dd9d35af34cbebc32",
-        "measuredAt": "2026-12-09T15:46:52.078Z"
+        "commit": "b9181251d0ca001bad60dc30d7e643141d33553d",
+        "measuredAt": "2026-12-18T09:15:12.897Z"
       }
     },
     {

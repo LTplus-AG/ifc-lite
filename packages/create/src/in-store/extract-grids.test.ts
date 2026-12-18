@@ -209,7 +209,9 @@ describe('indexed polycurve axes, as Revit exports them (#14108)', () => {
 
   it.each([
     ['a bent run', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))')],
-    ['explicit segments', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))', '(IFCARCINDEX((1,2,3)))')],
+    ['a segment over part of a straight list',
+      indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,4000.),(0.,8000.)))', '(IFCLINEINDEX((2,3)))')],
+    ['an arc segment', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.),(3000.,4000.),(0.,8000.)))', '(IFCARCINDEX((1,2,3)))')],
     ['one point', indexed('IFCCARTESIANPOINTLIST2D(((0.,0.)))')],
     ['a 3D row without Z', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.),(0.,8000.)))')],
     ['a 3D row with a null Z', indexed('IFCCARTESIANPOINTLIST3D(((0.,0.,$),(0.,8000.,0.)))')],

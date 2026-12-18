@@ -163,9 +163,10 @@ export function readAxisEnds(read: Reader, curveId: number): [Vec2, Vec2] | null
     if (curve.attributes[1] != null) return null;
     const listId = numericAttr(curve.attributes[0] as never);
     const list = listId === null ? null : read(listId);
-    const dimension = { IFCCARTESIANPOINTLIST2D: 2, IFCCARTESIANPOINTLIST3D: 3 }[list?.type?.toUpperCase() ?? ''];
+    const listType = list?.type?.toUpperCase();
+    const dimension = listType === 'IFCCARTESIANPOINTLIST2D' ? 2 : listType === 'IFCCARTESIANPOINTLIST3D' ? 3 : null;
     const rows = list?.attributes[0];
-    if (!dimension || !Array.isArray(rows)) return null;
+    if (dimension === null || !Array.isArray(rows)) return null;
     return straightEnds(rows.length, (index) => coordinateRow(rows[index], dimension));
   }
   if (type !== 'IFCTRIMMEDCURVE') return null;

@@ -18,8 +18,19 @@
 //! at the `items.rs` call site — a per-call-site guard is exactly what let
 //! this gap open despite the sibling polyline/ellipse paths already being
 //! guarded post-transform.
+//!
+//! The circle and text fixtures poison an ambient placement with `1.E400`.
+//! Since #7678 the decoder refuses that literal, and the refused placement
+//! poisons the composed transform with NaN, which still reaches the
+//! guards. A refused POINT does not: the grid fixture used `1.E400` on an
+//! axis point, so the whole axis curve was refused upstream and `grid.rs`'s
+//! guard never ran. The grid now sits in two nested `IfcLocalPlacement`s that
+//! each move 2.E38 m along x: every literal is an ordinary REAL, and the
+//! composed endpoints (4.E38 m) are finite in f64 and infinite only at the
+//! f32 plan cast. The raw IFC frame keeps them there; the overlay frame
+//! would re-base them to the origin.
 
-use ifc_lite_processing::extract_symbolic_data;
+use ifc_lite_processing::{extract_symbolic_data, extract_symbolic_data_with_provenance_in_frame, MeshFrame, SymbolicData};
 
 const BOILERPLATE_HEADER: &str = r#"ISO-10303-21;
 HEADER;
@@ -55,15 +66,18 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
-/// Gap 2a: `grid.rs`'s `IfcGridAxis` endpoint sampling. The axis curve's
-/// second point (#11) carries `1.E400` directly, so the endpoint is
-/// non-finite even under an identity ambient placement.
+/// Gap 2a: `grid.rs`'s `IfcGridAxis` endpoint sampling. The grid's
+/// placement (#40 in #41) moves the finite local axis (#10-#20) to
+/// x = 4.E38 m, so both plan endpoints are non-finite.
 const GRID_AXIS_WITH_INFINITE_ENDPOINT: &str = r#"
+#7=IFCCARTESIANPOINT((2.E38,0.,0.));
+#8=IFCAXIS2PLACEMENT3D(#7,$,$);
+#41=IFCLOCALPLACEMENT($,#8);
+#40=IFCLOCALPLACEMENT(#41,#8);
 #10=IFCCARTESIANPOINT((0.,0.));
-#11=IFCCARTESIANPOINT((1.E400,5.));
+#11=IFCCARTESIANPOINT((1.,5.));
 #20=IFCPOLYLINE((#10,#11));
 #30=IFCGRIDAXIS('A1',#20,.T.);
-#40=IFCLOCALPLACEMENT($,#5);
 #50=IFCGRID('2xScRe4drECQ4DMSqUjd6e',$,'Grid',$,$,#40,$,(#30),(),());
 ENDSEC;
 END-ISO-10303-21;
@@ -91,6 +105,16 @@ fn fixture(body: &str) -> String {
     format!("{BOILERPLATE_HEADER}{body}")
 }
 
+/// The grid fixture in the raw IFC frame, with each nested placement step
+/// set to `step` metres.
+fn extract_grid(step: &str) -> SymbolicData {
+    let content = fixture(GRID_AXIS_WITH_INFINITE_ENDPOINT).replace("2.E38", step);
+    extract_symbolic_data_with_provenance_in_frame(&content, MeshFrame::RawIfc)
+        .expect("symbolic extraction must complete")
+        .into_parts()
+        .0
+}
+
 /// RED (before the `push_circle` guard existed): the circle's non-finite
 /// world-space center survived into `SymbolicCircle`. GREEN: the circle is
 /// dropped entirely, matching `items.rs`'s existing whole-item convention
@@ -113,8 +137,7 @@ fn circle_with_non_finite_ambient_placement_is_dropped() {
 /// a droppable-point list).
 #[test]
 fn grid_axis_with_non_finite_endpoint_is_dropped() {
-    let data = extract_symbolic_data(&fixture(GRID_AXIS_WITH_INFINITE_ENDPOINT))
-        .expect("symbolic extraction must complete");
+    let data = extract_grid("2.E38");
     assert!(
         data.grid_axes.is_empty(),
         "a grid axis with a non-finite endpoint must be dropped, got {:?}",
@@ -144,4 +167,13 @@ fn text_literal_with_non_finite_placement_is_dropped() {
         "a text literal whose composed placement is non-finite must be dropped, got {:?}",
         data.texts
     );
+}
+
+/// Control: the grid with 1 m placement steps emits its axis at x + 2, so
+/// the drop above comes from the finiteness guard and not from a fixture
+/// the extractor cannot read at all.
+#[test]
+fn well_formed_grid_control_emits_the_axis() {
+    let endpoints: Vec<_> = extract_grid("1.").grid_axes.iter().map(|a| a.endpoints).collect();
+    assert_eq!(endpoints, [[2.0, 0.0, 3.0, -5.0]]);
 }

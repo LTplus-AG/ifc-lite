@@ -115,3 +115,27 @@ fn issue_7955_m4_band_and_cap_data_partition_instance_keys() {
     b.capped_volume_m3 = Some(2.);
     assert_ne!(key::instance_key(16, &b), capped);
 }
+
+// #7955 M4: the band and pre-cap arms write nothing for `None`, so the two
+// `Some` arms share the tag byte 1 and the stream is not length-delimited
+// there. A banded part with u16 index 0 and material 80 and a band-less part
+// whose capped volume has the bytes [0,0,80,0,0,0,1,0] then put the same
+// bytes into SHA-256 once the later fields absorb the 2-byte skew: B's single
+// position (bits 10 << 16) is read by C as an empty position list and ten
+// indices, and C's ten indices cover B's face table. The parts differ, so the
+// keys must differ. Not reachable today: real parts hold whole triangles and
+// open band products are not shared. The framing is still ambiguous.
+#[test]
+#[ignore = "instancing_key.rs lines 14 and 22 write no tag for a None layer or capped volume, so a banded and a capped part can hash the same bytes; production fix pending"]
+fn issue_7955_m4_band_and_cap_arms_are_framed_apart() {
+    use ifc_lite_geometry::program::transactions::ShapeLayer;
+    let empty = || ShapePart { positions: vec![], indices: vec![], revision_local_faces: vec![], ..part() };
+    let mut banded = empty();
+    banded.layer = Some(ShapeLayer { index: 0, material_id: 80 });
+    banded.positions = vec![f64::from_bits(10 << 16)];
+    banded.faces = Some(PartFaces { table: vec![FaceKey { item: 12, via: 0, role: "ab".into() }], triangles: vec![] });
+    let mut capped = empty();
+    capped.capped_volume_m3 = Some(f64::from_le_bytes([0, 0, 80, 0, 0, 0, 1, 0]));
+    capped.indices = vec![0, 1 << 24, 1, 0, 12, 0, 2, 0, u32::from_le_bytes(*b"ab\0\0"), 0];
+    assert_ne!(key::instance_key(16, &banded), key::instance_key(16, &capped));
+}

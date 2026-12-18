@@ -8,12 +8,18 @@
 //! chord from `transform.transform_point(...)` / `rebase.plan(...)` and
 //! calls `out.push_polyline` with no finiteness check, while its own
 //! sibling arc-tessellation branch a few lines below routes every point
-//! through `push_finite_point`. An ambient placement with a malformed STEP
-//! REAL (`1.E400`) in its `Location` — read by `parse_axis2_placement_2d`
-//! with no finiteness check — turns a perfectly finite local chord into a
-//! non-finite world one.
+//! through `push_finite_point`. An ambient placement far enough out turns a
+//! perfectly finite local chord into a non-finite world one.
+//!
+//! The fixture used to poison the placement with the literal `1.E400`,
+//! which the decoder refuses since #7678 (as it does any literal past f32's
+//! range), so the annotation was refused upstream and the chord branch never
+//! ran. Now the ambient placement nests two `IfcLocalPlacement`s that each
+//! move 2.E38 m along x: the composed chord sits near x = 4.E38 m, finite in
+//! f64 and infinite only at the f32 plan cast. The raw IFC frame keeps it
+//! there; the overlay frame would re-base it to the origin.
 
-use ifc_lite_processing::extract_symbolic_data;
+use ifc_lite_processing::{extract_symbolic_data_with_provenance_in_frame, MeshFrame, SymbolicData};
 
 const BOILERPLATE_HEADER: &str = r#"ISO-10303-21;
 HEADER;
@@ -41,12 +47,13 @@ DATA;
 /// `!basis.tx.is_finite() || !basis.ty.is_finite()` guard (line ~59) does
 /// NOT fire here. The angle span (0 to 0.001 rad on a radius-10 circle) is
 /// tiny, so `is_near_collinear` is true and the buggy two-point chord
-/// branch runs. Only the AMBIENT `IfcLocalPlacement` (#40, composed in as
-/// `transform`, not `basis`) is poisoned.
+/// branch runs. Only the AMBIENT `IfcLocalPlacement` (#40 in #41, composed
+/// in as `transform`, not `basis`) is far out.
 const POISONED_AMBIENT_PLACEMENT: &str = r#"
-#7=IFCCARTESIANPOINT((1.E400,0.,0.));
+#7=IFCCARTESIANPOINT((2.E38,0.,0.));
 #8=IFCAXIS2PLACEMENT3D(#7,$,$);
-#40=IFCLOCALPLACEMENT($,#8);
+#41=IFCLOCALPLACEMENT($,#8);
+#40=IFCLOCALPLACEMENT(#41,#8);
 #62=IFCANNOTATION('1xScRe4drECQ4DMSqUjd6f',$,'Note',$,$,#40,#61);
 ENDSEC;
 END-ISO-10303-21;
@@ -63,8 +70,11 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
-fn fixture(body: &str) -> String {
-    format!("{BOILERPLATE_HEADER}{body}")
+fn extract(body: &str) -> SymbolicData {
+    extract_symbolic_data_with_provenance_in_frame(&format!("{BOILERPLATE_HEADER}{body}"), MeshFrame::RawIfc)
+        .expect("symbolic extraction must complete")
+        .into_parts()
+        .0
 }
 
 /// RED (before the fix): the near-collinear chord's non-finite world-space
@@ -74,8 +84,7 @@ fn fixture(body: &str) -> String {
 /// symbolic primitives).
 #[test]
 fn near_collinear_trimmed_curve_with_non_finite_ambient_placement_is_dropped() {
-    let data = extract_symbolic_data(&fixture(POISONED_AMBIENT_PLACEMENT))
-        .expect("symbolic extraction must complete");
+    let data = extract(POISONED_AMBIENT_PLACEMENT);
     assert!(
         data.polylines.is_empty(),
         "a near-collinear trimmed curve whose post-transform chord is non-finite must be \
@@ -89,8 +98,7 @@ fn near_collinear_trimmed_curve_with_non_finite_ambient_placement_is_dropped() {
 /// polyline with finite coordinates.
 #[test]
 fn near_collinear_trimmed_curve_with_well_formed_placement_is_emitted() {
-    let data = extract_symbolic_data(&fixture(WELL_FORMED_AMBIENT_PLACEMENT))
-        .expect("symbolic extraction must complete");
+    let data = extract(WELL_FORMED_AMBIENT_PLACEMENT);
     assert_eq!(
         data.polylines.len(),
         1,

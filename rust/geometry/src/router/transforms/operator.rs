@@ -140,8 +140,19 @@ pub(crate) fn parse_transformation_operator(
             let projected = raw - z_axis * raw.dot(&z_axis);
             let projected = projected - x_axis * projected.dot(&x_axis);
             // Admit the projection as the unscaled Axis2 would have been
-            // admitted: a rescaled huge Axis2 keeps its authored mirror.
-            match projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN / y_scale) {
+            // admitted: a rescaled huge Axis2 keeps its authored mirror. Its
+            // projection can be ~1e-200, whose squared norm underflows, so
+            // normalize it by its largest component first.
+            let unit = if y_scale == 1.0 {
+                projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN)
+            } else {
+                let pm = projected.amax();
+                (pm > 0.0)
+                    .then(|| projected / pm)
+                    .filter(|u| u.norm() * pm * y_scale > tol::COARSE_DIRECTION_MIN_LEN)
+                    .map(|u| u.normalize())
+            };
+            match unit {
                 // Consistent with the right-handed frame (dot ≈ 1): keep the
                 // cross product verbatim.
                 Some(v) if v.dot(&cross_y) < 1.0 - 1e-9 => v,
@@ -348,19 +359,26 @@ mod tests {
     // Rescaling a huge Axis2 must not change whether its projection is
     // admitted: (1e101, -1e94, 0) projects to -1e94 Y (a mirror), but after
     // dividing by 1e101 the projection was 1e-7, below the absolute 1e-6
-    // threshold, and the mirror was dropped. Explicit Axis1 = +X, 3D and 2D.
+    // threshold, and the mirror was dropped. After dividing (1e200, -1, 0)
+    // by 1e200 the projection is 1e-200, whose squared norm underflows to 0
+    // (dropping the mirror too), and (1e156, -2e-6, 0) left a subnormal
+    // projection that normalized to a non-unit Y. Explicit Axis1 = +X, 3D and 2D.
     #[test]
     fn huge_axis2_keeps_its_authored_mirror_14048() {
-        for (record, point, axis1, axis2) in [
-            ("#4=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#3,$,$);", "(0.,0.,0.)", "(1.,0.,0.)", "(1.0E101,-1.0E94,0.)"),
-            ("#4=IFCCARTESIANTRANSFORMATIONOPERATOR2D(#1,#2,#3,$);", "(0.,0.)", "(1.,0.)", "(1.0E101,-1.0E94)"),
-        ] {
+        let mut cases = Vec::new();
+        for y in ["1.0E101,-1.0E94", "1.0E200,-1.", "1.0E170,-1.", "1.0E156,-2.0E-6"] {
+            cases.push(("#4=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#3,$,$);", "(0.,0.,0.)", "(1.,0.,0.)".to_string(), format!("({y},0.)")));
+            cases.push(("#4=IFCCARTESIANTRANSFORMATIONOPERATOR2D(#1,#2,#3,$);", "(0.,0.)", "(1.,0.)".to_string(), format!("({y})")));
+        }
+        for (record, point, axis1, axis2) in cases {
             let content = format!("#1=IFCDIRECTION({axis1});\n#2=IFCDIRECTION({axis2});\n#3=IFCCARTESIANPOINT({point});\n{record}\n");
             let mut decoder = EntityDecoder::new(&content);
             let entity = decoder.decode_by_id(4).unwrap();
             let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
-            assert!((m[(1, 1)] + 1.0).abs() < 1e-12, "{record}: Y must be the authored -Y: {m:?}");
-            assert!((m.determinant() + 1.0).abs() < 1e-12, "{record}: det {}", m.determinant());
+            let y = m.fixed_view::<3, 1>(0, 1);
+            assert!((y.norm() - 1.0).abs() < 1e-12, "{record} {axis2}: |Y| = {}: {m:?}", y.norm());
+            assert!((m[(1, 1)] + 1.0).abs() < 1e-12, "{record} {axis2}: Y must be the authored -Y: {m:?}");
+            assert!((m.determinant() + 1.0).abs() < 1e-12, "{record} {axis2}: det {}", m.determinant());
         }
     }
 }

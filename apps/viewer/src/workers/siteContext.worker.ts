@@ -42,8 +42,8 @@ scope.onmessage = (event) => {
   const message = event.data;
   if (message?.type !== 'build') return;
   const { id, request } = message;
-  void loadModules().then(([
-    { createSwissGeodata }, { buildSiteContext, encodeSiteContextGlb, SiteContextCoverageError },
+  void loadModules().then(async ([
+    { createSwissGeodata }, { buildSwissContextFromPlan, planSwissContextAtSite, encodeSiteContextGlb, SiteContextCoverageError },
     { createSiteContextResponseCache, tilesCacheView }, { swisstopoFetch }, { categoryOrigin },
   ]) => {
     const counting = swisstopoFetch();
@@ -55,7 +55,8 @@ scope.onmessage = (event) => {
     const stats = () => ({ requests: counting.requests, bytes: counting.bytes, cacheHits: cache.hits });
     const subject = request.subject || request.egrid
       ? { subject: { ...request.subject, ...(request.egrid ? { egrid: request.egrid } : {}) } } : {};
-    return buildSiteContext({
+    const plan = await planSwissContextAtSite(request.centre, request.radius, request.categories);
+    return buildSwissContextFromPlan(plan, {
       centre: request.centre,
       radius: request.radius,
       layers: request.categories,
@@ -70,6 +71,9 @@ scope.onmessage = (event) => {
       },
       onProgress: (progress) => scope.postMessage({ type: 'progress', id, progress }),
       onLayer: (layer) => {
+        const selected = plan.layers.find(entry => entry.kind === layer.kind);
+        layer.provenance = { ...layer.provenance, catalogRevision: plan.catalogRevision,
+          providerPlan: JSON.stringify(selected) };
         const bytes = encodeSiteContextGlb({
           crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: categoryOrigin(request.centre, layer), layers: [layer],
         });

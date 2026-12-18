@@ -6,6 +6,9 @@
 /// <reference types="unplugin-icons/types/react" />
 
 interface ImportMetaEnv {
+  /** Opt-in elevation relay route prefix; defaults to same-origin /api/context/elevation. */
+  readonly VITE_ELEVATION_SERVICE_URL?: string;
+  readonly VITE_FOOTPRINT_SERVICE_URL?: string;
   /**
    * Same-origin URL of this deployment's `ViewerRuntimeConfig`. Set = the
    * build loads `main-hosted.tsx`, which fetches it before mounting and

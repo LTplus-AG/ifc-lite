@@ -22,7 +22,8 @@
 
 import type { StateCreator } from 'zustand';
 import type { Attribution } from '@ifc-lite/geodata-ch';
-import type { SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
+import type { ContextSnapshot, GeodeticPlacementReceipt, SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
+import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { defineSliceTeardown } from '../teardown.js';
 
 export type SiteContextRadius = 100 | 200 | 300 | 500;
@@ -68,11 +69,15 @@ export interface SiteContextRunStats {
 
 /** What a loaded site-context model must show wherever it is shown. */
 export interface SiteContextModelInfo {
+  /** Explicit surface/vertical-operation identity; absence never authorizes masking. */
+  terrainReplacement?: { compatibilityKey: string; sourceId: string };
   kind: SiteContextLayerKind;
   attribution: Attribution[];
   issues: SiteContextIssue[];
   complete: boolean;
-  /** Frame origin [E, N, H], EPSG:2056 / EPSG:5728. */
+  /** Revision-2 declarations, retained independently of geometry completeness. */
+  snapshot?: { frame: ContextSnapshot['frame']; sources: ContextSnapshot['sources']; coverage: ContextSnapshot['layers'][number]['coverage'] };
+  /** Frame origin [E, N, H]; legacy documents use EPSG:2056 / EPSG:5728. */
   origin: [number, number, number];
   /** Terrain only: the plan box `[minE, minN, maxE, maxN]` (EPSG:2056) the meshes' UVs span, for the aerial drape. */
   planBox?: [number, number, number, number];
@@ -87,6 +92,10 @@ export interface SiteContextModelInfo {
   imagery?: { attribution: Attribution; groundSampleDistance: number; /** The sharper drape on the chunks around the model. */ nearGroundSampleDistance?: number };
   /** Set while the overland flow hazard map (BAFU) is draped on this (terrain) model, over the imagery or alone. */
   hazard?: { attribution: Attribution; groundSampleDistance: number; nearGroundSampleDistance?: number };
+  /** Independent survey/control geodetic placement receipt, when supplied. */
+  placementReceipt?: GeodeticPlacementReceipt;
+  /** True only for legacy Swiss (v1) site-context documents implicitly framed in EPSG:2056 / EPSG:5728. */
+  legacySwiss?: boolean;
 }
 
 /** What the user last asked for, kept after the run ends so the section can offer it again. */
@@ -115,6 +124,7 @@ export interface SiteContextSlice {
   /** Request-level failures (coverage, network) that belong to no category. */
   siteContextError: string | null;
   siteContextModels: Map<string, SiteContextModelInfo>;
+  siteContextVisualStyle: ContextVisualStyle;
 
   /** Start a request: every requested category is `fetching`, others are left out. Replaces (and aborts) a running one. */
   beginSiteContextRequest: (request: SiteContextRequest, abort: AbortController) => void;
@@ -133,6 +143,7 @@ export interface SiteContextSlice {
   recordArrivedSiteContextCategory: (kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   registerSiteContextModel: (modelId: string, info: SiteContextModelInfo) => void;
   updateSiteContextModel: (modelId: string, patch: Partial<SiteContextModelInfo>) => void;
+  setSiteContextVisualStyle: (style: ContextVisualStyle) => void;
 }
 
 /** Map a finished category to its status: loaded and complete, loaded but incomplete, or nothing. */
@@ -174,6 +185,7 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
   siteContextStats: null,
   siteContextError: null,
   siteContextModels: new Map(),
+  siteContextVisualStyle: 'architectural-clay',
 
   beginSiteContextRequest: (request, abort) => {
     get().siteContextAbort?.abort();
@@ -244,6 +256,8 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     models.set(modelId, { ...current, ...patch });
     return { siteContextModels: models };
   }),
+
+  setSiteContextVisualStyle: (style) => set({ siteContextVisualStyle: style }),
 });
 
 /**
@@ -255,7 +269,7 @@ export const siteContextTeardown = defineSliceTeardown(
   'siteContextSlice',
   [
     'siteContextRequest', 'siteContextLastChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
-    'siteContextStats', 'siteContextError', 'siteContextModels',
+    'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle',
   ],
   {
     'session-reset': () => ({
@@ -267,6 +281,7 @@ export const siteContextTeardown = defineSliceTeardown(
       siteContextStats: null,
       siteContextError: null,
       siteContextModels: new Map(),
+      siteContextVisualStyle: 'architectural-clay',
     }),
     'model-removed': (scope, state) => {
       const categories = state.siteContextCategories ?? {};

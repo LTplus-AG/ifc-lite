@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/site-context/geodetic-trust.ts
++++ b/apps/viewer/src/lib/site-context/geodetic-trust.ts
+@@ -50,7 +50,7 @@
+   const receiptDigests = effectiveReceipt?.grid_digests ?? [];
+   const gridDigestCount = receiptDigests.length + sourceGridDigestCount(info);
+ 
+-  if (false && effectiveReceipt && effectiveReceipt.passed === false) {
++  if (effectiveReceipt && effectiveReceipt.passed === false) {
+     return {
+       tier: 'contextual-assumed',
+       horizontalCrs,

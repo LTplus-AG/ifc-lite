@@ -163,17 +163,19 @@ impl<'a> RelAccumulator<'a> {
                 .ok_or_else(|| format!("#{target} attribute {idx} is not a list: {current}"))?;
             texts.push((target, idx, text));
         }
-        // Allocate only once every append has rendered, so a refused list
-        // takes no id; an id space that runs out part way gives back what
-        // it took.
-        let before = *ids;
+        // Reserve only once every append has rendered, so a refused list
+        // takes no id; a reservation is all or nothing.
+        let first = match u32::try_from(self.create.len()) {
+            // Nothing to create: no id is taken, and the loop does not run.
+            Ok(0) => 0,
+            Ok(n) => ids.reserve(n).ok_or("id space exhausted")?,
+            Err(_) => return Err("id space exhausted".into()),
+        };
         let mut records = Vec::new();
-        for ((kind, relating), (seed, related)) in self.create {
+        // `first + offset` stays within the reservation, so it cannot overflow.
+        for (offset, ((kind, relating), (seed, related))) in (0u32..).zip(self.create) {
+            let id = first + offset;
             let (entity, relating_attr, related_attr) = kind.names();
-            let Some(id) = ids.allocate() else {
-                *ids = before;
-                return Err("id space exhausted".into());
-            };
             let fields = [
                 ("GlobalId", format!("'{}'", seed.derive(kind.role()).encode())),
                 ("OwnerHistory", ref_or_unset(owner_history)),
@@ -192,7 +194,7 @@ impl<'a> RelAccumulator<'a> {
 
 /// `(#a,#b)` plus `[c, d]` -> `(#a,#b,#c,#d)`. `$` (an unset optional list)
 /// becomes a list of just the new entries.
-fn extend_list_text(current: &str, added: &[u32]) -> Option<String> {
+pub(crate) fn extend_list_text(current: &str, added: &[u32]) -> Option<String> {
     let mut entries: Vec<String> = if slot_is(current, "$") {
         Vec::new()
     } else {
@@ -294,5 +296,21 @@ mod tests {
 
         assert!(err.contains("not a list"), "{err}");
         assert_eq!(ids, before, "a refused finish() must give back every id it took");
+    }
+
+    /// A reservation that ends on the last id is written, ids and all.
+    #[test]
+    fn relationships_take_the_last_ids_there_are() {
+        let index = FileIndex::complete(b"");
+        let removed = HashSet::new();
+        let mut rels = RelAccumulator::new(&index, &removed);
+        rels.relate("IFC4", RelRequest { kind: RelKind::Contained, relating: 1, related: 2, seed: GlobalId(1) });
+        rels.relate("IFC4", RelRequest { kind: RelKind::Contained, relating: 3, related: 4, seed: GlobalId(2) });
+        let mut ids = crate::step_ids::IdAllocator::after(u32::MAX - 2);
+        let records = rels.finish("IFC4", &mut ids, None, &mut HashMap::new()).expect("two ids are left");
+        let mut got: Vec<u32> = records.iter().map(|(id, _)| *id).collect();
+        got.sort_unstable();
+        assert_eq!(got, [u32::MAX - 1, u32::MAX]);
+        assert_eq!(ids.peek(), None);
     }
 }

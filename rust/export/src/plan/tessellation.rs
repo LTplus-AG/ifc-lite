@@ -20,6 +20,7 @@ use ifc_lite_geometry::math::v3::{cross, dot, norm, sub};
 
 use crate::step_ids::IdAllocator;
 
+use super::add_rels::extend_list_text;
 use super::attrs::{attribute_index, build_record};
 use super::index::FileIndex;
 use super::placement::{axis_placement_records, fmt};
@@ -128,13 +129,18 @@ pub(crate) fn find_body_context(index: &FileIndex, schema: &str, removed: &HashS
 pub(crate) type ContextOwner = (u32, usize);
 
 /// Where a synthesized context is listed: the first IfcProject the plan
-/// keeps. Refused when there is none, since a context nothing lists is an
-/// orphan the file's geometry would hang off.
+/// keeps, whose `RepresentationContexts` slot takes an append (a list, or `$`).
+/// Refused otherwise, since a context nothing lists is an orphan the file's
+/// geometry would hang off, and both list writers leave any other slot as
+/// written.
 pub(crate) fn context_owner(index: &FileIndex, schema: &str, removed: &HashSet<u32>) -> Result<ContextOwner, String> {
-    let project = index.projects.iter().copied().find(|id| !removed.contains(id));
-    match (project, attribute_index(schema, "IFCPROJECT", "RepresentationContexts")) {
-        (Some(project), Some(idx)) => Ok((project, idx)),
-        _ => Err("the file has no IfcProject to own a new representation context".into()),
+    let project = index.live_project(removed).ok_or("the file has no IfcProject to own a new representation context")?;
+    let idx = attribute_index(schema, "IFCPROJECT", "RepresentationContexts")
+        .ok_or_else(|| format!("IfcProject has no RepresentationContexts in {schema}"))?;
+    let slot = index.raw_line(project).and_then(|line| crate::step_text::attribute_of(&line, idx));
+    match slot {
+        Some(slot) if extend_list_text(&slot, &[]).is_some() => Ok((project, idx)),
+        _ => Err(format!("IfcProject #{project} RepresentationContexts is not a list a new representation context can join")),
     }
 }
 

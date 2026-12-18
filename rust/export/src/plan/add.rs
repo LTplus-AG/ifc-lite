@@ -148,6 +148,7 @@ impl<'a, 'h> AddState<'a, 'h> {
         findings: &mut Vec<ValidationFinding>,
     ) -> usize {
         let snapshot = self.history.snapshot();
+        let start = *ids;
         let mut built = Vec::new();
         for &(key, item) in adds {
             // A refused Add gives back the ids it took, so it changes no
@@ -175,6 +176,10 @@ impl<'a, 'h> AddState<'a, 'h> {
                 built.len()
             }
             Err(reason) => {
+                // Every built Add's records are discarded with the batch, so
+                // the ids they took go back too, for the attribute changes
+                // the plan still writes after the Adds.
+                *ids = start;
                 refusals.extend(built.into_iter().map(|key| Refusal {
                     object: key.clone(),
                     reason: format!("relationships for added objects not written: {reason}"),

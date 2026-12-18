@@ -111,8 +111,13 @@ impl AddState<'_, '_> {
             }
             let Some(rank) = self.body_rank(rep) else { continue };
             let (Some(origin), Some(context)) = (origin, scalar_attr(index, schema, rep, &entity(rep), "ContextOfItems")) else { continue };
+            // A map naming a missing origin or context is still the type's:
+            // it makes its context unusable, as a missing item does, rather
+            // than dropping out and leaving the rest of the context to stand
+            // in for the whole body.
             if ![origin, context].iter().all(present) {
                 dangling = true;
+                body.push((rank, map, context, false));
                 continue;
             }
             if ![map, origin, rep, context].iter().all(live) {

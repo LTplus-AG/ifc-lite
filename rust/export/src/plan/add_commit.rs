@@ -52,7 +52,7 @@ impl AddState<'_, '_> {
 
     /// The first IfcProject the plan keeps.
     pub(super) fn live_project(&self) -> Option<u32> {
-        self.index.projects.iter().copied().find(|id| !self.removed.contains(id))
+        self.index.live_project(self.removed)
     }
 
     /// Keep what an Add built: its records, the owner history they name, and

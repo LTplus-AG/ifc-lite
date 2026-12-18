@@ -555,3 +555,20 @@ fn a_negative_zero_layer_thickness_shares_the_layer_set() {
         assert!(!attr(&out, schema, layers[0], "LayerThickness").starts_with('-'), "{schema}");
     }
 }
+
+/// An Add refused because its relationship does not fit gives back every id
+/// the batch took, so a rename in the same plan still gets the MODIFIED
+/// owner history it needs (#14097).
+#[test]
+fn a_refused_batch_gives_its_ids_back_to_the_rest_of_the_plan() {
+    let source = storey_with_headroom("IFC2X3", 11);
+    let rename = Patch { name: Some("Level 2".into()), ..Default::default() };
+    let wall = object(IfcClass::Wall, gid(90), storey(), Representation::None);
+    let (out, report) = run(&source, vec![(ObjectRef::Id(70), Disposition::Patch(rename)), add(wall)]);
+    assert_eq!((report.patched, report.added), (1, 0), "{:?}", report.refusals);
+    let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Guid(gid(90).encode())).expect("refused");
+    assert!(refusal.reason.starts_with("relationships for added objects not written"), "{}", refusal.reason);
+    assert_eq!(attr(&out, "IFC2X3", 70, "Name"), "'Level 2'");
+    let history: u32 = attr(&out, "IFC2X3", 70, "OwnerHistory").trim_start_matches('#').parse().expect("the storey names an owner history");
+    assert_eq!(attr(&out, "IFC2X3", history, "ChangeAction"), ".MODIFIED.");
+}

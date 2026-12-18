@@ -448,3 +448,18 @@ fn a_body_map_naming_a_missing_record_refuses_the_copy() {
         assert!(refusal.reason.starts_with("a Body map of type #40 names a record the source does not have"), "{what}: {}", refusal.reason);
     }
 }
+
+/// Two Body maps in one context, one naming a missing origin: the context
+/// is unusable as a whole, so the copy is refused rather than given the
+/// other map alone, half the type's body in that context (#14097).
+#[test]
+fn a_dangling_map_makes_its_whole_context_unusable() {
+    let source = String::from_utf8(type_with_two_bodies("IFC4")).unwrap().replace("(#330,'Body','SweptSolid',(#303))", "(#100,'Body','SweptSolid',(#303))");
+    assert!(source.contains("#320=IFCREPRESENTATIONMAP(#301,#321);"), "fixture");
+    let source = source.replace("#320=IFCREPRESENTATIONMAP(#301,#321);", "#320=IFCREPRESENTATIONMAP(#997,#321);");
+    let (out, report) = run(source.as_bytes(), vec![add(mapped_wall(1, TypeLink::Existing(ObjectRef::Id(40)), IDENTITY))]);
+    assert_eq!(report.added, 0, "{:?}", report.refusals);
+    assert_eq!(count(&out, "IFCMAPPEDITEM"), 0);
+    let refusal = report.refusals.iter().find(|r| r.object == ObjectRef::Guid(gid(1).encode())).expect("refused");
+    assert!(refusal.reason.starts_with("a Body map of type #40 names a record the source does not have"), "{}", refusal.reason);
+}

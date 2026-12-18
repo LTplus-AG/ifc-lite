@@ -60,3 +60,25 @@ fn issue_6870_bend_separates_a_column_strip_from_a_plane() {
     let measured = bend(&whole(&arc_voxels), &arc_voxels, &normals);
     assert!(measured > 2. && measured < 1. / 0.3 * 1.2, "about 1/r = 3.3 per metre: {measured}");
 }
+
+#[test]
+fn bend_of_a_long_strip_far_across_is_finite_not_nan() {
+    // Three 5 mm voxels on a diagonal 1.4 km long: the position spread
+    // (1.7e11 m^2) rounds a voxel's variance (2e-6) away, the spread matrix
+    // is singular and `bend` was NaN, which `NaN > max_bend` accepted.
+    let options = ScanSegmentationOptions { voxel_size_metres: 0.005, ..Default::default() };
+    let params = options.validate().unwrap();
+    let mut grid = VoxelGrid::new(&params);
+    grid.add(&[5e5, -5e5, 0., 0., 0., 0., -5e5, 5e5, 0.]).unwrap();
+    let voxels = grid.finish();
+    // Normals turning 0.2 rad along the strip, against the in-plane basis
+    // of +z, (0, -1, 0) and (1, 0, 0), along which the strip's two
+    // coordinates are equal.
+    let tilt = |x: f64| if x > 0. { 0.1 } else if x < 0. { -0.1 } else { 0. };
+    let normal = voxels.means.iter().map(|m| unit([tilt(m[0]), 0., 1.]).unwrap()).collect();
+    let normals = Normals { normal, curvature: vec![0.; voxels.len()] };
+    let region = Region { voxels: (0..voxels.len() as u32).collect(), normal: [0., 0., 1.], centroid: [0.; 3] };
+    let measured = bend(&region, &voxels, &normals);
+    // 0.2 rad over 1.4 km.
+    assert!(measured.is_finite() && measured < 1e-3, "{measured}");
+}

@@ -45,7 +45,7 @@ impl AddState<'_, '_> {
                         }
                         let unit_type = attribute_index(self.schema, &c, "UnitType")
                             .and_then(|i| crate::step_text::attribute_of(&self.index.raw_line(id)?, i))
-                            .map(|v| v.trim().trim_matches('.').to_ascii_uppercase());
+                            .map(|v| crate::step_slot::without_comments(&v).trim_matches('.').to_ascii_uppercase());
                         (Target::Existing(id), c, unit_type)
                     }
                     ValueUnit::Si { prefix, name } => {

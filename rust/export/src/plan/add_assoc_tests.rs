@@ -165,6 +165,45 @@ fn a_new_layer_set_mixes_new_and_existing_materials() {
 }
 
 #[test]
+fn commented_existing_units_are_accepted_and_split_token_units_are_refused() {
+    let schema = "IFC4";
+    let commented = String::from_utf8(associated_wall(schema))
+        .unwrap()
+        .replace(".PRESSUREUNIT.", "/* unit */.pressureunit.")
+        .replace(".LENGTHUNIT.", "/* unit */.lengthunit.");
+    assert!(commented.contains("/* unit */.pressureunit."));
+    assert!(commented.contains("/* unit */.lengthunit."));
+
+    let mut object = wall(1);
+    object.psets = vec![
+        set("Pset_Load", PsetKind::Property, vec![measure("Existing", "IfcPressureMeasure", 3.0, Some(ValueUnit::Existing(ObjectRef::Id(220))))]),
+        set("Qto_Load", PsetKind::Quantity, vec![measure("Length", "IfcLengthMeasure", 4.5, Some(ValueUnit::Existing(ObjectRef::Id(51))))]),
+    ];
+    let (out, report) = run(commented.as_bytes(), vec![add(object)]);
+    assert_valid(&out, &report, schema);
+    let qty_id = *ids_of_type(&out, "IFCQUANTITYLENGTH").last().unwrap();
+    assert_eq!(attr(&out, schema, qty_id, "Unit"), "#51");
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.lines().any(|line| line.contains("IFCPROPERTYSINGLEVALUE('Existing',") && line.ends_with(",#220);")));
+
+    // Mismatched measure against the commented pressure unit is still refused.
+    let mut wrong = wall(2);
+    wrong.psets = vec![set("Pset_Load", PsetKind::Property, vec![measure("Bad", "IfcLengthMeasure", 1.0, Some(ValueUnit::Existing(ObjectRef::Id(220))))])];
+    let reason = refused(commented.as_bytes(), wrong);
+    assert!(reason.contains("does not measure"), "{reason:?}");
+
+    // A comment splitting `.LENGTHUNIT.` is rejected rather than fused into a valid quantity unit.
+    let split = String::from_utf8(associated_wall(schema))
+        .unwrap()
+        .replace(".LENGTHUNIT.", ".LENGTH/* split */UNIT.");
+    assert!(split.contains(".LENGTH/* split */UNIT."));
+    let mut split_qty = wall(3);
+    split_qty.psets = vec![set("Qto_Load", PsetKind::Quantity, vec![measure("Length", "IfcLengthMeasure", 4.5, Some(ValueUnit::Existing(ObjectRef::Id(51))))])];
+    let reason = refused(split.as_bytes(), split_qty);
+    assert!(reason.contains("does not measure"), "{reason:?}");
+}
+
+#[test]
 fn values_carry_an_existing_or_a_new_unit_and_a_new_one_is_shared() {
     for schema in SCHEMAS {
         let source = associated_wall(schema);

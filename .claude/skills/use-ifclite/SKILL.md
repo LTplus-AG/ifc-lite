@@ -12,18 +12,22 @@ description: >-
 
 # Using ifc-lite
 
+<!-- skillunit:start skill-intro-json-stdout -->
 `ifc-lite` is a headless BIM toolkit for IFC files. It was built for LLM
 terminals: many commands accept `--json` (use `--format json` for tabular JSON from
 `export` or `schedule`), and **stdout is data, stderr is status**. Check each
 command's help for its output and exit codes. Prefer it over hand-parsing IFC text.
+<!-- skillunit:end skill-intro-json-stdout -->
 
 ## Start here (every session)
 
+<!-- skillunit:start skill-start-here -->
 ```bash
 ifc-lite --help            # all commands
 ifc-lite schema            # full SDK API as JSON (namespaces, methods, params) — read before writing eval/run code
 ifc-lite info model.ifc --json   # schema version, entity counts, storeys, top types
 ```
+<!-- skillunit:end skill-start-here -->
 
 If `ifc-lite` isn't installed, run via `npx @ifc-lite/cli <command>` or install
 with `npm install -g @ifc-lite/cli`.
@@ -70,19 +74,23 @@ ifc-lite validate model.ifc --json
 When no flag fits, drop into the full SDK. The `bim` object is the entire
 `@ifc-lite/sdk` surface (discover it with `ifc-lite schema`).
 
+<!-- skillunit:start skill-eval-run-examples -->
 ```bash
 ifc-lite eval model.ifc "bim.query().byType('IfcWall').count()"
 ifc-lite eval model.ifc "bim.storeys().map(s => s.name)"
 ifc-lite run analysis.js model.ifc           # a .js file with `bim` available globally
 ```
+<!-- skillunit:end skill-eval-run-examples -->
 
 `ifc-lite ask model.ifc "how many walls?"` maps plain-English questions to common
 recipes — handy for quick one-offs, but `eval` is more precise.
 
+<!-- skillunit:start skill-create-count-ref -->
 For the **command overview and the flags of the main commands** (the 29
 `create` element types, `export`, `schedule`, `ids`, `bsdd`, `lod`, `flow`,
 `view`/`analyze`), read [`cli-reference.md`](./cli-reference.md). For any other
 command, run `ifc-lite <command> --help`.
+<!-- skillunit:end skill-create-count-ref -->
 
 ## Rules that keep IFC output correct
 
@@ -91,9 +99,11 @@ These are non-negotiable when emitting IFC names or editing models:
 - **Exact IFC EXPRESS names, never aliases.** Types like `IfcWallStandardCase`,
   relationships like `IfcRelAggregates` (not `Aggregates`). Attributes in IFC
   PascalCase: `GlobalId`, `Name`, `Description`, `ObjectType`.
+<!-- skillunit:start skill-entity-type-rule -->
 - **STEP type names are stored UPPERCASE.** Don't hand-case them — query
   results already carry the resolved IFC type in `EntityData.type` (e.g.
   `entity.type === 'IfcWall'`), so read that instead of reconstructing it.
+<!-- skillunit:end skill-entity-type-rule -->
 - **Single vs federated models are both first-class.** When multiple files are
   merged/federated, IDs are namespaced; resolve through the federation registry
   rather than assuming `globalId === expressId`. (Single-model fallback: they're
@@ -108,16 +118,21 @@ These are non-negotiable when emitting IFC names or editing models:
 1. Pass `--json` on query/info/props/validate/diff (or `--format json` on `export`/`schedule`); pipe to `jq` for filtering.
 <!-- skillunit:end skill-json-tip -->
 2. Run `ifc-lite schema` before writing `eval`/`run` code.
+<!-- skillunit:start skill-query-count-all-tip -->
 3. Use `--count` for quick counts; `--all` to get full entity data in one call.
+<!-- skillunit:end skill-query-count-all-tip -->
 4. Use `create --from-json` (reads stdin) for programmatic generation.
 5. Don't loop calling per-entity extraction; fetch in bulk with `query --all`.
 
 ## Running as an MCP server (tool-calling agents)
 
+<!-- skillunit:start skill-mcp-overview -->
 For agents that speak the Model Context Protocol, `@ifc-lite/mcp` exposes the
 same capabilities as more than 100 typed tools (model/query/IDS/BCF/clash/
 export/viewer/mutation/storeys/layers/flow) plus pre-baked prompts.
+<!-- skillunit:end skill-mcp-overview -->
 
+<!-- skillunit:start skill-mcp-launch -->
 ```bash
 ifc-lite mcp ./model.ifc                 # stdio transport (default)
 ifc-lite mcp ./model.ifc --read-only     # hide all mutation tools
@@ -125,6 +140,7 @@ ifc-lite mcp ./arch.ifc ./struct.ifc     # several files, one session
 ifc-lite mcp --transport http --port 8765 --token <secret>
 # (equivalent standalone binary: ifc-lite-mcp …)
 ```
+<!-- skillunit:end skill-mcp-launch -->
 
 In Claude Code, the `ifc-lite` plugin from this repository runs the viewer bridge for you:
 

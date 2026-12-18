@@ -23,7 +23,7 @@ import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodec
 import { SceneSnapshotLifecycle } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
-import { copyMeshShell, materializeCompactMeshes } from '@ifc-lite/geometry/compact';
+import { materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import { flushQueuedMeshes } from './scene-flush.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
@@ -51,7 +51,6 @@ import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
-import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
 import {
@@ -63,7 +62,7 @@ import {
   setColdGeometryProviderIn,
   setGpuResidencyBudgetIn,
   setHostResidencyBudgetIn,
-  type SceneResidencyHost,
+  type SceneResidencyBridge,
 } from './scene-residency.js';
 import {
   applyInstancedOccurrenceOverride,
@@ -85,7 +84,7 @@ import { cloneOverrides, inheritedQuantization, type BatchQuantization } from '.
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
-import { BatchUseFrames, residentCpuBytes, selectEvictions, type ColdGeometryProvider } from './residency.js';
+import { BatchUseFrames, residentCpuBytes, type ColdGeometryProvider } from './residency.js';
 import { SubsetParentResidency } from './scene-subset-residency.js';
 import { releaseInstanceVertices } from './scene-model-translation.js';
 import { ModelTranslations, type ModelYaw } from './model-translation.js';
@@ -103,22 +102,7 @@ import {
 } from './partial-batch-cache.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { prepareInstancedRender } from './instanced-render.js';
-import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repartitionHydratedRecoveryBucket, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
-
-// The cold tier is prepared only for scenes with a persisted geometry provider.
-let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
-let loadingColdResidency: Promise<void> | undefined;
-function prepareColdResidency(): Promise<void> {
-  return loadingColdResidency ??= import('./scene-cold-residency.js').then(module => { coldResidency = module; })
-    .catch(error => {
-      loadingColdResidency = undefined;
-      console.warn('[Scene] cold residency could not be loaded:', error);
-    });
-}
-const coldResidencyDeps = {
-  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
-  latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
-};
+import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
 
 /**
  * One GPU-uploaded instanced template: unique geometry (slot-0 vertex + index
@@ -545,7 +529,7 @@ export class Scene {
   // meshData to rebuild from — that is phase 3b's evict-to-disk territory).
 
   /** Set (or clear) the GPU residency budget in bytes. */
-  setGpuResidencyBudget(bytes: number | null): void { setGpuResidencyBudgetIn(this.residencyHost(), bytes); }
+  setGpuResidencyBudget(bytes: number | null): void { setGpuResidencyBudgetIn(this, Scene.residencyBridge, bytes); }
 
   getGpuResidencyBudget(): number | null {
     return this.gpuBudgetBytes;
@@ -590,14 +574,14 @@ export class Scene {
    * Returns the number of batches restored.
    */
   processResidencyRestores(device: GPUDevice, pipeline: RenderPipeline, budgetMs: number = 6): number {
-    return processResidencyRestoresIn(this.residencyHost(), device, pipeline, budgetMs);
+    return processResidencyRestoresIn(this, Scene.residencyBridge, device, pipeline, budgetMs);
   }
 
   // ─── Cold tier (issue #1682 phase 3b) ──────────────────────────────────
 
   /** Wire the cold-storage source (v13 cache chunks). Null disables the tier. */
   setColdGeometryProvider(provider: ColdGeometryProvider | null): void {
-    setColdGeometryProviderIn(this.residencyHost(), provider);
+    setColdGeometryProviderIn(this, Scene.residencyBridge, provider);
   }
 
   /**
@@ -671,7 +655,7 @@ export class Scene {
   }
 
   /** Set (or clear) the HOST budget in bytes for bucket CPU geometry. */
-  setHostResidencyBudget(bytes: number | null): void { setHostResidencyBudgetIn(this.residencyHost(), bytes); }
+  setHostResidencyBudget(bytes: number | null): void { setHostResidencyBudgetIn(this, Scene.residencyBridge, bytes); }
 
   /** Notify caches when CPU geometry is discarded; return an unsubscribe handle. */
   onHostEviction(listener: () => void): () => void { this.hostEvictionListeners.add(listener); return () => { this.hostEvictionListeners.delete(listener); }; }
@@ -689,7 +673,7 @@ export class Scene {
     this.dirtyBuckets.add(key);
   }
 
-  private enforceHostBudget(): void { enforceHostBudgetIn(this.residencyHost()); }
+  private enforceHostBudget(): void { enforceHostBudgetIn(this, Scene.residencyBridge); }
 
   /**
    * Restore EVERY cold bucket to warm (used before the cold provider goes
@@ -698,7 +682,7 @@ export class Scene {
    * Resolves when all in-flight restores settle; failures are logged by the
    * per-bucket restore path and leave those buckets cold.
    */
-  async drainColdTier(): Promise<void> { return drainColdTierIn(this.residencyHost()); }
+  async drainColdTier(): Promise<void> { return drainColdTierIn(this, Scene.residencyBridge); }
 
   /** Synchronously rebuild the evicted bucket batches a one-shot capture render
    *  (IDS/clash/BCF snapshot) may reveal; see SubsetParentResidency.restoreAll. */
@@ -711,35 +695,21 @@ export class Scene {
    * evicts a batch drawn this frame — a visible set larger than the budget
    * renders correctly and stays over budget (warned once).
    */
-  enforceGpuBudget(): void { enforceGpuBudgetIn(this.residencyHost()); }
+  enforceGpuBudget(): void { enforceGpuBudgetIn(this, Scene.residencyBridge); }
 
-  private _residencyHost?: SceneResidencyHost;
-
-  private residencyHost(): SceneResidencyHost {
-    return (this._residencyHost ??= Scene.residencyHostFor(this));
-  }
-
-  private static residencyHostFor(owner: Scene): SceneResidencyHost {
-    return {
-      get gpuBudgetBytes() { return owner.gpuBudgetBytes; }, set gpuBudgetBytes(v) { owner.gpuBudgetBytes = v; },
-      get residencyFrame() { return owner.residencyFrame; }, set residencyFrame(v) { owner.residencyFrame = v; },
-      get residencyOverBudgetWarned() { return owner.residencyOverBudgetWarned; }, set residencyOverBudgetWarned(v) { owner.residencyOverBudgetWarned = v; },
-      get coldProvider() { return owner.coldProvider; }, set coldProvider(v) { owner.coldProvider = v; },
-      get hostBudgetBytes() { return owner.hostBudgetBytes; }, set hostBudgetBytes(v) { owner.hostBudgetBytes = v; },
-      get hostEnforceCountdown() { return owner.hostEnforceCountdown; }, set hostEnforceCountdown(v) { owner.hostEnforceCountdown = v; },
-      get lastDrawnFrame() { return owner.lastDrawnFrame; }, get buckets() { return owner.buckets; },
-      get coldBuckets() { return owner.coldBuckets; }, get dirtyBuckets() { return owner.dirtyBuckets; },
-      get residencyRestoreQueue() { return owner.residencyRestoreQueue; }, get subsetResidency() { return owner.subsetResidency; },
-      get coldRestoresInFlight() { return owner.coldRestoresInFlight; }, get hostBudgetWarning() { return owner.hostBudgetWarning; },
-      get geometryReleased() { return owner.geometryReleased; }, get ephemeralStreamingMode() { return owner.ephemeralStreamingMode; },
-      get streamingFragments() { return owner.streamingFragments; }, get finalizeInProgress() { return owner.finalizeInProgress; },
-      get appearanceController() { return owner.appearanceController; }, get modelTranslations() { return owner.modelTranslations; },
-      coldHost: owner, coldResidencyDeps,
-      getColdResidency: () => coldResidency,
-      prepareColdResidency,
-      enforceHostBudget: () => owner.enforceHostBudget(),
-    };
-  }
+  private static readonly residencyBridge: SceneResidencyBridge = {
+    getResidencyOverBudgetWarned: (s) => s.residencyOverBudgetWarned,
+    setResidencyOverBudgetWarned: (s, v) => { s.residencyOverBudgetWarned = v; },
+    getColdProvider: (s) => s.coldProvider,
+    setColdProvider: (s, p) => { s.coldProvider = p; },
+    getHostBudgetBytes: (s) => s.hostBudgetBytes,
+    setHostBudgetBytes: (s, b) => { s.hostBudgetBytes = b; },
+    decrementHostEnforceCountdown: (s) => --s.hostEnforceCountdown,
+    resetHostEnforceCountdown: (s, frames) => { s.hostEnforceCountdown = frames; },
+    coldRestoresInFlight: (s) => s.coldRestoresInFlight,
+    hostBudgetWarning: (s) => s.hostBudgetWarning,
+    enforceHostBudget: (s) => { s.enforceHostBudget(); },
+  };
 
   /** Rebuild now, within a per-frame cap, an evicted parent whose subset was on screen last frame (#9050). */
   restoreSubsetParentNow(batch: BatchedMesh, device: GPUDevice, pipeline: RenderPipeline): BatchedMesh | null { return this.subsetResidency.restoreParentNow(batch, device, pipeline); }

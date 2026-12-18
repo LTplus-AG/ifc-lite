@@ -1,11 +1,11 @@
 --- a/packages/renderer/src/scene-residency.ts
 +++ b/packages/renderer/src/scene-residency.ts
-@@ -232,7 +232,7 @@
+@@ -225,7 +225,7 @@
      const batch = bucket?.batchedMesh;
      if (!bucket || !batch || batch.gpuResident === false) continue;
      destroyGpuResources(batch);
 -    batch.gpuResident = true;
 +    batch.gpuResident = false;
      evictedBytes += residentBatchBytes(batch);
-     host.subsetResidency.noteEvicted(batch);
+     scene.subsetResidency.noteEvicted(batch);
    }

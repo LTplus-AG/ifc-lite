@@ -100,6 +100,16 @@ describe('Scene GPU and host residency extraction (#13378)', () => {
     const restoredBlue = scene.buckets.get(bBlue.colorKey)?.batchedMesh;
     assert.ok(restoredBlue);
     assert.notEqual(restoredBlue.gpuResident, false);
+
+    // Live reads of streamingFragments / geometryReleased block eviction even after earlier enforcement.
+    for (let i = 0; i < 35; i++) scene.beginResidencyFrame();
+    scene.streamingFragments = [restoredBlue];
+    scene.enforceGpuBudget();
+    assert.notEqual(restoredBlue.gpuResident, false, 'in-flight streamingFragments must pause eviction');
+    scene.streamingFragments = [];
+    scene.geometryReleased = true;
+    scene.enforceGpuBudget();
+    assert.notEqual(restoredBlue.gpuResident, false, 'geometryReleased must pause eviction');
   });
 
   it('demotes evicted pristine warm buckets to cold under host budget, skips dirty buckets, and restores on drainColdTier', async () => {

@@ -190,7 +190,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="detection" className="mt-1">
+        <Tabs defaultValue="detection" className="mt-1 min-w-0">
           <TabsList className="grid w-full grid-cols-2">
             {/* ui/tabs TabsTrigger ships no active styling — add it per-usage,
                 matching KeyboardShortcutsDialog / ByokKeyModal, so the active tab

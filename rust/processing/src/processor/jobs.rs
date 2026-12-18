@@ -339,7 +339,7 @@ pub(super) fn build_color_updates_for_jobs(
             }
             continue;
         }
-        let Ok(entity) = decoder.decode_at(job.start, job.end) else {
+        let Ok(entity) = decoder.decode_at_uncached(job.start, job.end) else {
             continue;
         };
         let Some(product_definition_shape_id) = entity.get_ref(slot::IfcProduct::REPRESENTATION.index()) else {

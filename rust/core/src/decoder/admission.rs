@@ -9,6 +9,45 @@ use crate::error::{Error, Result};
 use crate::schema_gen::{AttributeValue, DecodedEntity};
 
 impl EntityDecoder<'_> {
+    #[cold]
+    #[inline(never)]
+    fn refuse_record_in(
+        refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+        id: u32,
+    ) -> Error {
+        refused_records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id);
+        Error::UnrepresentableReal(id)
+    }
+
+    /// Standalone token admission borrowing only `strict_reals` and
+    /// `refused_records`, so callers can hold a `HashMap::entry` on `self.cache`
+    /// across admission without a second hash probe.
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn admit_tokens(
+        strict_reals: bool,
+        refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+        id: u32,
+        ifc_type: crate::IfcType,
+        tokens: &[crate::parser::Token<'_>],
+    ) -> Result<(DecodedEntity, bool)> {
+        let mut unrepresentable = false;
+        let attributes = tokens
+            .iter()
+            .map(|token| AttributeValue::from_token_noting(token, &mut unrepresentable))
+            .collect();
+        if unrepresentable
+            && strict_reals
+            && !ifc_type.is_subtype_of(crate::IfcType::IfcObjectDefinition)
+        {
+            return Err(Self::refuse_record_in(refused_records, id));
+        }
+        Ok((DecodedEntity::new(id, ifc_type, attributes), unrepresentable))
+    }
+
     /// Convert a parsed record's tokens and apply input admission (#7678):
     /// a strict decoder refuses a record holding a
     /// [`crate::parser::Token::UnrepresentableReal`]. Returns whether it held
@@ -23,18 +62,7 @@ impl EntityDecoder<'_> {
     pub(super) fn admit(
         &self, id: u32, ifc_type: crate::IfcType, tokens: &[crate::parser::Token<'_>],
     ) -> Result<(DecodedEntity, bool)> {
-        let mut unrepresentable = false;
-        let attributes = tokens
-            .iter()
-            .map(|token| AttributeValue::from_token_noting(token, &mut unrepresentable))
-            .collect();
-        if unrepresentable
-            && self.strict_reals
-            && !ifc_type.is_subtype_of(crate::IfcType::IfcObjectDefinition)
-        {
-            return Err(self.refuse_record(id));
-        }
-        Ok((DecodedEntity::new(id, ifc_type, attributes), unrepresentable))
+        Self::admit_tokens(self.strict_reals, &self.refused_records, id, ifc_type, tokens)
     }
 
     /// Refuse geometry input (#7678): a geometry decoder (the native
@@ -86,8 +114,7 @@ impl EntityDecoder<'_> {
     /// refusal reaches the refused-element counter like a decode refusal.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn refuse_record(&self, id: u32) -> Error {
-        self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
-        Error::UnrepresentableReal(id)
+        Self::refuse_record_in(&self.refused_records, id)
     }
 
     /// Distinct input-admission refusals since the last diagnostic drain:

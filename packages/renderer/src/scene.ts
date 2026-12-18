@@ -22,7 +22,6 @@ import type { CompactSceneStats, SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
 import { copyMeshShell, materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
-import { flushQueuedMeshes } from './scene-flush.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
 import { KeyedInstancing } from './scene-keyed-instancing.js';
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
@@ -45,7 +44,7 @@ import { BATCH_CONSTANTS } from './constants.js';
 import type { BoundingBox, RaycastHit } from './scene-raycaster.js';
 import type { RectangleRteFrame } from './scene-rect-select.js';
 import { raycastScene, selectSceneRect } from './scene-selection.js';
-import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
+import { splitMeshDataForBufferLimit, cachedWorldAabb, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
@@ -81,7 +80,12 @@ import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { bucketModelIndex, forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
 import { finalizeStreamingAsync as finalizeStreamingAsyncIn, finalizeStreamingInner } from './scene-finalize.js';
-import { StreamingFragmentPieces, groupStreamingPieces } from './scene-fragment-pieces.js';
+import { StreamingFragmentPieces } from './scene-fragment-pieces.js';
+import {
+  createStreamingFragmentsInScene, flushPendingInScene, getAllMeshDataExpressIdsInScene,
+  getEntityBoundingBoxInScene, getSceneBounds, queueMeshesInScene,
+  type SceneQueueAndBoundsBridge,
+} from './scene-queue-and-bounds.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import {
   dropAllPartialCaches as dropAllPartialCachesIn,
@@ -1897,16 +1901,16 @@ export class Scene {
    * The animation loop calls flushPending() each frame to drain the queue.
    */
   queueMeshes(meshes: MeshData[]): void {
-    this.triangleCounts.noteSources(meshes, true); this.geometryChanges.changed();
-    meshes = this.compactPages()?.take(meshes) ?? materializeCompactMeshes(meshes);
-    for (let i = 0; i < meshes.length; i++) {
-      const fragments = this.splitMeshForStreaming(meshes[i]);
-      for (let j = 0; j < fragments.length; j++) {
-        this.snapshots.notePiece(fragments[j], meshes[i]);
-        this.meshQueue.push(fragments[j]);
-      }
-    }
+    queueMeshesInScene(this, Scene.queueAndBoundsBridge, meshes);
   }
+
+  private static readonly queueAndBoundsBridge: SceneQueueAndBoundsBridge = {
+    markGeometryChanged: (s) => { s.geometryChanges.changed(); },
+    splitMeshDataForBufferLimit: (s, meshDataArray, maxBufferSize) => s.splitMeshDataForBufferLimit(meshDataArray, maxBufferSize),
+    sharedFrame: (s, modelIndex, meshes) => s.sharedFrame(modelIndex, meshes),
+    gpuBatches: (s) => s.gpuBatches,
+    maxIndicesPerAppend: () => Scene.STREAMING_FRAGMENT_MAX_INDICES,
+  };
 
   /** True if the mesh queue has pending work. */
   hasQueuedMeshes(): boolean {
@@ -1967,16 +1971,7 @@ export class Scene {
    * @returns true if any meshes were processed (caller should render)
    */
   flushPending(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 12, trace?: LoadTrace, deterministicUploads = false): boolean {
-    const compacted = this.compact?.drain(device, pipeline, budgetMs) ?? false;
-    if (compacted && !this.snapshots.hydrating && this.compact && !this.compact.unsettled) this.snapshots.clearAdoptedCompactBatches();
-    const result = flushQueuedMeshes(this.meshQueue, this.meshQueueReadIndex, (chunk, nextReadIndex) => {
-      this.meshQueueReadIndex = nextReadIndex;
-      this.appendToBatches(chunk, device, pipeline, true, true);
-      this.triangleCounts.uploaded(chunk);
-    }, { budgetMs, trace, deterministicUploads, maxIndicesPerAppend: Scene.STREAMING_FRAGMENT_MAX_INDICES });
-    this.meshQueue = result.queue;
-    this.meshQueueReadIndex = result.readIndex;
-    return result.processed > 0 || compacted;
+    return flushPendingInScene(this, Scene.queueAndBoundsBridge, device, pipeline, budgetMs, trace, deterministicUploads);
   }
 
   /**
@@ -1985,30 +1980,7 @@ export class Scene {
    * rendering, but tracked separately for cleanup in finalizeStreaming().
    */
   private createStreamingFragments(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline): void {
-    if (meshDataArray.length === 0) return;
-    const { groups, sourceOf } = groupStreamingPieces(meshDataArray,
-      (meshData) => this.meshDataBucket.get(meshData)?.key ?? this.bucketBaseKey(meshData),
-      (meshData) => this.splitMeshForStreaming(meshData));
-
-    // Create one fragment batch per color group (with buffer limit splitting)
-    for (const [key, group] of groups) {
-      const chunks = this.splitMeshDataForBufferLimit(group, this.cachedMaxBufferSize);
-      for (const chunk of chunks) {
-        const color = chunk[0].color;
-        // The model's shared frame once it exists (the finalize rebuild draws in it,
-        // so its batch can be assembled from these bytes), else the bucket's own.
-        const modelIndex = chunk[0].modelIndex ?? 0;
-        const fragment = this.createBatchedMesh(
-          chunk, color, device, pipeline, undefined, undefined,
-          this.sharedFrame(modelIndex, chunk) ?? this.buckets.get(key)?.frameOrigin, key,
-        );
-        this.batchedMeshes.push(fragment);
-        this.streamingFragments.push(fragment); this.bumpPickGeometryRevision();
-        // Ephemeral mode registers no meshes to filter, and keeps no geometry alive.
-        if (!this.ephemeralStreamingMode) this.fragmentPieces.record(fragment, chunk, sourceOf);
-        if (!this.ephemeralStreamingMode && !chunk.some((piece) => sourceOf.has(piece))) this.streamWork.record(fragment, chunk);
-      }
-    }
+    createStreamingFragmentsInScene(this, Scene.queueAndBoundsBridge, meshDataArray, device, pipeline);
   }
 
   splitMeshForStreaming(meshData: MeshData): MeshData[] {
@@ -3279,24 +3251,17 @@ export class Scene {
 
   /** Calculate bounding box from actual mesh vertex data (and opt-in GPU batches). */
   getBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
-    const base = this.geometryReleased ? unionOfBoxes(this.boundingBoxes.values()) : worldAabbOfPieceLists(this.meshDataMap.values());
-    return this.gpuBatches.unionSceneBounds(base);
+    return getSceneBounds(this, Scene.queueAndBoundsBridge);
   }
 
   /** Get all expressIds that have mesh data (cached bounding boxes after geometry release). */
   getAllMeshDataExpressIds(): number[] {
-    if (this.geometryReleased && !this.gpuBatches.hasBatches()) return Array.from(this.boundingBoxes.keys());
-    const ids = new Set<number>(this.geometryReleased ? this.boundingBoxes.keys() : this.meshDataMap.keys());
-    if (!this.geometryReleased) for (const eid of this.getInstancedEntityIds()) ids.add(eid);
-    this.gpuBatches.appendExpressIds(ids);
-    return Array.from(ids);
+    return getAllMeshDataExpressIdsInScene(this, Scene.queueAndBoundsBridge);
   }
 
   /** Get or compute world-space bounding box for an entity (unioned with GPU-tessellated bounds). */
   getEntityBoundingBox(expressId: number): BoundingBox | null {
-    const cpu = this.instanceSuppression.has(expressId) && !this.meshDataMap.has(expressId)
-      ? null : cachedWorldAabb(expressId, this.meshDataMap.get(expressId), this.boundingBoxes);
-    return this.gpuBatches.mergeEntityBounds(expressId, cpu);
+    return getEntityBoundingBoxInScene(this, Scene.queueAndBoundsBridge, expressId);
   }
 
   /**

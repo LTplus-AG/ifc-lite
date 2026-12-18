@@ -223,6 +223,17 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     }), 2);
     scene.rebuildPendingBatches(device, pipeline);
     assert.equal(scene.getBatchedMeshes()[0]?.bounds?.min[0], 22);
+
+    // Late spatialChunking enable + replaced meshDataBucket + late instancedDevice stay live.
+    const liveScene = new Scene();
+    liveScene.appendToBatches([makeMesh(90, [1, 0, 1, 2, 0, 1, 1, 1, 1])], device, pipeline);
+    assert.equal(liveScene.translateMeshesForEntity(90, [1, 0, 0]), true);
+    liveScene.setSpatialChunking({ cellSize: 10 });
+    const k0 = liveScene.meshDataBucket.get(liveScene.meshDataMap.get(90)![0]!)!.key;
+    assert.equal(liveScene.translateMeshesForEntity(90, [25, 0, 0]), true);
+    assert.notEqual(liveScene.meshDataBucket.get(liveScene.meshDataMap.get(90)![0]!)!.key, k0);
+    liveScene.meshDataBucket = new Map();
+    assert.equal(liveScene.removeMeshesForEntity(90), true);
   });
 
   it('preserves Scene subclass override polymorphism across bulk and single-entity dispatch', () => {

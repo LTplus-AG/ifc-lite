@@ -1,6 +1,6 @@
 --- a/packages/renderer/src/scene-entity-transforms.ts
 +++ b/packages/renderer/src/scene-entity-transforms.ts
-@@ -294,7 +294,7 @@
+@@ -245,7 +245,7 @@
      // Skip a genuinely shared color-merged mesh (see translateFlatMeshesForEntity).
      if (hostsOtherEntities(meshData.expressId === expressId ? meshData : { expressId, entityIds: meshData.entityIds })) continue;
      // Fold the per-element local-frame origin into the pivot (world = origin + pos).

@@ -1,6 +1,6 @@
 --- a/packages/renderer/src/scene-entity-removal.ts
 +++ b/packages/renderer/src/scene-entity-removal.ts
-@@ -143,7 +143,7 @@
+@@ -112,7 +112,7 @@
          // `resolveActiveBucket` may force unnecessary splits on
          // subsequent inserts.
          const bytes = meshData.positions.byteLength + meshData.normals.byteLength;

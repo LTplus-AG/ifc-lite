@@ -6,8 +6,8 @@
  * Scene graph and mesh management
  */
 
-import { evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn, type SceneEntityRemovalHost } from './scene-entity-removal.js';
-import { recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, translateInstancedEntityIn, translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformHost } from './scene-entity-transforms.js';
+import { evictHighlightMeshesIn, removeInstancedEntityIn, removeMeshesForEntitiesIn, removeMeshesForEntityIn, type SceneEntityRemovalBridge } from './scene-entity-removal.js';
+import { recomputeInstancedBoundsIn, rotateMeshesForEntitiesIn, rotateMeshesForEntityIn, translateInstancedEntityIn, translateMeshesForEntitiesIn, translateMeshesForEntityIn, type SceneEntityTransformBridge } from './scene-entity-transforms.js';
 import { setModelRotationIn, setModelTranslationIn } from './scene-model-placement.js';
 import { unionEntityWorldBounds } from './released-entity-bounds.js';
 import type { ReleasedMembershipHooks } from './released-template-membership.js';
@@ -1318,11 +1318,11 @@ export class Scene {
    *     the IFC tombstone just means we ignore it for queries.
    */
   removeMeshesForEntity(expressId: number): boolean {
-    return removeMeshesForEntityIn(this.entityRemovalHost(), expressId);
+    return removeMeshesForEntityIn(this, Scene.entityRemovalBridge, expressId);
   }
 
   private removeInstancedEntity(expressId: number): boolean {
-    return removeInstancedEntityIn(this.entityRemovalHost(), expressId);
+    return removeInstancedEntityIn(this, Scene.entityRemovalBridge, expressId);
   }
 
   /**
@@ -1332,7 +1332,7 @@ export class Scene {
    * dedicated mesh removed.
    */
   removeMeshesForEntities(expressIds: Iterable<number>): number {
-    return removeMeshesForEntitiesIn(this.entityRemovalHost(), expressIds);
+    return removeMeshesForEntitiesIn(this, expressIds);
   }
 
   /**
@@ -1357,7 +1357,7 @@ export class Scene {
    * to a full reload if needed.
    */
   translateMeshesForEntity(expressId: number, delta: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return translateMeshesForEntityIn(this.entityTransformHost(), expressId, delta, beforeWrite);
+    return translateMeshesForEntityIn(this, Scene.entityTransformBridge, expressId, delta, beforeWrite);
   }
 
   /**
@@ -1378,14 +1378,14 @@ export class Scene {
    * a non-instanced id or a zero delta.
    */
   translateInstancedEntity(expressId: number, delta: [number, number, number]): boolean {
-    return translateInstancedEntityIn(this.entityTransformHost(), expressId, delta);
+    return translateInstancedEntityIn(this, expressId, delta);
   }
 
   /** Re-upload moved templates' records and anchors into the GPU pool (radii are rigid-invariant). */
   refreshPoolTemplates(slots: Iterable<number>): void { this.instancePool.refresh(slots, this.instancedTemplateCpu); }
 
   private recomputeInstancedBounds(expressId: number): void {
-    recomputeInstancedBoundsIn(this.entityTransformHost(), expressId);
+    recomputeInstancedBoundsIn(this, expressId);
   }
 
   /** Drop the per-entity selection-highlight meshes for `expressId` (frozen
@@ -1401,7 +1401,7 @@ export class Scene {
   /** Absolute workspace translation, renderer Y-up metres (#4226). */
   getModelTranslation(modelIndex: number) { return this.modelTranslations.get(modelIndex); }
   setModelTranslation(modelIndex: number, translation: readonly [number, number, number]): boolean {
-    return setModelTranslationIn(this.entityTransformHost(), modelIndex, translation);
+    return setModelTranslationIn(this, Scene.entityTransformBridge, modelIndex, translation);
   }
 
   /** Absolute workspace yaw, renderer Y-up radians about the render-frame
@@ -1410,12 +1410,12 @@ export class Scene {
    *  is rotated by the viewer's bake, not here. */
   getModelRotation(modelIndex: number): ModelYaw | null { return this.modelTranslations.getYaw(modelIndex); }
   setModelRotation(modelIndex: number, angle: number, pivot: readonly [number, number, number]): boolean {
-    return setModelRotationIn(this.entityTransformHost(), modelIndex, angle, pivot);
+    return setModelRotationIn(this, Scene.entityTransformBridge, modelIndex, angle, pivot);
   }
 
   /** Bulk variant of `translateMeshesForEntity`. */
   translateMeshesForEntities(updates: Map<number, [number, number, number]>, beforeWrite?: (mesh: MeshData) => void): number {
-    return translateMeshesForEntitiesIn(this.entityTransformHost(), updates, beforeWrite);
+    return translateMeshesForEntitiesIn(this, updates, beforeWrite);
   }
 
   /**
@@ -1434,73 +1434,27 @@ export class Scene {
    * Returns true when a mesh was modified.
    */
   rotateMeshesForEntity(expressId: number, angleRad: number, pivot: [number, number, number], beforeWrite?: (mesh: MeshData) => void): boolean {
-    return rotateMeshesForEntityIn(this.entityTransformHost(), expressId, angleRad, pivot, beforeWrite);
+    return rotateMeshesForEntityIn(this, Scene.entityTransformBridge, expressId, angleRad, pivot, beforeWrite);
   }
 
   /** Bulk variant of `rotateMeshesForEntity`. */
   rotateMeshesForEntities(updates: Map<number, { angle: number; pivot: [number, number, number] }>, beforeWrite?: (mesh: MeshData) => void): number {
-    return rotateMeshesForEntitiesIn(this.entityTransformHost(), updates, beforeWrite);
+    return rotateMeshesForEntitiesIn(this, updates, beforeWrite);
   }
 
-  private _entityRemovalHost?: SceneEntityRemovalHost;
-  private _entityTransformHost?: SceneEntityTransformHost;
+  private static readonly entityRemovalBridge: SceneEntityRemovalBridge = {
+    tombstonedTemplates: (s) => s.tombstonedTemplates,
+    onGeometryChanged: (s) => { s.geometryChanges.changed(); },
+    markBucketDirty: (s, key) => { s.markBucketDirty(key); },
+    bumpInstancedEntityRevision: (s) => { s.instancedEntityRevision++; },
+    removeGpuEntity: (s, expressId) => s.removeGpuEntity(expressId),
+    bumpTemplateSelectedCount: (s, expressId, delta) => { s.bumpTemplateSelectedCount(expressId, delta); },
+  };
 
-  private entityRemovalHost(): SceneEntityRemovalHost {
-    return (this._entityRemovalHost ??= Scene.removalHostFor(this));
-  }
-
-  private static removalHostFor(owner: Scene): SceneEntityRemovalHost {
-    return {
-      get compact() { return owner.compact; }, get triangleCounts() { return owner.triangleCounts; },
-      get appearanceController() { return owner.appearanceController; }, get modelTranslations() { return owner.modelTranslations; },
-      get meshDataMap() { return owner.meshDataMap; }, get boundingBoxes() { return owner.boundingBoxes; },
-      get meshDataBucket() { return owner.meshDataBucket; }, get texturedMeshes() { return owner.texturedMeshes; },
-      get pendingBatchKeys() { return owner.pendingBatchKeys; }, get instancedEntityMap() { return owner.instancedEntityMap; },
-      get instancedDevice() { return owner.instancedDevice; }, get instanceSuppression() { return owner.instanceSuppression; },
-      get instancedHidden() { return owner.instancedHidden; }, get instancedTemplateCpu() { return owner.instancedTemplateCpu; },
-      get tombstonedTemplates() { return owner.tombstonedTemplates; }, get instancedSelected() { return owner.instancedSelected; },
-      get instancePool() { return owner.instancePool; }, get instancedOverridden() { return owner.instancedOverridden; },
-      onGeometryChanged: () => owner.geometryChanges.changed(), markBucketDirty: (key) => owner.markBucketDirty(key),
-      bumpPickGeometryRevision: () => owner.bumpPickGeometryRevision(), bumpInstancedEntityRevision: () => { owner.instancedEntityRevision++; },
-      releaseTexturedMeshTexture: (mesh) => owner.releaseTexturedMeshTexture(mesh), removeGpuEntity: (id) => owner.removeGpuEntity(id),
-      writeInstanceFlags: (device, id, selected, hidden) => owner.writeInstanceFlags(device, id, selected, hidden),
-      bumpTemplateSelectedCount: (id, delta) => owner.bumpTemplateSelectedCount(id, delta),
-      evictHighlightMeshes: (id, hydratedOnly) => owner.evictHighlightMeshes(id, hydratedOnly),
-      removeMeshesForEntity: (id) => owner.removeMeshesForEntity(id),
-    };
-  }
-
-  private entityTransformHost(): SceneEntityTransformHost {
-    return (this._entityTransformHost ??= Scene.transformHostFor(this));
-  }
-
-  private static transformHostFor(owner: Scene): SceneEntityTransformHost {
-    return {
-      get compact() { return owner.compact; }, get appearanceController() { return owner.appearanceController; },
-      get gpuBatches() { return owner.gpuBatches; }, get modelTranslations() { return owner.modelTranslations; },
-      get meshDataBucket() { return owner.meshDataBucket; }, get spatialChunking() { return owner.spatialChunking; },
-      get buckets() { return owner.buckets; }, get streamWork() { return owner.streamWork; },
-      get meshDataMap() { return owner.meshDataMap; }, get texturedDevice() { return owner.texturedDevice; },
-      get texturedMeshes() { return owner.texturedMeshes; }, get boundingBoxes() { return owner.boundingBoxes; },
-      get pendingBatchKeys() { return owner.pendingBatchKeys; }, get instancedEntityMap() { return owner.instancedEntityMap; },
-      get instancedDevice() { return owner.instancedDevice; }, get instancedTemplateCpu() { return owner.instancedTemplateCpu; },
-      get instancedTemplates() { return owner.instancedTemplates; }, get instancePool() { return owner.instancePool; },
-      get instanceSuppression() { return owner.instanceSuppression; }, get finalizeInProgress() { return owner.finalizeInProgress; },
-      get batchedMeshes() { return owner.batchedMeshes; }, get snapshots() { return owner.snapshots; },
-      get meshes() { return owner.meshes; },
-      markBucketDirty: (key) => owner.markBucketDirty(key), bucketBaseKey: (meshData) => owner.bucketBaseKey(meshData),
-      baseColorKey: (key) => owner.baseColorKey(key), resolveActiveBucket: (baseKey, meshData) => owner.resolveActiveBucket(baseKey, meshData),
-      bumpPickGeometryRevision: () => owner.bumpPickGeometryRevision(),
-      evictHighlightMeshes: (id, hydratedOnly) => owner.evictHighlightMeshes(id, hydratedOnly),
-      dropAllPartialCaches: () => owner.dropAllPartialCaches(), refreshPoolTemplates: (slots) => owner.refreshPoolTemplates(slots),
-      sealKeyedInstancing: (modelIndex) => owner.keyedInstancing.seal(owner, modelIndex),
-      translateInstancedEntity: (id, delta) => owner.translateInstancedEntity(id, delta),
-      translateMeshesForEntity: (id, delta, beforeWrite) => owner.translateMeshesForEntity(id, delta, beforeWrite),
-      rotateMeshesForEntity: (id, angle, pivot, beforeWrite) => owner.rotateMeshesForEntity(id, angle, pivot, beforeWrite),
-      unionInstancedWorldAabb: (id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ) =>
-        owner.unionInstancedWorldAabb(id, dv, offset, anchors, minX, minY, minZ, maxX, maxY, maxZ),
-    };
-  }
+  private static readonly entityTransformBridge: SceneEntityTransformBridge = {
+    gpuBatches: (s) => s.gpuBatches,
+    markBucketDirty: (s, key) => { s.markBucketDirty(key); },
+  };
 
   // ─── Mesh command queue ──────────────────────────────────────────────
 

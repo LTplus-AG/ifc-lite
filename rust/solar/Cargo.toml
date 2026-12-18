@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+earcutr = "0.5"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

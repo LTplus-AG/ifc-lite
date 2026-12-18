@@ -5,7 +5,8 @@
 //! Framing and source positions for the sparse tile prepass.
 
 use super::IfcAPI;
-use ifc_lite_core::{parser::skip_step_trivia, EntityScanner};
+use ifc_lite_core::parser::{header::close_paren, skip_step_trivia};
+use ifc_lite_core::EntityScanner;
 use ifc_lite_processing::prepass::PrepassSpans;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
@@ -20,6 +21,20 @@ fn marker(bytes: &[u8], start: usize, keyword: &[u8]) -> Option<usize> {
     }
     let semi = skip_step_trivia(bytes, end)?;
     (bytes.get(semi) == Some(&b';')).then_some(semi + 1)
+}
+
+/// Just past a section opener: `DATA;`, or the ed.3 `DATA('name',(schema));`
+/// form a parameterised or second, coalesced DATA section uses (CORE-9).
+fn data_marker(bytes: &[u8], start: usize) -> Option<usize> {
+    let end = start + 4;
+    if !bytes.get(start..end)?.eq_ignore_ascii_case(b"DATA") {
+        return None;
+    }
+    let mut next = skip_step_trivia(bytes, end)?;
+    if bytes.get(next) == Some(&b'(') {
+        next = skip_step_trivia(bytes, close_paren(bytes, next)? + 1)?;
+    }
+    (bytes.get(next) == Some(&b';')).then_some(next + 1)
 }
 
 type Record = (u32, usize, usize);
@@ -68,10 +83,13 @@ fn collect_records(
                 cursor = end;
             }
             _ => {
-                cursor = marker(chunk, cursor, b"DATA")
+                cursor = data_marker(chunk, cursor)
                     .or_else(|| marker(chunk, cursor, b"ENDSEC"))
                     .or_else(|| marker(chunk, cursor, b"END-ISO-10303-21"))
                     .ok_or(INCOMPLETE)?;
+                // Resume the scanner here, so a '#' quoted in a section
+                // name can never be taken for the next declaration.
+                scanner = EntityScanner::new_at(chunk, cursor);
             }
         }
     }

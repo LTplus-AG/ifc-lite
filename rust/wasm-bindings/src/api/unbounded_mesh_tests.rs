@@ -63,6 +63,27 @@ ENDSEC;
 END-ISO-10303-21;
 ";
 
+// #14048: a parameterised `DATA('name',(schema));` opener, at the start of a
+// slice or as a second section coalesced into it, is framing, not damage.
+// The '#9=' quoted in a section name must not be read as a declaration.
+#[test]
+fn sparse_install_accepts_parameterised_and_coalesced_data_sections() {
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 65_536);
+    let slice = b"DATA('IFC4',('IFC4'));\n#1=IFCCARTESIANPOINT((0.,0.,0.));\nENDSEC;\n\
+        DATA ( 'second #9=IFCWALL($);' , /* ed.3 */ ( 'IFC4' ) ) ;\n#2=IFCDIRECTION((0.,0.,1.));\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    assert_eq!(api.sparse_install_filtered_raw(slice, &[1, 2, 9], 4096), Ok(2));
+    let file = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA('IFC4');\n\
+        #3=IFCCARTESIANPOINT((1.,0.,0.));\nENDSEC;\nDATA('b',('IFC4'));\n\
+        #4=IFCDIRECTION((1.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;\n";
+    assert_eq!(api.sparse_install_filtered_raw(file, &[3, 4], 0), Ok(2));
+    // Still strict: an opener whose list never closes, or a stray keyword.
+    for bad in [&b"DATA('x';\n#5=IFCDIRECTION((0.,0.,1.));\n"[..], b"DATAX('x');\n#5=IFCDIRECTION((0.,0.,1.));\n"] {
+        assert!(api.sparse_install_filtered_raw(bad, &[5], 8192).is_err());
+    }
+}
+
 #[test]
 fn sparse_install_filtered_handles_unsorted_ids_and_missing_session() {
     let api = IfcAPI::new();

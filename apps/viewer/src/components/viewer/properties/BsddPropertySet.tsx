@@ -57,6 +57,7 @@ export function BsddPropertySet({
       {/* Pset header */}
       <PlainButton row
         className="flex items-center gap-1.5 p-2 hover:bg-accent overflow-hidden"
+        aria-expanded={isExpanded}
         onClick={onToggle}
       >
         {isExpanded ? (

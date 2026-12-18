@@ -117,7 +117,7 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
             onChange={(e) => { setValue(e.target.value); setError(null); }}
             onKeyDown={handleKeyDown}
             onBlur={save}
-            className="h-6 min-w-0 flex-1 border-overlay-accent/40 bg-card px-1.5 font-mono focus-visible:ring-overlay-accent aria-[invalid=true]:border-danger-border"
+            className="h-6 min-w-0 flex-1 border-overlay-accent/40 bg-card px-1.5 py-0 font-mono focus-visible:ring-overlay-accent aria-[invalid=true]:border-danger-border"
           />
           <IconButton
             label={t('properties.panel.saveAttributeLabel', { attrName })}

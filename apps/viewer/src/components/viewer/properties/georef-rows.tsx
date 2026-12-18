@@ -36,7 +36,7 @@ import { parseLocalizedRotationDegrees } from './georeference-angle';
 function ValueCell({ clickable, onClick, label, buttonRef, children }: { clickable: boolean | undefined; onClick: () => void; label: string; buttonRef: React.Ref<HTMLButtonElement>; children: React.ReactNode }) {
   const className = 'group/valuecell flex items-start gap-1 min-w-0 text-right';
   if (!clickable) return <div className={className}>{children}</div>;
-  return <PlainButton ref={buttonRef} aria-label={label} onClick={onClick} className={className}>{children}</PlainButton>;
+  return <PlainButton ref={buttonRef} aria-label={label} onClick={onClick} className={`${className} cursor-pointer`}>{children}</PlainButton>;
 }
 
 // ── Field-specific assistance data ─────────────────────────────────────

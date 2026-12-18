@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { cleanup, click, render, settle, type } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { AssemblyBadge } from './AssemblyBadge.js';
+import { BsddPropertySet } from './BsddPropertySet.js';
 import { BsddQuantityAdd } from './BsddQuantityAdd.js';
 import { GeorefCompleteRow } from './georef-complete-row.js';
 import { ProjectedCrsSection } from './georef-sections.js';
@@ -106,4 +107,16 @@ it('shows a raw STEP value it will not edit in the muted ink, and an editable on
   const open = token(true);
   assert.ok(!open.disabled);
   assert.ok(open.classList.contains('text-foreground'));
+});
+
+it('announces whether a bSDD property set is open', () => {
+  function BsddSet() {
+    const [open, setOpen] = useState(false);
+    return <BsddPropertySet psetName="Pset_WallCommon" props={[]} isExpanded={open} isAttrGroup={false} isQto={false}
+      existingSet={new Set()} addedKeys={new Set()} canEdit={false} onToggle={() => setOpen((was) => !was)} onAdd={() => {}} onAddAll={() => {}} />;
+  }
+  const header = render(<BsddSet />).querySelector('button')!;
+  assert.equal(header.getAttribute('aria-expanded'), 'false');
+  click(header);
+  assert.equal(header.getAttribute('aria-expanded'), 'true');
 });

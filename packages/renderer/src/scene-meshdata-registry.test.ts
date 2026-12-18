@@ -24,12 +24,14 @@ function makeMeshData(
 }
 
 function makeGpuMesh(expressId: number, opts: { hydrated?: boolean; modelIndex?: number; geometryItemId?: number } = {}) {
-  let destroyed = 0;
-  const buf = { destroy() { destroyed += 1; } } as unknown as GPUBuffer;
+  let vertexDestroyed = 0;
+  let indexDestroyed = 0;
+  const vertexBuffer = { destroy() { vertexDestroyed += 1; } } as unknown as GPUBuffer;
+  const indexBuffer = { destroy() { indexDestroyed += 1; } } as unknown as GPUBuffer;
   const mesh: Mesh = {
     expressId,
-    vertexBuffer: buf,
-    indexBuffer: buf,
+    vertexBuffer,
+    indexBuffer,
     indexCount: 3,
     transform: { m: new Float32Array(16) },
     color: [1, 1, 1, 1],
@@ -37,7 +39,7 @@ function makeGpuMesh(expressId: number, opts: { hydrated?: boolean; modelIndex?:
     modelIndex: opts.modelIndex,
     geometryItemId: opts.geometryItemId,
   };
-  return { mesh, getDestroyed: () => destroyed };
+  return { mesh, getDestroyed: () => ({ vertex: vertexDestroyed, index: indexDestroyed }) };
 }
 
 describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
@@ -71,7 +73,11 @@ describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
     scene.addMeshData(batch);
     assert.equal(scene.hasMeshData(50), true);
     assert.equal(scene.hasMeshData(51), true);
-    assert.equal(scene.getMeshData(51)?.indices.length, 3);
+    const extracted51 = scene.getMeshData(51);
+    assert.ok(extracted51);
+    assert.equal(extracted51.expressId, 51);
+    assert.equal(extracted51.indices.length, 3);
+    assert.deepEqual(Array.from(extracted51.positions), [2, 0, 0, 3, 0, 0, 2, 1, 0]);
 
     // Flat iteration deduplicates the shared color-merged batch.
     const flatVisited: MeshData[] = [];
@@ -105,10 +111,10 @@ describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
     assert.equal(overrideCalls, 1);
     assert.equal(removed, 2);
     assert.deepEqual(scene.meshes, [authored.mesh, keptItem.mesh]);
-    assert.equal(authored.getDestroyed(), 0);
-    assert.equal(keptItem.getDestroyed(), 0);
-    assert.ok(staleItem.getDestroyed() > 0);
-    assert.ok(otherModel.getDestroyed() > 0);
+    assert.deepEqual(authored.getDestroyed(), { vertex: 0, index: 0 });
+    assert.deepEqual(keptItem.getDestroyed(), { vertex: 0, index: 0 });
+    assert.deepEqual(staleItem.getDestroyed(), { vertex: 1, index: 1 });
+    assert.deepEqual(otherModel.getDestroyed(), { vertex: 1, index: 1 });
 
     // When nothing is removed, the meshes array identity stays untouched.
     const arrayRef = scene.meshes;

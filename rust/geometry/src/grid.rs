@@ -39,20 +39,29 @@ pub(crate) fn round_i32(x: f32) -> i32 {
 }
 
 /// [`round_i32`] for `f64` into `i64`: `x.round() as i64`, exact below 2^52.
+/// Also clears `exact` when `x` is NaN or `|x| >= 2^52`: there the key no
+/// longer names `x` alone (a huge value truncates, NaN keys to 0, ±∞
+/// saturates). The flag is written only on that cold branch, so a caller pays
+/// nothing for it on the hot path.
 #[inline(always)]
-pub(crate) fn round_i64(x: f64) -> i64 {
+pub(crate) fn round_i64_exact(x: f64, exact: &mut bool) -> i64 {
     let truncated = x as i64;
     if x.abs() < 4_503_599_627_370_496.0 {
         let fraction = x - truncated as f64;
         truncated + i64::from(fraction >= 0.5) - i64::from(fraction <= -0.5)
     } else {
+        *exact = false;
         truncated
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{round_i32, round_i64};
+    use super::{round_i32, round_i64_exact};
+
+    fn round_i64(x: f64) -> i64 {
+        round_i64_exact(x, &mut true)
+    }
 
     const EDGES_F32: [f32; 16] = [0.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.499_999_97, -0.499_999_97,
         8_388_607.5, -8_388_607.5, 8_388_608.0, 2.147_483_6e9, f32::MAX, f32::MIN_POSITIVE];
@@ -93,6 +102,22 @@ mod tests {
                 (state as i64 as f64) / (1u64 << (state % 40)) as f64 / 65_536.0
             };
             assert_eq!(round_i64(x), x.round() as i64, "{:#x}", x.to_bits());
+        }
+    }
+
+    /// The exact flag survives every in-range key and is cleared, with the
+    /// same key, by NaN, ±∞ and anything at or past 2^52.
+    #[test]
+    fn round_i64_exact_flags_only_the_inexact_branch_14048() {
+        for x in [0.0, -0.0, 2.5, -2.5, 4_503_599_627_370_495.5, -4_503_599_627_370_495.5] {
+            let mut exact = true;
+            assert_eq!(round_i64_exact(x, &mut exact), round_i64(x), "{x:e}");
+            assert!(exact, "{x:e}");
+        }
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4_503_599_627_370_496.0, -1.0e300] {
+            let mut exact = true;
+            assert_eq!(round_i64_exact(x, &mut exact), round_i64(x), "{x:e}");
+            assert!(!exact, "{x:e}");
         }
     }
 }

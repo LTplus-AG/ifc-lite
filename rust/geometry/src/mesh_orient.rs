@@ -110,7 +110,7 @@ pub struct OrientVerdict {
     /// edge) and has more than one triangle, so a lone needle or collapsed
     /// triangle is not a closed shell. False if there are no components at all
     /// — see [`Self::INDETERMINATE`] — and, with `all_orientable`, when a
-    /// referenced corner is NaN, infinite or off the weld grid.
+    /// referenced corner is NaN, infinite or too large to key exactly.
     pub all_closed: bool,
     /// EVERY connected component is orientable (consistent winding propagated
     /// without contradiction). Independent of `all_closed`: a Klein-bottle-like
@@ -201,7 +201,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     // is mutated.
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
     let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans } = &mut scratch;
-    let (tv, on_grid) = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
+    let (tv, exact_weld) = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
 
     // A triangle's welded corners, wound as `flipped` says.
     let corners = |t: usize, flipped: bool| {
@@ -320,7 +320,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
         }
     }
     verdict.flipped = any_flip;
-    verdict.withdraw_topology_unless(on_grid);
+    verdict.withdraw_topology_unless(exact_weld);
     // Field borrows have ended (NLL); hand the now-warm scratch back to this worker.
     ORIENT_SCRATCH.with(|c| *c.borrow_mut() = Some(scratch));
     verdict

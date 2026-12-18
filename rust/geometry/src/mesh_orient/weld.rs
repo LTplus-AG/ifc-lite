@@ -14,25 +14,20 @@ use rustc_hash::FxHashMap;
 pub(super) const WELD_SCALE: f64 = 1.0e5;
 
 /// A coordinate's weld-grid key: `(v * WELD_SCALE).round() as i64`, bit for
-/// bit, via `grid::round_i64` instead of a libm `round` call per coordinate.
+/// bit, via `grid::round_i64_exact` instead of a libm `round` call per
+/// coordinate. Clears `exact` for a NaN, infinite or huge (`>= 2^52` grid
+/// steps) coordinate: its key fuses it with unrelated vertices, so the welded
+/// topology says nothing about the mesh. The flag costs nothing on the hot path.
 #[inline(always)]
-fn grid_key(v: f32) -> i64 {
+fn grid_key(v: f32, exact: &mut bool) -> i64 {
     // Test builds count the coordinates quantised without libm.
     #[cfg(test)]
     super::tests::note_inline_round();
-    crate::grid::round_i64(v as f64 * WELD_SCALE)
-}
-
-/// Whether `v` keys exactly on the weld grid. A NaN coordinate keys to 0 and
-/// an infinite or huge one saturates, so either fuses with unrelated vertices
-/// and the welded topology says nothing about the mesh.
-#[inline(always)]
-fn on_grid(v: f32) -> bool {
-    (v as f64 * WELD_SCALE).abs() < i64::MAX as f64
+    crate::grid::round_i64_exact(v as f64 * WELD_SCALE, exact)
 }
 
 /// Map each triangle to its three welded vertex IDs in source winding, and
-/// report whether every referenced position keyed exactly (see [`on_grid`]).
+/// report whether every referenced position keyed exactly (see [`grid_key`]).
 /// The caller has checked all indices against the position buffer. The
 /// lookup borrows the index and corner buffers until winding is finalized.
 pub(super) fn triangle_vertices<'a>(
@@ -64,15 +59,17 @@ pub(super) fn triangle_vertices<'a>(
         corner.reserve(mesh.indices.len());
     }
     let q = grid_key;
-    let mut all_on_grid = true;
+    let mut exact = true;
     for &idx in &mesh.indices {
         if indexed && corner[idx as usize] != u32::MAX {
             continue;
         }
         let b = idx as usize * 3;
-        let p = [mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]];
-        all_on_grid &= p.iter().all(|&c| on_grid(c));
-        let key = (q(p[0]), q(p[1]), q(p[2]));
+        let key = (
+            q(mesh.positions[b], &mut exact),
+            q(mesh.positions[b + 1], &mut exact),
+            q(mesh.positions[b + 2], &mut exact),
+        );
         let vid = *vid_of.entry(key).or_insert_with(|| {
             let id = vpos.len() as u32;
             vpos.push([
@@ -101,5 +98,5 @@ pub(super) fn triangle_vertices<'a>(
             [corner[b], corner[b + 1], corner[b + 2]]
         }
     };
-    (lookup, all_on_grid)
+    (lookup, exact)
 }

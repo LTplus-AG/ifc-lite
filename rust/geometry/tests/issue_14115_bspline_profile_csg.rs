@@ -384,3 +384,18 @@ fn issue_14115_a_bspline_segment_reads_in_an_inner_loop() {
     );
     mesh_item(&data, 64).assert_volume(36.0 - CUTTER_AREA, ARC_TOL, "plate with a rounded hole");
 }
+
+#[test]
+fn issue_14115_a_dropped_cutter_referenced_twice_drops_twice_and_is_not_a_cycle() {
+    // Dropping a cutter unwinds its subtree's frames, including the exits
+    // that take its nodes back off the path; left on it, the second
+    // reference to the same cutter would read as a cycle and fail the item.
+    let data = format!(
+        "{HOST}{CUTTER}{BROKEN_CUTTER}#57=IFCBOOLEANRESULT(.DIFFERENCE.,#45,#56);\n#58=IFCCSGSOLID(#57);\n\
+#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#58);\n#47=IFCBOOLEANRESULT(.DIFFERENCE.,#46,#58);\n"
+    );
+    let meshed = mesh_item(&data, 47);
+    meshed.assert_volume(16.0, 1e-6, "host kept through both references");
+    // One record per dropped reference, and no cycle or EmptyOperand record.
+    assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into()); 2]);
+}

@@ -346,7 +346,7 @@ export class MutablePropertyView extends MutableOverlayState {
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
           if (retainHistory) draft.mutationHistory.push(mutation);
         },
-        (id, kind, name, guid, record) => detachSet(draft.overlayContext(), id, kind, name, guid, record),
+        (id, kind, name, guid, record) => detachSet(draft.overlayContext(), id, kind, name, guid, record, true),
       );
     });
   }

@@ -68,11 +68,25 @@ export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: s
   return { detachedGlobalIds: rows.map(row => row.globalId), ...(detachedRecords.length ? { detachedRecords } : {}) };
 }
 
+/** Older snapshots omit both fields. A malformed one must fail before a
+ * restore removes the live selectors. */
+export function checkDetachedFields({ detachedGlobalIds, detachedRecords }: { detachedGlobalIds?: unknown; detachedRecords?: unknown }): void {
+  if (detachedGlobalIds !== undefined && (!Array.isArray(detachedGlobalIds)
+    || detachedGlobalIds.some(globalId => typeof globalId !== 'string' || !globalId.trim()))) {
+    throw new TypeError('Invalid detached set GlobalIds.');
+  }
+  if (detachedRecords !== undefined && (!Array.isArray(detachedRecords) || detachedRecords.some(row => !Array.isArray(row)
+    || row.length !== 2 || typeof row[0] !== 'string' || recordId({ expressId: row[1] }) === undefined))) {
+    throw new TypeError('Invalid detached set records.');
+  }
+}
+
 export function restoreDetached(masks: DetachedSets, snapshot: SetOverlaySnapshot): void {
   const { entityId, kind, setName: name, detachedGlobalIds = [] } = snapshot;
+  checkDetachedFields(snapshot);
+  const records = new Map(snapshot.detachedRecords);
   const rows = masks.get(entityId) ?? new Map<string, DetachedSet>();
   for (const [key, row] of rows) if (row.kind === kind && row.name === name) rows.delete(key);
-  const records = new Map(snapshot.detachedRecords);
   for (const globalId of detachedGlobalIds) {
     const expressId = records.get(globalId);
     const row = { kind, name, globalId, ...(expressId !== undefined && { expressId }) };
@@ -121,7 +135,9 @@ export interface DetachContext {
 
 /** Keep name-based member edits intact for the remaining instances (#13829).
  * A replay can precede installation of the base extractor. */
-export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string | undefined, replayId?: number): Mutation {
+export function detachSet(
+  ctx: DetachContext, entityId: number, kind: Kind, name: string, globalId: string | undefined, replayId?: number, replay = false,
+): Mutation {
   if (typeof globalId !== 'string' || !globalId.trim()) throw new TypeError('A set GlobalId must be non-empty.');
   const created = kind === 'property' ? ctx.newPsets : ctx.newQsets;
   if (created.get(entityId)?.get(name)?.globalId === globalId) {
@@ -134,6 +150,10 @@ export function detachSet(ctx: DetachContext, entityId: number, kind: Kind, name
     // An unset predefined record may only be known to the name lookup.
     if (!matches.length || matches.some(set => 'predefined' in set && set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }
+  // An unmatched selector would later detach whichever set takes this
+  // GlobalId. Defer only when the extractor exposes no sets of this kind,
+  // as before installation or for type-owned quantities, or on replay.
+  if (!matches.length && source.length && !replay) throw new TypeError('No source set has this name and GlobalId.');
   const before = ctx.captureSetOverlay(kind, entityId, name);
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();
   const previous = rows.get(detachKey({ kind, name, globalId }));

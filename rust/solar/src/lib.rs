@@ -5,7 +5,11 @@
 pub mod buildings;
 pub mod exposure;
 pub mod grid;
+pub mod panels;
 pub mod schedule;
 pub mod terrain;
 pub mod types;
 pub mod weather;
+
+#[cfg(target_arch = "wasm32")]
+mod wasm;

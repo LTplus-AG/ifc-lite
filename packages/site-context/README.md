@@ -502,3 +502,35 @@ the host injects the existing Rust height-grid boundary and decoder version.
 This keeps geometry in Rust and avoids separate CLI/browser projection paths.
 Actual received terrain triangles may replace compatible complete terrain;
 partial, incompatible, hidden or removed alternatives preserve/restore baseline.
+
+## Dutch terrain and contextual surfaces
+
+Pass RD New (EPSG:28992) bounds as `[west, south, east, north]` in metres to
+`readAhnTerrain({ bounds })` and `readBgtContext({ bounds })`. Both expose
+an injectable `fetch` and cancellation signal.
+
+- AHN defaults to the pinned Amsterdam `M_25GN1` 0.5 m DTM COG. Supply
+  another pinned PDOK AHN4 `tile` with its bounds, revision, ETag, and byte length.
+  The adapter reads one tile per call at full resolution. Returned samples are
+  pixel-centred from the northwest, with rows running south, and heights in
+  metres NAP (EPSG:5709). The window can include a neighbouring pixel around
+  the requested bounds. Use the `nodata` mask before meshing or analysis.
+  Missing cells carry NaN and do not identify a water level or a cause.
+  The shared reader bounds range requests, bytes, samples, and decoded blocks.
+  Direct browser transport remains unqualified because PDOK does not expose
+  the pinning headers or allow `If-Match` in the observed CORS response. Use a
+  server-side read or inject a bounded same-origin relay that preserves the
+  exact 206 response, Content-Range, Content-Length, and ETag.
+- BGT returns active water, road, bridge, and tree features with their original
+  2D coordinates, rings, feature IDs, local IDs, and versions. Clip full rings
+  to the requested area as needed. Inspect `gaps` before using the returned
+  partial coverage. The rolling API does not guarantee a common revision
+  across pages. BGT elevations stay null. Canal levels and bridge deck heights
+  require independent input. Ground-level roads may drape over valid terrain
+  cells for display. Elevated roads and other bridge parts are footprints.
+  Tree points are symbols with unspecified heights and crown dimensions.
+
+The offline Amsterdam fixtures use the 200 m canal-block capture from the
+December 2026 spike. The terrain fixture is a lossless COG repack of the GDAL
+crop from `M_25GN1.tif`. The BGT fixture preserves the six captured OGC API
+pages. Dataset credits and rights are carried in the adapter results.

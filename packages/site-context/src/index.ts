@@ -54,6 +54,8 @@ export { planSwissContextAtSite } from './providers/swiss-plan.js';
 
 export { prepareBasemapContext } from './providers/basemap.js';
 export { fetchThreeDBagBuilding, THREE_D_BAG_AREA_ADAPTER_ID } from './providers/three-d-bag.js';
+export { AMSTERDAM_AHN_TILE, readAhnTerrain, type AhnTerrainOptions, type AhnTile, type DutchContextBounds } from './providers/ahn.js';
+export { readBgtContext, type BgtContextFeature, type BgtContextOptions, type BgtContextResult } from './providers/bgt.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';

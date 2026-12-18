@@ -43,12 +43,47 @@ fn model() -> String {
     )
 }
 
+/// Euclidean distance, in metres.
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+}
+
+/// The worst, over every corner, of its distance to the nearest vertex.
+fn worst_lost_corner(corners: &[[f64; 3]], vertices: &[[f64; 3]]) -> f64 {
+    corners
+        .iter()
+        .map(|c| {
+            vertices
+                .iter()
+                .map(|v| distance(*c, *v))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The worst, over every vertex, of its distance to the authored patch (the
+/// `[X, X + DX] x [Y, Y + DY]` rectangle at z = 0). Distance to the rectangle,
+/// not to its corners, so a tessellation that samples the interior still
+/// passes.
+fn worst_stray_vertex(vertices: &[[f64; 3]]) -> f64 {
+    let outside = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+    vertices
+        .iter()
+        .map(|v| {
+            distance(
+                [outside(v[0], X, X + DX), outside(v[1], Y, Y + DY), v[2]],
+                [0.0; 3],
+            )
+        })
+        .fold(0.0, f64::max)
+}
+
 #[test]
 fn issue_5698_identity_placed_advanced_brep_is_rebased() {
     let result = process_geometry(&model());
     let rtc = result.frame.rtc_offset();
     assert!(
-        (rtc.0 - X).abs() < 10.0 && (rtc.1 - Y).abs() < 10.0,
+        (rtc.0 - X).abs() < 10.0 && (rtc.1 - Y).abs() < 10.0 && rtc.2.abs() < 10.0,
         "the AdvancedBrep's own vertices must drive RTC detection, got {rtc:?}"
     );
     let rtc = [rtc.0, rtc.1, rtc.2];
@@ -61,12 +96,26 @@ fn issue_5698_identity_placed_advanced_brep_is_rebased() {
                 .map(move |p| [0, 1, 2].map(|axis| p[axis] as f64 + mesh.origin[axis] + rtc[axis]))
         })
         .collect();
-    for corner in [[X, Y], [X + DX, Y], [X + DX, Y + DY], [X, Y + DY]] {
-        assert!(
-            world
-                .iter()
-                .any(|v| (v[0] - corner[0]).abs() < 1e-4 && (v[1] - corner[1]).abs() < 1e-4),
-            "corner {corner:?} of the 12 x 7 mm patch was lost"
-        );
-    }
+    assert!(!world.is_empty(), "the patch must mesh");
+    let corners = [
+        [X, Y, 0.0],
+        [X + DX, Y, 0.0],
+        [X + DX, Y + DY, 0.0],
+        [X, Y + DY, 0.0],
+    ];
+    // Both directions, in 3D: every corner is on a vertex (nothing lost), and
+    // every vertex is on the patch (nothing collapsed onto a neighbouring f32
+    // value or lifted off the z = 0 plane). A one-way "some vertex near each
+    // corner" check passes a mesh with stray vertices, and an x/y-only check
+    // a wrong z.
+    let lost = worst_lost_corner(&corners, &world);
+    assert!(
+        lost < 1e-4,
+        "a corner of the 12 x 7 mm patch is {lost} m from every vertex"
+    );
+    let stray = worst_stray_vertex(&world);
+    assert!(
+        stray < 1e-4,
+        "a patch vertex is {stray} m off the authored patch"
+    );
 }

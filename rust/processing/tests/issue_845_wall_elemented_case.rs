@@ -21,14 +21,34 @@
 //! 12-triangle box. An earlier form of this test read "more than 24 triangles
 //! on a panel mesh" as proof of a cut. That count came from the post-cut
 //! sliver pass bisecting the 12.7 mm boards whenever a cut was attempted,
-//! with their surface unchanged.
+//! with their surface unchanged. The hosts-with-openings diagnostic shows
+//! only that the openings were propagated, not that they cut anything.
+//!
+//! So the test stretches one forward board down into the door: its gross
+//! volume grows and the door must remove exactly the overlap.
 
 use ifc_lite_processing::{process_geometry, MeshData};
 
 const FIXTURE: &str = "issues/845_wall_elemented_case.ifc";
 
+/// Forward-panel board #374 sits below the window: x 84..120, height 0..32
+/// (panel axes, inches, 0.5 in thick). At 1.5x its height it spans 0..48
+/// and overlaps the window (x 84..120, height 32..80, wall depth 0..1.5) by
+/// 36 x 16 x 0.5 in. The door is authored in front of the wall (depth
+/// -2.25..-0.75) and meets no part, so it cannot carry this check.
+const OVERLAPPING_BOARD: [(&str, &str); 1] = [(
+    "#374= IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,#380,0.375,$,0.666666666666667,1.);",
+    "#374= IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,#380,0.375,$,1.,1.);",
+)];
+const CUBIC_INCH: f64 = 0.0254 * 0.0254 * 0.0254;
+
 fn read_fixture() -> Option<String> {
-    ifc_lite_testkit::fixture_text(FIXTURE)
+    let mut content = ifc_lite_testkit::fixture_text(FIXTURE)?;
+    for (authored, overlapping) in OVERLAPPING_BOARD {
+        assert!(content.contains(authored), "fixture no longer authors {authored}");
+        content = content.replace(authored, overlapping);
+    }
+    Some(content)
 }
 
 fn find_by_id(meshes: &[MeshData], id: u32) -> Option<&MeshData> {
@@ -61,11 +81,28 @@ fn wall_part_meshes_receive_propagated_openings() {
     let hosts = result.stats.geometry_diagnostics.as_ref().map(|d| d.hosts_with_openings);
     assert_eq!(hosts, Some(4), "the wall's openings must reach its four parts. Got: {summary}");
 
-    // Each panel is the six boards the file authors, uncut.
-    for panel in [145, 146] {
-        let boards: Vec<usize> =
-            result.meshes.iter().filter(|m| m.express_id == panel).map(|m| m.indices.len() / 3).collect();
-        assert_eq!(boards, [12; 6], "panel #{panel} is six boards. Got: {summary}");
+    // The reverse panel is the six boards the file authors, uncut.
+    let boards: Vec<usize> =
+        result.meshes.iter().filter(|m| m.express_id == 146).map(|m| m.indices.len() / 3).collect();
+    assert_eq!(boards, [12; 6], "panel #146 is six boards. Got: {summary}");
+
+    // The forward panel's board volumes, from the authored board sizes
+    // (width x height x 0.5 in): five boards clear of the openings keep their
+    // gross volume; the stretched board's gross 36 x 48 loses the 36 x 16
+    // window overlap. Within 0.5%: every board, cut or not, measures about
+    // 0.08% over its nominal volume.
+    let mut volumes: Vec<f64> = result
+        .meshes
+        .iter()
+        .filter(|m| m.express_id == 145)
+        .map(|m| ifc_lite_testkit::mesh::signed_volume(&m.positions, &m.indices) / CUBIC_INCH)
+        .collect();
+    volumes.sort_by(f64::total_cmp);
+    let mut expected = [24. * 120., 32. * 40., 28. * 120., 36. * 48. - 36. * 16., 36. * 40., 24. * 120.].map(|area| area * 0.5);
+    expected.sort_by(f64::total_cmp);
+    assert_eq!(volumes.len(), expected.len(), "panel #145 board count. Got: {summary}");
+    for (got, want) in volumes.iter().zip(expected) {
+        assert!((got - want).abs() < 5e-3 * want, "panel #145 board volumes {volumes:?} in^3, expected {expected:?}");
     }
 
     // No part has material in the door (#409) or window (#410) opening, seen

@@ -1920,6 +1920,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifc-lite-solar"
+version = "35.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ifc-lite-testkit"
 version = "35.1.0"
 dependencies = [

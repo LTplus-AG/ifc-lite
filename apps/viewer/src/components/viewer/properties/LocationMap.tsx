@@ -65,6 +65,7 @@ export interface LocationMapProps {
   editable?: boolean;
   /** Prompt for an origin when this model has a newly selected CRS. */
   startPicking?: boolean;
+  initialArea?: import('@ifc-lite/data').EpsgAreaOfUse;
   onPinChange?: (picked: boolean) => void;
   /** Called when the user applies a new origin and optional terrain height */
   onApplyPosition?: (position: PickedPosition) => void;
@@ -82,7 +83,7 @@ export interface LocationMapProps {
 
 export function LocationMap({
   mapConversion, projectedCRS, coordinateInfo, geometryResult, dataStore,
-  lengthUnitScale = 1, editable, startPicking, onPinChange, onApplyPosition, createKmzProcessor,
+  lengthUnitScale = 1, editable, startPicking, initialArea, onPinChange, onApplyPosition, createKmzProcessor,
   instancedModelRange = null, modelName = '',
 }: LocationMapProps) {
   const { t, locale } = useTranslation();
@@ -102,7 +103,7 @@ export function LocationMap({
   useEffect(() => onPinChange?.(!!editing.pickedLatLon), [editing.pickedLatLon, onPinChange]);
   const map = useLocationMapInstance({
     mapRef, pickedMarkerRef, mapConversion: pickingOrigin ? undefined : mapConversion, projectedCRS, coordinateInfo,
-    lengthUnitScale, latLon, locationKind, pickingOrigin,
+    lengthUnitScale, latLon, locationKind, pickingOrigin, initialArea,
     handleMapClick: editing.handleMapClick, onMapCreated: editing.handleMapCreated,
   });
 

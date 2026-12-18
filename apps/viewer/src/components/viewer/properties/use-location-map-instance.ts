@@ -58,6 +58,7 @@ export interface UseLocationMapInstanceParams {
   latLon: LatLon | null;
   locationKind: 'origin' | 'geometry' | null;
   pickingOrigin: boolean;
+  initialArea?: import('@ifc-lite/data').EpsgAreaOfUse;
   handleMapClick: (e: { lngLat: { lat: number; lng: number } }) => void;
   onMapCreated: (library: typeof import('maplibre-gl')) => void;
 }
@@ -72,6 +73,7 @@ export function useLocationMapInstance({
   latLon,
   locationKind,
   pickingOrigin,
+  initialArea,
   handleMapClick,
   onMapCreated,
 }: UseLocationMapInstanceParams) {
@@ -215,6 +217,15 @@ export function useLocationMapInstance({
         style: basemapStyleUrl(appliedDarkRef.current),
         center,
         zoom,
+        // Frame the CRS before the first interaction. A late fitBounds call
+        // could move the camera after a user already picked a site.
+        ...(pickingOrigin && initialArea && {
+          bounds: [
+            [initialArea.west, Math.max(-85, initialArea.south)],
+            [initialArea.east + (initialArea.crossesAntimeridian ? 360 : 0), Math.min(85, initialArea.north)],
+          ] as [[number, number], [number, number]],
+          fitBoundsOptions: { padding: 12, maxZoom: 15 },
+        }),
         attributionControl: false,
         interactive: true,
       });
@@ -315,7 +326,7 @@ export function useLocationMapInstance({
     return () => {
       cancelled = true;
     };
-  }, [mapReady, latLon, locationKind, pickingOrigin, handleMapClick, onMapCreated, mapUnavailable, degradeMap, mapRef]);
+  }, [mapReady, latLon, locationKind, pickingOrigin, initialArea, handleMapClick, onMapCreated, mapUnavailable, degradeMap, mapRef]);
 
   // Add/update the footprint when it or the style changes, and repaint it when the theme
   // changes the container ink without a style reload.

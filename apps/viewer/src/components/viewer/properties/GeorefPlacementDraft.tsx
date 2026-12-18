@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
-import { lookupEpsgByCode } from '@ifc-lite/data';
+import { getEpsgAreaOfUse, lookupEpsgByCode } from '@ifc-lite/data';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,7 +32,11 @@ async function preparePlacement(choice: Choice, unit: number) {
   const city = 'epsg' in choice ? choice : undefined;
   const entry = city && await lookupEpsgByCode(String(city.epsg));
   const result = 'code' in choice ? choice : entry && toDialogResult(entry);
-  if (!result) return null;
+  if (result?.kind !== 'Projected') return null;
+  const area = city ? undefined : await getEpsgAreaOfUse(result.code).catch(error => {
+    console.warn('[georeference] Could not frame the coordinate system', error);
+    return undefined;
+  });
   const fields = epsgFields(result, undefined, city?.verticalCrs);
   const crs = mergeProjectedCRS(undefined, Object.fromEntries(fields.map(f => [f.field, f.value])), unit);
   if (!crs) return null;
@@ -42,7 +46,7 @@ async function preparePlacement(choice: Choice, unit: number) {
     eastings: origin?.easting, northings: origin?.northing, orthogonalHeight: 0,
     xAxisAbscissa: 1, xAxisOrdinate: 0, scale: unit / (crs.mapUnitScale ?? 1),
   });
-  return conversion && { fields, crs, conversion, city };
+  return conversion && { fields, crs, conversion, city, area };
 }
 
 // A CRS alone has no location. Keep preview values out of exports, context
@@ -92,7 +96,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
       ) : (
         <>
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
-          <LocationMap editable startPicking={!preview.city} projectedCRS={preview.crs} mapConversion={preview.conversion}
+          <LocationMap editable startPicking={!preview.city} initialArea={preview.area} projectedCRS={preview.crs} mapConversion={preview.conversion}
             coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onApplyPosition={apply} onPinChange={setPicked} />
           {preview.city && !picked && (
             <div className="px-3">

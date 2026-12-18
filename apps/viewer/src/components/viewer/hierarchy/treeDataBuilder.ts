@@ -730,7 +730,7 @@ export function buildTypeTree(
     nodes.push({
       id: groupNodeId,
       expressIds: entities.map((e) => e.expressId),
-      ...classGroupIds(entities),
+      globalIds: classGroupIds(entities),
       // Index-aligned with `expressIds`: each entity's OWN globalId, never a
       // substituted part. Lets a click resolve "the first member of this
       // class" (e.g. to open it in the Properties panel) to the class's own

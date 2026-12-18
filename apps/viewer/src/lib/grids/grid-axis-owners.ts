@@ -72,25 +72,55 @@ export interface GridModel {
   toGlobal: (expressId: number) => number;
 }
 
-/**
- * The ids a Show has to clear for `ids` to be seen: a grid also brings back its
- * axes, and an axis also needs its grid. Any tree can hide one by the other's
- * id (a storey holds the grid, the class tree both), so a Show that cleared
- * only the ids of its own row could leave the lines hidden.
- */
-export function withGridCounterparts(ids: readonly number[], models: Iterable<GridModel>): number[] {
-  const asked = new Set(ids);
-  const shown = new Set(ids);
+/** Every grid of `models` with its axes, in global ids. */
+function* globalGrids(models: Iterable<GridModel>): Generator<{ grid: number; axes: number[] }> {
   for (const { store, view, toGlobal } of models) {
     if (!store) continue;
     for (const [gridId, axes] of gridAxisOwners(store, view).axesOf) {
-      const grid = toGlobal(gridId);
-      const axisIds = axes.map((axis) => toGlobal(axis.expressId));
-      if (asked.has(grid)) for (const id of axisIds) shown.add(id);
-      else if (axisIds.some((id) => asked.has(id))) shown.add(grid);
+      yield { grid: toGlobal(gridId), axes: axes.map((axis) => toGlobal(axis.expressId)) };
     }
   }
-  return [...shown];
+}
+
+/**
+ * The effective grid visibility every tree reads: `hidden`, plus each axis whose
+ * grid is hidden, plus each grid whose axes are all hidden. A line is drawn only
+ * while neither its axis nor its grid is hidden, so a row that looked at its own
+ * id alone would offer Hide for something already off screen. Returns `hidden`
+ * itself when there is nothing to add.
+ */
+export function effectiveGridHides(hidden: ReadonlySet<number>, models: Iterable<GridModel>): ReadonlySet<number> {
+  if (hidden.size === 0) return hidden;
+  const added: number[] = [];
+  for (const { grid, axes } of globalGrids(models)) {
+    if (hidden.has(grid)) added.push(...axes.filter((id) => !hidden.has(id)));
+    else if (axes.length > 0 && axes.every((id) => hidden.has(id))) added.push(grid);
+  }
+  return added.length > 0 ? new Set([...hidden, ...added]) : hidden;
+}
+
+/**
+ * What a Show of `ids` does to the hidden set. A grid brings its axes back with
+ * it. An axis of a hidden grid needs the grid shown too, so the hide moves from
+ * the grid to the axes nobody asked for, and they stay off screen.
+ */
+export function gridShowPlan(
+  ids: readonly number[],
+  hidden: ReadonlySet<number>,
+  models: Iterable<GridModel>,
+): { show: number[]; hide: number[] } {
+  const asked = new Set(ids);
+  const show = new Set(ids);
+  const hide: number[] = [];
+  for (const { grid, axes } of globalGrids(models)) {
+    if (asked.has(grid)) {
+      for (const id of axes) show.add(id);
+    } else if (hidden.has(grid) && axes.some((id) => asked.has(id))) {
+      show.add(grid);
+      hide.push(...axes.filter((id) => !asked.has(id)));
+    }
+  }
+  return { show: [...show], hide };
 }
 
 /** The grid/axis ownership of one model's current session. Computed once per

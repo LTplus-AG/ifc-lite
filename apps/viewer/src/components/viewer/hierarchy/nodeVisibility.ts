@@ -16,20 +16,14 @@ export type HierarchyVisibilityAction = 'show' | 'hide';
 
 /** A mixed row offers Show, matching its toggle's existing reveal-all action.
  * Only a fully hidden row gets hidden styling. Assemblies use their drawable
- * parts: the shape-less owner's own id never determines visible appearance. */
+ * parts: the shape-less owner's own id never determines visible appearance.
+ * `hidden` is the effective set, see `effectiveGridHides`. */
 export function hierarchyNodeVisibility(
   node: TreeNode,
   elements: readonly number[],
   hidden: ReadonlySet<number>,
   models?: Map<string, FederatedModel>,
 ): { nodeHidden: boolean; visibilityAction: HierarchyVisibilityAction } {
-  if (node.hiddenWith) {
-    const { hiddenWith } = node;
-    return {
-      nodeHidden: [...hiddenWith].every(([axis, grid]) => hidden.has(axis) || hidden.has(grid)),
-      visibilityAction: [...elements, ...hiddenWith.values()].some((id) => hidden.has(id)) ? 'show' : 'hide',
-    };
-  }
   const targets = node.assemblyChildGlobalIds?.length ? node.assemblyChildGlobalIds : elements;
   // A row with a container plan reads as hidden when nothing that comes back
   // with it is drawn, and offers Show while any of that is hidden.

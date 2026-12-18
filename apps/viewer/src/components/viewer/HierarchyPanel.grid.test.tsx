@@ -81,7 +81,10 @@ async function mountGrid() {
     return AXES.filter((id) => !hidden?.(id));
   };
   const mode = async (hierarchyMode: 'type' | 'spatial') => { act(() => useViewerStore.setState({ hierarchyMode })); await settle(); };
-  return { press, drawn, mode };
+  /** Whether the row that offers `label` is styled as hidden. */
+  const dimmed = (label: string) =>
+    container.querySelector(`button[aria-label="${label}"]`)?.closest('[role="treeitem"]')?.classList.contains('grayscale');
+  return { press, drawn, mode, dimmed };
 }
 
 test('#14108 hide the grid row, then Show the class: the lines come back', async () => {
@@ -124,4 +127,48 @@ test('#14108 a grid hidden in the class tree is shown from its spatial row', asy
   await mode('spatial');
   await press('Show Grid');
   assert.deepEqual(drawn(), AXES);
+});
+
+test('#14108 hide the grid in Spatial, then Show one axis in Class: its siblings stay hidden', async () => {
+  const { press, drawn, mode } = await mountGrid();
+  await mode('spatial');
+  await press('Hide Grid');
+  assert.deepEqual(drawn(), []);
+  await mode('type');
+  await press('Expand IfcGrid');
+  await press('Expand Grid');
+  await press('Show B');
+  assert.deepEqual(drawn(), [55]);
+  await press('Show 1');
+  assert.deepEqual(drawn(), [55, 58]);
+  await press('Show Grid');
+  assert.deepEqual(drawn(), AXES);
+  assert.equal(useViewerStore.getState().hiddenEntities.size, 0);
+});
+
+test('#14108 a grid hidden by its id alone: every row about it reads hidden, and Show on one axis keeps the others hidden', async () => {
+  const { press, drawn, dimmed } = await mountGrid();
+  await press('Expand IfcGrid');
+  await press('Expand Grid');
+  act(() => useViewerStore.getState().hideEntities([offset + 80]));
+  await settle();
+  for (const name of ['IfcGrid', 'Grid', 'A', 'B', '1', '2']) assert.equal(dimmed(`Show ${name}`), true, name);
+  await press('Show B');
+  assert.deepEqual(drawn(), [55]);
+  assert.equal(dimmed('Show Grid'), false, 'a partly shown grid is not styled as hidden');
+  assert.equal(dimmed('Show A'), true);
+});
+
+test('#14108 hide every axis in Class, then switch to Spatial: the grid row offers Show and restores them', async () => {
+  const { press, drawn, mode, dimmed } = await mountGrid();
+  await press('Expand IfcGrid');
+  await press('Expand Grid');
+  for (const axis of ['A', 'B', '1', '2']) await press(`Hide ${axis}`);
+  assert.deepEqual(drawn(), []);
+  await mode('spatial');
+  assert.equal(dimmed('Show Grid'), true);
+  await press('Show Grid');
+  assert.deepEqual(drawn(), AXES);
+  await press('Hide Grid');
+  assert.deepEqual(drawn(), []);
 });

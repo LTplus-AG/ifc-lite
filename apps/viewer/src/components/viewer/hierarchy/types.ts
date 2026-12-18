@@ -117,12 +117,6 @@ export interface TreeNode {
    */
   assemblyChildGlobalIds?: number[];
   /**
-   * For a row about IfcGrids (#14108): each axis the row draws, mapped to the
-   * grid that owns it. An axis is off screen when either of the two is hidden,
-   * so this row's hidden styling is decided over these pairs.
-   */
-  hiddenWith?: ReadonlyMap<number, number>;
-  /**
    * True when this row is a physical element that is known to have no shape
    * — its own Representation is `$` and, if it decomposes via
    * `IfcRelAggregates`, none of its parts has one either. Set only once

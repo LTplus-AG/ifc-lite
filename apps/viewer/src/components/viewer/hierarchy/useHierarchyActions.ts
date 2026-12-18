@@ -22,9 +22,7 @@ import {
   recordHierarchyOwnState,
   revealMembershipSpatialTypes,
 } from './nodeVisibility';
-import { withGridCounterparts } from '@/lib/grids/grid-axis-owners';
-import { resolveTreeGlobalId } from './productTree';
-import { overlayViewFor } from './treeOverlay';
+import { gridShowPlan, type GridModel } from '@/lib/grids/grid-axis-owners';
 import type { TreeNode } from './types';
 import type { NodeActivationModifiers } from './useTreeKeyboard';
 
@@ -36,6 +34,9 @@ interface UseHierarchyActionsParams {
   groupingMode: HierarchyMode;
   selectionRows: Record<SelectionSection, MultiSelectItem[][]>;
   getNodeElements: (node: TreeNode) => number[];
+  /** The effective hidden set the rows are drawn from, and the grids behind it. */
+  hiddenIds: ReadonlySet<number>;
+  gridModels: readonly GridModel[];
   toggleExpand: (nodeId: string) => void;
   markFromTreeClick: () => void;
   addModel: Parameters<typeof syncSourceModel>[0]['addModel'];
@@ -48,6 +49,8 @@ export function useHierarchyActions({
   groupingMode,
   selectionRows,
   getNodeElements,
+  hiddenIds,
+  gridModels,
   toggleExpand,
   markFromTreeClick,
   addModel,
@@ -66,7 +69,6 @@ export function useHierarchyActions({
   const setSearchFilterAutoRunPending = useViewerStore((s) => s.setSearchFilterAutoRunPending);
   const setHierarchyBasketSelection = useViewerStore((s) => s.setHierarchyBasketSelection);
   const sourceTags = useViewerStore((s) => s.sourceTags);
-  const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
   const hideEntities = useViewerStore((s) => s.hideEntities);
   const showEntities = useViewerStore((s) => s.showEntities);
   const clearSelection = useViewerStore((s) => s.clearSelection);
@@ -78,7 +80,7 @@ export function useHierarchyActions({
   // Toggle visibility for a node
   const handleVisibilityToggle = useCallback((node: TreeNode) => {
     const elements = getNodeElements(node);
-    const { visibilityAction } = hierarchyNodeVisibility(node, elements, hiddenEntities, planModels);
+    const { visibilityAction } = hierarchyNodeVisibility(node, elements, hiddenIds, planModels);
     const targets = planModels ? hierarchyToggleTargets(node, elements, visibilityAction, planModels) : [...elements];
     if (targets.length === 0) return;
 
@@ -91,18 +93,12 @@ export function useHierarchyActions({
         clearSelection();
       }
     } else {
-      const { ifcDataStore, mutationViews } = useViewerStore.getState();
-      const stores = models.size > 0
-        ? Array.from(models, ([modelId, model]) => [modelId, model.ifcDataStore] as const)
-        : [['legacy', ifcDataStore] as const];
-      showEntities(withGridCounterparts(targets, stores.map(([modelId, store]) => ({
-        store,
-        view: overlayViewFor((id) => mutationViews.get(id), modelId),
-        toGlobal: (expressId: number) => resolveTreeGlobalId(modelId, expressId, models),
-      }))));
+      const { show, hide } = gridShowPlan(targets, hiddenIds, gridModels);
+      if (hide.length > 0) hideEntities(hide); // before the Show, so no sibling axis is drawn in between
+      showEntities(show);
     }
     if (planModels) recordHierarchyOwnState(node, visibilityAction, planModels);
-  }, [getNodeElements, hiddenEntities, hideEntities, showEntities, clearSelection, models, planModels]);
+  }, [getNodeElements, hiddenIds, gridModels, hideEntities, showEntities, clearSelection, planModels]);
 
   // Handle model visibility toggle
   const handleModelVisibilityToggle = useCallback((modelId: string, e: MouseEvent) => {

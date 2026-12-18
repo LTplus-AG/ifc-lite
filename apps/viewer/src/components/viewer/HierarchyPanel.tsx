@@ -37,6 +37,7 @@ import { StoreyDisplayControls, StoreyFloorplanButton } from './hierarchy/Storey
 import { HierarchySortControl } from './hierarchy/HierarchySortControl';
 import { hierarchyRowSelection } from './hierarchy/rowSelection';
 import { createSpatialSubtreeResolver, hierarchyNodeAppearance } from './hierarchy/nodeVisibility';
+import { useEffectiveHidden } from './hierarchy/useEffectiveHidden';
 import { useHierarchyActions, type SelectionSection } from './hierarchy/useHierarchyActions';
 import {
   HierarchyEmptyView,
@@ -76,7 +77,7 @@ export function HierarchyPanel() {
   const clearClassFilter = useViewerStore((s) => s.clearClassFilter);
   const clearAllFilters = useViewerStore((s) => s.clearAllFilters);
   const sourceTags = useViewerStore((s) => s.sourceTags);
-  const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
+  const { hiddenIds, gridModels } = useEffectiveHidden(models, ifcDataStore);
 
   // Derive label for type isolation (from the Type tab, or any other
   // isolation source — e.g. the Filter tab's "Isolate in 3D", #2532) by
@@ -198,6 +199,8 @@ export function HierarchyPanel() {
     groupingMode,
     selectionRows,
     getNodeElements,
+    hiddenIds,
+    gridModels,
     toggleExpand,
     markFromTreeClick,
     addModel,
@@ -227,7 +230,7 @@ export function HierarchyPanel() {
     const isSelected = rows.length > 0 && rows.every(({ globalId }) =>
       selectedEntityId === globalId || selectedEntityIds.has(globalId));
 
-    const appearance = hierarchyNodeAppearance(node, getNodeElements(node), hiddenEntities, viewportIsolation, spatialSubtreeOf, planModels);
+    const appearance = hierarchyNodeAppearance(node, getNodeElements(node), hiddenIds, viewportIsolation, spatialSubtreeOf, planModels);
 
     // Model visibility for model-header nodes
     let modelVisible: boolean | undefined;
@@ -237,7 +240,7 @@ export function HierarchyPanel() {
     }
 
     return { isSelected, ...appearance, modelVisible };
-  }, [selectedEntityId, selectedEntityIds, hiddenEntities, viewportIsolation, getNodeElements, models, planModels, spatialSubtreeOf]);
+  }, [selectedEntityId, selectedEntityIds, hiddenIds, viewportIsolation, getNodeElements, models, planModels, spatialSubtreeOf]);
 
   // Every branch carries the tour anchor: the welcome tour's "Browse the
   // structure" step must find the panel while a model is absent or loading.

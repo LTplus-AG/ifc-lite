@@ -15,7 +15,6 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { makeHiddenOwnerPredicate } from '@/hooks/symbolic-owner-visibility.js';
 import { collectAnnotationEntityIds } from './hierarchyGeometry.js';
-import { hierarchyNodeVisibility } from './nodeVisibility.js';
 import { buildTypeTree } from './treeDataBuilder.js';
 import type { TreeNode } from './types.js';
 
@@ -70,7 +69,7 @@ test('#14108 an axis deleted this session leaves the tree', async () => {
 
 test('#14108 hiding a grid by its own id hides the axis lines it owns', async () => {
   const store = await parseGrid();
-  const entry = { store, modelId: 'legacy', idOffset: 0, translation: [0, 0, 0] } as unknown as Parameters<typeof makeHiddenOwnerPredicate>[0];
+  const entry = { store, modelId: 'legacy', idOffset: 0, translation: [0, 0, 0] as [number, number, number] };
   const lens = new Set<number>();
   const byGrid = makeHiddenOwnerPredicate(entry, { global: new Set([GRID]), lens });
   assert.deepEqual(AXES.map((id) => byGrid?.(id)), [true, true, true, true]);
@@ -78,22 +77,4 @@ test('#14108 hiding a grid by its own id hides the axis lines it owns', async ()
   assert.deepEqual(AXES.map((id) => byAxis?.(id)), [true, false, false, false]);
   const bySlab = makeHiddenOwnerPredicate(entry, { global: new Set([SLAB]), lens });
   assert.deepEqual(AXES.map((id) => bySlab?.(id)), [false, false, false, false]);
-});
-
-test('#14108 grid and axis rows read as hidden when only the grid id is hidden, e.g. by its storey', async () => {
-  const rows = classTree(await parseGrid(), EXPANDED).filter((r) => r.type === 'element' && r.ifcType !== 'IfcSlab');
-  assert.equal(rows.length, 1 + AXES.length);
-  const hidden = new Set([GRID]);
-  for (const row of rows) {
-    assert.deepEqual(hierarchyNodeVisibility(row, row.globalIds, hidden), { nodeHidden: true, visibilityAction: 'show' }, row.name);
-  }
-});
-
-test('#14108 the class row follows its grids as well as their axes', async () => {
-  const [group] = classTree(await parseGrid(), []);
-  const state = (hidden: number[]) => hierarchyNodeVisibility(group, group.globalIds, new Set(hidden));
-  assert.deepEqual(state([]), { nodeHidden: false, visibilityAction: 'hide' });
-  assert.deepEqual(state([GRID]), { nodeHidden: true, visibilityAction: 'show' });
-  assert.deepEqual(state(AXES), { nodeHidden: true, visibilityAction: 'show' });
-  assert.deepEqual(state([AXES[0]]), { nodeHidden: false, visibilityAction: 'show' });
 });

@@ -208,6 +208,56 @@ pub fn calculate(
     })
 }
 
+fn normalize_directions(schedule: &mut Schedule) -> Result<(), String> {
+    for direction in schedule
+        .daylight
+        .iter_mut()
+        .map(|d| &mut d.direction)
+        .chain(
+            schedule
+                .energy
+                .iter_mut()
+                .flatten()
+                .filter_map(|e| e.direction.as_mut()),
+        )
+    {
+        let length = direction[0].hypot(direction[1]).hypot(direction[2]);
+        if !length.is_finite() || length == 0.0 {
+            return Err("Invalid solar direction".into());
+        }
+        *direction = direction.map(|component| component / length);
+    }
+    Ok(())
+}
+
+fn face_cells_json(
+    shadow_by_category: [Vec<f64>; 3],
+    hours: Vec<f64>,
+    shadow: Vec<f64>,
+    energy_grids: Option<[Vec<f64>; 7]>,
+) -> Value {
+    let [ifc, building, terrain] = shadow_by_category;
+    let mut cells = json!({
+        "hours": hours, "shadow": shadow, "ifcShadow": ifc,
+        "buildingShadow": building, "terrainShadow": terrain,
+    });
+    if let Some(grids) = energy_grids {
+        let names = [
+            "direct",
+            "diffuse",
+            "total",
+            "ac",
+            "ifcAcLoss",
+            "buildingAcLoss",
+            "terrainAcLoss",
+        ];
+        for (name, grid) in names.into_iter().zip(grids) {
+            cells[name] = json!(grid);
+        }
+    }
+    cells
+}
+
 pub(crate) fn try_calculate(
     sources: &[Source],
     faces: &[Face],
@@ -230,24 +280,7 @@ pub(crate) fn try_calculate(
         );
     }
     let mut schedule = Schedule::deserialize(schedule).map_err(|error| error.to_string())?;
-    for direction in schedule
-        .daylight
-        .iter_mut()
-        .map(|d| &mut d.direction)
-        .chain(
-            schedule
-                .energy
-                .iter_mut()
-                .flatten()
-                .filter_map(|e| e.direction.as_mut()),
-        )
-    {
-        let length = direction[0].hypot(direction[1]).hypot(direction[2]);
-        if !length.is_finite() || length == 0.0 {
-            return Err("Invalid solar direction".into());
-        }
-        *direction = direction.map(|component| component / length);
-    }
+    normalize_directions(&mut schedule)?;
     let scene = TriangleBvh::new(sources)?;
     let daylight: Vec<_> = schedule
         .daylight
@@ -343,26 +376,7 @@ pub(crate) fn try_calculate(
             }
         }
 
-        let [ifc, building, terrain] = shadow_by_category;
-        let mut cells = json!({
-            "hours": hours, "shadow": shadow, "ifcShadow": ifc,
-            "buildingShadow": building, "terrainShadow": terrain,
-        });
-        if let Some(grids) = energy_grids {
-            let names = [
-                "direct",
-                "diffuse",
-                "total",
-                "ac",
-                "ifcAcLoss",
-                "buildingAcLoss",
-                "terrainAcLoss",
-            ];
-            for (name, grid) in names.into_iter().zip(grids) {
-                cells[name] = json!(grid);
-            }
-        }
-        values.push(cells);
+        values.push(face_cells_json(shadow_by_category, hours, shadow, energy_grids));
     }
 
     progress(1.0)?;

@@ -6,9 +6,9 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
-import { cleanup, render, waitFor } from '@/test/render.js';
+import { cleanup, render, renderCommits, waitFor } from '@/test/render.js';
 import { useViewerStore } from '@/store';
-import { useSolarEnvironment } from './useSolarEnvironment';
+import { useSolarEnvironment, type SolarEnvironmentGeoref } from './useSolarEnvironment';
 import { siteTimeZone } from './useSolarLocation';
 
 afterEach(() => {
@@ -16,8 +16,8 @@ afterEach(() => {
   useViewerStore.setState(useViewerStore.getInitialState(), true);
 });
 
-function Study() {
-  useSolarEnvironment(null);
+function Study({ georef = null }: { georef?: SolarEnvironmentGeoref | null }) {
+  useSolarEnvironment(georef);
   return null;
 }
 
@@ -58,4 +58,58 @@ test('rotating study north turns the sun without changing altitude or the studie
   assert.equal(state().solarSunInfo, null);
   assert.equal(state().solarSunDirection, null);
   assert.equal(state().solarTimeZone, null);
+});
+
+test('keeps the IFC-only sun study updating while World is on without a ready Cesium bridge', async () => {
+  const site = { latitude: 47.3769, longitude: 8.5417, north: 0 };
+  const initialInstant = Date.UTC(2026, 5, 21, 9);
+  const laterInstant = Date.UTC(2026, 5, 21, 11);
+  const projectedCRS = { id: 1, name: 'EPSG:25832' };
+  const mapConversion = {
+    id: 2,
+    sourceCRS: 0,
+    targetCRS: 1,
+    eastings: 465_000,
+    northings: 5_247_000,
+    orthogonalHeight: 400,
+    xAxisAbscissa: 1,
+    xAxisOrdinate: 0,
+    scale: 1,
+  };
+  useViewerStore.setState({
+    solarEnabled: true,
+    solarDateMs: initialInstant,
+    solarManualSite: site,
+    cesiumAvailable: true,
+    cesiumEnabled: true,
+    cesiumGlobePlacementStatus: null,
+  });
+  const { rerender } = renderCommits(<Study georef={{ projectedCRS }} />, () => null);
+  const state = useViewerStore.getState;
+  await waitFor(() => state().solarSunInfo !== null, 'site readout published without bridge');
+  const firstDir = state().solarSunDirection;
+  const firstInfo = state().solarSunInfo;
+  assert.ok(firstDir);
+  assert.ok(firstInfo);
+
+  act(() => state().setSolarDateMs(laterInstant));
+  await waitFor(() => state().solarSunInfo?.azimuth !== firstInfo.azimuth, 'readout updated on time change');
+  const secondDir = state().solarSunDirection;
+  assert.ok(secondDir);
+  assert.notDeepEqual(secondDir, firstDir);
+
+  act(() => state().setSolarManualSite(null));
+  assert.equal(state().solarSunDirection, null);
+  assert.equal(state().solarSunInfo, null);
+
+  // Once a live bridge publishes for a projected georeference, readout ownership yields to Cesium.
+  const sentinelInfo = { ...firstInfo, azimuth: 123.45 };
+  rerender(<Study georef={{ projectedCRS, mapConversion }} />);
+  act(() => {
+    state().setSolarManualSite(site);
+    state().setCesiumGlobePlacementStatus({ mode: 'anchor', anchorErrorMetres: 0, prescribed: null });
+    state().setSolarSunInfo(sentinelInfo);
+  });
+  await waitFor(() => state().solarSunDirection !== null, 'projected sun direction published');
+  assert.equal(state().solarSunInfo?.azimuth, 123.45);
 });

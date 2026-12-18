@@ -81,6 +81,21 @@ struct Polygon {
     outline: bool,
     outer: Ring,
     holes: Vec<Ring>,
+    roof: Option<mesh::RoofMesh>,
+}
+
+impl Polygon {
+    pub(super) fn prepare_roof(&mut self, remaining: &mut usize) -> Result<&mesh::RoofMesh, String> {
+        if self.roof.is_none() {
+            let count = self.outer.len() + self.holes.iter().map(Vec::len).sum::<usize>();
+            if count > MAX_RING {
+                return Err("Building polygon vertex budget exceeded".into());
+            }
+            charge(remaining, count.saturating_mul(count))?;
+            self.roof = Some(mesh::RoofMesh::new(self)?);
+        }
+        Ok(self.roof.as_ref().expect("roof initialized above"))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -299,7 +314,7 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
     let footprints = overlap::Footprints::new(&input, &mut remaining)?;
     let mut rows = Vec::new();
     let mut values = 0;
-    for building in buildings {
+    for mut building in buildings {
         let key = building.key;
         let (height, estimated) =
             heights::height(&building.tags, building.override_height);
@@ -314,13 +329,12 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
             continue;
         }
         let mut triangles = Vec::new();
-        let prepared: Vec<_> = building
-            .polygons
-            .iter()
-            .map(mesh::RoofMesh::new)
-            .collect::<Result<_, _>>()?;
+        for polygon in &mut building.polygons {
+            polygon.prepare_roof(&mut remaining)?;
+        }
         let mut duplicate = true;
-        for (roof, polygon) in prepared.iter().zip(&building.polygons) {
+        for polygon in &building.polygons {
+            let roof = polygon.roof.as_ref().expect("roof prepared above");
             let base = input.origin[1] + roof.ground(&input);
             if minimum <= 0.
                 && footprints.covers(

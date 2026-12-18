@@ -1705,3 +1705,117 @@ fn skips_inverted_osm_heights_and_identifies_bad_override_13850() {
         assert!(err.contains("way/42"), "{err}");
     }
 }
+
+#[test]
+fn charges_comparison_budget_for_ordinary_osm_roofs_14157() {
+    let ngon = |cx: f64, n: usize| {
+        let mut pts: Vec<Value> = (0..n)
+            .map(|i| {
+                let angle = std::f64::consts::TAU * (i as f64) / (n as f64);
+                node(cx + angle.cos() * 10.0, angle.sin() * 10.0)
+            })
+            .collect();
+        pts.push(pts[0].clone());
+        pts
+    };
+    let mut scene = input(vec![
+        way(1, json!({"building":"yes","height":"10"}), ngon(0.0, 2000)),
+        way(2, json!({"building":"yes","height":"10"}), ngon(30.0, 2000)),
+        way(3, json!({"building":"yes","height":"10"}), ngon(60.0, 2000)),
+    ]);
+    scene["radius"] = json!(500);
+    let err = buildings(&scene).unwrap_err();
+    assert!(err.contains("budget"), "{err}");
+}
+
+#[test]
+fn projects_antimeridian_buildings_continuously_14157() {
+    let rect = vec![
+        json!({"lat": 0.0, "lon": 179.999}),
+        json!({"lat": 0.0, "lon": -179.999}),
+        json!({"lat": 0.001, "lon": -179.999}),
+        json!({"lat": 0.001, "lon": 179.999}),
+        json!({"lat": 0.0, "lon": 179.999}),
+    ];
+    let split_relation = vec![
+        json!({
+            "type": "relation",
+            "id": 99,
+            "tags": {"type": "multipolygon", "building": "yes", "height": "12"},
+            "members": [
+                {"type": "way", "ref": 1, "role": "outer"},
+                {"type": "way", "ref": 2, "role": "outer"}
+            ]
+        }),
+        way(1, json!({}), rect[..3].to_vec()),
+        way(2, json!({}), rect[2..].to_vec()),
+    ];
+    for elements in [vec![way(1, json!({"building":"yes","height":"12"}), rect)], split_relation] {
+        // Viewed from Greenwich, the date-line rectangle must stay far away.
+        let mut greenwich = input(elements.clone());
+        greenwich["radius"] = json!(500);
+        let rows = buildings(&greenwich).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 0);
+
+        // Viewed from either side of the date line, it stays compact and local.
+        for site_lon in [179.9995, -179.9995] {
+            let mut local = input(elements.clone());
+            local["longitude"] = json!(site_lon);
+            local["radius"] = json!(500);
+            let rows = buildings(&local).unwrap();
+            let arr = rows.as_array().unwrap();
+            assert_eq!(arr.len(), 1);
+            let mesh = triangles(&arr[0]);
+            assert!(!mesh.is_empty());
+            assert!(mesh.chunks_exact(3).all(|p| {
+                p.iter().all(|v| v.is_finite()) && (p[0] - 100.0).abs() < 300.0
+            }));
+        }
+    }
+}
+
+#[test]
+fn unclassified_member_does_not_overwrite_explicit_relation_top_14157() {
+    let explicit = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"20"},
+            "members":[{"type":"way","ref":1,"role":"outer"},{"type":"way","ref":2,"role":"outer"}]}),
+        way(1, json!({"height":"30"}), ring(0., 0., 10., 10.)),
+        way(2, json!({"building":"yes","min_height":"10"}), ring(20., 0., 10., 10.)),
+    ]);
+    let rows = buildings(&explicit).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 2, "{rows}");
+    assert!(arr.iter().any(|r| r["key"] == "relation/42" && r["height"] == 20.0));
+    assert!(arr.iter().any(|r| r["key"] == "way/2" && r["height"] == 20.0));
+    assert!(arr.iter().all(|r| r["height"] != 30.0));
+
+    // When the relation has no explicit top, an unclassified member height is still accepted.
+    let implicit = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes"},
+            "members":[{"type":"way","ref":1,"role":"outer"},{"type":"way","ref":2,"role":"outer"}]}),
+        way(1, json!({"height":"30"}), ring(0., 0., 10., 10.)),
+        way(2, json!({"min_height":"10"}), ring(20., 0., 10., 10.)),
+    ]);
+    let rows = buildings(&implicit).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert!(arr.iter().any(|r| r["key"] == "way/1" && r["height"] == 30.0), "{rows}");
+}
+
+#[test]
+fn stitched_open_outer_member_does_not_fail_standalone_pass_14157() {
+    let outer = ring(0., 0., 10., 10.);
+    let scene = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"20"},
+            "members":[{"type":"way","ref":1,"role":"outer"},{"type":"way","ref":2,"role":"outer"}]}),
+        way(1, json!({"building":"yes","height":"30"}), outer[..3].to_vec()),
+        way(2, json!({}), outer[2..].to_vec()),
+    ]);
+    let rows = buildings(&scene).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "{rows}");
+    assert_eq!(arr[0]["key"], "relation/42");
+    assert_eq!(arr[0]["height"], 20.0);
+}

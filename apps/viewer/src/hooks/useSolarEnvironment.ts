@@ -11,9 +11,9 @@
  * folds it into `RenderOptions.environment`, so the WebGPU sun and sky track
  * the same instant Cesium's clock is pinned to.
  *
- * It also publishes the panel readout (`solarSunInfo`) when the Cesium
- * overlay is OFF — with Cesium on, CesiumOverlay's solar effect owns that
- * write (it uses the terrain-clamped bridge origin).
+ * It also publishes the panel readout (`solarSunInfo`) until the Cesium
+ * bridge is ready — once CesiumOverlay publishes through a live bridge, that
+ * effect owns the readout write (using the terrain-clamped bridge origin).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -46,7 +46,9 @@ interface SiteOrigin {
 export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void {
   const solarEnabled = useViewerStore((s) => s.solarEnabled);
   const solarDateMs = useViewerStore((s) => s.solarDateMs);
-  const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled && s.cesiumAvailable);
+  const cesiumBridgeReady = useViewerStore(
+    (s) => s.cesiumEnabled && s.cesiumAvailable && s.cesiumGlobePlacementStatus !== null,
+  );
   const setSolarSunDirection = useViewerStore((s) => s.setSolarSunDirection);
   const setSolarSunInfo = useViewerStore((s) => s.setSolarSunInfo);
 
@@ -62,6 +64,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const projectedCRS = georef?.projectedCRS;
   const coordinateInfo = georef?.coordinateInfo;
   const lengthUnitScale = georef?.lengthUnitScale ?? 1;
+  const cesiumPublishes = cesiumBridgeReady && Boolean(mapConversion && projectedCRS);
   const projected = solarEnabled && mapConversion && projectedCRS
     && originState?.mapConversion === mapConversion
     && originState.projectedCRS === projectedCRS
@@ -70,7 +73,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     ? originState.origin
     : null;
 
-  const { site, anchor } = useSolarLocation(solarEnabled && !projected && !cesiumEnabled);
+  const { site, anchor } = useSolarLocation(solarEnabled && !projected && !cesiumPublishes);
   const origin = projected ?? site;
   const previousAnchor = useRef(anchor);
   const solarClockMode = useViewerStore(s => s.solarClockMode);
@@ -144,7 +147,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     if (state.solarTimeZone !== solarTimeZone) state.setSolarTimeZone(solarTimeZone);
     if (!solarEnabled || !origin) {
       setSolarSunDirection(null);
-      if (!cesiumEnabled) setSolarSunInfo(null);
+      if (!cesiumPublishes) setSolarSunInfo(null);
       return;
     }
     const date = new Date(solarDateMs);
@@ -157,8 +160,8 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
       projected?.gamma ?? (site?.north ?? 0) * Math.PI / 180,
     ));
 
-    // Panel readout — only when CesiumOverlay isn't publishing it.
-    if (!cesiumEnabled) {
+    // Panel readout — only while the Cesium bridge isn't publishing it.
+    if (!cesiumPublishes) {
       const { latitude, longitude } = origin;
       const position = { latitude, longitude, siteNorth: site?.north, northAssumed: site?.northAssumed, azimuth: sp.azimuth, altitude: sp.altitude };
       const clock = studyClock({ solarClockMode, solarTimeZone, solarTimeZoneOverride,
@@ -174,7 +177,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     solarEnabled,
     solarDateMs,
     anchor, origin, projected, site, solarClockMode, solarTimeZone, solarTimeZoneOverride,
-    cesiumEnabled,
+    cesiumPublishes,
     effectiveConversion?.xAxisAbscissa,
     effectiveConversion?.xAxisOrdinate,
     setSolarSunDirection,

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::{groups::same_roof, height, is_building, minimum, positive_tag, Tags};
+use super::{height, is_building, minimum, positive_tag, tags::same_roof, Tags};
 
 /// Whether the original relation represents this way without a separate mesh.
 pub(super) fn covered(relation: &Tags, way: &Tags, solid: bool) -> bool {
@@ -38,15 +38,14 @@ pub(super) fn covered(relation: &Tags, way: &Tags, solid: bool) -> bool {
 pub(super) fn shares_span(relation: &Tags, way: &Tags) -> bool {
     let explicit_top =
         |tags: &Tags| tags.contains_key("height") || tags.contains_key("building:levels");
-    if !is_building(way) {
-        return true;
-    }
     let explicit_base =
         |tags: &Tags| tags.contains_key("min_height") || tags.contains_key("building:min_level");
     // A separately mapped roof with its own base cannot replace the
     // relation down to its implicit ground floor. Bare dimensions can
     // still complete a partially tagged ring.
-    if explicit_base(way) && minimum(relation) != minimum(way)
+    if is_building(way)
+        && explicit_base(way)
+        && minimum(relation) != minimum(way)
         && (explicit_base(relation) || (explicit_top(relation) && way.contains_key("roof:shape")))
     {
         return false;
@@ -63,17 +62,17 @@ pub(super) fn mark_outlines(
     input: &super::Input,
     remaining: &mut usize,
 ) -> Result<(), String> {
-    use super::super::{mesh::RoofMesh, overlap::Footprints};
+    use super::super::overlap::Footprints;
     use std::collections::HashMap;
 
     // Only ungrouped buildings share the spatial fallback.
     let mut groups = HashMap::<_, Footprints>::new();
-    for b in buildings.iter() {
+    for b in buildings.iter_mut() {
         if positive_tag(&b.tags, "building:part")
             && minimum(&b.tags) <= 0.
             && !b.excluded
         {
-            for polygon in b.polygons.iter().filter(|p| !p.excluded) {
+            for polygon in b.polygons.iter_mut().filter(|p| !p.excluded) {
                 groups.entry(b.group).or_default().add_polygon(polygon, input, remaining)?;
             }
         }
@@ -88,7 +87,7 @@ pub(super) fn mark_outlines(
             }
             let Some(parts) = groups.get(&b.group) else { continue };
             for polygon in &mut b.polygons {
-                let roof = RoofMesh::new(polygon)?;
+                let roof = polygon.prepare_roof(remaining)?;
                 polygon.outline = parts.covers(
                     roof.projected_triangles(input),
                     f64::NEG_INFINITY..=f64::INFINITY,

@@ -100,13 +100,11 @@ impl Footprints {
 
     pub fn add_polygon(
         &mut self,
-        polygon: &super::Polygon,
+        polygon: &mut super::Polygon,
         input: &super::Input,
         remaining: &mut usize,
     ) -> Result<(), String> {
-        let n = polygon.outer.len() + polygon.holes.iter().map(Vec::len).sum::<usize>();
-        charge(remaining, n.saturating_mul(n))?;
-        let mesh = super::mesh::RoofMesh::new(polygon)?;
+        let mesh = polygon.prepare_roof(remaining)?;
         for [a, mut b, mut c] in mesh.projected_triangles(input) {
             if cross(a, b, c) < 0. {
                 std::mem::swap(&mut b, &mut c);

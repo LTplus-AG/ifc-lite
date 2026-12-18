@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #7955 ruling 20 (rvt01's doors): a near-degenerate triangle retained drops from its own
 //! triangulation of a closed polygon row leaves exactly that triangle's three edges open.
-use super::face_set_zero_rows::mesh_open_edges;
+use super::face_set_zero_rows::mesh_edge_counts;
 use super::face_sets::AuthoredFaceSet;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,8 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// triangles have no real area is not decided here: the row-area gate decides it, and the
 /// caller requires it.
 pub fn dropped_triangle_edges(set: &AuthoredFaceSet, positions: &[f64], indices: &[u32]) -> Option<usize> {
-    let open = mesh_open_edges(positions, indices)?;
+    let counts = mesh_edge_counts(positions, indices)?;
+    let open: BTreeSet<_> = counts.iter().filter(|(_, n)| **n != 2).map(|(edge, _)| *edge).collect();
     if open.is_empty() || set.open_edges != 0 { return None; }
+    // Dropping triangles only lowers how often an edge is used. An authored edge bounds two
+    // rows, so a third use is a published duplicate, never a drop; only a fan diagonal two rows
+    // happen to share (a corner on the line of the other row's diagonal) is used more.
+    if set.row_edges.iter().flatten().any(|edge| counts.get(edge).is_some_and(|n| *n > 2)) { return None; }
     let bits = |p: &[f64; 3]| p.map(|v| (v + 0.).to_bits());
     let rows: Vec<BTreeSet<[u64; 3]>> = set.rows.iter().map(|row| row.points.iter().map(bits).collect()).collect();
     // The rows each corner lies on: a component can only be inside a row its first corner is on.

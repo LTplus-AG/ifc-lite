@@ -14,7 +14,7 @@
  *   - Links to Google Maps, OpenStreetMap, and Google Earth (KMZ export)
  */
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Map as MapIcon, MapPinOff, Search } from 'lucide-react';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -65,6 +65,7 @@ export interface LocationMapProps {
   editable?: boolean;
   /** Prompt for an origin when this model has a newly selected CRS. */
   startPicking?: boolean;
+  onPinChange?: (picked: boolean) => void;
   /** Called when the user applies a new origin and optional terrain height */
   onApplyPosition?: (position: PickedPosition) => void;
   /**
@@ -81,7 +82,7 @@ export interface LocationMapProps {
 
 export function LocationMap({
   mapConversion, projectedCRS, coordinateInfo, geometryResult, dataStore,
-  lengthUnitScale = 1, editable, startPicking, onApplyPosition, createKmzProcessor,
+  lengthUnitScale = 1, editable, startPicking, onPinChange, onApplyPosition, createKmzProcessor,
   instancedModelRange = null, modelName = '',
 }: LocationMapProps) {
   const { t, locale } = useTranslation();
@@ -98,6 +99,7 @@ export function LocationMap({
     editable, pickingOrigin, projectedCRS, lengthUnitScale, onApplyPosition, mapRef, pickedMarkerRef,
   });
 
+  useEffect(() => onPinChange?.(!!editing.pickedLatLon), [editing.pickedLatLon, onPinChange]);
   const map = useLocationMapInstance({
     mapRef, pickedMarkerRef, mapConversion: pickingOrigin ? undefined : mapConversion, projectedCRS, coordinateInfo,
     lengthUnitScale, latLon, locationKind, pickingOrigin,

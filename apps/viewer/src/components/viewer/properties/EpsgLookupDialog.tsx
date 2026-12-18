@@ -147,6 +147,7 @@ export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialo
     };
   }, []);
 
+  const eligible = onCity ? results.filter(result => result.kind === 'Projected') : results;
   return (
     <Dialog
       open={open}
@@ -163,7 +164,7 @@ export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialo
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-md max-h-[85dvh] gap-0 p-0 overflow-y-auto">
+      <DialogContent className="group max-w-md max-h-[85dvh] gap-0 p-0 overflow-y-auto">
         <DialogHeader className="px-4 pt-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-sm">
             <Globe className="h-4 w-4 text-muted-foreground" />
@@ -177,7 +178,7 @@ export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialo
         <div className="px-4 pb-3">
           <Input
             ref={focusSearch}
-            placeholder={t(onCity ? 'properties.georef.searchCity' : 'properties.epsgLookup.searchPlaceholder')} aria-label={t('properties.epsgLookup.searchInputLabel')}
+            placeholder={t(onCity ? 'properties.georef.searchCity' : 'properties.epsgLookup.searchPlaceholder')} aria-label={t(onCity ? 'properties.georef.searchCity' : 'properties.epsgLookup.searchInputLabel')}
             value={query}
             onChange={handleInputChange}
             leftIcon={loading ? <Spinner size="sm" /> : <Search className="h-3.5 w-3.5" />}
@@ -190,11 +191,14 @@ export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialo
             <CityCoverage query={query} onPick={city => { onCity(city); setOpen(false); resetSearchState(); }} />
           </div>
         )}
-        <EpsgLookupError errorKey={errorKey} />
+        {onCity && results.length > 0 && !eligible.length && (
+          <output className="block px-4 pb-3 text-xs text-muted-foreground">{t('properties.georef.projectedOnly')}</output>
+        )}
+        <div className="group-has-[ul]:hidden"><EpsgLookupError errorKey={errorKey} /></div>
 
-        {results.length > 0 && (
+        {eligible.length > 0 && (
           <div className="border-t overflow-y-auto max-h-[280px]">
-            {results.map((result) => (
+            {eligible.map((result) => (
               <button
                 key={result.code}
                 className="w-full text-left px-4 py-2 hover:bg-muted/50 transition-colors border-b border-border/50 last:border-b-0"

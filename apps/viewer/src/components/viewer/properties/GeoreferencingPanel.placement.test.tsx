@@ -45,6 +45,11 @@ async function open() {
 
 it('#14151 previews Paris in View, then saves a complete projected position in one undo step', async () => {
   const ui = await open();
+  const paris = button('Paris');
+  assert.match(paris?.textContent ?? '', /Terrain.*Buildings/);
+  assert.match(paris?.textContent ?? '', /Height reference EPSG:5720/);
+  assert.match(button('Manhattan')?.textContent ?? '', /Global terrain and footprints.*needs configured services/);
+  assert.match(document.body.querySelector('[role="dialog"]')?.textContent ?? '', /Other catalogued sources.*plateau/);
   await choose('Paris');
   await waitFor(() => !!button('Place at Paris'), 'Paris preview');
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
@@ -76,4 +81,27 @@ it('#14151 CRS selection opens a cancellable map and exact placement without wri
   await choose('Cancel');
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
   assert.ok(button('Add Georeferencing'));
+});
+
+it('#14151 preserves a precise Manhattan origin, including negative height', async () => {
+  const ui = await open();
+  const search = document.body.querySelector<HTMLInputElement>('[role="dialog"] input');
+  assert.ok(search);
+  type(search, '32618');
+  await choose('32618');
+  await waitFor(() => !!ui.querySelector('form input[name="easting"]'), 'exact placement');
+  for (const [field, value] of [['easting', '585000.125'], ['northing', '4515000.625'], ['height', '-3.75']]) {
+    const input = ui.querySelector<HTMLInputElement>(`form input[name="${field}"]`);
+    assert.ok(input);
+    type(input, value);
+  }
+  const submit = ui.querySelector<HTMLButtonElement>('form button[type="submit"]');
+  assert.ok(submit);
+  click(submit);
+  await settle();
+  const placed = useViewerStore.getState().georefMutations.get('m');
+  assert.equal(placed?.projectedCRS?.name, 'EPSG:32618');
+  assert.equal(placed?.mapConversion?.eastings, 585000.125);
+  assert.equal(placed?.mapConversion?.northings, 4515000.625);
+  assert.equal(placed?.mapConversion?.orthogonalHeight, -3.75);
 });

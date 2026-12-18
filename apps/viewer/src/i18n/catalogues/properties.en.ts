@@ -131,6 +131,7 @@ export const propertiesEn = {
   'properties.unitDisplay.kind.force': 'Force',
   // EpsgLookupDialog
   'properties.epsgLookup.triggerButton': 'EPSG',
+  "properties.georef.projectedOnly": "Choose a projected coordinate system with linear units, such as a local UTM zone.",
   'properties.georef.locationContext': 'Location & context',
   'properties.georef.searchCity': 'Search cities, countries or EPSG codes',
   'properties.georef.placeModel': 'Place model',

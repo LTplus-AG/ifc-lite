@@ -83,9 +83,9 @@ export function LocationMapPickedBar({
       </div>
 
       {!projectedCoords && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <output className="block text-xs text-muted-foreground">
           {t(projectionLoading ? 'properties.locationMap.resolvingCoordinates' : 'properties.locationMap.pickProjectionFailed')}
-        </p>
+        </output>
       )}
       {onApply && projectedCoords && (
         <button

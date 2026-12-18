@@ -46,7 +46,7 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
     <div>
       <div ref={addRow} tabIndex={-1} className={GEOREF_FOCUS_CLASS}>
         {editable && denied ? (
-          <p role="status" className="px-3 py-2 text-xs">{t(mutationDenialKey(denied))}</p>
+          <output className="block px-3 py-2 text-xs">{t(mutationDenialKey(denied))}</output>
         ) : editable && modelId && choice ? (
           <GeorefPlacementDraft choice={choice} modelId={modelId} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale}
             onPlaced={onPlaced} onCancel={() => setChoice(undefined)} />

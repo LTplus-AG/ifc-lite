@@ -63,21 +63,14 @@ export function useCesiumPlacementController({
   const setGeorefFields = useViewerStore((s) => s.setGeorefFields);
 
   // Bootstrap a real draft in the store as soon as editing starts. Without
-  // this, `activeDraft` below falls into its ELSE branch (a fresh object
-  // literal every render, since there is no stored draft to reuse) and never
-  // stabilizes — other hooks/memos derived from it (the gizmo's screen
-  // projection, `guardConversion`) never stabilize either, so an unstable
-  // `activeDraft` free-runs downstream renders into an infinite loop (caught
-  // the hard way by `CesiumPlacementGizmo.i18n.test.tsx` timing out at
-  // "Maximum update depth exceeded", #5505). Two independent callers of this
-  // hook (the gizmo and the Georeference tab) both run this effect; it is
-  // idempotent per model.
+  // this, the gizmo and Georeference tab can disagree on the baseline.
+  // Both callers run this effect, which is idempotent per model (#5505).
   useEffect(() => {
     if (!editMode || !canEdit) return;
     if (draftModelId !== modelId || !draft) beginDraft(modelId, baseMapConversion);
   }, [baseMapConversion, beginDraft, canEdit, draft, draftModelId, editMode, modelId]);
 
-  const activeDraft: CesiumPlacementDraft = draftModelId === modelId && draft
+  const activeDraft = useMemo<CesiumPlacementDraft>(() => draftModelId === modelId && draft
     ? draft
     : {
         eastings: mapConversion.eastings,
@@ -86,7 +79,7 @@ export function useCesiumPlacementController({
         // MapConversion's cos/sin pair is optional; identity = no rotation.
         xAxisAbscissa: mapConversion.xAxisAbscissa ?? 1,
         xAxisOrdinate: mapConversion.xAxisOrdinate ?? 0,
-      };
+      }, [draft, draftModelId, modelId, mapConversion]);
 
   const mapUnitScale = getMapUnitScale(projectedCRS, lengthUnitScale);
   const mapUnitSuffix = mapUnitScale === 1 ? 'm' : 'map units';

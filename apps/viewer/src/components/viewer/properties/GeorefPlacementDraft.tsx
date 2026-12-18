@@ -49,6 +49,7 @@ async function preparePlacement(choice: Choice, unit: number) {
 // requests and undo history until the user confirms an actual position.
 export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUnitScale = 1, onCancel, onPlaced }: Props) {
   const { t } = useTranslation();
+  const [picked, setPicked] = useState(false);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
   useEffect(() => {
     let live = true;
@@ -87,13 +88,13 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
       </div>
       {!preview ? (
-        <p className="px-3" role="status">{t(preview === null ? 'properties.locationMap.pickProjectionFailed' : 'properties.locationMap.resolvingCoordinates')}</p>
+        <output className="block px-3">{t(preview === null ? 'properties.locationMap.pickProjectionFailed' : 'properties.locationMap.resolvingCoordinates')}</output>
       ) : (
         <>
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
           <LocationMap editable startPicking={!preview.city} projectedCRS={preview.crs} mapConversion={preview.conversion}
-            coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onApplyPosition={apply} />
-          {preview.city && (
+            coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onApplyPosition={apply} onPinChange={setPicked} />
+          {preview.city && !picked && (
             <div className="px-3">
               <Button type="button" size="sm" className="w-full" onClick={() => apply({
                 easting: preview.conversion.eastings, northing: preview.conversion.northings, terrainHeight: null,
@@ -104,8 +105,11 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
             <summary className="cursor-pointer py-1">{t('properties.georef.exactOrigin')}</summary>
             <form className="space-y-2" onSubmit={event => {
               event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              apply({ easting: Number(data.get('easting')), northing: Number(data.get('northing')), terrainHeight: null }, Number(data.get('height')));
+              const value = (name: string) => {
+                const input = event.currentTarget.elements.namedItem(name);
+                return input instanceof HTMLInputElement ? input.valueAsNumber : NaN;
+              };
+              apply({ easting: value('easting'), northing: value('northing'), terrainHeight: null }, value('height'));
             }}>
               {(['easting', 'northing', 'height'] as const).map(field => (
                 <label key={field} className="grid grid-cols-2 items-center">

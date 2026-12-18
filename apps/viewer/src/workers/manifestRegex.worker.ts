@@ -17,6 +17,8 @@
  * UI thread; it does not make the regex itself any faster.
  */
 
+import { postWorkerMessage } from './workerScope.js';
+
 export interface ManifestRegexWorkerRequest {
   id: number;
   pattern: string;
@@ -41,9 +43,9 @@ self.onmessage = (event: MessageEvent<ManifestRegexWorkerRequest>) => {
   if (!req) return;
   try {
     const matched = new RegExp(req.pattern).test(req.text);
-    (self as unknown as Worker).postMessage({ id: req.id, matched } satisfies ManifestRegexWorkerResponse);
+    postWorkerMessage({ id: req.id, matched } satisfies ManifestRegexWorkerResponse);
   } catch (err) {
-    (self as unknown as Worker).postMessage({
+    postWorkerMessage({
       id: req.id,
       error: err instanceof Error ? err.message : String(err),
       invalidPattern: err instanceof SyntaxError,

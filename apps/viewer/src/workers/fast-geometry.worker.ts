@@ -23,13 +23,14 @@
 import { initSync } from '@ifc-lite/wasm';
 import { compileSharedWasmModule, type GeometryMeshingSettings } from '@ifc-lite/geometry';
 import { fastRunEvents } from './fast-geometry-run.js';
+import { postWorkerMessage } from './workerScope.js';
 
 type Inbound =
   | { type: 'prewarm'; wasmModule: WebAssembly.Module; warmBytes: Uint8Array[]; settings: GeometryMeshingSettings }
   | { type: 'run'; file: Blob; settings: GeometryMeshingSettings; workerCountOverride?: number }
   | { type: 'cancel' };
 
-const post = (message: unknown) => (self as unknown as Worker).postMessage(message);
+const post = (message: unknown) => postWorkerMessage(message);
 let running: AbortController | null = null;
 
 self.onmessage = async (event: MessageEvent<Inbound>) => {

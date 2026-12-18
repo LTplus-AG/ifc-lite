@@ -38,3 +38,10 @@ export {
 export { configureCrsDiagnostics, type CrsDiagnosticHandler } from './diagnostics.js';
 export { egm96Undulation } from './egm96-undulation.js';
 export { wellKnownCrsCode } from './well-known-crs.js';
+export { resolveTransformOperation } from './transform-operation.js';
+export {
+  encodeIfcgGeoidGrid,
+  decodeIfcgGeoidGrid,
+  type GeoidGridHeader,
+  type VerticalShiftGrid,
+} from './vertical-grid.js';

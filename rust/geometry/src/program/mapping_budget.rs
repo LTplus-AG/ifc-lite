@@ -80,7 +80,7 @@ impl LogicalBudget {
     }
     /// Enter a mapped item. Every attempt pays, distinct item or not: each one
     /// expands a shared source, so it is the amplifier this meter bounds.
-    pub(super) fn mapped_attempt(&mut self) -> std::result::Result<(), LogicalRefusal> {
+    pub(crate) fn mapped_attempt(&mut self) -> std::result::Result<(), LogicalRefusal> {
         Self::debit(&mut self.maps, 1, self.limit).map_err(|mut refusal| { refusal.set_budget("logical mapped attempts"); refusal })
     }
     /// Materialize representation `rep`'s Items `members`. A repeated list

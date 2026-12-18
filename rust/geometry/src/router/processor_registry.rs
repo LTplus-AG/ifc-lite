@@ -17,7 +17,6 @@ use crate::processors::{
 };
 use ifc_lite_core::{IfcSchema, IfcType};
 use std::cell::OnceCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 // One declaration owns alias membership, typed family identity and construction.
@@ -107,19 +106,23 @@ pub(crate) fn builtin_processor(
 
 pub(super) struct ProcessorRegistry {
     defaults: [OnceCell<Rc<dyn GeometryProcessor>>; TYPES.len()],
-    overrides: HashMap<IfcType, RegisteredProcessor>,
+    /// In first-registration order, so draining the processors' logs
+    /// (`take_csg_failures`) reports in the same order in every process; a
+    /// `HashMap` visited them in its per-process random order. A handful of
+    /// entries at most, so the scan is cheaper than hashing.
+    overrides: Vec<(IfcType, RegisteredProcessor)>,
 }
 
 impl ProcessorRegistry {
     pub(super) fn new() -> Self {
         Self {
             defaults: std::array::from_fn(|_| OnceCell::new()),
-            overrides: HashMap::new(),
+            overrides: Vec::new(),
         }
     }
 
     pub(super) fn get(&self, ifc_type: &IfcType, schema: &IfcSchema) -> Option<&Rc<dyn GeometryProcessor>> {
-        if let Some(processor) = self.overrides.get(ifc_type) {
+        if let Some(processor) = self.override_for(ifc_type) {
             return Some(&processor.processor);
         }
         let index = slot(ifc_type.clone())?;
@@ -127,18 +130,27 @@ impl ProcessorRegistry {
     }
 
     pub(super) fn insert(&mut self, ifc_type: IfcType, processor: Rc<dyn GeometryProcessor>, origin: ProcessorOrigin) {
-        self.overrides.insert(ifc_type.clone(), RegisteredProcessor { processor, origin });
+        let entry = RegisteredProcessor { processor, origin };
+        // A replacement keeps the type's place in the order.
+        match self.overrides.iter_mut().find(|(registered, _)| *registered == ifc_type) {
+            Some((_, existing)) => *existing = entry,
+            None => self.overrides.push((ifc_type.clone(), entry)),
+        }
         if let Some(index) = slot(ifc_type) {
             // Match eager map replacement: an instance loses its failure log
             // and allocation when its last supported type is overridden.
-            if TYPES[index].iter().all(|t| self.overrides.contains_key(t)) {
+            if TYPES[index].iter().all(|t| self.override_for(t).is_some()) {
                 self.defaults[index].take();
             }
         }
     }
 
+    fn override_for(&self, ifc_type: &IfcType) -> Option<&RegisteredProcessor> {
+        self.overrides.iter().find(|(registered, _)| registered == ifc_type).map(|(_, entry)| entry)
+    }
+
     pub(super) fn origin(&self, ifc_type: &IfcType) -> Option<ProcessorOrigin> {
-        self.overrides.get(ifc_type).map(|entry| entry.origin)
+        self.override_for(ifc_type).map(|entry| entry.origin)
             .or_else(|| builtin_family(ifc_type).map(|_| ProcessorOrigin::Builtin))
     }
 
@@ -146,7 +158,7 @@ impl ProcessorRegistry {
         // Draining must not initialize unused processors. Multi-type built-ins
         // share one cell and are drained once; custom aliases share an Rc as
         // before (subsequent visits drain an empty log).
-        self.overrides.values().map(|entry| &entry.processor).chain(self.defaults.iter().filter_map(OnceCell::get))
+        self.overrides.iter().map(|(_, entry)| &entry.processor).chain(self.defaults.iter().filter_map(OnceCell::get))
     }
 }
 #[cfg(test)]

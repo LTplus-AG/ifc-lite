@@ -24,7 +24,7 @@ describe('buildBaseModel', () => {
     expect(base.storeyIds).toEqual(['S0', 'S1']);
 
     const entities = [...base.entities.entries()];
-    // One mesh each, which keeps merge-model.ts's multi-mesh host rule (and so
+    // One mesh each, which keeps merge-model-footprint.ts's multi-mesh host rule (and so
     // the published B4.2 numbers) out of the battery's reach.
     for (const [, entity] of entities) expect(entity.meshes.size).toBe(1);
     const gridElements = entities.filter(([, e]) => e.hostId === undefined);

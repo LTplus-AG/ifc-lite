@@ -76,7 +76,7 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  *   be unsound. The host's box closes that hole and nothing else needs it.
  * - `geometry-replace` on a mesh whose owner HOSTS OPENINGS declares all of
  *   the owner's mesh ids, and unions the owner's whole (uncut) bounds into its
- *   region. Both are needed because {@link recutHost} rewrites every mesh of
+ *   region. Both are needed because `recutHost` (merge-model-hosting.ts) rewrites every mesh of
  *   the host, with markers derived from every opening the host carries: the
  *   op's writes are not confined to the named mesh, and neither is the state
  *   it reads. The mesh-id half is subsumed by the ancestor closure (all of an
@@ -91,7 +91,7 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  *   the model's own API, which is what soundness has to be stated over.)
  * - `entity-remove` of a HOST declares its hosted openings' element ids as
  *   additional targets, because applying it deletes them (the cascade in
- *   {@link applyOp}). A write is never left undeclared.
+ *   `applyOp`, merge-model.ts). A write is never left undeclared.
  *
  * ### Scope of the soundness argument: `cuts: 'lazy'` + `containment: 'enforced'`
  *
@@ -100,8 +100,8 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  * cell of that grid must never be read as a soundness measurement of the
  * shipping predicate.
  *
- * FIRST, `cuts: 'lazy'`. Under `cuts: 'derived'` {@link applyOp} calls
- * {@link deriveAllCuts} after `entity-add`, `entity-remove` and
+ * FIRST, `cuts: 'lazy'`. Under `cuts: 'derived'` `applyOp` calls
+ * `deriveAllCuts` after `entity-add`, `entity-remove` and
  * `geometry-replace`, and that walks EVERY host in the state and rewrites its
  * meshes. So an `entity-add` -- whose footprint declares only the fresh ids
  * the op mints -- writes host mesh nodes it never names, and two adds against
@@ -119,7 +119,7 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  * The argument above leans on the containment invariant in one specific place:
  * "the opening's CURRENT bounds are inside its host", which is what makes an
  * opening op's region necessarily meet a host op's region. That is true under
- * {@link DEFAULT_MERGE_SEMANTICS} because {@link applyOp} rejects every op
+ * `DEFAULT_MERGE_SEMANTICS` because `applyOp` rejects every op
  * that would break it. It is NOT true under `containment: 'off'`, where an
  * opening may overhang or sit entirely outside its host: the host op's region
  * (host bounds) and the opening op's region (the opening's own bounds) can

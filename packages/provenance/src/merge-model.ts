@@ -13,18 +13,18 @@
  * concrete, deterministic model state plus four op kinds (entity add/remove,
  * attr-set, geometry-replace, per the task brief) whose application is a pure
  * function of (state, op). "Byte-identical under the deterministic kernel
- * model" is made literal by {@link canonicalStateBytes}: a canonical,
+ * model" is made literal by `canonicalStateBytes` (merge-model-dag.ts): a canonical,
  * order-insensitive serialization of the state, standing in for the kernel's
  * deterministic output bytes (the real kernel is deterministic by the
  * mesh-determinism manifest; this model inherits the property by
  * construction). Two replicas converge iff their canonical bytes are equal;
- * the Merkle commitment for certificates is {@link hashModelState}, the
+ * the Merkle commitment for certificates is `hashModelState` (merge-model-dag.ts), the
  * node-hash-v0 root hash of the state's DAG (same leaf -> element -> storey
  * relationship -> root layer shape as g1/g2 and dag-engine.test.ts).
  *
  * Footprints reuse footprint.ts verbatim for ops whose targets exist in the
  * base DAG (remove/attr-set/geometry-replace); `entity-add` targets ids that
- * do not exist yet, so {@link computeMergeOpFootprint} builds its footprint
+ * do not exist yet, so `computeMergeOpFootprint` (merge-model-footprint.ts) builds its footprint
  * directly from the op's own fresh node ids (two adds conflict iff they claim
  * the same ids or their regions collide -- exactly the right semantics).
  *
@@ -56,7 +56,7 @@
  *    mesh becomes `proposed base geometry` + a deterministic record of the
  *    voids actually subtracted (each hosted opening's bounds clipped to the
  *    host's, appended to the mesh's vertex list -- see
- *    {@link stripVoidMarkers}). The cut is therefore a function of BOTH the
+ *    `stripVoidMarkers` in merge-model-hosting.ts). The cut is therefore a function of BOTH the
  *    host's new geometry and the openings' geometry *at re-cut time*.
  * 3. **Cuts are lazy.** Moving, adding or removing an opening does NOT re-cut
  *    the host; the host's recorded cut goes stale until the host is next
@@ -100,7 +100,7 @@
  * argued. See `merge-battery.ts`'s `runDerivedCutSensitivity`.
  *
  * Wire format: nothing here changes node-hash-v0 serialization. Hosting lives
- * in the model state and in {@link canonicalStateBytes}; the cut is recorded
+ * in the model state and in `canonicalStateBytes`; the cut is recorded
  * inside the existing `GeometryMeshPayload` vertex arrays, so the frozen
  * `geometry-mesh` encoding hashes it unchanged (a different cut is a
  * different mesh, which is correct). A v1 spec would model hosting as its own

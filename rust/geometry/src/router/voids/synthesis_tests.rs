@@ -429,7 +429,10 @@ fn remove_internal_membrane_removes_one_triangle_caps() {
 /// A stepped cutter (a narrow prism standing on a wide one) has caps facing
 /// both ways at the step, overlapping where the narrow one stands. The wide
 /// cap is not split there, so removing the narrow side alone would open the
-/// cutter: the step is a real face, and both caps stay.
+/// cutter: the step is a real face, and both caps stay. This guards the
+/// equal-area rule: the wide cap covers the narrow one, so coverage alone
+/// would remove it. (The centroid footprints never matched here, so the
+/// test passes before the vertex-footprint change too.)
 #[test]
 fn remove_internal_membrane_keeps_the_step_of_a_stepped_cutter() {
     let wide = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
@@ -437,6 +440,69 @@ fn remove_internal_membrane_keeps_the_step_of_a_stepped_cutter() {
     cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
     let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(out.indices, cutter.indices, "no cap at the step is removed");
+}
+
+/// A single sheared solid (a skylight in a pitched roof): a 1.0 x 2.4 m
+/// rectangle in a plane rising 20 degrees, extruded 0.2912 m straight up, so
+/// its caps sit 20 degrees off the axis. At that depth (a third of the rise)
+/// the upper half of the bottom cap and the lower half of the top cap fall
+/// into one middle bucket. Each half's vertex box is the whole rectangle and
+/// the areas match, so both were taken for a membrane and the cutter's true
+/// end caps were deleted. They lie on different planes and cover
+/// complementary halves, so nothing is covered.
+#[test]
+fn remove_internal_membrane_keeps_the_end_caps_of_a_sheared_solid() {
+    let rise = 20.0_f64.to_radians().tan();
+    let (w, h) = (1.0, 2.4);
+    let depth = h * rise / 3.0;
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    let mut cutter = Mesh::new();
+    for dz in [0.0, depth] {
+        for (x, y) in [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)] {
+            cutter.add_vertex(Point3::new(12.0 + x, 7.0 + y, 3.0 + y * rise + dz), n);
+        }
+    }
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        cutter.add_triangle(i, j, 4 + j);
+        cutter.add_triangle(i, 4 + j, 4 + i);
+    }
+    for t in [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]] {
+        cutter.add_triangle(t[0], t[1], t[2]);
+    }
+    let out = GeometryRouter::remove_internal_membrane(&cutter, n);
+    assert_eq!(out.indices, cutter.indices, "a single solid has no membrane");
+}
+
+/// Two triangular prisms stacked on complementary halves of a square meet at
+/// z = 0 with caps facing both ways, each one's vertex box the whole square
+/// and of equal area. They touch only along the diagonal, so neither cap is
+/// covered by the other and both stay.
+#[test]
+fn remove_internal_membrane_keeps_the_caps_of_complementary_stacked_prisms() {
+    let mut cutter = prism(&[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&[(1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], 0.0, 1.0, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 2, "premise: one cap triangle per prism at z = 0");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "caps that only share an edge are not a membrane");
+}
+
+/// Glued circular prisms far from the origin (a strip cap against a fan, as
+/// f32 positions 12 km out): the whole membrane still goes, so the 1e-3
+/// relative area rule tolerates the rounding of differently triangulated caps.
+#[test]
+fn remove_internal_membrane_removes_a_far_differently_triangulated_disk() {
+    let ring: Vec<(f64, f64)> = (0..24)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / 24.0;
+            (12_345.0 + 0.05 * a.cos(), 12_345.0 + 0.015 * a.sin())
+        })
+        .collect();
+    let mut cutter = prism(&ring, -0.2, 0.0, [false, true]);
+    cutter.merge(&prism(&ring, 0.0, 0.25, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 24 + 22, "premise: a 24-triangle fan and a 22-triangle strip");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes");
 }
 
 /// A NaN triangle passed both cap guards (`NaN < 1e-12` and

@@ -34,12 +34,14 @@ impl GeometryRouter {
     /// the subtract carves a clean through-hole. A no-op for ordinary single-solid
     /// openings (no interior back-to-back cap plane exists).
     ///
-    /// The footprints are the boxes of the cap triangles' VERTICES, a cap
-    /// triangle goes only when all of it lies in the overlap, and only when both
-    /// sides give up the same area there (see [`membrane_regions`]). Centroids made
-    /// differently triangulated disks (a centre fan against two diagonals)
-    /// disagree: their overlap held one side's triangles and not the other's,
-    /// leaving half a membrane, and a one-triangle cap had no extent at all.
+    /// A cap triangle goes only when it is COVERED: every sample across it lies
+    /// on an opposite-facing cap triangle of the same plane, and both sides give
+    /// up the same area (see [`membrane_tris`]). Comparing lateral footprints
+    /// is not enough. Centroid boxes made differently triangulated disks (a
+    /// centre fan against two diagonals) disagree and left half a membrane.
+    /// Vertex boxes plus equal area matched a sheared single solid's TRUE end
+    /// caps, whose complementary halves met in one bucket on different planes,
+    /// and two stacked prisms with complementary halves of a square.
     ///
     /// `pub(in super::super)` (= `voids`), not `pub(super)`: called from
     /// `prism_cut.rs`, a sibling of `synthesis` under `voids`, not just from
@@ -98,7 +100,7 @@ impl GeometryRouter {
         let bucket = |s: f64| (s / cell).round() as i64;
         let (min_b, max_b) = (bucket(smin), bucket(smax));
 
-        // Lateral basis (u, v) ⊥ axis, for the spatial-overlap test below.
+        // Lateral basis (u, v) ⊥ axis, for the coverage test below.
         let helper = if d.x.abs() < 0.9 {
             Vector3::new(1.0, 0.0, 0.0)
         } else {
@@ -107,31 +109,17 @@ impl GeometryRouter {
         let u = d.cross(&helper).normalize();
         let v = d.cross(&u);
 
-        // Per interior cap-plane bucket, track the LATERAL (⊥ axis) bounding box of
-        // the +axis-facing and −axis-facing cap faces SEPARATELY. Two solids glued
-        // cap-to-cap leave an outward cap of one and an inward cap of the other on
-        // the same plane — but, crucially, with the SAME lateral footprint (the
-        // shared disk). Tracking direction alone is not enough: two laterally
-        // SEPARATE caps (e.g. side-by-side cutters abutting at one offset) would
-        // also carry both directions in the bucket, and welding them would punch
-        // through solid material between the holes. So a bucket is a membrane only
-        // where the two footprints actually OVERLAP, and only that overlap region
-        // is removed — a lone cap or a disjoint neighbour sharing the offset is
-        // kept. A genuine two-hole opening is therefore not merged into one.
-        // The boxes bound VERTICES; see the doc comment.
-        let bbox_union = |bb: &mut Option<[f64; 4]>, t: [f64; 4]| match bb {
-            None => *bb = Some(t),
-            Some(b) => {
-                b[0] = b[0].min(t[0]);
-                b[1] = b[1].max(t[1]);
-                b[2] = b[2].min(t[2]);
-                b[3] = b[3].max(t[3]);
-            }
-        };
-        let mut buckets: HashMap<i64, [Option<[f64; 4]>; 2]> = HashMap::new();
-        // Per cap triangle: (bucket, lateral vertex box, facing, area); non-caps
-        // use bucket i64::MIN.
-        let mut cap_tris: Vec<CapTri> = Vec::with_capacity(tri_count);
+        // Two solids glued cap-to-cap leave an outward cap of one and an inward
+        // cap of the other on the same plane, covering the same footprint (the
+        // shared disk). Direction alone is not enough: two laterally SEPARATE
+        // caps (side-by-side cutters abutting at one offset) also carry both
+        // directions in a bucket, and welding them would punch through solid
+        // material between the holes. Hence the coverage test: a lone cap or a
+        // disjoint neighbour sharing the offset is kept, and a genuine two-hole
+        // opening is not merged into one. Per interior bucket, the cap
+        // triangles facing against (0) and along (1) the axis.
+        let mut sides: HashMap<i64, [Vec<usize>; 2]> = HashMap::new();
+        let mut caps: Vec<Option<CapTri>> = Vec::with_capacity(tri_count);
         for t in 0..tri_count {
             let tri = &opening_mesh.indices[t * 3..t * 3 + 3];
             let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
@@ -149,84 +137,120 @@ impl GeometryRouter {
             // Written to fail on NaN: `NaN < 1e-12` is false, and a NaN plane
             // offset rounds into interior bucket 0, seeding a membrane there.
             if !(nl >= 1e-12 && align.abs() > 0.9 && cs.is_finite()) {
-                cap_tris.push((i64::MIN, [0.0; 4], 0, 0.0)); // degenerate, or a tube wall
+                caps.push(None); // degenerate, or a tube wall
                 continue;
             }
-            let (lu, lv) = ([a, b, c].map(|q| q[0] * u.x + q[1] * u.y + q[2] * u.z),
-                [a, b, c].map(|q| q[0] * v.x + q[1] * v.y + q[2] * v.z));
-            let tri_box = [lu[0].min(lu[1]).min(lu[2]), lu[0].max(lu[1]).max(lu[2]),
-                lv[0].min(lv[1]).min(lv[2]), lv[0].max(lv[1]).max(lv[2])];
-            let bk = bucket(cs);
-            let facing = (align > 0.0) as usize;
-            cap_tris.push((bk, tri_box, facing, 0.5 * nl));
-            if bk != min_b && bk != max_b {
-                let e = buckets.entry(bk).or_insert([None, None]);
-                bbox_union(&mut e[facing], tri_box);
+            let unit = n.map(|x| x / nl);
+            let lateral = [a, b, c].map(|q| {
+                [q[0] * u.x + q[1] * u.y + q[2] * u.z, q[0] * v.x + q[1] * v.y + q[2] * v.z]
+            });
+            let cap = CapTri {
+                bucket: bucket(cs),
+                facing: (align > 0.0) as usize,
+                area: 0.5 * nl,
+                normal: unit,
+                offset: unit[0] * a[0] + unit[1] * a[1] + unit[2] * a[2],
+                corners: [a, b, c],
+                lateral,
+            };
+            if cap.bucket != min_b && cap.bucket != max_b {
+                sides.entry(cap.bucket).or_default()[cap.facing].push(t);
             }
+            caps.push(Some(cap));
         }
-        let membrane_region = membrane_regions(&buckets, &cap_tris);
-        if membrane_region.is_empty() {
+        // Same plane means within one bucket cell of it.
+        let remove = membrane_tris(&caps, &sides, [u, v], cell);
+        if !remove.contains(&true) {
             return opening_mesh.clone();
         }
         let mut out = opening_mesh.clone();
         out.indices.clear();
-        for t in 0..tri_count {
-            let (bk, b, ..) = cap_tris[t];
-            if membrane_region.get(&bk).is_some_and(|r| within(r, &b)) {
-                continue; // wholly inside the overlapping membrane footprint
-            }
-            out.indices.push(opening_mesh.indices[t * 3]);
-            out.indices.push(opening_mesh.indices[t * 3 + 1]);
-            out.indices.push(opening_mesh.indices[t * 3 + 2]);
+        for t in (0..tri_count).filter(|&t| !remove[t]) {
+            out.indices.extend_from_slice(&opening_mesh.indices[t * 3..t * 3 + 3]);
         }
         out
     }
 }
 
-/// A cap triangle: plane bucket, lateral vertex box `[u0, u1, v0, v1]`,
-/// facing (1 along the axis, 0 against it) and area.
-type CapTri = (i64, [f64; 4], usize, f64);
-
-/// Whether the lateral box `b` lies in the region `r`, to a 0.1 mm pad.
-fn within(r: &[f64; 4], b: &[f64; 4]) -> bool {
-    const PAD: f64 = 1.0e-4;
-    b[0] >= r[0] - PAD && b[1] <= r[1] + PAD && b[2] >= r[2] - PAD && b[3] <= r[3] + PAD
+/// A cap triangle: plane bucket, facing (1 along the axis, 0 against it),
+/// area, unit normal and plane offset, and its corners in 3D and laterally.
+struct CapTri {
+    bucket: i64,
+    facing: usize,
+    area: f64,
+    normal: [f64; 3],
+    offset: f64,
+    corners: [[f64; 3]; 3],
+    lateral: [[f64; 2]; 3],
 }
 
-/// The membrane region of each interior bucket: where its +face and −face
-/// footprints overlap laterally, kept only when the triangles of each side
-/// that lie wholly in it cover the same area. Removing one side's triangles
-/// and not the other's opens the cutter: a stepped cutter's wide cap is not
-/// split where the narrow cap above it ends, so only the narrow side lies in
-/// the overlap, and that is a real step face, not a membrane.
-fn membrane_regions(
-    buckets: &HashMap<i64, [Option<[f64; 4]>; 2]>,
-    cap_tris: &[CapTri],
-) -> HashMap<i64, [f64; 4]> {
-    let mut regions = HashMap::new();
-    for (&bk, dirs) in buckets {
-        if let (Some(neg), Some(pos)) = (dirs[0], dirs[1]) {
-            let iu0 = neg[0].max(pos[0]);
-            let iu1 = neg[1].min(pos[1]);
-            let iv0 = neg[2].max(pos[2]);
-            let iv1 = neg[3].min(pos[3]);
-            // Require a non-degenerate overlap so caps merely touching at an
-            // edge/corner (a real internal partition, not a coincident disk)
-            // are not welded.
-            if iu1 - iu0 > 1.0e-3 && iv1 - iv0 > 1.0e-3 {
-                regions.insert(bk, [iu0, iu1, iv0, iv1]);
-            }
-        }
-    }
+/// Past this many opposite-facing pairs in one bucket the bucket is left
+/// alone rather than compared pair by pair.
+const PAIR_BUDGET: usize = 1 << 20;
+
+/// Which cap triangles are membrane. A triangle is when every sample across
+/// it lies on an opposite-facing cap triangle of its bucket in the same plane
+/// (within `tol`), and a bucket's are only when both facings give up the same
+/// area. Removing one side and not the other opens the cutter: a stepped
+/// cutter's wide cap is not split where the narrow cap above it ends, so only
+/// the narrow side is covered, and that is a real step face, not a membrane.
+fn membrane_tris(
+    caps: &[Option<CapTri>],
+    sides: &HashMap<i64, [Vec<usize>; 2]>,
+    uv: [Vector3<f64>; 2],
+    tol: f64,
+) -> Vec<bool> {
+    let mut remove = vec![false; caps.len()];
     // Summed in triangle order, so the totals do not depend on map order.
-    let mut covered: HashMap<i64, [f64; 2]> = HashMap::new();
-    for (bk, b, facing, area) in cap_tris {
-        if regions.get(bk).is_some_and(|r| within(r, b)) {
-            covered.entry(*bk).or_insert([0.0; 2])[*facing] += area;
+    let mut given_up: HashMap<i64, [f64; 2]> = HashMap::new();
+    for (t, cap) in caps.iter().enumerate() {
+        let Some(c) = cap else { continue };
+        let Some(side) = sides.get(&c.bucket) else { continue }; // an outer cap
+        let opposite = &side[1 - c.facing];
+        if opposite.is_empty() || side[0].len().saturating_mul(side[1].len()) > PAIR_BUDGET {
+            continue;
+        }
+        let covered = samples(&c.corners).iter().all(|s| {
+            let at = [s[0] * uv[0].x + s[1] * uv[0].y + s[2] * uv[0].z,
+                s[0] * uv[1].x + s[1] * uv[1].y + s[2] * uv[1].z];
+            opposite.iter().filter_map(|&o| caps[o].as_ref()).any(|o| {
+                let off = o.normal[0] * s[0] + o.normal[1] * s[1] + o.normal[2] * s[2];
+                (off - o.offset).abs() <= tol && inside(&o.lateral, at)
+            })
+        });
+        if covered {
+            remove[t] = true;
+            given_up.entry(c.bucket).or_insert([0.0; 2])[c.facing] += c.area;
         }
     }
-    regions.retain(|bk, _| {
-        covered.get(bk).is_some_and(|&[neg, pos]| (neg - pos).abs() <= 1.0e-4 * neg.max(pos))
-    });
-    regions
+    for (t, cap) in caps.iter().enumerate() {
+        let Some(c) = cap.as_ref().filter(|_| remove[t]) else { continue };
+        let [neg, pos] = given_up.get(&c.bucket).copied().unwrap_or([0.0; 2]);
+        // Written to fail on NaN, which keeps the triangle.
+        remove[t] = (neg - pos).abs() <= 1.0e-3 * neg.max(pos);
+    }
+    remove
+}
+
+/// Points spread across a triangle: its centroid, and the points halfway from
+/// the centroid to each corner and to each edge midpoint.
+fn samples(q: &[[f64; 3]; 3]) -> [[f64; 3]; 7] {
+    let mid = |a: [f64; 3], b: [f64; 3]| std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
+    let g: [f64; 3] = std::array::from_fn(|k| (q[0][k] + q[1][k] + q[2][k]) / 3.0);
+    [g, mid(g, q[0]), mid(g, q[1]), mid(g, q[2]),
+        mid(g, mid(q[0], q[1])), mid(g, mid(q[1], q[2])), mid(g, mid(q[2], q[0]))]
+}
+
+/// Whether `p` lies in the lateral triangle `t`, edges included (a sample on
+/// an edge two triangles share belongs to both).
+fn inside(t: &[[f64; 2]; 3], p: [f64; 2]) -> bool {
+    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let area = cross(t[0], t[1], t[2]);
+    if !(area.abs() > 1e-18) {
+        return false;
+    }
+    let w = [cross(t[0], t[1], p), cross(t[1], t[2], p), cross(t[2], t[0], p)];
+    w.iter().all(|x| x / area >= -1.0e-9)
 }

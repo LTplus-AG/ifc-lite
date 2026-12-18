@@ -159,6 +159,13 @@ pub(in crate::router::voids) fn point_inside_mesh_agreed(
     (a == b).then_some(a)
 }
 
+/// Whether both rays read `point` as outside: the same answer as
+/// `point_inside_mesh_agreed(..) == Some(false)`, but the second ray is cast
+/// only when the first says outside, so an interior probe costs one ray.
+pub(in crate::router::voids) fn point_outside_mesh_agreed(mesh: &Mesh, point: Point3<f64>) -> bool {
+    !parity_along(mesh, point, PARITY_DIR_A) && !parity_along(mesh, point, PARITY_DIR_B)
+}
+
 /// Irrational-ish, non-axis-aligned: avoids exact edge and vertex grazes on the
 /// axis-aligned faces that dominate IFC opening boxes. ONE definition, shared by
 /// both callers, so the single-ray and two-ray answers cannot drift apart.

@@ -6,7 +6,7 @@
 //! host continues as, and the stray-shard sweep against the original (pre-cut)
 //! host.
 
-use super::geom::{mesh_is_closed_exact, mesh_point, point_inside_mesh_agreed};
+use super::geom::{mesh_is_closed_exact, mesh_point, point_outside_mesh_agreed};
 use crate::csg::GroupCut;
 use crate::math::aabb::Aabb3f32;
 use crate::{Mesh, Point3};
@@ -290,7 +290,7 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
         // plane), so a centroid within 1 mm of the reference surface is never
         // one. Parity noise at a corner is bounded the same way (b) bounds it.
         const VERTEX_CLEARANCE: f64 = 1.0e-3;
-        let outside = |p: Point3<f64>| point_inside_mesh_agreed(reference_host, p) == Some(false);
+        let outside = |p: Point3<f64>| point_outside_mesh_agreed(reference_host, p);
         let centroid_out = outside(centroid + off)
             && outside(centroid - off)
             && point_mesh_distance_exceeds(reference_host, &centroid, VERTEX_CLEARANCE);

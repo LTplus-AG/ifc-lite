@@ -32,7 +32,7 @@ import { mapInkClass, mapInkStyle } from './location-map-ink';
 import { LocationMapLinks } from './location-map-links';
 import { LocationMapSearchBar } from './location-map-search';
 import { LocationMapPickedBar } from './LocationMapPickedBar';
-import { LocationMapWaiting } from './LocationMapWaiting.js';
+import { LOCATION_MAP_HEIGHT, LocationMapWaiting } from './LocationMapWaiting.js';
 import { useLocationGeoreference } from './use-location-georeference';
 import { useLocationMapEditing, type PickedPosition } from './use-location-map-editing';
 import { useLocationMapInstance } from './use-location-map-instance';
@@ -203,7 +203,7 @@ export function LocationMap({
       )}
 
       {mapState === 'error' && (
-        <div className="flex items-center justify-center h-[60px] bg-muted gap-2 px-3">
+        <div className="flex items-center justify-center h-15 bg-muted gap-2 px-3">
           <MapPinOff className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
           <span className="text-xs text-muted-foreground">{errorKey && t(errorKey)}</span>
         </div>
@@ -216,12 +216,12 @@ export function LocationMap({
                GPU stays: the coordinate readout above, the external map links
                and the KMZ export below, and — in edit mode — place search,
                which still drives the reverse projection and the Apply button. */
-            <div className="flex flex-col items-center justify-center h-[180px] bg-muted gap-1.5 px-4 text-center">
+            <div className={`flex flex-col items-center justify-center bg-muted gap-1.5 px-4 text-center ${LOCATION_MAP_HEIGHT}`}>
               <MapPinOff className="h-4 w-4 text-muted-foreground" />
               <span className="text-xs text-muted-foreground">
                 {t('properties.locationMap.unavailableOnDevice')}
               </span>
-              <span className="text-xs text-muted-foreground max-w-[240px]">
+              <span className="text-xs text-muted-foreground max-w-60">
                 {map.mapUnavailable === 'map_load_failed' ? t('properties.locationMap.mapLoadFailed') : t('properties.locationMap.graphicsUnavailable')}
               </span>
             </div>
@@ -231,8 +231,8 @@ export function LocationMap({
               <div
                 ref={map.containerRef}
                 hidden={!map.mapReady}
-                className={`h-[180px] w-full ${mapInkClass(map.darkBasemap)} [&_.maplibregl-ctrl-attrib]:!text-2xs [&_.maplibregl-ctrl-attrib]:!bg-popover/40 [&_.maplibregl-ctrl-attrib]:!py-0 [&_.maplibregl-ctrl-attrib]:!px-1 [&_.maplibregl-ctrl-attrib]:!shadow-none [&_.maplibregl-ctrl-attrib]:!text-zinc-400/70 [&_.maplibregl-ctrl-attrib_a]:!text-zinc-400/70 [&_.maplibregl-ctrl-attrib]:!leading-normal`}
-                style={{ minHeight: 180, ...mapInkStyle(map.darkBasemap) }}
+                className={`${LOCATION_MAP_HEIGHT} w-full ${mapInkClass(map.darkBasemap)} [&_.maplibregl-ctrl-attrib]:!text-2xs [&_.maplibregl-ctrl-attrib]:!bg-popover/40 [&_.maplibregl-ctrl-attrib]:!py-0 [&_.maplibregl-ctrl-attrib]:!px-1 [&_.maplibregl-ctrl-attrib]:!shadow-none [&_.maplibregl-ctrl-attrib]:!text-muted-foreground [&_.maplibregl-ctrl-attrib_a]:!text-muted-foreground [&_.maplibregl-ctrl-attrib]:!leading-normal`}
+                style={mapInkStyle(map.darkBasemap)}
               />
               {/* Edit mode hint overlay */}
               {editable && !editing.pickedLatLon && (

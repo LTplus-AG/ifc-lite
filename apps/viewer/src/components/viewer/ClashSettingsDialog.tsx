@@ -18,6 +18,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Settings2, Plus, Pencil, Trash2, RotateCcw, Upload, Download,
 } from 'lucide-react';
+import { SEVERITY, SEVERITY_ORDER } from '@/components/viewer/clash/severity';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Label } from '@/components/ui/label';
@@ -32,8 +35,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
-import { useTranslation, type TranslationKey } from '@/i18n';
-import { matchesSelector, type ClashSeverity } from '@ifc-lite/clash';
+import { useTranslation } from '@/i18n';
+import { matchesSelector } from '@ifc-lite/clash';
 import { trackExportCompleted } from '@/lib/analytics';
 import { exportPresets, importPresets, type ClashPreset, type SaveResult } from '@/lib/clash/persistence';
 import { ClashRuleDraftEditor, type ClashRuleDraft } from '@/components/viewer/ClashRuleDraftEditor';
@@ -44,14 +47,6 @@ import {
   type ClashSetFilter,
 } from '@/lib/clash/set-filter';
 import { setClashSettingsSaveReporter } from '@/lib/clash/settings-save-notice';
-
-const SEVERITY: Record<ClashSeverity, { labelKey: TranslationKey; color: string }> = {
-  critical: { labelKey: 'clashPanel.severity.critical', color: '#f7768e' },
-  major: { labelKey: 'clashPanel.severity.major', color: '#ff9e64' },
-  minor: { labelKey: 'clashPanel.severity.minor', color: '#e0af68' },
-  info: { labelKey: 'clashPanel.severity.info', color: '#7aa2f7' },
-};
-const SEVERITIES: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
 
 /** Controlled from a panel header action (#8802), it renders no trigger of its own. */
 interface ClashSettingsDialogProps { open?: boolean; onOpenChange?: (open: boolean) => void }
@@ -184,10 +179,10 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
           <IconButton label={t('clashTools.settings.title')} className="h-7 w-7"><Settings2 className="h-4 w-4" /></IconButton>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-[540px] overflow-hidden">
+      <DialogContent className="sm:max-w-lg overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Settings2 className="h-4 w-4 text-[#f7768e]" />
+            <Settings2 className="h-4 w-4" />
             {t('clashTools.settings.title')}
           </DialogTitle>
           <DialogDescription>
@@ -195,7 +190,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="detection" className="mt-1">
+        <Tabs defaultValue="detection" className="mt-1 min-w-0">
           <TabsList className="grid w-full grid-cols-2">
             {/* ui/tabs TabsTrigger ships no active styling — add it per-usage,
                 matching KeyboardShortcutsDialog / ByokKeyModal, so the active tab
@@ -215,7 +210,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
           </TabsList>
 
           {/* ---- Detection ---------------------------------------------------- */}
-          <TabsContent value="detection" className="space-y-3 max-h-[58vh] overflow-y-auto pr-1">
+          <TabsContent value="detection" className="space-y-3 max-h-dialog-body overflow-y-auto pr-1">
             <SettingRow label={t('clashTools.settings.modeLabel')} hint={t('clashTools.settings.modeHint')}>
               <Select value={mode} onValueChange={(v) => setMode(v as 'hard' | 'clearance')}>
                 <SelectTrigger className="h-8 w-36"><SelectValue /></SelectTrigger>
@@ -287,11 +282,9 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
                 <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" title={t('clashTools.settings.importRulesTooltip')} onClick={() => fileRef.current?.click()}>
                   <Upload className="h-3.5 w-3.5" />
                 </Button>
-                <input
+                <HiddenFileInput
                   ref={fileRef}
-                  type="file"
                   accept=".json,.clash-presets.json,application/json"
-                  className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) void onImport(f);
@@ -304,7 +297,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
             {/* Native overflow scroller (a definite max-height + overflow-y-auto),
                 matching the Detection tab. A Radix ScrollArea here never engaged
                 its viewport scroll, so extra rules were clipped and unreachable. (#1464) */}
-            <div className="max-h-[42vh] overflow-y-auto pr-1">
+            <div className="max-h-dialog-list overflow-y-auto pr-1">
               <div className="space-y-1">
                 {presets.map((p) => (
                   <div
@@ -345,7 +338,7 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
             {draft && (
               <ClashRuleDraftEditor
                 draft={draft}
-                severities={SEVERITIES}
+                severities={SEVERITY_ORDER}
                 severityLabel={(sev) => t(SEVERITY[sev].labelKey)}
                 matchCount={matchCount}
                 hasModel={classes !== null}
@@ -385,14 +378,14 @@ function NumberField({
 }: { label: string; value: number; step: number; min: number; suffix?: string; onCommit: (v: number) => void }) {
   return (
     <div className="inline-flex items-center gap-1">
-      <input
+      <Input
         aria-label={label}
         type="number"
         step={step}
         min={min}
         value={value}
         onChange={(e) => onCommit(Number(e.target.value))}
-        className="h-8 w-24 rounded-md border border-border bg-transparent px-2 text-sm tabular-nums text-right"
+        className="h-8 w-24 px-2 tabular-nums text-right"
       />
       {suffix && <span className="text-xs text-muted-foreground">{suffix}</span>}
     </div>

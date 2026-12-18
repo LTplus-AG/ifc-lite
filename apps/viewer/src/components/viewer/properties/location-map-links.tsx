@@ -14,6 +14,7 @@
 
 import type { ReactNode } from 'react';
 import { Contrast, ExternalLink, Globe2 } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -66,10 +67,10 @@ export function LocationMapLinks({ googleMapsUrl, openStreetMapUrl, geometryLoca
       )}
       {onExportKmz && (
         <Tipped tip={t('properties.locationMap.googleEarthTooltip')}>
-          <button onClick={onExportKmz} className={LINK}>
+          <PlainButton onClick={onExportKmz} className={LINK}>
             <Globe2 className="h-2.5 w-2.5" />
             {t('properties.locationMap.googleEarth')}
-          </button>
+          </PlainButton>
         </Tipped>
       )}
       {onToggleStyle && (

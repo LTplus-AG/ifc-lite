@@ -161,25 +161,29 @@ export function FederationAlignmentControls({ modelId }: FederationAlignmentCont
           </Button>
         )}
         {isAnchor && anchorModelIdOverride === modelId && (
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="segment"
             onClick={handleClearAnchor}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-foreground border border-zinc-300/50 dark:border-zinc-700/50 hover:bg-muted transition-colors"
+            className="gap-1 px-1.5 text-muted-foreground"
             title={t('properties.federationAlignment.unpinTooltip')}
           >
             {t('properties.federationAlignment.unpin')}
-          </button>
+          </Button>
         )}
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="segment"
           onClick={handleRealign}
           disabled={busy}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 text-2xs text-muted-foreground hover:text-foreground border border-zinc-300/50 dark:border-zinc-700/50 hover:bg-muted transition-colors disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
+          className="ml-auto gap-1 px-1.5 text-muted-foreground disabled:pointer-events-auto disabled:cursor-not-allowed [&_svg]:size-2.5"
           title={t('properties.federationAlignment.realignTooltip')}
         >
-          <RefreshCw className={`h-2.5 w-2.5 ${busy ? 'animate-spin' : ''}`} />
+          <RefreshCw className={busy ? 'animate-spin' : undefined} />
           {t('properties.federationAlignment.realign')}
-        </button>
+        </Button>
       </div>
     </div>
   );

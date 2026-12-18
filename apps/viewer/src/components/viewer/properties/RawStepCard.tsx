@@ -21,6 +21,7 @@ import { getAttributeNames } from '@ifc-lite/parser';
 import type { EntityRef } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useChanged } from '@/hooks/useChanged';
 import { RawStepRow } from './RawStepRow';
@@ -219,13 +220,12 @@ export function RawStepCard({
             : t('properties.rawStep.unavailable')}
         </p>
         {!isAtRoot && (
-          <button
-            type="button"
+          <PlainButton
             onClick={handleResetToRoot}
             className="mt-3 text-2xs font-mono text-foreground hover:underline"
           >
             {t('properties.rawStep.backToRoot', { type: entityType, id: entityId })}
-          </button>
+          </PlainButton>
         )}
       </div>
     );
@@ -236,41 +236,38 @@ export function RawStepCard({
       {/* Breadcrumb (only when drilled in) */}
       {!isAtRoot && (
         <div className="flex items-center gap-1 px-2 py-1.5 border-b border-border bg-muted text-2xs font-mono">
-          <button
-            type="button"
+          <PlainButton
             onClick={handleBack}
             className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-background text-foreground"
             title={t('properties.rawStep.backOneStepTooltip')}
           >
             <ArrowLeft className="h-3 w-3" />
             <span>{t('properties.rawStep.back')}</span>
-          </button>
-          <button
-            type="button"
+          </PlainButton>
+          <PlainButton
             onClick={handleResetToRoot}
             className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground truncate"
             title={t('properties.rawStep.backToSelectedTooltip', { type: entityType, id: entityId })}
           >
             {entityType} #{entityId}
-          </button>
+          </PlainButton>
           {navStack.map((id, i) => (
             <span key={`${id}-${i}`} className="flex items-center gap-1 min-w-0">
               <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />
-              <button
-                type="button"
+              <PlainButton
                 onClick={() => setNavStack(navStack.slice(0, i + 1))}
                 disabled={i === navStack.length - 1}
-                className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground disabled:hover:bg-transparent disabled:text-foreground disabled:font-semibold truncate"
+                className="px-1 py-0.5 rounded text-muted-foreground hover:bg-background hover:text-foreground disabled:cursor-default disabled:hover:bg-transparent disabled:text-foreground disabled:font-semibold truncate"
               >
                 #{id}
-              </button>
+              </PlainButton>
             </span>
           ))}
         </div>
       )}
 
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-zinc-50/80 dark:bg-zinc-900/40">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-muted/50">
         <div className="flex items-center gap-2 min-w-0">
           <FileBox className="h-3.5 w-3.5 text-overlay-accent shrink-0" />
           <span
@@ -313,7 +310,7 @@ export function RawStepCard({
       </div>
 
       {/* Help footer */}
-      <div className="flex items-start gap-2 px-3 py-2 border-t border-border bg-zinc-50/60 dark:bg-zinc-900/30">
+      <div className="flex items-start gap-2 px-3 py-2 border-t border-border bg-muted/40">
         <Info className="h-3 w-3 mt-0.5 text-muted-foreground shrink-0" />
         <p className="text-2xs font-mono leading-relaxed text-muted-foreground">
           {t('properties.rawStep.footerHelp')}

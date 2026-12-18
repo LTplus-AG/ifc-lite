@@ -13,6 +13,8 @@
 
 import { useCallback, useId, useRef, useState } from 'react';
 import { PenLine, X, Check, AlertCircle } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store';
@@ -130,7 +132,7 @@ export function RawStepRow({
 
   return (
     <div
-      className={`group grid grid-cols-[28px_minmax(80px,140px)_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1.5 text-sm border-b border-zinc-200/60 dark:border-zinc-800/60 ${
+      className={`group grid grid-cols-[28px_minmax(80px,140px)_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1.5 text-sm border-b border-border/60 ${
         isMutated ? 'bg-overlay-accent/5' : ''
       }`}
     >
@@ -156,7 +158,7 @@ export function RawStepRow({
       {/* Value cell — display or input */}
       {editing ? (
         <div className="flex items-center gap-1 min-w-0">
-          <input
+          <Input
             aria-labelledby={nameId}
             ref={inputRef}
             value={draft}
@@ -172,10 +174,10 @@ export function RawStepRow({
               if (next?.dataset.rawStepAction) return;
               saveEdit();
             }}
-            className={`flex-1 min-w-0 h-7 px-2 text-xs font-mono bg-card border outline-none focus:ring-1 ${
+            className={`h-7 min-w-0 flex-1 bg-card px-2 font-mono text-xs ${
               error
-                ? 'border-danger-border focus:ring-line-strong'
-                : 'border-overlay-accent/40 focus:ring-overlay-accent'
+                ? 'border-danger-border focus-visible:ring-line-strong'
+                : 'border-overlay-accent/40 focus-visible:ring-overlay-accent'
             }`}
             spellCheck={false}
             autoCapitalize="off"
@@ -191,32 +193,30 @@ export function RawStepRow({
         // and visually separates "follow" from "edit". Editing a ref
         // (changing it to point at a different `#N`) goes through
         // the pen icon on the right.
-        <button
-          type="button"
+        <PlainButton
           onClick={() => onNavigate(refTargetId)}
           className="min-w-0 text-left font-mono text-xs truncate px-1.5 py-0.5 rounded text-foreground bg-muted hover:bg-accent hover:underline decoration-dotted underline-offset-2"
           title={t('properties.rawStepRow.drillIntoTooltip', { token: display })}
         >
           {display}
-        </button>
+        </PlainButton>
       ) : (
-        <button
-          type="button"
+        <PlainButton
           disabled={!editable}
           onClick={startEdit}
           className={`min-w-0 text-left font-mono text-xs truncate px-1.5 py-0.5 rounded ${
             editable
               ?'cursor-text hover:bg-muted'
-              :'cursor-default text-muted-foreground'
+              :'disabled:cursor-default text-muted-foreground'
           } ${
             display === '$'
-              ? 'text-muted-foreground dark:text-zinc-600'
+              ? 'text-muted-foreground'
               : 'text-foreground'
           }`}
           title={editable ? t('properties.rawStepRow.clickToEditTooltip') : t('properties.rawStepRow.notInlineEditableTooltip')}
         >
           {display}
-        </button>
+        </PlainButton>
       )}
 
       {/* Action cluster */}
@@ -271,7 +271,7 @@ export function RawStepRow({
       {error && (
         <p
           id={`raw-step-err-${entityId}-${index}`}
-          className="col-span-4 -mt-1 mb-1 ml-[36px] flex items-center gap-1 text-2xs text-danger"
+          className="col-span-4 -mt-1 mb-1 ml-9 flex items-center gap-1 text-2xs text-danger"
         >
           <AlertCircle className="h-3 w-3 shrink-0" />
           <span>{error}</span>

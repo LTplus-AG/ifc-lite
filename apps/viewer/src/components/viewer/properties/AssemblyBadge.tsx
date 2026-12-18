@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Box } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 
 export interface AssemblyParentInfo {
@@ -24,10 +25,9 @@ export function AssemblyBadge({ assembly, onSelect }: {
   if (!assembly) return null;
 
   return (
-    <button
-      type="button"
+    <PlainButton row
       onClick={() => onSelect(assembly.expressId)}
-      className="inspector-kv min-h-7 w-full gap-x-2 pl-3 pr-1 text-left text-xs hover:bg-muted/50"
+      className="inspector-kv min-h-7 gap-x-2 pl-3 pr-1 text-xs hover:bg-muted/50"
       title={t('properties.assemblyBadge.tooltip')}
     >
       <span data-assembly-label className="min-w-0 truncate text-muted-foreground">{t('properties.assemblyBadge.label')}</span>
@@ -36,6 +36,6 @@ export function AssemblyBadge({ assembly, onSelect }: {
         <span className="truncate min-w-0">{assembly.name || `#${assembly.expressId}`}</span>
       </span>
       <span className="w-6" aria-hidden="true" />
-    </button>
+    </PlainButton>
   );
 }

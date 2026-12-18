@@ -11,6 +11,7 @@
  * live in their own modules so this file stays within the 400-line budget.
  */
 
+import { PlainButton } from '@/components/ui/plain-button';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { useState, useCallback, useMemo } from 'react';
 import { Globe, Search } from 'lucide-react';
@@ -319,10 +320,10 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         {mergedCRS?.name && <><PrecisionGridBadge crsName={mergedCRS.name} /><CrsAssumedBadge crsName={mergedCRS.name} /></>}
         {editable && (
           <EpsgLookupDialog onSelect={handleEpsgSelect}>
-            <button className={`relative ml-auto flex shrink-0 items-center gap-1 text-xs ${TEXT_LINK_CLASS} after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-[''] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}>
+            <PlainButton className={`relative ml-auto flex shrink-0 items-center gap-1 text-xs ${TEXT_LINK_CLASS} after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-['']`}>
               <Search className="h-2.5 w-2.5" />
               {t('properties.georef.epsgButton')}
-            </button>
+            </PlainButton>
           </EpsgLookupDialog>
         )}
       </div>

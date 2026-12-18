@@ -121,3 +121,7 @@ export {
 } from './geodetic-cert.js';
 
 export { fetchThreeDBagArea, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
+export { BERLIN_LOD2_DATASET, BERLIN_DGM1_DATASET } from './providers/berlin/catalog.js';
+export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
+export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
+export type { BerlinAreaOptions } from './providers/berlin/request.js';

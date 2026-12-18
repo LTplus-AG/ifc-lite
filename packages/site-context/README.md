@@ -618,3 +618,28 @@ no query gaps in 1,945 ms, across five pages and 2,022,816 decoded bytes.
 An abort requested at 10 ms settled at 11 ms with zero range bytes and zero
 BGT body bytes. These checks cover the handler and live sources locally.
 Hosted Edge latency and browser integration still need a deployment check.
+
+### Berlin official buildings and terrain
+
+Add `BERLIN_LOD2_DATASET` and `BERLIN_DGM1_DATASET` to the host catalogue. The
+provider ID is `berlin`. Dataset and adapter IDs are `berlin-lod2` for buildings
+and `berlin-dgm1` for terrain. The catalogue envelopes are planning hints. The
+live LoD2 inventory and DGM validity mask determine coverage inside a request.
+
+Run `fetchBerlinLod2({ bounds, signal, fetch })` and
+`fetchBerlinDgm1({ bounds, signal, fetch })` in a disposable worker. Both accept
+a positive [west, south, east, north] rectangle in EPSG:25833 metres with sides
+up to 1 km. Pass each LoD2 page to the shared WASM CityGML parser with preferred
+LoD `'2'` through `berlinLod2Snapshot(result, parseCityGml)`. For DGM, pass
+`result.bytes` to the WASM height-grid builder and use
+`contextSnapshotFromCityModel(model, result.source)`. Apply the result's
+coverage to the terrain layer and propagate its completeness and decoder
+diagnostics. A null grid or empty building result lets the host keep other
+layers available. On supersession, abort and terminate the worker to interrupt
+synchronous WASM work as well as network and inflate work.
+
+Both sources use ETRS89 / UTM zone 33N (EPSG:25833) and DHHN2016 normal heights
+(EPSG:7837). The Berlin CityGML compound declaration is verified before mesh
+admission. Supply a compatible IFC height before overlaying; a projected
+horizontal CRS alone does not establish the IFC's vertical reference. See
+[Berlin provider evidence](../../docs/guide/berlin-context.md).

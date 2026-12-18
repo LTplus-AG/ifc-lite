@@ -19,19 +19,19 @@ const WALLET_PROVIDER_GLOBAL = /window\.(?:ethereum|solana|phantom|tronWeb)\b/i;
 // Zalo iOS WKWebView host-app injected script throws when its bridge global is
 // absent (#14074). Anchored to the engine ReferenceError wordings so unrelated
 // errors that merely mention the name survive.
-const ZALO_REFERENCE_ERROR_BARE =
-  /^(?:ReferenceError:[ \t]*)?(?:Can't find variable:[ \t]*\bzaloJSV2\b|\bzaloJSV2\b is not defined)\.?$/;
-const ZALO_REFERENCE_ERROR_PREFIXED =
-  /^ReferenceError:[ \t]*(?:Can't find variable:[ \t]*\bzaloJSV2\b|\bzaloJSV2\b is not defined)\.?$/;
+const REFERENCE_ERROR_PREFIX = /^ReferenceError:[ \t]*/;
+const ZALO_REFERENCE_ERROR_MESSAGE =
+  /^(?:Can't find variable:[ \t]*\bzaloJSV2\b|\bzaloJSV2\b is not defined)\.?$/;
 
 function isUnhandledInjectedGlobalError(entry: ExceptionLike): boolean {
   if (entry.mechanism?.handled !== false || typeof entry.value !== 'string') return false;
   if (WALLET_PROVIDER_GLOBAL.test(entry.value)) return true;
   const trimmed = entry.value.trim();
-  if (entry.type === undefined || entry.type === 'ReferenceError') {
-    return ZALO_REFERENCE_ERROR_BARE.test(trimmed);
-  }
-  return entry.type === 'Error' && ZALO_REFERENCE_ERROR_PREFIXED.test(trimmed);
+  const hasPrefix = REFERENCE_ERROR_PREFIX.test(trimmed);
+  const message = hasPrefix ? trimmed.replace(REFERENCE_ERROR_PREFIX, '') : trimmed;
+  if (!ZALO_REFERENCE_ERROR_MESSAGE.test(message)) return false;
+  if (entry.type === 'ReferenceError') return true;
+  return (entry.type === undefined || entry.type === 'Error') && hasPrefix;
 }
 
 const EXTENSION_PROTOCOLS = new Set([

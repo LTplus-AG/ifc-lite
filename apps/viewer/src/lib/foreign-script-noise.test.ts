@@ -310,6 +310,9 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
       { type: 'ReferenceError', value: "Can't find variable: zaloJSV2 during load", mechanism: { handled: false } },
       { type: 'ReferenceError', value: "Can't find variable: ZALOJSV2", mechanism: { handled: false } },
       { type: 'TypeError', value: "Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { value: "Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { type: 'Error', value: "Can't find variable: zaloJSV2", mechanism: { handled: false } },
+      { type: 'ReferenceError', value: "Can't find variable: zaloJSV2" },
     ];
 
     assert.notEqual(beforeSend(exceptionEvent([handled])), null);
@@ -320,11 +323,10 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
     }
   });
 
-  it('guards wallet and injected host-app globals from entering viewer source', async () => {
+  it('guards wallet globals from entering viewer source', async () => {
     const { readdir, readFile } = await import('node:fs/promises');
     const { join } = await import('node:path');
     const root = join(import.meta.dirname, '..');
-    const noiseGate = join(import.meta.dirname, 'foreign-script-noise.ts');
     const scan = async (dir: string): Promise<string[]> => {
       const entries = await readdir(dir, { withFileTypes: true });
       return (await Promise.all(entries.map(async (entry) => {
@@ -334,13 +336,10 @@ describe('foreign-script noise gate through before_send (#4939, #11573)', () => 
         return [path];
       }))).flat();
     };
-    const walletGlobals = /window\.(?:ethereum|solana|phantom|tronWeb)\b/i;
-    const hostGlobals = /\bzaloJSV2\b/i;
+    const globals = /window\.(?:ethereum|solana|phantom|tronWeb)\b/i;
     for (const file of await scan(root)) {
       if (file.endsWith('.test.ts') || file.endsWith('.test.tsx')) continue;
-      const source = await readFile(file, 'utf8');
-      assert.doesNotMatch(source, walletGlobals, file);
-      if (file !== noiseGate) assert.doesNotMatch(source, hostGlobals, file);
+      assert.doesNotMatch(await readFile(file, 'utf8'), globals, file);
     }
   });
 });

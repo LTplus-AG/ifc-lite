@@ -1353,3 +1353,127 @@ a replay needs current symbolic metadata, so stale sidecars trigger a reparse.
 Older symbol JSON remains decodable with unknown item provenance.
 
 Parse endpoints accept `?layer_slicing=true` to opt into material-layer wall slicing; omitted or false preserves unsliced geometry and its cache entries.
+
+## Pinned elevation catalog preparation
+
+The opt-in elevation relay consumes either the bundled regional pilot catalog or
+an operator-prepared catalog selected at startup with
+`IFC_LITE_ELEVATION_CATALOG=/absolute/path/catalog.json`. Enable the relay with
+`IFC_LITE_ELEVATION_RELAY=1`. Catalog admission validates every canonical
+Copernicus S3 host/path, tile bounds, ETag and byte length before serving ranges;
+request URLs cannot choose another upstream host.
+
+Prepare a metadata-only catalog explicitly, without starting an HTTP listener or
+downloading rasters:
+
+```sh
+cargo run -p ifc-lite-server -- context-elevation-prepare --official-listing --max-pages 1000 --output ./copernicus-catalog.json
+cargo run -p ifc-lite-server -- context-elevation-prepare --manifest ./supplied-catalog.json --output ./validated-catalog.json
+```
+
+Official preparation enumerates ListObjectsV2 on the fixed public Copernicus
+GLO-30 bucket and retains only canonical root DEM TIFF objects. Auxiliary and
+preview rasters are omitted. It refuses an incomplete result: at most 1000 pages,
+1000 objects per page, 256 MiB of listing metadata, 40,000 DEM pins, 20 seconds
+per response and 15 minutes overall. A supplied JSON manifest and the final
+catalog each have a 32 MiB limit. Output is an atomic local file replacement;
+failed preparation never publishes a partial catalog. The SHA-256 digest covers
+the schema version and canonical sorted pins, including ETag and byte length.
+Keep an earlier file to roll back; runtime catalog changes require a restart.
+
+The browser queries the same admitted catalog through
+`GET /api/context/elevation/catalog?west=7&south=46&east=8&north=47`.
+It returns `{schemaVersion,revision,digest,tiles}`, where each tile contains
+`{id,url,etag,byteLength,bounds,lastModified}` and the digest identifies the full
+catalog snapshot. Queries return at most 64 intersecting pins and refuse larger
+results with HTTP 413, requiring subdivision. Bounds must be finite and ordered;
+split dateline queries. Range requests use
+`GET /api/context/elevation/{id}?start=0&end=1023` and the same source identity.
+
+An enumerated object proves pinned source availability only. It does not qualify
+its raster pixels, browser codecs, vertical accuracy, ocean coverage or polar
+coverage. Existing DSM/EGM2008 notices, missing-data refusal and per-window
+network/decode budgets still apply; a global catalog does not certify worldwide
+trusted elevation.
+
+### Experimental prepared footprint service
+
+A separate opt-in route serves the existing bounded local GeoParquet preparation
+artifact. Configure fixed operator paths before starting the server:
+
+```sh
+IFC_LITE_FOOTPRINT_SERVICE=1 \
+IFC_LITE_FOOTPRINT_MANIFEST=/absolute/path/to/manifest.json \
+IFC_LITE_FOOTPRINT_CACHE=/absolute/path/to/context-artifacts \
+cargo run -p ifc-lite-server --release
+```
+
+`GET /api/context/footprints?west=8&south=47&east=8.01&north=47.01`
+returns the complete `footprints.citymodel.json` intermediate. Its strong ETag is
+the artifact SHA-256, independently verified by the browser. Responses preserve
+release, source digest, attribution, source geometry/WKB and height declarations;
+they do not expose operator filesystem paths. Missing local coverage returns 404,
+invalid or excessive bounds return 400, unavailable/over-budget preparation returns
+422, concurrent preparation returns 429 and a 30-second deadline returns 504.
+Requests never supply a source URL, manifest path, cache path or credentials.
+
+Each geographic axis is capped at 0.25 degrees; west greater than east denotes a
+small dateline-crossing query. Preparation retains the local pilot's limits:
+8 shards, 64 MiB source bytes, 128 MiB declared decoded bytes, 100,000 scanned
+rows, 64 row groups and a 16 MiB artifact. One blocking preparation runs at a
+time, with overload rejection instead of a waiting queue. Cancellation and timeout
+set the preparation cancellation flag; its permit remains occupied until the
+blocking work exits. Durable publication is atomic and immutable; subsequent
+identical requests reuse the verified artifact. Admission and source reading
+still run per request. Cache limits remain 32 transactions and 256 MiB. Before a new transaction,
+verified cold owned entries are evicted under the same cross-process lock used
+by readers and writers. Successful cache reads refresh recency. Unknown files,
+symlinks or corrupt catalogs are preserved and refused; frozen packages outside
+the cache are never evicted. Cache artifact paths are not an archival contract.
+
+A viewer file can select this fixed adapter through its canonical model loader:
+
+```json
+{"type":"IfcLiteContextSource","version":1,"provider":"prepared-footprints","bounds":[8,47,8.01,47.01],"targetCrs":"EPSG:32632"}
+```
+
+The host may configure `VITE_FOOTPRINT_SERVICE_URL`; otherwise the browser uses
+`/api/context/footprints`. Prefer a same-origin reverse proxy. A cross-origin host
+must allow the viewer origin and expose the `ETag` response header. Browser
+requests omit credentials and refuse redirects. The worker verifies the bounded
+artifact, projects it into the explicit metre CRS using the shared decoder and
+returns a context GLB through `useIfcLoader.loadFile`; file descriptors cannot
+supply a URL or alternate loading path.
+
+These are **visualization-plane footprints**: Z=0 is unmeasured, source height
+attributes do not become extrusion or ground elevation, vertical datum is unknown
+and horizontal conversion accuracy is unestablished. Declared source licence text
+establishes no artifact usage permission: all use permissions remain unknown.
+The viewer shows that warning without inventing a source ban; frozen export
+requires explicit allow permissions and remains refused. HTTP responses use `private,
+no-store`; the operator's internal preparation cache remains bounded and local.
+Artifact-specific ODbL classification and obligations remain an external/public
+release qualification gate. Local opt-in preview does not certify worldwide
+coverage, accurate site placement or public serving rights.
+
+### Context operations: staged catalog rollback, quotas and metrics
+
+- **Staged catalog promotion, quarantine and rollback:** Manage immutable
+  catalog pointers atomically without mutating live pins in place:
+
+```sh
+cargo run -p ifc-lite-server -- context-catalog-ops stage /var/lib/ifc-context ./candidate-catalog.json
+cargo run -p ifc-lite-server -- context-catalog-ops promote /var/lib/ifc-context sha256:<digest>
+cargo run -p ifc-lite-server -- context-catalog-ops revoke /var/lib/ifc-context sha256:<digest> "bad datum or revoked terms"
+cargo run -p ifc-lite-server -- context-catalog-ops rollback /var/lib/ifc-context
+```
+
+  Revoked digests are persisted and can never be re-promoted or restored via
+  rollback.
+- **Per-tenant quotas & redacted metrics:** Both context endpoints apply
+  hashed-key per-tenant sliding-window request/egress caps (returning HTTP 429
+  without storing or logging raw tokens). When `IFC_METRICS_ENABLED=1`,
+  `GET /api/v1/metrics` appends redacted Prometheus counters (`ifc_context_requests_total`,
+  `ifc_context_egress_bytes_total`, `ifc_context_inflight_requests`,
+  `ifc_context_prep_cache_total`, `ifc_context_prep_scan_bytes_total`,
+  `ifc_context_prep_wall_ms_total`, and `ifc_context_catalog_info`).

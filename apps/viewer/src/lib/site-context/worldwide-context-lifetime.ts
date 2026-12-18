@@ -21,11 +21,15 @@ export function watchWorldwideContextPlacement(): void {
   let scheduled = false;
   useViewerStore.subscribe((state, previous) => {
     if (scheduled || (state.models === previous.models && state.georefMutations === previous.georefMutations)) return;
-    if (![...state.siteContextModels.values()].some(record => record.worldwideAnchor)) return;
+    if (!state.siteStreetscapePlan && ![...state.siteContextModels.values()].some(record => record.worldwideAnchor)) return;
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
       const current = useViewerStore.getState();
+      const streetPlan = current.siteStreetscapePlan;
+      if (streetPlan && worldwideAnchorDeclaration(streetPlan.modelId) !== streetPlan.declaration) {
+        useViewerStore.setState({ siteStreetscapePlan: null });
+      }
       const declarations = new Map<string, ReturnType<typeof worldwideAnchorDeclaration>>();
       for (const [id, record] of current.siteContextModels) {
         const owner = record.worldwideAnchor;

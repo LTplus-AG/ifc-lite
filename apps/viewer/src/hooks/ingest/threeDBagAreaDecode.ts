@@ -15,7 +15,7 @@ export async function decodeThreeDBagArea(bounds: ThreeDBagAreaOptions['bounds']
   const combined: CityModelData = { version: '2.0', metadata: {}, features: [], diagnostics: [], complete: true };
   let scalars = 0;
   for (const bytes of result.pages) {
-    const page = await parseCityModelSource(bytes, '3DBAG');
+    const page = await parseCityModelSource(bytes, 'CityJSON');
     combined.metadata = page.metadata;
     for (const feature of page.features) {
       const mesh = feature.mesh;

@@ -13,6 +13,7 @@ import type { Renderer } from '@ifc-lite/renderer/core';
 import { useViewerStore, type SectionPlane } from '@/store';
 import { useSymbolicAnnotations, useSymbolicAnnotationsRichData, type SectionClipForGrid } from '@/hooks/useSymbolicAnnotations';
 import { useAlignmentLines3D } from '@/hooks/useAlignmentLines3D';
+import { useStreetscapeDrape } from '@/hooks/useStreetscapeDrape';
 import { useLandXmlRendererOverlay } from '@/hooks/useLandXmlOverlayLines';
 import { useViewportSymbolicUploads } from './useViewportSymbolicUploads';
 
@@ -60,6 +61,7 @@ export function ViewportModelOverlaysActive({
     grid: symbolicLineChannels.grid, gridVisible: ifcGridVisible,
     annotationCountRef: annotationLineVertexCountRef, fills: annotationFills3D, texts: annotationTexts3D,
   });
-  useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
+  const mountGroundLines = useStreetscapeDrape();
+  useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch, mountGroundLines);
   return null;
 }

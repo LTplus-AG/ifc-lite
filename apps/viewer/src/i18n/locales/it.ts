@@ -53,6 +53,7 @@ import { pack41It } from './it/pack-41';
 import { pack42It } from './it/pack-42';
 import { pack43It } from './it/pack-43';
 import { pack44It } from './it/pack-44';
+import { sitePlanIt } from './it/site-plan';
 import { pack45It } from './it/pack-45';
 import { pack46It } from './it/pack-46';
 import { pack47It } from './it/pack-47';
@@ -114,6 +115,7 @@ export default {
   ...pack43It,
   ...pack44It,
   ...pack45It,
+  ...sitePlanIt,
   ...pack46It,
   ...pack47It,
   ...viewportLightingIt,

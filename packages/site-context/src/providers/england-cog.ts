@@ -19,6 +19,8 @@ const SOURCE_NODATA = Math.fround(-3.4028234663852886e38);
 export const englandCogTerrainDataset: ContextDatasetDescriptor = {
   ...englandTerrainDataset,
   adapterId: ADAPTER,
+  datasetId: 'ea-lidar-composite-dtm-1m-cog',
+
   sourceRevision: 'ea-2022-rebalance-earth-cog',
   release: '2022',
   coverage: { bounds: [[-5.781242539866758, 49.94385255100779, 1.7781957655486482, 55.833229298343845]], confidence: 'hint' },

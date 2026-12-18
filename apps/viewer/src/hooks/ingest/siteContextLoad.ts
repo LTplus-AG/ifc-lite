@@ -215,8 +215,14 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     const planBox = !doc.snapshot && plan.here.kind === 'terrain' ? terrainPlanBox(plan.here) : null;
     const subject = plan.here.kind === 'buildings' ? subjectOf(plan.here) : null;
     const replacement = terrainReplacementOf(plan.here);
+    const bagSources = new Set(doc.snapshot?.sources.filter(source => source.providerId === '3dbag').map(source => source.id));
+    const drawableBagParents = [...new Set(doc.snapshot?.layers.find(layer => layer === plan.here)?.features
+      .filter(feature => bagSources.has(feature.sourceId) && feature.mesh?.indices.length)
+      .flatMap(feature => [feature.sourceObjectId, ...(feature.parentSourceObjectIds ?? [])])
+      .filter(id => /^NL\.IMBAG\.Pand\.\d{16}$/.test(id)))].sort();
     state.registerSiteContextModel(options.modelId, {
       kind: plan.here.kind,
+      ...(drawableBagParents.length ? { drawableBagParents } : {}),
       attribution: plan.here.attribution,
       issues: plan.here.issues,
       complete: plan.here.complete,

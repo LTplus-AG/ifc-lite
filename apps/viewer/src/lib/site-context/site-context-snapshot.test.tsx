@@ -177,3 +177,24 @@ test('an unlocated local snapshot stays unlocated when opened alone', async () =
   assert.equal(model.spatialReference?.vertical, undefined);
   assert.equal(useViewerStore.getState().siteContextModels.get('context')?.snapshot?.frame.crs, null);
 });
+
+test('an allowed terrain source cannot authorize a display-only building in the same imported GLB', async () => {
+  const doc = snapshot();
+  const allowed = doc.sources[0];
+  allowed.rights.analysis = 'allow';
+  doc.sources.push({
+    ...allowed, id: 'repaired-roofs', datasetId: 'display-roof-repair',
+    rights: { ...allowed.rights, analysis: 'deny' }, provenance: { geometryUse: 'display-only' },
+  });
+  doc.layers.push({
+    ...doc.layers[0], kind: 'buildings',
+    features: doc.layers[0].features.map(feature => ({
+      ...feature, id: 'roof', ifcType: 'IfcBuilding', sourceId: 'repaired-roofs',
+    })),
+  });
+  const result = await load(doc);
+  assert.equal(result.finalized, false);
+  assert.deepEqual(result.siblings, []);
+  assert.match(result.errors[0], /repaired-roofs denies analysis.*Load a snapshot/);
+  assert.equal(useViewerStore.getState().siteContextModels.size, 0);
+});

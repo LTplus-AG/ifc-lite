@@ -15,7 +15,7 @@ const MAX_PAGES = 8;
 const MAX_POINTS = 120_000;
 const IN_USE = new Set(['Pand in gebruik', 'Pand in gebruik (niet ingemeten)']);
 
-const descriptor: ContextDatasetDescriptor = {
+export const DUTCH_BAG_FOOTPRINTS_DATASET: ContextDatasetDescriptor = {
   providerId: 'pdok-kadaster', datasetId: 'bag-pand', adapterId: 'pdok-bag-footprints-v1', adapterRevision: '1',
   sourceRevision: 'live-api', release: null, layers: ['buildings'],
   coverage: { bounds: [[3.2, 50.7, 7.3, 53.7]], confidence: 'hint' },
@@ -139,7 +139,7 @@ export async function readDutchBagFootprints(options: ThreeDBagAreaOptions & { c
   return {
     horizontalCrs: 'EPSG:28992' as const,
     verticalCrs: null,
-    source: { ...structuredClone(descriptor), queryUrl: initial.href },
+    source: { ...structuredClone(DUTCH_BAG_FOOTPRINTS_DATASET), queryUrl: initial.href },
     footprints: [...footprints.values()].sort((a, b) => a.parentId.localeCompare(b.parentId)),
     coverage, receipt: { pages, requests: client.stats.requests, bytes: client.stats.bytes, covered, excluded, invalid },
   };

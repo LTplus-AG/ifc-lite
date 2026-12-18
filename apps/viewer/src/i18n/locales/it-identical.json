@@ -1795,6 +1795,10 @@
     "value": "{gsd} m per pixel",
     "reason": "Italian uses the same wording « per pixel » for a ground sample distance; placeholder and unit symbol only otherwise."
   },
+  "siteContext.plan.label": {
+    "value": "{layer} · {count}",
+    "reason": "The placeholders already contain localized labels and counts."
+  },
   "siteContext.section.radiusValue": {
     "value": "{radius} m",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."

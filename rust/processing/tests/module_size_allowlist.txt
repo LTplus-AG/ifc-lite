@@ -166,19 +166,6 @@
 # C2-5b (#7781): shared ray intersection replaces the inline body; measured 2953 -> 2939.
 # C2-8 (#8263) split it into prism_cut/ modules, each under 400 lines; the
 # facade measures 262, so the row is gone.
-# NEW: #129 coaxial footprint-union for OVERLAPPING opening clusters. One cohesive
-# algorithm: extended-AABB overlap clustering (union-find), coaxial detection, 2.5D
-# depth-slicing with per-slab i_overlay footprint union + watertight re-extrude to
-# disjoint prisms (fed to subtract_mesh_many), and a 3D union_many fallback — plus
-# the mesh-cap footprint projection, orthonormal frame, and feature-gated telemetry.
-# +92 (CodeRabbit #1815): equivalence guards so an approximate union is NEVER consumed
-# as an exact cut — near-exact coaxial gate (1−1e-6) routes tilt to the exact union;
-# per-cutter prism reconciliation (area·depth ≈ |vol|) defers non-prisms; and a
-# removed-volume upper bound (Σ extended-cutter volume) rejects an over-cut before it
-# commits, while a through-cut of a host thicker than the opening is not mistaken for one.
-# +9 (#2616): doc-only comments recording the z_tol coalescing rationale at the
-# depth-guard call sites; no code change.
-     608 rust/geometry/src/router/voids/coaxial_union.rs
 # -47: the exit-cap decision (which cutter caps may be pushed through the host)
 # moved to synthesis/exit_cap.rs, a module under the 400 budget, rather than
 # sitting inline here; 1002 -> 955. The move is NOT verbatim: the occupancy veto

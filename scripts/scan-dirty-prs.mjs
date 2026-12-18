@@ -275,7 +275,12 @@ async function main() {
   // actually computed removes the second, divergent derivation.
   console.log(`silent-prs=${silentNumbers.join(',')}`);
 
-  process.exit(ok ? 0 : 1);
+  // Set `process.exitCode` and return instead of calling `process.exit()`:
+  // piped stdout is async/buffered in Node, so `process.exit()` can terminate
+  // before >64 KiB of report output drains and truncate the trailing
+  // `silent-prs=` marker (#14088).
+  process.exitCode = ok ? 0 : 1;
+  return;
 }
 
 if (process.argv[1] && process.argv[1].endsWith('scan-dirty-prs.mjs')) {
@@ -289,8 +294,9 @@ if (process.argv[1] && process.argv[1].endsWith('scan-dirty-prs.mjs')) {
       // labelling the PRs it named, clearing the label from the rest -- must
       // be able to tell those apart, or a transient HTTP 502 reads as "no PR
       // is silent any more" and clears correct state.
-      process.exit(2);
+      process.exitCode = 2;
+    } else {
+      throw err;
     }
-    throw err;
   }
 }

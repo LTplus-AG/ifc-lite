@@ -10,7 +10,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -339,4 +339,82 @@ test('the scan has a trigger that does not depend on GitHub cron delivery', () =
     triggers.includes('push'),
     'the scan must also fire on a real repository event, not on `schedule` alone',
   );
+});
+
+// ------------------------------------------------- piped stdout flush (#14088)
+
+/**
+ * Spawn the scan over a real pipe with reader backpressure so >64 KiB of report
+ * output fills the OS pipe buffer before the child finishes writing. Mirrors
+ * `node scripts/scan-dirty-prs.mjs ... 2>&1 | tee "$RUNNER_TEMP/scan.log"` in
+ * `.github/workflows/dirty-pr-scan.yml`.
+ */
+function runPipedWithBackpressure(prs, { workflow = workflowFixture(), pauseMs = 100 } = {}) {
+  const path = join(TMP, `state-piped-${(seq += 1)}.json`);
+  writeFileSync(path, JSON.stringify(prs));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [GATE, '--workflow', workflow, '--state-file', path], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GITHUB_STEP_SUMMARY: '' },
+    });
+    let stdout = '';
+    let stderr = '';
+    let paused = false;
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (!paused) {
+        paused = true;
+        child.stdout.pause();
+        setTimeout(() => child.stdout.resume(), pauseMs);
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test('flushes >128 KiB piped stdout intact including trailing silent-prs= marker on exit 1 (#14088)', async () => {
+  const count = 400;
+  const prs = Array.from({ length: count }, (_, i) => ({
+    number: 1000 + i,
+    title: `stacked PR #${1000 + i} ${'x'.repeat(400)}`,
+    url: `https://github.com/LTplus-AG/ifc-lite/pull/${1000 + i}`,
+    baseRefName: `feature/stack-${i}`,
+    mergeable: 'CONFLICTING',
+    mergeStateStatus: 'DIRTY',
+    isDraft: false,
+    statusCheckRollup: [],
+  }));
+  const expectedNumbers = prs.map((p) => p.number).join(',');
+
+  const { code, stdout, stderr } = await runPipedWithBackpressure(prs);
+  assert.equal(code, 1, stderr);
+  assert.ok(Buffer.byteLength(stdout, 'utf8') > 128 * 1024, `expected >128 KiB stdout, got ${Buffer.byteLength(stdout, 'utf8')} bytes`);
+  const trailing = stdout.trimEnd().split('\n').at(-1);
+  assert.equal(trailing, `silent-prs=${expectedNumbers}`);
+});
+
+test('flushes >128 KiB piped stdout intact including trailing silent-prs= marker on exit 0 (#14088)', async () => {
+  const count = 400;
+  const prs = Array.from({ length: count }, (_, i) => ({
+    number: 2000 + i,
+    title: `advisory PR #${2000 + i} ${'y'.repeat(400)}`,
+    url: `https://github.com/LTplus-AG/ifc-lite/pull/${2000 + i}`,
+    baseRefName: 'main',
+    mergeable: 'UNKNOWN',
+    mergeStateStatus: 'UNKNOWN',
+    isDraft: false,
+    statusCheckRollup: [],
+  }));
+
+  const { code, stdout, stderr } = await runPipedWithBackpressure(prs);
+  assert.equal(code, 0, stderr);
+  assert.ok(Buffer.byteLength(stdout, 'utf8') > 128 * 1024, `expected >128 KiB stdout, got ${Buffer.byteLength(stdout, 'utf8')} bytes`);
+  const trailing = stdout.trimEnd().split('\n').at(-1);
+  assert.equal(trailing, 'silent-prs=');
 });

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { solarReviewRu } from './ru/solar-review';
 import type { Catalogue } from '../registry';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
@@ -60,6 +61,7 @@ import { viewportLightingRu } from './ru/viewport-lighting';
 import { pack48Ru } from './ru/pack-48';
 
 export default {
+  ...solarReviewRu,
   ...productEditorRu,
   ...ifcrenderRu,
   ...pack01Ru,

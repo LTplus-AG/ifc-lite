@@ -70,31 +70,45 @@ function unwrapSelectorGroup(part: string): string | undefined {
   return undefined;
 }
 
+// Split only marker selectors. Chromium still applies the original stylesheet
+// with its original specificity. Never let one mounted alternative cover another.
+function markerSelectors(selector: string): string[] {
+  if (!/\.ͼ\w+/.test(selector)) return [];
+  const parts = postcss.list.space(selector.replace(/>/g, ' > '));
+  for (const [i, part] of parts.entries()) {
+    if (!/:(?:is|where)\(/.test(part)) continue;
+    const group = unwrapSelectorGroup(part);
+    // A group inside a compound is safe to splice only for simple class lists.
+    const classes = part.match(/^((?:\.[-\wͼ]+)*):(?:is|where)\((\.[-\wͼ]+(?:\s*,\s*\.[-\wͼ]+)*)\)((?:\.[-\wͼ]+)*)$/);
+    const inner = group ?? classes?.[2];
+    assert.ok(inner, `Unsupported scoped selector: ${selector}`);
+    return postcss.list.comma(inner).flatMap((branch) => {
+      const replacement = classes ? classes[1] + branch + classes[3] : branch;
+      return markerSelectors([...parts.slice(0, i), replacement, ...parts.slice(i + 1)].join(' '));
+    });
+  }
+  return [selector];
+}
+
 // style-mod attaches generated scope classes to the editor alone. Keep the
 // ancestor and editor compounds intact for Chromium, dropping the entire
 // surface suffix regardless of its depth, tag, attributes or pseudo-state.
 function editorScope(selector: string): string {
-  // PostCSS keeps a whole functional selector together, including after an ancestor.
   const parts = postcss.list.space(selector.replace(/>/g, ' > '));
   const scope = parts.findIndex((part) => /\.ͼ\w+/.test(part));
   assert.ok(scope >= 0, `Missing CodeMirror scope in ${selector}`);
   const part = parts[scope];
-  const group = unwrapSelectorGroup(part);
-  if (group !== undefined) {
-    parts[scope] = `:is(${postcss.list.comma(group).map(editorScope).join(', ')})`;
-  } else {
-    // A simple negation can qualify an explicit editor class, never supply it.
-    const direct = part.replace(/:not\(\.ͼ\w+(?:\.[\w-]+)*\)/g, '');
-    let depth = 0;
-    let hasScope = false;
-    for (const [token] of direct.matchAll(/[()]|\.ͼ\w+/g)) {
-      if (token === '(') depth++;
-      else if (token === ')') depth--;
-      else if (depth > 0) assert.fail(`Unsupported scoped selector: ${selector}`);
-      else hasScope = true;
-    }
-    assert.ok(hasScope, `Unsupported scoped selector: ${selector}`);
+  // A simple negation can qualify an explicit editor class, never supply it.
+  const direct = part.replace(/:not\(\.ͼ\w+(?:\.[\w-]+)*\)/g, '');
+  let depth = 0;
+  let hasScope = false;
+  for (const [token] of direct.matchAll(/[()]|\.ͼ\w+/g)) {
+    if (token === '(') depth++;
+    else if (token === ')') depth--;
+    else if (depth > 0) assert.fail(`Unsupported scoped selector: ${selector}`);
+    else hasScope = true;
   }
+  assert.ok(hasScope, `Unsupported scoped selector: ${selector}`);
   // Another editor-only class on a descendant requires a second editor.
   if (parts.slice(scope + 1).some((part) => /\.(?:ͼ\w+|cm-editor|cm-focused)(?![-\w])/.test(part.split(':', 1)[0]))) {
     return ':not(*)';
@@ -129,8 +143,7 @@ async function inspectEditor(css: string, injectedStyles: string, className: str
           inner.includes('&') ? inner.replaceAll('&', () => outer) : `${outer} ${inner}`,
         ));
       }
-      for (const selector of selectors) {
-        if (!/\.ͼ\w+/.test(selector)) continue;
+      for (const selector of selectors.flatMap(markerSelectors)) {
         const index = values.push([decl.prop, decl.value]) - 1;
         const scope = editorScope(selector);
         scopes.push(scope);
@@ -235,6 +248,8 @@ const cssVar = (name: string, fallback?: string) =>
   fallback === undefined ? `var(${name})` : `var(${name}, ${fallback})`;
 
 it('rejects unsupported functional editor scopes (#13934)', () => {
+  // Expanding a disjunction under negation would change which elements match.
+  assert.throws(() => markerSelectors('.ͼ1 .cm-content:not(:is(.a, .b))'), /Unsupported scoped selector/);
   for (const selector of [':not(.ͼ1)', 'html.dark :has(.ͼ1 .cm-foo)', ':is(.ͼ1 .cm-foo):hover']) {
     assert.throws(() => editorScope(selector), /Unsupported scoped selector/);
   }
@@ -256,8 +271,6 @@ it('reports active editor declarations missing a fixture target (#13934)', brows
     '.ͼ1:not(:has(.cm-absent)) .cm-other',
     ':is(.ͼ1 .cm-absent, .ͼ3 .cm-absent)',
     ':where(.ͼ1 .cm-absent)',
-    ':is(.ͼ1 .cm-missing:not(.disabled), .ͼ1 .cm-other)',
-    'html.dark :is(.ͼ1 .cm-missing:not(.disabled), .ͼ1 .cm-other)',
     'html.dark :where(:is(.ͼ1 .cm-missing:not(.disabled), .ͼ3 .cm-other))',
     '.ͼ1 :is(.ͼ3, .cm-absent)',
     '.ͼ1 .cm-absent:not(.ͼ3)',
@@ -299,6 +312,24 @@ it('reports active editor declarations missing a fixture target (#13934)', brows
     ['color', cssVar('--child')], ['color', cssVar('--parent')], ['color', cssVar('--direct')],
     ['color', cssVar('--qualified')], ['color', cssVar('--dark')], ['color', cssVar('--outer')],
     ['color', cssVar('--nested')],
+  ]);
+});
+
+it('checks each functional surface alternative independently (#13934)', browserOptions, async () => {
+  const styles = `
+    :is(.ͼ1 .cm-missing:not(.disabled), .ͼ1 .cm-other) { outline-color: var(--color-foreground) }
+    html.dark :is(.ͼ1 .cm-missing:not(.disabled), .ͼ1 .cm-other) { border-color: var(--color-foreground) }
+    .ͼ1 :is(.cm-content, .cm-absent) { color: var(--color-foreground) }
+    .ͼ1 :where(.cm-content, :is(.cm-line, .cm-other)) { background-color: var(--color-foreground) }
+    :is(.ͼ1 .cm-content, .ͼ3 .cm-inactive) { caret-color: var(--color-foreground) }
+  `;
+  const result = await inspectEditor(':root { --color-foreground: blue; }', styles, 'cm-editor ͼ1 ͼ2', 'dark');
+  assert.deepEqual(result.invalid, []);
+  assert.deepEqual(result.unmatched, [
+    ['outline-color', 'var(--color-foreground)'], ['outline-color', 'var(--color-foreground)'],
+    ['border-color', 'var(--color-foreground)'], ['border-color', 'var(--color-foreground)'],
+    ['color', 'var(--color-foreground)'],
+    ['background-color', 'var(--color-foreground)'],
   ]);
 });
 

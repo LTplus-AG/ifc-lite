@@ -10,7 +10,7 @@ import type { SiteContextMesh } from '../types.js';
 type Point = [number, number];
 type Polygon = Point[][];
 const MAX_FEATURE_VERTICES = 2048;
-export const FRANCE_MAX_VERTICES = 60_000;
+export const FRANCE_MAX_VERTICES = 120_000;
 export class FranceFootprintBudgetError extends Error {}
 
 function record(value: unknown): Record<string, unknown> {
@@ -25,23 +25,6 @@ function number(value: unknown): number | null {
 function altitude(value: unknown): number | null {
   const h = number(value);
   return h !== null && h >= -500 && h <= 6000 ? h : null;
-}
-
-function count(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-export function parseFranceBuildingPage(bytes: Uint8Array, pageSize: number) {
-  const body = record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-  const features = body.features;
-  const matched = count(body.numberMatched);
-  if (body.type !== 'FeatureCollection' ||
-      record(record(body.crs).properties).name !== 'urn:ogc:def:crs:EPSG::2154' ||
-      !Array.isArray(features) || features.length > pageSize || count(body.numberReturned) !== features.length) {
-    throw new Error('Invalid Lambert-93 BD TOPO WFS response');
-  }
-  const timestamp = typeof body.timeStamp === 'string' ? body.timeStamp : null;
-  return { features: features as unknown[], matched, timestamp };
 }
 
 function footprint(geometry: unknown): Polygon[] {
@@ -150,20 +133,24 @@ export function buildFranceBuilding(input: ReturnType<typeof franceBuildingIdent
   const use = typeof p.usage_1 === 'string' ? p.usage_1 : null;
   const mesh = base !== null && height !== null && height > 0 && height <= 1000
     ? volume(polygons, [x, y], height) : null;
+  const roofMin = altitude(p.altitude_minimale_toit);
+  const roofMax = altitude(p.altitude_maximale_toit);
+  const courtyards = polygons.reduce((total, polygon) => total + polygon.length - 1, 0);
   return { vertices, feature: {
     id: `building:ign:${input.id}`, sourceId, sourceObjectId: input.id,
     ifcType: 'IfcBuilding', name: use ?? 'Bâtiment',
     origin: [x, y, base ?? 0], mesh,
     attributes: { IfcLite_SiteContextBuilding: {
-      SourceId: input.id, ObjectType: use, HeightToHighestGutter: height, TerrainPoint: sourceBase,
-      RoofMin: altitude(p.altitude_minimale_toit), RoofMax: altitude(p.altitude_maximale_toit),
+      ...(use !== null ? { ObjectType: use } : {}),
+      ...(height !== null ? { HeightToHighestGutter: height } : {}),
+      ...(sourceBase !== null ? { TerrainPoint: sourceBase } : {}),
+      ...(roofMin !== null ? { RoofMin: roofMin } : {}),
+      ...(roofMax !== null ? { RoofMax: roofMax } : {}),
     } },
     provenance: {
-      base: sourceBase !== null ? 'BD TOPO altitude_minimale_sol'
-        : base !== null ? 'RGE ALTI sampled at the first exterior vertex' : 'unavailable; anchor Z is a placeholder for a geometry-free record',
-      geometry: 'flat footprint extrusion using declared height to the highest gutter',
+      ...(sourceBase === null ? { base: base !== null ? 'RGE_ALTI' : null } : {}),
       ...(!mesh ? { footprintLambert93: polygons } : {}),
-      courtyardRings: polygons.reduce((total, polygon) => total + polygon.length - 1, 0),
+      ...(courtyards > 0 ? { courtyardRings: courtyards } : {}),
       dateModification: typeof p.date_modification === 'string' ? p.date_modification : null,
       altimetryMethod: typeof p.methode_d_acquisition_altimetrique === 'string' ? p.methode_d_acquisition_altimetrique : null,
       altimetryPrecisionMetres: number(p.precision_altimetrique),

@@ -14,7 +14,7 @@ export const FRANCE_MAINLAND: Readonly<ContextBounds> = [-4.87, 42.33, 8.23, 51.
 
 function descriptor(layer: 'buildings' | 'terrain', datasetId: string, title: string, url: string): ContextDatasetDescriptor {
   return {
-    providerId: 'ign', adapterId: 'ign-france-v1', adapterRevision: '2',
+    providerId: 'ign', adapterId: 'ign-france-v1', adapterRevision: '3',
     datasetId, sourceRevision: 'live-geoplateforme', release: null, layers: [layer],
     coverage: { bounds: [[...FRANCE_MAINLAND]], confidence: 'verified' },
     status: 'supported', health: 'unknown', requiredCapabilities: [],
@@ -30,7 +30,7 @@ function descriptor(layer: 'buildings' | 'terrain', datasetId: string, title: st
     endpoint: { urls: [url], hosts: ['data.geopf.fr'], credentialScope: null },
     quality: { geometry: layer === 'buildings' ? 'Building footprints with gutter heights' : 'Bare-earth elevation grid',
       placement: 'declared', acquiredOn: null },
-    priority: 0, expectedWork: layer === 'buildings' ? 12 : 1,
+    priority: 0, expectedWork: layer === 'buildings' ? 24 : 1,
   };
 }
 

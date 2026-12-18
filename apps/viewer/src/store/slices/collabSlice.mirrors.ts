@@ -34,7 +34,7 @@ export function roleCanComment(role: CollabRole | null): boolean {
 }
 
 /** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
-export function normalizeIfcClass(stepType: string): string {
+function normalizeIfcClass(stepType: string): string {
   if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
   const rest = stepType.slice(3);
   return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
@@ -45,7 +45,7 @@ export function normalizeIfcClass(stepType: string): string {
  * (radians about Z) — onto a base placement. Translation accumulates; yaw
  * rotates the refDirection (local +X) in the XY plane.
  */
-export function composePlacement(
+function composePlacement(
   prev: LocalPlacement,
   deltaIfc: [number, number, number],
   deltaYaw: number,
@@ -92,6 +92,18 @@ export function applyMirroredPlacementEdit(params: {
   attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
 }
 
+/** The entity's live placement, else its baseline, else the origin. The result
+ *  is returned as stored, so a placement without a `refDirection` yields
+ *  `refDirection: undefined` from translate rather than a defaulted +X. */
+function currentPlacement(
+  placementApi: CollabAttemptApis['placement'],
+  session: CollabSession,
+  path: NonNullable<ReturnType<typeof pathForEntity>>,
+): LocalPlacement {
+  return placementApi.getEntityPlacement(session.doc, path) ??
+    placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
+}
+
 export function readRoomEntityPlacement(
   session: CollabSession,
   store: IfcDataStore,
@@ -101,10 +113,7 @@ export function readRoomEntityPlacement(
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path || !docApi.hasEntity(session.doc, path)) return null;
-  return (
-    placementApi.getEntityPlacement(session.doc, path) ??
-    placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] }
-  );
+  return currentPlacement(placementApi, session, path);
 }
 
 export function applyCollabTranslateEntity(params: {
@@ -120,9 +129,7 @@ export function applyCollabTranslateEntity(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
-  const prev =
-    placementApi.getEntityPlacement(session.doc, path) ??
-    placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
+  const prev = currentPlacement(placementApi, session, path);
   const next: LocalPlacement = {
     location: [
       prev.location[0] + deltaIfc[0],
@@ -150,9 +157,7 @@ export function applyCollabRotateEntity(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
-  const prev =
-    placementApi.getEntityPlacement(session.doc, path) ??
-    placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
+  const prev = currentPlacement(placementApi, session, path);
   const next = composePlacement(prev, [0, 0, 0], deltaYaw);
   rt.mirrorPlacement(docApi, session, store, entityId, next);
   reconcile(next);

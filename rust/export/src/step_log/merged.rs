@@ -31,14 +31,16 @@ pub fn export_merged_models_with_logs(
 ) -> io::Result<(String, MergedStats)> {
     let mut baked: Vec<Option<Vec<u8>>> = Vec::with_capacity(models.len());
     let mut georef_dropped = 0usize;
+    // `hasGeorefEdits`: an empty `georefMutations: {}` requests nothing, so nothing is dropped.
+    let requests_georef = |l: &MutationLog| l.georef_mutations.as_ref().is_some_and(super::georef::requests_anything);
     for (i, model) in models.iter().enumerate() {
         let log = logs.get(i).copied().flatten();
         let Some(log) = log.filter(|l| !l.mutations.is_empty() || !l.new_entities.is_empty()) else {
-            georef_dropped += usize::from(log.is_some_and(|l| l.georef_mutations.is_some()));
+            georef_dropped += usize::from(log.is_some_and(requests_georef));
             baked.push(None);
             continue;
         };
-        georef_dropped += usize::from(log.georef_mutations.is_some());
+        georef_dropped += usize::from(requests_georef(log));
         let mut edits = log.clone();
         edits.georef_mutations = None;
         // A kept set GlobalId would unify onto another model's set (#12616, #12648).

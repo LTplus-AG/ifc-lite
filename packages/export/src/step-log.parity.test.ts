@@ -30,6 +30,7 @@ import {
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   extractTypeEntityOwnProperties,
+  getInheritanceChainAcrossSchemas,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
@@ -80,11 +81,15 @@ async function parse(text: string): Promise<IfcDataStore> {
   return new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
 }
 
-/** The viewer's wiring: a type object's base is its own sets. */
+/**
+ * The viewer's wiring: a type object's base is its own sets. A type object is
+ * any `IfcTypeObject` subtype (`IfcDoorStyle` and `IfcWindowStyle` included),
+ * as the viewer's reader (`current-property-sets.ts`) decides it.
+ */
 function configure(view: MutablePropertyView, store: IfcDataStore): void {
   view.setOnDemandExtractor((id: number) => {
     const typeName = store.entities?.getTypeName(id) ?? '';
-    if (typeName.endsWith('Type')) return extractTypeEntityOwnProperties(store, id);
+    if (getInheritanceChainAcrossSchemas(typeName).includes('IfcTypeObject')) return extractTypeEntityOwnProperties(store, id);
     return extractPropertiesOnDemand(store, id);
   });
   view.setQuantityExtractor((id: number) => extractQuantitiesOnDemand(store, id));

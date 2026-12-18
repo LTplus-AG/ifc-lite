@@ -32,8 +32,8 @@ export function epsgFields(result: EpsgResult, original?: ProjectedCRS, vertical
   const unit = result.unit.toUpperCase();
   const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
     ? 'US SURVEY FOOT'
-    : unit.includes('METRE') || unit.includes('METER') ? 'METRE'
-      : unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
+    : unit === 'M' || unit.includes('METRE') || unit.includes('METER') ? 'METRE'
+      : unit === 'FT' || unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
   const values = {
     name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
     mapProjection: result.projection, mapUnit, verticalDatum,

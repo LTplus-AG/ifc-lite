@@ -56,13 +56,22 @@ impl Execution {
         if host_f.positions.is_empty() {
             return None;
         }
+        // NaN passes every `<` and `>` below, and `rect_fast` clamps a NaN
+        // bound to the host's edge: one NaN half-extent cut a full-wall slot.
+        if !(host.half.iter().all(|h| h.is_finite() && *h > 0.0) && host.center.coords.iter().all(|c| c.is_finite())) {
+            return None;
+        }
         let bounds = Aabb3::from_f32_positions(&host_f.positions);
         let (hmn, hmx) = (bounds.min, bounds.max);
         for k in 0..3 {
             let ext = hmx[k] - hmn[k];
             let lo = ext.min(2.0 * host.half[k]);
             let hi = ext.max(2.0 * host.half[k]).max(1.0e-9);
-            if lo / hi < 0.99 {
+            // Equal extents are not the same box: the mesh must also sit on
+            // the parametric box, or an opening checked in bounds against
+            // `±half` lands off the mesh and is clamped into an edge notch.
+            let tol = 0.01 * hi;
+            if !(lo / hi >= 0.99 && (hmn[k] + host.half[k]).abs() <= tol && (hmx[k] - host.half[k]).abs() <= tol) {
                 return None;
             }
         }
@@ -110,6 +119,9 @@ impl Execution {
             let mut bmax = [cf[0] + half_f[0], cf[1] + half_f[1], cf[2] + half_f[2]];
             bmin[pen] -= eps;
             bmax[pen] += eps;
+            if bmin.iter().chain(&bmax).any(|v| !v.is_finite()) {
+                return None;
+            }
             boxes.push((bmin, bmax));
         }
 

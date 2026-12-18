@@ -332,6 +332,144 @@ fn flush_cap_on_a_genuine_exit_is_still_pushed_clear() {
     );
 }
 
+/// The cap rings are read within `ring_band` of each cap, floored at 1 um.
+/// Under 2 um of span the floored bands overlap, so every vertex of a
+/// sub-micrometre pocket fell in the exit cap's ring: the whole cutter was
+/// translated out of the slab instead of its exit cap being pushed clear, and
+/// its floor left the slab. (The floor, within the flush band of the slab's
+/// face, may still be pulled a quarter-span into the void as a jamb.)
+#[test]
+fn a_sub_micrometre_pocket_keeps_its_floor_when_its_exit_cap_is_pushed() {
+    let slab = GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.4));
+    let pocket = GeometryRouter::make_box_mesh(Point3::new(0.5, 0.25, 0.4 - 5.0e-7), Point3::new(1.5, 0.75, 0.4));
+    let (before, top) = pocket.bounds();
+    let extended =
+        GeometryRouter::extend_opening_mesh_through_host(&pocket, &slab, Vector3::new(0.0, 0.0, 1.0));
+    let (mn, mx) = extended.bounds();
+    assert!(mx.z > top.z + 1.0e-3, "premise: the exit cap is pushed clear ({} -> {})", top.z, mx.z);
+    assert!(
+        mn.z >= before.z && mn.z < top.z,
+        "the floor stays within the authored pocket: {} -> {} (top {})",
+        before.z,
+        mn.z,
+        top.z
+    );
+}
+
+/// A closed prism over the CCW `footprint`, `z0..z1`. Each cap is a fan from
+/// the footprint's centroid (`fan`) or from its first corner.
+fn prism(footprint: &[(f64, f64)], z0: f64, z1: f64, fan: [bool; 2]) -> Mesh {
+    let mut m = Mesh::new();
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    let k = footprint.len() as u32;
+    for &z in &[z0, z1] {
+        for &(x, y) in footprint {
+            m.add_vertex(Point3::new(x, y, z), n);
+        }
+    }
+    let c = footprint.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+    let c = (c.0 / k as f64, c.1 / k as f64);
+    for i in 0..k {
+        let j = (i + 1) % k;
+        m.add_triangle(i, j, k + j);
+        m.add_triangle(i, k + j, k + i);
+    }
+    for (cap, (z, base, up)) in [(z0, 0, false), (z1, k, true)].into_iter().enumerate() {
+        let tri = |m: &mut Mesh, a: u32, b: u32, c: u32| if up { m.add_triangle(a, b, c) } else { m.add_triangle(a, c, b) };
+        if fan[cap] {
+            let centre = m.vertex_count() as u32;
+            m.add_vertex(Point3::new(c.0, c.1, z), n);
+            for i in 0..k {
+                tri(&mut m, centre, base + i, base + (i + 1) % k);
+            }
+        } else {
+            for i in 1..k - 1 {
+                tri(&mut m, base, base + i, base + i + 1);
+            }
+        }
+    }
+    m
+}
+
+/// Cap triangles lying on the plane `z`.
+fn caps_at(m: &Mesh, z: f32) -> usize {
+    m.indices.chunks_exact(3).filter(|t| t.iter().all(|&i| m.positions[i as usize * 3 + 2] == z)).count()
+}
+
+const SQUARE: [(f64, f64); 4] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+
+/// Two prisms glued cap-to-cap at z = 0 whose shared caps are triangulated
+/// differently: a centre fan against two diagonal triangles. The membrane is
+/// the whole shared square, so both caps go. Read from triangle centroids,
+/// the fan's centroid box was wider than the diagonals' and its four
+/// triangles were kept, half a membrane inside the cutter.
+#[test]
+fn remove_internal_membrane_removes_both_differently_triangulated_caps() {
+    let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, true]);
+    cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 6, "premise: a 4-triangle fan and a 2-triangle cap at z = 0");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes, not one side of it");
+    assert_eq!(out.triangle_count(), cutter.triangle_count() - 6);
+}
+
+/// One-triangle caps have a point for a centroid box, so their overlap never
+/// reached the 1 mm minimum and the membrane of two glued triangular prisms
+/// was never removed.
+#[test]
+fn remove_internal_membrane_removes_one_triangle_caps() {
+    let triangle = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)];
+    let mut cutter = prism(&triangle, -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&triangle, 0.0, 1.0, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 2, "premise: one cap triangle per prism at z = 0");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 0);
+}
+
+/// A stepped cutter (a narrow prism standing on a wide one) has caps facing
+/// both ways at the step, overlapping where the narrow one stands. The wide
+/// cap is not split there, so removing the narrow side alone would open the
+/// cutter: the step is a real face, and both caps stay.
+#[test]
+fn remove_internal_membrane_keeps_the_step_of_a_stepped_cutter() {
+    let wide = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
+    let mut cutter = prism(&wide, -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "no cap at the step is removed");
+}
+
+/// A NaN triangle passed both cap guards (`NaN < 1e-12` and
+/// `NaN.abs() <= 0.9` are false) and its plane offset rounded into interior
+/// bucket 0. There it stood in for the missing partner of a lone cap at
+/// z = 0, whose own footprint then became the "membrane": the cap was
+/// deleted and the cutter opened.
+#[test]
+fn remove_internal_membrane_ignores_a_nan_triangle() {
+    let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, false]);
+    let far = [(2.0, 0.0), (3.0, 0.0), (3.0, 1.0), (2.0, 1.0)];
+    cutter.merge(&prism(&far, -1.0, 1.0, [false, false]));
+    let n = Vector3::new(0.0, 0.0, 1.0);
+    let base = cutter.vertex_count() as u32;
+    cutter.add_vertex(Point3::new(f64::NAN, 0.0, 0.0), n);
+    cutter.add_vertex(Point3::new(0.5, 0.5, 0.0), n);
+    cutter.add_vertex(Point3::new(0.5, 0.6, 0.0), n);
+    cutter.add_triangle(base, base + 1, base + 2);
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "a lone cap is not a membrane");
+}
+
+/// An index past the positions panicked the position read (and on wasm32
+/// could wrap onto an unrelated vertex). Such a cutter is left as it is.
+#[test]
+fn remove_internal_membrane_leaves_an_out_of_range_index_alone() {
+    let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
+    cutter.indices[0] = 999;
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices);
+}
+
 /// Non-finite file coords (e.g. `1.E999` → +inf) make the bbox-fallback's
 /// axis extents `inf - inf = NaN`; the old `partial_cmp().unwrap()` panicked
 /// on that NaN. A zero `axis_dir` forces that fallback branch.

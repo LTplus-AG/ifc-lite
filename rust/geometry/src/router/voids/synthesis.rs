@@ -464,7 +464,9 @@ impl GeometryRouter {
         let push_fwd = caps.push_fwd(omx, pad, shrink);
         // Only cap rings move, exit and jamb alike; interior loops stay put.
         // Named for contrast with `CutterFrame::cap_band`, a different quantity.
-        let ring_band = (open_span * exit_cap::RING_BAND_FRACTION).max(1e-6);
+        // The floor never reaches half the span: past it the two bands overlap
+        // and the first arm below shifts the far cap's ring the wrong way.
+        let ring_band = (open_span * exit_cap::RING_BAND_FRACTION).max(1e-6_f64.min(open_span * 0.5));
         let mut out = opening_mesh.clone();
         for c in out.positions.chunks_exact_mut(3) {
             let p = Point3::new(c[0] as f64, c[1] as f64, c[2] as f64);

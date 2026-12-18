@@ -6,7 +6,7 @@
 //! host continues as, and the stray-shard sweep against the original (pre-cut)
 //! host.
 
-use super::geom::{mesh_is_closed_exact, mesh_point, point_inside_mesh};
+use super::geom::{mesh_is_closed_exact, mesh_point, point_inside_mesh_agreed};
 use crate::csg::GroupCut;
 use crate::math::aabb::Aabb3f32;
 use crate::{Mesh, Point3};
@@ -36,9 +36,10 @@ pub(super) fn mesh_to_keep(outcome: GroupCut, host: &Mesh) -> Option<Mesh> {
 }
 
 /// Cap on `result_triangles x host_triangles` for the shard sweep. Every swept
-/// face costs up to five parity/distance queries, each a linear scan of the
-/// reference host, so the sweep is O(result·host); this cap bounds it to
-/// ~10M ray-triangle tests (a few ms) so a high-tessellation closed host can
+/// face costs up to five parity/distance queries (a parity query casts two
+/// rays), each a linear scan of the reference host, so the sweep is
+/// O(result·host); this cap bounds it to ~20M ray-triangle tests (a few ms)
+/// so a high-tessellation closed host can
 /// never stall the geometry stream on an already-expensive cut (codex P1 on
 /// #1802). Over budget the sweep is skipped — the pre-#1788 behaviour — which
 /// degrades to "shard stays", never to a wrong drop. The observed shard class
@@ -178,6 +179,14 @@ fn overlapping_components(mesh: &Mesh) -> bool {
     if boxes.len() < 2 {
         return false;
     }
+    // The pairwise test below is O(C^2) in the component count, which the
+    // result x host budget does not bound: one result triangle against 50k
+    // disjoint tetrahedra passes it and then compares 1.25e9 pairs. Past the
+    // same budget, report overlap, which skips the sweep ("shard stays").
+    let components = boxes.len();
+    if components.saturating_mul(components - 1) / 2 > SWEEP_COST_BUDGET {
+        return true;
+    }
     let list: Vec<&([f32; 3], [f32; 3])> = boxes.values().collect();
     for i in 0..list.len() {
         for j in (i + 1)..list.len() {
@@ -200,9 +209,12 @@ fn overlapping_components(mesh: &Mesh) -> bool {
 /// already-cut host can misclassify and keep a stray extended-cutter cap
 /// fragment ~1 m off the wall plane (the ISSUE_098 Poroton family, #1788 —
 /// invisible to the volume gates, but it inflates the hull/AABB and renders as
-/// a floating shard). Probes `centroid ± ε·normal` (ε = 50 µm) with the same
-/// parity ray as [`point_inside_mesh`]; a real face's kept side is inside by
-/// ~a wall thickness, orders beyond ε.
+/// a floating shard). Probes `centroid ± ε·normal` (ε = 50 µm) by ray parity;
+/// a real face's kept side is inside by ~a wall thickness, orders beyond ε.
+/// A point counts as outside only when two independent rays agree: one ray
+/// through a host vertex or edge counts every incident facet, so an interior
+/// point whose ray grazes a corner of even valence read as outside and its
+/// legitimate face was dropped.
 ///
 /// GATES (all bail out to the un-swept result, the pre-#1788 behaviour):
 ///  * the (1 µm-welded) reference host must be bit-exact CLOSED — a closed
@@ -278,12 +290,12 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
         // plane), so a centroid within 1 mm of the reference surface is never
         // one. Parity noise at a corner is bounded the same way (b) bounds it.
         const VERTEX_CLEARANCE: f64 = 1.0e-3;
-        let centroid_out = !point_inside_mesh(reference_host, centroid + off)
-            && !point_inside_mesh(reference_host, centroid - off)
+        let outside = |p: Point3<f64>| point_inside_mesh_agreed(reference_host, p) == Some(false);
+        let centroid_out = outside(centroid + off)
+            && outside(centroid - off)
             && point_mesh_distance_exceeds(reference_host, &centroid, VERTEX_CLEARANCE);
         let vertex_out = [a, b, c].iter().any(|&v| {
-            !point_inside_mesh(reference_host, v)
-                && point_mesh_distance_exceeds(reference_host, &v, VERTEX_CLEARANCE)
+            outside(v) && point_mesh_distance_exceeds(reference_host, &v, VERTEX_CLEARANCE)
         });
         let kept = !(centroid_out || vertex_out);
         if !kept {

@@ -44,3 +44,81 @@ fn prism_and_exact_paths_record_the_same_rect_box_count() {
     );
     assert_eq!(on_exact, 0, "a host with no rectangular opening processed no rect box");
 }
+
+/// `mesh` turned `theta` radians about +z (positions and normals), then
+/// moved by `shift`.
+fn turned(mesh: &Mesh, theta: f64, shift: [f64; 3]) -> Mesh {
+    let (s, c) = theta.sin_cos();
+    let mut out = mesh.clone();
+    for p in out.positions.chunks_exact_mut(3) {
+        let (x, y) = (p[0] as f64, p[1] as f64);
+        p[0] = (c * x - s * y + shift[0]) as f32;
+        p[1] = (s * x + c * y + shift[1]) as f32;
+        p[2] = (p[2] as f64 + shift[2]) as f32;
+    }
+    for n in out.normals.chunks_exact_mut(3) {
+        let (x, y) = (n[0] as f64, n[1] as f64);
+        n[0] = (c * x - s * y) as f32;
+        n[1] = (s * x + c * y) as f32;
+    }
+    out
+}
+
+/// A 4 x 0.3 x 3 m wall (thickness along y before the turn) and a 1 m box
+/// opening one metre ABOVE it, both turned: the opening misses the host
+/// across its depth, so the wall-frame stage keeps the host uncut.
+fn wall_and_box_above(wall_turn: f64, box_turn: f64) -> (Mesh, VoidContext) {
+    let wall = GeometryRouter::make_box_mesh(Point3::new(-2.0, -0.15, 0.0), Point3::new(2.0, 0.15, 3.0));
+    let opening = GeometryRouter::make_box_mesh(Point3::new(-0.5, -0.4, 4.0), Point3::new(0.5, 0.4, 5.0));
+    let opening = turned(&opening, box_turn, [0.0; 3]);
+    let depth = Vector3::new(-box_turn.sin(), box_turn.cos(), 0.0);
+    let frame = OpeningFrame::from_depth(depth).expect("a horizontal depth has a frame");
+    let openings = vec![CutterKind::DiagonalRectangular(opening, frame)];
+    let ctx = VoidContext {
+        merged_openings: GeometryRouter::merge_rectangular_openings(&openings),
+        openings,
+        param: None,
+        bool2d: None,
+    };
+    (turned(&wall, wall_turn, [0.0; 3]), ctx)
+}
+
+/// The transverse-miss exit of the wall-frame stage recorded the WORLD
+/// context's rectangle count. That context holds no `Rectangular` cutter by
+/// construction (the stage bails on one), so it always recorded 0 while the
+/// frame context it tested held one box per opening.
+#[test]
+fn wall_frame_transverse_miss_records_the_frame_boxes() {
+    let turn = 45f64.to_radians();
+    let (host, ctx) = wall_and_box_above(turn, turn);
+    let router = GeometryRouter::new();
+    let bounds = world_host_bounds(&host);
+    let out = router.cut_in_frame(host.clone(), &ctx, 7, bounds, true);
+    assert_eq!(out.positions, host.positions, "premise: the miss keeps the host as it was");
+    assert_eq!(recorded_rect_boxes(&router, 7), 1, "the frame tested one box against the host");
+}
+
+/// #5739: whether a host turned with a near-axis box lines up with it is read
+/// against a tolerance that grows with coordinate magnitude, so it must read
+/// the WORLD bounds. A host 500 m out stored about its own origin (the wasm
+/// default; `cut_in_host_frame` hands its stage the world bounds) read its
+/// small stored bounds instead, refused the wall frame the world-stored host
+/// takes, and went down the world path. A 10 urad turn over a 4 m run is
+/// 40 um: inside the f32 noise 500 m out along the depth (the axis the
+/// tolerance is projected on), past the grid rounding at the origin.
+#[test]
+fn wall_frame_lines_up_a_local_frame_host_by_its_world_bounds_5739() {
+    let box_turn = 1.0e-4;
+    let (host, ctx) = wall_and_box_above(box_turn + 1.0e-5, box_turn);
+    let ((x0, y0, z0), (x1, y1, z1)) = world_host_bounds(&host);
+    let far = 500.0;
+    let world_bounds = ((x0, y0 + far, z0), (x1, y1 + far, z1));
+    let router = GeometryRouter::new();
+    let out = router.cut_in_frame(host.clone(), &ctx, 7, world_bounds, true);
+    assert_eq!(out.positions, host.positions, "premise: the opening misses the host");
+    assert_eq!(
+        recorded_rect_boxes(&router, 7),
+        1,
+        "a host 500 m out takes the wall frame (and its transverse-miss exit) wherever it is stored"
+    );
+}

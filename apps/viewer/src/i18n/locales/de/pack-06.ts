@@ -61,7 +61,7 @@ export const pack06De = {
   "cesiumGeo.overlay.noCustomBasemapWarning": "Es ist keine benutzerdefinierte Grundkarte konfiguriert. Unter Umgebung > Basiskarte eine Kachel-URL hinzufügen.",
   "cesiumGeo.overlay.customBasemapUnavailable": "Diese Kachel-URL konnte nicht als Grundkarte verwendet werden.",
   "cesiumGeo.overlay.noCustomTilesetWarning": "Es ist keine benutzerdefinierte 3D-Kachel-URL konfiguriert. Eine unter Umgebung > Basiskarte hinzufügen.",
-  "cesiumGeo.overlay.osmUnavailable": "OSM-Gebäude konnten nicht geladen werden. Schatten von Nachbargebäuden fehlen.",
+  "cesiumGeo.overlay.osmUnavailable": "OSM-Gebäude sind möglicherweise unvollständig. Schatten von Nachbargebäuden können fehlen.",
   "cesiumGeo.overlay.initFailed": "Cesium-Initialisierung fehlgeschlagen",
   "cesiumGeo.axisHelper.labelX": "X",
   "cesiumGeo.axisHelper.labelY": "Y",

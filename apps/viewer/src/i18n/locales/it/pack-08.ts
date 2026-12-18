@@ -61,7 +61,7 @@ export const pack08It = {
   "cesiumGeo.overlay.noCustomBasemapWarning": "Nessuna mappa di base personalizzata configurata. Aggiungi un URL delle tessere in Ambiente > Mappa di base.",
   "cesiumGeo.overlay.customBasemapUnavailable": "Impossibile usare quell'URL delle tessere come mappa di base.",
   "cesiumGeo.overlay.noCustomTilesetWarning": "Nessun URL 3D Tiles personalizzato configurato. Aggiungine uno in Ambiente > Mappa di base.",
-  "cesiumGeo.overlay.osmUnavailable": "Impossibile caricare gli edifici OSM. Gli edifici vicini non proiettano ombre.",
+  "cesiumGeo.overlay.osmUnavailable": "La copertura degli edifici OSM potrebbe essere incompleta. Potrebbero mancare alcune ombre degli edifici vicini.",
   "cesiumGeo.overlay.initFailed": "Inizializzazione di Cesium non riuscita",
   "cesiumGeo.axisHelper.labelX": "X",
   "cesiumGeo.axisHelper.labelY": "Y",

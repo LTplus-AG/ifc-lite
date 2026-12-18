@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 pub mod buildings;
+pub mod exposure;
 pub mod grid;
 pub mod schedule;
 pub mod terrain;

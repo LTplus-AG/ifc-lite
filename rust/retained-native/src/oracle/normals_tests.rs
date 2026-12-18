@@ -24,8 +24,10 @@ fn with_arcs(mut source: AnalyticExtrusion, edit: impl Fn(&mut f64, &mut f64)) -
 #[test]
 fn issue_14048_a_direction_in_the_profile_plane_has_no_caps() {
     assert!(extrusion(&source(WALL), &IDENTITY).is_some(), "the authored wall has source normals");
-    for axis in [[1., 0., 0.], [f64::NAN, 0., 0.]] {
-        let mut flat = source(WALL);
+    // A side wall parallel to the direction already had no normal; a diagonal one and an arc
+    // wall do, so only the sweep check can refuse these.
+    for (profile, axis) in [(source(WALL), [0.6, 0.8, 0.]), (circle(), [1., 0., 0.]), (circle(), [f64::NAN, 0., 0.])] {
+        let mut flat = profile;
         flat.axis_unit_vector = Some(axis);
         assert!(extrusion(&flat, &IDENTITY).is_none(), "{axis:?} sweeps no solid");
     }

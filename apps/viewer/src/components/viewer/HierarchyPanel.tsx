@@ -77,7 +77,7 @@ export function HierarchyPanel() {
   const clearClassFilter = useViewerStore((s) => s.clearClassFilter);
   const clearAllFilters = useViewerStore((s) => s.clearAllFilters);
   const sourceTags = useViewerStore((s) => s.sourceTags);
-  const { hiddenIds, gridModels } = useEffectiveHidden(models, ifcDataStore);
+  const { hiddenIds, gridIds, showIds } = useEffectiveHidden(models, ifcDataStore);
 
   // Derive label for type isolation (from the Type tab, or any other
   // isolation source — e.g. the Filter tab's "Isolate in 3D", #2532) by
@@ -200,7 +200,7 @@ export function HierarchyPanel() {
     selectionRows,
     getNodeElements,
     hiddenIds,
-    gridModels,
+    showIds,
     toggleExpand,
     markFromTreeClick,
     addModel,
@@ -230,7 +230,7 @@ export function HierarchyPanel() {
     const isSelected = rows.length > 0 && rows.every(({ globalId }) =>
       selectedEntityId === globalId || selectedEntityIds.has(globalId));
 
-    const appearance = hierarchyNodeAppearance(node, getNodeElements(node), hiddenIds, viewportIsolation, spatialSubtreeOf, planModels);
+    const appearance = hierarchyNodeAppearance(node, getNodeElements(node), hiddenIds, viewportIsolation, spatialSubtreeOf, gridIds, planModels);
 
     // Model visibility for model-header nodes
     let modelVisible: boolean | undefined;
@@ -240,7 +240,7 @@ export function HierarchyPanel() {
     }
 
     return { isSelected, ...appearance, modelVisible };
-  }, [selectedEntityId, selectedEntityIds, hiddenIds, viewportIsolation, getNodeElements, models, planModels, spatialSubtreeOf]);
+  }, [selectedEntityId, selectedEntityIds, hiddenIds, gridIds, viewportIsolation, getNodeElements, models, planModels, spatialSubtreeOf]);
 
   // Every branch carries the tour anchor: the welcome tour's "Browse the
   // structure" step must find the panel while a model is absent or loading.

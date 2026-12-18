@@ -22,7 +22,6 @@ import {
   recordHierarchyOwnState,
   revealMembershipSpatialTypes,
 } from './nodeVisibility';
-import { gridShowPlan, type GridModel } from '@/lib/grids/grid-axis-owners';
 import type { TreeNode } from './types';
 import type { NodeActivationModifiers } from './useTreeKeyboard';
 
@@ -34,9 +33,9 @@ interface UseHierarchyActionsParams {
   groupingMode: HierarchyMode;
   selectionRows: Record<SelectionSection, MultiSelectItem[][]>;
   getNodeElements: (node: TreeNode) => number[];
-  /** The effective hidden set the rows are drawn from, and the grids behind it. */
+  /** From `useEffectiveHidden`: the hidden set the rows are drawn from, and its Show. */
   hiddenIds: ReadonlySet<number>;
-  gridModels: readonly GridModel[];
+  showIds: (ids: readonly number[]) => void;
   toggleExpand: (nodeId: string) => void;
   markFromTreeClick: () => void;
   addModel: Parameters<typeof syncSourceModel>[0]['addModel'];
@@ -50,7 +49,7 @@ export function useHierarchyActions({
   selectionRows,
   getNodeElements,
   hiddenIds,
-  gridModels,
+  showIds,
   toggleExpand,
   markFromTreeClick,
   addModel,
@@ -70,7 +69,6 @@ export function useHierarchyActions({
   const setHierarchyBasketSelection = useViewerStore((s) => s.setHierarchyBasketSelection);
   const sourceTags = useViewerStore((s) => s.sourceTags);
   const hideEntities = useViewerStore((s) => s.hideEntities);
-  const showEntities = useViewerStore((s) => s.showEntities);
   const clearSelection = useViewerStore((s) => s.clearSelection);
 
   const [syncingSourceModelIds, setSyncingSourceModelIds] = useState<Set<string>>(new Set());
@@ -93,12 +91,10 @@ export function useHierarchyActions({
         clearSelection();
       }
     } else {
-      const { show, hide } = gridShowPlan(targets, hiddenIds, gridModels);
-      if (hide.length > 0) hideEntities(hide); // before the Show, so no sibling axis is drawn in between
-      showEntities(show);
+      showIds(targets);
     }
     if (planModels) recordHierarchyOwnState(node, visibilityAction, planModels);
-  }, [getNodeElements, hiddenIds, gridModels, hideEntities, showEntities, clearSelection, planModels]);
+  }, [getNodeElements, hiddenIds, showIds, hideEntities, clearSelection, planModels]);
 
   // Handle model visibility toggle
   const handleModelVisibilityToggle = useCallback((modelId: string, e: MouseEvent) => {

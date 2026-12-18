@@ -14,15 +14,15 @@ use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType}
 /// Most points, or segments, an axis curve may list. Real axes have two, or a
 /// few hundred for a faceted arc. A longer list refuses the axis. The snap
 /// reader in `packages/create/src/in-store/extract-grids.ts` has the same cap.
-pub const MAX_GRID_AXIS_POINTS: usize = 4096;
+const MAX_GRID_AXIS_POINTS: usize = 4096;
 
 /// First and last point of `curve` in its own frame and raw file units, with
 /// z = 0 for a 2D curve. Reads an `IfcPolyline`, and an `IfcIndexedPolyCurve`
 /// (what Revit's IFC4 export writes) in the order its `Segments` run. Looks at
 /// two points whatever the length of the list.
 ///
-/// `None` for any other curve, fewer than two points, more than
-/// [`MAX_GRID_AXIS_POINTS`], or an unreadable end (#7779).
+/// `None` for any other curve, fewer than two points, more than 4,096 points
+/// or segments, or an unreadable end (#7779).
 pub fn grid_axis_endpoints(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,

@@ -84,7 +84,10 @@ async function mountGrid() {
   /** Whether the row that offers `label` is styled as hidden. */
   const dimmed = (label: string) =>
     container.querySelector(`button[aria-label="${label}"]`)?.closest('[role="treeitem"]')?.classList.contains('grayscale');
-  return { press, drawn, mode, dimmed };
+  /** The names of the rows styled as not drawn in the viewport, hidden or outside the isolation. */
+  const faded = () => [...container.querySelectorAll('[role="treeitem"].opacity-50')]
+    .map((row) => row.querySelector('button[aria-label^="Hide "], button[aria-label^="Show "]')?.getAttribute('aria-label')?.slice(5));
+  return { press, drawn, mode, dimmed, faded };
 }
 
 test('#14108 hide the grid row, then Show the class: the lines come back', async () => {
@@ -171,4 +174,20 @@ test('#14108 hide every axis in Class, then switch to Spatial: the grid row offe
   assert.deepEqual(drawn(), AXES);
   await press('Hide Grid');
   assert.deepEqual(drawn(), []);
+});
+
+test('#14108 isolating another element leaves the grid rows undimmed, since isolation leaves the lines drawn', async () => {
+  const { press, mode, faded } = await mountGrid();
+  await press('Expand IfcGrid');
+  await press('Expand Grid');
+  const isolate = async (id: number) => { act(() => useViewerStore.getState().isolateEntities([offset + id])); await settle(); };
+  await isolate(96);
+  assert.deepEqual(faded(), []);
+  await isolate(80);
+  assert.deepEqual(faded(), ['IfcSlab'], 'an element with a mesh still dims');
+  await isolate(96);
+  await press('Hide B');
+  assert.deepEqual(faded(), ['B'], 'a hide still dims');
+  await mode('spatial');
+  assert.deepEqual(faded(), []);
 });

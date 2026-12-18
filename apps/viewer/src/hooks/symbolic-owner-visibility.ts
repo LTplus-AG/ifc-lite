@@ -5,7 +5,7 @@
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { useShallow } from 'zustand/react/shallow';
-import { gridAxisOwners } from '@/lib/grids/grid-axis-owners';
+import { gridLineHidden } from '@/lib/grids/grid-axis-owners';
 import type { SymbolicActiveStore } from './useSymbolicActiveStores.js';
 
 /** Visibility follows meshes, including isolation (#8767). The old #1480
@@ -45,11 +45,7 @@ export function makeHiddenOwnerPredicate(
   const toGlobal = (id: number) => (entry.idOffset === 0 ? id : toGlobalIdFromModels(models, entry.modelId, id));
   const hidden = (globalId: number) => sets.global.has(globalId) || sets.lens.has(globalId);
   const anyHidden = sets.global.size > 0 || sets.lens.size > 0;
-  const gridOf = anyHidden ? gridAxisOwners(entry.store, entry.mutationView).gridOf : null;
-  return (ownerId: number): boolean => {
-    const globalId = toGlobal(ownerId);
-    const gridId = gridOf?.get(ownerId);
-    return hidden(globalId) || (gridId !== undefined && hidden(toGlobal(gridId)))
-      || (isolated != null && !isolated.has(globalId));
-  };
+  const lineHidden = anyHidden ? gridLineHidden(entry.store, entry.mutationView, (id) => hidden(toGlobal(id))) : null;
+  return (ownerId: number): boolean =>
+    lineHidden?.(ownerId) === true || (isolated != null && !isolated.has(toGlobal(ownerId)));
 }

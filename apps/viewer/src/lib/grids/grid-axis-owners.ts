@@ -16,9 +16,9 @@
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { derivedState } from '@/lib/derived-state';
+import { readEffectiveEntity } from '@/lib/effective-entity';
 import { asExpressIdRef } from '@/lib/placement-edit';
 import { isAsyncHydratingDataStore } from '@/lib/unbounded/use-unbounded-hydration';
-import { readEffectiveEntity } from '@/hooks/levelStoreys';
 
 export interface GridAxisMember {
   expressId: number;
@@ -72,6 +72,25 @@ export interface GridModel {
   toGlobal: (expressId: number) => number;
 }
 
+/**
+ * Whether a grid line is off screen, the one rule for every view that draws
+ * them (3D and drawing overlays, the 2D drawing, the plan): its own axis or the
+ * grid that owns it is hidden. Isolation plays no part, grids are a reference
+ * layer (#8767). `isHidden` and the result take this model's express ids; an
+ * owner that is not a grid axis answers for itself alone.
+ */
+export function gridLineHidden(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  isHidden: (expressId: number) => boolean,
+): (ownerId: number) => boolean {
+  const { gridOf } = gridAxisOwners(store, view);
+  return (ownerId) => {
+    const grid = gridOf.get(ownerId);
+    return isHidden(ownerId) || (grid !== undefined && isHidden(grid));
+  };
+}
+
 /** Every grid of `models` with its axes, in global ids. */
 function* globalGrids(models: Iterable<GridModel>): Generator<{ grid: number; axes: number[] }> {
   for (const { store, view, toGlobal } of models) {
@@ -80,6 +99,16 @@ function* globalGrids(models: Iterable<GridModel>): Generator<{ grid: number; ax
       yield { grid: toGlobal(gridId), axes: axes.map((axis) => toGlobal(axis.expressId)) };
     }
   }
+}
+
+/** The ids of every grid and grid axis: what isolation does not take off screen. */
+export function gridReferenceIds(models: Iterable<GridModel>): ReadonlySet<number> {
+  const ids = new Set<number>();
+  for (const { grid, axes } of globalGrids(models)) {
+    ids.add(grid);
+    for (const axis of axes) ids.add(axis);
+  }
+  return ids;
 }
 
 /**

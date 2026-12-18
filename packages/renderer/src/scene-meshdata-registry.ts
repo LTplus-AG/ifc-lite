@@ -6,55 +6,46 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Mesh } from './types.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
-import type { PrecisionBucket } from './scene-bucket-routing.js';
-import type { ModelTranslations } from './model-translation.js';
 import type { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
 import { isEntityVisible } from './entity-visibility.js';
+import type { Scene } from './scene.js';
 
-export interface SceneMeshDataRegistryOwner {
-  removeMeshesWhere(remove: (mesh: Mesh) => boolean): number;
-  bumpPickGeometryRevision(): void;
-  iterateFlatMeshData(): IterableIterator<MeshData>;
-  getAllInstancedMeshData(): MeshData[];
-}
-
-export interface SceneMeshDataRegistryHost {
-  readonly scene: SceneMeshDataRegistryOwner;
-  meshes: Mesh[];
-  readonly meshDataMap: Map<number, MeshData[]>;
-  readonly meshDataBucket: Map<MeshData, PrecisionBucket>;
-  readonly modelTranslations: ModelTranslations;
-  readonly derivedMeshProvenance: DerivedMeshProvenance;
-  readonly geometryReleased: boolean;
-  readonly iterateInstancedMeshData: () => IterableIterator<MeshData>;
+export interface SceneMeshDataRegistryBridge {
+  derivedMeshProvenance(scene: Scene): DerivedMeshProvenance;
+  iterateInstancedMeshData(scene: Scene): IterableIterator<MeshData>;
 }
 
 /** Dispose hydrated individual meshes except those matching the keep set/filters. */
 export function disposeHydratedMeshesExceptInScene(
-  owner: SceneMeshDataRegistryOwner,
+  scene: Pick<Scene, 'removeMeshesWhere'>,
   keep: ReadonlySet<number>,
   keepModelIndex?: number,
   itemFilterExpressId?: number,
   itemFilterItemId?: number,
 ): number {
-  return owner.removeMeshesWhere((mesh) => mesh.hydrated === true && !(keep.has(mesh.expressId)
+  return scene.removeMeshesWhere((mesh) => mesh.hydrated === true && !(keep.has(mesh.expressId)
     && (keepModelIndex === undefined || mesh.modelIndex === keepModelIndex)
     && (itemFilterExpressId === undefined || mesh.expressId !== itemFilterExpressId || mesh.geometryItemId === itemFilterItemId)));
 }
 
 /** Destroy and drop every individual mesh `remove` names, leaving the array identity untouched when 0 are removed. */
-export function removeMeshesWhereInScene(host: SceneMeshDataRegistryHost, remove: (mesh: Mesh) => boolean): number {
-  const kept = host.meshes.filter((mesh) => !remove(mesh) || (destroyGpuResources(mesh), false));
-  const removed = host.meshes.length - kept.length;
-  if (removed > 0) host.meshes = kept;
+export function removeMeshesWhereInScene(scene: Pick<Scene, 'meshes'>, remove: (mesh: Mesh) => boolean): number {
+  const kept = scene.meshes.filter((mesh) => !remove(mesh) || (destroyGpuResources(mesh), false));
+  const removed = scene.meshes.length - kept.length;
+  if (removed > 0) scene.meshes = kept;
   return removed;
 }
 
 /** Register flat MeshData under its expressId (or every vertex expressId for color-merged batches). */
-export function addMeshDataToScene(host: SceneMeshDataRegistryHost, meshData: MeshData): void {
-  meshData = host.modelTranslations.placeMesh(meshData);
-  host.scene.bumpPickGeometryRevision();
-  const map = host.meshDataMap;
+export function addMeshDataToScene(
+  scene: Pick<Scene, 'modelTranslations' | 'bumpPickGeometryRevision' | 'meshDataMap'>,
+  meshData: MeshData,
+): void {
+  meshData = scene.modelTranslations.placeMesh(meshData);
+  scene.bumpPickGeometryRevision();
+  const map = scene.meshDataMap;
+  // For color-merged batches with per-vertex entityIds, register the mesh
+  // under EVERY unique entity so picking/visibility/selection can find it.
   if (meshData.entityIds && meshData.entityIds.length > 0) {
     const seen = new Set<number>();
     for (let i = 0; i < meshData.entityIds.length; i++) {
@@ -72,14 +63,15 @@ export function addMeshDataToScene(host: SceneMeshDataRegistryHost, meshData: Me
   else map.set(meshData.expressId, [meshData]);
 }
 
-/** Resolve flat MeshData pieces for `expressId`, applying optional `modelIndex`/`itemId` filters and per-entity extraction. */
-function resolveEntityPieces(
-  host: SceneMeshDataRegistryHost,
+/** Return flat pieces for `expressId` filtered by optional `modelIndex` and `itemId` (#4382). */
+export function getMeshDataPiecesFromScene(
+  scene: Scene,
+  bridge: SceneMeshDataRegistryBridge,
   expressId: number,
   modelIndex?: number,
   itemId?: number,
 ): MeshData[] | undefined {
-  let pieces = host.meshDataMap.get(expressId);
+  let pieces = scene.meshDataMap.get(expressId);
   if (!pieces || pieces.length === 0) return undefined;
   if (modelIndex !== undefined) {
     pieces = pieces.filter((p) => p.modelIndex === modelIndex);
@@ -89,8 +81,10 @@ function resolveEntityPieces(
     pieces = pieces.filter((p) => p.geometryItemId === itemId);
     if (pieces.length === 0) return undefined;
   }
+  // For color-merged batches, extract only this entity's vertices so
+  // selection highlighting is per-entity, not the entire merged batch.
   if (!pieces.some((p) => p.entityIds)) return pieces;
-  const provenance = host.derivedMeshProvenance;
+  const provenance = bridge.derivedMeshProvenance(scene);
   const extracted: MeshData[] = [];
   for (const piece of pieces) {
     if (piece.entityIds) {
@@ -105,18 +99,21 @@ function resolveEntityPieces(
 
 /** Look up and optionally merge MeshData pieces for `expressId` (and optional `modelIndex`). */
 export function getMeshDataFromScene(
-  host: SceneMeshDataRegistryHost,
+  scene: Scene,
+  bridge: SceneMeshDataRegistryBridge,
   expressId: number,
   modelIndex?: number,
 ): MeshData | undefined {
-  const pieces = resolveEntityPieces(host, expressId, modelIndex);
+  const pieces = getMeshDataPiecesFromScene(scene, bridge, expressId, modelIndex);
   if (!pieces) return undefined;
   if (pieces.length === 1) return pieces[0];
 
-  const provenance = host.derivedMeshProvenance;
+  // A cross-bucket singular result keeps the historical representative merge
+  // (all triangles, no provenance); precise callers use the pieces accessor.
+  const provenance = bridge.derivedMeshProvenance(scene);
   const firstOrigin = pieces[0].origin;
-  const translations = host.modelTranslations;
-  const bucketMap = host.meshDataBucket;
+  const translations = scene.modelTranslations;
+  const bucketMap = scene.meshDataBucket;
   const firstSource = provenance.placedSourceFor(pieces[0], translations);
   const firstBucket = bucketMap.get(firstSource);
   const sameBucket = pieces.every((piece) => bucketMap.get(provenance.placedSourceFor(piece, translations)) === firstBucket);
@@ -127,7 +124,10 @@ export function getMeshDataFromScene(
     ? firstBucket?.batchedMesh?.origin ?? firstBucket?.frameOrigin ?? firstOrigin ?? [0, 0, 0]
     : undefined;
   const merged = mergeSameColorPieces(pieces, expressId, mergedOrigin);
-  if (!merged) return pieces[0];
+  if (!merged) return pieces[0]; // colours differ: keep the first piece's (multi-material elements)
+  // The common frame is explicit above. Keep a source only when every part
+  // belongs to the same live bucket; an arbitrary source would give a merged
+  // result the wrong quantization/frame after a re-batch.
   if (firstBucket && precisionPlaceable) provenance.remember(merged, firstSource);
   return merged;
 }
@@ -160,7 +160,7 @@ export function visibleMeshDataEntitiesExceedInMap(
 
 /** Visit each batch-owned flat MeshData piece once (deduplicated by identity, reading live bucket map). */
 export function forEachFlatMeshDataInScene(
-  scene: { readonly meshDataMap: Map<number, MeshData[]>; readonly meshDataBucket: Map<MeshData, PrecisionBucket> },
+  scene: Pick<Scene, 'meshDataMap' | 'meshDataBucket'>,
   visit: (md: MeshData) => void,
 ): void {
   const seen = new Set<MeshData>();
@@ -175,15 +175,22 @@ export function forEachFlatMeshDataInScene(
 }
 
 /** Visit every flat and (while unreleased) instanced CPU MeshData piece once. */
-export function forEachMeshDataInScene(host: SceneMeshDataRegistryHost, visit: (md: MeshData) => void): void {
-  for (const piece of host.scene.iterateFlatMeshData()) visit(piece);
-  if (!host.geometryReleased) for (const piece of host.scene.getAllInstancedMeshData()) visit(piece);
+export function forEachMeshDataInScene(
+  scene: Pick<Scene, 'iterateFlatMeshData' | 'geometryReleased' | 'getAllInstancedMeshData'>,
+  visit: (md: MeshData) => void,
+): void {
+  // Keep the synchronous visitor's snapshot of instanced occurrences.
+  for (const piece of scene.iterateFlatMeshData()) visit(piece);
+  if (!scene.geometryReleased) for (const piece of scene.getAllInstancedMeshData()) visit(piece);
 }
 
 /** Lazily yield every flat and (while unreleased) instanced CPU MeshData piece. */
-export function* iterateMeshDataInScene(host: SceneMeshDataRegistryHost): IterableIterator<MeshData> {
-  yield* host.scene.iterateFlatMeshData();
-  if (!host.geometryReleased) yield* host.iterateInstancedMeshData();
+export function* iterateMeshDataInScene(
+  scene: Scene,
+  bridge: SceneMeshDataRegistryBridge,
+): IterableIterator<MeshData> {
+  yield* scene.iterateFlatMeshData();
+  if (!scene.geometryReleased) yield* bridge.iterateInstancedMeshData(scene);
 }
 
 /** Lazily yield every deduplicated flat MeshData piece from `meshDataMap`. */
@@ -196,14 +203,4 @@ export function* iterateFlatMeshDataInMap(meshDataMap: Map<number, MeshData[]>):
       yield piece;
     }
   }
-}
-
-/** Return flat pieces for `expressId` filtered by optional `modelIndex` and `itemId` (#4382). */
-export function getMeshDataPiecesFromScene(
-  host: SceneMeshDataRegistryHost,
-  expressId: number,
-  modelIndex?: number,
-  itemId?: number,
-): MeshData[] | undefined {
-  return resolveEntityPieces(host, expressId, modelIndex, itemId);
 }

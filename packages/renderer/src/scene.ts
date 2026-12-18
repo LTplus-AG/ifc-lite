@@ -47,6 +47,12 @@ import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbOfPieceLists, un
 import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
+import {
+  addMeshDataToScene, disposeHydratedMeshesExceptInScene, forEachFlatMeshDataInScene, forEachMeshDataInScene,
+  getMeshDataFromScene, getMeshDataPiecesFromScene, hasMeshDataInMap, iterateFlatMeshDataInMap,
+  iterateMeshDataInScene, removeMeshesWhereInScene, visibleMeshDataEntitiesExceedInMap,
+  type SceneMeshDataRegistryBridge,
+} from './scene-meshdata-registry.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
 import { sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
 import {
@@ -137,30 +143,6 @@ export type SceneInternalHostMember =
   | 'splitMeshForStreaming' | 'streamWork' | 'streamedBucketKeys' | 'streamingFragments' | 'subsetResidency'
   | 'texturedDevice' | 'texturedMeshes' | 'texturedSources' | 'triangleCounts' | 'unionInstancedWorldAabb'
   | 'writeInstanceFlags';
-import {
-  addMeshDataToScene, disposeHydratedMeshesExceptInScene, forEachFlatMeshDataInScene, forEachMeshDataInScene,
-  getMeshDataFromScene, getMeshDataPiecesFromScene, hasMeshDataInMap, iterateFlatMeshDataInMap,
-  iterateMeshDataInScene, removeMeshesWhereInScene, visibleMeshDataEntitiesExceedInMap,
-  type SceneMeshDataRegistryHost,
-} from './scene-meshdata-registry.js';
-const sceneMeshDataRegistryHosts = new WeakMap<Scene, SceneMeshDataRegistryHost>();
-function createMeshDataRegistryHost(
-  scene: Scene,
-  getDerived: () => DerivedMeshProvenance,
-  iterateInstancedMeshData: () => IterableIterator<MeshData>,
-): SceneMeshDataRegistryHost {
-  return {
-    scene,
-    get meshes() { return scene.meshes; },
-    set meshes(v) { scene.meshes = v; },
-    get meshDataMap() { return scene.meshDataMap; },
-    get meshDataBucket() { return scene.meshDataBucket; },
-    get modelTranslations() { return scene.modelTranslations; },
-    get derivedMeshProvenance() { return getDerived(); },
-    get geometryReleased() { return scene.geometryReleased; },
-    iterateInstancedMeshData,
-  };
-}
 export class Scene {
   meshes: Mesh[] = [];
   batchedMeshes: BatchedMesh[] = [];                        // flat render array (rebuilt from buckets)
@@ -763,14 +745,10 @@ export class Scene {
     retireUnusedAlphaSlotsIn(this.partialCaches, this.subsetResidency.withStandIns(inUse));
   }
 
-  private meshDataRegistryHost(): SceneMeshDataRegistryHost {
-    let host = sceneMeshDataRegistryHosts.get(this);
-    if (!host) {
-      host = createMeshDataRegistryHost(this, () => this.derivedMeshProvenance, () => this.iterateInstancedMeshData());
-      sceneMeshDataRegistryHosts.set(this, host);
-    }
-    return host;
-  }
+  private static readonly meshDataRegistryBridge: SceneMeshDataRegistryBridge = {
+    derivedMeshProvenance: (s) => s.derivedMeshProvenance,
+    iterateInstancedMeshData: (s) => s.iterateInstancedMeshData(),
+  };
 
   /** Free the hydrated (pick / selection-highlight) individual meshes that are
    *  no longer selected, destroying their GPU buffers and dropping them from
@@ -791,7 +769,7 @@ export class Scene {
 
   /** Destroy and drop every individual mesh `remove` names, leaving the list object alone when none is. Returns how many went. */
   removeMeshesWhere(remove: (mesh: Mesh) => boolean): number {
-    return removeMeshesWhereInScene(this.meshDataRegistryHost(), remove);
+    return removeMeshesWhereInScene(this, remove);
   }
 
   /**
@@ -822,7 +800,7 @@ export class Scene {
    * Accumulates multiple mesh pieces per expressId (elements can have multiple geometry pieces)
    */
   addMeshData(meshData: MeshData): void {
-    addMeshDataToScene(this.meshDataRegistryHost(), meshData);
+    addMeshDataToScene(this, meshData);
   }
 
   /**
@@ -833,7 +811,7 @@ export class Scene {
    * @param modelIndex - Optional modelIndex to filter by (for multi-model support)
    */
   getMeshData(expressId: number, modelIndex?: number): MeshData | undefined {
-    return getMeshDataFromScene(this.meshDataRegistryHost(), expressId, modelIndex);
+    return getMeshDataFromScene(this, Scene.meshDataRegistryBridge, expressId, modelIndex);
   }
 
   /**
@@ -874,11 +852,11 @@ export class Scene {
    * multiple times would double-count its triangles in the BVH.
    */
   forEachMeshData(visit: (md: MeshData) => void): void {
-    forEachMeshDataInScene(this.meshDataRegistryHost(), visit);
+    forEachMeshDataInScene(this, visit);
   }
 
   *iterateMeshData(): IterableIterator<MeshData> {
-    yield* iterateMeshDataInScene(this.meshDataRegistryHost());
+    yield* iterateMeshDataInScene(this, Scene.meshDataRegistryBridge);
   }
   *iterateFlatMeshData(): IterableIterator<MeshData> {
     yield* iterateFlatMeshDataInMap(this.meshDataMap);
@@ -891,7 +869,7 @@ export class Scene {
   /** #4382: `itemId`, when given, narrows the returned pieces to those whose
    *  `geometryItemId` matches (undefined never matches, so no silent fallback). */
   getMeshDataPieces(expressId: number, modelIndex?: number, itemId?: number): MeshData[] | undefined {
-    return getMeshDataPiecesFromScene(this.meshDataRegistryHost(), expressId, modelIndex, itemId);
+    return getMeshDataPiecesFromScene(this, Scene.meshDataRegistryBridge, expressId, modelIndex, itemId);
   }
 
   /**

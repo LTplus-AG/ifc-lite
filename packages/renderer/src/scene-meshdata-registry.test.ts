@@ -139,7 +139,7 @@ describe('Scene flat MeshData registry and hydrated mesh disposal', () => {
     assert.equal(scene.meshes, arrayRef);
   });
 
-  it('reads live meshDataMap/meshes references after collection replacement', () => {
+  it('reads live meshDataMap reference after collection replacement', () => {
     const scene = new Scene();
     scene.addMeshData(makeMeshData(1));
     scene.meshDataMap = new Map();

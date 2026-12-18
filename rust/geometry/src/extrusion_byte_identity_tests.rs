@@ -535,10 +535,11 @@ fn extrusion_local_transform_is_bit_identical_to_pre_refactor() {
     use crate::processors::extrusion::extrusion_local_transform;
     let mut rng = Rng::new(0xB44_0000_5678);
     for _ in 0..5000 {
-        let dir = match rng.next_u64() % 4 {
+        let dir = match rng.next_u64() % 5 {
             0 => Vector3::new(0.0, 0.0, 1.0),
             1 => Vector3::new(0.0, 0.0, -1.0),
             2 => Vector3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(0.1, 1.0)),
+            3 => Vector3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, -0.1)),
             _ => Vector3::new(rng.range(-1e-4, 1e-4), rng.range(-1e-4, 1e-4), rng.range(-1.0, 1.0)),
         };
         if dir.norm_squared() <= f64::EPSILON {
@@ -546,7 +547,17 @@ fn extrusion_local_transform_is_bit_identical_to_pre_refactor() {
         }
         let depth = rng.range(0.01, 50.0);
         let got = extrusion_local_transform(&dir, depth);
-        let want = reference::extrusion_local_transform(&dir, depth);
+        let mut want = reference::extrusion_local_transform(&dir, depth);
+        // An oblique downward shear (det = dz < 0) wound every triangle
+        // inward. It is now the same solid swept back from the far cap: the
+        // shear by -d then a translation by depth * d, from the same unit
+        // components, so still bit for bit.
+        if let Some(m) = want.as_mut().filter(|m| m[(2, 2)] < 0.0 && m[(2, 3)] == 0.0) {
+            for row in 0..3 {
+                m[(row, 3)] = depth * m[(row, 2)];
+                m[(row, 2)] = -m[(row, 2)];
+            }
+        }
         match (got, want) {
             (None, None) => {}
             (Some(a), Some(b)) => {

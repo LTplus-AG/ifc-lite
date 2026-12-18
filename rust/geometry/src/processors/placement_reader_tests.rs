@@ -181,6 +181,68 @@ fn an_extruded_direction_whose_squared_length_overflows_keeps_its_direction() {
     assert_eq!(refused, 1);
 }
 
+#[test]
+fn a_z_that_vanishes_once_the_overflowing_direction_is_rescaled_is_refused() {
+    // `(1e308, 0, 1e-20)`: Z is non-zero as authored, so the WR test on the
+    // raw ratios passed, but the rescale made it `(1, 0, 0)` and the shear
+    // flattened the solid to a zero-volume plane. Tested after the rescale,
+    // it is the same WR refusal as an authored zero Z, counted once.
+    // `(1e150, 0, 1e-180)` does not overflow, but its unit Z underflows to
+    // zero in the same normalisation, so it is refused the same way.
+    for ratios in ["((1.E308,0.,1.E-20))", "((1.E150,0.,1.E-180))"] {
+        let (result, refused) = run(&extruder(), &extrusion(ratios, "$"), 5);
+        let message = result.expect_err(ratios).to_string();
+        assert!(message.contains("ValidExtrusionDirection"), "{ratios}: {message}");
+        assert_eq!(refused, 1, "{ratios}");
+    }
+}
+
+#[test]
+fn a_short_but_normalisable_direction_extrudes_as_its_unit_twin() {
+    // `|(0, 0, 1e-8)|^2 = 1e-16` fell under the old `f64::EPSILON` threshold
+    // and was refused as zero length, though it normalises exactly to +Z
+    // (and `analytic::extrusion` admits it). Both senses, bit for bit.
+    for (short, unit) in [("((0.,0.,1.E-8))", "((0.,0.,1.))"), ("((0.,0.,-1.E-8))", "((0.,0.,-1.))")] {
+        let (control, refused) = run(&extruder(), &extrusion(unit, "$"), 5);
+        let control = control.expect(unit);
+        assert_eq!(refused, 0, "{unit}");
+        let (result, refused) = run(&extruder(), &extrusion(short, "$"), 5);
+        let result = result.expect(short);
+        assert_eq!(refused, 0, "{short}");
+        assert!(!result.is_empty(), "{short}");
+        assert_eq!(result.positions, control.positions, "{short}");
+        assert_eq!(result.indices, control.indices, "{short}");
+        let volume = crate::mesh_check::signed_volume(&result);
+        assert!((volume - 100. * 200. * 300.).abs() < 1e-3, "{short}: {volume}");
+    }
+}
+
+#[test]
+fn a_depth_that_is_not_a_positive_length_is_refused_by_every_reader() {
+    // `Depth` is an IfcPositiveLengthMeasure. The mesher refused zero and
+    // negative depths, but `ExtrusionParams::decode` admitted them, so the
+    // 2D profile extractor and the topology bounds drew or bounded a solid
+    // the 3D path cannot mesh (PROC-2, #7690). The shared decode refuses it
+    // now, counted once like the direction WR refusals.
+    let with_depth = |depth: &str| extrusion("((0.,0.,1.))", "$").replace(",300.);", &format!(",{depth});"));
+    for depth in ["0.", "-300.", "-0."] {
+        let body = with_depth(depth);
+        let (result, refused) = run(&extruder(), &body, 5);
+        let message = result.expect_err(depth).to_string();
+        assert!(message.contains("Depth must be a positive length"), "{depth}: {message}");
+        assert_eq!(refused, 1, "{depth}");
+        // The decode every reader shares (the 2D extractor among them).
+        let content = doc(&body);
+        let mut decoder = EntityDecoder::new(&content);
+        let entity = decoder.decode_by_id(5).expect("entity");
+        let decoded = extrusion_params::ExtrusionParams::decode(&entity, &mut decoder, "ExtrudedAreaSolid");
+        assert!(decoded.is_err(), "{depth}: decode must refuse what the mesher refuses");
+    }
+    let (control, refused) = run(&extruder(), &with_depth("300."), 5);
+    assert!(!control.expect("control").is_empty());
+    assert_eq!(refused, 0);
+}
+
 fn block(position: &str) -> String {
     format!(
         "#1=IFCCARTESIANPOINT((1.,2.,3.));\n#3=IFCAXIS2PLACEMENT3D(#1,$,$);\n\

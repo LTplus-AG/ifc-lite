@@ -227,3 +227,89 @@ fn production_processor_uses_owned_construction_for_holed_solid() {
     assert_eq!(bounds(&mesh), ([5., 9., 13.], [9., 16., 17.]));
     assert!((signed_volume(&mesh) - 48.).abs() < 1e-9);
 }
+
+/// The downward twin of the oblique holed solid must be its mirror in Z,
+/// wound outward. The plain shear has `det = dz < 0` there, a reflection,
+/// and the mesher never flips winding, so every triangle faced inward:
+/// `signed_volume == -48`, closed but inside out, which any exact-kernel
+/// boolean (an opening or clipping) then reads as the complement.
+#[test]
+fn oblique_downward_holed_plan_is_wound_outward() {
+    let source = HOLED.replace(
+        "#12=IFCDIRECTION((0.,3.,4.));",
+        "#12=IFCDIRECTION((0.,3.,-4.));",
+    );
+    let plan = owned_plan(&source).unwrap();
+    let mesh = plan.evaluate().unwrap();
+    // Vertical height 5 * (4 / 5) downward from z = 13; the far cap is
+    // shifted by +3 Y, exactly as for the upward twin.
+    assert_eq!(bounds(&mesh), ([5., 9., 9.], [9., 16., 13.]));
+    let volume = crate::mesh_check::signed_volume(&mesh);
+    assert!((volume - 48.).abs() < 1e-9, "outward winding: {volume}");
+    assert!((signed_volume(&mesh) - 48.).abs() < 1e-9);
+    assert!(crate::mesh_check::is_watertight(&mesh));
+    assert!(crate::mesh_check::directed_closed(&mesh));
+    // The profile plane (z = 13) still carries the authored profile: its
+    // outer ring spans Y 9..13 there, unshifted.
+    let at_plane: Vec<_> = mesh
+        .positions
+        .chunks_exact(3)
+        .filter(|point| point[2] == 13.)
+        .map(|point| point[1])
+        .collect();
+    assert!(!at_plane.is_empty());
+    assert_eq!(at_plane.iter().copied().fold(f32::INFINITY, f32::min), 9.);
+    assert_eq!(at_plane.iter().copied().fold(f32::NEG_INFINITY, f32::max), 13.);
+}
+
+/// Every non-degenerate sense of the axis gives a positive, closed solid of
+/// the same volume: upward and downward, Z-aligned and oblique, on each of
+/// X and Y. The upward oblique and both Z-aligned rows passed before; each
+/// downward oblique row came out with the volume negated.
+#[test]
+fn every_extrusion_sense_is_closed_and_wound_outward() {
+    for (ratios, height) in [
+        ("(0.,0.,1.)", 5.),
+        ("(0.,0.,-1.)", 5.),
+        ("(0.,3.,4.)", 4.),
+        ("(0.,3.,-4.)", 4.),
+        ("(3.,0.,-4.)", 4.),
+        ("(-3.,0.,-4.)", 4.),
+        ("(1.,1.,-1.)", 5. / 3f64.sqrt()),
+    ] {
+        let source = HOLED.replace(
+            "#12=IFCDIRECTION((0.,3.,4.));",
+            &format!("#12=IFCDIRECTION({ratios});"),
+        );
+        let mesh = owned_plan(&source).unwrap().evaluate().unwrap();
+        let volume = crate::mesh_check::signed_volume(&mesh);
+        let want = 12. * height;
+        assert!((volume - want).abs() < 1e-4, "{ratios}: {volume} != {want}");
+        assert!(crate::mesh_check::is_watertight(&mesh), "{ratios}");
+    }
+}
+
+/// The upward local transform is the plain shear, bit for bit: the fix for
+/// the downward sense must not move one upward vertex.
+#[test]
+fn upward_local_transform_is_still_the_plain_shear() {
+    use super::super::extrusion_local_transform;
+    let direction = nalgebra::Vector3::new(0., 3., 4.);
+    let m = extrusion_local_transform(&direction, 5.).unwrap();
+    let mut want = nalgebra::Matrix4::<f64>::identity();
+    want[(1, 2)] = 0.6;
+    want[(2, 2)] = 0.8;
+    for i in 0..4 {
+        for j in 0..4 {
+            assert_eq!(m[(i, j)].to_bits(), want[(i, j)].to_bits(), "m[{i}][{j}]");
+        }
+    }
+    assert!(extrusion_local_transform(&nalgebra::Vector3::new(0., 0., 1.), 5.).is_none());
+    // Downward: positive determinant, the same solid swept back.
+    let m = extrusion_local_transform(&nalgebra::Vector3::new(0., 3., -4.), 5.).unwrap();
+    assert!(m.determinant() > 0.);
+    let p0 = m.transform_point(&nalgebra::Point3::new(1., 2., 0.));
+    let p1 = m.transform_point(&nalgebra::Point3::new(1., 2., 5.));
+    assert!((p0 - nalgebra::Point3::new(1., 5., -4.)).norm() < 1e-12, "{p0}");
+    assert!((p1 - nalgebra::Point3::new(1., 2., 0.)).norm() < 1e-12, "{p1}");
+}

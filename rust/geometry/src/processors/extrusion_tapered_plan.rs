@@ -5,8 +5,9 @@
 
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
+    processors::extrusion::extrusion_local_transform,
     profile::Profile2D,
-    profiles::ProfileProcessor,
+    profiles::{is_walk_refusal, ProfileProcessor},
     Error, Mesh, Result, TessellationQuality, Vector3,
 };
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -56,7 +57,9 @@ pub(super) fn lower(
     // Resolve EndSweptArea (attr 4). If missing, unresolvable, its
     // profile fails to process, or its regions do not pair one-to-one
     // with the start's, fall back to a uniform extrusion so the element
-    // still renders rather than dropping geometry entirely.
+    // still renders rather than dropping geometry entirely. A refusal of the
+    // profile walk itself (the solid's composite budget, the nesting cap, a
+    // program stop) is not an unreadable profile: it refuses the solid.
     let end_regions_opt =
         match entity.get(slot::IfcExtrudedAreaSolidTapered::END_SWEPT_AREA.index()) {
             Some(attr) if !attr.is_null() => match decoder.resolve_ref(attr)? {
@@ -66,6 +69,7 @@ pub(super) fn lower(
                             end.retain(|region| !region.outer.is_empty());
                             (end.len() == start_regions.len()).then_some(end)
                         }
+                        Err(error) if is_walk_refusal(&error) => return Err(error),
                         Err(_) => None,
                     }
                 }
@@ -95,30 +99,23 @@ impl TaperedExtrusionPlan {
         else {
             return Ok(Mesh::new());
         };
-        let local_direction = direction.normalize();
-
-        // Same Z-aligned vs shear branch as ExtrudedAreaSolidProcessor — see
-        // processors/extrusion.rs for the rationale.
-        let is_local_z_aligned = local_direction.x.abs() < 0.001 && local_direction.y.abs() < 0.001;
-        let transform = if is_local_z_aligned {
-            if local_direction.z < 0.0 {
-                Some(Matrix4::new_translation(&Vector3::new(0.0, 0.0, -*depth)))
-            } else {
-                None
-            }
-        } else {
-            let mut shear_mat = Matrix4::identity();
-            shear_mat[(0, 2)] = local_direction.x;
-            shear_mat[(1, 2)] = local_direction.y;
-            shear_mat[(2, 2)] = local_direction.z;
-            Some(shear_mat)
-        };
+        // The uniform extrusion's local transform: +Z needs none, the other
+        // directions get a positive-determinant map, so the mesher's outward
+        // winding survives it. A downward one (Z-aligned or oblique) sweeps
+        // the solid back from its far end to the profile plane, so the loft
+        // runs from the END profile there back to the START profile at the
+        // plane: the frustum keeps `SweptArea` at Z = 0 and `EndSweptArea`
+        // at the far end, the right way up.
+        let transform = extrusion_local_transform(direction, *depth);
+        let downward = direction.z < 0.0;
 
         let mut mesh = match end_regions {
             Some(end_regions) => {
                 let mut mesh = Mesh::new();
                 for (start, end) in start_regions.iter().zip(end_regions) {
-                    mesh.merge(&extrude_profile_lofted(start, end, *depth, transform)?);
+                    // The loft's Z = 0 profile, then its Z = depth one.
+                    let (swept_from, swept_to) = if downward { (end, start) } else { (start, end) };
+                    mesh.merge(&extrude_profile_lofted(swept_from, swept_to, *depth, transform)?);
                 }
                 mesh
             }

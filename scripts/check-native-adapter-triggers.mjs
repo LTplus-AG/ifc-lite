@@ -7,45 +7,21 @@
  * Guard: the SMLib `native-adapter` lane triggers on everything the retained
  * engine compiles from, and keeps its cost controls (#7955, #8460).
  *
- * The lane (`.github/workflows/geometry-platform.yml`) qualifies retained
- * parity. It holds a hosted runner for about an hour, so it does NOT run on
- * every push or PR: nightly (main's guard, with the corpus), on demand, and on
- * a PR only with the `ci:native-adapter` label. A hand-maintained exact-path
- * filter missed shared code the retained engine consumes
- * (`rust/geometry/src/processors`, `rust/core`, `rust/processing/src/style`),
- * so a labelled PR could pass without observing a change that breaks retained
- * parity. This derives the required crate directories from the Cargo manifests
- * -- the transitive path-dependency closure (normal, dev and build
- * dependencies) of the lane's root crates -- and fails when:
+ * Derive the transitive Cargo path dependencies (normal, dev and build)
+ * from the lane's root crates. A hand-maintained filter missed shared code
+ * in rust/geometry, rust/core and rust/processing. Unsupported manifest
+ * shapes throw so the closure cannot silently shrink.
  *
- *   - a crate directory in that closure, a non-crate Rust input, or a local
- *     action the job calls is not covered by `on.pull_request.paths`;
- *   - the workflow triggers on push, has no nightly `schedule`, or loses the
- *     opt-in label `if`, the `labeled` type or the job-level per-PR concurrency;
- *   - the corpus is not its own scheduled/dispatch-only, sharded, bounded,
- *     judged job with a required aggregate, or the nightly failure reporter
- *     does not cover it;
- *   - the nightly route that covers what merge-queue batches skip loses its
- *     coverage record, its range-carrying report or its bisect
- *     (nightlyProblems in scripts/lib/native-adapter-nightly.mjs);
- *   - a job of the split lane loses the gate, its own concurrency group or the
- *     bisect checkout (splitProblems in scripts/lib/native-adapter-split.mjs).
- *
- * Manifests are parsed by hand, so a shape this parser cannot read throws
- * (`[dependencies.foo]` sub-tables, multi-line inline tables) rather than
- * silently shrinking the closure.
- *
- * MERGE-QUEUE BATCHES. Nothing above ran the lane on a batch, so #8408 and
- * #8415 merged untested retained failures. test.yml's `changes` job runs
- * `--batch-decide`, which writes `native_adapter=true|false` to
- * $GITHUB_OUTPUT, and its `native-adapter` job calls this workflow with
- * `batch: true` unless the answer is exactly `false`. Which paths count, and
- * every way the decision fails closed, are in scripts/lib/native-adapter-batch.mjs.
- * The audit holds the lists against `on.pull_request.paths` and the wiring in test.yml.
+ * Audit geometry-platform.yml's paths, local actions, labelled PR gate,
+ * concurrency, split jobs, nightly corpus, reporting and bisect wiring.
+ * After #8408 and #8415, test.yml also calls the lane on merge-queue batches.
+ * Its changes job runs `--batch-decide` and skips only on an explicit
+ * native_adapter=false. See scripts/lib/native-adapter-batch.mjs for policy.
  *
  * `--root <dir>` points it at a mutated copy of the tree (see the test).
  */
 
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,7 +29,7 @@ import { matchesAny } from './lib/ci-path-coverage.mjs';
 import { permissionBlocks, workflowAsks } from './lib/workflow-permissions.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { BATCH_REF_EXPRESSION } from './lib/queue-ref.mjs';
-import { BATCH_EXCLUDE, BATCH_KEEP, batchGlobs, decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
+import { BATCH_EXCLUDE, BATCH_KEEP, batchEvent, batchGlobs, decideBatch, isLinearQueuePush, scriptImports } from './lib/native-adapter-batch.mjs';
 import { jobBlock, NIGHTLY_IF, nightlyProblems, WORKFLOW } from './lib/native-adapter-nightly.mjs';
 import { laneJobBlocks, splitProblems } from './lib/native-adapter-split.mjs';
 import { reuseGate, reuseWiringProblems } from './lib/native-adapter-reuse.mjs';
@@ -363,19 +339,33 @@ function batchWiringProblems(text, root) {
   return out;
 }
 
+// actions/checkout has depth 2. Main may have advanced since the queue
+// branched, so deepen both histories once, using the checked-out queue SHA
+// even if the bot has since moved the branch. Remote HEAD alone is main.
+function fetchQueueBase(root) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const fetch = ['fetch', '--no-tags', '--filter=blob:none'];
+  const main = '+refs/heads/main:refs/remotes/origin/main';
+  git(...fetch, '--depth=1', 'origin', main);
+  if (git('rev-parse', '--is-shallow-repository') === 'true' &&
+      spawnSync('git', ['merge-base', 'origin/main', 'HEAD'], { cwd: root }).status === 1) {
+    git(...fetch, '--deepen=50', 'origin', main, git('rev-parse', 'HEAD'));
+  }
+}
+
 /** The batch decision, reading the lists and the matcher from the batch's HEAD. */
 function batchDecision(root) {
-  let pr;
-  let decider;
   try {
-    pr = eventPaths(readFileSync(join(root, WORKFLOW), 'utf8'), 'pull_request');
+    const pr = eventPaths(readFileSync(join(root, WORKFLOW), 'utf8'), 'pull_request');
+    if (!pr?.length) return { run: true, reason: `${WORKFLOW} has no on.pull_request.paths; running` };
     // A batch that edits the lists or the matcher could drop the very path it touches.
-    decider = scriptImports(root, [SELF]).add(WORKFLOW);
+    const decider = scriptImports(root, [SELF]).add(WORKFLOW);
+    const event = batchEvent();
+    if (isLinearQueuePush(event)) fetchQueueBase(root);
+    return decideBatch(root, pr, decider, event);
   } catch (err) {
-    return { run: true, reason: `cannot read what the decision reads (${err.message.split('\n')[0]}); running` };
+    return { run: true, reason: `cannot prepare batch decision (${err.message.split('\n')[0]}); running` };
   }
-  if (!pr || pr.length === 0) return { run: true, reason: `${WORKFLOW} has no on.pull_request.paths; running` };
-  return decideBatch(root, pr, decider);
 }
 
 if (isMainEntry(import.meta.url)) {

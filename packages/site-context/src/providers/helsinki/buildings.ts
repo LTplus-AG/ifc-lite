@@ -11,7 +11,7 @@ const engine = createCrsEngine();
 
 export interface HelsinkiBuilding {
   id: string;
-  /** Absolute E/N/N2000 vertices in metres. Rebase before uploading to f32. */
+  /** Absolute projected E/N and decoded unqualified ECEF height slot. Rebase before uploading to f32. */
   positions: Float64Array;
   indices: Uint32Array;
   address: string | null;
@@ -24,7 +24,7 @@ export type HelsinkiBuildingsResult =
       kind: 'buildings'; features: HelsinkiBuilding[]; frame: typeof HELSINKI_BUILDINGS.frame;
       complete: boolean; reasons: string[]; requestedBounds: HelsinkiBounds;
       sourceUrl: string; stats: RegionReadResult['stats'];
-      heightInterpretation: 'source-n2000-in-ecef-height-slot';
+      heightInterpretation: 'unqualified-ecef-height-slot';
     };
 
 function identical(a: HelsinkiBuilding, b: HelsinkiBuilding): boolean {
@@ -62,7 +62,7 @@ export async function loadHelsinkiBuildings(
       maxBytes: 12 * 1024 * 1024, maxRequests: 96, maxNodes: 1024, maxDepth: 48, concurrency: 4,
       maxVerticesPerContent: 160_000, maxIndicesPerContent: 480_000,
       maxDecodedVertices: 400_000, maxDecodedIndices: 1_200_000, timeoutMs: 6000,
-      metadataIdentityProperty: 'id',
+      metadataIdentityProperty: 'id', metadataTableRowIdLabel: 'features0',
       fetch: async (url, init) => {
         if (!url.startsWith(prefix)) throw new Error('Helsinki tile URL outside dataset directory');
         return fetchImpl(url, { ...init, credentials: 'omit', redirect: 'error', cache: 'no-cache' });
@@ -117,7 +117,7 @@ export async function loadHelsinkiBuildings(
     return {
       kind: 'buildings', features: [...features.values()], frame: HELSINKI_BUILDINGS.frame, requestedBounds: bounds,
       complete: tiles.complete && reasons.size === 0, reasons: [...reasons], sourceUrl: HELSINKI_BUILDINGS_URL, stats: tiles.stats,
-      heightInterpretation: 'source-n2000-in-ecef-height-slot',
+      heightInterpretation: 'unqualified-ecef-height-slot',
     };
   } catch {
     // A failed layer surfaces an explicit gap so callers retain baseline coverage.

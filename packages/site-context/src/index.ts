@@ -135,3 +135,7 @@ export { fetchViennaBuildings, type ViennaBuildingsOptions } from './providers/v
 export { fetchViennaTerrain, type ViennaTerrainOptions } from './providers/vienna/terrain.js';
 export type { ViennaAreaOptions, ViennaTransport } from './providers/vienna/tiles.js';
 export { readDutchBagFootprints } from './providers/dutch-bag-footprints.js';
+export { loadHelsinkiVectors, type HelsinkiVectorLayer, type HelsinkiVectorFeature, type HelsinkiVectorResult } from './providers/helsinki/street-vectors.js';
+export { loadHelsinkiBuildingMassing, type HelsinkiMassingOptions } from './providers/helsinki/massing.js';
+export { createViennaSameOriginFetch, VIENNA_ZIP_RELAY_PATH } from './providers/vienna/zip-transport.js';
+export { VIENNA_TREES_DATASET, readViennaTrees, type ViennaTreeOptions, type ViennaTreePoint } from './providers/vienna/trees.js';

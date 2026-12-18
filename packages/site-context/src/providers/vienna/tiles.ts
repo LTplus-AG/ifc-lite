@@ -6,13 +6,14 @@ import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import { unzipSync } from 'fflate';
 import type { ContextBounds, ContextDatasetDescriptor } from '../../catalog/types.js';
 import type { ContextSnapshotLayer } from '../../snapshot-types.js';
-import { VIENNA_DOWNLOADS, VIENNA_INDEX } from './catalog.js';
+import { VIENNA_INDEX } from './catalog.js';
+import { viennaZipUrl } from './zip-transport.js';
 
 const MiB = 1024 * 1024;
 const INDEX_LIMIT = 32;
 const TILE_LIMIT = { buildings: 16, terrain: 4 };
-const ENTRY_LIMIT = { buildings: 32 * MiB, terrain: 26 * MiB };
-const DECODE_LIMIT = { buildings: 96 * MiB, terrain: 104 * MiB };
+const ENTRY_LIMIT = { buildings: 48 * MiB, terrain: 26 * MiB };
+const DECODE_LIMIT = { buildings: 288 * MiB, terrain: 104 * MiB };
 
 export interface ViennaAreaOptions {
   /** EPSG:31256 easting/northing metres, [west, south, east, north], up to 1 km per side. */
@@ -73,7 +74,7 @@ function readIndex(bytes: Uint8Array, layer: Layer): ViennaTile[] {
     if (prev && !bounds.every((value, i) => value === prev.bounds[i])) throw new Error('Conflicting Vienna index tile');
     byId.set(id, { id, bounds });
   }
-  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, 'en'));
+  return [...byId.values()];
 }
 
 function indexUrl(bounds: ContextBounds, layer: Layer): string {
@@ -88,10 +89,16 @@ function indexUrl(bounds: ContextBounds, layer: Layer): string {
   });
 }
 
-function assetUrl(id: string, layer: Layer): string {
-  return VIENNA_DOWNLOADS + (layer === 'buildings'
-    ? 'lod2_gml/' + id.replace('-', '') + '_lod2_gml.zip'
-    : 'dgm_tif/' + id.replace('/', '_') + '_dgm_tif.zip');
+function prioritize(tiles: ViennaTile[], bounds: ContextBounds): ViennaTile[] {
+  const x = (bounds[0] + bounds[2]) / 2;
+  const y = (bounds[1] + bounds[3]) / 2;
+  const score = ([w, s, e, n]: ContextBounds) => [
+    Math.max(w - x, x - e, 0) ** 2 + Math.max(s - y, y - n, 0) ** 2,
+    ((w + e) / 2 - x) ** 2 + ((s + n) / 2 - y) ** 2,
+  ];
+  return tiles.map(tile => ({ tile, score: score(tile.bounds), inside: Number(intersects(tile.bounds, bounds)) }))
+    .sort((a, b) => b.inside - a.inside || a.score[0] - b.score[0] || a.score[1] - b.score[1] || a.tile.id.localeCompare(b.tile.id, 'en'))
+    .map(entry => entry.tile);
 }
 
 function unpack(zip: Uint8Array, layer: Layer, remaining: number): Uint8Array<ArrayBuffer> {
@@ -111,7 +118,8 @@ function unpack(zip: Uint8Array, layer: Layer, remaining: number): Uint8Array<Ar
   });
   const data = admittedName ? contents[admittedName] : undefined;
   if (!data || data.byteLength !== expected) throw new Error('Vienna tile is missing its expected payload');
-  return Uint8Array.from(data);
+  return data.buffer instanceof ArrayBuffer && data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+    ? new Uint8Array(data.buffer) : Uint8Array.from(data);
 }
 
 export interface ViennaTransport {
@@ -139,7 +147,7 @@ export async function visitViennaTiles(
   };
   const indexFetcher = new BudgetedFetcher({ ...transportOptions, maxRequests: 1, maxBytes: MiB });
   const assetFetcher = new BudgetedFetcher({
-    ...transportOptions, maxRequests: TILE_LIMIT[layer], maxBytes: (layer === 'buildings' ? 24 : 64) * MiB,
+    ...transportOptions, maxRequests: TILE_LIMIT[layer], maxBytes: (layer === 'buildings' ? 36 : 64) * MiB,
   });
   const reasons: string[] = [];
   let decodedBytes = 0;
@@ -147,7 +155,7 @@ export async function visitViennaTiles(
   let tiles: ViennaTile[];
   try {
     const index = await indexFetcher.get(indexUrl(options.bounds, layer));
-    tiles = readIndex(index, layer);
+    tiles = prioritize(readIndex(index, layer), options.bounds);
     if (!tiles.length) reasons.push('No municipal index sheets intersect the request.');
   } catch (error) {
     options.signal?.throwIfAborted();
@@ -162,7 +170,9 @@ export async function visitViennaTiles(
       break;
     }
     try {
-      const data = unpack(await assetFetcher.get(assetUrl(tile.id, layer)), layer, DECODE_LIMIT[layer] - decodedBytes);
+      const url = viennaZipUrl(layer, tile.id);
+      if (!url) throw new Error('Invalid Vienna ZIP sheet');
+      const data = unpack(await assetFetcher.get(url), layer, DECODE_LIMIT[layer] - decodedBytes);
       decodedBytes += data.byteLength;
       signal.throwIfAborted();
       await visit(tile, data, signal);

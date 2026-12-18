@@ -104,6 +104,94 @@ describe('Vienna municipal context', () => {
     expect(result.coverage.status).toBe('partial');
   });
 
+  it('requests centre and intersecting building sheets before padded neighbours', async () => {
+    const archive = zipSync({ 'sheet.gml': strToU8('<test/>') });
+    const requested: string[] = [];
+    await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => {
+        if (String(url).includes('data.wien.gv.at')) {
+          return index([cell('099-098', -500, 348500, 500), cell('100-098', 0, 348500, 500)]);
+        }
+        requested.push(String(url).split('/').at(-1) ?? '');
+        return new Response(Uint8Array.from(archive));
+      },
+      parseCityGml: cityModel,
+    });
+    expect(requested).toEqual(['100098_lod2_gml.zip', '099098_lod2_gml.zip']);
+  });
+
+  it('preserves display tessellation evidence and denies analysis for the derived mesh', async () => {
+    const archive = zipSync({ 'sheet.gml': strToU8('<test/>') });
+    const result = await fetchViennaBuildings({
+      bounds: [315, 348510, 350, 348550],
+      fetch: async url => String(url).includes('data.wien.gv.at')
+        ? index([cell('100-098', 0, 348500, 500)])
+        : new Response(Uint8Array.from(archive)),
+      parseCityGml: () => {
+        const model = cityModel();
+        model.metadata.geometryUse = 'display-only';
+        const part = model.features[0].mesh.parts[0];
+        model.features[0].mesh.parts[0] = Object.assign(part, {
+          semantic: { polygonId: 'municipal-face', sourceId: 'wall-2' },
+          display_tessellation: { plane_band_m: 0.005, grid_limit_m: 0.01 },
+        });
+        return model;
+      },
+    });
+    expect(result.snapshot?.sources[0].rights.analysis).toBe('deny');
+    expect(result.snapshot?.sources[0].provenance.metadata).toMatchObject({ geometryUse: 'display-only' });
+    expect(result.snapshot?.layers[0].features[0].provenance).toMatchObject({
+      surfaces: { rows: [['roof', 0, 0, [], '2', {
+        polygonId: 'municipal-face', displayTessellation: { planeBandMetres: 0.005, gridLimitMetres: 0.01 },
+      }]] },
+    });
+  });
+
+  it('normalizes municipal tree points without assigning elevation or shadow rights', async () => {
+    expect(siteContext.readViennaTrees).toBeTypeOf('function');
+    const result = await siteContext.readViennaTrees({
+      bounds: [16.368, 48.206, 16.379, 48.212],
+      fetch: async () => Response.json({
+        type: 'FeatureCollection', crs: { properties: { name: 'urn:ogc:def:crs:EPSG::4326' } }, numberMatched: 2,
+        features: [{ geometry: { type: 'Point', coordinates: [16.3788, 48.2113] }, properties: { BAUM_ID: 12265 } }],
+      }),
+    });
+    expect(result.features).toEqual([{
+      id: 'wien-baumkataster:12265', kind: 'tree', geometry: { type: 'Point', coordinates: [16.3788, 48.2113] },
+      elevation: null, castsShadow: false, meshRole: null, species: null,
+    }]);
+    expect(result.gaps).toEqual([expect.stringContaining('truncated')]);
+  });
+
+  it('relays only fixed ZIP sheets, forwards validators and stops a truncated stream', async () => {
+    const module = await import('../../../server/sources/vienna-zip-relay.js').catch(error => ({ error }));
+    expect(module).toHaveProperty('createViennaZipRelay');
+    if (!('createViennaZipRelay' in module)) return;
+    let calls = 0;
+    const relay = module.createViennaZipRelay(async (url: string | URL | Request, init?: RequestInit) => {
+      calls++;
+      expect(String(url)).toBe('https://www.wien.gv.at/ma41datenviewer/downloads/geodaten/lod2_gml/105082_lod2_gml.zip');
+      expect(init?.redirect).toBe('error');
+      const etag = '"sheet:1"';
+      if (new Headers(init?.headers).get('If-None-Match') === etag) {
+        return new Response(null, { status: 304, headers: { ETag: etag } });
+      }
+      return new Response(new Uint8Array(22), { headers: {
+        'Content-Length': '24', 'Content-Type': 'application/zip', ETag: etag,
+      } });
+    });
+    const url = 'https://viewer.example/api/context/vienna?layer=buildings&sheet=105-082';
+    expect((await relay(new Request(url + '&url=https://example.org'))).status).toBe(400);
+    expect((await relay(new Request(url, { headers: { 'Sec-Fetch-Site': 'cross-site' } }))).status).toBe(403);
+    expect(calls).toBe(0);
+    const revalidated = await relay(new Request(url, { headers: { 'If-None-Match': '"sheet:1"' } }));
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers.get('Cache-Control')).toContain('max-age=120');
+    const truncated = await relay(new Request(url));
+    await expect(truncated.arrayBuffer()).rejects.toThrow('Truncated Vienna ZIP');
+  });
+
   it('hands back baseline terrain when no municipal asset can be loaded', async () => {
     const result = await fetchViennaTerrain({
       bounds: [315, 348510, 350, 348550],

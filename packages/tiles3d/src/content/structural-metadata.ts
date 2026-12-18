@@ -16,6 +16,8 @@ export interface MetadataOptions {
   metadataWasm?: { url?: string | URL; bytes?: Uint8Array };
   /** Source-declared building key, e.g. basemap.de gml_id. Never guessed from geometry proximity. */
   metadataIdentityProperty?: string;
+  /** Opt in for a qualified exporter with a labelled ID set whose IDs index the whole table. */
+  metadataTableRowIdLabel?: string;
 }
 export interface MetadataJoin { table: number; nullFeatureId?: number; featureCount: number }
 
@@ -71,18 +73,30 @@ export async function structuralMetadata(gltf: Gltf, options: MetadataOptions, u
   }
 }
 
+/** Select the same attribute for vertex extraction and table lookup. */
+export function featureIdSet(primitive: GltfPrimitive, label?: string): Record<string, unknown> | undefined {
+  const sets = record(primitive.extensions?.EXT_mesh_features)?.featureIds;
+  if (!Array.isArray(sets)) return undefined;
+  if (label === undefined) return record(sets[0]);
+  const matches = sets.map(record).filter(set => set?.label === label);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** The property table is selected per primitive, never by assuming row ids share a global namespace. */
-export function metadataJoin(primitive: GltfPrimitive, unsupported: (message: string) => void): MetadataJoin | undefined {
-  const ext = record(primitive.extensions?.EXT_mesh_features);
-  const sets = ext?.featureIds;
+export function metadataJoin(primitive: GltfPrimitive, unsupported: (message: string) => void, label?: string): MetadataJoin | undefined {
+  const sets = record(primitive.extensions?.EXT_mesh_features)?.featureIds;
   if (!Array.isArray(sets) || !sets.length) return undefined;
-  if (sets.length > 1) unsupported('EXT_mesh_features multiple feature ID sets are unsupported; using first set');
-  const first = record(sets[0]);
-  if (first && first.propertyTable === undefined) return undefined;
-  if (!first || !isCount(first.attribute) || !isCount(first.propertyTable) || !isCount(first.featureCount)) {
+  const selected = featureIdSet(primitive, label);
+  if (sets.length > 1 && label === undefined) unsupported('EXT_mesh_features multiple feature ID sets are unsupported; using first set');
+  if (!selected && label !== undefined) {
+    unsupported(`EXT_mesh_features requires exactly one ID set labelled ${label}`);
+    return undefined;
+  }
+  if (selected && selected.propertyTable === undefined) return undefined;
+  if (!selected || !isCount(selected.attribute) || !isCount(selected.propertyTable) || !isCount(selected.featureCount)) {
     unsupported('EXT_mesh_features metadata join requires attribute, propertyTable and featureCount'); return undefined;
   }
-  if (first.texture !== undefined) { unsupported('EXT_mesh_features texture IDs unsupported'); return undefined; }
-  if (first.nullFeatureId !== undefined && !isCount(first.nullFeatureId)) { unsupported('EXT_mesh_features nullFeatureId is invalid'); return undefined; }
-  return { table: first.propertyTable, featureCount: first.featureCount, ...(isCount(first.nullFeatureId) ? { nullFeatureId: first.nullFeatureId } : {}) };
+  if (selected.texture !== undefined) { unsupported('EXT_mesh_features texture IDs unsupported'); return undefined; }
+  if (selected.nullFeatureId !== undefined && !isCount(selected.nullFeatureId)) { unsupported('EXT_mesh_features nullFeatureId is invalid'); return undefined; }
+  return { table: selected.propertyTable, featureCount: selected.featureCount, ...(isCount(selected.nullFeatureId) ? { nullFeatureId: selected.nullFeatureId } : {}) };
 }

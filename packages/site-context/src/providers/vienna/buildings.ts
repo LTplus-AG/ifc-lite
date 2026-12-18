@@ -43,6 +43,7 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
   const decoderGaps = new Set<string>();
   let scalars = 0;
   let batches = 0;
+  let selectedDisplayGeometry = false;
   let metadataRemaining = MAX_METADATA_WORK;
   const result = await visitViennaTiles({ ...options, bounds }, 'buildings', async (tile, bytes, signal) => {
     for (const batch of viennaCityGmlBatches(bytes, bounds)) {
@@ -59,6 +60,7 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
       if (!['urn:ogc:def:crs,crs:EPSG::31256', 'EPSG:31256'].includes(String(model.metadata.referenceSystem))) {
         throw new Error('Vienna CityGML must declare EPSG:31256');
       }
+      selectedDisplayGeometry ||= model.metadata.geometryUse === 'display-only';
       if (!model.complete) decoderGaps.add(`CityGML decoder reported omissions in sheet ${tile.id}.`);
       const byId = new Map(model.features.map(feature => [feature.id, feature]));
       const selected = model.features.filter(feature => touches(feature, bounds));
@@ -72,30 +74,42 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
           }
         }
       }
-      const pending = selected.filter(feature => !features.has(feature.id));
-      const cost = pending.reduce((total, { mesh }) =>
-        total + mesh.positions.length + mesh.normals.length + mesh.indices.length + (mesh.uvs?.length ?? 0), 0);
-      if (features.size + pending.length > MAX_OBJECTS || scalars + cost > MAX_SCALARS) {
-        throw new Error('Selected Vienna meshes exceed the object or geometry budget');
+      for (const feature of selected) {
+        if (features.has(feature.id)) continue;
+        const mesh = feature.mesh;
+        const cost = mesh.positions.length + mesh.normals.length + mesh.indices.length + (mesh.uvs?.length ?? 0);
+        if (features.size >= MAX_OBJECTS || scalars + cost > MAX_SCALARS) {
+          decoderGaps.add('Vienna building selection reached its object or geometry budget.');
+          continue;
+        }
+        // Keep municipal polygon IDs, ring paths and semantic names. The decoder
+        // repeats the parent surface name and identifier in each polygon record.
+        for (const part of mesh.parts) {
+          const value = part.semantic;
+          if (value && typeof value === 'object' && !Array.isArray(value) && typeof value.polygonId === 'string') {
+            part.semantic = { polygonId: value.polygonId };
+            const repair = 'display_tessellation' in part ? part.display_tessellation : null;
+            if (repair && typeof repair === 'object' && 'plane_band_m' in repair && 'grid_limit_m' in repair
+              && typeof repair.plane_band_m === 'number' && typeof repair.grid_limit_m === 'number') {
+              part.semantic.displayTessellation = { planeBandMetres: repair.plane_band_m, gridLimitMetres: repair.grid_limit_m };
+            }
+          }
+        }
+        const metadataBudget = { remaining: metadataRemaining - 400 - feature.id.length };
+        try {
+          jsonObject({
+            attributes: feature.attributes, parents: feature.parents, children: feature.children,
+            surfaces: mesh.parts.map(part => [part.name, part.geometry_index, part.surface_index, part.boundary_path, part.lod, part.semantic]),
+          }, 'Vienna building metadata', metadataBudget);
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          decoderGaps.add('Vienna building selection omitted metadata that exceeded the snapshot budget: ' + error.message);
+          continue;
+        }
+        metadataRemaining = metadataBudget.remaining;
+        features.set(feature.id, feature);
+        scalars += cost;
       }
-      // Match the snapshot's JSON accounting before admitting a decoded batch.
-      // Reserve room for the layer envelope and generated feature declarations.
-      const metadataBudget = { remaining: metadataRemaining };
-      for (const feature of pending) {
-        jsonObject({
-          attributes: feature.attributes,
-          parents: feature.parents,
-          children: feature.children,
-          surfaces: feature.mesh.parts.map(part => [
-            part.name, part.geometry_index, part.surface_index, part.boundary_path, part.lod, part.semantic,
-          ]),
-        }, 'Vienna building metadata', metadataBudget);
-        metadataBudget.remaining -= 400 + feature.id.length;
-      }
-      if (metadataBudget.remaining < 0) throw new Error('Selected Vienna buildings exceed the snapshot metadata budget');
-      metadataRemaining = metadataBudget.remaining;
-      for (const feature of pending) features.set(feature.id, feature);
-      scalars += cost;
     }
   });
   const reasons = [...result.reasons, ...decoderGaps];
@@ -105,7 +119,7 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
   const coverage = viennaCoverage(bounds, reasons, false);
   if (!features.size) return { snapshot: null, coverage, transport: result.transport, fallback: 'buildings' as const };
   const snapshot = await contextSnapshotFromCityModel({
-    version: '1.0', metadata: { referenceSystem: 'EPSG:31256' },
+    version: '1.0', metadata: { referenceSystem: 'EPSG:31256', ...(selectedDisplayGeometry ? { geometryUse: 'display-only' } : {}) },
     complete: false, diagnostics: [],
     features: [...features.values()].map(feature => ({
       ...feature, parents: feature.parents.filter(id => features.has(id)),
@@ -113,8 +127,9 @@ export async function fetchViennaBuildings(options: ViennaBuildingsOptions) {
     })),
   }, {
     ...viennaSource(VIENNA_BUILDINGS_DATASET), format: 'CityGML',
+    ...(selectedDisplayGeometry ? { rights: { ...VIENNA_BUILDINGS_DATASET.rights, analysis: 'deny' as const } } : {}),
     originalFrame: { ...VIENNA_BUILDINGS_DATASET.frame, verticalCrs: null },
-    provenance: { normalization: 'Repeated identical solid polygons reference the municipal semantic definitions by local ID.', sheets: result.tiles.map(tile => tile.id), transport: { ...result.transport } },
+    provenance: { normalization: 'Repeated identical solid polygons reference the municipal semantic definitions by local ID.', sheets: result.tiles.map(tile => tile.id), sheetExtents: result.tiles.map(tile => [...tile.bounds]), transport: { ...result.transport } },
   });
   snapshot.frame.verticalCrs = VIENNA_BUILDINGS_DATASET.frame.verticalCrs;
   snapshot.sources[0].frame.verticalCrs = snapshot.frame.verticalCrs;

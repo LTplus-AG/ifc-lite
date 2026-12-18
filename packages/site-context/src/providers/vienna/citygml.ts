@@ -96,6 +96,7 @@ export function* viennaCityGmlBatches(bytes: Uint8Array, requested: ContextBound
     polygons.set(element.id, semantic);
   });
   parser.write(xml).close();
+  polygons.clear();
   if (!objects.length && !replacements.length) {
     yield bytes;
     return;

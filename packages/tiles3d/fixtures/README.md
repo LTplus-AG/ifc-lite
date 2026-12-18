@@ -23,3 +23,8 @@ Trimming only removes nodes. Every kept node, bounding volume and geometric
 error is unchanged, so traversal over the fixtures follows the same chain as
 the live service (root, dated release, subtree, sub-subtree, leaf). Only the
 two leaves above are recorded; the trimmed siblings answer 404 in the tests.
+
+`helsinki-lod2-dense-leaf.glb` records an unmodified City of Helsinki,
+CC BY 4.0, untextured LoD2 leaf. It has parent and part feature IDs in one
+property table. Downloaded as `18/149241/75880.glb` under the city's
+[LoD2 tileset](https://kartta.hel.fi/3d/datasource-data/16fc3fd5-df6d-4f48-bfd5-9aeee430a02f/tileset.json).

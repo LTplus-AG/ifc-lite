@@ -96,9 +96,12 @@ pub struct EdgeLedger {
     rejected: bool,
 }
 
+/// Vertex `i`'s xyz. An index past the buffer panics. The product is checked:
+/// `usize` is 32 bits on wasm32, where a wrapping `i * 3` would land back in
+/// range and read another vertex instead of panicking.
 #[inline]
 fn position(positions: &[f32], i: u32) -> [f32; 3] {
-    let b = i as usize * 3;
+    let b = (i as usize).checked_mul(3).unwrap_or(usize::MAX);
     [positions[b], positions[b + 1], positions[b + 2]]
 }
 
@@ -291,7 +294,12 @@ impl EdgeLedger {
     }
 
     /// Edges whose total use count is not two (open or non-manifold).
+    /// `usize::MAX` on a rejected ledger: the walk stopped early, so its
+    /// counts describe a prefix of the mesh, not the mesh.
     pub fn undirected_defects(&self) -> usize {
+        if self.rejected {
+            return usize::MAX;
+        }
         self.uses.values().filter(|&&(f, r)| f + r != 2).count()
     }
 
@@ -337,8 +345,12 @@ impl EdgeLedger {
 
     /// The two defects a signed tally cannot represent: more than two uses,
     /// and exactly two uses running the same way. An edge used once is an open
-    /// boundary, not a multiplicity defect.
+    /// boundary, not a multiplicity defect. Both counts are `usize::MAX` on a
+    /// rejected ledger, whose prefix walk proves nothing clean.
     pub fn multiplicity_defects(&self) -> EdgeMultiplicityDefects {
+        if self.rejected {
+            return EdgeMultiplicityDefects { over_used: usize::MAX, same_direction: usize::MAX };
+        }
         let mut defects = EdgeMultiplicityDefects::default();
         for &(f, r) in self.uses.values() {
             match f + r {

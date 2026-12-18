@@ -14,24 +14,43 @@ pub fn signed_volume(mesh: &Mesh) -> f64 {
     signed_volume_about(mesh, &volume_reference(mesh))
 }
 
-/// The point [`signed_volume`] sums `mesh` about: the centre of its position
-/// bounds (the origin for an empty mesh). `kernel::signed_volume` uses the same
-/// rule over the vertices its triangles reference, so the two agree unless the
-/// buffer holds unreferenced positions. On native, positions are absolute, and
-/// an open surface's divergence sum grows with the distance to the reference
-/// point, so the point must lie within the operand's extent, not at the world
-/// origin. Read off `Mesh::bounds`, a linear scan of the position buffer, so
-/// the sum itself is the only index walk.
+/// The point [`signed_volume`] sums `mesh` about: the centre of the bounds of
+/// the vertices its triangles reference, the rule `kernel::signed_volume` uses,
+/// so the two agree. On native, positions are absolute, and an open surface's
+/// divergence sum grows with the distance to the reference point, so the point
+/// must lie within the operand's extent, not at the world origin. An
+/// unreferenced position (left by a triangle cleanup) is not part of that
+/// extent: counted, one stray far point moved the centre away from the surface
+/// and cost a closed sum its precision. A mesh whose triangles reference no
+/// position falls back to the bounds of the whole buffer; an empty one to the
+/// origin.
 pub fn volume_reference(mesh: &Mesh) -> [f64; 3] {
     if mesh.is_empty() {
         return [0.0; 3];
     }
-    let (lo, hi) = mesh.bounds();
-    [
-        (f64::from(lo.x) + f64::from(hi.x)) * 0.5,
-        (f64::from(lo.y) + f64::from(hi.y)) * 0.5,
-        (f64::from(lo.z) + f64::from(hi.z)) * 0.5,
-    ]
+    let (lo, hi) = referenced_bounds(mesh).unwrap_or_else(|| {
+        let (lo, hi) = mesh.bounds();
+        ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z])
+    });
+    [0, 1, 2].map(|k| (f64::from(lo[k]) + f64::from(hi[k])) * 0.5)
+}
+
+/// f32 bounds of the in-range corners of `mesh`'s whole triangles: the same
+/// `min`/`max` fold as `Mesh::bounds`, so a mesh without unreferenced positions
+/// gets the same bounds bit for bit. `None` when no corner is in range.
+fn referenced_bounds(mesh: &Mesh) -> Option<([f32; 3], [f32; 3])> {
+    let (mut lo, mut hi, mut any) = ([f32::MAX; 3], [f32::MIN; 3], false);
+    for &i in mesh.indices.as_chunks::<3>().0.as_flattened() {
+        let Some(p) = (i as usize).checked_mul(3).and_then(|b| mesh.positions.get(b..b.checked_add(3)?)) else {
+            continue;
+        };
+        any = true;
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    any.then_some((lo, hi))
 }
 
 /// [`signed_volume`] about a caller-chosen `o`, in one walk. A before/after
@@ -47,8 +66,10 @@ pub fn signed_volume_about(mesh: &Mesh, o: &[f64; 3]) -> f64 {
         / 6.0
 }
 
+/// Vertex `i` widened to f64. Checked like `ledger::position`: on wasm32 a
+/// wrapping `i * 3` would read another vertex instead of panicking.
 #[inline]
 fn vertex(mesh: &Mesh, i: u32) -> [f64; 3] {
-    let b = i as usize * 3;
+    let b = (i as usize).checked_mul(3).unwrap_or(usize::MAX);
     [mesh.positions[b] as f64, mesh.positions[b + 1] as f64, mesh.positions[b + 2] as f64]
 }

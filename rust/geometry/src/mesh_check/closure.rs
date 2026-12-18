@@ -9,19 +9,26 @@ use super::hairline::{hairline_closed, Unmatched};
 use super::ledger::{Degenerate, EdgeLedger, VertexKey};
 use crate::mesh::Mesh;
 
+/// [`CLOSURE_GRID`]'s pitch in metres.
+const CLOSURE_PITCH: f64 = 1.0e-4;
+
 /// The 0.1 mm grid every directed closure verdict snaps to.
-const CLOSURE_GRID: VertexKey = VertexKey::GridDiv(1.0e-4);
+const CLOSURE_GRID: VertexKey = VertexKey::GridDiv(CLOSURE_PITCH);
 
 /// [`CLOSURE_GRID`]'s 0.1 mm pitch expressed in a caller unit, where
 /// `length_unit_scale` is metres per caller unit (`0.001` for millimetres).
 /// `1.0`, and any scale that is not a finite positive number, is the metre
-/// grid itself, bit for bit.
+/// grid itself, bit for bit. So is a scale whose pitch does not exist as a
+/// finite f64: a subnormal scale divides `1e-4` past `f64::MAX`, and an
+/// infinite pitch would put every vertex on key 0 and leave no edge to audit.
 fn closure_grid_in_units(length_unit_scale: f64) -> VertexKey {
     if length_unit_scale.is_finite() && length_unit_scale > 0.0 && length_unit_scale != 1.0 {
-        VertexKey::GridDiv(1.0e-4 / length_unit_scale)
-    } else {
-        CLOSURE_GRID
+        let pitch = CLOSURE_PITCH / length_unit_scale;
+        if pitch.is_finite() {
+            return VertexKey::GridDiv(pitch);
+        }
     }
+    CLOSURE_GRID
 }
 
 /// Cached result of the shared 0.1 mm directed-edge walk.
@@ -68,7 +75,6 @@ pub fn directed_closed(mesh: &Mesh) -> bool {
     let ledger = EdgeLedger::build(mesh, CLOSURE_GRID, Degenerate::SkipTriangle);
     !ledger.is_empty() && ledger.directed_closed()
 }
-#[allow(dead_code, reason = "Shared test oracle alias")]
 /// Closed-surface audit with a HAIRLINE tolerance: the surface passes when
 /// every unpaired directed edge (0.1 mm grid) is collinearly COVERED by
 /// unpaired edges of the opposite net sign, the signature of two adjacent faces
@@ -77,8 +83,12 @@ pub fn directed_closed(mesh: &Mesh) -> bool {
 /// boundary loop whose edges have nothing opposite along them and fails. The
 /// exact kernel's own output is routinely NOT even undirected-watertight on
 /// these hosts, so this gate is still far stricter than the status quo.
+///
+/// The name the shared test oracles use for [`closed_enough_to_emit`]; one
+/// verdict, not a second spelling of it.
+#[allow(dead_code, reason = "Shared test oracle alias")]
 pub fn closed_or_hairline(mesh: &Mesh) -> bool {
-    ClosureVerdict::for_mesh(mesh).closed_enough_to_emit()
+    closed_enough_to_emit(mesh)
 }
 
 /// Named emit contract for callers that tolerate bounded T-junction hairlines.
@@ -146,11 +156,27 @@ pub fn edge_multiplicity_defects(mesh: &Mesh) -> EdgeMultiplicityDefects {
 /// no degenerate edge. The #2176 lesson: only per-component-watertight solid
 /// cutters may join a batched group; an open component poisons the whole
 /// group's ray parity (batch admission).
+///
+/// Bit keys make a non-finite corner a valid key that pairs with itself, so a
+/// shell with an infinite or NaN corner would read as closed; it is refused,
+/// as is a partial trailing triangle (an index buffer that is not whole
+/// triangles is not a shell) and a buffer with no whole triangle at all.
 pub fn directed_closed_exact(mesh: &Mesh) -> bool {
-    // `indices` non-empty, not "ledger non-empty": a lone partial triangle has
-    // no edges and has always passed.
+    if mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) {
+        return false;
+    }
     let ledger = EdgeLedger::build(mesh, VertexKey::Bits, Degenerate::Reject);
-    !mesh.indices.is_empty() && ledger.directed_closed()
+    ledger.directed_closed() && referenced_positions_finite(mesh)
+}
+
+/// Every position a triangle references exists and is finite.
+fn referenced_positions_finite(mesh: &Mesh) -> bool {
+    mesh.indices.iter().all(|&i| {
+        (i as usize)
+            .checked_mul(3)
+            .and_then(|b| mesh.positions.get(b..b.checked_add(3)?))
+            .is_some_and(|p| p.iter().all(|c| c.is_finite()))
+    })
 }
 
 /// Number of 0.1 mm-welded undirected edges whose triangle multiplicity is not
@@ -177,7 +203,6 @@ pub fn strictly_paired_at(mesh: &Mesh, per_unit: f64) -> bool {
 /// once each way, and at least one edge. Existing gates keep their own keys
 /// and rules (see [`super`]); this is the one to reach for when writing a new
 /// check.
-#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub fn is_watertight(mesh: &Mesh) -> bool {
     let ledger = EdgeLedger::build(mesh, CLOSURE_GRID, Degenerate::SkipTriangle);
     !ledger.is_empty() && ledger.strictly_paired()

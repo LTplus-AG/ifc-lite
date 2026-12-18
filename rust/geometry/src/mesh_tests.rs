@@ -860,3 +860,174 @@ fn subdividing_shared_diagonal_keeps_one_midpoint_and_valid_winding_13373() {
     }
     assert!(center.is_some());
 }
+
+// ---------------------------------------------------------------------------
+// #14048 packet A023: cleanup, T-junction, weld, clip and subdivision.
+// ---------------------------------------------------------------------------
+
+fn tagged(mut mesh: Mesh) -> Mesh {
+    let tag = PlaneTag { n: [0.0, 0.0, 1.0], d: 0.0 };
+    mesh.plane_tags = Some(vec![tag; mesh.indices.len() / 3]);
+    mesh
+}
+
+/// `plane_tags` are 1:1 with the triangles, so every pass that drops one must
+/// forget them (`Mesh::plane_tags`). The T-junction pass only did so when it
+/// also split; the index compactions never did.
+#[test]
+fn dropping_a_triangle_forgets_the_plane_tags_14048() {
+    let real = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let sliver = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.0]];
+
+    let mut kept = tagged(mesh_from_tris(&[real, real]));
+    kept.drop_thin_triangles(crate::kernel::mesh_bridge::SNAP_GRID);
+    assert_eq!(kept.plane_tags.as_ref().map(Vec::len), Some(2), "nothing dropped: tags kept");
+
+    let mut thin = tagged(mesh_from_tris(&[real, sliver]));
+    thin.drop_thin_triangles(crate::kernel::mesh_bridge::SNAP_GRID);
+    assert_eq!(thin.triangle_count(), 1);
+    assert!(thin.plane_tags.is_none(), "drop_thin_triangles");
+
+    let mut watertight = tagged(mesh_from_tris(&[real, sliver]));
+    watertight.clean_degenerate_watertight();
+    assert!(watertight.plane_tags.is_none(), "clean_degenerate_watertight without a split");
+
+    let mut oob = tagged(mesh_from_tris(&[real, real]));
+    oob.indices[5] = 99;
+    oob.validate_indices();
+    assert_eq!(oob.triangle_count(), 1);
+    assert!(oob.plane_tags.is_none(), "validate_indices");
+
+    let mut valid = tagged(mesh_from_tris(&[real, real]));
+    valid.validate_indices();
+    assert!(valid.plane_tags.is_some(), "validate_indices kept every triangle");
+
+    let mut collapsed = tagged(mesh_from_tris(&[real, real]));
+    collapsed.indices[4] = collapsed.indices[3];
+    collapsed.drop_degenerate_triangles();
+    assert_eq!(collapsed.triangle_count(), 1);
+    assert!(collapsed.plane_tags.is_none(), "drop_degenerate_triangles");
+}
+
+/// A position buffer with a stray trailing float: an apex copy appended after
+/// it would get index `len / 3` while its floats start one past `3 * index`,
+/// so the new vertex would straddle the stray float. The split reuses the
+/// sliver's own apex instead.
+#[test]
+fn a_t_junction_split_never_appends_after_stray_floats_14048() {
+    let mut mesh = t_vertex_fixture(false);
+    mesh.positions.push(7.5);
+    mesh.normals.push(7.5);
+    let floats = mesh.positions.len();
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices.len(), 3 * 4, "the neighbour is still split");
+    assert_eq!(mesh.positions.len(), floats, "no vertex appended after the stray float");
+    let vertices = (mesh.positions.len() / 3) as u32;
+    assert!(mesh.indices.iter().all(|&i| i < vertices));
+    for &i in &mesh.indices {
+        let b = i as usize * 3;
+        assert!(!mesh.positions[b..b + 3].contains(&7.5), "vertex {i} reads the stray float");
+    }
+}
+
+/// The neighbour across the sliver's long edge spells its shared corner A as
+/// `-0.0`. It is the same point, so the T-junction is repaired as for `+0.0`.
+#[test]
+fn a_negative_zero_corner_still_meets_its_long_edge_14048() {
+    let mut mesh = t_vertex_fixture(false);
+    // Vertex 8 is the neighbour's own copy of A = (0, 0, 0).
+    mesh.positions[24] = -0.0;
+    let vertices_before = mesh.positions.len() / 3;
+    mesh.clean_degenerate_watertight();
+    assert_eq!(mesh.indices.len(), 3 * 4, "neighbour replaced by two triangles");
+    assert_eq!(mesh.positions.len() / 3, vertices_before + 1, "one apex copy appended");
+    let b = vertices_before * 3;
+    assert_eq!(&mesh.positions[b..b + 3], &[0.5, 5.0e-6, 0.0]);
+    assert_eq!(mesh.positions[24].to_bits(), (-0.0f32).to_bits(), "the corner keeps its spelling");
+}
+
+/// Two coincident vertices welded by position: one output vertex whose normal
+/// is the normalized f64 sum of the contributors, up-Z when they cancel, and
+/// none at all when the input normals are absent or incomplete.
+#[test]
+fn welded_by_position_averages_only_complete_normals_14048() {
+    let weld = |n0: [f32; 3], n1: [f32; 3], complete: bool| {
+        let mut m = Mesh::new();
+        m.positions.extend_from_slice(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        m.normals.extend_from_slice(&n0);
+        m.normals.extend_from_slice(&n1);
+        m.normals.extend_from_slice(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        if !complete {
+            m.normals.truncate(9);
+        }
+        m.indices.extend_from_slice(&[0, 2, 3, 1, 2, 3]);
+        m.welded_by_position(1.0e-6)
+    };
+    let orthogonal = weld([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], true);
+    assert_eq!(orthogonal.positions.len(), 9);
+    let half = (1.0f64 / 2.0f64.sqrt()) as f32;
+    assert_eq!(&orthogonal.normals[..3], &[half, half, 0.0]);
+    assert_eq!(&orthogonal.normals[3..], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+
+    let opposing = weld([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], true);
+    assert_eq!(&opposing.normals[..3], &[0.0, 0.0, 1.0], "cancellation falls back to up-Z");
+
+    // A lone contributor's signed zero survives the sum bit for bit.
+    let signed = weld([-0.0, 0.0, 1.0], [-0.0, 0.0, 1.0], true);
+    assert_eq!(signed.normals[0].to_bits(), (-0.0f32).to_bits());
+
+    let incomplete = weld([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], false);
+    assert_eq!(incomplete.positions.len(), 9);
+    assert!(incomplete.normals.is_empty());
+
+    let mut absent = Mesh::new();
+    absent.positions.extend_from_slice(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    absent.indices.extend_from_slice(&[0, 1, 2]);
+    let absent = absent.welded_by_position(1.0e-6);
+    assert_eq!(absent.indices, vec![0, 1, 2]);
+    assert!(absent.normals.is_empty());
+}
+
+/// An indexed host keeps each vertex once however many triangles use it, so
+/// the compacted buffers need room for the vertices, not three floats per
+/// kept index.
+#[test]
+fn clip_to_aabb_reserves_for_vertices_not_corners_14048() {
+    let mut m = Mesh::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            m.positions.extend_from_slice(&[x as f32, y as f32, 0.0]);
+            m.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+        }
+    }
+    for y in 0..3u32 {
+        for x in 0..3u32 {
+            let v = y * 4 + x;
+            m.indices.extend_from_slice(&[v, v + 1, v + 5, v, v + 5, v + 4]);
+        }
+    }
+    let kept_indices = m.indices.len();
+    m.positions.extend_from_slice(&[0.5, -50.0, 0.0]);
+    m.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+    m.indices.extend_from_slice(&[0, 1, 16]);
+    assert_eq!(m.clip_triangles_to_aabb([0.0, 0.0, 0.0], [3.0, 3.0, 0.0], 0.01), 1);
+    assert_eq!(m.positions.len(), 16 * 3);
+    assert!(m.positions.capacity() < kept_indices * 3, "positions capacity {}", m.positions.capacity());
+    assert!(m.normals.capacity() < kept_indices * 3, "normals capacity {}", m.normals.capacity());
+}
+
+/// `subdivided(0)` is the mesh itself; positive levels compose, and every
+/// level carries the frame metadata and drops the instancing side-channel.
+#[test]
+fn subdivided_levels_compose_and_keep_the_frame_14048() {
+    let mut m = mesh_from_tris(&[[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]]]);
+    m.origin = [10.0, 20.0, 30.0];
+    m.rtc_applied = true;
+    let zero = m.subdivided(0);
+    assert_eq!((zero.positions.clone(), zero.indices.clone(), zero.origin), (m.positions.clone(), m.indices.clone(), m.origin));
+    let two = m.subdivided(2);
+    let one_one = m.subdivided(1).subdivided(1);
+    assert_eq!(two.indices.len(), 3 * 16);
+    assert_eq!((&two.positions, &two.normals, &two.indices), (&one_one.positions, &one_one.normals, &one_one.indices));
+    assert_eq!((two.origin, two.rtc_applied), ([10.0, 20.0, 30.0], true));
+}

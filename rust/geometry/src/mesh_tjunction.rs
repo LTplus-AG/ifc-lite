@@ -55,6 +55,12 @@ impl Mesh {
             }
             kept.extend_from_slice(tri);
         }
+        if kept.len() != self.indices.len() {
+            // Triangles were dropped, so a tag list 1:1 with the old triangles
+            // no longer is (see `Mesh::plane_tags`; the split below clears it
+            // on its own path too).
+            self.plane_tags = None;
+        }
         if repair != Repair::None && !slivers.is_empty() {
             split_across_dropped_slivers(self, &mut kept, &slivers, h_eps, repair);
         }
@@ -77,9 +83,13 @@ fn canon(a: Key, b: Key) -> (Key, Key) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
+/// Vertex `i`'s identity across faces: its f32 bits with `-0.0` folded to
+/// `+0.0`, so a shared corner one face spells `-0.0` (a negated or mirrored
+/// coordinate) still meets its neighbour's `+0.0` on the long edge.
 fn key_of(mesh: &Mesh, i: u32) -> Key {
     let b = i as usize * 3;
-    [mesh.positions[b].to_bits(), mesh.positions[b + 1].to_bits(), mesh.positions[b + 2].to_bits()]
+    let bits = |c: f32| if c == 0.0 { 0 } else { c.to_bits() };
+    [bits(mesh.positions[b]), bits(mesh.positions[b + 1]), bits(mesh.positions[b + 2])]
 }
 
 pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
@@ -323,10 +333,13 @@ fn emit(
 /// `lo` → `hi` (canonical order). Reuses the sliver's own apex when the
 /// triangle shares the sliver's edge indices (same face, same attributes) or
 /// the mesh carries no normals; otherwise appends a copy at the apex's exact
-/// position with the normal interpolated along the edge.
+/// position with the normal interpolated along the edge. A position buffer
+/// that is not whole vertices takes the reuse path too: an index appended
+/// after its stray floats would name a vertex straddling them.
 fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let has_normals = mesh.normals.len() == mesh.positions.len();
-    if !has_normals || (apex.source.0 == lo && apex.source.1 == hi) {
+    let whole_vertices = mesh.positions.len().is_multiple_of(3);
+    if !has_normals || !whole_vertices || (apex.source.0 == lo && apex.source.1 == hi) {
         return apex.source.2;
     }
     let n = |i: u32| {
@@ -338,7 +351,10 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let len = (mix[0] * mix[0] + mix[1] * mix[1] + mix[2] * mix[2]).sqrt();
     let normal = if len > 1e-12 { mix.map(|c| c / len) } else { nl };
     let index = (mesh.positions.len() / 3) as u32;
-    mesh.positions.extend(apex.key.map(f32::from_bits));
+    // The source apex's own bits, not its folded key: the copy must be the
+    // same f32 point to bit-keyed consumers.
+    let source = apex.source.2 as usize * 3;
+    mesh.positions.extend_from_within(source..source + 3);
     mesh.normals.extend(normal.map(|c| c as f32));
     index
 }

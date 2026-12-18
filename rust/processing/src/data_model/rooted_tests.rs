@@ -592,3 +592,24 @@ fn b212_an_ifc2x3_document_reference_reads_three_attributes() {
         [(s("DOC-1"), s("Info name"), s("https://docs.example/a"), s("Extra description"))]
     );
 }
+
+/// A long distinct `ReferencedSource` chain resolves in one walk whose cost is
+/// linear in its length: 50,000 hops, every one a fresh id, from two
+/// associations (the second starts mid-chain and must hit the memo).
+#[test]
+fn b212_a_fifty_thousand_hop_chain_resolves() {
+    const HOPS: u32 = 50_000;
+    let mut data = String::from("#5=IFCCLASSIFICATION($,$,$,'Far System',$,$,$);\n");
+    for id in 1_000..1_000 + HOPS {
+        let next = if id == 1_000 + HOPS - 1 { 5 } else { id + 1 };
+        data.push_str(&format!("#{id}=IFCCLASSIFICATIONREFERENCE($,'C{id}',$,#{next},$,$);\n"));
+    }
+    data.push_str(&format!(
+        "#10=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21201',$,$,$,(#1),#1000);\n\
+         #11=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21202',$,$,$,(#1),#{});",
+        1_000 + HOPS / 2
+    ));
+    let dm = association_model("IFC4", &data);
+    assert_eq!(dm.classifications.len(), 2);
+    assert!(dm.classifications.iter().all(|c| c.system_name.as_deref() == Some("Far System")));
+}

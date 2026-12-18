@@ -340,16 +340,20 @@ function batchWiringProblems(text, root) {
 }
 
 // actions/checkout has depth 2. Main may have advanced since the queue
-// branched, so deepen both histories once, using the checked-out queue SHA
-// even if the bot has since moved the branch. Remote HEAD alone is main.
+// branched, so deepen main and HEAD separately when shallow (Git 2.56 skips
+// deepening an already-fetched ref when combined with a missing want).
 function fetchQueueBase(root) {
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
   const fetch = ['fetch', '--no-tags', '--filter=blob:none'];
   const main = '+refs/heads/main:refs/remotes/origin/main';
-  git(...fetch, '--depth=1', 'origin', main);
-  if (git('rev-parse', '--is-shallow-repository') === 'true' &&
-      spawnSync('git', ['merge-base', 'origin/main', 'HEAD'], { cwd: root }).status === 1) {
-    git(...fetch, '--deepen=50', 'origin', main, git('rev-parse', 'HEAD'));
+  const isShallow = git('rev-parse', '--is-shallow-repository') === 'true';
+  git(...fetch, ...(isShallow ? ['--depth=1'] : []), 'origin', main);
+  if (!isShallow) return;
+  const hasMergeBase = () => spawnSync('git', ['merge-base', 'origin/main', 'HEAD'], { cwd: root }).status === 0;
+  if (hasMergeBase()) return;
+  git(...fetch, '--deepen=50', 'origin', main);
+  if (!hasMergeBase()) {
+    git(...fetch, '--deepen=50', 'origin', git('rev-parse', 'HEAD'));
   }
 }
 

@@ -42,6 +42,10 @@ if (isMainThread) {
     await wasm.default({ module_or_path: await readFile(process.env.BERLIN_WASM_BINARY) });
     parser = new wasm.IfcAPI();
   }
+  const geometryUse = process.env.BERLIN_SMOKE_GEOMETRY === 'display-only' ? 'display-only' : 'strict';
+  if (geometryUse === 'display-only' && typeof parser?.parseCityGmlDisplayBytes !== 'function') {
+    throw new Error('Berlin display smoke requires WASM with parseCityGmlDisplayBytes');
+  }
   const cache = new Map();
   let smallBuildings;
   parentPort.on('message', async ({ site, bounds, warm, layer, cancel, archive }) => {
@@ -94,7 +98,11 @@ if (isMainThread) {
       const preparationMs = Math.round(performance.now() - started);
       let snapshot;
       if (parser) {
-        if (layer === 'buildings') snapshot = await berlinLod2Snapshot(result, bytes => JSON.parse(parser.parseCityGmlBytes(bytes, '2')));
+        if (layer === 'buildings') {
+          snapshot = await berlinLod2Snapshot(result, bytes => JSON.parse(geometryUse === 'display-only'
+            ? parser.parseCityGmlDisplayBytes(bytes, 'berlin-lod2', '2')
+            : parser.parseCityGmlBytes(bytes, '2')), { geometryUse, signal: controller.signal });
+        }
         else if (result.bytes) snapshot = await contextSnapshotFromCityModel(JSON.parse(parser.buildHeightGridBytes(result.bytes)), result.source);
       }
       if (snapshot && layer === 'terrain') {
@@ -118,9 +126,11 @@ if (isMainThread) {
       }
       const features = snapshot?.layers.flatMap(layer => layer.features) ?? [];
       const triangles = features.reduce((sum, f) => sum + (f.mesh?.indices.length ?? 0) / 3, 0);
-      parentPort.postMessage({ site, bounds, layer, warm, transferred, preparationMs, totalMs: Math.round(performance.now() - started),
+      const roofTriangles = features.reduce((sum, feature) => sum
+        + (feature.mesh?.parts?.filter(part => part.name === 'roof').reduce((total, part) => total + part.indexCount / 3, 0) ?? 0), 0);
+      parentPort.postMessage({ site, bounds, layer, warm, geometryUse: layer === 'buildings' ? geometryUse : undefined, transferred, preparationMs, totalMs: Math.round(performance.now() - started),
         peakRssMiB: Math.round(Math.max(peakRss, process.memoryUsage.rss()) / (1024 * 1024)), usage: result.usage,
-        coverage: snapshot?.layers[0]?.coverage ?? result.coverage, payloadBytes: payloads.reduce((total, page) => total + page.length, 0), sha256: digest.digest('hex'), interiors, source: result.source.provenance, decoded: !!snapshot, features: features.length, triangles });
+        coverage: snapshot?.layers[0]?.coverage ?? result.coverage, payloadBytes: payloads.reduce((total, page) => total + page.length, 0), sha256: digest.digest('hex'), interiors, source: result.source.provenance, decoded: !!snapshot, features: features.length, triangles, roofTriangles, decoderDiagnostics: snapshot?.layers[0].provenance?.decoderDiagnostics });
     } catch (error) {
       parentPort.postMessage({ site, layer, transferred, elapsedMs: Math.round(performance.now() - started), error: String(error) });
     } finally {

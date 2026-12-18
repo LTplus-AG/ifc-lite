@@ -75,3 +75,97 @@ Rathausbrücke crossing, the public DGM subset contains 30.75 m NHN channel
 samples and approximately 32.6–33.5 m NHN adjacent surfaces. At the
 Mühlendamm downstream gauge area the separate subset returned
 31.21–32.26 m NHN. The mesh depicts the DGM surface through both windows.
+
+## Display-only roof fidelity
+
+The strict path continues to call `parseCityGmlBytes`. To produce an explicitly
+display-only derivative, pass the callback
+`bytes => JSON.parse(api.parseCityGmlDisplayBytes(bytes, 'berlin-lod2', '2'))`
+to `berlinLod2Snapshot` with `{ geometryUse: 'display-only', signal }`. The
+adapter checks that the decoder attests the requested mode, retains its
+coverage diagnostics, and denies analysis on the derivative. The original
+CityGML and its licence remain available to the strict path. Recovered faces
+carry their source polygon ID where present, XML node, index range and
+quantization fit values. The viewer retains strict model admission while it
+has a shared mesh store for display and analysis.
+
+Measurements below used identical downloaded pages in the existing strict and
+opt-in shared display paths. The two snapshots retained the same drawable
+object counts and native height frame. Some faces still exceeded the recovery
+criterion, and both paths report the omissions. The table counts per decoder
+diagnostic, so overlapping requests can include the same source polygons.
+
+| Area | Strict → display face refusals | Recovered roof faces | Strict → display roof triangles |
+| --- | ---: | ---: | ---: |
+| Rathausbrücke / Nikolaiviertel | 82 → 2 | 50 | 437 → 619 |
+| Mühlendamm | 490 → 9 | 279 | 675 → 1,897 |
+| Dense Mitte, 1 km square | 3,344 → 85 | 2,026 | 7,738 → 17,356 |
+| Preußenpark | 104 → 2 | 50 | 777 → 974 |
+| Adlershof | 107 → 0 | 91 | 130 → 433 |
+| Dense Mitte courtyard control | 198 → 2 | 99 | 670 → 1,332 |
+
+The real part `DEBE3DYXjiGqaEhz` still has zero intersections at the vertical
+courtyard probe E391690.201 N5820085.692 in both modes. The nearby in-building
+probe E391689 N5820114 intersects once in strict mode and twice in display
+mode. The dense display snapshot admitted 82,419 triangles, compared with
+69,041 strict. The two-layer Rathausbrücke display derivative was written and
+re-admitted as v2 with its analysis denial intact. The live smoke can exercise
+the display WASM and compare cold/warm output with
+`BERLIN_SMOKE_GEOMETRY=display-only`.
+
+## Municipal streetscape inputs
+
+`readBerlinStreetscape` uses the [Detailnetz WFS](https://www.geoportal.de/info/cf374cd3-d0b8-3e6a-92c3-75e18dd595a1)
+for road centre lines and bridge traces, [ALKIS WFS](https://www.distributions.informationgrid.eu/trefferanzeige?docuuid=66e083ae-2564-3b82-9f77-0c770703f109&inspire=inspire_true&type=service)
+for water polygons, and [Baumbestand Berlin](https://daten.berlin.de/datensaetze?tags=GRIS)
+for official street tree points. The sources use [Datenlizenz Deutschland – Zero – Version 2.0](https://www.govdata.de/dl-de/zero-2-0).
+The result keeps source feature IDs and a stable segment ordinal for split
+bridge traces. Coordinates are CRS84 longitude/latitude. Bridge geometry is
+a horizontal line trace. It supplies no deck surface or elevation.
+
+The worker transport accepts a WGS84 rectangle up to 500 m per side, four
+selectable layer kinds, a 4 MiB response budget, at most 1,000 WFS features
+per layer, 80,000 positions and a 15-second request deadline. It requests only
+the selected kinds and preserves the coverage of successful layers when
+another layer fails. An authoritative zero-result response can omit the CRS.
+No persistent cache is created for these mutable WFS responses.
+
+Chromium 152 fetched both LoD2 feed and ZIP, the DGM WCS subset and all four
+municipal WFS calls cross-origin with credentials omitted. The ZIP, feed and
+terrain responses returned HTTP 200 with CORS response type, and Chromium
+supported raw deflate. The Rathausbrücke–Mühlendamm streetscape capture returned
+35 road lines, four water polygons, three named bridge traces and 152 street
+tree points. Two browser request batches returned identical feature counts
+in 201 ms and 53 ms. Tests also exercise source failure, cancellation, the area
+limit and verified empty water coverage.
+
+### Display worker and WFS measurements
+
+The live display worker used Node 24.22.3 on Apple M5 Pro with the shared extras
+WASM binary SHA-256
+`c8ca97eca904382d054f626f752d176311a01cd13fe6c94d59af5fb15ce1731d`.
+The stricter mode of the same binary returned the original counts on all six
+captured requests. On identical dense Mitte bytes, worker decoder time was
+0.95 s strict and 0.98 s display. A separate live cold/warm run produced the
+same digests across all six building and terrain pairs.
+
+| Live display LoD2 request | Cold / warm transferred | Cold / warm total |
+| --- | ---: | ---: |
+| Rathausbrücke | 7.97 / 0 MiB | 3.48 / 0.82 s |
+| Mühlendamm | 7.97 / 0 MiB | 2.92 / 0.82 s |
+| Dense Mitte | 22.46 / 0 MiB | 9.09 / 2.78 s |
+
+These are single observations on this host, including network variation.
+Peak process RSS was 603 MiB across the live sequence, including the benchmark
+HTTP cache. Cancelling during the first tile transfer returned in 122 ms
+total with 261,374 response bytes read. The DGM archive fallback served
+20,800 valid samples in 5.85 s after an induced WCS 503. The actual display
+WASM courtyard probe hit no triangles at the opening, and the nearby probe
+hit two, with the analysis denial still present.
+
+The no-store municipal worker returned identical feature digests on its
+cold/warm pairs. Rathausbrücke used 142,061 bytes in 299/223 ms. Preußenpark
+used 243,692 bytes in 190/192 ms and returned 35 road lines and 306 trees,
+with authoritative empty water and bridge layers. Adlershof used 67,059 bytes
+in 230/175 ms and returned 11 road lines, three water polygons, 77 trees and
+an authoritative empty bridge layer.

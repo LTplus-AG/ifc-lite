@@ -4,6 +4,7 @@
 
 
 import type { DutchContextBounds } from './ahn.js';
+import type { StreetscapeGrade, StreetscapeMeshRole } from './osm-streetscape.js';
 
 const CRS = 'http://www.opengis.net/def/crs/EPSG/0/28992';
 const ENDPOINT = 'https://api.pdok.nl/kadaster/bgt/ogc/v1';
@@ -11,8 +12,8 @@ const COLLECTIONS = ['waterdeel', 'wegdeel', 'overbruggingsdeel', 'vegetatieobje
 const MAX_PAGES = 8;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 // Fixed per-layer allocations keep a dense road response from consuming the
-// budgets for water, bridges and trees. The sum is 8 MiB per AOI.
-const COLLECTION_BYTES = { waterdeel: 1536, wegdeel: 4096, overbruggingsdeel: 1280, vegetatieobject_punt: 1280 } as const;
+// budgets for water, bridges and trees. The sum is 16 MiB per AOI.
+const COLLECTION_BYTES = { waterdeel: 2048, wegdeel: 8192, overbruggingsdeel: 2048, vegetatieobject_punt: 4096 } as const;
 
 type Collection = typeof COLLECTIONS[number];
 type Position = readonly [east: number, north: number];
@@ -27,6 +28,9 @@ type Identity = {
   relativeLevel: number | null;
   /** BGT relative level describes ordering, with no metre height or vertical datum. */
   elevation: null;
+  grade: StreetscapeGrade;
+  castsShadow: false;
+  meshRole: StreetscapeMeshRole;
 };
 export type BgtContextFeature = Identity & (
   | { kind: 'water' | 'road' | 'bridge-deck' | 'bridge-part'; geometry: AreaGeometry; display: SurfaceDisplay }
@@ -50,7 +54,7 @@ export interface BgtContextResult {
     pages: BgtPageIdentity[];
   };
   features: BgtContextFeature[];
-  gaps: { collection: Collection | null; message: string }[];
+  gaps: { collection: Collection | null; message: string; bounds?: DutchContextBounds }[];
   /** Features intentionally excluded from this view, e.g. historical records and non-tree vegetation. */
   excluded: number;
   transport: { requests: number; decodedBytes: number };
@@ -83,9 +87,11 @@ function feature(value: unknown, collection: Collection): BgtContextFeature | nu
   const geometry = record(item.geometry);
   if (!geometry) throw new Error('Feature geometry missing');
   const level = p.relatieve_hoogteligging;
+  const relativeLevel = typeof level === 'number' && Number.isSafeInteger(level) ? level : null;
+  const grade = relativeLevel === null ? 'unknown' : relativeLevel === 0 ? 'at-grade' : relativeLevel > 0 ? 'elevated' : 'subsurface';
   const identity: Identity = {
     id: item.id, localId: p.lokaal_id, version: p.version, collection,
-    relativeLevel: typeof level === 'number' && Number.isSafeInteger(level) ? level : null, elevation: null,
+    relativeLevel, grade, elevation: null, castsShadow: false, meshRole: null,
   };
   switch (collection) {
     case 'vegetatieobject_punt':
@@ -93,18 +99,18 @@ function feature(value: unknown, collection: Collection): BgtContextFeature | nu
       if (geometry.type !== 'Point' || !position(geometry.coordinates)) throw new Error('Expected a 2D tree point');
       return { ...identity, kind: 'tree', geometry: { type: 'Point', coordinates: geometry.coordinates }, display: 'tree-symbol' };
     case 'waterdeel':
-      return { ...identity, kind: 'water', geometry: area(geometry), display: 'water-level-required' };
+      return { ...identity, kind: 'water', meshRole: 'water', geometry: area(geometry), display: 'water-level-required' };
     case 'wegdeel':
-      return { ...identity, kind: 'road', geometry: area(geometry),
+      return { ...identity, kind: 'road', meshRole: 'road', geometry: area(geometry),
         display: identity.relativeLevel === 0 ? 'terrain-drape-valid-cells-only' : 'footprint-only' };
     case 'overbruggingsdeel':
       return p.type_overbruggingsdeel === 'dek'
-        ? { ...identity, kind: 'bridge-deck', geometry: area(geometry), display: 'independent-deck-height-required' }
-        : { ...identity, kind: 'bridge-part', geometry: area(geometry), display: 'footprint-only' };
+        ? { ...identity, kind: 'bridge-deck', meshRole: 'bridge', geometry: area(geometry), display: 'independent-deck-height-required' }
+        : { ...identity, kind: 'bridge-part', meshRole: 'bridge', geometry: area(geometry), display: 'footprint-only' };
   }
 }
 
-async function pageJson(response: Response, budget: { remaining: number }): Promise<Record<string, unknown>> {
+async function pageJson(response: Response, budget: { remaining: number }, usage: BgtContextResult['transport']): Promise<Record<string, unknown>> {
   if (!response.ok || response.headers.get('Content-Crs') !== `<${CRS}>` || !response.body) {
     await response.body?.cancel();
     throw new Error(`BGT page unavailable or missing RD New Content-Crs (HTTP ${response.status})`);
@@ -117,6 +123,7 @@ async function pageJson(response: Response, budget: { remaining: number }): Prom
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
       budget.remaining -= chunk.value.byteLength;
+      usage.decodedBytes += chunk.value.byteLength;
       if (bytes > MAX_PAGE_BYTES || budget.remaining < 0) throw new Error('BGT response byte budget exceeded');
       json += decoder.decode(chunk.value, { stream: true });
     }
@@ -148,26 +155,24 @@ function nextPage(page: Record<string, unknown>, first: URL): URL | undefined {
 
 type CollectionResult = Pick<BgtContextResult, 'features' | 'gaps' | 'excluded' | 'transport'> & { pages: BgtPageIdentity[] };
 
-async function readCollection(collection: Collection, bounds: DutchContextBounds, signal: AbortSignal,
-  fetchPage: NonNullable<BgtContextOptions['fetch']>): Promise<CollectionResult> {
+async function readWindow(collection: Collection, bounds: DutchContextBounds, signal: AbortSignal,
+  fetchPage: NonNullable<BgtContextOptions['fetch']>, budget: { remaining: number; requests: number }): Promise<CollectionResult> {
   const result: CollectionResult = { features: [], gaps: [], excluded: 0, pages: [], transport: { requests: 0, decodedBytes: 0 } };
-  const cap = COLLECTION_BYTES[collection] * 1024;
-  const budget = { remaining: cap };
   const first = new URL(`${ENDPOINT}/collections/${collection}/items`);
   first.search = new URLSearchParams({ bbox: bounds.join(','), 'bbox-crs': CRS, crs: CRS,
     limit: '100', f: 'json', 'filter-lang': 'cql2-text', filter: 'eind_registratie IS NULL' }).toString();
   const seen = new Set<string>();
-  const features = new Map<string, BgtContextFeature>();
-  const conflicts = new Set<string>();
   let rejected = 0;
   try {
     let url: URL | undefined = first;
     while (url) {
-      if (signal.aborted || budget.remaining <= 0) throw new Error('BGT query cancelled or byte budget exhausted');
+      signal.throwIfAborted();
+      if (budget.remaining <= 0 || budget.requests <= 0) throw new Error('BGT collection byte or request budget exhausted');
       if (seen.size === MAX_PAGES || seen.has(url.href)) throw new Error('BGT page limit reached or pagination repeated');
       const firstPage = seen.size === 0;
       seen.add(url.href);
       result.transport.requests++;
+      budget.requests--;
       const response = await fetchPage(url.href, { signal, redirect: 'error', credentials: 'omit', cache: 'default' });
       if (firstPage && first.searchParams.has('filter') && [400, 422, 501].includes(response.status)) {
         // A service without CQL2 can still serve the same bounded AOI. Lifecycle
@@ -179,19 +184,14 @@ async function readCollection(collection: Collection, bounds: DutchContextBounds
         url = first;
         continue;
       }
-      const page = await pageJson(response, budget);
+      const page = await pageJson(response, budget, result.transport);
       result.pages.push({ collection, url: url.href, timestamp: typeof page.timeStamp === 'string' ? page.timeStamp : null,
         etag: response.headers.get('etag') });
       if (Array.isArray(page.features)) for (const item of page.features) {
         try {
           const parsed = feature(item, collection);
           if (!parsed) { result.excluded++; continue; }
-          const previous = features.get(parsed.localId);
-          if (previous && (previous.version !== parsed.version || previous.id !== parsed.id)) {
-            conflicts.add(parsed.localId);
-            features.delete(parsed.localId);
-          }
-          if (!conflicts.has(parsed.localId)) features.set(parsed.localId, parsed);
+          result.features.push(parsed);
         } catch (error) {
           if (!(error instanceof Error)) throw error;
           rejected++;
@@ -202,9 +202,59 @@ async function readCollection(collection: Collection, bounds: DutchContextBounds
   } catch (error) {
     result.gaps.push({ collection, message: error instanceof Error ? error.message : 'BGT page failed' });
   }
-  if (rejected || conflicts.size) result.gaps.push({ collection, message: `${rejected} invalid features and ${conflicts.size} conflicting active identities omitted` });
+  if (rejected) result.gaps.push({ collection, message: `${rejected} invalid features omitted` });
+  return result;
+}
+
+function collectionWindows(collection: Collection, bounds: DutchContextBounds): DutchContextBounds[] {
+  if (collection !== 'wegdeel' && collection !== 'vegetatieobject_punt') return [bounds];
+  const [west, south, east, north] = bounds;
+  const columns = Math.min(4, Math.ceil((east - west) / 250));
+  const rows = Math.min(4, Math.ceil((north - south) / 250));
+  const windows = Array.from({ length: rows * columns }, (_, i): DutchContextBounds => {
+    const col = i % columns, row = Math.floor(i / columns);
+    return [west + (east - west) * col / columns, south + (north - south) * row / rows,
+      west + (east - west) * (col + 1) / columns, south + (north - south) * (row + 1) / rows];
+  });
+  // Spend the finite road/tree budget on the project centre before the fringe.
+  const distance = (window: DutchContextBounds) => Math.hypot(window[0] + window[2] - west - east, window[1] + window[3] - south - north);
+  return windows.sort((a, b) => distance(a) - distance(b));
+}
+
+async function readCollection(collection: Collection, bounds: DutchContextBounds, signal: AbortSignal,
+  fetchPage: NonNullable<BgtContextOptions['fetch']>): Promise<CollectionResult> {
+  const windows = collectionWindows(collection, bounds);
+  const budget = { remaining: COLLECTION_BYTES[collection] * 1024, requests: windows.length === 1 ? 9 : 60 };
+  const result: CollectionResult = { features: [], gaps: [], excluded: 0, pages: [], transport: { requests: 0, decodedBytes: 0 } };
+  const features = new Map<string, BgtContextFeature>();
+  const conflicts = new Set<string>();
+  for (let i = 0; i < windows.length; i += 4) {
+    const batch = windows.slice(i, i + 4);
+    const pages = await Promise.all(batch.map(window => readWindow(collection, window, signal, fetchPage, budget)));
+    for (const [index, page] of pages.entries()) {
+      result.pages.push(...page.pages);
+      result.gaps.push(...page.gaps.map(gap => windows.length > 1 ? { ...gap, bounds: batch[index] } : gap));
+      result.transport.requests += page.transport.requests;
+      result.transport.decodedBytes += page.transport.decodedBytes;
+      result.excluded += page.excluded;
+      for (const feature of page.features) {
+        const previous = features.get(feature.localId);
+        if (previous && (previous.id !== feature.id || previous.version !== feature.version)) {
+          conflicts.add(feature.localId);
+          features.delete(feature.localId);
+        }
+        if (!conflicts.has(feature.localId)) features.set(feature.localId, feature);
+      }
+    }
+    if (i + 4 < windows.length && (signal.aborted || budget.remaining <= 0 || budget.requests <= 0)) {
+      for (const skipped of windows.slice(i + 4)) {
+        result.gaps.push({ collection, bounds: skipped, message: 'BGT window skipped after cancellation or collection budget exhaustion' });
+      }
+      break;
+    }
+  }
+  if (conflicts.size) result.gaps.push({ collection, message: `${conflicts.size} conflicting active identities omitted` });
   result.features.push(...features.values());
-  result.transport.decodedBytes = cap - budget.remaining;
   return result;
 }
 

@@ -189,18 +189,51 @@ export async function fetchBerlinLod2(options: BerlinAreaOptions): Promise<Berli
   };
 }
 
+/** Compact face ledger for the polygons that actually required a display approximation. */
+function displayRepairs(parts: CityModelData['features'][number]['mesh']['parts']) {
+  return parts.flatMap(part => {
+    if (!('display_tessellation' in part) || part.display_tessellation == null) return [];
+    const marker = part.display_tessellation;
+    const polygonId = part.semantic && typeof part.semantic === 'object' && !Array.isArray(part.semantic)
+      ? part.semantic.polygonId : undefined;
+    const xmlNode = part.boundary_path[0];
+    if (typeof marker !== 'object' || !('plane_band_m' in marker) || !('grid_limit_m' in marker)
+      || typeof marker.plane_band_m !== 'number' || !Number.isFinite(marker.plane_band_m) || marker.plane_band_m <= 0
+      || typeof marker.grid_limit_m !== 'number' || !Number.isFinite(marker.grid_limit_m) || marker.grid_limit_m <= 0
+      || (polygonId != null && typeof polygonId !== 'string') || !Number.isSafeInteger(xmlNode) || xmlNode < 0) {
+      throw new Error('Invalid Berlin display face provenance');
+    }
+    return [[part.first_index, part.index_count, polygonId ?? null, xmlNode, marker.plane_band_m, marker.grid_limit_m]];
+  });
+}
+
 /** Admit the exact Berlin compound declaration without converting its heights. */
-export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml: (bytes: Uint8Array) => CityModelData) {
+export async function berlinLod2Snapshot(
+  result: BerlinLod2Result,
+  parseCityGml: (bytes: Uint8Array) => CityModelData,
+  options: { geometryUse?: 'strict' | 'display-only'; signal?: AbortSignal } = {},
+) {
+  const { signal, geometryUse = 'strict' } = options;
+  signal?.throwIfAborted();
   const { originalFrame } = result.source;
   if (originalFrame?.crs !== 'EPSG:25833' || originalFrame.verticalCrs !== 'EPSG:7837') throw new Error('Berlin LoD2 source frame mismatch');
   // Shared import resolves the horizontal label. The exact compound independently admits the native vertical declaration.
-  const horizontalSource = { ...result.source, originalFrame: { ...originalFrame, verticalCrs: null } };
-  const metadata = { referenceSystem: 'EPSG:25833', sourceCompound: BERLIN_COMPOUND };
+  const horizontalSource: CityModelSource = {
+    ...result.source,
+    originalFrame: { ...originalFrame, verticalCrs: null },
+  };
+  if (geometryUse === 'display-only') {
+    const rights = result.source.rights ?? { display: 'unknown', export: 'unknown', offline: 'unknown', cache: 'unknown' };
+    horizontalSource.rights = { ...rights, analysis: 'deny' };
+    horizontalSource.provenance = { ...result.source.provenance, geometryUse, analysisMethod: 'Parse the original CityGML in strict mode.' };
+  }
+  const metadata = { referenceSystem: 'EPSG:25833', sourceCompound: BERLIN_COMPOUND, geometryUse };
   const snapshot = await contextSnapshotFromCityModel({
     version: '1.0', metadata, complete: true, diagnostics: [], features: [],
   }, horizontalSource);
   snapshot.frame.verticalCrs = originalFrame.verticalCrs;
   snapshot.sources[0].frame = originalFrame;
+  if (geometryUse === 'display-only') snapshot.sources[0].provenance.geometryUse = geometryUse;
 
   const layer: typeof snapshot.layers[number] = {
     kind: 'buildings', features: [], attribution: result.source.attribution ?? [], issues: [], complete: true, coverage: result.coverage,
@@ -208,11 +241,17 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
   snapshot.layers.push(layer);
   const reasons = [...result.coverage.reasons];
   const decodedIds = new Set<string>();
+  const diagnostics = new Map<string, number>();
   let scalars = 0;
   let metadataRemaining = 1_750_000;
   for (const [index, page] of result.pages.entries()) {
     try {
+      signal?.throwIfAborted();
       const decoded = parseCityGml(page);
+      signal?.throwIfAborted();
+      if ((decoded.metadata.geometryUse === 'display-only') !== (geometryUse === 'display-only')) {
+        throw new Error('Berlin CityGML decoder geometry use does not match snapshot mode');
+      }
       if (decoded.metadata.referenceSystem !== BERLIN_COMPOUND) throw new Error('decoded CRS mismatch');
       let pageScalars = 0;
       for (const feature of decoded.features) {
@@ -226,12 +265,19 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
       const imported = await contextSnapshotFromCityModel({
         ...decoded, metadata, diagnostics: decoded.diagnostics.slice(0, 1000 - layer.issues.length),
       }, horizontalSource);
+      signal?.throwIfAborted();
+      for (const issue of decoded.diagnostics) diagnostics.set(issue.code, (diagnostics.get(issue.code) ?? 0) + 1);
+      if (!decoded.complete) reasons.push(`Berlin LoD2 decoder omitted geometry in page ${index + 1}.`);
       const loaded = imported.layers.find(entry => entry.kind === 'buildings');
       if (!loaded) continue;
       const budget = { remaining: metadataRemaining };
       for (const [i, feature] of loaded.features.entries()) {
-        // Persist display part ranges and coarse surface provenance. Per-surface decoder ledgers are transient.
-        feature.provenance = { format: 'CityGML', version: decoded.version, surfaceCount: decoded.features[i].mesh.parts.length };
+        const parts = decoded.features[i].mesh.parts;
+        const repairs = geometryUse === 'display-only' ? displayRepairs(parts) : [];
+        feature.provenance = {
+          format: 'CityGML', version: decoded.version, geometryUse, surfaceCount: parts.length,
+          ...(repairs.length ? { displayRepairs: repairs } : {}),
+        };
         spend(budget, 1);
         jsonObject(feature.attributes, 'Berlin building attributes', budget);
         jsonObject(feature.provenance, 'Berlin building provenance', budget);
@@ -243,8 +289,8 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
         layer.features.push(feature);
       }
       layer.issues.push(...loaded.issues);
-      if (!decoded.complete) reasons.push(`Berlin LoD2 decoder omitted geometry in page ${index + 1}.`);
     } catch (error) {
+      signal?.throwIfAborted();
       reasons.push(`Berlin LoD2 page ${index + 1} omitted: ${berlinError(error)}`);
     }
   }
@@ -254,6 +300,13 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
     const [w, s, e, n] = result.coverage.requestedExtent;
     snapshot.frame.origin = [(w + e) / 2, (s + n) / 2, 0];
   }
+  signal?.throwIfAborted();
+  layer.provenance = {
+    geometryUse, decoderDiagnostics: Object.fromEntries(diagnostics),
+    ...(geometryUse === 'display-only' ? {
+      displayRepairColumns: ['firstIndex', 'indexCount', 'polygonId', 'xmlNode', 'planeBandMetres', 'gridLimitMetres'],
+    } : {}),
+  };
   layer.complete = reasons.length === 0 && result.coverage.status === 'complete';
   layer.coverage = reasons.length ? { ...result.coverage, status: 'partial', receivedExtent: null, reasons } : result.coverage;
   validateContextSnapshot(snapshot);

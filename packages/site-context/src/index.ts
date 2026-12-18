@@ -60,6 +60,8 @@ export { AMSTERDAM_AHN_TILE, readAhnTerrain, type AhnTerrainOptions, type AhnTil
 export { readBgtContext, type BgtContextFeature, type BgtContextOptions, type BgtContextResult } from './providers/bgt.js';
 export { readDutchTerrain, type DutchTerrainOptions, type DutchTerrainGrid, type DutchTerrainResult } from './providers/dutch-terrain.js';
 export { DUTCH_CONTEXT_DATASETS, DUTCH_BGT_SURFACE_DATASETS } from './providers/dutch-catalog.js';
+export { OSM_STREETSCAPE_DATASETS, readOsmStreetscape, type StreetscapeOptions, type StreetscapeResult,
+  type StreetscapeFeature, type StreetscapeGeometry, type StreetscapeKind, type StreetscapeMeshRole, type StreetscapeGrade } from './providers/osm-streetscape.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
@@ -139,3 +141,7 @@ export { loadHelsinkiVectors, type HelsinkiVectorLayer, type HelsinkiVectorFeatu
 export { loadHelsinkiBuildingMassing, type HelsinkiMassingOptions } from './providers/helsinki/massing.js';
 export { createViennaSameOriginFetch, VIENNA_ZIP_RELAY_PATH } from './providers/vienna/zip-transport.js';
 export { VIENNA_TREES_DATASET, readViennaTrees, type ViennaTreeOptions, type ViennaTreePoint } from './providers/vienna/trees.js';
+export {
+  readBerlinStreetscape, type BerlinStreetscapeOptions, type BerlinStreetscapeResult,
+  type BerlinStreetscapeFeature, type BerlinStreetscapeGeometry, type BerlinStreetscapeKind,
+} from './providers/berlin/streetscape.js';

@@ -185,4 +185,25 @@ describe('Dutch live provider and same-origin relay', () => {
     expect(result.gaps).toEqual([{ collection: 'wegdeel', message: expect.stringContaining('page limit') }]);
     expect(result.source.pages.map(page => page.collection)).toContain('vegetatieobject_punt');
   });
+
+  it('spatially partitions dense roads and trees and deduplicates a shared active road identity', async () => {
+    const bounds = [92100, 436800, 93000, 437700] as const;
+    const road = { type: 'Feature', id: 'road-shared', properties: { lokaal_id: 'same', version: 'v1',
+      status: 'bestaand', eind_registratie: null, termination_date: null, relatieve_hoogteligging: 0 },
+    geometry: { type: 'Polygon', coordinates: [[[92100, 436800], [93000, 436800], [93000, 436810], [92100, 436800]]] } };
+    const roadWindows = new Set<string>();
+    const fetch = vi.fn(async (href: string) => {
+      const url = new URL(href);
+      const roadLayer = href.includes('/wegdeel/');
+      if (roadLayer) roadWindows.add(url.searchParams.get('bbox') ?? '');
+      return Response.json({ type: 'FeatureCollection', features: roadLayer ? [road] : [], numberReturned: roadLayer ? 1 : 0, links: [] },
+        { headers: { 'Content-Crs': '<http://www.opengis.net/def/crs/EPSG/0/28992>' } });
+    });
+    const result = await readBgtContext({ bounds, fetch });
+    expect(roadWindows.size).toBe(16);
+    expect(result.transport.requests).toBe(34);
+    expect(result.gaps).toEqual([]);
+    expect(result.features).toMatchObject([{ id: 'road-shared', elevation: null, grade: 'at-grade', castsShadow: false, meshRole: 'road' }]);
+  });
+
 });

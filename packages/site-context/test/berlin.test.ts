@@ -107,6 +107,44 @@ describe('Berlin official city context', () => {
     expect(snapshot.layers[0].coverage.status).toBe('complete');
   });
 
+  it('keeps recovered roof ranges and source provenance in a display-only snapshot round trip', async () => {
+    const result = await fetchBerlinLod2({ bounds, fetch: async input => String(input).endsWith('0.atom')
+      ? feed('a_lod2', ['LoD2_391_5819'])
+      : new Response(zip('LoD2_33_391_5819_1_BE.xml', city(member('roof', 391844)))) });
+    const roof = {
+      name: 'RoofSurface', first_index: 0, index_count: 3, geometry_index: 0, surface_index: 0,
+      boundary_path: [11], lod: '2', semantic: { polygonId: 'roof-source' },
+      display_tessellation: { plane_band_m: 0.004, grid_limit_m: 0.005 },
+    };
+    const decoded: CityModelData = {
+      version: '1.0', metadata: { referenceSystem: compound, geometryUse: 'display-only' }, complete: false,
+      diagnostics: [{ code: 'surface_refused', object_id: 'roof', message: 'Different source face was refused.' }],
+      features: [{
+        id: 'roof', object_type: 'Building', parents: [], children: [], attributes: {}, origin: [391844, 5819714, 36],
+        mesh: { positions: [0, 0, 0, 1, 0, 0.1, 0, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], indices: [0, 1, 2], parts: [roof] },
+      }],
+    };
+    const display = await berlinLod2Snapshot(result, () => decoded, { geometryUse: 'display-only' });
+    const replayed = await context.decodeContextSnapshotGlb(await context.encodeContextSnapshotGlb(display));
+    expect(replayed.sources[0]).toMatchObject({ rights: { analysis: 'deny', display: 'allow' }, provenance: { geometryUse: 'display-only' } });
+    expect(replayed.layers[0]).toMatchObject({
+      complete: false, coverage: { status: 'partial' }, provenance: { decoderDiagnostics: { surface_refused: 1 } },
+      features: [{ id: 'roof', mesh: { parts: [{ name: 'roof', firstIndex: 0, indexCount: 3 }] },
+        provenance: { displayRepairs: [[0, 3, 'roof-source', 11, 0.004, 0.005]] } }],
+    });
+    expect(result.source.rights?.analysis).toBe('allow');
+    expect((await berlinLod2Snapshot(result, () => decoded)).layers[0]).toMatchObject({
+      features: [], coverage: { status: 'partial', reasons: [expect.stringContaining('does not match snapshot mode')] },
+    });
+    const controller = new AbortController();
+    const stop = new Error('obsolete display job');
+    const aborted = berlinLod2Snapshot(result, () => {
+      controller.abort(stop);
+      return decoded;
+    }, { geometryUse: 'display-only', signal: controller.signal });
+    await expect(aborted).rejects.toBe(stop);
+  });
+
   it('keeps successful tiles while reporting a changed frame or uncovered core area', async () => {
     const result = await fetchBerlinLod2({ bounds: [391990, 5819710, 392015, 5819730], fetch: async input => String(input).endsWith('0.atom')
       ? feed('a_lod2', ['LoD2_391_5819'])
@@ -140,6 +178,60 @@ describe('Berlin official city context', () => {
     expect(result.coverage.status).toBe('complete');
     expect(result.source.provenance).toMatchObject({ route: 'atom', tiles: ['390_5818'] });
     expect(result.usage).toMatchObject({ requests: 3, validSamples: 4 });
+  });
+
+  it('loads only selected municipal layers, preserves bridge identity and exposes WFS gaps', async () => {
+    const urls: URL[] = [];
+    const collection = (features: unknown[], numberMatched: number) => Response.json({
+      type: 'FeatureCollection', crs: { properties: { name: 'urn:ogc:def:crs:CRS::84' } },
+      features, numberReturned: features.length, numberMatched,
+    });
+    const result = await context.readBerlinStreetscape({
+      bounds: [13.4036, 52.5142, 13.4093, 52.5183], layers: ['bridge', 'tree'],
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        urls.push(url);
+        expect(init).toMatchObject({ cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        if (url.pathname.endsWith('/baumbestand')) return new Response(null, { status: 503 });
+        return collection([{
+          id: 'b_bauwerke.44830', type: 'Feature', properties: { bauwerksart: 'BR', bauwerksname: 'Rathausbrücke' },
+          geometry: { type: 'MultiLineString', coordinates: [[[13.404, 52.517], [13.405, 52.518]], [[13.405, 52.518], [13.406, 52.518]]] },
+        }], 2);
+      },
+    });
+    expect(urls.map(url => url.pathname)).toEqual(['/services/wfs/detailnetz', '/services/wfs/baumbestand']);
+    expect(urls[0].searchParams.get('CQL_FILTER')).toContain("bauwerksart = 'BR'");
+    expect(result.features.map(feature => [feature.sourceId, feature.id, feature.geometry.type])).toEqual([
+      ['b_bauwerke.44830', 'bridge:b_bauwerke.44830:0', 'LineString'],
+      ['b_bauwerke.44830', 'bridge:b_bauwerke.44830:1', 'LineString'],
+    ]);
+    expect(result.coverage).toMatchObject({ bridge: { status: 'partial' }, tree: { status: 'partial' } });
+    expect(result.source).toMatchObject({ crs: 'OGC:CRS84', verticalCrs: null, geometryUse: 'display-only' });
+  });
+
+  it('accepts an explicit empty municipal water result without a coordinate declaration', async () => {
+    const result = await context.readBerlinStreetscape({
+      bounds: [13.3099, 52.4908, 13.3159, 52.4948], layers: ['water'],
+      fetch: async () => Response.json({ type: 'FeatureCollection', crs: null, numberMatched: 0, numberReturned: 0, features: [] }),
+    });
+    expect(result.features).toHaveLength(0);
+    expect(result.coverage.water).toEqual({ status: 'complete', reasons: [] });
+  });
+
+  it('aborts municipal transport and refuses a request outside its area budget', async () => {
+    const controller = new AbortController();
+    const reason = new Error('obsolete streetscape');
+    let requests = 0;
+    await expect(context.readBerlinStreetscape({
+      bounds: [13.4036, 52.5142, 13.4093, 52.5183], signal: controller.signal,
+      fetch: async () => {
+        requests++;
+        controller.abort(reason);
+        return new Response(null, { status: 503 });
+      },
+    })).rejects.toBe(reason);
+    expect(requests).toBe(1);
+    await expect(context.readBerlinStreetscape({ bounds: [13.4036, 52.5142, 13.42, 52.5183] })).rejects.toThrow('500 m');
   });
 
   it('stops after caller abort without starting a fallback', async () => {

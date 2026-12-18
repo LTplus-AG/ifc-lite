@@ -92,16 +92,22 @@ fn metadata_bytes(value: &Value, limits: &Limits) -> Result<usize, CityError> {
     Ok(counter.bytes)
 }
 
-/// A fixed b--c diagonal, with triangle winding determined by source coordinates
-/// rather than raster row sign. All emitted normals face source +Z.
-fn triangles(width: usize, height: usize) -> impl Iterator<Item = [usize; 3]> {
-    (0..height - 1).flat_map(move |row| {
-        (0..width - 1).flat_map(move |col| {
-            let a = row * width + col;
+/// Retain the usual b--c diagonal when it can emit a triangle. If exactly
+/// one b--c endpoint is missing, the opposite diagonal can still emit the
+/// triangle formed by the other three original samples. Winding is resolved
+/// from source coordinates independently of the chosen diagonal.
+fn triangles(grid: &HeightGrid) -> impl Iterator<Item = [usize; 3]> + '_ {
+    (0..grid.height - 1).flat_map(move |row| {
+        (0..grid.width - 1).flat_map(move |col| {
+            let a = row * grid.width + col;
             let b = a + 1;
-            let c = a + width;
+            let c = a + grid.width;
             let d = c + 1;
-            [[a, b, c], [b, d, c]]
+            if grid.valid[a] && grid.valid[d] && grid.valid[b] != grid.valid[c] {
+                [[a, b, d], [a, d, c]]
+            } else {
+                [[a, b, c], [b, d, c]]
+            }
         })
     })
 }
@@ -178,7 +184,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
     )?;
     let mut mapping = vec![u32::MAX; count];
     let mut triangle_count = 0usize;
-    for triangle in triangles(grid.width, grid.height) {
+    for triangle in triangles(grid) {
         if !triangle.iter().all(|&i| grid.valid[i]) {
             continue;
         }
@@ -239,7 +245,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         mesh.uvs.push((row as f64 / v_denom) as f32);
     }
     let mut normals = vec![Vector3::<f64>::zeros(); vertices];
-    for triangle in triangles(grid.width, grid.height) {
+    for triangle in triangles(grid) {
         if !triangle.iter().all(|&i| grid.valid[i]) {
             continue;
         }

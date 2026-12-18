@@ -568,10 +568,12 @@ Both accept an optional fetch implementation for tests or alternate hosts.
   PDOK accepts CQL2 filtering on `eind_registratie`. If a service rejects the
   filter, the adapter tries the unfiltered query once and applies lifecycle
   checks locally in either case. Collections run concurrently with independent
-  budgets so slow or dense roads cannot consume the other layers' quotas.
-  The request accepts up to 2 km per side and eight 100-feature pages per
-  collection, with a 15-second shared deadline and an aggregate 8 MiB of
-  admitted decoded JSON. Dense or unavailable collections retain explicit
+  budgets. The request accepts up to 2 km per side. Roads and trees can run
+  in up to 16 spatial windows each with stable registry-ID deduplication.
+  Water and bridge parts retain a single query each. There are up to eight
+  100-feature pages per window, 60 requests per subdivided collection, a
+  shared 15-second deadline and 16 MiB of decoded JSON allocations. Dense
+  or unavailable collections retain explicit
   partial gaps. The direct API uses normal HTTP cache freshness and exposes
   response timestamps; the worker keeps no private BGT result cache.
 
@@ -594,7 +596,7 @@ Run `python3 packages/site-context/scripts/generate-ahn-catalog.py atom.xml kaar
 The generator cross-checks footprint lattices, unique sheet identities, byte
 lengths and discovery bounds, and records both input hashes.
 
-### Live Dutch provider checks
+### Initial live Dutch provider checks
 
 Run `node --import tsx/esm packages/site-context/scripts/dutch-live-smoke.mjs`
 from the workspace root. The December 16, 2026 run used Node 24.22.3 on a
@@ -828,3 +830,72 @@ The reader allows eight 250-record pages, 4 MiB of decoded response body,
 publisher HTTP freshness. The adapter adds no persistent or cross-query cache.
 Kadaster BAG via PDOK is marked Public Domain Mark 1.0. Carry the returned
 source descriptor into the viewer's footprint display and attribution.
+For a separate display-only LoD2 derivative, use
+`berlinLod2Snapshot(result, parseDisplay, { geometryUse: 'display-only', signal })`
+with `parseDisplay = bytes => JSON.parse(api.parseCityGmlDisplayBytes(bytes, 'berlin-lod2', '2'))`.
+The derived snapshot carries the display tag, analysis denial and source-face
+repair ledger. Keep the strict decoder for analysis and for any model admission
+that cannot enforce this separation.
+
+`readBerlinStreetscape({ bounds, layers, signal, fetch })` reads the official
+Berlin road, water, bridge and street tree inputs for a WGS84 rectangle up to
+500 m per side. It reports coverage for each requested layer. These 2D source
+locations and shapes are display inputs. The result carries no terrain or
+bridge deck elevations.
+With spatial subdivision, the same 900 m Rotterdam BGT query returned
+2,312 distinct active features in 5.06 s and 2.39 s on consecutive runs.
+Road and tree windows closer to the AOI centre run first. The road budget
+produced localized gaps in both runs. Water, trees and bridge parts
+retained their results. Grade comes from the signed BGT relative level,
+with zero at grade. This field still carries no NAP height.
+
+The Rust HeightGrid mesher now selects the other diagonal only for a cell
+with exactly three valid source samples where the original diagonal could
+emit no triangle. Applied to the real Amsterdam canal window, this increased
+triangles from 65,893 to 68,164 while preserving all 120,814 NoData flags.
+Rebuild the WASM extras to use this triangulation in a browser worker.
+
+## Shared OSM streetscape fallback
+
+Use `readOsmStreetscape({ bounds, layers, signal })` only for the requested
+classes that municipal or national sources leave uncovered. The bounds are
+WGS84 degrees in west, south, east, north order, limited to a 500 m AOI on
+each side. `OSM_STREETSCAPE_DATASETS` contains supplemental descriptors.
+A terrain-labelled supplemental descriptor cannot replace a height provider.
+
+The adapter reads a versioned [OpenFreeMap](https://openfreemap.org/)
+OpenMapTiles release directly over CORS and returns clipped WGS84 geometry.
+It accepts up to four z14 tiles, 2 MiB per decoded tile and 4 MiB across tiles
+within one 15-second deadline. A worker reuses up to 8 MiB of immutable
+versioned tiles in memory, with normal HTTP cache freshness. Each result
+preserves the release, tile URLs, attribution and fragment identities.
+Display with `OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors`
+and retain the [ODbL notice](https://www.openstreetmap.org/copyright).
+Persistent export requires an ODbL distribution workflow.
+
+Transportation supplies centre lines and source bridge segments. Water
+and vegetation may include polygons, with source holes preserved when
+clipping to an AOI. Tile geometry is generalized. Individual tree points
+are returned only when supplied. Unknown classes are explicit coverage gaps.
+There are no elevations or shadow occluders. A bridge or tunnel class may
+declare relative grade. Ordinary OSM roads retain unknown grade. Use an
+independent source for terrain placement or individual tree dimensions.
+
+Run `node packages/site-context/scripts/osm-streetscape-smoke.mjs` after
+building the package. December 16, 2026 checks used Node 24.22.3 on macOS
+arm64 with release `20261214_190122_pt`. All warm reads used zero network
+requests. A separate browser CORS fetch loaded the TileJSON manifest and
+the 1,187,677-byte decoded Paris tile. No integrated viewer rendering was
+required for the transport check.
+
+| AOI | Roads / water / bridges / vegetation | Cold / warm ms | Cold decoded bytes |
+| --- | ---: | ---: | ---: |
+| Amsterdam | 59 / 6 / 1 / 12 | 180 / 16 | 935,583 |
+| Paris | 164 / 2 / 4 / 44 | 57 / 18 | 1,187,677 |
+| London | 39 / 1 / 9 / 1 | 32 / 6 | 442,276 |
+| Berlin | 58 / 2 / 0 / 11 | 92 / 6 | 410,993 |
+| Vienna | 92 / 3 / 3 / 28 | 35 / 9 | 608,044 |
+| Helsinki | 86 / 33 / 0 / 5 | 30 / 6 | 431,437 |
+
+None of these samples supplied individual tree points. A cancellation
+requested at 10 ms settled at 13 ms with zero decoded tile bytes.

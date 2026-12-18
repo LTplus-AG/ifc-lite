@@ -28,7 +28,10 @@
     "earcut": "^3.2.4",
     "fflate": "^0.8.3",
     "geotiff": "^3.0.5",
-    "saxes": "^5.0.1"
+    "saxes": "^5.0.1",
+    "@mapbox/vector-tile": "^3.0.0",
+    "pbf": "^5.2.1",
+    "polygon-clipping": "^0.15.7"
   },
   "devDependencies": {
     "@mergifyio/vitest": "^2026.11.8",

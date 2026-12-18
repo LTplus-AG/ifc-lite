@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Imperfect CityGML display output must deny analysis, and a truncated municipal WFS layer must retain partial coverage.",
+  "key": "packages/site-context/src/providers/berlin/streetscape.ts",
+  "mutation": "tests/evidence/context-berlin-display-streetscape/admission.oracle.patch",
+  "test": "packages/site-context/test/berlin.test.ts"
+}

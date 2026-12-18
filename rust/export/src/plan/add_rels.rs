@@ -233,18 +233,22 @@ mod tests {
 
         // A list append that would succeed on its own...
         rels.append_to_list(1, 0, 99);
-        // ...alongside a brand new relationship, which needs an id this
-        // allocator has none left to give.
+        // ...alongside two brand new relationships, when the allocator has room
+        // for only the first one and runs out mid-allocation.
         rels.relate("IFC4", RelRequest { kind: RelKind::Contained, relating: 1, related: 2, seed: GlobalId(1) });
+        rels.relate("IFC4", RelRequest { kind: RelKind::Contained, relating: 2, related: 3, seed: GlobalId(2) });
 
-        let mut ids = crate::step_ids::IdAllocator::after(u32::MAX);
+        let mut ids = crate::step_ids::IdAllocator::after(u32::MAX - 1);
+        let ids_before = ids;
         let mut edits_by_id: HashMap<u32, BTreeMap<usize, String>> = HashMap::new();
+        edits_by_id.insert(1, BTreeMap::from([(0, "(#2)".to_string())]));
         edits_by_id.insert(999, BTreeMap::from([(0, "sentinel".to_string())]));
         let before = edits_by_id.clone();
 
-        let result = rels.finish("IFC4", &mut ids, None, &mut edits_by_id);
+        let err = rels.finish("IFC4", &mut ids, None, &mut edits_by_id).unwrap_err();
 
-        assert!(result.is_err(), "expected id exhaustion to fail finish()");
+        assert_eq!(err, "id space exhausted");
+        assert_eq!(ids, ids_before, "a mid-allocation exhaustion must roll back ids");
         assert_eq!(edits_by_id, before, "a failed finish() must not have applied any list append");
     }
 

@@ -82,3 +82,27 @@ test('3DBAG WASM admits a one-cell display roof while the generic decoder stays 
   assert.equal(strict.complete, false);
   assert.equal(strict.features[0].mesh.indices.length, 0);
 }));
+
+
+test('CityGML WASM requires a provider profile for display recovery and reports face provenance', async t => withEngine(t, api => {
+  const bytes = new TextEncoder().encode(`<c:CityModel xmlns:c="http://www.opengis.net/citygml/2.0" xmlns:b="http://www.opengis.net/citygml/building/2.0" xmlns:g="http://www.opengis.net/gml">
+    <g:boundedBy><g:Envelope srsName="urn:adv:crs:ETRS89_UTM33*DE_DHHN2016_NH" srsDimension="3"/></g:boundedBy>
+    <c:cityObjectMember><b:Building g:id="building"><b:lod2MultiSurface><g:MultiSurface><g:surfaceMember>
+      <g:Polygon g:id="roof"><g:exterior><g:LinearRing>
+        <g:posList>391000 5820000 30 391010 5820000 30 391010 5820010 30.001 391000 5820010 30 391000 5820000 30</g:posList>
+      </g:LinearRing></g:exterior></g:Polygon>
+    </g:surfaceMember></g:MultiSurface></b:lod2MultiSurface></b:Building></c:cityObjectMember>
+  </c:CityModel>`);
+  const strict = JSON.parse(api.parseCityGmlBytes(bytes, '2'));
+  assert.equal(strict.complete, false);
+  assert.deepEqual(strict.features[0].mesh.indices, []);
+  const display = JSON.parse(api.parseCityGmlDisplayBytes(bytes, 'berlin-lod2', '2'));
+  assert.equal(display.complete, true);
+  assert.equal(display.metadata.geometryUse, 'display-only');
+  assert.equal(display.features[0].mesh.indices.length, 6);
+  const [face] = display.features[0].mesh.parts;
+  assert.equal(face.semantic.polygonId, 'roof');
+  assert.ok(face.display_tessellation.plane_band_m <= face.display_tessellation.grid_limit_m + 3e-9);
+  assert.throws(() => api.parseCityGmlDisplayBytes(bytes, 'vienna-lod21', '2'), /CRS or units/);
+  assert.throws(() => api.parseCityGmlDisplayBytes(bytes, 'unknown', '2'), /unknown CityGML display source/);
+}));

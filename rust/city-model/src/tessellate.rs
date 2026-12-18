@@ -2,9 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::bag::{check_boundary_edges, PlaneBand, SourcePrecision};
+use crate::display::{check_boundary_edges, SourcePrecision};
 use crate::limits::{check, Budget};
-use crate::{CityError, CityMesh};
+use crate::{CityError, CityMesh, DisplayTessellation};
 use ifc_lite_geometry::Profile2D;
 use nalgebra::Point2;
 use serde_json::Value;
@@ -102,7 +102,7 @@ fn quantize_and_validate_triangles(
     axis: usize,
     expected_area: f64,
     base: u32,
-    display_winding: bool,
+    display_grid: Option<SourcePrecision>,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
     let mut local = Vec::with_capacity(points.len() * 3);
     for p in points {
@@ -127,18 +127,21 @@ fn quantize_and_validate_triangles(
         let source = [points[t[0]], points[t[1]], points[t[2]]];
         let cross = triangle_cross(source);
         let facing = dot(cross);
-        if display_winding {
+        if let Some(grid) = display_grid {
             let emitted = [f32_pt(t[0]), f32_pt(t[1]), f32_pt(t[2])];
             let emitted_cross = triangle_cross(emitted);
             // Tessellation is in the dominant projection. A triangle flipping
             // relative to that projection would break the mesh winding.
-            if facing * cross[axis] * n[axis] <= 0.0
+            let winding = grid.projected_winding(source, axes).unwrap_or(0) as f64;
+            if facing * winding * n[axis] <= 0.0
+                || winding * cross[axis] <= 0.0
                 || facing * dot(emitted_cross) <= 0.0
-                || cross[axis] * emitted_cross[axis] <= 0.0
+                || winding * emitted_cross[axis] <= 0.0
             {
-                return Err(CityError::Invalid(
-                    "3DBAG tessellation has a degenerate or flipped triangle".into(),
-                ));
+                return Err(CityError::Invalid(format!(
+                    "{} tessellation has a degenerate or flipped triangle",
+                    grid.label
+                )));
             }
         }
         let ordered = if facing >= 0.0 {
@@ -177,7 +180,7 @@ fn quantize_and_validate_triangles(
 
 pub(crate) struct SurfaceOutput {
     pub index_count: usize,
-    pub accepted_band: Option<PlaneBand>,
+    pub accepted_band: Option<DisplayTessellation>,
 }
 
 /// Tessellate in the dominant plane, retaining the original 3D vertices.
@@ -272,8 +275,9 @@ pub(crate) fn append_surface(
             "tessellation does not cover polygon area".into(),
         ));
     }
-    if accepted_band.is_some() {
-        check_boundary_edges(rings.iter().map(Vec::len), &triangles.indices)?;
+    let display_grid = precision.filter(|_| accepted_band.is_some());
+    if let Some(grid) = display_grid {
+        check_boundary_edges(rings.iter().map(Vec::len), &triangles.indices, grid.label)?;
     }
     budget.output(points.len(), triangles.indices.len())?;
     let frame = origin.unwrap_or(anchor);
@@ -288,7 +292,7 @@ pub(crate) fn append_surface(
         axis,
         expected,
         base,
-        accepted_band.is_some(),
+        display_grid,
     )?;
     *origin = Some(frame);
     mesh.positions.extend(local);

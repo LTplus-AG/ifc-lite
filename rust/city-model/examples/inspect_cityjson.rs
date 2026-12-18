@@ -3,16 +3,24 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Native admission oracle: cargo run -p ifc-lite-city-model --example
-//! inspect_cityjson -- [--3dbag] source.city.json [exact-lod]
-use ifc_lite_city_model::{parse_3dbag_cityjson, parse_citygml, parse_cityjson, ParseOptions};
+//! inspect_cityjson -- [--3dbag|--berlin-lod2|--vienna-lod21] source.city.json [exact-lod]
+use ifc_lite_city_model::{
+    parse_3dbag_cityjson, parse_citygml, parse_citygml_display, parse_cityjson,
+    CityGmlDisplaySource, ParseOptions,
+};
 use std::io::{Read, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let usage = "usage: inspect_cityjson [--3dbag] FILE [LOD]";
+    let usage = "usage: inspect_cityjson [--3dbag|--berlin-lod2|--vienna-lod21] FILE [LOD]";
     let first = args.next().ok_or(usage)?;
+    let citygml_source = match first.as_str() {
+        "--berlin-lod2" => Some(CityGmlDisplaySource::BerlinLod2),
+        "--vienna-lod21" => Some(CityGmlDisplaySource::ViennaLod21),
+        _ => None,
+    };
     let bag = first == "--3dbag";
-    let path = if bag {
+    let path = if bag || citygml_source.is_some() {
         args.next().ok_or(usage)?
     } else {
         first
@@ -29,6 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let xml = bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'<');
     let model = if bag {
         parse_3dbag_cityjson(&bytes, &options)?
+    } else if let Some(source) = citygml_source {
+        parse_citygml_display(&bytes, &options, source)?
     } else if xml {
         parse_citygml(&bytes, &options)?
     } else {

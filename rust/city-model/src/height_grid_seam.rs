@@ -205,6 +205,7 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
             boundary_path: Vec::new(),
             lod: None,
             semantic: Some(json!({"type": "GroundSurface", "seam": true})),
+            display_tessellation: None,
         }],
     };
     Ok(Some(CityModel {

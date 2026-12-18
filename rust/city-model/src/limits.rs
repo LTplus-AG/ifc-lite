@@ -151,14 +151,17 @@ impl<'a> Budget<'a> {
                 }
                 _ => 32,
             };
-            self.metadata_bytes = self.metadata_bytes.saturating_add(size);
-            check(
-                self.metadata_bytes,
-                self.limits.max_output_metadata_bytes,
-                "output metadata bytes",
-            )?;
+            self.output_metadata_bytes(size)?;
         }
         Ok(())
+    }
+    pub fn output_metadata_bytes(&mut self, bytes: usize) -> Result<(), CityError> {
+        self.metadata_bytes = self.metadata_bytes.saturating_add(bytes);
+        check(
+            self.metadata_bytes,
+            self.limits.max_output_metadata_bytes,
+            "output metadata bytes",
+        )
     }
     pub fn output(&mut self, vertices: usize, indices: usize) -> Result<(), CityError> {
         self.vertices = self.vertices.saturating_add(vertices);

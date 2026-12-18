@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::citygml_geometry;
+use crate::display::{mark_display_only, record_display_face, SourcePrecision};
 use crate::limits::{check, Budget};
 use crate::xml_tree::{self, invalid, Node, Tree, GML, XLINK};
 use crate::{CityError, CityFeature, CityMesh, CityModel, Diagnostic, ParseOptions};
@@ -184,6 +185,47 @@ fn unsupported(tree: &Tree, out: &mut CityModel) -> Result<(), CityError> {
 /// resolved by quick-xml; DTDs and remote/entity expansion are refused. Source
 /// coordinates and axis/unit declarations are preserved, never guessed.
 pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError> {
+    parse(bytes, options, None)
+}
+
+/// Provider-attested source profiles for display tessellation on a millimetre grid.
+#[derive(Clone, Copy, Debug)]
+pub enum CityGmlDisplaySource {
+    BerlinLod2,
+    ViennaLod21,
+}
+
+impl CityGmlDisplaySource {
+    fn precision(self, metadata: &Value) -> Result<SourcePrecision, CityError> {
+        let (crs, label) = match self {
+            Self::BerlinLod2 => ("urn:adv:crs:ETRS89_UTM33*DE_DHHN2016_NH", "Berlin LoD2"),
+            Self::ViennaLod21 => ("urn:ogc:def:crs,crs:EPSG::31256", "Vienna LoD2.1"),
+        };
+        let units = &metadata["uomLabels"];
+        if metadata["referenceSystem"] != crs || (!units.is_null() && units != "m m m") {
+            return Err(invalid(
+                "CityGML display source CRS or units do not match the provider profile",
+            ));
+        }
+        Ok(SourcePrecision::new([0.001; 3], label))
+    }
+}
+
+/// Admit a known municipal CityGML source for display. The caller attests
+/// dataset provenance. Quantitative consumers use the strict parser instead.
+pub fn parse_citygml_display(
+    bytes: &[u8],
+    options: &ParseOptions,
+    source: CityGmlDisplaySource,
+) -> Result<CityModel, CityError> {
+    parse(bytes, options, Some(source))
+}
+
+fn parse(
+    bytes: &[u8],
+    options: &ParseOptions,
+    source: Option<CityGmlDisplaySource>,
+) -> Result<CityModel, CityError> {
     let mut budget = Budget::new(&options.limits);
     let tree = xml_tree::read(bytes, options, &mut budget)?;
     let root = &tree.nodes[0];
@@ -202,7 +244,13 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
     } else {
         "2.0"
     };
-    let metadata = coordinates(&tree, &mut budget)?;
+    let mut metadata = coordinates(&tree, &mut budget)?;
+    let precision = source
+        .map(|source| source.precision(&metadata))
+        .transpose()?;
+    if precision.is_some() {
+        mark_display_only(&mut metadata);
+    }
     let mut out = CityModel {
         version: version.into(),
         metadata,
@@ -246,7 +294,15 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
             origin: [0.0; 3],
             mesh: CityMesh::default(),
         };
-        citygml_geometry::mesh(&tree, i, &mut feature, options, &mut budget, &mut out)?;
+        citygml_geometry::mesh(
+            &tree,
+            i,
+            &mut feature,
+            options,
+            precision,
+            &mut budget,
+            &mut out,
+        )?;
         out.features.push(feature);
     }
     let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -257,6 +313,22 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
     }
     for f in &mut out.features {
         f.children = children.remove(&f.id).unwrap_or_default();
+    }
+    // Keep informational markers separate from the omission diagnostic cap.
+    // They are bounded by the surface and output metadata budgets.
+    if precision.is_some() {
+        for feature in &out.features {
+            for part in &feature.mesh.parts {
+                if let Some(band) = &part.display_tessellation {
+                    record_display_face(
+                        &mut out.diagnostics,
+                        &mut budget,
+                        &feature.id,
+                        format!("XML polygon node {}: {band}", part.boundary_path[0]),
+                    )?;
+                }
+            }
+        }
     }
     Ok(out)
 }

@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::bag::{self, SourcePrecision};
+use crate::bag;
+use crate::display::{mark_display_only, record_display_face, SourcePrecision};
 use crate::limits::{check, preflight, Budget};
 use crate::tessellate::append_surface;
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, ParseOptions};
@@ -119,7 +120,7 @@ fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityMod
         ([1.0; 3], [0.0; 3])
     };
     let precision = if is_3dbag {
-        Some(SourcePrecision::from_page(&root, scale)?)
+        Some(bag::page_precision(&root, scale)?)
     } else {
         None
     };
@@ -237,6 +238,7 @@ fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityMod
         out.features.push(feature);
     }
     if is_3dbag {
+        mark_display_only(&mut out.metadata);
         bag::suppress_parent_footprints(objects, &mut out);
     }
     Ok(out)
@@ -290,12 +292,13 @@ fn process_geometry(
         let first_index = mesh.indices.len();
         match append_surface(node, vertices, origin, mesh, budget, precision) {
             Ok(surface) => {
-                if let Some(band) = surface.accepted_band {
-                    out.diagnostics.push(Diagnostic {
-                        code: "surface_quantization_accepted".into(),
-                        object_id: Some(id.into()),
-                        message: format!("Geometry {geometry_index} surface {ordinal}: {band}"),
-                    });
+                if let Some(band) = &surface.accepted_band {
+                    record_display_face(
+                        &mut out.diagnostics,
+                        budget,
+                        id,
+                        format!("Geometry {geometry_index} surface {ordinal}: {band}"),
+                    )?;
                 }
                 mesh.parts.push(CityMeshPart {
                     name: semantic
@@ -310,6 +313,7 @@ fn process_geometry(
                     boundary_path: path,
                     lod: lod(&geometry["lod"]),
                     semantic,
+                    display_tessellation: surface.accepted_band,
                 });
             }
             Err(CityError::Limit(name)) => return Err(CityError::Limit(name)),

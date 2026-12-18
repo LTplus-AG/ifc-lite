@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Removing the source grid allowance while preserving the public decoder makes the municipal roof with a courtyard disappear.",
+  "key": "rust/city-model/src/display.rs",
+  "mutation": "tests/evidence/city-display-grid/disable-grid-band.oracle.patch",
+  "test": "rust/city-model/tests/citygml_display.rs"
+}

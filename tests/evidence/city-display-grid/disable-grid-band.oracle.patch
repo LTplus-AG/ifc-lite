@@ -1,0 +1,11 @@
+--- a/rust/city-model/src/display.rs
++++ b/rust/city-model/src/display.rs
+@@ -79,7 +79,7 @@
+             grid_limit_m: limit,
+         };
+         // Allow a few f64 ulps at projected coordinate magnitudes (including UTM).
+-        if band.plane_band_m <= 3e-9 {
++        if band.plane_band_m <= limit + 3e-9 {
+             Ok(band)
+         } else {
+             Err(CityError::Invalid(format!(

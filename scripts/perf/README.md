@@ -1440,7 +1440,7 @@ parametric-objects PRs that touch ingest get a before and after.
   `fbbcfc46-6e78-4f4c-b798-5321198c0ec8`, `launchMode: "local"`, `fullyCold: true`, `isolation: "process"`, private Xvfb
   `:97`, NVIDIA RTX 4000 Ada `lovelace`, `n=5` per side, `20/20` rows `ok: true`, `0` stalls, `no significant
   difference` across all five scoreboard metrics). The run calibrated the local Linux `frameMs`/`interactiveMs` noise
-  floors (`2.0%` floor / `4.0%` 2x threshold on `tekla-house`; `1.0%` floor / `1.9%` 2x threshold on `ifc-hero`). See
+  floors (`2.01%` floor / `4.02%` 2x threshold on `tekla-house`; `0.96%` floor / `1.92%` 2x threshold on `ifc-hero`). See
   `LTplus-AG/ifcx-param` `docs/milestones/m05-exit.md` and `docs/implementation.md#performance` for the numeric baseline
   and the derived M0.5 targets.
 

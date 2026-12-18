@@ -1,0 +1,103 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fetchTerrain } from './terrain.js';
+
+test('terrain decodes relative Terrarium elevations and wraps tiles across the date line', async (t) => {
+  const requested = new Set<string>();
+  let closed = 0;
+  function stubGlobal(name: string, value: unknown): void {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const path = url.match(/\/terrarium\/(\d+)\/(\d+)\/(\d+)\.png$/);
+    assert.ok(path);
+    assert.ok(!requested.has(url), 'a tile should only be fetched once');
+    requested.add(url);
+    const [zoom, x, y] = path.slice(1).map(Number);
+    assert.ok(x >= 0 && x < 2 ** zoom);
+    const height = 100 + (x < 2 ** (zoom - 1) ? 20 : 0) + (y < 2 ** (zoom - 1) ? 10 : 0);
+    return new Response(String(height));
+  });
+  stubGlobal('createImageBitmap', async (blob: Blob) => ({
+    width: 256,
+    height: 256,
+    heightByte: Number(await blob.text()),
+    close: () => { closed++; },
+  }));
+  stubGlobal('document', {
+    createElement: () => ({
+      getContext: () => {
+        let heightByte = 0;
+        return {
+          drawImage: (bitmap: { heightByte: number }) => { heightByte = bitmap.heightByte; },
+          getImageData: () => {
+            const data = new Uint8ClampedArray(256 * 256 * 4);
+            for (let offset = 0; offset < data.length; offset += 4) {
+              data.set([128, heightByte, 128, 255], offset);
+            }
+            return { data };
+          },
+        };
+      },
+    }),
+  });
+
+  const result = await fetchTerrain(0, 180, undefined, undefined, new AbortController().signal);
+  assert.equal(result.elevation, 120.5);
+  assert.match(result.attribution, /Mapzen/);
+  for (const [grid, radius] of [[result.near, 2000], [result.far, 50_000]] as const) {
+    const center = (grid.size - 1) / 2;
+    assert.equal(center * grid.step, radius);
+    assert.equal(grid.heights.length, grid.size ** 2);
+    assert.equal(grid.heights[center * grid.size + center], 0);
+    assert.equal(grid.heights[0], -20);
+    assert.equal(grid.heights.at(-1), 10);
+  }
+  assert.ok(result.far.step > result.near.step);
+  assert.ok(requested.size <= 128);
+  assert.equal(closed, requested.size);
+});
+
+test('terrain reports missing coverage and honors an already aborted signal', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  await assert.rejects(fetchTerrain(85, 0, 500, 80_000, new AbortController().signal), /latitude limit/);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(fetchTerrain(0, 0, 500, 10_000, controller.signal), { name: 'AbortError' });
+  assert.equal(fetchMock.mock.callCount(), 0);
+  await assert.rejects(fetchTerrain(0, 0, 500, 10_000, new AbortController().signal), /unavailable \(HTTP 404\)/);
+});
+
+test('#13853 preserve a nested courtyard and reject missing ring references', () => {
+  const square = (r: number) => [[-r,-r],[r,-r],[r,r],[-r,r],[-r,-r]].map(([lat,lon]) => ({lat,lon}));
+  const parent = {type:'relation',id:1,tags:{building:'yes',type:'multipolygon'},members:[
+    {type:'way',ref:3,role:'outer',geometry:square(2)}, {type:'relation',ref:2,role:'inner'},
+  ]};
+  const child = {type:'relation',id:2,tags:{type:'multipolygon'},members:[
+    {type:'way',ref:4,role:'outer',geometry:square(1)},
+  ]};
+  const data = JSON.parse(normaliseOsm(JSON.stringify({elements:[parent,child]})));
+  assert.deepEqual(data.elements[0].members[1], {type:'way',ref:4,role:'inner',geometry:square(1)});
+  assert.throws(() => normaliseOsm(JSON.stringify({elements:[parent]})), /nested OSM/);
+});
+
+test('#13853 download requests direct child relations with inline geometry', async (t) => {
+  let query = '';
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    query = url.searchParams.get('data') ?? '';
+    return new Response(null, {status:503});
+  });
+  await assert.rejects(acquire({latitude:0,longitude:0,zone:'UTC',east:[1,0,0],north:[0,0,-1]},
+    {radius:500,terrainRadius:2000,horizonRadius:50000,origin:[0,0,0],excluded:[],overrides:{}},
+    null,new AbortController().signal), /Overpass HTTP 503/);
+  assert.match(query, /\(\._;rel\(r\);\);out geom;/);
+});

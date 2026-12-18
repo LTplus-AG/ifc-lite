@@ -6,7 +6,44 @@
 
 use super::EntityDecoder;
 use crate::error::{Error, Result};
+use crate::limits::MAX_STEP_RETAINED_BYTES;
 use crate::schema_gen::{AttributeValue, DecodedEntity};
+
+/// Conservative retained size of a decoded token tree. String literals may
+/// expand when invalid UTF-8 becomes replacement characters, hence the 3x
+/// charge; STEP escape decoding only shrinks that upper bound.
+fn decoded_retained_bytes(tokens: &[crate::parser::Token<'_>]) -> Option<usize> {
+    fn add_token(token: &crate::parser::Token<'_>, total: &mut usize) -> Option<()> {
+        *total = total.checked_add(std::mem::size_of::<AttributeValue>())?;
+        let bytes = match token {
+            crate::parser::Token::String(raw) => raw.len().checked_mul(3)?,
+            crate::parser::Token::Binary(raw)
+            | crate::parser::Token::Enum(raw)
+            | crate::parser::Token::UnrepresentableReal(raw) => raw.len(),
+            crate::parser::Token::TypedValue(name, args) => {
+                for arg in args {
+                    add_token(arg, total)?;
+                }
+                name.len()
+            }
+            crate::parser::Token::List(items) => {
+                for item in items {
+                    add_token(item, total)?;
+                }
+                0
+            }
+            _ => 0,
+        };
+        *total = total.checked_add(bytes)?;
+        Some(())
+    }
+
+    let mut total = 0;
+    for token in tokens {
+        add_token(token, &mut total)?;
+    }
+    Some(total)
+}
 
 impl EntityDecoder<'_> {
     /// Convert a parsed record's tokens and apply input admission (#7678):
@@ -23,11 +60,30 @@ impl EntityDecoder<'_> {
     pub(super) fn admit(
         &self, id: u32, ifc_type: crate::IfcType, tokens: &[crate::parser::Token<'_>],
     ) -> Result<(DecodedEntity, bool)> {
+        let retained = decoded_retained_bytes(tokens).ok_or_else(|| {
+            Error::parse(0, format!("Entity #{id} decoded allocation size overflowed"))
+        })?;
+        if retained > MAX_STEP_RETAINED_BYTES {
+            return Err(Error::parse(
+                0,
+                format!(
+                    "Entity #{id} needs {retained} decoded bytes; maximum is {MAX_STEP_RETAINED_BYTES}"
+                ),
+            ));
+        }
+
         let mut unrepresentable = false;
-        let attributes = tokens
-            .iter()
-            .map(|token| AttributeValue::from_token_noting(token, &mut unrepresentable))
-            .collect();
+        let mut attributes = Vec::new();
+        attributes.try_reserve_exact(tokens.len()).map_err(|_| {
+            Error::parse(0, format!("Entity #{id} attribute allocation failed"))
+        })?;
+        for token in tokens {
+            attributes.push(
+                AttributeValue::try_from_token_noting(token, &mut unrepresentable).map_err(|_| {
+                    Error::parse(0, format!("Entity #{id} nested attribute allocation failed"))
+                })?,
+            );
+        }
         if unrepresentable
             && self.strict_reals
             && !ifc_type.is_subtype_of(crate::IfcType::IfcObjectDefinition)

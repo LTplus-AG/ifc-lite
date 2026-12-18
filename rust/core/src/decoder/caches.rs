@@ -42,7 +42,30 @@ impl EntityDecoder<'_> {
         Ok(match tokens.get(attribute) {
             Some(
                 token @ (crate::parser::Token::String(_) | crate::parser::Token::TypedValue(..)),
-            ) => crate::AttributeValue::from_token(token).as_string().map(str::to_owned),
+            ) => {
+                let mut unrepresentable = false;
+                let value = crate::AttributeValue::try_from_token_noting(token, &mut unrepresentable)
+                    .map_err(|_| {
+                        crate::Error::parse(
+                            0,
+                            format!("Entity #{parsed_id} transient string allocation failed"),
+                        )
+                    })?;
+                match value.as_string() {
+                    Some(text) => {
+                        let mut owned = String::new();
+                        owned.try_reserve_exact(text.len()).map_err(|_| {
+                            crate::Error::parse(
+                                0,
+                                format!("Entity #{parsed_id} transient string allocation failed"),
+                            )
+                        })?;
+                        owned.push_str(text);
+                        Some(owned)
+                    }
+                    None => None,
+                }
+            }
             _ => None,
         })
     }

@@ -5,6 +5,12 @@
 import { describe, it, expect } from 'vitest';
 import { EntityExtractor } from './entity-extractor.js';
 import type { EntityRef } from './types.js';
+import {
+  MAX_STEP_RECORD_BYTES,
+  MAX_STEP_TOP_LEVEL_TOKENS,
+  StepRecordLimitError,
+  walkTopLevelItems,
+} from './step-record-budget.js';
 
 /** Build an EntityExtractor over a single STEP record and extract it. */
 function extract(record: string) {
@@ -45,6 +51,7 @@ describe('EntityExtractor typed-value unwrapping', () => {
 });
 
 describe('EntityExtractor record boundary', () => {
+  // Regression for security finding acf_fb5ce02d597cc5625b0d0e7df358a582.
   it('ignores closing parentheses in trailing STEP comments', () => {
     const ent = extract("#1=IFCPROPERTYSINGLEVALUE('Head',$,(#2))/* ) */;");
     expect(ent?.attributes).toEqual(['Head', null, [2]]);
@@ -53,6 +60,33 @@ describe('EntityExtractor record boundary', () => {
   it('ignores structural characters in strings and nested comments', () => {
     const ent = extract("#1=IFCPROPERTYSINGLEVALUE(') /* text',/* ) */(#2),'Tail')/* ) */;");
     expect(ent?.attributes).toEqual([') /* text', [2], 'Tail']);
+  });
+
+  it('refuses excessive top-level width while preserving the boundary record', () => {
+    const atLimit = extract(`#1=IFCPROPERTYSINGLEVALUE(${Array(MAX_STEP_TOP_LEVEL_TOKENS).fill('$').join(',')});`);
+    expect(atLimit?.attributes).toHaveLength(MAX_STEP_TOP_LEVEL_TOKENS);
+    const overLimit = extract(`#1=IFCPROPERTYSINGLEVALUE(${Array(MAX_STEP_TOP_LEVEL_TOKENS + 1).fill('$').join(',')});`);
+    expect(overLimit).toBeNull();
+  });
+
+  it('checks list width before visiting the over-limit token', () => {
+    const visited: string[] = [];
+    expect(() => walkTopLevelItems('$,$,$', 2, (item) => visited.push(item)))
+      .toThrow(StepRecordLimitError);
+    expect(visited).toEqual(['$', '$']);
+  });
+
+  it('refuses an oversized indexed span before source decoding', () => {
+    const record = `#1=IFCPROPERTYSINGLEVALUE('safe');`;
+    const bytes = new TextEncoder().encode(record);
+    const oversized: EntityRef = {
+      expressId: 1,
+      type: 'IFCPROPERTYSINGLEVALUE',
+      byteOffset: 0,
+      byteLength: MAX_STEP_RECORD_BYTES + 1,
+      lineNumber: 1,
+    };
+    expect(new EntityExtractor(bytes).extractEntity(oversized)).toBeNull();
   });
 });
 

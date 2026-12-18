@@ -10,6 +10,7 @@
 //! inside its module-size ratchet budget.
 
 use super::*;
+use crate::limits::MAX_STEP_TOP_LEVEL_TOKENS;
 
 /// Table-driven basic token parsing: (parser, input, expected token).
 #[test]
@@ -34,6 +35,7 @@ fn test_basic_tokens() {
         (enum_value, b".TRUE.", Token::Enum(b"TRUE")),
         (enum_value, b".FALSE.", Token::Enum(b"FALSE")),
         (enum_value, b".ELEMENT.", Token::Enum(b"ELEMENT")),
+        (enum_value, b".5.", Token::Enum(b"5")),
     ];
     for (parse, input, expected) in cases {
         assert_eq!(
@@ -92,6 +94,34 @@ fn test_parse_entity() {
     assert_eq!(id, 123);
     assert_eq!(ifc_type, IfcType::IfcWall);
     assert_eq!(args.len(), 8);
+}
+
+#[test]
+fn numeric_enum_keeps_enum_precedence_over_dot_real() {
+    let (_, _, args) = parse_entity("#1=IFCX(.5.);").unwrap();
+    assert_eq!(args, vec![Token::Enum(b"5")]);
+}
+
+/// A product-shaped record cannot turn millions of top-level commas into an
+/// attacker-sized token vector before schema arity is considered.
+/// Regression for security finding acf_fb5ce02d597cc5625b0d0e7df358a582.
+#[test]
+fn step_record_top_level_width_is_bounded() {
+    let at_limit = format!("#1=IFCWALL({});", vec!["$"; MAX_STEP_TOP_LEVEL_TOKENS].join(","));
+    assert_eq!(parse_entity(&at_limit).unwrap().2.len(), MAX_STEP_TOP_LEVEL_TOKENS);
+
+    let over_limit = format!("#1=IFCWALL({});", vec!["$"; MAX_STEP_TOP_LEVEL_TOKENS + 1].join(","));
+    assert!(parse_entity(&over_limit).is_err());
+}
+
+/// The bounded collector refuses the next sibling before parsing or pushing
+/// it. A small injected width exercises the same production helper without a
+/// giant test allocation.
+/// Regression for security finding acf_fb5ce02d597cc5625b0d0e7df358a582.
+#[test]
+fn step_list_width_is_checked_before_next_token() {
+    let mut budget = TokenBudget::default();
+    assert!(collections::token_list_at_depth(b"$,$,$)", 0, 2, &mut budget).is_err());
 }
 
 #[test]

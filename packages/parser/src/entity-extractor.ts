@@ -7,13 +7,20 @@
  */
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
-import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeIfcString } from '@ifc-lite/encoding';
 import { isIndexableExpressId } from './express-id.js';
 import { entityParameters } from './step-entity-parameters.js';
-import { StepTextScan } from './step-lexing.js';
 import { STEP_TRIVIA } from './step-trivia.js';
 import type { IfcAttributeValue, IfcEntity, EntityRef } from './types.js';
 import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
+import {
+  MAX_STEP_LIST_ITEMS,
+  MAX_STEP_RECORD_BYTES,
+  MAX_STEP_TOP_LEVEL_TOKENS,
+  StepRecordBudget,
+  StepRecordLimitError,
+  walkTopLevelItems,
+} from './step-record-budget.js';
 
 export type { IfcEntity };
 
@@ -79,6 +86,7 @@ export class EntityExtractor {
    * Extract full entity data from a reference
    */
   extractEntity(ref: EntityRef): IfcEntity | null {
+    if (ref.byteLength > MAX_STEP_RECORD_BYTES) return null;
     try {
       const entityText = this.source.decodeUtf8(
         ref.byteOffset,
@@ -114,7 +122,8 @@ export class EntityExtractor {
       if (paramsText === undefined) return null;
 
       // Parse attributes (simplified - handles basic types)
-      const { attributes, enumAttrIndices } = this.parseAttributes(paramsText);
+      const budget = new StepRecordBudget();
+      const { attributes, enumAttrIndices } = this.parseAttributes(paramsText, budget);
 
       const entity: IfcEntity = {
         expressId,
@@ -141,41 +150,67 @@ export class EntityExtractor {
    * escaped strings, typed values and nested aggregates. */
   extractAttribute(ref: EntityRef, index: number): unknown {
     if (!Number.isInteger(index) || index < 0) return undefined;
-    const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
-    const match = text.match(ENTITY_RECORD_RE);
-    if (!match || !isIndexableExpressId(Number(match[1]))) return undefined;
-    const params = entityParameters(text, match[0].length);
-    if (params === undefined) return undefined;
-    const tokens = splitTopLevelItems(params, index + 1);
-    const token = tokens[index];
-    if (token === undefined || (!token && index === tokens.length - 1)) return undefined;
-    return this.parseAttributeValue(token);
+    if (ref.byteLength > MAX_STEP_RECORD_BYTES) return undefined;
+    try {
+      const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
+      const match = text.match(ENTITY_RECORD_RE);
+      if (!match || !isIndexableExpressId(Number(match[1]))) return undefined;
+      const params = entityParameters(text, match[0].length);
+      if (params === undefined) return undefined;
+      let token: string | undefined;
+      let tokenIsFinal = false;
+      walkTopLevelItems(params, MAX_STEP_TOP_LEVEL_TOKENS, (item, itemIndex, isFinal) => {
+        if (itemIndex === index) {
+          token = item;
+          tokenIsFinal = isFinal;
+        }
+      }, index);
+      if (token === undefined || (!token && tokenIsFinal)) return undefined;
+      return this.parseAttributeValue(token, 0, new StepRecordBudget());
+    } catch (error) {
+      if (error instanceof StepRecordLimitError) return undefined;
+      throw error;
+    }
   }
 
-  private parseAttributes(paramsText: string): {
+  private parseAttributes(paramsText: string, budget: StepRecordBudget): {
     attributes: IfcAttributeValue[];
     enumAttrIndices?: number[];
   } {
     if (!paramsText.trim()) return { attributes: [] };
 
     const attributes: IfcAttributeValue[] = [];
+    budget.retainArray();
     // Indices of top-level attributes whose source token was a bare enum
     // (`.USERDEFINED.`). Lazily allocated — undefined when the entity has none.
     // Kind is decided on the RAW token, before parseAttributeValue strips
     // quotes, so `'.USERDEFINED.'` (a genuine string) is never flagged (#1799).
     let enumAttrIndices: number[] | undefined;
-    const tokens = splitTopLevelItems(paramsText);
-    tokens.forEach((token, index) => {
+    walkTopLevelItems(paramsText, MAX_STEP_TOP_LEVEL_TOKENS, (token, _index, isFinal) => {
       // A trailing empty token is not an attribute; an empty slot (`,,`) is.
-      if (!token && index === tokens.length - 1) return;
-      if (isBareEnumToken(token)) (enumAttrIndices ??= []).push(attributes.length);
-      attributes.push(this.parseAttributeValue(token));
+      if (!token && isFinal) return;
+      if (isBareEnumToken(token)) {
+        if (!enumAttrIndices) {
+          enumAttrIndices = [];
+          budget.retainArray();
+        }
+        budget.retainArrayItem();
+        enumAttrIndices.push(attributes.length);
+      }
+      budget.retainArrayItem();
+      const attribute = this.parseAttributeValue(token, 0, budget);
+      attributes.push(attribute);
     });
 
     return { attributes, enumAttrIndices };
   }
 
-  private parseAttributeValue(value: string, depth: number = 0): IfcAttributeValue {
+  private parseAttributeValue(
+    value: string,
+    depth: number,
+    budget: StepRecordBudget,
+  ): IfcAttributeValue {
+    budget.consumeToken();
     // Guard against deeply nested structures (potential DoS vector)
     if (depth > MAX_PARSE_DEPTH) {
       log.warn('Maximum parse depth exceeded - truncating nested structure', {
@@ -208,20 +243,30 @@ export class EntityExtractor {
       const typeName = typedValueMatch[1];
       const innerValue = typedValueMatch[2].trim();
       // Return as array [typeName, parsedValue] to match Rust structure
-      return [typeName, this.parseAttributeValue(innerValue, depth + 1)];
+      budget.retainString(typeName);
+      budget.retainArray(2);
+      const parsed = this.parseAttributeValue(innerValue, depth + 1, budget);
+      return [typeName, parsed];
     }
 
     // List/Array: (#123) or (#123, #456) or ()
     if (value.startsWith('(') && value.endsWith(')')) {
       const listContent = value.slice(1, -1).trim();
       if (!listContent) {
+        budget.retainArray();
         return []; // Empty list
       }
 
       // Parse list items (comma-separated); an empty item is skipped.
-      return splitTopLevelItems(listContent)
-        .filter((item) => item)
-        .map((item) => this.parseAttributeValue(item, depth + 1));
+      const items: IfcAttributeValue[] = [];
+      budget.retainArray();
+      walkTopLevelItems(listContent, MAX_STEP_LIST_ITEMS, (item) => {
+        if (!item) return;
+        budget.retainArrayItem();
+        const parsed = this.parseAttributeValue(item, depth + 1, budget);
+        items.push(parsed);
+      });
+      return items;
     }
 
     // Reference: #123
@@ -236,6 +281,9 @@ export class EntityExtractor {
 
     // String: 'text'
     if (value.startsWith("'") && value.endsWith("'")) {
+      // Charge the raw UTF-16 size before replacement/escape decoding. Those
+      // transforms do not produce more code units than their source token.
+      budget.retainString(value);
       // STEP uses doubled quotes ('') for escaping, not backslash
       const raw = value.slice(1, -1).replace(/''/g, "'");
       // Decode IFC STEP encoded characters (\X2\00FC\X0\ -> ü, etc.)
@@ -293,49 +341,7 @@ export class EntityExtractor {
 
     // Enumeration, non-finite numeric literal, malformed numeric literal, or
     // other identifier: the raw token.
+    budget.retainString(value);
     return value;
   }
-}
-
-/**
- * The trimmed top-level items of STEP parameter text, split at commas outside
- * parentheses, string literals and comments; the last item is returned even
- * when empty. A literal ends by the one shared rule, `stepStringLiteralEnd`:
- * `''` and a `\S\` PAGE operand are text, so `'Para \S\' 5'` is one value
- * (#7589). Comments use the `StepTextScan` rule source-header.ts shares, so a
- * comment's `,`, `'`, `(` or `)` is not structure: `#1=IFCWALL('a', /* b, c *\/ $)`
- * is one attribute pair (#3673's follow-up). A comment collapses to one space,
- * so tokens it sits between (`5/* c *\/6`) are not spliced into one. An
- * unterminated literal runs to the end of the text.
- */
-function splitTopLevelItems(text: string, lastIndex = Infinity): string[] {
-  const items: string[] = [];
-  const scan = new StepTextScan(text);
-  let depth = 0;
-  let current = '';
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === "'") {
-      const close = stepStringLiteralEnd(text, i);
-      const skipped = close < 0 ? text.length : close;
-      current += text.slice(i, skipped);
-      i = skipped - 1;
-      continue;
-    }
-    const comment = char === '/' ? scan.skipLexicalAt(i) : -1;
-    if (comment > i) {
-      current += ' ';
-      i = comment - 1;
-    } else if (char === ',' && depth === 0) {
-      items.push(current.trim());
-      if (items.length > lastIndex) return items;
-      current = '';
-    } else {
-      if (char === '(') depth++;
-      else if (char === ')') depth--;
-      current += char;
-    }
-  }
-  items.push(current.trim());
-  return items;
 }

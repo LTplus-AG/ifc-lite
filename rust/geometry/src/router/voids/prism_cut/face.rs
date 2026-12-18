@@ -56,7 +56,8 @@ pub(super) fn cached_crossing(cache: &mut CrossCache, f: u16, m: V3, c: f64, a: 
     // Fold `-0.0` onto `+0.0` for the key: the same geometric vertex stored
     // as `-0.0` by one soup triangle and `+0.0` by its neighbour must hit the
     // same entry in the same canonical order (raw `-0.0` bits sort last).
-    let key_bits = |p: V3| bits(p.map(|x| if x == 0.0 { 0.0 } else { x }));
+    // `x + 0.0` is the identity except `-0.0 + 0.0 == +0.0` (branch-free).
+    let key_bits = |p: V3| bits([p[0] + 0.0, p[1] + 0.0, p[2] + 0.0]);
     let (ka, kb) = (key_bits(a), key_bits(b));
     let (first, second, key) = if ka <= kb {
         (a, b, (ka, kb, f))

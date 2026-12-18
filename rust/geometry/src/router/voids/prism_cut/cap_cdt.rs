@@ -337,17 +337,16 @@ impl PointPool {
         }
     }
     pub(super) fn intern(&mut self, q: V2, p3: V3, n: V3) -> usize {
-        // `as i64` saturates far coordinates to i64::MIN/MAX; the neighbour
-        // offset must not overflow there (a panic in debug, a wrap to the
-        // opposite end of the grid in release).
+        // `as i64` saturates far coordinates to i64::MIN/MAX, where `cx + dx`
+        // overflows (a debug panic). Wrap instead: a bucket is only a
+        // candidate filter and the exact distance test below decides, so a
+        // neighbour wrapped to the opposite grid end can never merge. This
+        // is also the code release builds already ran (no overflow checks).
         let cell = |x: f64| (x / (self.eps * 4.0)).floor() as i64;
         let (cx, cy) = (cell(q[0]), cell(q[1]));
         for dx in -1i64..=1 {
             for dy in -1i64..=1 {
-                let (Some(nx), Some(ny)) = (cx.checked_add(dx), cy.checked_add(dy)) else {
-                    continue;
-                };
-                if let Some(ids) = self.buckets.get(&(nx, ny)) {
+                if let Some(ids) = self.buckets.get(&(cx.wrapping_add(dx), cy.wrapping_add(dy))) {
                     for &i in ids {
                         let d0 = self.pts2[i].x - q[0];
                         let d1 = self.pts2[i].y - q[1];

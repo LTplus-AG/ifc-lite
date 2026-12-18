@@ -153,6 +153,10 @@ pub(super) fn prepare_prism(op: &CutterKind, host: &Mesh) -> Option<PrismFrame> 
     }
 }
 
+/// Largest host-local coordinate magnitude (9e12 m) whose 1 µm weld key
+/// stays well inside `i64` (saturation starts near 9.22e12 m).
+const MAX_WELD_COORD: f64 = 9.0e12;
+
 /// Detect the reconciled cutter's prism from host-local vertices, signed
 /// volume and welded cap-boundary topology. Invalid coordinates/indices
 /// keep the existing exact-kernel fallback.
@@ -171,7 +175,9 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
             c[1] as f64 + o[1] - origin[1],
             c[2] as f64 + o[2] - origin[2],
         ];
-        if p.iter().any(|x| !x.is_finite()) {
+        // Also refuses coordinates whose µm weld key below would saturate
+        // `i64` and collapse distinct vertices (|x| / 1e-6 near 2^63).
+        if p.iter().any(|x| !(x.abs() < MAX_WELD_COORD)) {
             return None;
         }
         raw.push(p);
@@ -188,21 +194,15 @@ fn detect_mesh_prism_in_host_frame(m: &Mesh, origin: V3) -> Option<PrismFrame> {
         let (a, b, c) = (raw[t[0] as usize], raw[t[1] as usize], raw[t[2] as usize]);
         vol6 += dot(sub(a, r), cross(sub(b, r), sub(c, r)));
     }
-    // Weld by position for exact edge stitching of the cap boundary. A
-    // coordinate past the i64 µm grid would saturate and collapse distinct
-    // vertices onto one key: leave such a cutter to the exact kernel.
+    // Weld by position for exact edge stitching of the cap boundary
+    // (coordinates are bounded by `MAX_WELD_COORD`, so the key cannot
+    // saturate).
     let mut wverts: Vec<V3> = Vec::new();
     let mut wmap: FxHashMap<(i64, i64, i64), usize> = FxHashMap::default();
-    let q = |x: f64| {
-        let k = (x / 1.0e-6).round();
-        (k.abs() < i64::MAX as f64).then_some(k as i64)
-    };
+    let q = |x: f64| (x / 1.0e-6).round() as i64;
     let mut idx_of = vec![0usize; raw.len()];
     for (i, p) in raw.iter().enumerate() {
-        let (Some(kx), Some(ky), Some(kz)) = (q(p[0]), q(p[1]), q(p[2])) else {
-            return None;
-        };
-        let key = (kx, ky, kz);
+        let key = (q(p[0]), q(p[1]), q(p[2]));
         let id = *wmap.entry(key).or_insert_with(|| {
             wverts.push(*p);
             wverts.len() - 1

@@ -57,7 +57,9 @@ export interface UseLocationMapInstanceParams {
   lengthUnitScale: number;
   latLon: LatLon | null;
   locationKind: 'origin' | 'geometry' | null;
+  pickingOrigin: boolean;
   handleMapClick: (e: { lngLat: { lat: number; lng: number } }) => void;
+  onMapCreated: (library: typeof import('maplibre-gl')) => void;
 }
 
 export function useLocationMapInstance({
@@ -69,7 +71,9 @@ export function useLocationMapInstance({
   lengthUnitScale,
   latLon,
   locationKind,
+  pickingOrigin,
   handleMapClick,
+  onMapCreated,
 }: UseLocationMapInstanceParams) {
   const containerRef = useRef<HTMLDivElement>(null);
   const markerRef = useRef<InstanceType<typeof import('maplibre-gl').Marker> | null>(null);
@@ -163,19 +167,21 @@ export function useLocationMapInstance({
     return () => { cancelled = true; };
   }, [mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
 
-  const mapReady = useLocationMapReady(!!latLon && !mapUnavailable);
+  const mapReady = useLocationMapReady((!!latLon || pickingOrigin) && !mapUnavailable);
   useEffect(() => {
-    if (!mapReady || !latLon || !containerRef.current) return;
+    if (!mapReady || (!latLon && !pickingOrigin) || !containerRef.current) return;
     if (mapUnavailable) return;
 
     let cancelled = false;
 
     loadMaplibre().then(maplibregl => {
       if (cancelled || !containerRef.current) return;
+      const center: [number, number] = latLon ? [latLon.lon, latLon.lat] : [0, 20];
+      const zoom = latLon ? 15 : 0;
 
       // If map already exists, just fly to new position
       if (mapRef.current) {
-        mapRef.current.flyTo({ center: [latLon.lon, latLon.lat], zoom: 15, duration: 1200 });
+        mapRef.current.flyTo({ center, zoom, duration: 1200 });
         markerRef.current = updateOriginMarker(maplibregl, mapRef.current, markerRef.current, latLon, locationKind === 'origin');
         return;
       }
@@ -207,8 +213,8 @@ export function useLocationMapInstance({
       const built = constructMap(maplibregl, {
         container,
         style: basemapStyleUrl(appliedDarkRef.current),
-        center: [latLon.lon, latLon.lat],
-        zoom: 15,
+        center,
+        zoom,
         attributionControl: false,
         interactive: true,
       });
@@ -275,11 +281,14 @@ export function useLocationMapInstance({
 
         mapRef.current = map;
         markerRef.current = marker;
+        onMapCreated(maplibregl);
       } catch (err) {
         // Built but not yet in `mapRef`, so the unmount cleanup cannot reach it.
         // Counted first and released like a failed construction, then the
         // backstop degrades and reports (#13713).
         recordMapConstructionFailure();
+        mapRef.current = null;
+        markerRef.current = null;
         releaseFailedMap(map, container);
         purgeMapContainer(container);
         throw err;
@@ -306,7 +315,7 @@ export function useLocationMapInstance({
     return () => {
       cancelled = true;
     };
-  }, [mapReady, latLon, locationKind, handleMapClick, mapUnavailable, degradeMap, mapRef]);
+  }, [mapReady, latLon, locationKind, pickingOrigin, handleMapClick, onMapCreated, mapUnavailable, degradeMap, mapRef]);
 
   // Add/update the footprint when it or the style changes, and repaint it when the theme
   // changes the container ink without a style reload.

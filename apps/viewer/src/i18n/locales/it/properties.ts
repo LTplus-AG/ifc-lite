@@ -279,6 +279,8 @@ export const propertiesIt = {
   "properties.locationMap.mapLoadFailed": "Impossibile caricare il componente mappa. Controlla la connessione e ricarica la pagina.",
   "properties.locationMap.graphicsUnavailable": "Il browser non ha potuto fornire la grafica per la mappa. Coordinate, ricerca e link sotto continuano a funzionare; ricaricare la pagina potrebbe ripristinarla.",
   "properties.locationMap.clickToPlacePin": "Fai clic sulla mappa per impostare l'origine",
+  "properties.locationMap.pickNewOrigin": "Cerca un luogo o fai clic sulla mappa per impostare l’origine del modello.",
+  "properties.locationMap.pickProjectionFailed": "Impossibile convertire questo luogo nel sistema di riferimento selezionato. Scegli un altro luogo o modifica le coordinate.",
   "properties.locationMap.newPosition": "Nuova origine",
   "properties.locationMap.removePinTooltip": "Rimuovi indicatore",
   "properties.locationMap.latLon": "Lat/Lon dell'origine",

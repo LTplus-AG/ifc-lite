@@ -253,6 +253,8 @@ export const propertiesFr = {
   "properties.locationMap.mapLoadFailed": "Impossible de charger le composant cartographique. Vérifiez votre connexion et rechargez la page.",
   "properties.locationMap.graphicsUnavailable": "Votre navigateur n’a pas pu fournir l’affichage graphique de la carte. Les coordonnées, la recherche et les liens ci-dessous fonctionnent toujours ; recharger la page peut rétablir la carte.",
   "properties.locationMap.clickToPlacePin": "Cliquer sur la carte pour définir l’origine",
+  "properties.locationMap.pickNewOrigin": "Recherchez un lieu ou cliquez sur la carte pour définir l’origine du modèle.",
+  "properties.locationMap.pickProjectionFailed": "Impossible de convertir ce lieu dans le système de coordonnées sélectionné. Choisissez un autre lieu ou modifiez les coordonnées.",
   "properties.locationMap.newPosition": "Nouvelle origine",
   "properties.locationMap.removePinTooltip": "Retirer le repère",
   "properties.locationMap.latLon": "Lat./long. de l’origine",

@@ -1,0 +1,79 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import { afterEach, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { IfcParser } from '@ifc-lite/parser';
+import { readFile } from 'node:fs/promises';
+import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { useViewerStore } from '@/store';
+import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
+import { GeoreferencingPanel } from './GeoreferencingPanel';
+
+const initial = useViewerStore.getState();
+afterEach(async () => {
+  cleanup();
+  resetMapWebglSupportForTests();
+  useViewerStore.setState(initial, true);
+  await settle();
+});
+
+const button = (label: string) => [...document.body.querySelectorAll('button')].find(b => b.textContent?.startsWith(label));
+async function choose(label: string) {
+  await waitFor(() => !!button(label), label);
+  const target = button(label);
+  assert.ok(target);
+  click(target);
+}
+
+async function open() {
+  markMapWebglUnsupported('probe_no_context');
+  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
+  const data = await new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }),
+    editEnabled: false, workspaceMode: 'view', georefMutations: new Map(),
+  });
+  const ui = render(<GeoreferencingPanel georef={null} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
+  await choose('Add Georeferencing');
+  return ui;
+}
+
+it('#14151 previews Paris in View, then saves a complete projected position in one undo step', async () => {
+  const ui = await open();
+  await choose('Paris');
+  await waitFor(() => !!button('Place at Paris'), 'Paris preview');
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
+  assert.equal(useViewerStore.getState().workspaceMode, 'view');
+  await choose('Place at Paris');
+  await settle();
+  const state = useViewerStore.getState();
+  const placement = state.georefMutations.get('m');
+  assert.equal(placement?.projectedCRS?.name, 'EPSG:2154');
+  assert.equal(placement?.projectedCRS?.verticalDatum, 'EPSG:5720');
+  assert.equal(placement?.mapConversion?.scale, 0.001);
+  assert.ok(Math.abs((placement?.mapConversion?.eastings ?? 0) - 648237) < 20);
+  assert.ok(Math.abs((placement?.mapConversion?.northings ?? 0) - 6862272) < 20);
+  assert.match(ui.textContent ?? '', /EPSG:2154/);
+  act(() => state.undo('m'));
+  await settle();
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
+  assert.ok(button('Add Georeferencing'));
+});
+
+it('#14151 CRS selection opens a cancellable map and exact placement without writing zeros', async () => {
+  const ui = await open();
+  const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input');
+  assert.ok(input);
+  type(input, '32618');
+  await choose('32618');
+  await waitFor(() => !!ui.querySelector('input[name="easting"]'), 'exact placement alongside map search');
+  assert.ok(ui.querySelector('input[placeholder]'));
+  await choose('Cancel');
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
+  assert.ok(button('Add Georeferencing'));
+});

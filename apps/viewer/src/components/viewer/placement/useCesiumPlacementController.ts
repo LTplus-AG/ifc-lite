@@ -23,6 +23,7 @@ import { useTranslation } from '@/i18n';
 import { getMapUnitScale, metersToMapUnits } from '@/lib/geo/cesium-placement';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { useViewerStore, type CesiumPlacementDraft } from '@/store';
+import { canMutate } from '@/store/mutation-permission';
 import { axisAngleDegrees, axisFromAngleDegrees, normalizeDegrees, round2 } from './cesium-placement-math';
 
 export interface CesiumPlacementControllerProps {
@@ -120,7 +121,7 @@ export function useCesiumPlacementController({
   }, [baseMapConversion, beginDraft, canEdit, modelId]);
 
   const handleApply = useCallback(() => {
-    if (!canEdit || !dirty) return;
+    if (!canEdit || !dirty || !canMutate(useViewerStore.getState(), modelId)) return;
     setGeorefFields(modelId, 'mapConversion', [
       { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings },
       { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings },

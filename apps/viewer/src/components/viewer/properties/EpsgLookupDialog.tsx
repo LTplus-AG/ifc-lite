@@ -10,6 +10,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { CityCoverage, type CityCoverageLocation } from './CityCoverage';
 import { Search, Globe } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { searchViewerEpsg } from './epsg-search';
@@ -35,8 +36,9 @@ export type { EpsgResult } from './epsg-lookup-results';
 interface EpsgLookupDialogProps {
   onSelect: (result: EpsgResult) => void;
   children?: React.ReactNode;
+  onCity?: (city: CityCoverageLocation) => void;
 }
-export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) {
+export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialogProps) {
   const focusSearch = useCallback((node: HTMLInputElement | null) => { node?.focus(); }, []);
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -103,6 +105,7 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
     abortRef.current = null;
     setLoading(false);
     setErrorKey(null);
+    setResults([]);
     setQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => search(value), 250);
@@ -160,21 +163,21 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-sm gap-0 p-0 overflow-hidden" hideCloseButton>
+      <DialogContent className="max-w-md max-h-[85dvh] gap-0 p-0 overflow-y-auto">
         <DialogHeader className="px-4 pt-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-sm">
             <Globe className="h-4 w-4 text-muted-foreground" />
-            {t('properties.epsgLookup.title')}
+            {t(onCity ? 'properties.georef.placeModel' : 'properties.epsgLookup.title')}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            {t('properties.epsgLookup.description')}
+            {t(onCity ? 'properties.georef.placeHelp' : 'properties.epsgLookup.description')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="px-4 pb-3">
           <Input
             ref={focusSearch}
-            placeholder={t('properties.epsgLookup.searchPlaceholder')} aria-label={t('properties.epsgLookup.searchInputLabel')}
+            placeholder={t(onCity ? 'properties.georef.searchCity' : 'properties.epsgLookup.searchPlaceholder')} aria-label={t('properties.epsgLookup.searchInputLabel')}
             value={query}
             onChange={handleInputChange}
             leftIcon={loading ? <Spinner size="sm" /> : <Search className="h-3.5 w-3.5" />}
@@ -182,6 +185,11 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
           />
         </div>
 
+        {onCity && (
+          <div className="px-4 has-[ul]:pb-3">
+            <CityCoverage query={query} onPick={city => { onCity(city); setOpen(false); resetSearchState(); }} />
+          </div>
+        )}
         <EpsgLookupError errorKey={errorKey} />
 
         {results.length > 0 && (

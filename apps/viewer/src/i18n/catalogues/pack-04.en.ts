@@ -8,11 +8,14 @@ export const pack04En = {
   // CesiumPlacementGizmo / GeoreferenceTab
   'cesiumGeo.placement.requiresProjectedCrs': 'Moving georeferencing requires a projected CRS. Geographic coordinates use angles, not metres.',
   'cesiumGeo.placement.headerTitle': 'Move Georef',
+  'cesiumGeo.placement.visualAdjustment': 'Adjust placement in 3D',
+  'cesiumGeo.placement.openFailed': 'Could not open placement editing. Try again.',
   'cesiumGeo.placement.dragPlaneTitle': 'Drag to move Eastings/Northings',
   'cesiumGeo.placement.dragHeightTitle': 'Drag to change OrthogonalHeight',
   'cesiumGeo.placement.dragXYLabel': 'DRAG XY',
   'cesiumGeo.placement.dragPlaneAriaLabel': 'Drag Eastings and Northings',
   'cesiumGeo.placement.dragHeightAriaLabel': 'Drag OrthogonalHeight',
+  'cesiumGeo.placement.dragRotationAriaLabel': 'Drag to rotate the model',
   'cesiumGeo.placement.deltaELabel': 'Delta E',
   'cesiumGeo.placement.deltaNLabel': 'Delta N',
   'cesiumGeo.placement.deltaZLabel': 'Delta Z',
@@ -20,7 +23,7 @@ export const pack04En = {
   'cesiumGeo.placement.xAxisAngleLabel': 'XAxis angle',
   'cesiumGeo.placement.mapAbsoluteWarning':
     "This model's geometry already sits at its declared map anchor. Small XY drags inside ~10 km of the anchor have no visible effect (the guard keeps neutralising it) — use the map-pick tool to relocate it in one step instead.",
-  'cesiumGeo.placement.dragHint': 'Drag the pad on the model to move Eastings/Northings. Drag the knob to change height.',
+  'cesiumGeo.placement.dragHint': 'Drag the pad to move Eastings/Northings, the yellow knob to change height, or the white ring to rotate.',
   'cesiumGeo.placement.nudgeOneMeter': 'Nudge 1 m',
   'cesiumGeo.placement.nudgeNorthAriaLabel': 'Nudge north',
   'cesiumGeo.placement.nudgeNorthLabel': 'N+',

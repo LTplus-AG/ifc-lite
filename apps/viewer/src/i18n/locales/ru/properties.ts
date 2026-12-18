@@ -279,6 +279,8 @@ export const propertiesRu = {
   "properties.locationMap.mapLoadFailed": "Компонент карты не загрузился. Проверьте подключение к интернету и перезагрузите страницу.",
   "properties.locationMap.graphicsUnavailable": "Ваш браузер не смог отобразить графическое изображение карты. Координаты, поиск и ссылки ниже по-прежнему работают; перезагрузка страницы может восстановить его.",
   "properties.locationMap.clickToPlacePin": "Нажмите на карту, чтобы установить точку отсчёта",
+  "properties.locationMap.pickNewOrigin": "Найдите место или нажмите на карту, чтобы задать начало координат модели.",
+  "properties.locationMap.pickProjectionFailed": "Не удалось преобразовать координаты этого места в выбранную систему координат. Выберите другое место или измените координаты.",
   "properties.locationMap.newPosition": "Новое начало координат",
   "properties.locationMap.removePinTooltip": "Удалить метку",
   "properties.locationMap.latLon": "Широта / долгота начала координат",

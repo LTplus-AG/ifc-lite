@@ -92,6 +92,8 @@ test('the rotated project centre selects native IGN datasets only with declared 
     useViewerStore.setState({ models: new Map([[base.id, model()]]) });
     const unknownHeight = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
     assert.equal(unknownHeight?.verticalCrs, null);
+    // #14151: offer an explicit declaration for the native survey datum or global terrain datum.
+    assert.deepEqual(unknownHeight?.heightReferences, ['EPSG:5720', 'EPSG:3855']);
     assert.deepEqual(unknownHeight?.layers, []);
     assert.deepEqual(unknownHeight?.streetscape, [
       { provider: 'france', bounds: [653114, 6861938, 653314, 6862138] },

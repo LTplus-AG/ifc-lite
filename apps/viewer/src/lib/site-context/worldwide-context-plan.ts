@@ -28,8 +28,8 @@ import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
 import type { StreetscapeQuery } from './streetscape-plan';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
+import { worldwideHeightReferences } from './worldwide-context-height';
 import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
-
 export interface WorldwideContextPlanResult {
   lon: number;
   lat: number;
@@ -37,6 +37,7 @@ export interface WorldwideContextPlanResult {
   projectedCenter?: readonly [number, number];
   bounds: [number, number, number, number];
   verticalCrs: string | null;
+  heightReferences: string[];
   placementKey: string;
   layers: WorldwideLayer[];
   streetscape: StreetscapeQuery[];
@@ -161,6 +162,8 @@ export async function resolveWorldwideContextPlan(
   const geoBounds = boundsAroundWgs84(lon, lat, radiusMetres);
   const height = frame.spatialReference.vertical?.id;
   const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
+  const heightReferences = own.spatialReference.sourceMetadata?.format === 'ifc' && !own.spatialReference.vertical?.id &&
+    !own.spatialReference.sourceMetadata?.verticalDatum ? worldwideHeightReferences(geoBounds, DEFAULT_ADAPTERS, height) : [];
   const capabilities = [...DEFAULT_CAPABILITIES];
   const coversCentre = (dataset: Dataset) => dataset.coverage.bounds.some(([w, s, e, n]) => lon >= w && lat >= s && lon <= e && lat <= n);
   for (const [capability, path, maxWidth] of [
@@ -231,7 +234,7 @@ export async function resolveWorldwideContextPlan(
     }
   }
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, streetscape }
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, placementKey: inputs.placement, layers, streetscape }
     : null;
 }
 

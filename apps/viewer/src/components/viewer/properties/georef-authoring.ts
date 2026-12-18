@@ -1,0 +1,45 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { ProjectedCRS } from '@ifc-lite/parser';
+import { toast } from '@/components/ui/toast';
+import type { useTranslation } from '@/i18n';
+import { useViewerStore } from '@/store';
+import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
+import type { EpsgResult } from './epsg-lookup-results';
+
+// Placement still requires Model. Only enter on an explicit write, and keep
+// the panel the user was working in visible when Model opens its inspector.
+export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  const state = useViewerStore.getState();
+  const permission = dataMutationPermission(state, modelId);
+  if (!permission.allowed) {
+    toast.error(t(mutationDenialKey(permission.reason)));
+    return false;
+  }
+  if (!state.editEnabled && state.enterModelWorkspace({ modelId })) {
+    if (state.sidebarActivePanel !== useViewerStore.getState().sidebarActivePanel) {
+      state.showWorkspacePanel(state.sidebarActivePanel);
+    }
+  }
+  const result = mutationPermission(useViewerStore.getState(), modelId);
+  if (!result.allowed) toast.error(t(mutationDenialKey(result.reason)));
+  return result.allowed;
+}
+
+export function epsgFields(result: EpsgResult, original?: ProjectedCRS, verticalDatum?: string) {
+  const unit = result.unit.toUpperCase();
+  const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
+    ? 'US SURVEY FOOT'
+    : unit.includes('METRE') || unit.includes('METER') ? 'METRE'
+      : unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
+  const values = {
+    name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
+    mapProjection: result.projection, mapUnit, verticalDatum,
+  };
+  return (Object.keys(values) as Array<keyof typeof values>).flatMap(field => {
+    const value = values[field];
+    return value ? [{ field, value, oldValue: original?.[field] }] : [];
+  });
+}

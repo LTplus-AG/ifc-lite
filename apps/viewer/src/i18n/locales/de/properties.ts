@@ -272,6 +272,8 @@ export const propertiesDe = {
   "properties.locationMap.mapLoadFailed": "Die Kartenkomponente konnte nicht geladen werden. Verbindung prüfen und die Seite neu laden.",
   "properties.locationMap.graphicsUnavailable": "Der Browser konnte keine Grafik für die Karte bereitstellen. Koordinaten, Suche und die Links unten funktionieren weiterhin; Neuladen kann die Darstellung wiederherstellen.",
   "properties.locationMap.clickToPlacePin": "Karte anklicken, um den Ursprung zu setzen",
+  "properties.locationMap.pickNewOrigin": "Ort suchen oder auf die Karte klicken, um den Modellursprung festzulegen.",
+  "properties.locationMap.pickProjectionFailed": "Dieser Ort konnte nicht in das gewählte Koordinatenreferenzsystem umgerechnet werden. Wählen Sie einen anderen Ort oder bearbeiten Sie die Koordinaten.",
   "properties.locationMap.newPosition": "Neuer Ursprung",
   "properties.locationMap.removePinTooltip": "Markierung entfernen",
   "properties.locationMap.latLon": "Ursprung Breite/Länge",

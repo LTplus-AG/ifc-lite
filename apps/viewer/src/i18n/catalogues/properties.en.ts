@@ -131,6 +131,11 @@ export const propertiesEn = {
   'properties.unitDisplay.kind.force': 'Force',
   // EpsgLookupDialog
   'properties.epsgLookup.triggerButton': 'EPSG',
+  'properties.georef.searchCity': 'Search cities, countries or EPSG codes',
+  'properties.georef.placeModel': 'Place model',
+  'properties.georef.placeHelp': 'Choose a city to preview its map and available layers, or search for a coordinate system.',
+  'properties.georef.placeAt': 'Place at {city} pin',
+  'properties.georef.exactOrigin': 'Enter exact origin coordinates',
   'properties.epsgLookup.title': 'EPSG Lookup',
   'properties.epsgLookup.description': 'Search by code, name, country, or datum',
   'properties.epsgLookup.searchPlaceholder': 'e.g. 2056, UTM, Switzerland, Tokyo...',
@@ -320,6 +325,8 @@ export const propertiesEn = {
   'properties.locationMap.graphicsUnavailable':
     'Your browser could not provide graphics for the map. Coordinates, search and the links below still work; reloading the page may restore it.',
   'properties.locationMap.clickToPlacePin': 'Click map to set origin',
+  'properties.locationMap.pickNewOrigin': 'Search for a place or click the map to set the model origin.',
+  'properties.locationMap.pickProjectionFailed': 'This location could not be converted to the selected CRS. Choose another location or edit the coordinates.',
   'properties.locationMap.newPosition': 'New origin',
   'properties.locationMap.removePinTooltip': 'Remove pin',
   'properties.locationMap.latLon': 'Origin Lat/Lon',

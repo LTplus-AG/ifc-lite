@@ -7,6 +7,7 @@ import { afterEach, it } from 'node:test';
 import { act, useState } from 'react';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { useViewerStore } from '@/store';
@@ -30,7 +31,7 @@ afterEach(() => {
   setGlobalRendererRef({ current: null });
 });
 
-function seed(dirty = false) {
+function seed(dirty = false, shifted = false) {
   useViewerStore.setState({
     ...fixtureModels(fixtureModel('m')),
     cesiumPlacementEditMode: true, cesiumPlacementDraftModelId: 'm',
@@ -39,7 +40,13 @@ function seed(dirty = false) {
     georefMutations: new Map(), editEnabled: true, collabRoomId: null,
     undoStacks: new Map(), redoStacks: new Map(), changeSets: new Map(), activeChangeSetId: null,
   });
-  const camera = { projectToScreen: () => ({ x: 50, y: 50 }),
+  const camera = shifted ? {
+    projectToScreen: ({ x, z }: { x: number; z: number }) =>
+      Math.abs(x) <= 50 && Math.abs(z) <= 50 ? { x: 50 + x, y: 50 + z } : null,
+    unprojectToRay: (x: number, y: number) => ({
+      origin: { x: x - 50, y: 100, z: y - 50 }, direction: { x: 0, y: -1, z: 0 },
+    }),
+  } : { projectToScreen: () => ({ x: 50, y: 50 }),
     unprojectToRay: (_x: number, y: number) => ({
       origin: { x: 10, y: -y / 10, z: 0 }, direction: { x: -1, y: 0, z: 0 },
     }) };
@@ -50,10 +57,10 @@ function seed(dirty = false) {
 
 // Invoke every controller entry point through a mounted component, even when
 // global edit mode is enabled and normal edit controls are hidden.
-function Probe({ initialCRS }: { initialCRS?: ProjectedCRS }) {
+function Probe({ initialCRS, coordinateInfo }: { initialCRS?: ProjectedCRS; coordinateInfo?: CoordinateInfo }) {
   const [crs, setCRS] = useState(initialCRS);
   const props = { modelId: 'm', mapConversion: conversion,
-    baseMapConversion: conversion, projectedCRS: crs };
+    baseMapConversion: conversion, projectedCRS: crs, coordinateInfo };
   const c = useCesiumPlacementController(props);
   return <>
     <output data-testid="capability">{String(c.canEdit)}</output>
@@ -165,4 +172,31 @@ it('preserves an active dirty draft while another valid projected CRS is pending
   await waitFor(() => Boolean(ui.querySelector('[aria-label="Nudge east"]')), 'second projected CRS is ready');
   assert.match(ui.textContent ?? '', /6\.00 m/, 'resolved projected controls retain the live preview');
   assert.equal(useViewerStore.getState().cesiumPlacementDraft, before);
+});
+
+it('drags and applies a 90-degree rotation on a model with shifted bounds (#14151)', async () => {
+  seed(false, true);
+  // The camera projects a 100 m window around the RTC-shifted model.
+  const coordinateInfo: CoordinateInfo = {
+    originShift: { x: 500_000, y: 0, z: -5_000_000 }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: 499_995, y: 0, z: -5_000_005 }, max: { x: 500_005, y: 10, z: -4_999_995 } },
+    shiftedBounds: { min: { x: -5, y: 0, z: -5 }, max: { x: 5, y: 10, z: 5 } },
+  };
+  const ui = render(<Probe initialCRS={projected} coordinateInfo={coordinateInfo} />);
+  const rotation = () => ui.querySelector('[aria-label="Drag to rotate the model"]');
+  await waitFor(() => Boolean(rotation()), 'rotation handle is visible in the shifted scene');
+
+  const pointer = (type: string, clientX: number, clientY: number) => new PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: 1, clientX, clientY,
+  });
+  act(() => rotation()!.dispatchEvent(pointer('pointerdown', 72.5, 50)));
+  act(() => rotation()!.dispatchEvent(pointer('pointermove', 50, 27.5)));
+  act(() => rotation()!.dispatchEvent(pointer('pointerup', 50, 27.5)));
+  assert.match(ui.textContent ?? '', /90\.00 deg/);
+  assert.equal(useViewerStore.getState().getGeorefMutations('m'), undefined);
+  click(Array.from(ui.querySelectorAll('button')).find(button => button.textContent?.includes('Set as georeference'))!);
+  const saved = useViewerStore.getState().getGeorefMutations('m')?.mapConversion;
+  assert.equal(saved?.xAxisAbscissa, 0);
+  assert.equal(saved?.xAxisOrdinate, 1);
+  assert.equal(saved?.eastings, conversion.eastings);
 });

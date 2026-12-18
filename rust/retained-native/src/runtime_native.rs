@@ -180,8 +180,9 @@ mod tests {
     /// both keep their status here; processing alone decides which one is a refusal.
     #[test]
     fn every_worker_error_keeps_its_fault_class() {
+        type Expected = fn(String) -> RuntimeFault;
         let kernel = |status| WorkerError::Kernel { status, message: "refused".into() };
-        let cases: [(WorkerError, fn(String) -> RuntimeFault); 7] = [
+        let cases: [(WorkerError, Expected); 7] = [
             (kernel(4), |m| RuntimeFault::kernel(4, m)),
             (kernel(8), |m| RuntimeFault::kernel(8, m)),
             (WorkerError::WrongWorker, RuntimeFault::retired),

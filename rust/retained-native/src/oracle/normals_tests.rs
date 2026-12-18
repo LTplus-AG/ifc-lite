@@ -49,6 +49,6 @@ fn issue_14048_a_disk_needs_a_radius_and_a_sweeping_directrix() {
     assert!(disk(&[arc(1.)], 0.1, None).is_some());
     for (segment, radius, inner) in [(line.clone(), 0., None), (line.clone(), f64::NAN, None),
         (line.clone(), 0.1, Some(0.2)), (line, 0.1, Some(0.)), (arc(0.), 0.1, None), (arc(f64::NAN), 0.1, None)] {
-        assert!(disk(&[segment.clone()], radius, inner).is_none(), "{segment:?} r={radius} inner={inner:?}");
+        assert!(disk(std::slice::from_ref(&segment), radius, inner).is_none(), "{segment:?} r={radius} inner={inner:?}");
     }
 }

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getEpsgAreaOfUse, lookupEpsgByCode } from '@ifc-lite/data';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { Button } from '@/components/ui/button';
@@ -53,6 +53,10 @@ async function preparePlacement(choice: Choice, unit: number) {
 // requests and undo history until the user confirms an actual position.
 export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUnitScale = 1, onCancel, onPlaced }: Props) {
   const { t } = useTranslation();
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    heading.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
   const [picked, setPicked] = useState(false);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
   useEffect(() => {
@@ -86,7 +90,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
   }
 
   return (
-    <div className="space-y-2 pb-3 text-xs">
+    <div ref={heading} className="space-y-2 pb-3 text-xs">
       <div className="flex items-center justify-between gap-2 px-3 pt-2">
         <strong>{choice.name}</strong>
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
@@ -96,6 +100,9 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
       ) : (
         <>
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
+          {preview.city && !picked && (
+            <p className="px-3 text-muted-foreground">{t('properties.locationMap.elevation')} 0 {preview.crs.mapUnit}</p>
+          )}
           <LocationMap editable startPicking={!preview.city} initialArea={preview.area} projectedCRS={preview.crs} mapConversion={preview.conversion}
             coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onApplyPosition={apply} onPinChange={setPicked} />
           {preview.city && !picked && (

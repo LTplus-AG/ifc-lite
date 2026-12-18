@@ -13,6 +13,17 @@ ifc-lite reads, writes, checks and fixes all of these, from the CLI, the MCP ser
 | Check | `ifc-lite georef check` | `georeferencing_check` | `bim.georef.check()` |
 | Fix | `ifc-lite georef fix` (= `check --fix`) | `georeferencing_fix` | `bim.georef.planFixes()` + `fix()` |
 
+## Place a model in the viewer
+
+Open the model’s **Information** panel and choose **Location & context**. For a model without a position, choose **Add Georeferencing**. You can start in View mode.
+
+1. Search for a city or a projected EPSG code. **Paris** previews the Eiffel Tower in Lambert-93. **Manhattan** previews Times Square in UTM zone 18N. The list describes available data sources and any service requirements.
+2. Place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. A city pin starts at height zero. Check the height and vertical datum before using the placement for analysis.
+3. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
+4. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
+
+For an already positioned model, go straight to **Site context**. Confirm a missing height reference only if it matches the model’s existing heights. This declaration does not convert elevations. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability.
+
 ## Show
 
 ```bash

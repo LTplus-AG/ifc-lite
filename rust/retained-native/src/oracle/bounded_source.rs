@@ -80,6 +80,10 @@ fn body_items(product:u32,decoder:&mut EntityDecoder)->Option<Vec<u32>> {
 fn detection_items(product:u32,decoder:&mut EntityDecoder)->Result<Vec<u32>,String> {
     let unreadable=|what:&str|format!("product #{product}: {what} unavailable");
     let entity=decoder.decode_by_id(product).map_err(|_|unreadable("product"))?;
+    // A type's slot 6 is its RepresentationMaps, not a product shape: its maps are the type
+    // oracle's (`type_maps`), and this body walk has nothing of its own to detect there.
+    if entity.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {return Ok(Vec::new());}
+    if !entity.ifc_type.is_subtype_of(IfcType::IfcProduct) {return Err(unreadable("product"));}
     // Only `$` or `*` is an absent representation; any other non-reference is malformed.
     let shape=match entity.get(slot::IfcProduct::REPRESENTATION.index()) {
         Some(ifc_lite_core::AttributeValue::Null|ifc_lite_core::AttributeValue::Derived)=>return Ok(Vec::new()),

@@ -125,6 +125,9 @@ fn m6_detection_fails_closed_on_unreadable_or_unnamed_bodies() {
     let untyped=base.replace(product,&product.replace("#9,#172,","#9,9172,"));
     assert!(bounded::applies(untyped.as_bytes(),173),"an integer in the representation slot is not `$`");
     assert!(bounded::unmodelled_reason(untyped.as_bytes(),173).is_some_and(|r|r.contains("product representation unavailable")));
+    // A type's slot 6 holds its RepresentationMaps list: that is no malformed product shape.
+    let types=include_bytes!("../../../tests/fixtures/synthetic-retained/f-m11a-appearance.ifc");
+    assert!(!bounded::applies(types,236),"#236 is an IfcBuildingElementProxyType");
     // A product with no representation at all has nothing to check.
     let bare=base.replace(product,&product.replace("#9,#172,","#9,$,"));
     assert!(!bounded::applies(bare.as_bytes(),173));

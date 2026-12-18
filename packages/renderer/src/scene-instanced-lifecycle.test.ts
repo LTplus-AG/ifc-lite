@@ -324,7 +324,10 @@ describe('Scene instanced lifecycle and flat clear helpers', () => {
     scene.setInstancedSelection(new Set([301]));
     scene.addInstancedShard(device, makeShard([{ entityId: 301, x: 2 }]), 0);
     scene['texturedMeshes'].push(makeMockTexturedMesh(302).tm);
+    const oldBucketMap = scene.meshDataBucket;
     scene.clearFlatGeometry();
+    assert.notEqual(scene.meshDataBucket, oldBucketMap);
+    assert.equal(scene.meshDataBucket.size, 0);
     scene.removeInstancedTemplatesForModel(0);
 
     assert.ok(scene.calls.includes('bumpPickGeometryRevision'));

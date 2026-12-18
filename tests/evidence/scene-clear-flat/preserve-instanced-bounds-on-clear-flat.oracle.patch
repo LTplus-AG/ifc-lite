@@ -1,11 +1,11 @@
 diff --git a/packages/renderer/src/scene-clear-flat.ts b/packages/renderer/src/scene-clear-flat.ts
 --- a/packages/renderer/src/scene-clear-flat.ts
 +++ b/packages/renderer/src/scene-clear-flat.ts
-@@ -162,6 +162,7 @@ function clearFlatBuffersIn(host: SceneClearFlatHost): void {
-   host.bumpPickGeometryRevision();
-   host.modelTranslations.clearFlatBounds();
-   host.boundingBoxes.clear();
-+  for (const eid of host.instancedEntityMap.keys()) host.recomputeInstancedBounds(eid);
-   host.activeBucketKey.clear();
-   host.lastDrawnFrame.clear();
-   host.residencyRestoreQueue.clear();
+@@ -101,6 +101,7 @@ function clearFlatBuffersIn(scene: Scene, bridge: SceneClearFlatBridge): void {
+   scene.bumpPickGeometryRevision();
+   scene.modelTranslations.clearFlatBounds();
+   scene.boundingBoxes.clear();
++  for (const eid of scene.instancedEntityMap.keys()) bridge.recomputeInstancedBounds(scene, eid);
+   scene.activeBucketKey.clear();
+   scene.lastDrawnFrame.clear();
+   scene.residencyRestoreQueue.clear();

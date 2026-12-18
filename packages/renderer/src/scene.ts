@@ -84,9 +84,9 @@ import {
   removeInstancedTemplatesForModelIn,
   retainInstancedOccurrenceIn,
   snapOccurrencesIn,
-  type SceneInstancedLifecycleHost,
+  type SceneInstancedLifecycleBridge,
 } from './scene-instanced-lifecycle.js';
-import { clearFlatGeometryForRebuildIn, clearFlatGeometryIn, type SceneClearFlatHost } from './scene-clear-flat.js';
+import { clearFlatGeometryForRebuildIn, clearFlatGeometryIn, type SceneClearFlatBridge } from './scene-clear-flat.js';
 import { cloneOverrides, inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
@@ -2190,7 +2190,7 @@ export class Scene {
    * no-op).
    */
   removeInstancedTemplatesForModel(modelIndex: number): number {
-    return removeInstancedTemplatesForModelIn(this.instancedLifecycleHost(), modelIndex);
+    return removeInstancedTemplatesForModelIn(this, Scene.instancedLifecycleBridge, modelIndex);
   }
 
   /**
@@ -2210,14 +2210,14 @@ export class Scene {
    * GPU upload.
    */
   addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0): void {
-    addInstancedShardIn(this.instancedLifecycleHost(), device, shard, modelIndex);
+    addInstancedShardIn(this, Scene.instancedLifecycleBridge, device, shard, modelIndex);
   }
   unionInstancedWorldAabb(eid: number, dv: DataView, matOffset: number, anchors: Float64Array, lmnx: number, lmny: number, lmnz: number, lmxx: number, lmxy: number, lmxz: number): { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } {
     return unionInstanceBounds(this.boundingBoxes, eid, dv, matOffset, anchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
   }
   /** Drawn templates holding an occurrence of `expressId` (in `modelIndex` if given), for the hover outline (#5745). */
   getInstancedTemplatesOf(expressId: number, modelIndex?: number): InstancedTemplateGPU[] {
-    return getInstancedTemplatesOfIn(this.instancedLifecycleHost(), expressId, modelIndex);
+    return getInstancedTemplatesOfIn(this, Scene.instancedLifecycleBridge, expressId, modelIndex);
   }
   /** True when `expressId` has a GPU-instanced occurrence. */
   isInstancedEntity(expressId: number): boolean {
@@ -2225,7 +2225,7 @@ export class Scene {
   }
   /** Retain one model-owned occurrence for reversible appearance replacement. */
   retainInstancedOccurrence(expressId: number, modelIndex: number) {
-    return retainInstancedOccurrenceIn(this.instancedLifecycleHost(), expressId, modelIndex);
+    return retainInstancedOccurrenceIn(this, expressId, modelIndex);
   }
 
   /** All instanced occurrence express_ids (for CPU consumers that enumerate geometry,
@@ -2264,12 +2264,12 @@ export class Scene {
   }
 
   *snapOccurrences() {
-    yield* snapOccurrencesIn(this.instancedLifecycleHost());
+    yield* snapOccurrencesIn(this, Scene.instancedLifecycleBridge);
   }
 
   /** Lazily materialize per-occurrence world-space MeshData for an instanced entity (not retained). */
   getInstancedMeshDataPieces(expressId: number, excludeModels?: ReadonlySet<number> | null): MeshData[] | undefined {
-    return getInstancedMeshDataPiecesIn(this.instancedLifecycleHost(), expressId, excludeModels);
+    return getInstancedMeshDataPiecesIn(this, expressId, excludeModels);
   }
   getInstancedClashSnapshot(): InstancedClashSnapshot { return this.geometryReleased ? EMPTY_INSTANCED_CLASH_SNAPSHOT : { templates: this.instancedTemplateCpu, entityMap: this.instancedEntityMap, isSuppressed: (id: number) => this.instanceSuppression.has(id) }; }
   getVisibleInstancedMeshDataPieces(expressId: number): MeshData[] | undefined { return this.getInstancedMeshDataPieces(expressId, this.snapshots.directHiddenModelIndices()); }
@@ -2430,7 +2430,7 @@ export class Scene {
    * (#2073).
    */
   private destroyAllInstancedTemplates(): void {
-    destroyAllInstancedTemplatesIn(this.instancedLifecycleHost());
+    destroyAllInstancedTemplatesIn(this, Scene.instancedLifecycleBridge);
   }
 
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
@@ -2451,100 +2451,36 @@ export class Scene {
    * picking and sections cannot see a removed flat contribution (#4226).
    */
   clearFlatGeometry(): void {
-    clearFlatGeometryIn(this.clearFlatHost());
+    clearFlatGeometryIn(this, Scene.clearFlatBridge);
   }
 
   /** Reconcile an ordinary source-geometry rebuild; exact surviving appearance
    * owners keep their original-instance history. Full reset remains separate. */
   clearFlatGeometryForRebuild(geometry: readonly MeshData[], models: ReadonlySet<number>, sourceGeometry = geometry): void {
-    clearFlatGeometryForRebuildIn(this.clearFlatHost(), geometry, models, sourceGeometry);
+    clearFlatGeometryForRebuildIn(this, Scene.clearFlatBridge, geometry, models, sourceGeometry);
   }
 
-  private _instancedLifecycleHost?: SceneInstancedLifecycleHost;
-  private _clearFlatHost?: SceneClearFlatHost;
+  private static readonly instancedLifecycleBridge: SceneInstancedLifecycleBridge = {
+    instancedVisible: (s) => s.instancedVisible,
+    tombstonedTemplates: (s) => s.tombstonedTemplates,
+    instancedAppearance: (s) => s.instancedAppearance,
+    setInstancedGhostDirty: (s, v) => { s.instancedGhostDirty = v; },
+    setLastInstancedVisibilityVersion: (s, v) => { s.lastInstancedVisibilityVersion = v; },
+    clearInstancedSelectedItem: (s) => { s.instancedSelectedItemExpressId = s.instancedSelectedItemId = undefined; },
+    setInstancedGhostTransparent: (s, v) => { s.instancedGhostTransparent = v; },
+    onGeometryChanged: (s) => { s.geometryChanges.changed(); },
+    bumpInstancedEntityRevision: (s) => { s.instancedEntityRevision++; },
+    trackCodecDevice: (s, device) => { sceneCodecDevices.set(s, device); },
+  };
 
-  private instancedLifecycleHost(): SceneInstancedLifecycleHost {
-    return (this._instancedLifecycleHost ??= Scene.instancedLifecycleHostFor(this));
-  }
-
-  private static instancedLifecycleHostFor(owner: Scene): SceneInstancedLifecycleHost {
-    return {
-      scene: owner,
-      get instancedTemplates() { return owner.instancedTemplates; }, set instancedTemplates(v) { owner.instancedTemplates = v; },
-      get liveInstancedTemplates() { return owner.liveInstancedTemplates; }, set liveInstancedTemplates(v) { owner.liveInstancedTemplates = v; },
-      get instancedDevice() { return owner.instancedDevice; }, set instancedDevice(v) { owner.instancedDevice = v; },
-      get instancedSelectedItemExpressId() { return owner.instancedSelectedItemExpressId; }, set instancedSelectedItemExpressId(v) { owner.instancedSelectedItemExpressId = v; },
-      get instancedSelectedItemId() { return owner.instancedSelectedItemId; }, set instancedSelectedItemId(v) { owner.instancedSelectedItemId = v; },
-      get instancedGhostDirty() { return owner.instancedGhostDirty; }, set instancedGhostDirty(v) { owner.instancedGhostDirty = v; },
-      get instancedOverrideColors() { return owner.instancedOverrideColors; }, set instancedOverrideColors(v) { owner.instancedOverrideColors = v; },
-      get instancedHasTransparent() { return owner.instancedHasTransparent; }, set instancedHasTransparent(v) { owner.instancedHasTransparent = v; },
-      get instancedGhostTransparent() { return owner.instancedGhostTransparent; }, set instancedGhostTransparent(v) { owner.instancedGhostTransparent = v; },
-      get lastInstancedVisibilityVersion() { return owner.lastInstancedVisibilityVersion; }, set lastInstancedVisibilityVersion(v) { owner.lastInstancedVisibilityVersion = v; },
-      get instancedVisibilityDirty() { return owner.instancedVisibilityDirty; }, set instancedVisibilityDirty(v) { owner.instancedVisibilityDirty = v; },
-      get instancedVisible() { return owner.instancedVisible; }, get instancedTemplateCpu() { return owner.instancedTemplateCpu; },
-      get keyedInstancing() { return owner.keyedInstancing; }, get instanceSuppression() { return owner.instanceSuppression; },
-      get releasedMembership() { return owner.releasedMembership; }, get instancePool() { return owner.instancePool; },
-      get tombstonedTemplates() { return owner.tombstonedTemplates; }, get instancedEntityMap() { return owner.instancedEntityMap; },
-      get instancedSelected() { return owner.instancedSelected; }, get instancedHidden() { return owner.instancedHidden; },
-      get instancedOverridden() { return owner.instancedOverridden; }, get instancedGhosted() { return owner.instancedGhosted; },
-      get meshDataMap() { return owner.meshDataMap; }, get boundingBoxes() { return owner.boundingBoxes; },
-      get modelTranslations() { return owner.modelTranslations; }, get clearEpoch() { return owner.clearEpoch; },
-      get instancedAppearance() { return owner.instancedAppearance; }, get snapshots() { return owner.snapshots; },
-      get geometryReleased() { return owner.geometryReleased; }, get finalizeInProgress() { return owner.finalizeInProgress; },
-      get streamingFragmentsLength() { return owner.streamingFragments.length; },
-      get pendingBatchKeysSize() { return owner.pendingBatchKeys.size; },
-      onGeometryChanged: () => owner.geometryChanges.changed(),
-      bumpInstancedEntityRevision: () => { owner.instancedEntityRevision++; },
-      bumpPickGeometryRevision: () => owner.bumpPickGeometryRevision(),
-      refreshLiveInstancedTemplates: () => owner.refreshLiveInstancedTemplates(),
-      writeInstanceFlags: (device, eid) => owner.writeInstanceFlags(device, eid),
-      trackCodecDevice: (device) => { sceneCodecDevices.set(owner, device); },
-    };
-  }
-
-  private clearFlatHost(): SceneClearFlatHost {
-    return (this._clearFlatHost ??= Scene.clearFlatHostFor(this));
-  }
-
-  private static clearFlatHostFor(owner: Scene): SceneClearFlatHost {
-    return {
-      scene: owner,
-      get replayEpoch() { return owner.replayEpoch; }, set replayEpoch(v) { owner.replayEpoch = v; },
-      get authoredGeneration() { return owner.authoredGeneration; }, set authoredGeneration(v) { owner.authoredGeneration = v; },
-      get texturedMeshes() { return owner.texturedMeshes; }, set texturedMeshes(v) { owner.texturedMeshes = v; },
-      get colorOverrideGeneration() { return owner.colorOverrideGeneration; }, set colorOverrideGeneration(v) { owner.colorOverrideGeneration = v; },
-      get streamingFragments() { return owner.streamingFragments; }, set streamingFragments(v) { owner.streamingFragments = v; },
-      get colorOverrides() { return owner.colorOverrides; }, set colorOverrides(v) { owner.colorOverrides = v; },
-      get meshes() { return owner.meshes; }, set meshes(v) { owner.meshes = v; },
-      get batchedMeshes() { return owner.batchedMeshes; }, set batchedMeshes(v) { owner.batchedMeshes = v; },
-      get meshDataBucket() { return owner.meshDataBucket; }, set meshDataBucket(v) { owner.meshDataBucket = v; },
-      get cachedMaxBufferSize() { return owner.cachedMaxBufferSize; }, set cachedMaxBufferSize(v) { owner.cachedMaxBufferSize = v; },
-      get streamingFragmentIndexBudget() { return owner.streamingFragmentIndexBudget; }, set streamingFragmentIndexBudget(v) { owner.streamingFragmentIndexBudget = v; },
-      get meshQueue() { return owner.meshQueue; }, set meshQueue(v) { owner.meshQueue = v; },
-      get meshQueueReadIndex() { return owner.meshQueueReadIndex; }, set meshQueueReadIndex(v) { owner.meshQueueReadIndex = v; },
-      get geometryReleased() { return owner.geometryReleased; }, set geometryReleased(v) { owner.geometryReleased = v; },
-      get ephemeralStreamingMode() { return owner.ephemeralStreamingMode; }, set ephemeralStreamingMode(v) { owner.ephemeralStreamingMode = v; },
-      get snapshots() { return owner.snapshots; }, get releasedMembership() { return owner.releasedMembership; },
-      get authoredPreparations() { return owner.authoredPreparations; }, get instanceSuppression() { return owner.instanceSuppression; },
-      get appearanceController() { return owner.appearanceController; }, get triangleCounts() { return owner.triangleCounts; },
-      get compact() { return owner.compact; }, get streamWork() { return owner.streamWork; },
-      get sharedTextures() { return owner.sharedTextures; }, get rgbaTexturePool() { return owner.rgbaTexturePool; },
-      get fragmentPieces() { return owner.fragmentPieces; }, get entityColorTable() { return owner.entityColorTable; },
-      get sharedFrameOrigins() { return owner.sharedFrameOrigins; }, get buckets() { return owner.buckets; },
-      get meshDataMap() { return owner.meshDataMap; }, get modelTranslations() { return owner.modelTranslations; },
-      get boundingBoxes() { return owner.boundingBoxes; }, get instancedEntityMap() { return owner.instancedEntityMap; },
-      get activeBucketKey() { return owner.activeBucketKey; }, get lastDrawnFrame() { return owner.lastDrawnFrame; },
-      get residencyRestoreQueue() { return owner.residencyRestoreQueue; }, get subsetResidency() { return owner.subsetResidency; },
-      get coldBuckets() { return owner.coldBuckets; }, get dirtyBuckets() { return owner.dirtyBuckets; },
-      get pendingBatchKeys() { return owner.pendingBatchKeys; }, get streamedBucketKeys() { return owner.streamedBucketKeys; },
-      freeCodec: () => freeSceneCodec(owner),
-      releaseTexturedMeshTexture: (tm) => owner.releaseTexturedMeshTexture(tm),
-      dropAllPartialCaches: () => owner.dropAllPartialCaches(),
-      bumpPickGeometryRevision: () => owner.bumpPickGeometryRevision(),
-      removeInstancedEntity: (id) => owner.removeInstancedEntity(id),
-      recomputeInstancedBounds: (id) => owner.recomputeInstancedBounds(id),
-    };
-  }
+  private static readonly clearFlatBridge: SceneClearFlatBridge = {
+    bumpColorOverrideGeneration: (s) => { s.colorOverrideGeneration++; },
+    resetStreamingFragmentIndexBudget: (s) => { s.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; },
+    entityColorTable: (s) => s.entityColorTable,
+    freeCodec: (s) => { freeSceneCodec(s); },
+    removeInstancedEntity: (s, id) => s.removeInstancedEntity(id),
+    recomputeInstancedBounds: (s, id) => { s.recomputeInstancedBounds(id); },
+  };
 
   /** Calculate bounding box from actual mesh vertex data (and opt-in GPU batches). */
   getBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {

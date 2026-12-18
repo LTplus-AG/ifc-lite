@@ -536,7 +536,7 @@ test('WIRING: the nightly runs in release.yml, in release-publish, on schedule a
   assert.deepEqual(nightlyJob.permissions, { contents: 'read', actions: 'read', checks: 'read', 'id-token': 'write' });
   assert.equal(nightlyJob.if, "needs.route.outputs.mode == 'nightly' && github.ref == 'refs/heads/main'");
   // The stable job and its verifiers stay on push.
-  assert.equal(release.jobs.release.if, "github.event_name == 'push' && (needs.route.outputs.mode == 'ordinary' || needs.route.outputs.mode == 'refresh')");
+  assert.equal(release.jobs.release.if, "github.event_name == 'push' && needs.route.outputs.mode == 'ordinary'");
   for (const job of ['verify-npm-publish', 'verify-crates-publish']) assert.match(release.jobs[job].if, /github\.event_name == 'push'/, job);
 });
 

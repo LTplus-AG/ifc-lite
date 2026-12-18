@@ -1,0 +1,95 @@
+name: Version Packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-packages-main
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Always use the current tip, even on a rerun. Both git pushes and PR
+      # creation need the PAT so pull_request checks start (#766).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          lfs: false
+          token: ${{ secrets.RELEASE_PAT }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Check whether the version PR needs a refresh
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-version-pr-refresh-needed.mjs
+
+      - name: Setup pnpm
+        if: steps.refresh.outputs.needed == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install Dependencies
+        if: steps.refresh.outputs.needed == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Check the release credential's API quota
+        if: steps.refresh.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: node scripts/check-release-credential-quota.mjs
+
+      - name: Create or refresh the version PR
+        if: steps.refresh.outputs.needed == 'true'
+        id: changesets
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          version-script: pnpm run version
+          publish-script: node -e "console.error('version-packages.yml must never publish'); process.exit(1)"
+          commit-message: 'chore: version packages'
+          pr-title: 'chore: version packages'
+          github-token: ${{ secrets.RELEASE_PAT }}
+
+      - name: Identify private version bumps in the release PR
+        if: steps.changesets.outputs.pr-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.changesets.outputs.pr-number }}
+          REPO: ${{ github.repository }}
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          gh api "repos/$REPO/pulls/$PR" --jq '.body' > "$scratch/generated.md"
+          node scripts/format-release-pr-body.mjs < "$scratch/generated.md" > "$scratch/annotated.md"
+          if ! cmp -s "$scratch/generated.md" "$scratch/annotated.md"; then
+            gh pr edit "$PR" --repo "$REPO" --body-file "$scratch/annotated.md"
+          fi
+
+      # Request the production queue only when the release lane is on.
+      # With cadence on, release-pr-cadence.yml owns the 09:00 and 17:00 UTC
+      # windows instead. Regeneration never removes the label. Queue-bot
+      # checks the labelling actor and readiness before admitting the PR.
+      - name: Queue the release PR (CI_RELEASE_LANE=on)
+        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.changesets.outputs.pr-number }}
+          REPO: ${{ github.repository }}
+        run: gh pr edit "$PR" --repo "$REPO" --add-label queue

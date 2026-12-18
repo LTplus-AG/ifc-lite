@@ -4,7 +4,7 @@
 
 /**
  * The release PR cadence: the window and the scheduled decision, the CLI
- * against a fake `gh api`, and the wiring in release.yml,
+ * against a fake `gh api`, and the wiring in version-packages.yml,
  * release-pr-freshness.yml and release-pr-cadence.yml.
  *
  * Run: node --test scripts/ci-release-cadence.test.mjs
@@ -340,8 +340,8 @@ test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and call
   assert.equal(wf.jobs['report-scheduled-failure'].if, "always() && github.event_name == 'schedule' && (needs.cadence.result == 'failure' || needs.cadence.result == 'cancelled')");
 });
 
-test('WIRING: release.yml labels on regeneration only with the cadence off', () => {
-  const steps = workflow('release.yml').jobs.release.steps;
+test('WIRING: version-packages.yml labels on regeneration only with the cadence off', () => {
+  const steps = workflow('version-packages.yml').jobs.refresh.steps;
   const label = steps.find((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
   assert.ok(label);
   assert.deepEqual([...label.run.matchAll(/--add-label (\S+)/g)].map(match => match[1]), [QUEUE_LABEL]);
@@ -350,7 +350,7 @@ test('WIRING: release.yml labels on regeneration only with the cadence off', () 
 
 test('WIRING (#12205): no regeneration path runs the cadence script, so none takes queue off', () => {
   // The script itself no longer has a mode that removes the label (see `CLI: needs REPO and a mode`).
-  for (const [name, job] of [['release.yml', 'release'], ['release-pr-freshness.yml', 'freshness']]) {
+  for (const [name, job] of [['release.yml', 'release'], ['version-packages.yml', 'refresh'], ['release-pr-freshness.yml', 'freshness']]) {
     const runs = workflow(name).jobs[job].steps.map((step) => step.run);
     assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --regenerated'), -1, name);
     assert.equal(runs.indexOf('node scripts/ci-release-cadence.mjs --scheduled'), -1, name);

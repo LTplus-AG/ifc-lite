@@ -67,7 +67,7 @@ export const pack04En = {
   'cesiumGeo.overlay.noCustomBasemapWarning': 'No custom basemap is configured. Add a tile URL in Environment > Base map.',
   'cesiumGeo.overlay.customBasemapUnavailable': 'That tile URL could not be used as a basemap.',
   'cesiumGeo.overlay.noCustomTilesetWarning': 'No custom 3D Tiles URL is configured. Add one in Environment > Base map.',
-  "cesiumGeo.overlay.osmUnavailable": "OSM Buildings could not load. Neighbouring buildings will not cast shadows.",
+  "cesiumGeo.overlay.osmUnavailable": "OSM Buildings coverage may be incomplete. Neighbouring shadows may be missing.",
   'cesiumGeo.overlay.initFailed': 'Cesium initialization failed',
   // AxisHelper
   'cesiumGeo.axisHelper.labelX': 'X',

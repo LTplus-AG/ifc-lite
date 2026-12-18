@@ -231,6 +231,27 @@ export const isTransientHttpStatus = (status) => status === 408 || status === 42
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function releaseResponseBody(response, signal) {
+  const body = response?.body;
+  if (!body || typeof body.cancel !== 'function' || body.locked) return;
+  const noop = () => {};
+  if (signal?.aborted) {
+    await Promise.race([Promise.resolve(body.cancel()).then(noop, noop), Promise.resolve()]);
+    return;
+  }
+  await new Promise((resolve) => {
+    const cleanup = () => {
+      signal?.removeEventListener('abort', finish);
+    };
+    const finish = () => {
+      cleanup();
+      resolve();
+    };
+    signal?.addEventListener('abort', finish, { once: true });
+    Promise.resolve(body.cancel()).then(finish, finish);
+  });
+}
+
 /**
  * Query the npm registry for whether `pkg` exists.
  *
@@ -266,6 +287,7 @@ export async function checkNpmPackageExists(
         headers: { accept: 'application/vnd.npm.install-v1+json' },
         signal: controller.signal,
       });
+      await releaseResponseBody(response, controller.signal);
       if (response.ok) return { pkg, status: 'exists', httpStatus: response.status };
       if (response.status === 404) return { pkg, status: 'missing', httpStatus: 404 };
       lastResult = {

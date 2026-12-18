@@ -5,13 +5,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   BOOTSTRAP_VERSION,
+  assertBootstrapEligiblePackage,
   buildBootstrapManifest,
+  checkNpmTrustCapability,
+  createBootstrapTempDir,
   parseBootstrapArgs,
   publishCommand,
   runBootstrap,
@@ -162,6 +174,7 @@ describe('bootstrap-npm-package runBootstrap behavior', () => {
       execute: true,
       verifyAttempts: 3,
       verifyDelayMs: 0,
+      checkNpmTrust: () => {},
       sleepFn: async () => {},
       log: () => {},
       fetchFn: async (url) => {
@@ -200,6 +213,7 @@ describe('bootstrap-npm-package runBootstrap behavior', () => {
         runBootstrap({
           pkg: '@ifc-lite/param-runtime',
           execute: true,
+          checkNpmTrust: () => {},
           log: () => {},
           fetchFn: async () => makeResponse(404),
           onTempDir: ({ dir }) => {
@@ -225,6 +239,7 @@ describe('bootstrap-npm-package runBootstrap behavior', () => {
           execute: true,
           verifyAttempts: 2,
           verifyDelayMs: 0,
+          checkNpmTrust: () => {},
           sleepFn: async () => {},
           log: () => {},
           fetchFn: async () => makeResponse(404),
@@ -281,6 +296,7 @@ describe('bootstrap-npm-package runBootstrap behavior', () => {
       pkg: '@ifc-lite/parser',
       execute: true,
       trustOnly: true,
+      checkNpmTrust: () => {},
       fetchFn: async () => makeResponse(200),
       runCommand: (command, args) => executed.push(`${command} ${args.join(' ')}`),
       log: () => {},
@@ -320,5 +336,143 @@ describe('bootstrap-npm-package runBootstrap behavior', () => {
         assert.match(dryRun.stdout, /npm trust github @ifc-lite\/param-runtime/);
       },
     );
+  });
+
+  it('rejects private, nonexistent, and unlisted workspace packages before touching npm or commands', async () => {
+    const fetchCalls = [];
+    const executed = [];
+    await assert.rejects(
+      () =>
+        runBootstrap({
+          pkg: '@ifc-lite/provenance',
+          execute: false,
+          fetchFn: async (url) => {
+            fetchCalls.push(url);
+            return makeResponse(404);
+          },
+          runCommand: (...args) => executed.push(args),
+          log: () => {},
+        }),
+      /marked private/,
+    );
+    await assert.rejects(
+      () =>
+        runBootstrap({
+          pkg: '@ifc-lite/this-is-a-typo',
+          execute: false,
+          fetchFn: async (url) => {
+            fetchCalls.push(url);
+            return makeResponse(404);
+          },
+          runCommand: (...args) => executed.push(args),
+          log: () => {},
+        }),
+      /no matching workspace package\.json/,
+    );
+
+    const workspaceDir = mkdtempSync(join(tmpdir(), 'ifc-lite-bootstrap-ws-'));
+    try {
+      mkdirSync(join(workspaceDir, 'packages/unlisted'), { recursive: true });
+      mkdirSync(join(workspaceDir, 'scripts'), { recursive: true });
+      writeFileSync(
+        join(workspaceDir, 'packages/unlisted/package.json'),
+        JSON.stringify({ name: '@ifc-lite/unlisted', version: '0.1.0' }),
+        'utf8',
+      );
+      writeFileSync(
+        join(workspaceDir, 'scripts/npm-trusted-publishers.json'),
+        JSON.stringify({ packages: ['@ifc-lite/other'] }),
+        'utf8',
+      );
+      assert.throws(
+        () => assertBootstrapEligiblePackage('@ifc-lite/unlisted', workspaceDir),
+        /not listed in scripts\/npm-trusted-publishers\.json/,
+      );
+      await assert.rejects(
+        () =>
+          runBootstrap({
+            pkg: '@ifc-lite/unlisted',
+            root: workspaceDir,
+            execute: false,
+            fetchFn: async (url) => {
+              fetchCalls.push(url);
+              return makeResponse(404);
+            },
+            runCommand: (...args) => executed.push(args),
+            log: () => {},
+          }),
+        /not listed in scripts\/npm-trusted-publishers\.json/,
+      );
+    } finally {
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+
+    assert.deepEqual(fetchCalls, []);
+    assert.deepEqual(executed, []);
+  });
+
+  it('preflights npm trust support before publishing on --execute', async () => {
+    assert.throws(
+      () =>
+        checkNpmTrustCapability({
+          probeCommand: (_cmd, args) =>
+            args[0] === 'trust'
+              ? { status: 1, stdout: '', stderr: 'Unknown command: "trust"' }
+              : { status: 0, stdout: '10.9.8\n', stderr: '' },
+        }),
+      /installed npm \(10\.9\.8\) does not support `npm trust github` \(requires npm >= 11\.15\.0\)/,
+    );
+
+    assert.doesNotThrow(() =>
+      checkNpmTrustCapability({
+        probeCommand: () => ({
+          status: 0,
+          stdout: 'npm trust github <package> [--file <workflow>]',
+          stderr: '',
+        }),
+      }),
+    );
+
+    const executed = [];
+    let leakedDir = null;
+    await assert.rejects(
+      () =>
+        runBootstrap({
+          pkg: '@ifc-lite/param-runtime',
+          execute: true,
+          checkNpmTrust: () =>
+            checkNpmTrustCapability({
+              probeCommand: (_cmd, args) =>
+                args[0] === 'trust'
+                  ? { status: 1, stdout: '', stderr: 'Unknown command: "trust"' }
+                  : { status: 0, stdout: '10.9.8\n', stderr: '' },
+            }),
+          fetchFn: async () => makeResponse(404),
+          runCommand: (...args) => executed.push(args),
+          onTempDir: ({ dir }) => {
+            leakedDir = dir;
+          },
+          log: () => {},
+        }),
+      /does not support `npm trust github`/,
+    );
+    assert.deepEqual(executed, []);
+    assert.equal(leakedDir, null);
+  });
+
+  it('cleans up temp dir immediately if writing placeholder manifest fails', () => {
+    const baseDir = mkdtempSync(join(tmpdir(), 'ifc-lite-bootstrap-fail-'));
+    try {
+      assert.throws(
+        () =>
+          createBootstrapTempDir('@ifc-lite/param-runtime', baseDir, () => {
+            throw new Error('ENOSPC: disk full');
+          }),
+        /ENOSPC: disk full/,
+      );
+      assert.deepEqual(readdirSync(baseDir), []);
+    } finally {
+      rmSync(baseDir, { recursive: true, force: true });
+    }
   });
 });

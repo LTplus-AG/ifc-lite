@@ -24,14 +24,18 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { checkNpmPackageExists, trustArgs, trustCommand } from './lib/publish-guards.mjs';
+import { LIST_FILE, readManifests } from './check-publish-guards.mjs';
 
 export const VALID_PACKAGE_NAME_RE = /^(@ifc-lite\/[a-z0-9-]+|create-ifc-lite)$/;
 export const BOOTSTRAP_VERSION = '0.0.0-bootstrap';
+export const DEFAULT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const MIN_NPM_TRUST_VERSION = '11.15.0';
 const REPOSITORY_URL = 'git+https://github.com/LTplus-AG/ifc-lite.git';
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -96,11 +100,59 @@ export function parseBootstrapArgs(argv) {
   return { help: false, pkg, execute: sawExecute, dryRun: !sawExecute, trustOnly };
 }
 
-export function createBootstrapTempDir(pkg, tmpBaseDir = tmpdir()) {
+export function assertBootstrapEligiblePackage(pkg, root = DEFAULT_ROOT) {
+  validatePackageName(pkg);
+  const manifests = readManifests(root);
+  const match = manifests.find((m) => m.json?.name === pkg);
+  if (!match) {
+    throw new Error(`Refusing to bootstrap ${pkg}: no matching workspace package.json found under ${root}.`);
+  }
+  if (match.json.private) {
+    throw new Error(`Refusing to bootstrap ${pkg}: ${match.path} is marked private.`);
+  }
+  const listRaw = JSON.parse(readFileSync(join(root, LIST_FILE), 'utf8'));
+  const listed = Array.isArray(listRaw.packages) ? listRaw.packages : [];
+  if (!listed.includes(pkg)) {
+    throw new Error(`Refusing to bootstrap ${pkg}: not listed in ${LIST_FILE}. Add "${pkg}" to ${LIST_FILE} first.`);
+  }
+  return match;
+}
+
+export function defaultProbeCommand(command, args) {
+  return spawnSync(command, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+export function checkNpmTrustCapability({ probeCommand = defaultProbeCommand } = {}) {
+  const trustHelp = probeCommand('npm', ['trust', '--help']);
+  const output = `${trustHelp?.stdout ?? ''}\n${trustHelp?.stderr ?? ''}`;
+  const supported =
+    !trustHelp?.error &&
+    trustHelp?.status === 0 &&
+    !/unknown command/i.test(output) &&
+    /\bgithub\b/i.test(output);
+  if (supported) return;
+
+  const versionProbe = probeCommand('npm', ['--version']);
+  const version =
+    !versionProbe?.error && versionProbe?.status === 0 ? `${versionProbe.stdout ?? ''}`.trim() : '';
+  throw new Error(
+    `Refusing to execute bootstrap: installed npm${version ? ` (${version})` : ''} does not support \`npm trust github\` (requires npm >= ${MIN_NPM_TRUST_VERSION}). Upgrade npm before running --execute so placeholder publish cannot succeed without configuring Trusted Publishing.`,
+  );
+}
+
+export function createBootstrapTempDir(pkg, tmpBaseDir = tmpdir(), writeFile = writeFileSync) {
   const manifest = buildBootstrapManifest(pkg);
   const dir = mkdtempSync(join(tmpBaseDir, 'ifc-lite-bootstrap-'));
   const manifestPath = join(dir, 'package.json');
-  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  try {
+    writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
   return { dir, manifestPath, manifest };
 }
 
@@ -138,11 +190,13 @@ async function verifyPackagePublished(pkg, { fetchFn, registryUrl, sleepFn, veri
 
 export async function runBootstrap({
   pkg,
+  root = DEFAULT_ROOT,
   execute = false,
   trustOnly = false,
   fetchFn = globalThis.fetch,
   registryUrl,
   runCommand = defaultRunCommand,
+  checkNpmTrust = checkNpmTrustCapability,
   log = console.log,
   sleepFn = defaultSleep,
   verifyAttempts = 5,
@@ -150,7 +204,10 @@ export async function runBootstrap({
   tmpBaseDir = tmpdir(),
   onTempDir,
 } = {}) {
-  validatePackageName(pkg);
+  assertBootstrapEligiblePackage(pkg, root);
+  if (execute) {
+    checkNpmTrust();
+  }
 
   const initial = await checkNpmPackageExists(pkg, { fetchFn, registryUrl, sleepFn });
   if (!trustOnly) {

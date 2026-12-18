@@ -396,4 +396,125 @@ describe('check-publish-guards git diff & CLI modes', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('releases streaming HTTP response bodies promptly so concurrency and timeouts hold', async () => {
+    let activeStreams = 0;
+    let maxActiveStreams = 0;
+    let canceledStreams = 0;
+    const streamRes = await checkRegistryPackages(
+      ['@ifc-lite/stream-a', '@ifc-lite/stream-b', '@ifc-lite/stream-c'],
+      {
+        concurrency: 1,
+        retries: 0,
+        fetchFn: async () => {
+          activeStreams++;
+          maxActiveStreams = Math.max(maxActiveStreams, activeStreams);
+          return {
+            ok: true,
+            status: 200,
+            body: new ReadableStream({
+              cancel() {
+                canceledStreams++;
+                activeStreams--;
+              },
+            }),
+          };
+        },
+      },
+    );
+    assert.equal(streamRes.checked, 3);
+    assert.equal(maxActiveStreams, 1);
+    assert.equal(activeStreams, 0);
+    assert.equal(canceledStreams, 3);
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const sockets = new Set();
+    const server = createServer((req, res) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      let closed = false;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        inFlight--;
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
+      res.writeHead(200, { 'content-type': 'application/json', 'transfer-encoding': 'chunked' });
+      res.write('{"partial":');
+    });
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+      const res = await checkRegistryPackages(
+        ['@ifc-lite/stream-a', '@ifc-lite/stream-b', '@ifc-lite/stream-c', '@ifc-lite/stream-d'],
+        {
+          registryUrl: `http://127.0.0.1:${port}`,
+          concurrency: 1,
+          timeoutMs: 2000,
+          retries: 0,
+        },
+      );
+      assert.equal(res.checked, 4);
+      assert.equal(res.missing.length, 0);
+      assert.equal(res.warnings.length, 0);
+      assert.ok(maxInFlight < 4, `expected responses to close rather than accumulate all 4 (got ${maxInFlight})`);
+
+      const deadline = Date.now() + 1000;
+      while (inFlight > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(inFlight, 0, 'all open streaming responses must close once released');
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('emits a diagnostic warning when automatic PR base-state read fails', async () => {
+    const dir = createFixtureRepo({
+      packages: {
+        'packages/existing/package.json': { name: '@ifc-lite/existing', version: '1.0.0' },
+      },
+      trusted: ['@ifc-lite/existing'],
+    });
+    try {
+      // Corrupt trusted-publishers list on main (HEAD^1), fix it on pr-branch, and merge with --no-ff.
+      writeFileSync(join(dir, LIST_FILE), '{invalid json\n', 'utf8');
+      git(dir, ['add', LIST_FILE]);
+      git(dir, ['commit', '-m', 'corrupt base list']);
+
+      git(dir, ['checkout', '-b', 'pr-fix']);
+      writeJson(join(dir, LIST_FILE), { packages: ['@ifc-lite/existing'] });
+      git(dir, ['add', LIST_FILE]);
+      git(dir, ['commit', '-m', 'repair list in PR']);
+
+      git(dir, ['checkout', 'main']);
+      git(dir, ['merge', '--no-ff', 'pr-fix', '-m', 'Merge pull request']);
+
+      const res = await runPublishGuards({
+        root: dir,
+        env: { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'main' },
+      });
+      assert.equal(res.registryMode, 'skipped-base-error');
+      assert.equal(res.registryWarnings.length, 1);
+      assert.match(res.registryWarnings[0], /Automatic npm registry check skipped: failed to read base state at HEAD\^1/);
+
+      const cliRun = await runNodeAsync([SCRIPT_PATH, '--root', dir], {
+        ...process.env,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_BASE_REF: 'main',
+      });
+      assert.equal(cliRun.status, 0);
+      assert.match(cliRun.stdout, /::warning title=npm registry check skipped::Automatic npm registry check skipped/);
+      assert.match(cliRun.stdout, /base read error/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

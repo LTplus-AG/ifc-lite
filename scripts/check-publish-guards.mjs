@@ -209,6 +209,9 @@ export async function runPublishGuards({
   let registryMode = 'skipped';
   let baseRef = base;
   let candidates = [];
+  let registryMissing = [];
+  let registryWarnings = [];
+  let registryChecked = 0;
 
   if (offline) {
     registryMode = 'offline';
@@ -227,17 +230,17 @@ export async function runPublishGuards({
         baseRef = autoBase;
         candidates = computeNewlyIntroducedPublicPackages(local.manifests, baseState.manifests, local.listed, baseState.listed);
         registryMode = 'diff-auto';
-      } catch {
-        registryMode = 'skipped-no-base';
+      } catch (error) {
+        registryMode = 'skipped-base-error';
+        registryWarnings.push(
+          `Automatic npm registry check skipped: failed to read base state at ${autoBase} (${error?.message ?? String(error)}).`,
+        );
       }
     } else {
       registryMode = 'skipped-no-base';
     }
   }
 
-  let registryMissing = [];
-  let registryWarnings = [];
-  let registryChecked = 0;
   if (candidates.length > 0) {
     const resolvedRegistryUrl = registryUrl || env.NPM_REGISTRY_URL || undefined;
     const res = await checkRegistryPackages(candidates, {
@@ -250,7 +253,7 @@ export async function runPublishGuards({
       concurrency,
     });
     registryMissing = res.missing;
-    registryWarnings = res.warnings;
+    registryWarnings.push(...res.warnings);
     registryChecked = res.checked;
   }
 
@@ -300,7 +303,9 @@ async function main() {
       ? `, ${registryChecked} package(s) checked on npm`
       : registryMode === 'diff' || registryMode === 'diff-auto'
         ? `, ${registryChecked} newly introduced package(s) checked on npm (vs ${baseRef})`
-        : '';
+        : registryMode === 'skipped-base-error'
+          ? ', automatic npm registry check skipped (base read error)'
+          : '';
   console.log(`✅ publish guards: ${publicCount} public package(s) — catalog specs resolve, trusted publishers listed${registryNote}.`);
 }
 

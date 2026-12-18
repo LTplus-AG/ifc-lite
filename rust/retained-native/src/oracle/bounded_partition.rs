@@ -6,7 +6,9 @@ const MAX_POINTS:usize=1024;
 pub(super) fn pieces(clip:&Clip)->Option<Vec<Vec<Plane>>> {
     let Some(edges)=&clip.edges else{return Some(vec![vec![clip.plane]]);};
     // An arc becomes inscribed chords; the caller judges such a result as curved.
-    let scale=dot(vector(&clip.frame,[1.,0.,0.]),vector(&clip.frame,[1.,0.,0.])).sqrt();
+    // Chord height is judged in world metres: a frame stretched more along Y needs the finer step.
+    let norm=|axis:[f64;3]|{let v=vector(&clip.frame,axis);dot(v,v).sqrt()};
+    let scale=norm([1.,0.,0.]).max(norm([0.,1.,0.]));
     let edges=super::section_net::polygonised(edges,scale)?;
     let mut points=Vec::new();
     for edge in &edges {let Edge::Line(a,_) =edge else{return None;};points.push(*a);}
@@ -44,6 +46,9 @@ pub(super) fn triangles(mut p:Vec<[f64;2]>)->Option<Vec<[[f64;2];3]>> {
         }
         let (i,t)=ear?;out.push(t);p.remove(i);
     }
+    // The remaining triangle is an ear too: collinear or clockwise, it bounds no region
+    // (its outward planes would be empty), so the partition would silently lose area.
+    if cross2(p[0],p[1],p[2])<=0.{return None;}
     out.push([p[0],p[1],p[2]]);Some(out)
 }
 /// Signed inside clearance for a linear loop (ray crossing + nearest edge).
@@ -74,8 +79,10 @@ pub(super) fn inside_distance(edges:&[Edge],p:[f64;2])->f64 {
                         let t=(if sweep>0.{(theta-a).rem_euclid(std::f64::consts::TAU)}else{(a-theta).rem_euclid(std::f64::consts::TAU)})/sweep.abs();
                         // Match the line rule: include the lower-y endpoint and
                         // exclude the upper-y endpoint, regardless of traversal.
+                        // A full circle has no joint: its seam is smooth, so a tangent there
+                        // only touches the ray, exactly as an interior tangent does.
                         let up=if y.abs()==1. {
-                            if t!=0. && t!=1. {continue;}
+                            if sweep.abs()==std::f64::consts::TAU || (t!=0. && t!=1.) {continue;}
                             -y*(if t==0. {1.}else{-1.})>0.
                         }else{sweep*theta.cos()>0.};
                         let t=if !up && t==0. && sweep.abs()==std::f64::consts::TAU {1.}else{t};
@@ -101,7 +108,7 @@ pub(super) fn extrusion_pieces(host:&super::sections::ExtrudedHost)->Option<Vec<
     let direction=host.direction;
     let n=unit(cross(vector(&host.frame,[1.,0.,0.]),vector(&host.frame,[0.,1.,0.])))?;
     let base=transform(&host.frame,[0.;3]);let height=dot(n,direction)*host.depth;
-    if height==0.{return None;}
+    if !height.is_finite() || height==0.{return None;}
     let (low,high)=(dot(n,base)+height.min(0.),dot(n,base)+height.max(0.));
     triangles(points)?.into_iter().map(|t| {
         let mut planes=vec![(n,high),(n.map(|x|-x),-low)];

@@ -107,3 +107,21 @@ fn m6_7955_mapped_pbhs_applies_rotation_translation_and_scale() {
         assert_eq!(e.removed_clearance([9.,22.,34.]),0.,"#{id}: transformed kept side");
     }
 }
+
+/// Detection fails closed: an unreadable product shape is not "no bounded halfspace", and
+/// without a `Body` representation the unnamed body production admits is walked too.
+#[test]
+fn m6_detection_fails_closed_on_unreadable_or_unnamed_bodies() {
+    let base=include_str!("../../../tests/fixtures/synthetic-retained/f-e-mapped-booleans.ifc");
+    let product="#173=IFCBUILDINGELEMENTPROXY('0VsyD9S1zV$85AttV8h0ZP',$,'e12',$,$,#9,#172,$,.NOTDEFINED.);";
+    let body="#171=IFCSHAPEREPRESENTATION(#4,'Body','MappedRepresentation',(#170));";
+    assert!(base.contains(product) && base.contains(body),"fixture lost #171/#173");
+    let dangling=base.replace(product,&product.replace("#9,#172,","#9,#9172,"));
+    assert!(bounded::applies(dangling.as_bytes(),173),"an unreadable shape must not read as a plain body");
+    assert!(bounded::unmodelled_reason(dangling.as_bytes(),173).is_some_and(|r|r.contains("shape unavailable")));
+    let unnamed=base.replace(body,&body.replace("'Body'","$"));
+    assert!(bounded::applies(unnamed.as_bytes(),173),"an unnamed body still carries its bounded halfspace");
+    // A product with no representation at all has nothing to check.
+    let bare=base.replace(product,&product.replace("#9,#172,","#9,$,"));
+    assert!(!bounded::applies(bare.as_bytes(),173));
+}

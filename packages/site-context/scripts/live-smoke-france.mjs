@@ -9,12 +9,15 @@ const sites = [
   ['Paris Marais, 260 m', [653080, 6861880, 653340, 6862140]],
   ['Vincennes, 800 m', [658283, 6860520, 659083, 6861320]],
   ['Paris dense, 2 km', [652210, 6861010, 654210, 6863010]],
+  ['Toulouse Capitole, 740 m', [574000, 6279280, 574700, 6280020]],
 ];
 console.log(JSON.stringify({ date: new Date(), node: process.version, platform: process.platform, arch: process.arch }));
 for (const [name, bounds] of sites) {
-  for (const pass of ['cold', 'warm']) {
+  const passes = [{ pass: 'cold', window: bounds }, { pass: 'warm', window: bounds }];
+  if (name === 'Paris dense, 2 km') passes.push({ pass: 'pan 10 m east/north', window: bounds.map(n => n + 10) });
+  for (const { pass, window } of passes) {
     const start = performance.now();
-    const snapshot = await fetchFranceContext({ bounds });
+    const snapshot = await fetchFranceContext({ bounds: window });
     const elapsedMs = Math.round(performance.now() - start);
     validateContextSnapshot(snapshot);
     console.log(JSON.stringify({ name, pass, elapsedMs, layers: snapshot.layers.map(layer => ({

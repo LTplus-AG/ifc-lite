@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/providers/france-streetscape.ts
++++ b/packages/site-context/src/providers/france-streetscape.ts
+@@ -115,7 +115,7 @@
+   }
+   if (kind === 'water' && (geometry.type === 'Polygon' || geometry.type === 'MultiPolygon')) {
+     const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : list(geometry.coordinates);
+-    const polygonCoordinates = polygons.map(polygon => list(polygon).slice(0, 1).map(ring => {
++    const polygonCoordinates = polygons.map(polygon => list(polygon).map(ring => {
+       const points = list(ring).map(position);
+       const start = points[0], end = points[points.length - 1];
+       if (points.length < 4 || start[0] !== end[0] || start[1] !== end[1]) throw new Error('Open or degenerate water ring');

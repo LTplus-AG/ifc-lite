@@ -19,6 +19,7 @@
  * accent wash for a pressed toggle — never a bespoke mono/uppercase bar.
  */
 
+import { Input } from '@/components/ui/input';
 import { useCallback, useId } from 'react';
 import { useViewerStore } from '@/store';
 import type { SectionCapHatchId, SectionCapStyle } from '@/store/types';
@@ -62,6 +63,7 @@ function hexToRgba(hex: string, alpha: number): [number, number, number, number]
 
 const CAPTION = 'text-2xs font-medium uppercase tracking-wider text-muted-foreground';
 const FIELD = 'w-full rounded-sm border border-border bg-background px-1.5 py-0.5 text-xs tabular-nums outline-none focus:ring-1 focus:ring-ring';
+const NUMBER_FIELD = `${FIELD} h-6 shadow-none`;
 
 export function SectionCapControls(): React.JSX.Element {
   const { t } = useTranslation();
@@ -119,7 +121,7 @@ export function SectionCapControls(): React.JSX.Element {
   const fillMode = sectionPlane.capStyle.fillMode ?? 'uniform';
   const hatchInputsDisabled = !sectionPlane.showCap;
 
-  const swatch = 'h-5 w-5 shrink-0 cursor-pointer rounded-sm border border-border bg-transparent p-0';
+  const swatch = 'h-6 w-6 shrink-0 cursor-pointer rounded-sm border-border bg-transparent p-0 shadow-none';
   const ROW = 'flex items-center gap-2';
   const ROW_LABEL = `${CAPTION} w-14 shrink-0`;
 
@@ -148,7 +150,7 @@ export function SectionCapControls(): React.JSX.Element {
       >
         <div className={ROW}>
           <span className={ROW_LABEL}>{t('sectionCap.fillLabel')}</span>
-          <input
+          <Input
             id={fillId}
             type="color"
             value={rgbaToHex(sectionPlane.capStyle.fillColor)}
@@ -181,7 +183,7 @@ export function SectionCapControls(): React.JSX.Element {
               <option key={id} value={id}>{t(PATTERN_LABEL_KEYS[id])}</option>
             ))}
           </select>
-          <input
+          <Input
             id={strokeId}
             type="color"
             value={rgbaToHex(sectionPlane.capStyle.strokeColor)}
@@ -195,15 +197,15 @@ export function SectionCapControls(): React.JSX.Element {
         <div className="grid grid-cols-3 gap-2 pt-0.5">
           <div>
             <label htmlFor={spacingId} className="mb-0.5 block text-2xs text-muted-foreground">{t('sectionCap.spacingLabel')}</label>
-            <input id={spacingId} type="number" min="2" max="64" step="1" value={sectionPlane.capStyle.spacingPx} onChange={onSpacing} className={FIELD} />
+            <Input id={spacingId} type="number" min="2" max="64" step="1" value={sectionPlane.capStyle.spacingPx} onChange={onSpacing} className={NUMBER_FIELD} />
           </div>
           <div>
             <label htmlFor={angleId} className="mb-0.5 block text-2xs text-muted-foreground">{t('sectionCap.angleLabel')}</label>
-            <input id={angleId} type="number" min="-180" max="180" step="5" value={angleDeg} onChange={onAngle} className={FIELD} />
+            <Input id={angleId} type="number" min="-180" max="180" step="5" value={angleDeg} onChange={onAngle} className={NUMBER_FIELD} />
           </div>
           <div>
             <label htmlFor={widthId} className="mb-0.5 block text-2xs text-muted-foreground">{t('sectionCap.widthLabel')}</label>
-            <input id={widthId} type="number" min="1" max="16" step="0.5" value={sectionPlane.capStyle.widthPx} onChange={onWidth} className={FIELD} />
+            <Input id={widthId} type="number" min="1" max="16" step="0.5" value={sectionPlane.capStyle.widthPx} onChange={onWidth} className={NUMBER_FIELD} />
           </div>
         </div>
       </fieldset>

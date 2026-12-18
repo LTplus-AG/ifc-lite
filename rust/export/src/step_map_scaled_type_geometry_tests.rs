@@ -230,3 +230,13 @@ fn issue_8341_typed_wrapper_or_malformed_type_maps_refuse_atomically() {
         assert_eq!(apply(&source, &plan), apply(&source, &MapConversionNormalizationPlan::default()), "{maps}");
     }
 }
+
+#[test]
+fn issue_14048_uninstantiated_type_map_requires_an_axis_placement_mapping_origin() {
+    let source = typed_model("");
+    assert!(plan_map_conversion_normalization(source.as_bytes()).unwrap().warnings.is_empty());
+    for (origin, reason) in [("$", "missing reference in slot 0"), ("#176", "#171 MappingOrigin is not an IfcAxis2Placement")] {
+        let invalid = source.replace("#171=IFCREPRESENTATIONMAP(#175,#170);", &format!("#171=IFCREPRESENTATIONMAP({origin},#170);"));
+        super::refused(&source, &invalid, reason);
+    }
+}

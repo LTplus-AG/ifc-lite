@@ -59,7 +59,6 @@
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
-  1480 apps/viewer/src/components/viewer/Viewport.tsx
    846 apps/viewer/src/components/viewer/ViewportContainer.tsx
   2168 apps/viewer/src/hooks/useIfcLoader.ts
    766 apps/viewer/src/store/slices/collabSlice.ts

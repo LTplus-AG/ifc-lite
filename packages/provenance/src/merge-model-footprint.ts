@@ -76,22 +76,23 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  *   be unsound. The host's box closes that hole and nothing else needs it.
  * - `geometry-replace` on a mesh whose owner HOSTS OPENINGS declares all of
  *   the owner's mesh ids, and unions the owner's whole (uncut) bounds into its
- *   region. Both are needed because `recutHost` (merge-model-hosting.ts) rewrites every mesh of
- *   the host, with markers derived from every opening the host carries: the
- *   op's writes are not confined to the named mesh, and neither is the state
- *   it reads. The mesh-id half is subsumed by the ancestor closure (all of an
- *   element's meshes share that element node, so two ops on sibling meshes
- *   conflict structurally either way) and is declared for honesty; the REGION
- *   half is load-bearing. Without it, a host with two spatially separated
- *   meshes admits a genuine unsound auto-merge: `geometry-replace` on the far
- *   mesh looks disjoint from an op on an opening sitting next to the near one,
- *   yet the two orders record different cuts. (Not reachable from the merge
- *   battery, whose base and client-added entities carry one mesh each -- so this
- *   rule leaves every published B4.2 number unchanged -- but reachable from
- *   the model's own API, which is what soundness has to be stated over.)
+ *   region. Both are needed because `recutHost` (merge-model-hosting.ts)
+ *   rewrites every mesh of the host, with markers derived from every opening
+ *   the host carries: the op's writes are not confined to the named mesh, and
+ *   neither is the state it reads. The mesh-id half is subsumed by the ancestor
+ *   closure (all of an element's meshes share that element node, so two ops on
+ *   sibling meshes conflict structurally either way) and is declared for
+ *   honesty; the REGION half is load-bearing. Without it, a host with two
+ *   spatially separated meshes admits a genuine unsound auto-merge:
+ *   `geometry-replace` on the far mesh looks disjoint from an op on an opening
+ *   sitting next to the near one, yet the two orders record different cuts.
+ *   (Not reachable from the merge battery, whose base and client-added entities
+ *   carry one mesh each -- so this rule leaves every published B4.2 number
+ *   unchanged -- but reachable from the model's own API, which is what
+ *   soundness has to be stated over.)
  * - `entity-remove` of a HOST declares its hosted openings' element ids as
  *   additional targets, because applying it deletes them (the cascade in
- *   `applyOp`, merge-model.ts). A write is never left undeclared.
+ *   `applyOp` (merge-model.ts)). A write is never left undeclared.
  *
  * ### Scope of the soundness argument: `cuts: 'lazy'` + `containment: 'enforced'`
  *
@@ -100,27 +101,28 @@ function withHostRegion(state: ModelState, hostId: string | undefined, own: Aabb
  * cell of that grid must never be read as a soundness measurement of the
  * shipping predicate.
  *
- * FIRST, `cuts: 'lazy'`. Under `cuts: 'derived'` `applyOp` calls
- * `deriveAllCuts` after `entity-add`, `entity-remove` and
- * `geometry-replace`, and that walks EVERY host in the state and rewrites its
- * meshes. So an `entity-add` -- whose footprint declares only the fresh ids
- * the op mints -- writes host mesh nodes it never names, and two adds against
- * different hosts can be judged structurally disjoint while both rewrite
- * geometry. The write set and the declared set part company for the whole
- * state, not for one host, which is why this is a precondition rather than a
- * rule that could be patched the way the `geometry-replace` region was: making
- * `derived` sound would mean every op declaring every host, i.e. abandoning
- * the footprint predicate. `lazy` has no such call, so a write is never left
- * undeclared under the shipping semantics. The grid's `derived` cells score 3
- * unsound auto-merges (matched) against 0 for the lazy baseline, which is this
- * precondition being visible in the data rather than a defect in the bet.
+ * FIRST, `cuts: 'lazy'`. Under `cuts: 'derived'` `applyOp` (merge-model.ts)
+ * calls `deriveAllCuts` (merge-model-hosting.ts) after `entity-add`,
+ * `entity-remove` and `geometry-replace`, and that walks EVERY host in the
+ * state and rewrites its meshes. So an `entity-add` -- whose footprint declares
+ * only the fresh ids the op mints -- writes host mesh nodes it never names, and
+ * two adds against different hosts can be judged structurally disjoint while
+ * both rewrite geometry. The write set and the declared set part company for
+ * the whole state, not for one host, which is why this is a precondition rather
+ * than a rule that could be patched the way the `geometry-replace` region was:
+ * making `derived` sound would mean every op declaring every host, i.e.
+ * abandoning the footprint predicate. `lazy` has no such call, so a write is
+ * never left undeclared under the shipping semantics. The grid's `derived`
+ * cells score 3 unsound auto-merges (matched) against 0 for the lazy baseline,
+ * which is this precondition being visible in the data rather than a defect in
+ * the bet.
  *
  * SECOND, `containment: 'enforced'`.
  * The argument above leans on the containment invariant in one specific place:
  * "the opening's CURRENT bounds are inside its host", which is what makes an
  * opening op's region necessarily meet a host op's region. That is true under
- * `DEFAULT_MERGE_SEMANTICS` because `applyOp` rejects every op
- * that would break it. It is NOT true under `containment: 'off'`, where an
+ * `DEFAULT_MERGE_SEMANTICS` (merge-model.ts) because `applyOp` rejects every
+ * op that would break it. It is NOT true under `containment: 'off'`, where an
  * opening may overhang or sit entirely outside its host: the host op's region
  * (host bounds) and the opening op's region (the opening's own bounds) can
  * then be disjoint while a host re-cut still reads the opening's geometry, so

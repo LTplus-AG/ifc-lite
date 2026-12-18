@@ -185,10 +185,12 @@ fn base_axis_2d_x(
 /// `try_normalize` returned a ZERO vector instead of refusing, and the frame
 /// built from it had a NaN or zero column. Rescale such a direction by its
 /// largest ratio; ordinary magnitudes keep their exact bits (frozen corpus).
+/// Tiny ratios are left alone: below the normalization threshold they take the
+/// canonical fallback axis, which the retained mapping path mirrors (#7955).
 #[inline]
 fn bounded_direction(v: Vector3<f64>) -> Vector3<f64> {
     let m = v.amax();
-    if m > 0.0 && !(1e-100..=1e100).contains(&m) { v / m } else { v }
+    if m > 1e100 { v / m } else { v }
 }
 
 /// A per-axis scale attribute, falling back to `default` when absent or non-finite.

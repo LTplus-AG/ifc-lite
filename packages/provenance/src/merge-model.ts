@@ -4,8 +4,8 @@
 
 /**
  * Minimal deterministic op model for the merge-soundness contract
- * (packages/provenance/README.md Phase 2): "soundness property test, 1,000 randomized two-client op schedules,
- * zero unsound auto-merges").
+ * (packages/provenance/README.md Phase 2): "soundness property test, 1,000
+ * randomized two-client op schedules, zero unsound auto-merges").
  *
  * footprint.ts declares WHAT an op touches (`EditOp`: target node ids plus an
  * optional world-space region) but deliberately has no semantics -- nothing

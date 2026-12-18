@@ -58,7 +58,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
   useEffect(() => {
     if (!preview) return;
-    const frame = requestAnimationFrame(() => heading.current?.scrollIntoView?.({ block: 'start' }));
+    const frame = requestAnimationFrame(() => heading.current?.scrollIntoView?.({ block: 'end' }));
     return () => cancelAnimationFrame(frame);
   }, [preview]);
   useEffect(() => {

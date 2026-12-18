@@ -57,7 +57,6 @@
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
    908 apps/viewer/src/components/viewer/lists/ListBuilder.tsx
   1823 apps/viewer/src/components/viewer/PropertiesPanel.tsx
-   578 apps/viewer/src/components/viewer/SearchInline.tsx
    764 apps/viewer/src/components/viewer/SearchModal.filter.tsx
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
   1480 apps/viewer/src/components/viewer/Viewport.tsx

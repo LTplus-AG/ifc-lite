@@ -5,19 +5,26 @@
 import { BudgetedFetcher } from '@ifc-lite/tiles3d';
 import type { CityModelSource } from '../city-model.js';
 import type { ContextSnapshotLayer } from '../snapshot-types.js';
-import { bagObject, THREE_D_BAG_AREA_ATTRIBUTION, THREE_D_BAG_ID, THREE_D_BAG_ITEMS_URL, THREE_D_BAG_RIGHTS } from './three-d-bag.js';
+import { AreaPageLimit, assembleAreaPage, nextPage, readAreaPage, type BagBounds } from './three-d-bag-area-page.js';
+import { THREE_D_BAG_AREA_ATTRIBUTION, THREE_D_BAG_ITEMS_URL, THREE_D_BAG_RIGHTS } from './three-d-bag.js';
 
 const PAGE_LIMIT = 100;
-const MAX_PAGES = 20;
+const SMALL_PAGE_LIMIT = 25;
+const MAX_REQUESTS = 20;
 const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const MAX_VERTICES = 500_000;
 const MAX_OBJECTS = 4000;
+const MAX_BOUNDARY_INDICES = 400_000;
 const TIMEOUT_MS = 30_000;
-const CRS = 'https://www.opengis.net/def/crs/EPSG/0/7415';
+const PAGE_TIMEOUT_MS = 10_000;
+// Native coverage envelope from the publisher's /collections/pand metadata.
+// This is a request guard; it does not establish land or data coverage within the rectangle.
+const COLLECTION_EXTENT: BagBounds = [10000, 306250, 287760, 623690];
 
 export interface ThreeDBagAreaOptions {
   /** [west, south, east, north] in RD New metres, at most 2 km per side. */
-  bounds: [number, number, number, number];
+  bounds: BagBounds;
   signal?: AbortSignal;
   fetch?: typeof globalThis.fetch;
 }
@@ -29,165 +36,212 @@ export interface ThreeDBagAreaResult {
   coverage: ContextSnapshotLayer['coverage'];
 }
 
-export function validateThreeDBagAreaBounds(bounds: unknown): asserts bounds is ThreeDBagAreaOptions['bounds'] {
-  if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) throw new RangeError('Expected four finite RD New bounds');
+export function validateThreeDBagAreaBounds(bounds: unknown): asserts bounds is BagBounds {
+  if (!Array.isArray(bounds) || bounds.length !== 4 || !Array.from(bounds).every(Number.isFinite)) throw new RangeError('Expected four finite RD New bounds');
   const [w, s, e, n] = bounds;
   if (w < -10_000 || s < 280_000 || e > 300_000 || n > 630_000 || e <= w || n <= s || e - w > 2000 || n - s > 2000) {
     throw new RangeError('3DBAG requires a positive Dutch RD New extent of at most 2 km per side');
   }
 }
 
-function array(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value)) throw new TypeError(`3DBAG ${label} must be an array`);
-  return value;
+function clippedBounds([w, s, e, n]: BagBounds): BagBounds | null {
+  const [cw, cs, ce, cn] = COLLECTION_EXTENT;
+  const clipped: BagBounds = [Math.max(w, cw), Math.max(s, cs), Math.min(e, ce), Math.min(n, cn)];
+  return clipped[0] < clipped[2] && clipped[1] < clipped[3] ? clipped : null;
 }
 
-function triple(value: unknown): value is [number, number, number] {
-  return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+function quadrants([w, s, e, n]: BagBounds): BagBounds[] {
+  const x = w + (e - w) / 2;
+  const y = s + (n - s) / 2;
+  return [[w, s, x, y], [x, s, e, y], [w, y, x, n], [x, y, e, n]];
 }
 
-/** CityJSON index rebasing. Rings, winding and quantized coordinates are preserved. */
-function offsetBoundaries(value: unknown, base: number, length: number, depth = 0): unknown {
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < length) return base + value;
-  if (Array.isArray(value) && depth < 5) return value.map(child => offsetBoundaries(child, base, length, depth + 1));
-  throw new TypeError('Invalid 3DBAG CityJSON boundary index or nesting');
+function startUrl(bounds: BagBounds, limit: number): URL {
+  return new URL(`${THREE_D_BAG_ITEMS_URL}?bbox=${bounds.join(',')}&limit=${limit}`);
 }
 
-function nextPage(links: unknown, bounds: number[], offset: number): URL | null {
-  const next = array(links, 'links').map(link => bagObject(link, 'link')).filter(link => link.rel === 'next');
-  if (!next.length) return null;
-  if (next.length !== 1 || typeof next[0].href !== 'string') throw new Error('Ambiguous 3DBAG next link');
-  const url = new URL(next[0].href, THREE_D_BAG_ITEMS_URL);
-  const bbox = url.searchParams.get('bbox')?.split(',').map(Number);
-  if (url.origin + url.pathname !== THREE_D_BAG_ITEMS_URL || url.username || url.password || url.hash
-    || [...url.searchParams].length !== 3 || !bbox || bbox.length !== 4 || !bbox.every((v, i) => v === bounds[i])
-    || url.searchParams.get('limit') !== String(PAGE_LIMIT) || url.searchParams.get('offset') !== String(offset + PAGE_LIMIT)) {
-    throw new Error('3DBAG next link changed the query scope or pagination cursor');
+interface WindowQuery {
+  bounds: BagBounds;
+  url: URL;
+  limit: number;
+  offset: number;
+  matches: Set<number>;
+  parents: Set<string>;
+  pages: number;
+  terminal: boolean;
+}
+
+function windowQuery(bounds: BagBounds, limit = PAGE_LIMIT): WindowQuery {
+  return { bounds, url: startUrl(bounds, limit), limit, offset: 1, matches: new Set(), parents: new Set(), pages: 0, terminal: false };
+}
+
+function label(window: WindowQuery): string {
+  return `RD New [${window.bounds.join(', ')}]`;
+}
+
+interface RequestBudget {
+  requests: number;
+  admittedBytes: number;
+  chargedBytes: number;
+  fetch: typeof globalThis.fetch;
+  signal: AbortSignal;
+}
+
+class UpstreamStatus extends Error {
+  constructor(readonly status: number) {
+    super(`3DBAG API returned HTTP ${status}`);
   }
-  return url;
 }
 
-function pageTransform(metadata: Record<string, unknown>) {
-  const transform = bagObject(metadata.transform, 'page transform');
-  const reference = bagObject(metadata.metadata, 'source metadata').referenceSystem;
-  if (metadata.type !== 'CityJSON' || metadata.version !== '2.0'
-    || (reference !== CRS && reference !== CRS.replace('https:', 'http:'))
-    || !triple(transform.scale) || transform.scale.some(v => v <= 0) || !triple(transform.translate)) {
-    throw new Error('3DBAG requires CityJSON 2.0 with a valid page transform and declared EPSG:7415 (RD New + NAP)');
-  }
-  return { scale: transform.scale, translate: transform.translate };
-}
-
-function addFeature(
-  feature: Record<string, unknown>,
-  id: string,
-  vertices: unknown[],
-  objects: Map<string, Record<string, unknown>>,
-  seenObjects: Set<string>,
-): boolean {
-  const entries = Object.entries(bagObject(feature.CityObjects, 'CityObjects'));
-  if (entries.length > 128 || !entries.some(([key]) => key === id) || seenObjects.size + entries.length > MAX_OBJECTS) {
-    throw new Error('Invalid 3DBAG building hierarchy or object budget exceeded');
-  }
-  const source = array(feature.vertices, 'vertices');
-  if (source.length > MAX_VERTICES || !source.every(vertex => triple(vertex) && vertex.every(Number.isSafeInteger))) {
-    throw new Error('Invalid 3DBAG quantized vertices or vertex budget exceeded');
-  }
-  let hasLod22 = false;
-  let missingPart = false;
-  for (const [key, value] of entries) {
-    const object = bagObject(value, 'CityObject');
-    if (seenObjects.has(key) || (key === id ? object.type !== 'Building' : object.type !== 'BuildingPart')) {
-      throw new Error('Conflicting 3DBAG object identity or unsupported CityObject type');
+async function readPage(url: URL, budget: RequestBudget): Promise<Uint8Array> {
+  const maxBytes = Math.min(MAX_PAGE_BYTES, MAX_BYTES - budget.chargedBytes);
+  const client = new BudgetedFetcher({
+    maxRequests: 1, maxBytes, timeoutMs: PAGE_TIMEOUT_MS, signal: budget.signal,
+    fetch: async (href, init) => {
+      const response = await budget.fetch(href, { ...init, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+      if (!response.ok) {
+        if (response.body) await response.body.cancel();
+        throw new UpstreamStatus(response.status);
+      }
+      if (!response.body) throw new Error('3DBAG response has no bounded readable body');
+      return response;
+    },
+  });
+  budget.requests += 1;
+  let refusedBytes = false;
+  try {
+    return await client.get(url.href);
+  } catch (error) {
+    if (error instanceof Error && error.name === 'BudgetExhaustedError') {
+      refusedBytes = true;
+      throw new AreaPageLimit('3DBAG response exceeds its decoded byte cap');
     }
-    const geometries = array(object.geometry ?? [], 'geometry').map(value => bagObject(value, 'geometry'));
-    const geometry = geometries.filter(g => g.lod === '2.2' || g.lod === 2.2).map(g => ({
-      ...g, boundaries: offsetBoundaries(g.boundaries, vertices.length, source.length),
-    }));
-    hasLod22 ||= geometry.length > 0;
-    missingPart ||= key !== id && geometry.length === 0;
-    objects.set(key, { ...object, geometry });
-    seenObjects.add(key);
+    if (error instanceof UpstreamStatus && error.status === 413) throw new AreaPageLimit(error.message);
+    throw error;
+  } finally {
+    budget.admittedBytes += client.stats.bytes;
+    budget.chargedBytes += refusedBytes ? maxBytes : client.stats.bytes;
   }
-  for (const vertex of source) vertices.push(vertex);
-  return hasLod22 && !missingPart;
 }
 
-/** Fetch a finite bbox. Failed transport or invalid pages fail the request; exhausted page capacity is explicit partial coverage. */
+function windowReceipt(window: WindowQuery): string | null {
+  if (!window.parents.size && window.matches.has(0)) return `3DBAG returned no buildings in ${label(window)}. An empty response does not establish source coverage.`;
+  if (window.matches.size === 1 && window.matches.has(window.parents.size)) return null;
+  return `3DBAG reported ${sortedMatches(window.matches).join(', ')} matches in ${label(window)} and returned ${window.parents.size} unique parent buildings. Query coverage cannot be verified.`;
+}
+
+function sortedMatches(matches: Set<number>): number[] {
+  return [...matches].sort((a, b) => a - b);
+}
+
+/** Fetch and admit finite CityJSON pages under one budget, preserving complete pages if later work fails. */
 export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise<ThreeDBagAreaResult> {
   validateThreeDBagAreaBounds(options.bounds);
-  const bounds = [...options.bounds] as ThreeDBagAreaOptions['bounds'];
+  options.signal?.throwIfAborted();
+  const bounds: BagBounds = [...options.bounds];
+  const clipped = clippedBounds(bounds);
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]);
-  const fetchPage = options.fetch ?? globalThis.fetch;
-  const client = new BudgetedFetcher({
-    maxRequests: MAX_PAGES, maxBytes: MAX_BYTES, timeoutMs: TIMEOUT_MS, signal,
-    fetch: (url, init) => fetchPage(url, { ...init, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer' }),
-  });
-  const start = new URL(`${THREE_D_BAG_ITEMS_URL}?bbox=${bounds.join(',')}&limit=${PAGE_LIMIT}`);
-  const parents = new Set<string>();
+  const budget: RequestBudget = { requests: 0, admittedBytes: 0, chargedBytes: 0, fetch: options.fetch ?? globalThis.fetch, signal };
+  const pending = clipped ? [windowQuery(clipped)] : [];
+  const parents = new Map<string, string[]>();
   const objects = new Set<string>();
-  const matches = new Set<number>();
+  const reportedMatches = new Set<number>();
   const reasons: string[] = [];
   const pages: Uint8Array[] = [];
-  const transforms: Array<ReturnType<typeof pageTransform>> = [];
-  let offset = 1;
-  let requests = 0;
+  const transforms = [];
+  const windows = new Map(pending.map(window => [window.bounds.join(','), window]));
+  let accepted = 0;
+  let split = false;
+  let pageLimitFallbacks = 0;
   let totalVertices = 0;
+  let totalIndices = 0;
   let assembledBytes = 0;
   let duplicates = 0;
+  let overlaps = 0;
+  let membershipConflicts = 0;
   let missingLod = 0;
-  let url: URL | null = start;
-  while (url && requests < MAX_PAGES) {
-    const raw = await client.get(url.href);
-    signal.throwIfAborted();
-    requests += 1;
-    const page = bagObject(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)), 'area response');
-    const features = array(page.features, 'features');
-    const matched = page.numberMatched;
-    if (page.type !== 'FeatureCollection' || features.length > PAGE_LIMIT || page.numberReturned !== features.length
-      || typeof matched !== 'number' || !Number.isSafeInteger(matched) || matched < features.length) {
-      throw new Error('Invalid 3DBAG area response counts or collection type');
-    }
-    matches.add(matched);
-    const vertices: unknown[] = [];
-    const cityObjects = new Map<string, Record<string, unknown>>();
-    if (features.length) {
-      const transform = pageTransform(bagObject(page.metadata, 'CityJSON header'));
-      for (const value of features) {
-        const feature = bagObject(value, 'CityJSON feature');
-        const id = feature.id;
-        if (feature.type !== 'CityJSONFeature' || typeof id !== 'string' || !THREE_D_BAG_ID.test(id)) {
-          throw new Error('Invalid 3DBAG parent BAG identifier');
-        }
-        if (parents.has(id)) {
-          duplicates += 1;
-          continue;
-        }
-        parents.add(id);
-        if (!addFeature(feature, id, vertices, cityObjects, objects)) missingLod += 1;
-        if (totalVertices + vertices.length > MAX_VERTICES) throw new RangeError('3DBAG area vertex budget exceeded');
-      }
-      totalVertices += vertices.length;
-      if (cityObjects.size) {
-        const document = new TextEncoder().encode(JSON.stringify({
-          type: 'CityJSON', version: '2.0', metadata: { referenceSystem: CRS }, transform,
-          CityObjects: Object.fromEntries(cityObjects), vertices,
-        }));
-        assembledBytes += document.byteLength;
-        if (assembledBytes > MAX_BYTES) throw new RangeError('3DBAG assembled CityJSON byte budget exceeded');
-        pages.push(document);
-        transforms.push(transform);
-      }
-    }
-    url = nextPage(page.links, bounds, offset);
-    offset += PAGE_LIMIT;
+
+  if (!clipped || clipped.some((v, i) => v !== bounds[i])) {
+    reasons.push('Part or all of the request falls outside the published 3DBAG collection extent.');
   }
-  if (url) reasons.push(`3DBAG page budget reached after ${requests} requests.`);
-  if (matches.size !== 1 || !matches.has(parents.size)) {
-    reasons.push(`3DBAG reported ${[...matches].sort((a, b) => a - b).join(', ')} matches across pages and returned ${parents.size} unique parent buildings. Query coverage cannot be verified.`);
+  while (pending.length && budget.requests < MAX_REQUESTS && budget.chargedBytes < MAX_BYTES && !signal.aborted) {
+    const window = pending.shift()!;
+    const unstarted = window.offset === 1;
+    try {
+      const receipt = readAreaPage(await readPage(window.url, budget), window.limit);
+      signal.throwIfAborted();
+      reportedMatches.add(receipt.matched);
+      const next = nextPage(receipt.page.links, window.bounds, window.offset, window.limit);
+      // Sample the exact request first. Split once when its advertised rows cannot fit in the remaining
+      // requests. Round-robin cursors then give each quadrant admission time under the same ledger.
+      const [w, s, e, n] = window.bounds;
+      if (!split && window.bounds === clipped && unstarted && next && e - w >= 2 && n - s >= 2
+        && receipt.matched > window.limit * (MAX_REQUESTS - budget.requests + 1)) {
+        const children = quadrants(window.bounds).map(bounds => windowQuery(bounds, window.limit));
+        windows.delete(window.bounds.join(','));
+        for (const child of children) windows.set(child.bounds.join(','), child);
+        pending.push(...children);
+        split = true;
+        continue;
+      }
+      const assembled = assembleAreaPage(receipt, parents, objects, window.parents);
+      if (assembledBytes + (assembled.bytes?.byteLength ?? 0) > MAX_BYTES
+        || totalVertices + assembled.vertices.length > MAX_VERTICES || totalIndices + assembled.indices > MAX_BOUNDARY_INDICES
+        || objects.size + assembled.objects.size > MAX_OBJECTS) {
+        reasons.push(`3DBAG area geometry budget reached at ${label(window)}; that page and remaining work were omitted.`);
+        break;
+      }
+      accepted += 1;
+      window.pages += 1;
+      window.matches.add(receipt.matched);
+      for (const parent of assembled.observed) window.parents.add(parent);
+      for (const [id, keys] of assembled.parents) parents.set(id, keys);
+      for (const object of assembled.objects.keys()) objects.add(object);
+      totalVertices += assembled.vertices.length;
+      totalIndices += assembled.indices;
+      missingLod += assembled.missingLod;
+      duplicates += assembled.cursorDuplicates;
+      overlaps += assembled.windowOverlaps;
+      membershipConflicts += assembled.membershipConflicts;
+      if (assembled.bytes) {
+        pages.push(assembled.bytes);
+        transforms.push(assembled.transform);
+        assembledBytes += assembled.bytes.byteLength;
+      }
+      if (next) {
+        window.url = next;
+        window.offset += window.limit;
+        pending.push(window);
+      } else {
+        window.terminal = true;
+        const reason = windowReceipt(window);
+        if (reason) reasons.push(reason);
+      }
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      if (unstarted && error instanceof AreaPageLimit && window.limit === PAGE_LIMIT && !signal.aborted && budget.chargedBytes < MAX_BYTES && budget.requests < MAX_REQUESTS) {
+        pageLimitFallbacks += 1;
+        const smaller = windowQuery(window.bounds, SMALL_PAGE_LIMIT);
+        windows.set(window.bounds.join(','), smaller);
+        pending.push(smaller);
+        continue;
+      }
+      // A throttled or unavailable upstream must not fan out into more requests.
+      const detail = signal.aborted ? 'area time budget reached' : error instanceof Error ? error.message : String(error);
+      if (!accepted && !pending.length) throw new Error(detail, { cause: error });
+      reasons.push(`3DBAG omitted work in ${label(window)} at offset ${window.offset}: ${detail}`.slice(0, 512));
+      if (signal.aborted || (error instanceof UpstreamStatus && (error.status === 429 || error.status >= 500))) break;
+    }
   }
-  if (duplicates) reasons.push(`3DBAG repeated ${duplicates} parent IDs. The first occurrence of each was retained.`);
+  options.signal?.throwIfAborted();
+  if (pending.length) {
+    const cause = signal.aborted ? 'time budget' : budget.requests >= MAX_REQUESTS ? 'request budget'
+      : budget.chargedBytes >= MAX_BYTES ? 'transfer budget' : 'early stop';
+    reasons.push(`3DBAG ${cause} left ${pending.length} query window(s) unfinished after ${budget.requests} requests.`);
+  }
+  if (duplicates) reasons.push(`3DBAG repeated ${duplicates} parent IDs within a query. The first occurrence was retained.`);
   if (missingLod) reasons.push(`${missingLod} buildings have missing LoD2.2 geometry for the building or a part.`);
+  if (membershipConflicts) reasons.push(`3DBAG returned conflicting parts for ${membershipConflicts} repeated parent observations. The first whole building was retained.`);
   return {
     pages,
     source: {
@@ -195,11 +249,21 @@ export async function fetchThreeDBagArea(options: ThreeDBagAreaOptions): Promise
       rights: { ...THREE_D_BAG_RIGHTS },
       attribution: [{ ...THREE_D_BAG_AREA_ATTRIBUTION, restrictions: [...THREE_D_BAG_AREA_ATTRIBUTION.restrictions] }],
       provenance: {
-        apiUrl: start.href, pages: requests, uniqueParents: parents.size, uniqueParts: objects.size - parents.size,
-        reportedMatches: [...matches].sort((a, b) => a - b), pageTransforms: transforms,
+        apiUrl: startUrl(clipped ?? bounds, PAGE_LIMIT).href, pages: accepted, requests: budget.requests,
+        admittedBytes: budget.admittedBytes, chargedBytes: budget.chargedBytes, assembledBytes, totalVertices, totalIndices,
+        uniqueParents: parents.size, uniqueParts: objects.size - parents.size, reportedMatches: sortedMatches(reportedMatches),
+        pageTransforms: transforms, split, pageLimitFallbacks, overlaps, cache: 'unversioned-live-no-store',
+        windows: [...windows.values()].map(window => ({
+          bounds: window.bounds, pages: window.pages, limit: window.limit, terminal: window.terminal,
+          reportedMatches: sortedMatches(window.matches), uniqueParents: window.parents.size,
+          status: !window.parents.size ? 'unknown' : window.terminal && !windowReceipt(window) ? 'complete' : 'partial',
+        })),
         changes: 'Page transforms and whole buildings retained. Feature vertex indices rebased within each page. Only LoD2.2 geometry retained; parent footprints excluded.',
       },
     },
-    coverage: { status: reasons.length ? 'partial' : 'complete', requestedExtent: bounds, receivedExtent: reasons.length ? null : bounds, reasons },
+    coverage: {
+      status: reasons.length ? parents.size ? 'partial' : 'unknown' : 'complete',
+      requestedExtent: bounds, receivedExtent: reasons.length ? null : bounds, reasons,
+    },
   };
 }

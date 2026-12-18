@@ -21,7 +21,7 @@ export const THREE_D_BAG_AREA_ATTRIBUTION: SiteContextAttribution = {
 };
 
 export const THREE_D_BAG_CONTEXT_CATALOG: ContextCatalog = {
-  schemaVersion: 1, revision: '3dbag-api-2026-12-16', datasets: [{
+  schemaVersion: 1, revision: '3dbag-api-2026-12-16.2', datasets: [{
     providerId: '3dbag', datasetId: '3dbag-api-pand', adapterId: '3dbag-api-single-building-v1', adapterRevision: '1', sourceRevision: 'live-api', release: null,
     layers: ['buildings'], coverage: { bounds: [[3.2, 50.7, 7.3, 53.7]], confidence: 'hint' }, status: 'experimental', health: 'unknown',
     requiredCapabilities: ['cityjson-2.0', 'explicit-building-id'],
@@ -30,7 +30,7 @@ export const THREE_D_BAG_CONTEXT_CATALOG: ContextCatalog = {
     endpoint: { urls: ['https://api.3dbag.nl/collections/pand/items/'], hosts: ['api.3dbag.nl'], credentialScope: null },
     quality: { geometry: 'Building/BuildingPart source LoD2.2', placement: 'declared', acquiredOn: null }, priority: 0, expectedWork: 1,
   }, {
-    providerId: '3dbag', datasetId: THREE_D_BAG_AREA_ATTRIBUTION.datasetId, adapterId: THREE_D_BAG_AREA_ADAPTER_ID, adapterRevision: '1', sourceRevision: 'live-api', release: null,
+    providerId: '3dbag', datasetId: THREE_D_BAG_AREA_ATTRIBUTION.datasetId, adapterId: THREE_D_BAG_AREA_ADAPTER_ID, adapterRevision: '2', sourceRevision: 'live-api', release: null,
     layers: ['buildings'], coverage: { bounds: [[3.2, 50.7, 7.3, 53.7]], confidence: 'hint' }, status: 'experimental', health: 'unknown',
     requiredCapabilities: ['cityjson-2.0', '3dbag-rd-area'],
     frame: { crs: 'EPSG:28992', verticalCrs: 'EPSG:5709', horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },

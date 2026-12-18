@@ -76,12 +76,107 @@ describe('3DBAG area query', () => {
     }
   });
 
-  it('stops at the request cap and surfaces the gap', async () => {
-    let requests = 0;
-    const fetch = async () => Response.json(page([], 3000, 101 + 100 * requests++));
+  it('round-robins dense quadrants, deduplicates shared parents, and stops at the global request cap', async () => {
+    const calls: string[] = [];
+    const fetch: typeof globalThis.fetch = async input => {
+      const url = new URL(String(input));
+      const query = url.searchParams.get('bbox')!;
+      const offset = Number(url.searchParams.get('offset') ?? '1');
+      calls.push(query);
+      const fixture = page([first], 3000, offset + 100);
+      fixture.links[0].href = `${item}?bbox=${query}&limit=100&offset=${offset + 100}`;
+      return Response.json(fixture);
+    };
     const result = await fetchThreeDBagArea({ bounds, fetch });
-    expect(requests).toBe(20);
-    expect(result.coverage.reasons.join(' ')).toMatch(/page budget reached after 20 requests/);
+    expect(calls).toHaveLength(20);
+    expect(calls.slice(1, 5)).toEqual([
+      '120600,487100,120700,487200', '120700,487100,120800,487200',
+      '120600,487200,120700,487300', '120700,487200,120800,487300',
+    ]);
+    expect(calls.slice(5, 9)).toEqual(calls.slice(1, 5));
+    expect(result.pages).toHaveLength(1);
+    expect(result.source.provenance).toMatchObject({ split: true, uniqueParents: 1, overlaps: 3, requests: 20 });
+    expect(result.coverage.status).toBe('partial');
+    expect(result.coverage.reasons.join(' ')).toMatch(/request budget left 4 query window.*after 20 requests/);
+  });
+
+  it('keeps the first whole building and reports conflicting part membership across windows', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => Response.json(page([first], 3000, 101)))
+      .mockImplementationOnce(async () => Response.json(page([first], 1)))
+      .mockImplementationOnce(async () => {
+        const fixture = page([first], 1);
+        const objects = fixture.features[0].CityObjects;
+        objects[first + '-1'] = objects[first + '-0'];
+        delete objects[first + '-0'];
+        return Response.json(fixture);
+      })
+      .mockImplementation(async () => Response.json(page([second], 1)));
+    const result = await fetchThreeDBagArea({ bounds, fetch });
+    expect(result.source.provenance).toMatchObject({ uniqueParents: 2, uniqueParts: 2, overlaps: 2 });
+    expect(result.coverage.reasons.join(' ')).toMatch(/conflicting parts.*first whole building/);
+    expect(result.coverage.status).toBe('partial');
+  });
+
+  it('cancels a page at the decoded byte cap and reattempts only the same window with 25 rows', async () => {
+    const cancel = vi.fn();
+    let read = 0;
+    const padding = new Uint8Array(1024 * 1024).fill(32);
+    const validJson = new TextEncoder().encode(JSON.stringify(page([first], 1)));
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => new Response(new ReadableStream({
+        pull(controller) {
+          if (++read <= 4) controller.enqueue(padding);
+          else if (read === 5) controller.enqueue(validJson);
+          else controller.close();
+        },
+        cancel,
+      })))
+      .mockImplementationOnce(async () => Response.json(page([first], 1)));
+    const result = await fetchThreeDBagArea({ bounds, fetch });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.map(call => new URL(String(call[0])).searchParams.get('limit'))).toEqual(['100', '25']);
+    expect(fetch.mock.calls[1][1]).toMatchObject({ cache: 'no-store' });
+    expect(result.source.provenance).toMatchObject({ uniqueParents: 1, pageLimitFallbacks: 1, requests: 2 });
+    expect(result.coverage.status).toBe('complete');
+  });
+
+  it('keeps admitted pages on an upstream throttle and does not retry or split the failure', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => Response.json(page([first], 2, 101)))
+      .mockImplementationOnce(async () => new Response(null, { status: 429 }));
+    const result = await fetchThreeDBagArea({ bounds, fetch });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.pages).toHaveLength(1);
+    expect(result.coverage).toMatchObject({ status: 'partial', receivedExtent: null });
+    expect(result.coverage.reasons.join(' ')).toMatch(/offset 101.*429/);
+  });
+
+  it('propagates cancellation after a page was admitted instead of returning stale partial geometry', async () => {
+    const controller = new AbortController();
+    const reason = new Error('project changed');
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => Response.json(page([first], 2, 101)))
+      .mockImplementationOnce(async (_input, init) => {
+        expect(init?.signal?.aborted).toBe(false);
+        controller.abort(reason);
+        expect(init?.signal?.aborted).toBe(true);
+        throw reason;
+      });
+    await expect(fetchThreeDBagArea({ bounds, fetch, signal: controller.signal })).rejects.toBe(reason);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('clips requests to the published collection envelope and never treats empty areas as verified', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(page([], 0)));
+    const edge: ThreeDBagAreaOptions['bounds'] = [9950, 400000, 10150, 400200];
+    const clipped = await fetchThreeDBagArea({ bounds: edge, fetch });
+    expect(new URL(String(fetch.mock.calls[0][0])).searchParams.get('bbox')).toBe('10000,400000,10150,400200');
+    expect(clipped.coverage).toMatchObject({ status: 'unknown', requestedExtent: edge, receivedExtent: null });
+    expect(clipped.coverage.reasons).toHaveLength(2);
+    const outside = await fetchThreeDBagArea({ bounds: [9000, 400000, 9200, 400200], fetch });
+    expect(outside.coverage.status).toBe('unknown');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   const archive = process.env.IFC_LITE_AMSTERDAM_SPIKE;

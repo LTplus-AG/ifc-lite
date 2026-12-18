@@ -67,18 +67,27 @@ impl Shell {
     }
 }
 
-/// Preserve the position-only f32 quantization used by the mesh weld.
+/// Preserve the position-only f32 quantization used by the mesh weld. A
+/// vertex with a non-finite coordinate welds to nothing: `NaN as i64` is `0`,
+/// so its key would join whatever sits at the origin.
 fn weld_positions(mesh: &Mesh, weld_eps: f32) -> (Vec<u32>, UnionFind) {
     let pos_scale = 1.0 / weld_eps.max(f32::MIN_POSITIVE);
     let q = |v: f32| -> i64 { (v * pos_scale).round() as i64 };
     let mut canonical: FxHashMap<[i64; 3], u32> = FxHashMap::default();
     let mut weld = Vec::with_capacity(mesh.positions.len() / 3);
+    let mut count = 0u32;
     for p in mesh.positions.chunks_exact(3) {
-        let key = [q(p[0]), q(p[1]), q(p[2])];
-        let next = canonical.len() as u32;
-        weld.push(*canonical.entry(key).or_insert(next));
+        let id = if p.iter().all(|v| v.is_finite()) {
+            *canonical.entry([q(p[0]), q(p[1]), q(p[2])]).or_insert(count)
+        } else {
+            count
+        };
+        if id == count {
+            count += 1;
+        }
+        weld.push(id);
     }
-    (weld, UnionFind::new(canonical.len()))
+    (weld, UnionFind::new(count as usize))
 }
 
 fn welded_triangle(weld: &[u32], tri: &[u32]) -> Option<[u32; 3]> {
@@ -155,4 +164,20 @@ pub(super) fn identify(mesh: &Mesh, weld_eps: f32) -> Option<Components> {
         by_triangle,
         outer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A NaN vertex must not weld into the vertex at the origin (both used to
+    /// quantize to `[0, 0, 0]`), nor into another NaN vertex.
+    #[test]
+    fn non_finite_vertices_weld_to_nothing() {
+        let mut mesh = Mesh::new();
+        let nan = f32::NAN;
+        mesh.positions = vec![0.0, 0.0, 0.0, nan, nan, nan, 0.0, nan, 0.0, 0.0, 0.0, 0.0];
+        let (weld, _) = weld_positions(&mesh, 1e-6);
+        assert_eq!(weld, vec![0, 1, 2, 0], "only the two origin vertices weld");
+    }
 }

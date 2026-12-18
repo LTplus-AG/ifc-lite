@@ -133,6 +133,69 @@ fn issue_14048_scaled_window_tolerance_does_not_split_one_label_into_two() {
 }
 
 #[test]
+fn issue_14048_inverse_lookup_has_no_false_gap_for_large_displayed_labels() {
+    // Small internal stations, large displayed labels: the rounding error of
+    // `station - staAhead` scales with the label, not the internal span.
+    for ahead in [1e8, 1e9] {
+        let alignment = line_alignment(0.0, 100.3, equation(0.1, ahead));
+        let label = alignment
+            .station_at_distance(100.3)
+            .expect("end label")
+            .displayed_ahead;
+        let distances = alignment
+            .distances_for_station(label)
+            .expect("inverse lookup");
+        assert_eq!(distances, vec![100.3], "staAhead {ahead}");
+        let probe = alignment
+            .probe_at_station(label, 0.0)
+            .expect("end label resolves, not LXMLA204");
+        assert_eq!(probe.geometric_distance, 100.3);
+    }
+}
+
+#[test]
+fn issue_14048_equation_at_authored_end_validates_at_large_station_magnitudes() {
+    // staStart + length lands one ULP below staInternal, so an absolute 1e-9
+    // refuses an equation sitting exactly on the authored end (LXMLA207).
+    let (sta_start, length, sta_internal) = (1e8 + 0.1, 50.3, 1e8 + 50.4);
+    let alignment = line_alignment(sta_start, length, equation(sta_internal, 500.0));
+    let end = alignment.sta_start + alignment.length;
+    assert!(end < sta_internal, "fixture must exercise rounding");
+    let mapping = alignment
+        .station_at_distance(50.3)
+        .expect("equation on the end is on the alignment");
+    assert!(mapping.is_equation_boundary, "{mapping:?}");
+    assert_eq!(mapping.displayed_ahead, 500.0);
+}
+
+#[test]
+fn issue_14048_equation_at_start_validates_at_large_station_magnitudes() {
+    // An equation authored one ULP before staStart is at the start, not before it.
+    let sta_start: f64 = 1e8 + 0.3;
+    let at_start = f64::from_bits(sta_start.to_bits() - 1);
+    let alignment = line_alignment(sta_start, 100.0, equation(at_start, 500.0));
+    let mapping = alignment
+        .station_at_distance(0.0)
+        .expect("equation at the start is ordered");
+    assert!(mapping.is_equation_boundary, "{mapping:?}");
+    assert_eq!(mapping.displayed_ahead, 500.0);
+}
+
+#[test]
+fn issue_14048_equations_closer_than_station_tolerance_are_refused() {
+    // Two equations 5e-5 apart at 1e8 are within the scaled boundary tolerance
+    // (1e-4), so one internal station would sit on both: refuse, don't guess.
+    let mut alignment = line_alignment(1e8, 100.0, equation(1e8 + 10.0, 500.0));
+    let mut second = equation(1e8 + 10.0 + 5e-5, 600.0);
+    second.source_id = id("eq:2");
+    alignment.station_equations.push(second);
+    let error = alignment
+        .station_at_distance(10.0)
+        .expect_err("ambiguous equation boundaries");
+    assert_eq!(error.code, "LXMLA207");
+}
+
+#[test]
 fn issue_14048_clothoid_nan_tangent_residual_is_refused() {
     // heading == 0 and pi.easting - start.easting == +inf, so the PI tangent
     // residual is `1e305 - inf * 0.0 == NaN`; NaN > tolerance is false.

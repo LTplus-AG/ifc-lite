@@ -52,9 +52,11 @@ impl LandXmlAlignment {
         let uppers = self.station_equations.iter().map(Some).chain([None]);
         for equation in uppers {
             let upper = equation.map_or(end, |equation| equation.sta_internal);
-            // Station arithmetic carries ULP-scale error (1.5e-8 at 1e8), so
-            // an absolute 1e-9 would open false gaps and split duplicates.
-            let tolerance = station_tolerance(lower, upper);
+            // Station arithmetic carries ULP-scale error (1.5e-8 at 1e8) from
+            // both the internal span and the displayed label, so an absolute
+            // 1e-9 would open false gaps and split duplicates.
+            let tolerance =
+                station_tolerance(lower, upper).max(station_tolerance(station, display_start));
             let candidate = lower + (station - display_start) / direction;
             if candidate >= lower - tolerance && candidate <= upper + tolerance {
                 let distance = (candidate - self.sta_start).clamp(0.0, self.length);

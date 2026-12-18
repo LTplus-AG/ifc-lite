@@ -5,6 +5,7 @@
 //! Shared bounded EXT_structural_metadata decoding. No provider or IFC runtime dependency.
 pub mod coverage;
 pub mod corridor;
+pub mod earthworks;
 pub mod terrain_clip;
 mod footprint;
 pub(crate) mod geom2d;
@@ -138,6 +139,14 @@ pub fn plan_context_corridor(input_json: &str) -> Result<String, wasm_bindgen::J
 }
 
 
+#[cfg(feature = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn compute_context_earthworks(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    if input_json.len() > MAX_BYTES { return Err(wasm_bindgen::JsValue::from_str("earthworks input exceeds 32 MiB")); }
+    let req: earthworks::EarthworksRequest = serde_json::from_str(input_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
+    let res = earthworks::compute_earthworks(&req).map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
+    serde_json::to_string(&res).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))
+}
 
 
 

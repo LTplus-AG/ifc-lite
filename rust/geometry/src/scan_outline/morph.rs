@@ -325,3 +325,22 @@ fn neighbours8(c: usize, w: usize, h: usize) -> [Option<usize>; 8] {
 #[cfg(test)]
 #[path = "morph_tests.rs"]
 mod tests;
+
+/// Beside the helper, not in `morph_tests.rs`: the helper is new, and a test
+/// file that `main` also compiles may only call what `main` has.
+#[cfg(test)]
+mod sq_tests {
+    use super::sq_f64;
+
+    /// The parabola bases `q²` of the distance transform are squared in f64:
+    /// in `usize` they overflow on wasm32 once a side reaches 65 536 cells
+    /// (valid for a thin grid under `MAX_CELLS_LIMIT`). `usize::MAX`
+    /// overflows the integer square on every target.
+    #[test]
+    fn parabola_base_square_does_not_overflow_usize() {
+        assert_eq!(sq_f64(70_000), 4.9e9);
+        assert!(70_000u32.checked_mul(70_000).is_none(), "the witness must overflow u32");
+        let big = usize::MAX as f64;
+        assert_eq!(sq_f64(usize::MAX), big * big);
+    }
+}

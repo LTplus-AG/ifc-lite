@@ -108,18 +108,6 @@ fn saddles_are_filled() {
     assert_eq!(mask[2 * w + 1], 1);
 }
 
-/// The parabola bases `q²` of the distance transform are squared in f64:
-/// in `usize` they overflow on wasm32 once a side reaches 65 536 cells
-/// (valid for a thin grid under `MAX_CELLS_LIMIT`). `usize::MAX` overflows
-/// the integer square on every target.
-#[test]
-fn parabola_base_square_does_not_overflow_usize() {
-    assert_eq!(sq_f64(70_000), 4.9e9);
-    assert!(70_000u32.checked_mul(70_000).is_none(), "the witness must overflow u32");
-    let big = usize::MAX as f64;
-    assert_eq!(sq_f64(usize::MAX), big * big);
-}
-
 /// The radius-1 opening bounds its column loop with `saturating_sub`, like
 /// its row loop: a zero-width grid is a no-op, not an underflow panic.
 #[test]

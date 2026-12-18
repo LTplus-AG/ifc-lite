@@ -73,8 +73,9 @@ and `diagnostics`. CSG operands carry
 
 ## City and elevation context
 
-The full build includes `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
+The lazy extras bundle provides `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
 `parseCityGmlBytes(bytes, preferredLod?)`, `buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
+After initializing the core, await `initExtras()` before calling these methods.
 Each returns bounded JSON describing the shared Rust city-model intermediate
 representation; all methods can throw on invalid or over-budget input. Check
 `complete` and `diagnostics` before claiming complete geometry. Free the `IfcAPI`

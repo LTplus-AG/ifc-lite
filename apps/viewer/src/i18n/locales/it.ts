@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { solarReviewIt } from './it/solar-review';
 import type { Catalogue } from '../registry';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
@@ -62,6 +63,7 @@ import { storeyManagerIt } from './it/storey-manager';
 import { lcaPanelIt } from './it/lca-panel';
 
 export default {
+  ...solarReviewIt,
   ...productEditorIt,
   ...ifcrenderIt,
   ...pack01It,

@@ -9,7 +9,8 @@ use std::time::Instant;
 use ifc_lite_core::build_entity_index;
 use ifc_lite_geometry::csg::reset_csg_census;
 use ifc_lite_processing::{process_geometry, ProcessingStats};
-use super::{fingerprint, phase_timings, result_cache, summarize_census, CensusSummary, Probe};
+use super::probe::{summarize_census, CensusSummary, Probe};
+use super::{fingerprint, phase_timings, result_cache};
 
 #[derive(Clone, Copy)]
 pub(super) struct TimingMode {
@@ -43,19 +44,19 @@ pub(super) enum RunError {
 /// The iteration kept as best-of-N. Everything reported per run comes from
 /// this one iteration, so the stats, census and fingerprint describe the same
 /// pass.
-struct Kept {
-    total_ms: f64,
-    stats: ProcessingStats,
-    phase_timings: Option<phase_timings::Timings>,
-    census: Option<CensusSummary>,
-    result_fingerprint: Option<String>,
+pub(super) struct Kept {
+    pub(super) total_ms: f64,
+    pub(super) stats: ProcessingStats,
+    pub(super) phase_timings: Option<phase_timings::Timings>,
+    pub(super) census: Option<CensusSummary>,
+    pub(super) result_fingerprint: Option<String>,
     /// `ModelMetadata::entity_count` of the pass, in warm and cold mode alike.
-    entities: usize,
+    pub(super) entities: usize,
 }
 
 /// Keep `candidate` when it is at least as fast as the run kept so far (ties
 /// go to the later run).
-fn keep_best(kept: &mut Option<Kept>, candidate: Kept) {
+pub(super) fn keep_best(kept: &mut Option<Kept>, candidate: Kept) {
     if kept.as_ref().is_none_or(|k| candidate.total_ms <= k.total_ms) {
         *kept = Some(candidate);
     }
@@ -159,50 +160,7 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_best, run, validate_cold, Kept, TimingMode};
-    use ifc_lite_processing::ProcessingStats;
-
-    fn kept(total_ms: f64, fingerprint: &str) -> Kept {
-        Kept {
-            total_ms,
-            stats: ProcessingStats { total_time_ms: total_ms as u64, ..ProcessingStats::default() },
-            phase_timings: None,
-            census: None,
-            result_fingerprint: Some(fingerprint.to_string()),
-            entities: total_ms as usize,
-        }
-    }
-
-    #[test]
-    fn the_fingerprint_comes_from_the_kept_run() {
-        let mut best = None;
-        for (total_ms, fingerprint) in [(5.0, "slow"), (3.0, "fast"), (4.0, "last")] {
-            keep_best(&mut best, kept(total_ms, fingerprint));
-        }
-        let best = best.expect("three runs were offered");
-        assert_eq!(best.stats.total_time_ms, 3);
-        assert_eq!(best.result_fingerprint.as_deref(), Some("fast"));
-        assert_eq!(best.entities, 3);
-    }
-
-    /// A duplicated id (#7682): the isolated scan keeps one record per id,
-    /// the pipeline counts both. Warm and cold report the same count.
-    #[test]
-    fn warm_and_cold_report_the_same_entity_count() {
-        let model = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n\
-            FILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
-            #1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n\
-            #2=IFCCARTESIANPOINT((2.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;\n";
-        let path = std::env::temp_dir().join(format!("perf-probe-duplicate-id-{}.ifc", std::process::id()));
-        std::fs::write(&path, model).expect("write the fixture");
-        let path_str = path.to_str().expect("utf-8 temp path");
-        let measure = |cold| run(path_str, 1, false, false, false, TimingMode { cold, precise_phases: false }, None);
-        let (warm, cold) = (measure(false), measure(true));
-        std::fs::remove_file(&path).expect("remove the fixture");
-        let (Ok(warm), Ok(cold)) = (warm, cold) else { panic!("the fixture is readable") };
-        assert_eq!(warm.entities, cold.entities);
-        assert_eq!(warm.entities, 3);
-    }
+    use super::validate_cold;
 
     #[test]
     fn cold_rejects_repetition_or_multiple_fixtures() {

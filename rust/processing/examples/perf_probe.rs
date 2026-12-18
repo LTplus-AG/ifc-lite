@@ -75,77 +75,14 @@ mod report;
 #[path = "perf_probe/result_cache.rs"]
 mod result_cache;
 
-use ifc_lite_geometry::csg::take_csg_census;
-use ifc_lite_processing::ProcessingStats;
+#[path = "perf_probe/probe.rs"]
+mod probe;
 
-/// One fixture's best-of-N measurement plus the isolated scan.
-struct Probe {
-    path: String,
-    file_mb: f64,
-    entities: usize,
-    index_build_ms: Option<f64>,
-    cold_timing: Option<measurement::ColdTiming>,
-    // Best-of-N run (selected by minimum total phase duration).
-    stats: ProcessingStats,
-    all_totals_ms: Vec<f64>,
-    phase_timings: Option<phase_timings::Timings>,
-    /// Full process_geometry call, including metadata after ProcessingStats closes.
-    all_wall_ms: Vec<f64>,
-    fingerprints: Option<Vec<String>>,
-    census: Option<CensusSummary>,
-    cache_report: Option<ifc_lite_processing::result_cache::CacheReport>,
-    /// Complete-result fingerprint of the kept run (`--result-fingerprint`).
-    result_fingerprint: Option<String>,
-}
+#[path = "perf_probe/summary.rs"]
+mod summary;
 
-/// Aggregate of the always-on CSG op census for one run.
-#[derive(Default)]
-struct CensusSummary {
-    subtract: u64,
-    union: u64,
-    intersection: u64,
-    clip: u64,
-    /// Sum of operand triangle counts across every recorded boolean - the real
-    /// heavy-path kernel workload (analytic box clips never reach the census).
-    operand_tris: u64,
-}
-
-// CSG op codes match `CsgOpRecord.op`.
-const OP_SUBTRACT: u8 = 0;
-const OP_UNION: u8 = 1;
-const OP_INTERSECTION: u8 = 2;
-const OP_CLIP: u8 = 3;
-
-fn summarize_census() -> CensusSummary {
-    let mut s = CensusSummary::default();
-    for r in take_csg_census() {
-        match r.op {
-            OP_SUBTRACT => s.subtract += 1,
-            OP_UNION => s.union += 1,
-            OP_INTERSECTION => s.intersection += 1,
-            OP_CLIP => s.clip += 1,
-            _ => {}
-        }
-        s.operand_tris += r.a_tris as u64 + r.b_tris as u64;
-    }
-    s
-}
-
-
-/// `part` as a percentage of `whole`, in the same unit; 0 for an empty whole.
-fn pct(part: f64, whole: f64) -> f64 {
-    if whole == 0.0 {
-        0.0
-    } else {
-        part / whole * 100.0
-    }
-}
-
-/// The isolated index scan as a share of the kept run's total. Fractional, so
-/// a sub-millisecond scan does not read as 0%.
-fn index_scan_share(index_ms: f64, stats: &ProcessingStats) -> f64 {
-    pct(index_ms, stats.total_time_ms.max(1) as f64)
-}
+use probe::Probe;
+use summary::{index_scan_share, pct};
 
 fn print_human(p: &Probe) {
     let s = &p.stats;
@@ -338,28 +275,11 @@ fn main() {
         }
     }
 
-    match report::finish(&probes, &missing, json) {
-        Ok(stdout) => {
-            if let Some(stdout) = stdout {
-                println!("{stdout}");
-            }
-        }
-        Err(message) => {
-            eprintln!("\n{message}");
-            std::process::exit(1);
-        }
+    if let Err(message) = summary::verdict(probes.len(), &missing) {
+        eprintln!("\n{message}");
+        std::process::exit(1);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{index_scan_share, pct};
-    use ifc_lite_processing::ProcessingStats;
-
-    #[test]
-    fn a_sub_millisecond_scan_share_is_not_truncated() {
-        let stats = ProcessingStats { total_time_ms: 2, ..ProcessingStats::default() };
-        assert_eq!(index_scan_share(0.5, &stats), 25.0);
-        assert_eq!(pct(3.0, 0.0), 0.0);
+    if json {
+        println!("{}", report::json(&probes));
     }
 }

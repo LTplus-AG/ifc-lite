@@ -3986,10 +3986,8 @@ jobs:
         run: cargo clippy -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe -- -D warnings
 
       # `csg_scaling_bench` requires `csg-capture`, which no other lane turns
-      # on for this crate, so `--all-targets` never compiled it.
-      - name: Rust tests (CSG scaling bench example)
-        run: cargo test -p ifc-lite-processing --features csg-capture --example csg_scaling_bench
-
+      # on for this crate, so `--all-targets` never compiled it. Its sweep
+      # arithmetic is tested without the feature (tests/csg_scaling_bench_sweep.rs).
       - name: Clippy (CSG scaling bench example)
         run: cargo clippy -p ifc-lite-processing --features csg-capture --example csg_scaling_bench -- -D warnings
 

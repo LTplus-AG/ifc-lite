@@ -58,16 +58,6 @@ required-features = ["native-result-cache"]
 [[example]]
 name = "csg_scaling_bench"
 required-features = ["csg-capture"]
-test = true
-
-# Run these examples' unit tests under `cargo test` (their CLI parsing).
-[[example]]
-name = "dm_peak"
-test = true
-
-[[example]]
-name = "mesh_census"
-test = true
 
 [dependencies]
 # Identical retained normal angle weights on native and wasm32.

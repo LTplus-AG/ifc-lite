@@ -86,30 +86,3 @@ pub(super) fn parse(args: impl IntoIterator<Item = String>, suite: &[&str]) -> R
     }
     Ok(o)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::parse;
-
-    fn parse_args(args: &[&str]) -> Result<super::Options, String> {
-        parse(args.iter().map(|arg| arg.to_string()), &["suite.ifc"])
-    }
-
-    #[test]
-    fn single_dash_arguments_are_flags_not_fixtures() {
-        assert!(parse_args(&["-h"]).is_err());
-        assert!(parse_args(&["model.ifc", "-j"]).is_err());
-        assert!(parse_args(&["--jsn", "model.ifc"]).is_err());
-    }
-
-    #[test]
-    fn suite_fixtures_are_marked_optional() {
-        let o = parse_args(&["model.ifc", "--suite", "--iters", "2", "--json"]).expect("parses");
-        let fixtures: Vec<_> = o.fixtures.iter().map(|f| (f.path.as_str(), f.explicit)).collect();
-        assert_eq!(fixtures, [("model.ifc", true), ("suite.ifc", false)]);
-        assert_eq!(o.iters, 2);
-        assert!(o.json);
-        assert!(parse_args(&["model.ifc", "--iters", "0"]).is_err());
-        assert!(parse_args(&[]).is_err());
-    }
-}

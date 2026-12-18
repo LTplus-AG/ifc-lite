@@ -196,68 +196,13 @@ fn report(
     }
 }
 
+#[path = "dm_peak/cli.rs"]
+mod cli;
+
+use cli::{parse_args, Cli, Parsed};
+
 const USAGE: &str =
     "usage: dm_peak <model.ifc> [--entities all|rooted|rooted-postfilter|both] [--json]";
-
-/// A parsed command line.
-#[derive(Debug, PartialEq)]
-struct Cli {
-    path: String,
-    variants: Vec<&'static str>,
-    json: bool,
-}
-
-/// What the arguments asked for: a run, or the usage text.
-#[derive(Debug, PartialEq)]
-enum Parsed {
-    Run(Cli),
-    Help,
-}
-
-fn entity_variants(value: &str) -> Option<Vec<&'static str>> {
-    Some(match value {
-        "all" => vec!["all"],
-        "rooted" => vec!["rooted"],
-        "rooted-postfilter" => vec!["rooted-postfilter"],
-        // `both` is for a quick look, NOT for a peak measurement:
-        // two extractions in one process share a high-water mark,
-        // so `/usr/bin/time` can no longer attribute it.
-        "both" => vec!["all", "rooted"],
-        _ => return None,
-    })
-}
-
-/// Parse the arguments after the program name. `Err` is the message to print
-/// before exiting 2. One model per process is the point of this tool, so a
-/// second path is refused instead of silently replacing the first.
-fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
-    let mut path: Option<String> = None;
-    let mut variants = vec!["all"];
-    let mut json = false;
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--entities" => {
-                let value = args
-                    .next()
-                    .ok_or("dm_peak: --entities needs all|rooted|rooted-postfilter|both")?;
-                variants = entity_variants(&value)
-                    .ok_or_else(|| format!("dm_peak: unknown --entities {value:?}"))?;
-            }
-            "--json" => json = true,
-            "-h" | "--help" => return Ok(Parsed::Help),
-            other if other.starts_with('-') => return Err(format!("dm_peak: unknown flag {other:?}")),
-            other => {
-                if let Some(first) = &path {
-                    return Err(format!("dm_peak: pass one model path, got {first:?} and {other:?}"));
-                }
-                path = Some(other.to_string());
-            }
-        }
-    }
-    let path = path.ok_or("dm_peak: pass one model path")?;
-    Ok(Parsed::Run(Cli { path, variants, json }))
-}
 
 fn main() {
     let Cli { path, variants, json } = match parse_args(std::env::args().skip(1)) {
@@ -306,44 +251,5 @@ fn main() {
         // both` run from holding two models at once; the peak is still
         // unattributable in that mode, but it is not doubled on purpose.
         drop(dm);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{parse_args, Cli, Parsed};
-
-    fn parse(args: &[&str]) -> Result<Parsed, String> {
-        parse_args(args.iter().map(|arg| arg.to_string()))
-    }
-
-    #[test]
-    fn a_second_model_path_is_refused_not_substituted() {
-        let error = parse(&["a.ifc", "b.ifc"]).unwrap_err();
-        assert!(error.contains("\"a.ifc\"") && error.contains("\"b.ifc\""), "{error}");
-        assert!(parse(&["a.ifc", "--json", "b.ifc"]).is_err());
-    }
-
-    #[test]
-    fn the_missing_entities_value_names_every_accepted_variant() {
-        let error = parse(&["a.ifc", "--entities"]).unwrap_err();
-        for variant in ["all", "rooted", "rooted-postfilter", "both"] {
-            assert!(error.contains(variant), "{error} omits {variant}");
-        }
-    }
-
-    #[test]
-    fn one_path_with_flags_parses_to_a_run() {
-        assert_eq!(
-            parse(&["--entities", "rooted-postfilter", "m.ifc", "--json"]),
-            Ok(Parsed::Run(Cli { path: "m.ifc".into(), variants: vec!["rooted-postfilter"], json: true }))
-        );
-        assert_eq!(
-            parse(&["m.ifc", "--entities", "both"]),
-            Ok(Parsed::Run(Cli { path: "m.ifc".into(), variants: vec!["all", "rooted"], json: false }))
-        );
-        assert_eq!(parse(&["m.ifc", "-h"]), Ok(Parsed::Help));
-        assert!(parse(&["m.ifc", "--entities", "some"]).is_err());
-        assert!(parse(&[]).is_err());
     }
 }

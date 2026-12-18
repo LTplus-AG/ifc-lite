@@ -27,10 +27,9 @@
 //! look the same, so "facing away" decides nothing.
 //! `scripts/mesh-census-compare.mjs` reads two of these files.
 
-use ifc_lite_processing::{process, MeshData, ProcessingRequest};
+use ifc_lite_processing::{process, MeshData};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufWriter, Write};
 
 /// Longest edge over its altitude above which a triangle counts as a sliver.
@@ -50,48 +49,12 @@ const NORMAL_BUCKET: f64 = 1.0e-3;
 /// measured, and the compare script refuses to read that as a clean result.
 const MAX_CANDIDATES: usize = 2048;
 
+#[path = "mesh_census/cli.rs"]
+mod cli;
+
+use cli::{parse_args, Cli};
+
 const USAGE: &str = "usage: mesh_census [--no-voids] [--ids 1,2,3] <model.ifc>...";
-
-/// A parsed command line: what to mesh and which models to read.
-struct Cli {
-    no_voids: bool,
-    ids: Option<HashSet<u32>>,
-    models: Vec<String>,
-}
-
-impl Cli {
-    fn request(&self) -> ProcessingRequest {
-        ProcessingRequest::full_pass()
-            .skip_voids(self.no_voids)
-            .ids(self.ids.clone().map(Arc::new))
-    }
-}
-
-/// Parse the arguments after the program name. Every `-`-prefixed argument
-/// is a flag, so a misspelt one is an error rather than a model path.
-fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
-    let mut cli = Cli { no_voids: false, ids: None, models: Vec::new() };
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--no-voids" => cli.no_voids = true,
-            "--ids" => {
-                let list = args.next().ok_or("--ids needs a comma-separated list of express ids")?;
-                let ids = list
-                    .split(',')
-                    .map(|id| id.trim().parse().map_err(|_| format!("--ids: {id:?} is not an express id")))
-                    .collect::<Result<HashSet<u32>, String>>()?;
-                cli.ids = Some(ids);
-            }
-            flag if flag.starts_with('-') => return Err(format!("unknown flag {flag:?}")),
-            model => cli.models.push(model.to_string()),
-        }
-    }
-    if cli.models.is_empty() {
-        return Err("pass at least one model".into());
-    }
-    Ok(cli)
-}
 
 fn main() {
     let cli = parse_args(std::env::args().skip(1)).unwrap_or_else(|message| {
@@ -422,45 +385,5 @@ fn thin_material(tris: &[[usize; 3]], p: &[[f64; 3]], row: &mut Row) {
             row.coincident_area += f.area;
         }
         row.thin_capped += usize::from(*c);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_args;
-    use ifc_lite_processing::OpeningFilterMode;
-
-    fn parse(args: &[&str]) -> Result<super::Cli, String> {
-        parse_args(args.iter().map(|arg| arg.to_string()))
-    }
-
-    #[test]
-    fn flags_are_read_in_any_order() {
-        let cli = parse(&["--ids", "1, 2", "--no-voids", "a.ifc", "b.ifc"]).expect("parses");
-        assert!(cli.no_voids);
-        assert_eq!(cli.ids, Some([1, 2].into()));
-        assert_eq!(cli.models, ["a.ifc", "b.ifc"]);
-        let cli = parse(&["a.ifc", "--no-voids"]).expect("parses");
-        assert!(cli.no_voids);
-        assert_eq!(cli.models, ["a.ifc"]);
-    }
-
-    #[test]
-    fn bad_arguments_are_errors_not_model_paths() {
-        assert!(parse(&["--no-void", "a.ifc"]).is_err());
-        assert!(parse(&["--ids"]).is_err());
-        assert!(parse(&["--ids", "1,x", "a.ifc"]).is_err());
-        assert!(parse(&["--no-voids"]).is_err());
-    }
-
-    /// `--no-voids` must skip every void, not only those of a model with a
-    /// window or door (`IgnoreAll`), and must keep the filling meshes.
-    #[test]
-    fn no_voids_skips_voids_and_keeps_fillings() {
-        let request = parse(&["--no-voids", "a.ifc"]).expect("parses").request();
-        assert!(request.skip_voids);
-        assert_eq!(request.opening_filter, OpeningFilterMode::Default);
-        let request = parse(&["a.ifc"]).expect("parses").request();
-        assert!(!request.skip_voids);
     }
 }

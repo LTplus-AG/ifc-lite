@@ -2,22 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! `perf_probe --json` output and the run's final verdict.
+//! `perf_probe --json` output.
 
 use super::{phase_timings, result_cache, Probe};
-
-/// What the run prints on stdout, or why it fails (exit 1). A failed run
-/// prints no JSON, so a consumer never parses a partial or empty report as a
-/// measurement.
-pub(super) fn finish(probes: &[Probe], missing: &[String], json: bool) -> Result<Option<String>, String> {
-    if !missing.is_empty() {
-        return Err(format!("fixture(s) not readable: {}", missing.join(", ")));
-    }
-    if probes.is_empty() {
-        return Err("no fixtures measured (all missing?). Fetch with: pnpm fixtures <path>".into());
-    }
-    Ok(json.then(|| report(probes)))
-}
 
 fn array<T: serde::Serialize>(values: &T) -> String {
     serde_json::to_string(values).expect("serialize a JSON array of numbers or strings")
@@ -25,7 +12,7 @@ fn array<T: serde::Serialize>(values: &T) -> String {
 
 /// One object per fixture. The key names and order are read by
 /// `scripts/perf/{ab-report,load-scoreboard-stats,instructions-report}.mjs`.
-fn report(probes: &[Probe]) -> String {
+pub(super) fn json(probes: &[Probe]) -> String {
     let mut out = String::from("[\n");
     for (i, p) in probes.iter().enumerate() {
         let s = &p.stats;
@@ -91,7 +78,7 @@ fn report(probes: &[Probe]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::finish;
+    use super::json;
     use crate::Probe;
     use ifc_lite_processing::ProcessingStats;
 
@@ -114,22 +101,8 @@ mod tests {
     }
 
     #[test]
-    fn nothing_measured_fails_without_printing_json() {
-        assert!(finish(&[], &[], true).is_err());
-        assert!(finish(&[], &[], false).is_err());
-    }
-
-    #[test]
-    fn a_missing_explicit_fixture_fails_the_run() {
-        let error = finish(&[probe("a.ifc")], &["b.ifc".into()], true).unwrap_err();
-        assert!(error.contains("b.ifc"), "{error}");
-    }
-
-    #[test]
     fn the_report_is_json_with_the_stable_keys() {
-        let out = finish(&[probe("a \"quoted\" path.ifc"), probe("b.ifc")], &[], true)
-            .expect("two fixtures measured")
-            .expect("--json asked for");
+        let out = json(&[probe("a \"quoted\" path.ifc"), probe("b.ifc")]);
         let rows: serde_json::Value = serde_json::from_str(&out).expect("valid JSON");
         let rows = rows.as_array().expect("an array");
         assert_eq!(rows.len(), 2);
@@ -138,6 +111,5 @@ mod tests {
         assert_eq!(rows[0]["allWallMs"], serde_json::json!([2.5, 2.0]));
         assert_eq!(rows[0]["meshFingerprintsFnv1a64"], serde_json::json!(["00ff", "00ff"]));
         assert_eq!(rows[0]["indexBuildMs"], 0.25);
-        assert_eq!(finish(&[probe("a.ifc")], &[], false), Ok(None));
     }
 }

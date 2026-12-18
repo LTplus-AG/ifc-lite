@@ -38,26 +38,10 @@ use rayon::prelude::*;
 use std::process::ExitCode;
 use std::time::Instant;
 
-/// Timed iterations per thread count when `CSG_BENCH_ITERS` is unset.
-const DEFAULT_ITERS: usize = 4;
+#[path = "csg_scaling_bench/sweep.rs"]
+mod sweep;
 
-/// `CSG_BENCH_ITERS`: a positive count. Zero would time nothing and report
-/// `u128::MAX` as the best wall time.
-fn iterations(raw: Option<&str>) -> Result<usize, String> {
-    let Some(raw) = raw else { return Ok(DEFAULT_ITERS) };
-    raw.trim()
-        .parse()
-        .ok()
-        .filter(|&n: &usize| n >= 1)
-        .ok_or_else(|| format!("CSG_BENCH_ITERS must be a positive integer, got {raw:?}"))
-}
-
-/// Serial wall time over this one, or `None` when either is unknown or this
-/// one is too short to divide by.
-fn speedup(serial_us: Option<u128>, us: u128) -> Option<f64> {
-    let serial_us = serial_us?;
-    (us > 0).then(|| serial_us as f64 / us as f64)
-}
+use sweep::{iterations, speedup};
 
 /// Replay ONE captured job through the production CSG path. Returns the output
 /// triangle-index count — a deterministic fingerprint of the work performed.
@@ -217,24 +201,4 @@ fn main() -> ExitCode {
 
 fn mesh_bytes(m: &Mesh) -> usize {
     m.positions.len() * 4 + m.normals.len() * 4 + m.indices.len() * 4
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{iterations, speedup, DEFAULT_ITERS};
-
-    #[test]
-    fn iterations_must_be_positive() {
-        assert_eq!(iterations(None), Ok(DEFAULT_ITERS));
-        assert_eq!(iterations(Some("3")), Ok(3));
-        assert!(iterations(Some("0")).is_err());
-        assert!(iterations(Some("four")).is_err());
-    }
-
-    #[test]
-    fn speedup_never_divides_by_zero() {
-        assert_eq!(speedup(Some(800), 200), Some(4.0));
-        assert_eq!(speedup(Some(800), 0), None);
-        assert_eq!(speedup(None, 200), None);
-    }
 }

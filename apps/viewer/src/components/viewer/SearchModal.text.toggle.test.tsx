@@ -1,0 +1,106 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import { act } from 'react';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanup, press, render } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { useViewerStore } from '@/store';
+import type { SearchResult } from '@/lib/search/tier0-scan';
+import { SearchModalText } from './SearchModal.text.js';
+
+const originalState = useViewerStore.getState();
+
+afterEach(() => {
+  cleanup();
+  useViewerStore.setState(originalState, true);
+});
+
+function result(expressId: number, name: string): SearchResult {
+  return {
+    modelId: 'm1', expressId, typeName: 'IfcWall', name, globalId: `g${expressId}`,
+    description: '', objectType: '', matchField: 'name', score: 1,
+  };
+}
+
+const RESULTS = [result(10, 'Wall Alpha'), result(11, 'Wall Gamma')];
+
+function seed() {
+  const model = fixtureModel('m1', {
+    idOffset: 1000,
+    entities: [
+      { expressId: 10, type: 'IfcWall', name: 'Wall Alpha' },
+      { expressId: 11, type: 'IfcWall', name: 'Wall Gamma' },
+    ],
+  });
+  useViewerStore.setState({ ...fixtureModels(model), searchHighlightIndex: 0 });
+}
+
+function shiftToggle(container: HTMLElement, index: number) {
+  const listbox = container.querySelector<HTMLElement>('[role="listbox"]');
+  assert.ok(listbox, 'expected the results listbox');
+  act(() => useViewerStore.setState({ searchHighlightIndex: index }));
+  press(listbox, 'Enter', { shiftKey: true });
+}
+
+describe('SearchModalText additive toggle', () => {
+  it('keeps the renderer highlight in step when Shift+Enter removes and re-adds a result', () => {
+    seed();
+    // A viewport Ctrl-click multi-selection already holds both walls in both channels.
+    useViewerStore.setState({
+      selectedEntitiesSet: new Set(['m1:10', 'm1:11']),
+      selectedEntity: { modelId: 'm1', expressId: 11 },
+      selectedEntityIds: new Set([1010, 1011]),
+      selectedEntityId: 1011,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 1);
+    let state = useViewerStore.getState();
+    assert.strictEqual(state.isEntitySelected({ modelId: 'm1', expressId: 11 }), false);
+    assert.deepStrictEqual([...state.selectedEntityIds], [1010]);
+    assert.strictEqual(state.selectedEntityId, 1010);
+
+    shiftToggle(container, 1);
+    state = useViewerStore.getState();
+    assert.ok(state.isEntitySelected({ modelId: 'm1', expressId: 11 }));
+    assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1010, 1011]);
+    assert.strictEqual(state.selectedEntityId, 1011);
+  });
+
+  it('moves the scalar highlight to the new primary when the removed result was never in the renderer set', () => {
+    seed();
+    // "Select all" writes only the EntityRef channel; the scalar id still names Wall Gamma.
+    useViewerStore.setState({
+      selectedEntitiesSet: new Set(['m1:10', 'm1:11']),
+      selectedEntity: { modelId: 'm1', expressId: 11 },
+      selectedEntityIds: new Set(),
+      selectedEntityId: 1011,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 1);
+    const state = useViewerStore.getState();
+    assert.deepStrictEqual(state.selectedEntity, { modelId: 'm1', expressId: 10 });
+    assert.strictEqual(state.selectedEntityIds.size, 0);
+    assert.strictEqual(state.selectedEntityId, 1010);
+  });
+
+  it('clears the renderer highlight when the last toggled result is removed', () => {
+    seed();
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 0);
+    assert.deepStrictEqual([...useViewerStore.getState().selectedEntityIds], [1010]);
+    assert.strictEqual(useViewerStore.getState().selectedEntityId, 1010);
+
+    shiftToggle(container, 0);
+    const state = useViewerStore.getState();
+    assert.strictEqual(state.selectedEntity, null);
+    assert.strictEqual(state.selectedEntityIds.size, 0);
+    assert.strictEqual(state.selectedEntityId, null);
+  });
+});

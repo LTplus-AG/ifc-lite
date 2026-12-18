@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/search-toggle-selection.ts
++++ b/apps/viewer/src/components/viewer/search-toggle-selection.ts
+@@ -19,7 +19,7 @@
+   const nowSelected = state.isEntitySelected(ref);
+   if (nowSelected && !state.selectedEntityIds.has(globalId)) {
+     state.addToSelection(globalId);
+-  } else if (false) {
++  } else if (!nowSelected && state.selectedEntityIds.has(globalId)) {
+     state.removeFromSelection(globalId);
+   }
+   const primary = state.selectedEntity;

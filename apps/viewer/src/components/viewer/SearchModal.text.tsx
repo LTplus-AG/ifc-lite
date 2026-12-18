@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
 import type { SearchResult } from '@/lib/search/tier0-scan';
+import { toggleSearchResultSelection } from './search-toggle-selection';
 import { FIELD_FILTERS, ROW_HEIGHT, resultOptionId, type SearchModalTextProps } from './SearchModal.text.model';
 export type { SearchModalTextProps } from './SearchModal.text.model';
 
@@ -43,7 +44,6 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
     setSelectedEntityId,
     setSelectedEntityIds,
     addEntitiesToSelection,
-    toggleEntitySelection,
     clearEntitySelection,
     enterVimCycle,
     cameraCallbacks,
@@ -63,7 +63,6 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
       setSelectedEntityId: s.setSelectedEntityId,
       setSelectedEntityIds: s.setSelectedEntityIds,
       addEntitiesToSelection: s.addEntitiesToSelection,
-      toggleEntitySelection: s.toggleEntitySelection,
       clearEntitySelection: s.clearEntitySelection,
       enterVimCycle: s.enterVimCycle,
       cameraCallbacks: s.cameraCallbacks,
@@ -151,13 +150,11 @@ export function SearchModalText({ results, availableModelIds, onClose }: SearchM
    * closing. Uses `toggleEntitySelection` so a second Shift+Enter (or
    * a second checkbox click on the same row) deselects, rather than
    * being a no-op that forces the user to clear the entire selection.
+   * Writes the renderer highlight too (`search-toggle-selection.ts`).
    */
-  const toggleAdditive = useCallback(
-    (r: SearchResult) => {
-      toggleEntitySelection({ modelId: r.modelId, expressId: r.expressId });
-    },
-    [toggleEntitySelection],
-  );
+  const toggleAdditive = useCallback((r: SearchResult) => {
+    toggleSearchResultSelection({ modelId: r.modelId, expressId: r.expressId });
+  }, []);
 
   /**
    * Batch: add every filtered result to multi-selection in a single

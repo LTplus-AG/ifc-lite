@@ -11,21 +11,12 @@
 //! with the frame it announces before the first batch (#5407), as frames. The
 //! server reads them back as [`StreamEvent`]s one frame at a time (see
 //! `parse_worker::FrameCredit`).
-//!
-//! This file used to host a third, bespoke geometry pipeline with its own
-//! scan, style index (SurfaceColour-only, no material chain, no indexed
-//! colour maps), no aggregate void propagation, no submeshes and no type
-//! geometry — meshes streamed from `/parse/stream` could differ from every
-//! other surface (alignment audit). Supersede means delete: it is gone, and
-//! the streaming endpoints inherit every pipeline feature (and bug fix)
-//! automatically, including `opening_filter` support which the bespoke
-//! pipeline never had.
 
 use crate::admission::AdmissionGuard;
 use crate::error::ApiError;
-use crate::parse_worker::mesh_codec::{decode_batch, encode_batches};
-use crate::parse_worker::protocol::{from_cbor, to_cbor};
-use crate::parse_worker::{Emit, Frame, FrameCredit, Job, JobKind, Mode, Tag, Worker};
+use crate::parse_worker::mesh_codec::encode_batches;
+use crate::parse_worker::protocol::to_cbor;
+use crate::parse_worker::{Emit, FrameCredit, Job, JobKind, Mode, Tag, Worker};
 use crate::routes::parse::{DataModelFill, ParseQuery};
 use crate::services::parquet_data_model::DataModelParquetError;
 use crate::services::{extract_data_model_with, serialize_data_model_to_parquet, DataModelOptions};
@@ -33,11 +24,9 @@ use crate::types::{with_finishes, StreamEvent};
 use ifc_lite_processing::style::SpecularMaterial;
 use async_stream::stream;
 use bytes::Bytes;
+use super::streaming_pump::pump_frames;
 use super::worker_stream::WorkerStream;
-use ifc_lite_processing::{
-    process, Batching, FrameEvent, MeshData,
-    ProcessingRequest, ProcessingSink,
-};
+use ifc_lite_processing::{process, Batching, FrameEvent, MeshData, ProcessingRequest, ProcessingSink};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -89,65 +78,9 @@ pub fn process_streaming(
                 () = tx.closed() => return,
             }
         };
-        let mut worker = match started {
-            Ok(worker) => worker,
-            Err(e) => {
-                let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
-                return;
-            }
-        };
-        let mut data_model = data_model;
-        // `None` once the response has ended: the client went away, or it has
-        // its `Complete` and only the data model is still coming.
-        let mut client = Some(tx);
-        loop {
-            // A client that leaves while the worker is silent is noticed now.
-            let next = match &client {
-                Some(tx) => tokio::select! {
-                    next = worker.next_frame() => Some(next),
-                    () = tx.closed() => None,
-                },
-                None => Some(worker.next_frame().await),
-            };
-            let Some(next) = next else {
-                client = None;
-                worker.close_input();
-                if data_model.is_none() {
-                    return;
-                }
-                continue;
-            };
-            // The credit goes with the event: the next frame waits for the client.
-            let (frame, credit) = match next {
-                Ok(Some(next)) => next,
-                Ok(None) => break,
-                Err(e) => {
-                    let error = worker.stop().await.unwrap_or(e);
-                    if let Some(tx) = &client {
-                        let _ = tx.send((StreamEvent::failed(&error), FrameCredit::default())).await;
-                    }
-                    return;
-                }
-            };
-            if let (Some(event), Some(tx)) = (read_frame(frame, &mut data_model), &client) {
-                let complete = matches!(event, StreamEvent::Complete { .. });
-                // The data model may still follow `Complete`: no client wait.
-                let credit = if complete { FrameCredit::default() } else { credit };
-                if tx.send((event, credit)).await.is_err() {
-                    client = None;
-                    worker.close_input();
-                } else if complete {
-                    client = None;
-                }
-            }
-            if client.is_none() && data_model.is_none() {
-                // Nothing left to wait for: dropping the worker kills it.
-                return;
-            }
-        }
-        let ended = worker.finish().await;
-        if let (Err(e), Some(tx)) = (ended, &client) {
-            let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await;
+        match started {
+            Ok(worker) => pump_frames(worker, tx, data_model).await,
+            Err(e) => { let _ = tx.send((StreamEvent::failed(&e), FrameCredit::default())).await; }
         }
     });
 
@@ -159,43 +92,6 @@ pub fn process_streaming(
             drop(credit);
         }
     })
-}
-
-/// One worker frame: an event for the client, or the data model for the cache.
-fn read_frame(frame: Frame, data_model: &mut Option<DataModelFill>) -> Option<StreamEvent> {
-    let failed = |what: &str, e: &dyn std::fmt::Display| {
-        StreamEvent::failed(&ApiError::Internal(format!("parse worker sent an unreadable {what}: {e}")))
-    };
-    match frame.tag {
-        Tag::Event => {
-            Some(from_cbor(&frame.payload).unwrap_or_else(|e| failed("event", &e)))
-        }
-        Tag::Batch => Some(match decode_batch(&frame.payload) {
-            Ok((batch_number, baked_basis, meshes)) => StreamEvent::Batch {
-                meshes,
-                batch_number,
-                baked_basis,
-            },
-            Err(e) => failed("batch", &e),
-        }),
-        Tag::DataModel => {
-            if let Some(fill) = data_model.take() {
-                fill.store(Ok(frame.payload));
-            }
-            None
-        }
-        Tag::DataModelRefused => {
-            let reason = String::from_utf8_lossy(&frame.payload).into_owned();
-            if let Some(fill) = data_model.take() {
-                fill.store(Err(DataModelParquetError::Refused(reason)));
-            }
-            None
-        }
-        Tag::Error => Some(StreamEvent::failed(&crate::parse_worker::decode_error(&frame.payload))),
-        Tag::Blob => Some(StreamEvent::failed(&ApiError::Internal(
-            "parse worker sent an unexpected blob".into(),
-        ))),
-    }
 }
 
 /// The worker side: run the streaming parse, and for
@@ -212,10 +108,7 @@ pub(crate) fn stream_job(
     let request = with_finishes(
         query
             .processing_request(ProcessingRequest::default(), cancel)?
-            .batching(Batching::new(
-                job.initial_batch_size.max(1),
-                job.max_batch_size.max(1),
-            ))
+            .batching(Batching::new(job.initial_batch_size.max(1), job.max_batch_size.max(1)))
             // Batches are forwarded as they are emitted - retaining them in
             // the ProcessingResult would double peak memory.
             .retain_meshes(false),
@@ -257,14 +150,8 @@ fn stream_geometry(
     cancel: &Arc<AtomicBool>,
 ) -> bool {
     let mut sink = FrameSink {
-        emit,
-        frame_bytes,
-        finishes: Vec::new(),
-        baked_basis: None,
-        started: false,
-        batch_number: 0,
-        last_type: String::new(),
-        broken: false,
+        emit, frame_bytes, finishes: Vec::new(), baked_basis: None,
+        started: false, batch_number: 0, last_type: String::new(), broken: false,
     };
     let result = process(content, request, &mut sink);
     let (started, broken) = (sink.started, sink.broken);
@@ -285,17 +172,14 @@ fn stream_geometry(
     // Whether the stream's ending went out: the server takes a worker that
     // exits without one as a parse that ended cleanly.
     opened && match symbolic {
-        Ok(symbolic_data) => event(
-            emit,
-            &StreamEvent::Complete {
-                stats: result.stats,
-                metadata: result.metadata,
-                mesh_coordinate_space: Some(result.mesh_coordinate_space),
-                site_transform: result.site_transform,
-                building_transform: result.building_transform,
-                symbolic_data,
-            },
-        ),
+        Ok(symbolic_data) => event(emit, &StreamEvent::Complete {
+            stats: result.stats,
+            metadata: result.metadata,
+            mesh_coordinate_space: Some(result.mesh_coordinate_space),
+            site_transform: result.site_transform,
+            building_transform: result.building_transform,
+            symbolic_data,
+        }),
         // The message as before the code was added; the code as the route's.
         Err(error) => {
             let message = error.to_string();
@@ -340,14 +224,8 @@ impl ProcessingSink for FrameSink<'_> {
         }
         if !self.started {
             self.started = true;
-            let start = StreamEvent::Start {
-                total_estimate: total,
-            };
-            let indexing = StreamEvent::Progress {
-                processed: 0,
-                total,
-                current_type: "indexing".into(),
-            };
+            let start = StreamEvent::Start { total_estimate: total };
+            let indexing = StreamEvent::Progress { processed: 0, total, current_type: "indexing".into() };
             self.broken |= !event(self.emit, &start) || !event(self.emit, &indexing);
         }
         if let Some(mesh) = meshes.last() {
@@ -378,17 +256,10 @@ pub(crate) fn test_stream(
     max_batch_size: usize,
     layer_slicing: bool,
 ) -> WorkerStream {
+    let query = if layer_slicing { "layer_slicing=true".into() } else { String::new() };
     let job = Job {
-        kind: JobKind::Stream,
-        query: if layer_slicing {
-            "layer_slicing=true".into()
-        } else {
-            String::new()
-        },
-        cache_key: String::new(),
-        worker_threads: 1,
-        initial_batch_size,
-        max_batch_size,
+        kind: JobKind::Stream, query, cache_key: String::new(), worker_threads: 1,
+        initial_batch_size, max_batch_size,
         frame_bytes: crate::parse_worker::mesh_codec::BATCH_FRAME_BYTES,
     };
     process_streaming(&Mode::Inline, job, content, 0, None, None, None)

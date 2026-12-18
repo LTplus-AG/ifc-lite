@@ -11,7 +11,6 @@ use crate::error::ApiError;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
-use tokio::process::ChildStdout;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 /// A worker's frames as [`read_frames`] hands them out.
@@ -28,7 +27,7 @@ pub(super) type Frames = mpsc::Receiver<Result<(Frame, FrameCredit), ApiError>>;
 /// does not count. Nothing is read, nor timed, until the returned credit
 /// drops: the caller holds it while it feeds the worker.
 pub(super) fn read_frames(
-    out: ChildStdout,
+    out: impl AsyncRead + Unpin + Send + 'static,
     limit: u64,
     batch_limit: u64,
     silence: Option<Duration>,
@@ -39,9 +38,12 @@ pub(super) fn read_frames(
     tokio::spawn(async move {
         let mut out = BufReader::with_capacity(64 << 10, out);
         loop {
-            let Ok(permit) = Arc::clone(&credit).acquire_owned().await else {
-                return;
+            let permit = tokio::select! {
+                biased;
+                () = tx.closed() => return,
+                Ok(permit) = Arc::clone(&credit).acquire_owned() => permit,
             };
+            if tx.is_closed() { return; }
             let frame = read_frame(&mut out, limit, batch_limit, silence)
                 .await
                 .transpose()
@@ -112,6 +114,13 @@ pub(crate) struct FrameCredit(
     Option<OwnedSemaphorePermit>,
 );
 
+#[cfg(test)]
+impl FrameCredit {
+    pub(super) fn from_permit(permit: OwnedSemaphorePermit) -> Self {
+        Self(Some(permit))
+    }
+}
+
 /// A frame's declared length, refused past what the worker could have held:
 /// a frame is written from the worker's heap, so it is at most its limit.
 pub(super) fn frame_len(len: u64, limit: u64) -> Result<usize, ApiError> {
@@ -121,4 +130,25 @@ pub(super) fn frame_len(len: u64, limit: u64) -> Result<usize, ApiError> {
         .ok_or(ApiError::ParseMemoryLimit {
             limit_mb: limit.div_ceil(1024 * 1024),
         })
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_closed_receiver_does_not_consume_a_trailing_frame() {
+    use tokio::io::AsyncWriteExt;
+    // One byte of capacity makes the second write distinguish closing
+    // the pipe from consuming even the first byte of the next header.
+    let (mut writer, reader) = tokio::io::duplex(1);
+    let (mut frames, fed) = read_frames(reader, 4096, 4096, Some(Duration::from_secs(5)));
+    drop(fed);
+    let mut first = Vec::new();
+    super::protocol::write_frame(&mut first, Tag::Event, b"done").unwrap();
+    writer.write_all(&first).await.unwrap();
+    let (_, credit) = frames.recv().await.unwrap().unwrap();
+    writer.write_all(&first[..1]).await.unwrap();
+    drop(frames);
+    let result = tokio::time::timeout(Duration::from_secs(2), writer.write_all(&first[1..2]))
+        .await.expect("reader did not close");
+    drop(credit);
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
 }

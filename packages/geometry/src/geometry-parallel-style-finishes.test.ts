@@ -156,7 +156,11 @@ describe('processParallel sharded pre-pass #5582 finishes', () => {
       expect(messages[3].jobsFlat).toEqual(new Uint32Array(jobFor(i + 1)));
     }
     const styles = streams.map(w => w.received.find(m => m.type === 'set-styles')!);
-    expect(styles[0].styleFinishes).not.toBe(styles[1].styleFinishes);
+    const [finishes0, finishes1] = styles.map(s => s.styleFinishes);
+    expect(finishes0).toBeInstanceOf(Float32Array);
+    expect(finishes1).toBeInstanceOf(Float32Array);
+    expect(finishes0).not.toBe(finishes1);
+    expect((finishes0 as Float32Array).buffer).not.toBe((finishes1 as Float32Array).buffer);
   });
 
   it('merges slice finishes with the colour winner, finalizes with them, and broadcasts styleFinishes', async () => {

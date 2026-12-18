@@ -59,7 +59,19 @@ impl LandXmlAlignment {
                 station_tolerance(lower, upper).max(station_tolerance(station, display_start));
             let candidate = lower + (station - display_start) / direction;
             if candidate >= lower - tolerance && candidate <= upper + tolerance {
+                // The label tolerance can exceed the internal span's, so keep
+                // the hit inside its own span: a label just short of staAhead
+                // is the boundary, not a point before it. `max`/`min`, not
+                // `clamp`: upper may sit below lower by the tolerance. The
+                // trailing span's end is a synthetic sum; `clamp(0, length)`
+                // below bounds it exactly instead.
+                let candidate = match equation {
+                    Some(_) => candidate.max(lower).min(upper),
+                    None => candidate.max(lower),
+                };
                 let distance = (candidate - self.sta_start).clamp(0.0, self.length);
+                // True duplicate labels closer than ~1e-12 x the label collapse
+                // into one match, the same slack staBack validation accepts.
                 if out
                     .last()
                     .is_none_or(|previous| (distance - *previous).abs() > tolerance)

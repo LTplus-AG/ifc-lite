@@ -208,6 +208,39 @@ fn issue_14048_clothoid_nan_tangent_residual_is_refused() {
 }
 
 #[test]
+fn issue_14048_clothoid_nan_residual_at_either_pi_site_is_refused() {
+    // Collinear but non-computable: each fixture overflows exactly one PI
+    // residual to `inf * 0.0 == NaN`, the other stays finite (0.0).
+    // Start tangent: pi.easting - start.easting == +inf.
+    let start_site = spiral((0.0, -1e308), (0.0, 1e308), (0.0, -1e307), 9e307);
+    // End tangent: pi.easting - end.easting == -inf.
+    let end_site = spiral((0.0, 0.0), (0.0, -1e308), (0.0, 1e308), 1e308);
+    for segment in [start_site, end_site] {
+        let error = segment
+            .render_span(2)
+            .expect_err("a NaN PI residual must not validate");
+        assert_eq!(error.code, "LXMLA217");
+    }
+}
+
+#[test]
+fn issue_14048_inverse_hit_stays_inside_its_span_for_large_labels() {
+    // The 1e9 label's tolerance (1e-3) is wider than the internal span's, so
+    // a label just short of staAhead lands 5e-4 before the equation unless
+    // the candidate is kept inside its own span.
+    let alignment = line_alignment(0.0, 100.0, equation(50.0, 1e9));
+    let distances = alignment
+        .distances_for_station(1e9 - 5e-4)
+        .expect("inverse lookup");
+    assert_eq!(distances, vec![50.0]);
+    let probe = alignment
+        .probe_at_station(1e9 - 5e-4, 0.0)
+        .expect("boundary probe");
+    assert_eq!(probe.geometric_distance, 50.0);
+    assert!(probe.station.is_equation_boundary, "{:?}", probe.station);
+}
+
+#[test]
 fn issue_14048_render_samples_do_not_overflow_for_large_finite_lengths() {
     // `length * index` overflows for index >= 18 when length == 1e307.
     let segment = spiral((0.0, 0.0), (0.0, 5e306), (0.0, 1e307), 1e307);

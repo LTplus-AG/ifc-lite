@@ -309,6 +309,8 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
         const pset = mutationView.getForEntity(change.entityId).find((s) => s.name === change.setName);
         if (pset) for (const prop of pset.properties) patch[resolvePropKey(targetPath, change.setName, prop.name)] = prop.value ?? null;
       } else if (change.kind === 'pset-deleted' && change.setName) {
+        // Members are keyed by set name. IFCX -> STEP gives each element unique
+        // set names, so a detach by GlobalId removes exactly that set (#13829).
         const rawPset = resolveRawPset(targetPath, change.setName), prefix = `${V5A_ATTR_PREFIX}${rawPset}::`;
         for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
           if (k.startsWith(prefix)) patch[k] = null;

@@ -80,7 +80,12 @@ fn body_items(product:u32,decoder:&mut EntityDecoder)->Option<Vec<u32>> {
 fn detection_items(product:u32,decoder:&mut EntityDecoder)->Result<Vec<u32>,String> {
     let unreadable=|what:&str|format!("product #{product}: {what} unavailable");
     let entity=decoder.decode_by_id(product).map_err(|_|unreadable("product"))?;
-    let Some(shape)=entity.get_ref(slot::IfcProduct::REPRESENTATION.index()) else {return Ok(Vec::new())};
+    // Only `$` or `*` is an absent representation; any other non-reference is malformed.
+    let shape=match entity.get(slot::IfcProduct::REPRESENTATION.index()) {
+        Some(ifc_lite_core::AttributeValue::Null|ifc_lite_core::AttributeValue::Derived)=>return Ok(Vec::new()),
+        Some(ifc_lite_core::AttributeValue::EntityRef(id))=>*id,
+        _=>return Err(unreadable("product representation")),
+    };
     let shape=decoder.decode_by_id(shape).map_err(|_|unreadable("product shape"))?;
     let list=shape.get(slot::IfcProductRepresentation::REPRESENTATIONS.index()).and_then(|v|v.as_list()).ok_or_else(||unreadable("representation list"))?;
     let (mut body,mut other,mut has_body)=(Vec::new(),Vec::new(),false);

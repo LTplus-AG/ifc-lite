@@ -121,6 +121,10 @@ fn m6_detection_fails_closed_on_unreadable_or_unnamed_bodies() {
     assert!(bounded::unmodelled_reason(dangling.as_bytes(),173).is_some_and(|r|r.contains("shape unavailable")));
     let unnamed=base.replace(body,&body.replace("'Body'","$"));
     assert!(bounded::applies(unnamed.as_bytes(),173),"an unnamed body still carries its bounded halfspace");
+    // A representation slot holding a non-reference is malformed, not absent.
+    let untyped=base.replace(product,&product.replace("#9,#172,","#9,9172,"));
+    assert!(bounded::applies(untyped.as_bytes(),173),"an integer in the representation slot is not `$`");
+    assert!(bounded::unmodelled_reason(untyped.as_bytes(),173).is_some_and(|r|r.contains("product representation unavailable")));
     // A product with no representation at all has nothing to check.
     let bare=base.replace(product,&product.replace("#9,#172,","#9,$,"));
     assert!(!bounded::applies(bare.as_bytes(),173));

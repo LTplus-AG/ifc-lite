@@ -262,6 +262,17 @@ default. The source remains RD New / NAP, and a compatible federation operation 
 required before placing it with another model. A single-building response does
 not certify neighborhood coverage.
 
+In **Worldwide context**, choose a radius and select **3DBAG · LoD2.2**
+to load detailed Dutch buildings around a project with declared NAP heights
+(EPSG:5709). The radius is the half-width of a square in RD New. The viewer
+sends that extent to 3DBAG and keeps whole buildings, including those crossing
+the square. The building layer preserves NAP elevations, source IDs and credits.
+If counts disagree or decoding refuses surfaces, the viewer reports partial
+coverage. The 3DBAG-specific decoder uses the declared source grid for display
+meshing. These meshes carry no shell-closure or quantitative-shadow qualification.
+Building footprints remain available as a separate explicit action.
+
+
 `prepareBasemapContext()` refuses before network access: the current publisher
 terms permit runtime service use but prohibit the persistent storage used by the
 viewer file path. See [worldwide context architecture](../architecture/worldwide-context.md)

@@ -331,15 +331,15 @@ fn emit_polygon(
         Ok((boundaries, vertices)) => {
             budget.source_vertices(vertices.len())?;
             let first_index = feature.mesh.indices.len();
-            match append_surface(&boundaries, &vertices, origin, &mut feature.mesh, budget) {
-                Ok(index_count) => {
+            match append_surface(&boundaries, &vertices, origin, &mut feature.mesh, budget, None) {
+                Ok(surface) => {
                     let mut semantic = semantic(tree, i);
                     semantic["polygonId"] = json!(tree.nodes[i].attr(GML, "id"));
                     budget.metadata(&semantic)?;
                     feature.mesh.parts.push(CityMeshPart {
                         name: semantic["type"].as_str().unwrap_or("Surface").into(),
                         first_index,
-                        index_count,
+                        index_count: surface.index_count,
                         geometry_index: 0,
                         surface_index: feature.mesh.parts.len(),
                         boundary_path: vec![i],

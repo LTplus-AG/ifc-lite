@@ -79,7 +79,7 @@ const FOOTPRINT_BASELINE_DESCRIPTOR: ContextDatasetDescriptor = {
 
 export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
   schemaVersion: 1,
-  revision: 'worldwide-context-2026-12-09',
+  revision: 'worldwide-context-2026-12-16',
   datasets: [
     ...SWISS_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 20 })),
     ...THREE_D_BAG_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 15 })),

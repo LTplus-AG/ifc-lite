@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::bag::{self, SourcePrecision};
 use crate::limits::{check, preflight, Budget};
 use crate::tessellate::append_surface;
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, ParseOptions};
@@ -83,6 +84,16 @@ fn chosen_lod(geometries: &[Value], options: &ParseOptions) -> Option<String> {
 /// and refused surfaces produce explicit diagnostics and `complete = false`.
 /// No CRS or vertical datum is inferred: metadata is retained verbatim.
 pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError> {
+    parse(bytes, options, false)
+}
+
+/// Admit a trusted 3DBAG CityJSON page in RD New + NAP (EPSG:7415).
+/// The caller must establish provider provenance before selecting this path.
+pub fn parse_3dbag_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, CityError> {
+    parse(bytes, options, true)
+}
+
+fn parse(bytes: &[u8], options: &ParseOptions, is_3dbag: bool) -> Result<CityModel, CityError> {
     preflight(bytes, &options.limits)?;
     let root: Value = serde_json::from_slice(bytes).map_err(|e| invalid(&e.to_string()))?;
     if root["type"] != "CityJSON" {
@@ -107,8 +118,16 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
     } else {
         ([1.0; 3], [0.0; 3])
     };
+    let precision = if is_3dbag {
+        Some(SourcePrecision::from_page(&root, scale)?)
+    } else {
+        None
+    };
     let mut vertices = Vec::with_capacity(raw.len());
     for vertex in raw {
+        if is_3dbag {
+            bag::check_grid_vertex(vertex)?;
+        }
         let p = triple(vertex)?;
         let transformed = std::array::from_fn(|k| p[k] * scale[k] + translate[k]);
         if transformed.iter().any(|v| !v.is_finite()) {
@@ -198,6 +217,7 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
                     index,
                     id,
                     &vertices,
+                    precision,
                     &mut origin,
                     &mut feature.mesh,
                     &mut budget,
@@ -216,6 +236,9 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
         feature.origin = origin.unwrap_or([0.0; 3]);
         out.features.push(feature);
     }
+    if is_3dbag {
+        bag::suppress_parent_footprints(objects, &mut out);
+    }
     Ok(out)
 }
 
@@ -225,6 +248,7 @@ fn process_geometry(
     geometry_index: usize,
     id: &str,
     vertices: &[[f64; 3]],
+    precision: Option<SourcePrecision>,
     origin: &mut Option<[f64; 3]>,
     mesh: &mut CityMesh,
     budget: &mut Budget<'_>,
@@ -264,21 +288,30 @@ fn process_geometry(
         budget.surface()?;
         let semantic = semantic(geometry, &path, budget)?;
         let first_index = mesh.indices.len();
-        match append_surface(node, vertices, origin, mesh, budget) {
-            Ok(index_count) => mesh.parts.push(CityMeshPart {
-                name: semantic
-                    .as_ref()
-                    .and_then(|v| v["type"].as_str())
-                    .unwrap_or(kind)
-                    .into(),
-                first_index,
-                index_count,
-                geometry_index,
-                surface_index: ordinal,
-                boundary_path: path,
-                lod: lod(&geometry["lod"]),
-                semantic,
-            }),
+        match append_surface(node, vertices, origin, mesh, budget, precision) {
+            Ok(surface) => {
+                if let Some(band) = surface.accepted_band {
+                    out.diagnostics.push(Diagnostic {
+                        code: "surface_quantization_accepted".into(),
+                        object_id: Some(id.into()),
+                        message: format!("Geometry {geometry_index} surface {ordinal}: {band}"),
+                    });
+                }
+                mesh.parts.push(CityMeshPart {
+                    name: semantic
+                        .as_ref()
+                        .and_then(|v| v["type"].as_str())
+                        .unwrap_or(kind)
+                        .into(),
+                    first_index,
+                    index_count: surface.index_count,
+                    geometry_index,
+                    surface_index: ordinal,
+                    boundary_path: path,
+                    lod: lod(&geometry["lod"]),
+                    semantic,
+                });
+            }
             Err(CityError::Limit(name)) => return Err(CityError::Limit(name)),
             Err(error) => diagnostic(
                 out,

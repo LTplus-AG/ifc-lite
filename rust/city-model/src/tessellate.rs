@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::bag::{check_boundary_edges, PlaneBand, SourcePrecision};
 use crate::limits::{check, Budget};
 use crate::{CityError, CityMesh};
 use ifc_lite_geometry::Profile2D;
@@ -64,7 +65,11 @@ fn normal(points: &[Point]) -> Result<Point, CityError> {
     Ok(n.map(|x| x / length))
 }
 
-fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -> Result<Vec<Vec<Point>>, CityError> {
+fn surface_rings(
+    surface: &Value,
+    vertices: &[Point],
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Vec<Point>>, CityError> {
     let values = surface
         .as_array()
         .filter(|a| !a.is_empty())
@@ -87,14 +92,17 @@ fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -
         .collect::<Result<Vec<_>, _>>()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn quantize_and_validate_triangles(
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
     n: Point,
     axes: [usize; 2],
+    axis: usize,
     expected_area: f64,
     base: u32,
+    display_winding: bool,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
     let mut local = Vec::with_capacity(points.len() * 3);
     for p in points {
@@ -108,35 +116,39 @@ fn quantize_and_validate_triangles(
             local.push(x);
         }
     }
+    let dot = |v: Point| (0..3).map(|k| v[k] * n[k]).sum::<f64>();
+    let f32_pt = |idx: usize| -> [f64; 3] {
+        let o = idx * 3;
+        [f64::from(local[o]), f64::from(local[o + 1]), f64::from(local[o + 2])]
+    };
     let mut indices = Vec::with_capacity(triangle_indices.len());
     let mut actual_f32 = 0.0f64;
     for t in triangle_indices.chunks_exact(3) {
-        let (a, b, c) = (points[t[0]], points[t[1]], points[t[2]]);
-        let ab = std::array::from_fn::<_, 3, _>(|k| b[k] - a[k]);
-        let ac = std::array::from_fn::<_, 3, _>(|k| c[k] - a[k]);
-        let cross = [
-            ab[1] * ac[2] - ab[2] * ac[1],
-            ab[2] * ac[0] - ab[0] * ac[2],
-            ab[0] * ac[1] - ab[1] * ac[0],
-        ];
-        let ordered = if (0..3).map(|k| cross[k] * n[k]).sum::<f64>() >= 0.0 {
+        let source = [points[t[0]], points[t[1]], points[t[2]]];
+        let cross = triangle_cross(source);
+        let facing = dot(cross);
+        if display_winding {
+            let emitted = [f32_pt(t[0]), f32_pt(t[1]), f32_pt(t[2])];
+            let emitted_cross = triangle_cross(emitted);
+            // Tessellation is in the dominant projection. A triangle flipping
+            // relative to that projection would break the mesh winding.
+            if facing * cross[axis] * n[axis] <= 0.0
+                || facing * dot(emitted_cross) <= 0.0
+                || cross[axis] * emitted_cross[axis] <= 0.0
+            {
+                return Err(CityError::Invalid(
+                    "3DBAG tessellation has a degenerate or flipped triangle".into(),
+                ));
+            }
+        }
+        let ordered = if facing >= 0.0 {
             [t[0], t[1], t[2]]
         } else {
             [t[0], t[2], t[1]]
         };
-        let f32_pt = |idx: usize| -> [f64; 3] {
-            let o = idx * 3;
-            [f64::from(local[o]), f64::from(local[o + 1]), f64::from(local[o + 2])]
-        };
         let (pa, pb, pc) = (f32_pt(ordered[0]), f32_pt(ordered[1]), f32_pt(ordered[2]));
-        let fab = std::array::from_fn::<_, 3, _>(|k| pb[k] - pa[k]);
-        let fac = std::array::from_fn::<_, 3, _>(|k| pc[k] - pa[k]);
-        let fcross = [
-            fab[1] * fac[2] - fab[2] * fac[1],
-            fab[2] * fac[0] - fab[0] * fac[2],
-            fab[0] * fac[1] - fab[1] * fac[0],
-        ];
-        let fdot = (0..3).map(|k| fcross[k] * n[k]).sum::<f64>();
+        let fcross = triangle_cross([pa, pb, pc]);
+        let fdot = dot(fcross);
         if !fdot.is_finite() || fdot <= 0.0 {
             return Err(CityError::Invalid(
                 "f32 coordinate quantization collapsed or inverted tessellated triangle".into(),
@@ -163,15 +175,20 @@ fn quantize_and_validate_triangles(
     Ok((local, indices))
 }
 
-/// Project to a dominant plane and reuse IFC's production polygon-with-holes
-/// tessellator. Reject non-planar inputs rather than inventing a warped surface.
+pub(crate) struct SurfaceOutput {
+    pub index_count: usize,
+    pub accepted_band: Option<PlaneBand>,
+}
+
+/// Tessellate in the dominant plane, retaining the original 3D vertices.
 pub(crate) fn append_surface(
     surface: &Value,
     vertices: &[Point],
     origin: &mut Option<Point>,
     mesh: &mut CityMesh,
     budget: &mut Budget<'_>,
-) -> Result<usize, CityError> {
+    precision: Option<SourcePrecision>,
+) -> Result<SurfaceOutput, CityError> {
     let rings = surface_rings(surface, vertices, budget)?;
     let n = normal(&rings[0])?;
     let axis = (0..3)
@@ -188,14 +205,23 @@ pub(crate) fn append_surface(
         .iter()
         .flat_map(|p| (0..3).map(move |k| (p[k] - anchor[k]).abs()))
         .fold(1.0f64, f64::max);
-    for p in &points {
-        let distance = (0..3).map(|k| (p[k] - anchor[k]) * n[k]).sum::<f64>().abs();
-        if distance > span * 1e-6 {
+    let (min, max) = points.iter().fold((0.0f64, 0.0f64), |(min, max), p| {
+        let distance = (0..3).map(|k| (p[k] - anchor[k]) * n[k]).sum::<f64>();
+        (min.min(distance), max.max(distance))
+    });
+    let exceeds_strict = min.abs().max(max) > span * 1e-6;
+    let accepted_band = match precision {
+        Some(grid) => {
+            let band = grid.plane_band(n, min, max)?;
+            exceeds_strict.then_some(band)
+        }
+        None if exceeds_strict => {
             return Err(CityError::Invalid(
                 "non-planar surface exceeds relative tolerance 1e-6".into(),
             ));
         }
-    }
+        None => None,
+    };
     let project = |r: &[Point]| {
         r.iter()
             .map(|p| Point2::new(p[axes[0]] - anchor[axes[0]], p[axes[1]] - anchor[axes[1]]))
@@ -246,6 +272,9 @@ pub(crate) fn append_surface(
             "tessellation does not cover polygon area".into(),
         ));
     }
+    if accepted_band.is_some() {
+        check_boundary_edges(rings.iter().map(Vec::len), &triangles.indices)?;
+    }
     budget.output(points.len(), triangles.indices.len())?;
     let frame = origin.unwrap_or(anchor);
     let base = u32::try_from(mesh.positions.len() / 3)
@@ -256,8 +285,10 @@ pub(crate) fn append_surface(
         frame,
         n,
         axes,
+        axis,
         expected,
         base,
+        accepted_band.is_some(),
     )?;
     *origin = Some(frame);
     mesh.positions.extend(local);
@@ -266,5 +297,18 @@ pub(crate) fn append_surface(
     }
     let index_count = indices.len();
     mesh.indices.extend(indices);
-    Ok(index_count)
+    Ok(SurfaceOutput {
+        index_count,
+        accepted_band,
+    })
+}
+
+fn triangle_cross([a, b, c]: [Point; 3]) -> Point {
+    let ab = std::array::from_fn::<_, 3, _>(|k| b[k] - a[k]);
+    let ac = std::array::from_fn::<_, 3, _>(|k| c[k] - a[k]);
+    [
+        ab[1] * ac[2] - ab[2] * ac[1],
+        ab[2] * ac[0] - ab[0] * ac[2],
+        ab[0] * ac[1] - ab[1] * ac[0],
+    ]
 }

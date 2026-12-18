@@ -155,6 +155,30 @@ describe('SearchInline controller behavior', () => {
     assert.strictEqual(state.isEntitySelected({ modelId: 'm1', expressId: 11 }), false);
     assert.deepStrictEqual([...state.selectedEntityIds], [1010]);
     assert.strictEqual(state.selectedEntityId, 1010);
+
+    // Re-adding it with Shift+Enter puts it back in the renderer set too.
+    press(input, 'ArrowDown');
+    press(input, 'Enter', { shiftKey: true });
+    const readded = useViewerStore.getState();
+    assert.ok(readded.isEntitySelected({ modelId: 'm1', expressId: 11 }));
+    assert.deepStrictEqual([...readded.selectedEntityIds].sort(), [1010, 1011]);
+    assert.strictEqual(readded.selectedEntityId, 1011);
+  });
+
+  it('opens advanced search on Ctrl+Enter from the focused field', () => {
+    seedModels();
+    const container = render(<SearchInline />);
+    const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+
+    act(() => input.focus());
+    type(input, 'Beam');
+    press(input, 'Enter', { ctrlKey: true });
+
+    const state = useViewerStore.getState();
+    assert.strictEqual(state.searchModalOpen, true);
+    assert.strictEqual(state.searchModalTab, 'search');
+    assert.strictEqual(state.searchOpen, false);
+    assert.strictEqual(state.selectedEntity, null);
   });
 
   it('ignores Enter, Escape, and Ctrl+Enter during IME composition (isComposing or keyCode 229)', () => {

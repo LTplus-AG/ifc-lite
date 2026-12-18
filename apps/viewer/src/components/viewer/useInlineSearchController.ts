@@ -182,12 +182,15 @@ export function useInlineSearchController(inputRef: RefObject<HTMLInputElement |
       if (addToSelection) {
         toggleEntitySelection(ref);
         const after = useViewerStore.getState();
-        // A deselect must also leave the renderer-space multi-selection, or
-        // the viewport keeps highlighting an entity the user just removed.
-        if (!after.isEntitySelected(ref) && after.selectedEntityIds.has(globalId)) {
+        // Keep the renderer-space multi-selection in step with the toggle, so
+        // the viewport highlights exactly what the entity selection holds.
+        const nowSelected = after.isEntitySelected(ref);
+        if (nowSelected && !after.selectedEntityIds.has(globalId)) {
+          after.addToSelection(globalId);
+        } else if (!nowSelected && after.selectedEntityIds.has(globalId)) {
           after.removeFromSelection(globalId);
         }
-        const primary = useViewerStore.getState().selectedEntity;
+        const primary = after.selectedEntity;
         setSelectedEntityId(primary ? toGlobalIdForRef(models, primary) : null);
         return;
       }

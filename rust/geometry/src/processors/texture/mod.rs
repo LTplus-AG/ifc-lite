@@ -302,11 +302,14 @@ fn resolve_triangle_texture_map(
             let idx: Vec<[u32; 3]> = index_attr
                 .iter()
                 .map(|tri| {
-                    let t = tri.as_list()?;
-                    let a = t.first().and_then(|v| v.as_int())? as u32;
-                    let b = t.get(1).and_then(|v| v.as_int())? as u32;
-                    let c = t.get(2).and_then(|v| v.as_int())? as u32;
-                    Some([a, b, c])
+                    let [a, b, c] = tri.as_list()? else { return None };
+                    // Keep invalid INTEGER corners aligned for the mesher's
+                    // zero-UV fallback. Non-integer rows cannot describe a map.
+                    let corner = |value: &ifc_lite_core::AttributeValue| {
+                        let ifc_lite_core::AttributeValue::Integer(_) = value else { return None };
+                        Some(value.as_ifc_index().map_or(0, |index| index + 1))
+                    };
+                    Some([corner(a)?, corner(b)?, corner(c)?])
                 })
                 .collect::<Option<Vec<_>>>()?;
             if idx.is_empty() {

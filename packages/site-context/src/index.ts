@@ -53,6 +53,7 @@ export { contextSnapshotFromCityModel, type CityModelData, type CityModelSource 
 export { planSwissContextAtSite } from './providers/swiss-plan.js';
 
 export { fetchFranceContext, type FranceContextOptions } from './providers/france.js';
+export { matchContextSubject } from './buildings-footprint.js';
 export { prepareBasemapContext } from './providers/basemap.js';
 export { fetchThreeDBagBuilding, THREE_D_BAG_AREA_ADAPTER_ID } from './providers/three-d-bag.js';
 export { AMSTERDAM_AHN_TILE, readAhnTerrain, type AhnTerrainOptions, type AhnTile, type DutchContextBounds } from './providers/ahn.js';

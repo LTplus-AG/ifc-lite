@@ -418,16 +418,39 @@ unknown rights by default. Host declarations never come from arbitrary file
 attributes.
 
 `fetchThreeDBagArea({ bounds, signal, fetch })` accepts an RD New bounding box
-at most 2 km on either side. It follows the provider's advancing, same-query
-page links within 20 requests, 16 MiB of response data and a 30-second fetch
-budget. It returns one CityJSON document per page with that page's original
-transform, a shared source declaration, and a query coverage receipt. Decode
-the pages separately through the shared Rust decoder and combine the decoded
-features in RD New + NAP. Carry any decoder refusals forward as partial coverage.
-LoD2.2 meshes retain their original whole-building boundaries and part IDs.
-Parent footprints are excluded from the mesh. The source is a live API, so
-preserve the resulting snapshot for repeatable use.
+at most 2 km on either side. It clips the query to the publisher's collection
+envelope. Coverage inside that envelope is a hint. Empty responses have unknown
+coverage, including when the query crosses the source boundary.
 
+The adapter starts with the exact bounding box and follows advancing pages.
+If the first response advertises more rows than fit in the request budget, it
+samples the four exact quadrants in a fixed order and alternates their cursors.
+This distributes a capped request across the study area. A first page
+exceeding its cap can retry the same window once at 25 rows. A 429 or 5xx stops further requests. Already
+admitted pages remain available as partial coverage, and caller cancellation
+rejects the entire query.
+
+The ceilings are 20 requests and 16 MiB of decoded response data charged
+across the query, 2 MiB per decoded page, 10 seconds per request, and 30 seconds
+overall. Each assembled page is capped at 3 MiB, 80,000 vertices, 512 CityObjects
+and 80,000 boundary references or lists. The assembled query is capped at 16 MiB,
+500,000 vertices, 4,000 CityObjects and 400,000 boundary references.
+The reader stops admitting data at the applicable byte cap. The browser may
+buffer chunks before it observes cancellation.
+
+Each output CityJSON document keeps its own source transform. Decode each
+through the shared Rust decoder and combine the output in RD New + NAP.
+BAG IDs deduplicate whole parent records across quadrants, including their
+parts. Conflicting part membership is explicit partial coverage. Parts use
+LoD2.2 and parent footprints are excluded from the mesh. Carry decoder
+refusals forward when writing the snapshot.
+
+The receipt records admitted pages, charged bytes, and each query window's
+bounds, cursor completion and observed counts. The source publishes a live,
+unversioned API. Requests use `no-store`; the adapter adds no response or
+tile cache. Reuse an attributed frozen snapshot when repeatability is
+required and its source policy permits offline reuse. Hosts can offer an
+explicit alternative source when nothing is drawable.
 
 `prepareBasemapContext` always refuses snapshot preparation before fetching:
 current published service terms prohibit the persistent source storage used by

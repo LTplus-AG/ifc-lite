@@ -16340,5 +16340,14 @@
     "default: function",
     "initSync: function"
   ],
+  "@ifc-lite/wasm/solar": [
+    "InitInput: type",
+    "InitOutput: interface",
+    "SolarScene: class",
+    "SyncInitInput: type",
+    "default: function",
+    "initSync: function",
+    "solarInput: function"
+  ],
   "create-ifc-lite": []
 }

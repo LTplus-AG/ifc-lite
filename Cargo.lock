@@ -1926,6 +1926,7 @@ dependencies = [
  "earcutr",
  "serde",
  "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

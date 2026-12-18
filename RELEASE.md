@@ -84,18 +84,29 @@ GitHub approval history identifies the run and environment, not a specific
 job. Review each deployment prompt separately, including continuation tags.
 Stop if the runner cannot read the policy, bypass flag or approval history.
 
+#### Recovery after partial bootstrap 50341651473
+
+The first batch published data 7.3.1 and wasm 17.1.0. Their SHA-512 pins
+match review 50333417167, artifact 17246545285 and the public tarballs.
+Both phases verify those bytes, registry integrity and provenance metadata.
+Bootstrap requires exactly 47 unpublished npm versions. Stop on any drift.
+Before execution, verify npm trusted publishing for wasm-lifecycle 0.3.1
+(the previous ENEEDAUTH failure) and the other four packages against the
+repository, release.yml and release-publish environment. Obtain fresh
+review, authorization and hold records. Never retry the prior run.
+
 #### Common recovery procedure
 
 1. **Land without publishing.** The consolidated version commit #14045
    `b9181251d0ca001bad60dc30d7e643141d33553d` (V) follows #14082
    `91ef7f0ddb1b88a28240ff40fdb11df95aa18e23`. Check the pinned tree
    and sole parent. V remains the server tag target. The recovery base is
-   #14059 (`619e09598670020de0008c01dc3782460aa0be66`, tree
-   `1bf6afe046fcade433a5fea7bac106575e9870f2`). Verify that V is its
+   #14100 (`77673481c8441219a386a1fdfea6e6c8ccc861e3`, tree
+   `d51e4fccc1674315d1b6015704f789af1525e616`). Verify that V is its
    ancestor and land the recovery change alone directly on this base.
    Review fresh archives from the landing, including the intervening Rust
    changes. Do not reuse earlier artifacts or approvals.
-   Only the nine files listed in `recovery-authority.mjs` may change, with
+   Only the four files listed in `recovery-authority.mjs` may change, with
    unchanged modes. Before either phase, verify the server-v5.0.0 tag on V
    and download all six archives. Check each against its checksum and GitHub
    digest. Both phases require the server assets and refuse any existing
@@ -112,7 +123,7 @@ Stop if the runner cannot read the policy, bypass flag or approval history.
    [the exact train](scripts/lib/param-recovery-train.json). On main, the first
    separately authorized Release dispatch uses operation `review`, phase
    `bootstrap`, target H, dry_run false, other fields empty. It builds,
-   verifies and packs seven archives without writer credentials. Record the
+   verifies and packs five archives without writer credentials. Record the
    successful run ID, artifact ID and SHA-256 of the downloaded `receipt.json`.
    Verify the receipt, ordered plan, registry observations, manifests and
    tarball hashes against the approved source. The artifact is internal.
@@ -137,14 +148,15 @@ Stop if the runner cannot read the policy, bypass flag or approval history.
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
 
-   `RECOVERY_APPROVAL` adds only `scope`, either `seven-only` or
+   `RECOVERY_APPROVAL` adds only `scope`, either `five-only` or
    `remaining-npm+crates+tags+releases` for the corresponding phase.
    `RECOVERY_HOLD` adds only `mainHeld` (true) and `since` (the manual pause's
    exact Unix millisecond timestamp). Each record requires separate owner
    confirmation. Only attempt 1 is eligible. Keep the hold until the sole
    executor reports terminal writers, final tip and inventory to Central.
-5. **Stop after four batches.** Bootstrap publishes data, wasm and
-   wasm-lifecycle, then geo and mutations, then pointcloud, then ifcx. No fifth batch,
+5. **Stop after four batches.** Changesets groups geo, mutations and
+   wasm-lifecycle together after the two earlier publications. Publish only
+   wasm-lifecycle first, then geo and mutations, then pointcloud, then ifcx. No fifth batch,
    tags, crates or releases. In both phases, the writer checks every npm
    package's name, version and SHA-512 integrity against its reviewed archive
    after each batch, before starting the next. A missing or unreadable record

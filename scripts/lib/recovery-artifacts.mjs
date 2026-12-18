@@ -15,11 +15,29 @@ export const remaining = train.npm.filter(r => !protectedNames.has(r.name));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const sorted = rows => [...rows].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
+// Verified against review 50333417167 and the two public archives from run 50341651473.
+const published = new Map([
+  ['@ifc-lite/data', 'sha512-TciiPMQoP7FlhGGdkZ69bCTmoK1r4m+nb3A8+i5C/etYNr4tzKyf2xqmnR3CZnM50GB0YzpdPHcBON6pyF6G6A=='],
+  ['@ifc-lite/wasm', 'sha512-917gcWHWwS07ZF9cj6HGv5VF53/vRAtHfy/kQ19qIKaw3tBCkK/tUiMh1hIM5wLz5iHlUtsyxMp78M3viaWpiA=='],
+]);
+const pending = train.npm.filter(row => !published.has(row.name));
+const five = batches.map(batch => batch.filter(row => !published.has(row.name)));
+
 export function selectPlan(phase, plan) {
-  assert.equal(validatePlan(plan), phase);
-  const bootstrap = phase === 'bootstrap';
-  assert.deepEqual(sorted(plan.plan.flat()), bootstrap ? train.npm : remaining, 'release train changed');
-  return bootstrap ? batches : plan.plan;
+  if (phase === 'continue') {
+    assert.equal(validatePlan(plan), phase);
+    assert.deepEqual(sorted(plan.plan.flat()), remaining, 'release train changed');
+    return plan.plan;
+  }
+  assert.equal(phase, 'bootstrap');
+  assert.deepEqual(plan, { version: 1, plan: plan.plan });
+  assert.ok(plan.plan.every(batch => Array.isArray(batch) && batch.length > 0));
+  assert.deepEqual(sorted(plan.plan.flat()), pending, 'partial release train changed');
+  // Changesets now puts geo and mutations in the first level. Keep the
+  // failed wasm-lifecycle publication isolated before those two writes.
+  const levels = plan.plan.map(batch => batch.filter(row => protectedNames.has(row.name)));
+  assert.deepEqual(levels.slice(0, 4), [[...five[1], ...five[0]], five[2], five[3], [cohort.at(-1)]]);
+  return five;
 }
 
 export function scratch(fn) {
@@ -67,13 +85,31 @@ export function checkTags(phase, run = command) {
   }
 }
 
-export async function metadata(url) {
+async function registryResponse(url) {
   const res = await fetch(url, { headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'ifc-lite release reconciliation' },
     signal: AbortSignal.timeout(20000), redirect: 'error' });
   if (res.status === 404) return null;
   assert.equal(res.status, 200, 'registry read failed for ' + url);
+  return res;
+}
+
+export async function metadata(url) {
+  const res = await registryResponse(url);
+  if (!res) return null;
   const data = await res.json();
   assert.ok(data && typeof data === 'object');
+  const pin = published.get(data.name);
+  if (pin) {
+    const row = train.npm.find(item => item.name === data.name);
+    assert.equal(url, versionURL(row));
+    const archive = 'https://registry.npmjs.org/' + row.name + '/-/' + row.name.split('/')[1] + '-' + row.version + '.tgz';
+    assert.equal(data.dist.tarball, archive);
+    const response = await registryResponse(archive);
+    assert.ok(response, 'missing archive ' + row.name);
+    const hash = createHash('sha512');
+    for await (const chunk of response.body) hash.update(chunk);
+    assert.equal('sha512-' + hash.digest('base64'), pin, 'public archive changed ' + row.name);
+  }
   return data;
 }
 
@@ -84,11 +120,13 @@ export async function registryEvidence(phase, installed, read = metadata) {
   const prerequisites = [];
   for (const row of train.npm) {
     const data = await read(versionURL(row));
-    if (phase === 'bootstrap' || !protectedNames.has(row.name)) {
+    const pin = published.get(row.name);
+    if ((phase === 'bootstrap' && !pin) || !protectedNames.has(row.name)) {
       assert.equal(data, null, 'unexpected version ' + row.name);
       continue;
     }
-    const sri = installed.find(([name]) => name === row.name)?.[2];
+    const sri = phase === 'bootstrap' ? pin : installed.find(([name]) => name === row.name)?.[2];
+    if (pin) assert.equal(sri, pin, 'prior archive changed ' + row.name);
     assert.match(sri, /^sha512-[A-Za-z0-9+/]{86}==$/);
     assert.equal(data?.name, row.name);
     assert.equal(data.version, row.version);

@@ -649,7 +649,7 @@ export function useIfcLoader() {
           schemaVersion,
           idOffset,
           maxExpressId,
-          loadState: patch?.loadState ?? 'complete',
+          loadState: patch?.loadState ?? 'complete', geometryLoadState: 'complete', // #14111: readiness gates (triangle counts) read this before loadState
           cacheState: patch?.cacheState ?? 'none',
           loadError: patch?.loadError ?? null,
           pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,

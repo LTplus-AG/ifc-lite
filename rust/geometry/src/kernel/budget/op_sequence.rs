@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! A per-thread count of budget consultations (#14149): bumped by every
-//! [`super::begin`] and every [`super::tripped`], so a caller that reads it
-//! before and after some work learns whether that work could have depended
+//! [`super::begin`], [`super::tripped`] and [`super::element_tripped`], so a
+//! caller that reads it before and after some work learns whether that work could have depended
 //! on the exact-work budget. Unchanged means no budget-governed boolean ran
 //! and no code path asked whether the budget had tripped, so the result
 //! would be the same in every trip state.

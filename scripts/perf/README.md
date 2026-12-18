@@ -8914,3 +8914,13 @@ The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a rec
 Peak memory dropped on every IFC2X3 output measured, each one the pass leaves alone, with byte-identical output (figures in the PR). A section with placement work is scanned twice more by `users` before the table is built.
 
 **Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips to past a `DATA` marker in its header window and re-hunts after a truncated record, so text with no HEADER needs `new_at(.., 0)` and a cut must come before the first malformed record. A `DATA(...)` record in a header-less section once hid every record before it from the pass. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.
+
+## Refused opening unions no longer spend the exact cuts' budget (#14136)
+
+The coaxial opening union (#1815) tries to merge overlapping openings and leaves a refused cluster to the exact cuts. Both run on one per-element exact-work budget. The sloped-surface fix (#7607) made each boolean count more exact work, so on a voided slab part the refused unions alone could reach the cap. Every later cut then tripped and became a #635 box: fast, and wrong. Refused work is now returned to the element, at most one allowance per element.
+
+This does not make the pass cheaper. On the reduced file from #14136 the union pass costs about 60 times the rest of the load, in `plane_weld` work that no budget counts, and that is unchanged. 269 cuts still fail there on the incidence-traversal guard, which is not refunded. With only that guard lifted (and the union off) one cut fails, but the load goes from 28 G to 439 G instructions.
+
+Models whose elements stay under the cap keep byte-identical output. An element that used to trip costs more, because its openings are really cut: compare it with the cost of a correct cut, not with the tripped run.
+
+**Lesson:** a speculative pass that promises to be "never worse than exact" must not draw on the budget of the path it falls back to. A drop in geometry time that comes with `OperandTooLarge` failures is lost work, not a win.

@@ -54,6 +54,7 @@ const STAT_PENDING = '—';
 function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
   const { t, locale, revision } = useTranslation();
   const dataStore = model.ifcDataStore;
+  const snapshot = useViewerStore((s) => s.siteContextModels.get(model.id)?.snapshot);
   const selectedLandXmlSource = useViewerStore((state) => state.selectedLandXmlSource);
   const setSelectedLandXmlSource = useViewerStore((state) => state.setSelectedLandXmlSource);
   // Display-unit converter overrides (issue #1573 proposal 2).
@@ -143,7 +144,11 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
 
   // The statistics describe the model as edited; the file rows above them stay
   // the file's, and say so once the two can differ (#9026).
+  // The mutation view is mutable; its revision invalidates the cached result.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const entityCount = useMemo(() => effectiveEntityCount(dataStore, mutationView), [dataStore, mutationView, mutationVersion]);
+  // The mutation view is mutable; its revision invalidates the cached result.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const maxExpressId = useMemo(() => effectiveMaxExpressId(model.maxExpressId, mutationView), [model.maxExpressId, mutationView, mutationVersion]);
 
   // Georeferencing is model data placed by the Placement feature; a host can switch either off (`lib/features`).
@@ -153,6 +158,8 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     if (!dataStore) return null;
     const info = extractGeoreferencingOnDemand(dataStore as IfcDataStore);
     return info?.hasGeoreference ? info : null;
+  // The parser can update georeferencing on the existing data store.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataStore, dataStore?.georeferencing]);
 
   // Extract length unit scale
@@ -166,6 +173,8 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
     else if (Math.abs(scale - 0.0254) < 0.001) unitName = t('properties.modelMetadata.unit.inches');
     else if (Math.abs(scale - 0.3048) < 0.01) unitName = t('properties.modelMetadata.unit.feet');
     return { scale, unitName };
+  // Unit edits and reparsing update the existing store without replacing it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataStore, dataStore?.lengthUnitScale, t, revision]);
 
   // The file's declared units, for rendering unit suffixes on project
@@ -180,6 +189,8 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
   const classificationSystems = useMemo(() => {
     if (!dataStore) return { names: [], unresolved: false };
     return effectiveClassificationSystems(dataStore as IfcDataStore, mutationView);
+  // The mutation view is mutable; its revision invalidates classifications.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataStore, mutationView, mutationVersion]);
   const landXmlStats = useMemo(() => {
     const surfaces = model.landXmlDocument?.surfaces ?? [];
@@ -328,7 +339,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         {/* Georeferencing — kept at the bottom because it embeds a
             tall location map; placing it earlier would push the
             statistics + project metadata below the fold. */}
-        <GeoreferencingPanel georef={georef} modelId={model.id} enableEditing={georefEditable} schemaVersion={model.schemaVersion} coordinateInfo={model.geometryResult?.coordinateInfo} geometryResult={model.geometryResult} lengthUnitScale={unitInfo?.scale} />
+        {!snapshot && <GeoreferencingPanel georef={georef} modelId={model.id} enableEditing={georefEditable} schemaVersion={model.schemaVersion} coordinateInfo={model.geometryResult?.coordinateInfo} geometryResult={model.geometryResult} lengthUnitScale={unitInfo?.scale} />}
       </ScrollArea>
     </div>
   );

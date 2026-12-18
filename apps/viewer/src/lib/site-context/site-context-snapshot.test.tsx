@@ -11,6 +11,8 @@ import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
+import { cleanup, render } from '@/test/render';
+import { SiteContextCard } from '@/components/viewer/properties/SiteContextCard';
 import { loadSiteContextModel, type SiteContextLoadOptions } from '@/hooks/ingest/siteContextLoad';
 import { alignGeometryToReference } from '@/hooks/ingest/federationAlign';
 import { ifcUnknownVerticalPolicy } from '@/hooks/ingest/ifcGeorefAssumptions';
@@ -40,7 +42,7 @@ function snapshot(): ContextSnapshot {
 }
 
 const initial = useViewerStore.getState();
-afterEach(() => useViewerStore.setState(initial, true));
+afterEach(() => { cleanup(); useViewerStore.setState(initial, true); });
 
 async function load(doc: ContextSnapshot, overrides: Partial<SiteContextLoadOptions> = {}) {
   const errors: string[] = [];
@@ -76,6 +78,11 @@ test('v2 non-Swiss loader preserves axes, feature/source properties and partial 
   assert.equal(info.planBox, undefined, 'generic UVs never authorize Swiss WMS requests');
   assert.equal(model.ifcDataStore!.properties.getPropertyValue(1, SITE_CONTEXT_PROVENANCE_PSET, 'SourceId'), 'control');
   assert.equal(model.ifcDataStore!.properties.getPropertyValue(1, SITE_CONTEXT_PROVENANCE_PSET, 'SourceObjectId'), 'CP1-CP3');
+  const ui = render(<SiteContextCard model={model} />);
+  assert.match(ui.textContent!, /EPSG:3006 \/ EPSG:5613/);
+  assert.match(ui.textContent!, /Query coverage: partial/);
+  assert.match(ui.textContent!, /Unknown rights do not grant permission/);
+  assert.doesNotMatch(ui.textContent!, /LV95|LN02|Drape aerial imagery/);
 });
 
 test('split v2 categories retain original sources, rights, frame and each query coverage', async () => {

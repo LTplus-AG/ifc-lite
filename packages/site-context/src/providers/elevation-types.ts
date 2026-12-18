@@ -11,7 +11,7 @@ export interface ElevationCogSource {
   byteLength: number;
   revision: string;
   kind: 'DSM' | 'DTM' | 'mixed-relief';
-  /** Bounds in the source's horizontal CRS; this pilot adapter uses WGS84 degrees. */
+  /** Bounds in the source's horizontal CRS. */
   bounds: readonly [number, number, number, number];
   frame: ContextSourceFrame;
   rights: ContextUsePolicy;

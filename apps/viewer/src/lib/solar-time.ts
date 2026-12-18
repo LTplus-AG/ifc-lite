@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { SolarSlice } from '../store/slices/solarSlice.js';
+
 export const MS_PER_MIN = 60_000;
 export const MS_PER_DAY = 86_400_000;
 
@@ -19,12 +21,8 @@ export interface StudyClock {
   label(ms: number): string;
 }
 
-type ClockState = {
-  solarClockMode: 'site' | 'solar' | 'utc';
-  solarTimeZone: string | null;
-  solarTimeZoneOverride: string | null;
-  solarSunInfo: { longitude: number } | null;
-};
+type ClockState = Pick<SolarSlice,
+  'solarClockMode' | 'solarTimeZone' | 'solarTimeZoneOverride'> & { solarSunInfo: { longitude: number } | null };
 
 function utcWallTime(date: string, time: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return null;
@@ -234,37 +232,4 @@ export function advanceSolarYear(clock: StudyClock, ms: number, days: number, ti
     }
   }
   return ms;
-}
-
-/** Epoch ms shifted into the display frame (UTC + offset). */
-export function toSolarDisplay(ms: number, offsetMin: number): Date {
-  return new Date(ms + offsetMin * MS_PER_MIN);
-}
-
-/** "YYYY-MM-DD" of the display-frame day for an instant. */
-export function toSolarDateInputValue(ms: number, offsetMin: number): string {
-  const d = toSolarDisplay(ms, offsetMin);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${mm}-${dd}`;
-}
-
-/** Minutes since midnight in the display frame. */
-export function solarMinutesOfDay(ms: number, offsetMin: number): number {
-  const d = toSolarDisplay(ms, offsetMin);
-  return d.getUTCHours() * 60 + d.getUTCMinutes();
-}
-
-/** Compose an absolute UTC epoch from a display-frame date string + minutes. */
-export function composeSolarMs(dateStr: string, minutes: number, offsetMin: number): number {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const displayMs = Date.UTC(y, (m ?? 1) - 1, d ?? 1, Math.floor(minutes / 60), minutes % 60, 0);
-  return displayMs - offsetMin * MS_PER_MIN;
-}
-
-/** Epoch ms → "HH:MM" in the display frame. */
-export function formatSolarTime(ms: number | null, offsetMin: number): string {
-  if (ms === null) return '—';
-  const d = toSolarDisplay(ms, offsetMin);
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }

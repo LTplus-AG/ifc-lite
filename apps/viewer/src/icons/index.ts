@@ -43,6 +43,7 @@ export { default as ElementTooltips } from '~icons/viewer/element-tooltips';
 export { default as Viewpoint } from '~icons/viewer/viewpoint';
 export { default as ClassVisibility } from '~icons/viewer/class-visibility';
 export { default as SpaceMouse } from '~icons/viewer/space-mouse';
+export { default as SunStudy } from '~icons/viewer/sun-study';
 export { default as Lighting } from '~icons/viewer/lighting';
 export { default as Issue } from '~icons/viewer/issue';
 export { default as List } from '~icons/viewer/list';

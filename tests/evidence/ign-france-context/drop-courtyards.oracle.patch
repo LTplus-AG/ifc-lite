@@ -1,0 +1,11 @@
+--- a/packages/site-context/src/providers/france-buildings.ts
++++ b/packages/site-context/src/providers/france-buildings.ts
+@@ -50,7 +50,7 @@
+   let vertices = 0;
+   return polygons.map((polygon: unknown) => {
+     if (!Array.isArray(polygon) || !polygon.length) throw new Error('Missing BD TOPO exterior ring');
+-    return polygon.slice(0, 1).map((ring: unknown, index: number) => {
++    return polygon.map((ring: unknown, index: number) => {
+       if (!Array.isArray(ring) || ring.length < 4 || (vertices += ring.length) > MAX_FEATURE_VERTICES) {
+         throw new Error('Invalid ring or BD TOPO footprint vertex budget exceeded');
+       }

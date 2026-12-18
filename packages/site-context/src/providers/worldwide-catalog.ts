@@ -10,6 +10,7 @@
  */
 
 import type { ContextCatalog, ContextDatasetDescriptor } from '../catalog/types.js';
+import { FRANCE_CONTEXT_DATASETS } from './france-catalog.js';
 import { PLATEAU_CONTEXT_CATALOG } from './plateau.js';
 import { SWISS_CONTEXT_CATALOG } from './swiss-catalog.js';
 import { THREE_D_BAG_CONTEXT_CATALOG } from './three-d-bag.js';
@@ -83,6 +84,7 @@ export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
   datasets: [
     ...SWISS_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 20 })),
     ...THREE_D_BAG_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 15 })),
+    ...FRANCE_CONTEXT_DATASETS,
     ...PLATEAU_CONTEXT_CATALOG.datasets,
     COPERNICUS_GLOBAL_DESCRIPTOR,
     FOOTPRINT_BASELINE_DESCRIPTOR,

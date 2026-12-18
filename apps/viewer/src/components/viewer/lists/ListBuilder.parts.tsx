@@ -11,6 +11,7 @@
  */
 
 import type React from 'react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { ACTIVE_BORDERED_STATE_CLASS } from '@/components/ui/active-state';
@@ -54,8 +55,7 @@ export function Chip({
   children: React.ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <PlainButton
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
@@ -69,6 +69,6 @@ export function Chip({
       {trailing !== undefined && (
         <span className={cn('tabular-nums', selected ? 'opacity-80' : 'text-muted-foreground')}>{trailing}</span>
       )}
-    </button>
+    </PlainButton>
   );
 }

@@ -30,7 +30,7 @@ import { InheritSelect } from '../InheritSelect';
 import { ListValueOptionsContext } from './use-list-value-options';
 
 const NO_OPTIONS: readonly string[] = [];
-const SELECT_CLASS = 'h-7 rounded border border-zinc-300 bg-transparent px-1 text-xs dark:border-zinc-700';
+const SELECT_CLASS = 'h-7 rounded border border-input bg-transparent px-1 text-xs';
 
 /** Rebuild through the constructor so an absent optional field is absent, not `undefined`. */
 function withCondition(condition: PropertyCondition): ListConditionRule {

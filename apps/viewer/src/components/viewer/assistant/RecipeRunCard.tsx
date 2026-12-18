@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Check, Circle, CircleDot, X } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';
@@ -31,11 +32,11 @@ export function RecipeRunCard() {
         const current = i === index;
         const Icon = finished ? Check : current ? CircleDot : Circle;
         return <li key={i} aria-current={current ? 'step' : undefined} className="space-y-1">
-          <button type="button" onClick={() => goToStep(i)}
-            className="flex w-full items-start gap-1.5 rounded text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <PlainButton row onClick={() => goToStep(i)}
+            className="flex items-start gap-1.5 rounded hover:bg-muted/50">
             <Icon className={finished ? 'mt-0.5 h-3.5 w-3.5 shrink-0 text-ok' : 'mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground'} aria-hidden="true" />
             <span className={current ? 'font-medium break-words' : 'break-words'}>{label(step)}</span>
-          </button>
+          </PlainButton>
           {current && <div className="ml-5 space-y-1">
             {!availability.available && <p className="text-warn">
               {t('assistantRecipes.unavailable', { reasons: availability.missing.map(requirement => t(REQUIREMENT_KEY[requirement])).join(' ') })}

@@ -4,6 +4,8 @@
 
 import { useMemo, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -70,15 +72,15 @@ export function ProjectPreferences() {
           </select>
         </label>
         <label className="block space-y-1"><span className="block font-medium">{t('assistantReuse.prefsOutputTokens', { max: ASSISTANT_OUTPUT_TOKENS })}</span>
-          <input type="number" className={field} min={PREFERENCE_LIMITS.minOutputTokens} max={PREFERENCE_LIMITS.maxOutputTokens} value={outputTokens}
+          <Input type="number" className="h-7 px-2 text-xs" min={PREFERENCE_LIMITS.minOutputTokens} max={PREFERENCE_LIMITS.maxOutputTokens} value={outputTokens}
             onChange={event => setOutputTokens(event.target.value)} />
         </label>
         <label className="block space-y-1"><span className="block font-medium">{t('assistantReuse.prefsMaxRequests', { max: ASSISTANT_ROOT_BUDGET.maxRequests })}</span>
-          <input type="number" className={field} min={1} max={ASSISTANT_ROOT_BUDGET.maxRequests} value={maxRequests}
+          <Input type="number" className="h-7 px-2 text-xs" min={1} max={ASSISTANT_ROOT_BUDGET.maxRequests} value={maxRequests}
             onChange={event => setMaxRequests(event.target.value)} />
         </label>
         <label className="block space-y-1"><span className="block font-medium">{t('assistantReuse.prefsHouseRules')}</span>
-          <textarea rows={3} maxLength={PREFERENCE_LIMITS.houseRules} className="w-full resize-y rounded border border-input bg-background p-2"
+          <Textarea rows={3} maxLength={PREFERENCE_LIMITS.houseRules} className="resize-y p-2 text-xs"
             value={houseRules} onChange={event => setHouseRules(event.target.value)} />
         </label>
         <p className="text-muted-foreground">{t('assistantReuse.prefsPrivacy')}</p>

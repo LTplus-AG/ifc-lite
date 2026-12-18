@@ -9,6 +9,7 @@
  */
 
 import { useState } from 'react';
+import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { fieldKey, type FieldWhere } from '@/lib/assistant/artifacts/field-refs';
@@ -45,7 +46,7 @@ export function ArtifactAmbiguity({ unresolved, onResolve, onAsk }: {
         : resolution.candidates.map((candidate) => {
           const key = fieldKey(candidate);
           return <label key={key} className="flex items-start gap-2">
-            <input type="radio" name={`artifact-ambiguity-${index}`} checked={picks[index] === key}
+            <Radio name={`artifact-ambiguity-${index}`} checked={picks[index] === key}
               onChange={() => setPicks((current) => ({ ...current, [index]: key }))} />
             <span className="min-w-0 break-words"><span className="font-mono break-all">{named(candidate.set, candidate.name)}</span>
               {' '}<span className="text-muted-foreground">{t(candidate.kind === 'classification' ? 'assistantArtifacts.classificationPresence' : 'assistantArtifacts.ambiguityPresence', { count: candidate.count, models: candidate.byModel.size })}</span></span>

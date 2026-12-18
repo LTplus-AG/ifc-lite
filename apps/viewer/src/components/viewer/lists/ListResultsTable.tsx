@@ -19,6 +19,7 @@ import { groupingColumnIds, type ListResult, type ListRow, type ColumnDefinition
 import type { ProjectUnits } from '@ifc-lite/parser';
 import { exportList, buildExportModel, type ExportFormat } from '@/lib/lists/export';
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
+import { PlainButton } from '@/components/ui/plain-button';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import { listRunDefinition } from '@/lib/lists/run-provenance';
@@ -352,11 +353,10 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
               const row = item.row;
               const isSelected = selection.isSelected(vRow.index);
               return (
-                <button
+                <PlainButton row
                   key={vRow.key}
-                  type="button"
                   aria-pressed={isSelected}
-                  className={cn('absolute left-0 top-0 flex w-full cursor-pointer select-none border-b border-border/30 text-left hover:bg-muted/40', isSelected && 'bg-primary/10')}
+                  className={cn('absolute left-0 top-0 flex cursor-pointer select-none border-b border-border/30 hover:bg-muted/40', isSelected && 'bg-primary/10')}
                   style={{ transform }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selection.activate(vRow.index, event); }
@@ -374,7 +374,7 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
                       {formatCellValue(value)}
                     </span>
                   ))}
-                </button>
+                </PlainButton>
               );
             })}
           </div>

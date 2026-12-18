@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useId, useMemo, useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { useShallow } from 'zustand/react/shallow';
@@ -46,8 +47,8 @@ export function SemanticProjectionReview({ proposal }: { proposal: SemanticProje
     <ol className="space-y-2">{rows.map((row, index) => <li key={index} className="rounded border border-border p-1.5 space-y-1">
       <p className="break-all"><span className="font-mono text-2xs">{row.projection.field}</span> · {row.projection.resource}</p>
       {row.status === 'ready' ? <div className="flex items-start gap-2">
-        <input id={`${id}-${index}`} type="checkbox" checked={approved.has(index)} disabled={row.plan.skip}
-          onChange={event => { const next = new Set(approved); if (event.target.checked) next.add(index); else next.delete(index); setApproval({ view: rows, indices: next }); }} />
+        <Checkbox id={`${id}-${index}`} checked={approved.has(index)} disabled={row.plan.skip}
+          onCheckedChange={checked => { const next = new Set(approved); if (checked) next.add(index); else next.delete(index); setApproval({ view: rows, indices: next }); }} />
         <div className="min-w-0">
           <label htmlFor={`${id}-${index}`} className="block font-mono text-2xs break-all">{row.plan.targetGlobalId} · {row.plan.mapping.pset}.{row.plan.mapping.property}</label>
           <span className="block">{t('semanticAssist.projectionValues', { previous: show(row.plan.previous), value: show(row.plan.value), unit: row.plan.mapping.unit ?? '' })}</span>

@@ -6,6 +6,9 @@ import type { SourceFile } from '@ifc-lite/plugin-api';
 import type { DownloadedSourceFileStatus } from '@/lib/sources/persistence';
 import type { SourceDownloadState } from '@/lib/sources/downloadProgress';
 import { FileBox, Star } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
+import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { SourceResourceDetails } from './SourceResourceDetails';
 import type { ComponentProps } from 'react';
@@ -53,20 +56,18 @@ export function SourceFileRow({
           isUpdateAvailable ? 'text-foreground' : ''
         }`}
       >
-        <input
-          type="checkbox"
-          className="mt-0.5 shrink-0"
+        <Checkbox
+          className="mt-0.5"
           checked={selected}
           disabled={Boolean(file.unavailableReason)}
-          onChange={onToggle}
+          onCheckedChange={onToggle}
           aria-label={
             selected
               ? t('sources.sourceFileRow.deselectAria', { name: file.name })
               : t('sources.sourceFileRow.selectAria', { name: file.name })
           }
         />
-        <button
-          type="button"
+        <PlainButton
           className="flex min-w-0 flex-1 items-start gap-2 text-left"
           onClick={onToggle}
           disabled={Boolean(file.unavailableReason)}
@@ -94,14 +95,12 @@ export function SourceFileRow({
               )}
             </span>
           </span>
-        </button>
+        </PlainButton>
         {downloadState && <SourceDownloadStatus name={file.name} state={downloadState} />}
-        <button
-          type="button"
-          className={`mt-0.5 shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground ${
-            favourited ? 'text-foreground' : 'text-muted-foreground'
-          }`}
-          aria-label={
+        <IconButton
+          size="icon-2xs"
+          className={`-my-0.5 shrink-0 ${favourited ? 'text-foreground' : 'text-muted-foreground'}`}
+          label={
             favourited
               ? t('sources.sourceFileRow.removeFavouriteAria', { name: file.name })
               : t('sources.sourceFileRow.addFavouriteAria', { name: file.name })
@@ -109,8 +108,8 @@ export function SourceFileRow({
           aria-pressed={favourited}
           onClick={onToggleFavourite}
         >
-          <Star className={`h-3.5 w-3.5 ${favourited ? 'fill-current' : ''}`} />
-        </button>
+          <Star className={favourited ? 'fill-current' : undefined} />
+        </IconButton>
         {isLoadedInHierarchy && (
           <span className="flex shrink-0 items-center gap-1">
             <span
@@ -123,15 +122,15 @@ export function SourceFileRow({
             >
               {t('sources.sourceFileRow.loadedBadge', { count: loadedModelNames.length })}
             </span>
-            <button
-              type="button"
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={t('sources.sourceFileRow.syncAria', { name: file.name })}
+            <IconButton
+              size="icon-2xs"
+              className="-my-0.5 text-muted-foreground"
+              label={t('sources.sourceFileRow.syncAria', { name: file.name })}
               disabled={syncingFile || Boolean(file.unavailableReason)}
               onClick={onSyncLoadedFile}
             >
               <SourceSyncIcon name={file.name} syncing={syncingFile} state={syncState} />
-            </button>
+            </IconButton>
           </span>
         )}
       </div>

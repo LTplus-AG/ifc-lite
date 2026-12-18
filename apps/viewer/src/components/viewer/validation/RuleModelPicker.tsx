@@ -16,6 +16,7 @@
  */
 
 import { Check } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 
 const UNSELECTED_MODEL_CLASSES = 'border-border text-muted-foreground hover:bg-muted';
@@ -54,8 +55,7 @@ export function RuleModelPicker({ models, value, onChange }: RuleModelPickerProp
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
+        <PlainButton
           onClick={() => onChange(undefined)}
           aria-pressed={allModels}
           className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs ${
@@ -66,14 +66,13 @@ export function RuleModelPicker({ models, value, onChange }: RuleModelPickerProp
         >
           {allModels && <Check className="h-3 w-3" />}
           {t('validationEditor.modelPicker.allModels')}
-        </button>
+        </PlainButton>
         {models.map((m) => {
           const fp = m.sourceFingerprint;
           const isSelected = fp !== undefined && selected.has(fp);
           return (
-            <button
+            <PlainButton
               key={m.id}
-              type="button"
               disabled={fp === undefined}
               onClick={() => fp !== undefined && toggle(fp)}
               aria-pressed={isSelected}
@@ -86,7 +85,7 @@ export function RuleModelPicker({ models, value, onChange }: RuleModelPickerProp
             >
               {isSelected && <Check className="h-3 w-3" />}
               {m.name}
-            </button>
+            </PlainButton>
           );
         })}
       </div>

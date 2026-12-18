@@ -14,6 +14,7 @@
 import React, { useCallback, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { ArrowLeft, Plus, Settings2, Table2, Upload } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { useViewerStore } from '@/store';
@@ -309,12 +310,10 @@ export function ListPanel() {
       )}
 
       {/* Hidden import input */}
-      <input
+      <HiddenFileInput
         ref={importInputRef}
-        type="file"
         accept=".json"
         onChange={handleImport}
-        className="hidden"
       />
     </div>
   );

@@ -12,6 +12,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Info, OctagonX, Wrench } from 'lucide-react';
 import type { Diagnostic, LintSeverity } from '@ifc-lite/ids-authoring';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -53,11 +54,11 @@ export function DiagnosticItem({ diagnostic, focusable = false }: { diagnostic: 
       <SeverityIcon severity={diagnostic.severity} className="mt-0.5" />
       <div className="min-w-0 flex-1 space-y-0.5">
         {focusable
-          ? <button type="button" className="text-left hover:underline break-words" onClick={focus}>{diagnostic.message}</button>
+          ? <PlainButton className="text-left hover:underline break-words" onClick={focus}>{diagnostic.message}</PlainButton>
           : <p className="break-words">{diagnostic.message}</p>}
         <p className="flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
           <a href={diagnostic.docsUrl} target="_blank" rel="noreferrer" className="font-mono hover:underline">{diagnostic.code}</a>
-          {diagnostic.why && <button type="button" aria-expanded={why} className="hover:underline" onClick={() => setWhy((v) => !v)}>{t('idsStudio.diagnostics.why')}</button>}
+          {diagnostic.why && <PlainButton aria-expanded={why} className="hover:underline" onClick={() => setWhy((v) => !v)}>{t('idsStudio.diagnostics.why')}</PlainButton>}
         </p>
         {why && diagnostic.why && <p className="text-2xs text-muted-foreground break-words">{diagnostic.why}</p>}
       </div>

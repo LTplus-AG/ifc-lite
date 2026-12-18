@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import type { IFCVersion } from '@ifc-lite/ids';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -143,10 +144,9 @@ export function RequirementDispatch({ proposal, review, passages, loadSchema = l
     <ul className="space-y-1">{classified.map(row => {
       const id = row.requirement.id;
       return <li key={id} className="flex items-start gap-1.5">
-        <input type="checkbox" id={`dispatch-${id}`} className="mt-0.5" checked={!excluded.has(id)} disabled={active !== null}
+        <Checkbox id={`dispatch-${id}`} checked={!excluded.has(id)} disabled={active !== null}
           aria-label={t('semanticAssist.include', { id })}
-          onChange={event => {
-            const checked = event.target.checked;
+          onCheckedChange={checked => {
             setExclusion(previous => {
               const next = new Set(previous.proposal === proposal ? previous.ids : []);
               if (checked) next.delete(id); else next.add(id);

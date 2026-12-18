@@ -4,6 +4,8 @@
 
 import { useMemo, useState } from 'react';
 import type { SourceContainer } from '@ifc-lite/plugin-api';
+import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import { ChevronRight, Folder, Star } from 'lucide-react';
@@ -178,8 +180,7 @@ function TreeRow({
         )}
         style={{ paddingLeft: 4 + depth * 16 }}
       >
-        <button
-          type="button"
+        <PlainButton
           className={cn(
             'flex h-5 w-5 shrink-0 items-center justify-center rounded-sm',
             !hasChildren && 'invisible',
@@ -195,9 +196,8 @@ function TreeRow({
           onClick={() => hasChildren && onToggle(node.id)}
         >
           <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
-        </button>
-        <button
-          type="button"
+        </PlainButton>
+        <PlainButton
           className={cn(
             'flex flex-1 items-center gap-2 truncate text-left',
             !isActive && 'cursor-default text-muted-foreground/60',
@@ -207,15 +207,12 @@ function TreeRow({
         >
           <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="truncate">{node.name}</span>
-        </button>
+        </PlainButton>
         {onToggleFavourite && (
-          <button
-            type="button"
-            className={cn(
-              'shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground',
-              favourited ? 'text-amber-500' : 'text-muted-foreground',
-            )}
-            aria-label={
+          <IconButton
+            size="icon-2xs"
+            className={cn('-my-0.5 shrink-0', favourited ? 'text-foreground' : 'text-muted-foreground')}
+            label={
               favourited
                 ? t('sources.sourceFolderTree.removeFavouriteAria', { name: node.name })
                 : t('sources.sourceFolderTree.addFavouriteAria', { name: node.name })
@@ -223,8 +220,8 @@ function TreeRow({
             aria-pressed={favourited}
             onClick={() => onToggleFavourite(node)}
           >
-            <Star className={cn('h-3.5 w-3.5', favourited && 'fill-current')} />
-          </button>
+            <Star className={favourited ? 'fill-current' : undefined} />
+          </IconButton>
         )}
       </div>
       {hasChildren && (

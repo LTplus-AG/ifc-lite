@@ -14,6 +14,7 @@
  */
 
 import { Trash2 } from 'lucide-react';
+import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { foldBetweenPairs, unfoldBetweenChips, isBetweenChip, type FilterGroup, type FilterRule, type FoldedRule } from '@ifc-lite/rules';
 import { FilterGroupEditor, type FilterGroupEditorModel, type FilterGroupEditorState } from '../FilterGroupEditor';
@@ -101,14 +102,14 @@ function BetweenChipRow({
         onChange={(e) => setMax(e.target.value)}
         className="h-7 w-24 text-xs font-mono"
       />
-      <button
-        type="button"
+      <IconButton
+        label={t('searchModal.filterEditors.removeRuleAriaLabel')}
+        size="icon-2xs"
         onClick={onRemove}
-        aria-label={t('searchModal.filterEditors.removeRuleAriaLabel')}
-        className="ml-auto rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="ml-auto text-muted-foreground"
       >
-        <Trash2 className="h-3 w-3" />
-      </button>
+        <Trash2 />
+      </IconButton>
     </div>
   );
 }

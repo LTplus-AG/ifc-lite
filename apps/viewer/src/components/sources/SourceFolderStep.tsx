@@ -7,6 +7,8 @@ import type { FileSourceProvider, PluginContext, SourceContainer, SourceFile, So
 import type { DownloadedSourceFileRecord } from '@/lib/sources/persistence';
 import type { SourceDownloadState } from '@/lib/sources/downloadProgress';
 import { getDownloadedSourceFileRecord, getDownloadedSourceFileStatus } from '@/lib/sources/persistence';
+import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SourceFolderLocation } from './SourceFolderLocation';
@@ -175,20 +177,19 @@ export function SourceFolderStep({
               selectedContainer?.id === selectedFileArea.id ? 'bg-accent font-medium' : ''
             }`}
           >
-            <button
-              type="button"
+            <PlainButton
               className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
               onClick={() => onSelectContainer(selectedFileArea)}
             >
               <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate">{selectedFileArea.name}</span>
-            </button>
-            <button
-              type="button"
-              className={`shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground ${
-                isFolderFavourite(selectedFileArea.id) ? 'text-amber-500' : 'text-muted-foreground'
+            </PlainButton>
+            <IconButton
+              size="icon-2xs"
+              className={`shrink-0 ${
+                isFolderFavourite(selectedFileArea.id) ? 'text-foreground' : 'text-muted-foreground'
               }`}
-              aria-label={
+              label={
                 isFolderFavourite(selectedFileArea.id)
                   ? t('sources.sourceFolderStep.fileAreaRemoveFavouriteAria', { name: selectedFileArea.name })
                   : t('sources.sourceFolderStep.fileAreaAddFavouriteAria', { name: selectedFileArea.name })
@@ -196,10 +197,8 @@ export function SourceFolderStep({
               aria-pressed={isFolderFavourite(selectedFileArea.id)}
               onClick={() => onToggleFolderFavourite(selectedFileArea)}
             >
-              <Star
-                className={`h-3.5 w-3.5 ${isFolderFavourite(selectedFileArea.id) ? 'fill-current' : ''}`}
-              />
-            </button>
+              <Star className={isFolderFavourite(selectedFileArea.id) ? 'fill-current' : undefined} />
+            </IconButton>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -256,14 +255,14 @@ export function SourceFolderStep({
                   }}
                 />
                 {searchActive && (
-                  <button
-                    type="button"
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                    aria-label={t('sources.sourceFolderStep.clearSearchAria')}
+                  <IconButton
+                    size="icon-2xs"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
+                    label={t('sources.sourceFolderStep.clearSearchAria')}
                     onClick={onSearchClear}
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden />
-                  </button>
+                    <X aria-hidden />
+                  </IconButton>
                 )}
               </div>
               {searchActive && (
@@ -290,9 +289,8 @@ export function SourceFolderStep({
                 {childFolders.map((folder) => {
                   const inactive = activeFolderIds !== undefined && !activeFolderIds.has(folder.id);
                   return (
-                    <button
+                    <PlainButton
                       key={folder.id}
-                      type="button"
                       className={`rounded border px-2 py-1 text-xs hover:bg-accent ${
                         inactive ? 'cursor-default text-muted-foreground/60 hover:bg-transparent' : ''
                       }`}
@@ -300,7 +298,7 @@ export function SourceFolderStep({
                       onClick={() => !inactive && onSelectContainer(folder)}
                     >
                       {folder.name}
-                    </button>
+                    </PlainButton>
                   );
                 })}
               </div>

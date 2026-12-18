@@ -23,6 +23,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Spinner } from '@/components/ui/spinner';
 import type { IDSAuditIssue, IDSAuditReport, IDSAuditSeverity } from '@ifc-lite/ids';
 import { cn } from '@/lib/utils';
@@ -188,12 +190,11 @@ export function IDSAuditSummary({
       )}
       aria-label={t('idsPanel.audit.summaryLabel')}
     >
-      <button
-        type="button"
+      <PlainButton row
         onClick={() => setExpanded((v) => !v)}
         className={cn(
-          'flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors',
-          'hover:bg-muted/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/60'
+          'flex items-center justify-between gap-3 px-3 py-2',
+          'hover:bg-muted/40'
         )}
         aria-expanded={expanded}
       >
@@ -226,7 +227,7 @@ export function IDSAuditSummary({
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           )}
         </span>
-      </button>
+      </PlainButton>
 
       {expanded && (
         <div className="border-t border-border/60">
@@ -252,19 +253,16 @@ export function IDSAuditSummary({
                 label: string;
               }>
             ).map((tab) => (
-              <button
+              <Button
                 key={tab.key}
                 type="button"
+                variant="toggle"
+                size="segment"
+                aria-pressed={filter === tab.key}
                 onClick={() => setFilter(tab.key)}
-                className={cn(
-                  'rounded px-2 py-0.5 text-2xs transition-colors',
-                  filter === tab.key
-                    ? 'bg-foreground text-background'
-                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                )}
               >
                 {tab.label}
-              </button>
+              </Button>
             ))}
           </div>
 
@@ -312,11 +310,10 @@ function IssueRow({ issue, index }: IssueRowProps): React.ReactElement {
       )}
       style={{ animationDelay: `${Math.min(index, 12) * 24}ms` }}
     >
-      <button
-        type="button"
+      <PlainButton row
         onClick={() => hasDetail && setOpen((v) => !v)}
         className={cn(
-          'flex w-full items-start gap-2 text-left',
+          'flex items-start gap-2',
           hasDetail && 'cursor-pointer',
           !hasDetail && 'cursor-default'
         )}
@@ -379,7 +376,7 @@ function IssueRow({ issue, index }: IssueRowProps): React.ReactElement {
             aria-hidden="true"
           />
         )}
-      </button>
+      </PlainButton>
     </li>
   );
 }

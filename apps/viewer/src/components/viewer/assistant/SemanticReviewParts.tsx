@@ -13,7 +13,7 @@ const SPAN_LABEL: Record<SpanCheck['status'], TranslationKey> = {
 };
 const SPAN_TONE: Record<SpanCheck['status'], string> = {
   verified: 'bg-ok-surface text-ok',
-  mismatch: 'bg-destructive/10 text-destructive', 'not-captured': 'bg-amber-500/15 text-warn',
+  mismatch: 'bg-destructive/10 text-destructive', 'not-captured': 'bg-warn-surface text-warn',
 };
 
 /** A quoted source span with its exact verification result; a mismatch shows what the source actually says. */

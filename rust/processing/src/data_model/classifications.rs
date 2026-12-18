@@ -8,7 +8,7 @@ use super::jobs::SplitDecoder;
 use super::types::{ClassificationAssociation, EntityJob};
 use ifc_lite_core::{slot, EntityDecoder, IfcType};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// `(identification, name, location, system_name)` of one association target.
@@ -58,19 +58,19 @@ fn resolve_classification(decoder: &mut EntityDecoder, memo: &mut SystemMemo, id
 /// and return its `Name`, as `walkClassificationChain` does: no fixed hop
 /// limit, a cycle or a non-reference link ends the walk with no system. Every
 /// id on the path is memoised, so the walk is bounded by the distinct entities
-/// a split visits, not by chain length times associations.
+/// a split visits, not by chain length times associations. The path is a set:
+/// a linear membership scan would make one long first walk quadratic.
 fn system_name(decoder: &mut EntityDecoder, memo: &mut SystemMemo, start: u32) -> Option<String> {
-    let mut path = Vec::new();
+    let mut path = HashSet::new();
     let mut current = Some(start);
     let result = loop {
         let Some(id) = current else { break None };
         if let Some(known) = memo.get(&id) {
             break known.clone();
         }
-        if path.contains(&id) {
+        if !path.insert(id) {
             break None;
         }
-        path.push(id);
         let Ok(src) = decoder.decode_by_id(id) else { break None };
         match src.ifc_type {
             IfcType::IfcClassification => {

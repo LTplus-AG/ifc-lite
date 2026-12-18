@@ -30,6 +30,9 @@ pub(super) fn local_frame(
 ) -> PlacementResult<Matrix4<f64>> {
     let location = ctx.location.as_ref()
         .ok_or_else(|| missing(decoder, placement.id, "PlacementLocation"))?;
+    if location.ifc_type != IfcType::IfcVirtualGridIntersection {
+        return Err(unsupported(decoder, location.id, location.ifc_type.clone()));
+    }
     try_resolve_grid_intersection(placement, location, &ctx.layout, decoder)
 }
 
@@ -94,7 +97,11 @@ fn grid_intersection_point(
     let n_b = left_normal(b_dir);
     let pa = Point2::new(a0.x + n_a.x * off_u, a0.y + n_a.y * off_u);
     let pb = Point2::new(b0.x + n_b.x * off_v, b0.y + n_b.y * off_v);
-    Ok(line_intersection_2d(pa, a_dir, pb, b_dir).map(|p| Point3::new(p.x, p.y, off_z)))
+    // A point the arithmetic cannot represent (finite inputs whose offset
+    // line or intersection overflows) is no intersection, never a NaN frame.
+    Ok(line_intersection_2d(pa, a_dir, pb, b_dir)
+        .map(|p| Point3::new(p.x, p.y, off_z))
+        .filter(|p| p.coords.iter().all(|c| c.is_finite())))
 }
 
 /// Existing zero defaults apply only to missing offsets, never unreadable ones.
@@ -134,7 +141,18 @@ fn grid_axis_line(
     let start = &pts[0];
     let end = &pts[pts.len() - 1];
     let mut dir = Vector2::new(end.x - start.x, end.y - start.y);
-    if dir.norm() < 1e-9 {
+    // A chord that overflows `f64` has no direction to offset along.
+    if !(dir.x.is_finite() && dir.y.is_finite()) {
+        return Ok(None);
+    }
+    let norm = dir.norm();
+    if norm.is_infinite() {
+        // Finite chord components can overflow the squared norm, and the left
+        // normal `n / |n|` would then be zero (the offsets silently dropped)
+        // or NaN. Rescale only this case, as `grid_ref_direction_vector` does,
+        // so every ordinary axis keeps its exact chord.
+        dir /= dir.x.abs().max(dir.y.abs());
+    } else if norm < 1e-9 {
         return Ok(None);
     }
     // `IfcGridAxis.SameSense = .F.`: the axis runs against its curve, so its

@@ -78,3 +78,19 @@ fn axis1_placement_defaults_the_axis_to_plus_z() {
     let not_axis1 = decoder.decode_by_id(1).unwrap();
     assert!(Axis1Placement::read(&not_axis1, &mut decoder).is_err());
 }
+
+// #14048: `EntityDecoder::direction3` admits finite ratios up to ~1e308, and
+// from ~1e154 up `|v|` overflows, so `v / |v|` was the zero vector: a +X Axis
+// of 1e200 gave a NaN Y column, a +X RefDirection of 1e200 the 90°-wrong
+// fallback (0,-1,0). Ratios are scale-free, so both must read as unit ones.
+#[test]
+fn issue_14048_build_axis2_matrix_reads_huge_ratios_as_their_direction() {
+    let origin = Point3::new(1.0, 2.0, 3.0);
+    let huge_axis = build_axis2_matrix(origin, Vector3::new(1e200, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+    let unit_axis = build_axis2_matrix(origin, Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(huge_axis, unit_axis);
+
+    let huge_ref = build_axis2_matrix(origin, Vector3::new(0.0, 0.0, 1.0), Vector3::new(1e200, 0.0, 0.0));
+    assert_eq!(huge_ref, build_axis2_matrix(origin, Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)));
+    assert_eq!(huge_ref.fixed_view::<3, 1>(0, 0).into_owned(), Vector3::new(1.0, 0.0, 0.0));
+}

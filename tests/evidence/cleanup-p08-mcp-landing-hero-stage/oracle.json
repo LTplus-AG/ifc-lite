@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The #13380 McpLanding hero-stage extraction must render the active step tool-call transcript line.",
+  "key": "apps/viewer/src/components/mcp/McpLandingHeroStage.tsx",
+  "mutation": "tests/evidence/cleanup-p08-mcp-landing-hero-stage/hide-hero-transcript.oracle.patch",
+  "test": "apps/viewer/src/components/mcp/McpLanding.install.test.tsx"
+}

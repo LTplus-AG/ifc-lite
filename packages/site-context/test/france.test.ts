@@ -1,0 +1,170 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { resolveCrs, resolveTransformOperation } from '@ifc-lite/geo';
+import { parseContextCatalog } from '../src/catalog/validate.js';
+import type { ContextBounds } from '../src/catalog/types.js';
+import { fetchFranceContext } from '../src/providers/france.js';
+import { FRANCE_CONTEXT_DATASETS } from '../src/providers/france-catalog.js';
+import { decodeContextSnapshotGlb, encodeContextSnapshotGlb } from '../src/snapshot-glb.js';
+import { validateContextSnapshot } from '../src/snapshot-validate.js';
+
+const bounds: ContextBounds = [653080, 6861880, 653340, 6862140];
+const fixtures = new URL('./fixtures/france-paris/', import.meta.url);
+const buildings = readFileSync(new URL('buildings.json', fixtures));
+const terrain = readFileSync(new URL('terrain.bil', fixtures));
+const controls = JSON.parse(readFileSync(new URL('altimetry-control.json', fixtures), 'utf8')).elevations as
+  { lon: number; lat: number; z: number }[];
+
+function wfs(data: Uint8Array<ArrayBuffer> | string = new Uint8Array(buildings)) {
+  return new Response(data, { headers: { 'Content-Type': 'application/json' } });
+}
+function wms(data = new Uint8Array(terrain)) {
+  return new Response(data, { headers: { 'Content-Type': 'image/x-bil;bits=32' } });
+}
+const replay: typeof fetch = async (input, init) => {
+  const url = new URL(String(input));
+  expect(url.origin).toBe('https://data.geopf.fr');
+  expect(init?.redirect).toBe('error');
+  expect(init?.credentials).toBe('omit');
+  if (url.pathname === '/wfs/ows') {
+    expect(url.searchParams.get('BBOX')).toBe(`${bounds.join(',')},EPSG:2154`);
+    expect(url.searchParams.get('STARTINDEX')).toBeNull();
+    return wfs();
+  }
+  expect(url.searchParams.get('BBOX')).toBe('653079,6861879,653341,6862141');
+  expect(url.searchParams.get('WIDTH')).toBe('131');
+  expect(url.searchParams.get('HEIGHT')).toBe('131');
+  return wms();
+};
+
+describe('mainland IGN context', () => {
+  it('replays actual Paris terrain and courtyard volumes into a valid v2 GLB', async () => {
+    parseContextCatalog({ schemaVersion: 1, revision: 'test', datasets: FRANCE_CONTEXT_DATASETS });
+    const doc = await fetchFranceContext({ bounds, fetch: replay });
+    validateContextSnapshot(doc);
+    expect(doc.frame).toMatchObject({ crs: 'EPSG:2154', verticalCrs: 'EPSG:5720', origin: [653210, 6862010, expect.any(Number)] });
+    const [ground, stock] = doc.layers;
+    expect(ground.coverage.status).toBe('complete');
+    expect(stock.coverage.status).toBe('partial');
+    expect(stock.features).toHaveLength(200);
+    expect(stock.features.filter(f => !f.mesh)).toHaveLength(4);
+    expect(new Set(stock.features.map(f => f.sourceObjectId)).size).toBe(200);
+    const withCourt = stock.features.filter(f => Number(f.provenance.courtyardRings) > 0 && f.mesh);
+    expect(withCourt.length).toBeGreaterThan(10);
+    const encoded = await encodeContextSnapshotGlb(doc);
+    const restored = await decodeContextSnapshotGlb(encoded);
+    expect(restored.frame).toEqual(doc.frame);
+    expect(restored.layers[1].features.map(f => f.sourceObjectId)).toEqual(stock.features.map(f => f.sourceObjectId));
+
+    // First real courtyard: independent shoelace area of the original rings equals the flat cap area.
+    const raw = JSON.parse(buildings.toString());
+    const knownId = 'batiment.28924953';
+    const source = raw.features.find((f: { id: string }) => f.id === knownId);
+    const f = stock.features.find(f => f.sourceObjectId === source.properties.cleabs)!;
+    expect(f.provenance.courtyardRings).toBe(1);
+    const mesh = f.mesh!;
+    const ringArea = (ring: number[][]) => Math.abs(ring.slice(1).reduce((area, [x, y], i) =>
+      area + (ring[i][0] - ring[0][0]) * (y - ring[0][1]) - (x - ring[0][0]) * (ring[i][1] - ring[0][1]), 0)) / 2;
+    const expected = (source.geometry.coordinates as number[][][][]).reduce((sum, polygon) =>
+      sum + ringArea(polygon[0]) - polygon.slice(1).reduce((holes, ring) => holes + ringArea(ring), 0), 0);
+    let area = 0;
+    for (let i = 0; i < mesh.parts![0].indexCount; i += 3) {
+      const a = mesh.indices[i] * 3, b = mesh.indices[i + 1] * 3, c = mesh.indices[i + 2] * 3;
+      const p = mesh.positions;
+      const triArea = ((p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[c] - p[a]) * (p[b + 1] - p[a + 1])) / 2;
+      expect(triArea).toBeGreaterThan(0);
+      expect(p[a + 2]).toBeCloseTo(source.properties.hauteur, 4);
+      area += triArea;
+    }
+    expect(area).toBeCloseTo(expected, 3);
+  });
+
+  it('matches external PROJ and IGN alticodage controls and refuses an unsupported vertical bridge', async () => {
+    const doc = await fetchFranceContext({ bounds, layers: ['terrain'], fetch: replay });
+    const crs = (await resolveCrs({ epsg: 2154 }))!;
+    const points = [[653210, 6862010], [653080, 6862140], [653340, 6861880]] as const;
+    const grid = new DataView(terrain.buffer, terrain.byteOffset, terrain.byteLength);
+    for (const [index, p] of points.entries()) {
+      const expected = controls[index];
+      const [lon, lat] = crs.toWgs84(p)!;
+      expect(lon).toBeCloseTo(expected.lon, 7);
+      expect(lat).toBeCloseTo(expected.lat, 7);
+      const x = (p[0] - bounds[0]) / 2;
+      const y = (bounds[3] - p[1]) / 2;
+      expect(Math.abs(grid.getFloat32((y * 131 + x) * 4, true) - expected.z)).toBeLessThan(0.02);
+    }
+    expect(doc.frame.origin[2]).toBeCloseTo(controls[0].z, 2);
+    const frame = { crs: { epsg: 2154 }, vertical: { datum: 'EPSG:5720', unitToMetres: 1 } } as const;
+    const operation = await resolveTransformOperation({ source: frame, target: frame, requestedToleranceMetres: 0 });
+    expect(operation.kind).not.toBe('refused');
+    if (operation.kind !== 'refused') expect(operation.transform(doc.frame.origin)).toEqual(doc.frame.origin);
+    const bridge = await resolveTransformOperation({ source: frame,
+      target: { ...frame, vertical: { datum: 'ellipsoidal', unitToMetres: 1 } }, requestedToleranceMetres: 0 });
+    expect(bridge.kind).toBe('refused');
+  });
+
+  it('keeps a partial ground mesh with nodata and reports transport loss independently', async () => {
+    const data = new Uint8Array(terrain);
+    new DataView(data.buffer).setFloat32(0, -99999, true);
+    const doc = await fetchFranceContext({ bounds, fetch: async input => String(input).includes('/wms-r/')
+      ? wms(data) : new Response(null, { status: 503 }) });
+    validateContextSnapshot(doc);
+    expect(doc.layers[0].features.some(f => f.mesh)).toBe(true);
+    expect(doc.layers[0].issues[0]).toMatchObject({ code: 'ign-terrain-nodata', count: 1 });
+    expect(doc.layers[1].features).toHaveLength(0);
+    expect(doc.layers[1].coverage.status).toBe('partial');
+  });
+
+  it('paginates a fixed extent and keeps stable identities when a duplicate and a failed page occur', async () => {
+    const raw = JSON.parse(buildings.toString());
+    raw.numberMatched = 350;
+    const starts: string[] = [];
+    const doc = await fetchFranceContext({ bounds, layers: ['buildings'], fetch: async input => {
+      const params = new URL(String(input)).searchParams;
+      starts.push(params.get('STARTINDEX') ?? '0');
+      expect(params.get('SORTBY')).toBe('cleabs');
+      if (starts.length === 1) return wfs(JSON.stringify(raw));
+      if (starts.length === 2) return wfs(JSON.stringify({ ...raw, numberReturned: 1, features: raw.features.slice(0, 1) }));
+      return new Response(null, { status: 429 });
+    } });
+    expect(starts).toEqual(['0', '200', '201']);
+    expect(doc.layers[0].features).toHaveLength(200);
+    expect(doc.layers[0].issues.map(i => i.code)).toContain('ign-buildings-duplicate');
+    expect(doc.layers[0].coverage.status).toBe('partial');
+  });
+
+  it('reuses a complete live response group and bypasses the session cache on request', async () => {
+    const transport = vi.fn(replay);
+    vi.stubGlobal('fetch', transport);
+    try {
+      const first = await fetchFranceContext({ bounds });
+      const second = await fetchFranceContext({ bounds });
+      expect(transport).toHaveBeenCalledTimes(2);
+      expect(second.layers.every(layer => layer.provenance?.cacheHit === true)).toBe(true);
+      expect(second.layers[1].features.map(f => f.id)).toEqual(first.layers[1].features.map(f => f.id));
+      await fetchFranceContext({ bounds, cache: 'bypass' });
+      expect(transport).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses invalid bounds before transport and propagates an in-flight abort', async () => {
+    const transport = vi.fn(replay);
+    await expect(fetchFranceContext({ bounds: [0, 0, 50, 50], fetch: transport })).rejects.toThrow('IGN69');
+    await expect(fetchFranceContext({ bounds: [1, 1, 2002, 20], fetch: transport })).rejects.toThrow('extent');
+    expect(transport).not.toHaveBeenCalled();
+    const controller = new AbortController();
+    const pending = fetchFranceContext({ bounds, signal: controller.signal, fetch: async (_input, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+        controller.abort(new Error('viewer cancelled'));
+      });
+    } });
+    await expect(pending).rejects.toThrow('viewer cancelled');
+  });
+});

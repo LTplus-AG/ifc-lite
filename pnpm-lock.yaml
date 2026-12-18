@@ -2953,6 +2953,9 @@ importers:
       '@ifc-lite/tiles3d':
         specifier: workspace:^
         version: link:../tiles3d
+      earcut:
+        specifier: ^3.2.4
+        version: 3.2.4
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Dropping the interior rings while preserving the exterior footprint fills an actual Paris courtyard and fails the BD TOPO cap-area witness.",
+  "key": "packages/site-context/src/providers/france-buildings.ts",
+  "mutation": "tests/evidence/ign-france-context/drop-courtyards.oracle.patch",
+  "test": "packages/site-context/test/france.test.ts"
+}

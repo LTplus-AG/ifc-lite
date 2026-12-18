@@ -80,7 +80,14 @@ export interface SceneClearFlatHost {
   recomputeInstancedBounds(id: number): void;
 }
 
-/** Clear flat/batched geometry, textures, overlays, and streaming/residency state while keeping instanced templates (#2073). */
+/**
+ * Clear flat/batched geometry, textures, overlays and streaming/residency
+ * state while preserving GPU-instanced templates (#2073). Reshapes use this
+ * instead of clear(), then removeInstancedTemplatesForModel for departed
+ * models: surviving shards are not uploaded again after their initial drain.
+ * Drop retained flat bounds and rebuild boxes from surviving instances so
+ * picking and sections cannot see a removed flat contribution (#4226).
+ */
 export function clearFlatGeometryIn(host: SceneClearFlatHost): void {
   host.snapshots.onFlatCleared();
   host.replayEpoch++;
@@ -91,7 +98,8 @@ export function clearFlatGeometryIn(host: SceneClearFlatHost): void {
   clearFlatBuffersIn(host);
 }
 
-/** Reconcile a source-geometry rebuild while keeping surviving appearance owners' instance history. */
+/** Reconcile an ordinary source-geometry rebuild; exact surviving appearance
+ * owners keep their original-instance history. Full reset remains separate. */
 export function clearFlatGeometryForRebuildIn(
   host: SceneClearFlatHost,
   geometry: readonly MeshData[],
@@ -105,6 +113,9 @@ export function clearFlatGeometryForRebuildIn(
   host.authoredPreparations.invalidate();
   const retained = host.appearanceController?.prepareRebuild(sourceGeometry, models) ?? new Set<number>();
   const discarded = host.appearanceController?.discardedForRebuild(retained) ?? [];
+  // A discarded converted owner must not resurrect its obsolete type instance.
+  // Its GPU slots are already hidden, so tombstoning after this atomic restore
+  // performs no GPU writes and cannot leave a partially restored rebuild.
   host.instanceSuppression.restore(new Set([...retained, ...discarded]));
   for (const id of discarded) host.removeInstancedEntity(id);
   host.appearanceController?.finishRebuild(retained);
@@ -125,16 +136,24 @@ function clearFlatBuffersIn(host: SceneClearFlatHost): void {
     host.releaseTexturedMeshTexture(tm);
   }
   host.texturedMeshes = [];
+  // Belt-and-braces: refcounting above should have emptied the registry;
+  // destroy any straggler so clear() can never leak a shared GPU texture.
   for (const entry of host.sharedTextures.values()) entry.texture.destroy();
   host.sharedTextures.clear();
   host.rgbaTexturePool.clear();
+  // Clear partial batch cache (destroys buffers + drops all cache maps)
   host.dropAllPartialCaches();
   host.colorOverrideGeneration++;
+  // Destroy streaming fragments (already included in batchedMeshes, but tracked separately)
   host.streamingFragments = [];
   host.fragmentPieces.retainOnly([]);
   host.colorOverrides = null;
   host.entityColorTable.clear();
   host.entityColorTable.releaseGpu();
+  // Reset the shared frame origin so the next model picks its own. Retained
+  // instanced templates are unaffected — their per-occurrence transforms are
+  // already baked to absolute world coordinates at upload time, not relative
+  // to this origin.
   host.sharedFrameOrigins.clear();
   host.meshes = [];
   host.batchedMeshes = [];

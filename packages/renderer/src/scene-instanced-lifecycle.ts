@@ -3,38 +3,25 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import type { getGpuCodecFor } from './gpu-codec-loader.js';
-import type { createStaticGpuBuffer } from './gpu-static-upload.js';
-import type { prepareInstancedRender } from './instanced-render.js';
-import type { createInstancedRteDeltaStream } from './instanced-rte.js';
+import { getGpuCodecFor } from './gpu-codec-loader.js';
+import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { prepareInstancedRender } from './instanced-render.js';
+import { createInstancedRteDeltaStream } from './instanced-rte.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { ReleasedMembershipHooks } from './released-template-membership.js';
-import type { engageGpuInstancePool, SceneInstancePool } from './scene-gpu-instancing.js';
-import type { materializeInstances } from './scene-instance-materialization.js';
+import { engageGpuInstancePool, type SceneInstancePool } from './scene-gpu-instancing.js';
+import { materializeInstances } from './scene-instance-materialization.js';
 import type { InstanceSuppression } from './scene-instance-suppression.js';
-import type { destroyInstancedTemplateGpu, InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
-import type { uploadInstancedTemplate } from './scene-instance-upload.js';
-import type { applyInstancedOccurrenceOverride, SceneInstancedAppearanceState } from './scene-instanced-appearance.js';
+import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateCpu, type InstancedTemplateGPU } from './scene-instance-types.js';
+import { uploadInstancedTemplate } from './scene-instance-upload.js';
+import { applyInstancedOccurrenceOverride, type SceneInstancedAppearanceState } from './scene-instanced-appearance.js';
 import type { KeyedInstancing } from './scene-keyed-instancing.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import type { SceneSnapshotLifecycle } from './scene-snapshot-lifecycle.js';
 import type { Scene } from './scene.js';
 
-export interface SceneInstancedLifecycleDeps {
-  destroyInstancedTemplateGpu: typeof destroyInstancedTemplateGpu;
-  prepareInstancedRender: typeof prepareInstancedRender;
-  engageGpuInstancePool: typeof engageGpuInstancePool;
-  getGpuCodecFor: typeof getGpuCodecFor;
-  createStaticGpuBuffer: typeof createStaticGpuBuffer;
-  createInstancedRteDeltaStream: typeof createInstancedRteDeltaStream;
-  uploadInstancedTemplate: typeof uploadInstancedTemplate;
-  applyInstancedOccurrenceOverride: typeof applyInstancedOccurrenceOverride;
-  materializeInstances: typeof materializeInstances;
-}
-
 export interface SceneInstancedLifecycleHost {
   readonly scene: Scene;
-  readonly deps: SceneInstancedLifecycleDeps;
   instancedTemplates: (InstancedTemplateGPU | undefined)[];
   liveInstancedTemplates: InstancedTemplateGPU[];
   instancedDevice?: GPUDevice;
@@ -76,7 +63,16 @@ export interface SceneInstancedLifecycleHost {
   trackCodecDevice(device: GPUDevice): void;
 }
 
-/** Recompute `boundingBoxes[eid]` from surviving occurrences (shrinking when a shared id loses a model, #2073). */
+/**
+ * Recompute `boundingBoxes[eid]` from exactly `occurrences` (REPLACING any
+ * existing entry rather than unioning into it), reading each occurrence's
+ * template-local AABB + packed instance matrix the same way
+ * `unionInstancedWorldAabb` does at upload time. Used when a model-level
+ * template removal (`removeInstancedTemplatesForModel`) prunes some but not
+ * all of a shared id's occurrences — a plain union only ever grows, so it
+ * cannot shrink to reflect occurrences that no longer exist. Deletes the
+ * entry outright if no surviving occurrence has a finite local box (#2073).
+ */
 function recomputeInstancedWorldAabb(host: SceneInstancedLifecycleHost, eid: number, occurrences: InstancedOccurrence[]): void {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -121,7 +117,7 @@ export function removeInstancedTemplatesForModelIn(host: SceneInstancedLifecycle
   for (let i = 0; i < host.instancedTemplates.length; i++) {
     const t = host.instancedTemplates[i];
     if (!t || t.modelIndex !== modelIndex) continue;
-    host.deps.destroyInstancedTemplateGpu(t, host.instancePool.removeTemplate(i, t.instanceCount));
+    destroyInstancedTemplateGpu(t, host.instancePool.removeTemplate(i, t.instanceCount)); // keeps a base mesh other pool group members draw
     host.instancedTemplates[i] = undefined;
     host.instancedTemplateCpu[i] = undefined;
     freed.add(i);
@@ -136,20 +132,29 @@ export function removeInstancedTemplatesForModelIn(host: SceneInstancedLifecycle
     host.instancePool.removeOccurrences(occurrences.length - kept.length);
     if (kept.length > 0) {
       host.instancedEntityMap.set(eid, kept);
+      // Shared id: some occurrences survive in another model. The cached box
+      // is a union that also covered the freed occurrences — recompute it
+      // from exactly the survivors rather than leave it oversized.
       recomputeInstancedWorldAabb(host, eid, kept);
       continue;
     }
+    // Last occurrence gone: the id is no longer instanced at all.
     host.instancedEntityMap.delete(eid);
     host.bumpInstancedEntityRevision();
     host.instancedSelected.delete(eid);
     host.instancedHidden.delete(eid);
     host.instancedOverridden.delete(eid);
+    // Only drop the cached box when the id has no flat geometry either — a
+    // mixed id's box is owned by the flat-removal path (removeMeshesForEntity),
+    // which clears it on its own schedule.
     if (!host.meshDataMap.has(eid)) {
       host.boundingBoxes.delete(eid);
     }
   }
 
   host.refreshLiveInstancedTemplates();
+  // Occurrence population changed → force the next visibility pass to
+  // recompute rather than early-return on an unchanged id set.
   host.lastInstancedVisibilityVersion = -1;
   host.instancedVisibilityDirty = true;
   return freed.size;
@@ -165,15 +170,23 @@ export function addInstancedShardIn(
   if (shard.instances.some((instance) => host.instanceSuppression.owns(instance.entityId))) {
     throw new Error('Cannot append geometry to a retained appearance occurrence');
   }
-  host.instancedDevice = device;
+  host.instancedDevice = device; // cached for per-instance selection/overlay writeBuffer
   host.bumpPickGeometryRevision();
-  const prepared = host.deps.prepareInstancedRender(shard);
+  const prepared = prepareInstancedRender(shard);
   if (host.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) {
-    host.deps.engageGpuInstancePool(host.scene, device);
+    engageGpuInstancePool(host.scene, device); // a requested pool crossed its threshold
   }
+  // Selected ids whose occurrences arrived in THIS shard (selection recorded
+  // before the shard streamed in) — their flags are written after upload.
   const lateSelectedEids = new Set<number>();
+  // Same for COLOUR (#3890): an override is recorded against ids with no
+  // occurrence yet, and nothing consulted it when they arrived. The viewer's
+  // catch-up cannot cover this — a shard-only streaming event never moves the
+  // geometry counter it keys on.
   const lateOverriddenEids = new Set<number>();
   const late = { selected: lateSelectedEids, overridden: lateOverriddenEids };
+  // Keyed records (global instance plan) join one model-wide slot per key; the rest upload one template each.
+  // Keyed slots and the GPU instance pool are separate opt-ins; with the pool on, records upload as before.
   const keyedEligible = !!shard.templateKeys && !host.instancePool.enabled
     && host.modelTranslations.get(modelIndex).every((v) => v === 0) && !host.modelTranslations.getYaw(modelIndex);
   const routed = host.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
@@ -181,19 +194,19 @@ export function addInstancedShardIn(
   host.trackCodecDevice(device);
   const batch = host.instancePool.enabled
     ? undefined
-    : host.deps.getGpuCodecFor(device)?.inst(device, host.deps.createStaticGpuBuffer, host.deps.createInstancedRteDeltaStream);
+    : getGpuCodecFor(device)?.inst(device, createStaticGpuBuffer, createInstancedRteDeltaStream);
   const epoch = host.clearEpoch;
   if (batch) {
     host.instancePool.trackUpload(batch, () => {
       if (epoch === host.clearEpoch && device === host.instancedDevice && host.instancePool.wantsEngage(0)) {
-        host.deps.engageGpuInstancePool(host.scene, device);
+        engageGpuInstancePool(host.scene, device);
         host.scene.requestRenderAfterInstanceRecovery?.();
       }
     });
   }
   try {
     for (const keyed of routed.keyed) host.keyedInstancing.append(host.scene, device, keyed, modelIndex, late, batch);
-    for (const t of routed.plain) host.deps.uploadInstancedTemplate(host.scene, device, t, modelIndex, late, batch);
+    for (const t of routed.plain) uploadInstancedTemplate(host.scene, device, t, modelIndex, late, batch);
     batch?.finish();
   } catch (err) {
     batch?.abort();
@@ -202,12 +215,21 @@ export function addInstancedShardIn(
     if (host.instancedEntityMap.size !== previousSize) host.bumpInstancedEntityRevision();
   }
   host.refreshLiveInstancedTemplates();
+  // Write the selected flag for ids whose occurrences arrived after the
+  // selection was recorded (idempotent for their pre-existing occurrences),
+  // so the highlight shows on late-streamed geometry too.
   for (const eid of lateSelectedEids) {
     host.writeInstanceFlags(device, eid);
   }
+  // Paint ids whose override predates their occurrences.
   for (const eid of lateOverriddenEids) {
-    host.deps.applyInstancedOccurrenceOverride(host.instancedAppearance, device, eid);
+    applyInstancedOccurrenceOverride(host.instancedAppearance, device, eid);
   }
+  // New occurrences default to flags=0 (visible). Force the next setInstancedVisibility
+  // to recompute so an already-active isolate/hide also applies to geometry that
+  // streamed in after the visibility was set. X-Ray needs the same: new
+  // occurrences of an already-ghosted id arrive at their uploaded, solid
+  // colour, and the ghost set's membership has not changed to reveal it.
   host.instancedVisibilityDirty = true;
   host.instancedGhostDirty = true;
 }
@@ -258,13 +280,13 @@ export function getInstancedMeshDataPiecesIn(
   const occ = host.instancedEntityMap.get(expressId);
   if (!occ || occ.length === 0 || host.instanceSuppression.has(expressId)) return undefined;
   const kept = excludeModels ? occ.filter((o) => !excludeModels.has(host.instancedTemplates[o.templateIndex]?.modelIndex ?? -1)) : occ;
-  return kept.length > 0 ? host.deps.materializeInstances(expressId, kept, host.instancedTemplateCpu) : undefined;
+  return kept.length > 0 ? materializeInstances(expressId, kept, host.instancedTemplateCpu) : undefined;
 }
 
 /** Destroy every GPU-instanced template's buffers and reset all instanced bookkeeping. */
 export function destroyAllInstancedTemplatesIn(host: SceneInstancedLifecycleHost): void {
   for (const it of host.instancedTemplates) {
-    if (it) host.deps.destroyInstancedTemplateGpu(it);
+    if (it) destroyInstancedTemplateGpu(it);
   }
   host.instancedTemplates = [];
   host.liveInstancedTemplates = [];
@@ -285,6 +307,7 @@ export function destroyAllInstancedTemplatesIn(host: SceneInstancedLifecycleHost
   host.instancedOverrideColors = null;
   host.instancedHasTransparent = false;
   host.instancedGhostTransparent = false;
+  // Force the next setInstancedVisibility to recompute against fresh state.
   host.lastInstancedVisibilityVersion = -1;
   host.instancedVisibilityDirty = false;
   host.instancedDevice = undefined;

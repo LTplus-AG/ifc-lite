@@ -13,20 +13,17 @@ import { unionEntityWorldBounds } from './released-entity-bounds.js';
 import type { ReleasedMembershipHooks } from './released-template-membership.js';
 import { GeometryChangeSignal } from './geometry-change-signal.js';
 import { SceneTriangleCounts } from './triangle-counts.js';
-import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedOccurrence, type InstancedTemplateCpu } from './scene-instance-types.js';
-import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { createInstancedRteDeltaStream } from './instanced-rte.js';
-import { EMPTY_INSTANCED_CLASH_SNAPSHOT, iterateInstancedPieces, materializeInstances, type InstancedClashSnapshot } from './scene-instance-materialization.js';
+import type { InstancedTemplateGPU, InstancedOccurrence, InstancedTemplateCpu } from './scene-instance-types.js';
+import { EMPTY_INSTANCED_CLASH_SNAPSHOT, iterateInstancedPieces, type InstancedClashSnapshot } from './scene-instance-materialization.js';
 import type { SceneInstancedPiece } from './scene-contents.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
+import { createSceneBatch } from './scene-batch-upload.js'; import { gpuCodec } from './gpu-codec-loader.js';
 import { SceneSnapshotLifecycle } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
 import { materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import { flushQueuedMeshes } from './scene-flush.js';
-import { uploadInstancedTemplate } from './scene-instance-upload.js';
 import { KeyedInstancing } from './scene-keyed-instancing.js';
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
 import { AppearanceBuckets } from './scene-appearance-buckets.js';
@@ -65,7 +62,6 @@ import {
   type SceneResidencyBridge,
 } from './scene-residency.js';
 import {
-  applyInstancedOccurrenceOverride,
   bumpTemplateSelectedCount as bumpTemplateSelectedCountIn,
   setInstancedColorOverrides as setInstancedColorOverridesIn,
   setInstancedGhosting as setInstancedGhostingIn,
@@ -77,7 +73,7 @@ import {
   type SceneInstancedAppearanceState,
 } from './scene-instanced-appearance.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
-import { engageGpuInstancePool, SceneInstancePool, type GpuInstancingStats } from './scene-gpu-instancing.js';
+import { SceneInstancePool, type GpuInstancingStats } from './scene-gpu-instancing.js';
 import { SceneGpuBatches } from './scene-gpu-batches.js';
 import { bucketBaseKeyFor, colorKey, type ChunkAnchorSource, type MaterialKeySource, type SpatialChunkingConfig } from './chunk-grid.js';
 import {
@@ -88,7 +84,6 @@ import {
   removeInstancedTemplatesForModelIn,
   retainInstancedOccurrenceIn,
   snapOccurrencesIn,
-  type SceneInstancedLifecycleDeps,
   type SceneInstancedLifecycleHost,
 } from './scene-instanced-lifecycle.js';
 import { clearFlatGeometryForRebuildIn, clearFlatGeometryIn, type SceneClearFlatHost } from './scene-clear-flat.js';
@@ -113,7 +108,6 @@ import {
   type PartialBatchCaches,
 } from './partial-batch-cache.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
-import { prepareInstancedRender } from './instanced-render.js';
 import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
 
 /**
@@ -126,19 +120,6 @@ export type { InstancedTemplateGPU } from './scene-instance-types.js';
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
 export { computeFlushChunkEnd } from './scene-flush.js';
 const sceneCodecDevices = new WeakMap<Scene, GPUDevice>(), freeSceneCodec = (s: Scene, d = sceneCodecDevices.get(s)): void => { gpuCodec?.free(d); };
-const sceneInstancedLifecycleHosts = new WeakMap<Scene, SceneInstancedLifecycleHost>();
-const sceneClearFlatHosts = new WeakMap<Scene, SceneClearFlatHost>();
-const instancedLifecycleDeps: SceneInstancedLifecycleDeps = {
-  destroyInstancedTemplateGpu,
-  prepareInstancedRender,
-  engageGpuInstancePool,
-  getGpuCodecFor,
-  createStaticGpuBuffer,
-  createInstancedRteDeltaStream,
-  uploadInstancedTemplate,
-  applyInstancedOccurrenceOverride,
-  materializeInstances,
-};
 /** Package-internal `Scene` host fields/methods exposed to sibling modules; omitted from public `ReleasedSceneRebuildContext`. */
 export type SceneInternalHostMember =
   | 'activeBucketKey' | 'appearanceAccessState' | 'appearanceBuckets' | 'appearanceController' | 'arenaCopySource'
@@ -2214,7 +2195,19 @@ export class Scene {
 
   /**
    * Decode a per-batch IFNS instancing shard (`processGeometryBatchInstanced`)
-   * and upload its templates for GPU-instanced drawing.
+   * and upload its templates for GPU-instanced drawing. Each unique geometry
+   * becomes a slot-0 vertex buffer (28-byte pos+norm+entityId, matching the flat
+   * layout — the per-vertex entityId is a 0 placeholder; vs_instanced reads the
+   * per-occurrence id) + index buffer, plus a slot-1 per-instance buffer (mat4 +
+   * entityId + rgba) already composed in the WebGL Y-up frame
+   * (`prepareInstancedRender` folds the Z-up→Y-up swap). No-op on a non-shard or
+   * empty payload. Idempotent only in the sense of "append" — call clear() to
+   * reset on a new model.
+   *
+   * Takes an ALREADY-DECODED shard (the worker/main layer that receives the raw
+   * IFNS bytes owns `decodeInstancedShard`), so this module keeps only a
+   * type-only dependency on @ifc-lite/geometry and the Scene stays focused on
+   * GPU upload.
    */
   addInstancedShard(device: GPUDevice, shard: DecodedInstancedShard, modelIndex = 0): void {
     addInstancedShardIn(this.instancedLifecycleHost(), device, shard, modelIndex);
@@ -2449,28 +2442,34 @@ export class Scene {
     this.clearFlatGeometry(); freeSceneCodec(this);
   }
 
-  /** Clear flat/batched geometry, textures, overlays, and streaming/residency state while preserving GPU-instanced templates (#2073). */
+  /**
+   * Clear flat/batched geometry, textures, overlays and streaming/residency
+   * state while preserving GPU-instanced templates (#2073). Reshapes use this
+   * instead of clear(), then removeInstancedTemplatesForModel for departed
+   * models: surviving shards are not uploaded again after their initial drain.
+   * Drop retained flat bounds and rebuild boxes from surviving instances so
+   * picking and sections cannot see a removed flat contribution (#4226).
+   */
   clearFlatGeometry(): void {
     clearFlatGeometryIn(this.clearFlatHost());
   }
 
-  /** Reconcile an ordinary source-geometry rebuild; exact surviving appearance owners keep their original-instance history. */
+  /** Reconcile an ordinary source-geometry rebuild; exact surviving appearance
+   * owners keep their original-instance history. Full reset remains separate. */
   clearFlatGeometryForRebuild(geometry: readonly MeshData[], models: ReadonlySet<number>, sourceGeometry = geometry): void {
     clearFlatGeometryForRebuildIn(this.clearFlatHost(), geometry, models, sourceGeometry);
   }
 
+  private _instancedLifecycleHost?: SceneInstancedLifecycleHost;
+  private _clearFlatHost?: SceneClearFlatHost;
+
   private instancedLifecycleHost(): SceneInstancedLifecycleHost {
-    let host = sceneInstancedLifecycleHosts.get(this);
-    if (!host) {
-      host = Scene.instancedLifecycleHostFor(this);
-      sceneInstancedLifecycleHosts.set(this, host);
-    }
-    return host;
+    return (this._instancedLifecycleHost ??= Scene.instancedLifecycleHostFor(this));
   }
 
   private static instancedLifecycleHostFor(owner: Scene): SceneInstancedLifecycleHost {
     return {
-      scene: owner, deps: instancedLifecycleDeps,
+      scene: owner,
       get instancedTemplates() { return owner.instancedTemplates; }, set instancedTemplates(v) { owner.instancedTemplates = v; },
       get liveInstancedTemplates() { return owner.liveInstancedTemplates; }, set liveInstancedTemplates(v) { owner.liveInstancedTemplates = v; },
       get instancedDevice() { return owner.instancedDevice; }, set instancedDevice(v) { owner.instancedDevice = v; },
@@ -2504,12 +2503,7 @@ export class Scene {
   }
 
   private clearFlatHost(): SceneClearFlatHost {
-    let host = sceneClearFlatHosts.get(this);
-    if (!host) {
-      host = Scene.clearFlatHostFor(this);
-      sceneClearFlatHosts.set(this, host);
-    }
-    return host;
+    return (this._clearFlatHost ??= Scene.clearFlatHostFor(this));
   }
 
   private static clearFlatHostFor(owner: Scene): SceneClearFlatHost {

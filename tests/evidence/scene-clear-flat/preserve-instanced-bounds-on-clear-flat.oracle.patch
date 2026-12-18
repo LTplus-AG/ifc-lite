@@ -1,7 +1,7 @@
 diff --git a/packages/renderer/src/scene-clear-flat.ts b/packages/renderer/src/scene-clear-flat.ts
 --- a/packages/renderer/src/scene-clear-flat.ts
 +++ b/packages/renderer/src/scene-clear-flat.ts
-@@ -144,6 +144,7 @@ function clearFlatBuffersIn(host: SceneClearFlatHost): void {
+@@ -162,6 +162,7 @@ function clearFlatBuffersIn(host: SceneClearFlatHost): void {
    host.bumpPickGeometryRevision();
    host.modelTranslations.clearFlatBounds();
    host.boundingBoxes.clear();

@@ -1,11 +1,11 @@
 diff --git a/packages/renderer/src/scene-instanced-lifecycle.ts b/packages/renderer/src/scene-instanced-lifecycle.ts
 --- a/packages/renderer/src/scene-instanced-lifecycle.ts
 +++ b/packages/renderer/src/scene-instanced-lifecycle.ts
-@@ -136,6 +136,7 @@ export function removeInstancedTemplatesForModelIn(host: SceneInstancedLifecycle
-     host.instancePool.removeOccurrences(occurrences.length - kept.length);
-     if (kept.length > 0) {
-       host.instancedEntityMap.set(eid, kept);
+@@ -135,6 +135,7 @@ export function removeInstancedTemplatesForModelIn(host: SceneInstancedLifecycle
+       // Shared id: some occurrences survive in another model. The cached box
+       // is a union that also covered the freed occurrences — recompute it
+       // from exactly the survivors rather than leave it oversized.
 +      recomputeInstancedWorldAabb(host, eid, kept);
        continue;
      }
-     host.instancedEntityMap.delete(eid);
+     // Last occurrence gone: the id is no longer instanced at all.

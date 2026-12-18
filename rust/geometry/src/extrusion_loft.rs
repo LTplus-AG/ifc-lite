@@ -34,7 +34,8 @@ pub fn extrude_profile_lofted(
     depth: f64,
     transform: Option<Matrix4<f64>>,
 ) -> Result<Mesh> {
-    if depth <= 0.0 {
+    // `!(depth > 0.0)` also refuses NaN; an infinite depth is no extent either.
+    if !(depth > 0.0) || depth.is_infinite() {
         return Err(Error::InvalidExtrusion(
             "Depth must be positive".to_string(),
         ));
@@ -121,12 +122,22 @@ pub(crate) fn resample_loop(loop_pts: &[Point2<f64>], target: usize) -> Vec<Poin
     for i in 0..n {
         let p0 = &loop_pts[i];
         let p1 = &loop_pts[(i + 1) % n];
-        let d = ((p1.x - p0.x).powi(2) + (p1.y - p0.y).powi(2)).sqrt();
+        let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+        let mut d = (dx.powi(2) + dy.powi(2)).sqrt();
+        if d.is_infinite() && dx.is_finite() && dy.is_finite() {
+            // The squares overflowed (|d| above ~1e154): rescale first.
+            let m = dx.abs().max(dy.abs());
+            d = m * ((dx / m).powi(2) + (dy / m).powi(2)).sqrt();
+        }
         cum.push(cum[i] + d);
     }
     let total = *cum.last().unwrap_or(&0.0);
-    if total <= 0.0 {
-        return loop_pts.to_vec();
+    // A zero-perimeter loop is one repeated point, and resampling must still
+    // return exactly `target` points: the caller pairs the loops 1:1, and a
+    // short copy dropped every side wall (or tripped its length assertion).
+    // A non-finite perimeter cannot be parametrised either.
+    if !(total > 0.0) || total.is_infinite() {
+        return vec![loop_pts[0]; target];
     }
     let mut out = Vec::with_capacity(target);
     for k in 0..target {
@@ -184,7 +195,16 @@ fn create_lofted_side_walls(
         let v3 = Point3::new(q0.x, q0.y, depth);
         let edge_a = v1 - v0;
         let edge_b = v3 - v0;
-        let normal = match edge_a.cross(&edge_b).try_normalize(tol::EDGE_CROSS_MIN_LEN) {
+        // A pinched bottom edge (`v0 == v1`) leaves only the `v1, v2, v3`
+        // triangle, which takes the normal; a pinched top edge (`v2 == v3`)
+        // leaves only `v0, v1, v2`. Each drops just its collapsed triangle:
+        // skipping the whole quad cracked the wall, and keeping the collapsed
+        // half emitted a zero-area triangle.
+        let normal = match edge_a
+            .cross(&edge_b)
+            .try_normalize(tol::EDGE_CROSS_MIN_LEN)
+            .or_else(|| (v2 - v1).cross(&(v3 - v1)).try_normalize(tol::EDGE_CROSS_MIN_LEN))
+        {
             Some(n) => n * winding_sign,
             None => continue,
         };
@@ -193,12 +213,21 @@ fn create_lofted_side_walls(
         mesh.add_vertex(v1, normal);
         mesh.add_vertex(v2, normal);
         mesh.add_vertex(v3, normal);
+        let (keep_first, keep_second) = (p0 != p1, q0 != q1);
         if outward_is_right_hand {
-            mesh.add_triangle(idx, idx + 1, idx + 2);
-            mesh.add_triangle(idx, idx + 2, idx + 3);
+            if keep_first {
+                mesh.add_triangle(idx, idx + 1, idx + 2);
+            }
+            if keep_second {
+                mesh.add_triangle(idx, idx + 2, idx + 3);
+            }
         } else {
-            mesh.add_triangle(idx, idx + 2, idx + 1);
-            mesh.add_triangle(idx, idx + 3, idx + 2);
+            if keep_first {
+                mesh.add_triangle(idx, idx + 2, idx + 1);
+            }
+            if keep_second {
+                mesh.add_triangle(idx, idx + 3, idx + 2);
+            }
         }
         quad_count += 1;
     }

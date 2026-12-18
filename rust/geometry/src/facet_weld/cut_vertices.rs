@@ -2,21 +2,32 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::{dedup_key, tri_normal};
+use super::{dedup_cell, tri_normal};
 use crate::mesh::Mesh;
 
 // Post-cut aspect threshold for triggering vertex canonicalization (#1007).
 const SLIVER_ASPECT: f64 = 8.0;
 
-/// Aspect ratio (longest / shortest edge) of a triangle, `INFINITY` if degenerate.
+/// Shortest and longest edge of a triangle. `f64::min`/`max` would drop a NaN
+/// edge (a NaN corner) and rate the triangle by its finite edge alone, so any
+/// NaN edge yields `(NaN, NaN)`, which every caller treats as degenerate.
 #[inline]
-fn aspect(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+fn edge_extremes(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> (f64, f64) {
     let d = |p: [f64; 3], q: [f64; 3]| {
         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
     };
     let (e0, e1, e2) = (d(a, b), d(b, c), d(c, a));
-    let mn = e0.min(e1).min(e2);
-    let mx = e0.max(e1).max(e2);
+    if e0.is_nan() || e1.is_nan() || e2.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    (e0.min(e1).min(e2), e0.max(e1).max(e2))
+}
+
+/// Aspect ratio (longest / shortest edge) of a triangle, `INFINITY` if
+/// degenerate or not finite.
+#[inline]
+fn aspect(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    let (mn, mx) = edge_extremes(a, b, c);
     if mn > 1.0e-9 {
         mx / mn
     } else {
@@ -100,15 +111,11 @@ pub(crate) fn canonicalize_cut_vertices(mesh: &Mesh, region: Option<Region<'_>>)
         if !tri_in_boxes(prescan_region.as_deref(), a, b, c3) {
             return false;
         }
-        let d = |x: [f64; 3], y: [f64; 3]| {
-            ((x[0] - y[0]).powi(2) + (x[1] - y[1]).powi(2) + (x[2] - y[2]).powi(2)).sqrt()
-        };
-        let (e0, e1, e2) = (d(a, b), d(b, c3), d(c3, a));
-        let mn = e0.min(e1).min(e2);
-        let mx = e0.max(e1).max(e2);
-        // A short-min-edge triangle may canonically merge (dropped) or snap to
-        // aspect INFINITY; either way it must take the exact scan.
-        mn - EDGE_SLACK <= 1.0e-9 || (mx + EDGE_SLACK) > SLIVER_ASPECT * (mn - EDGE_SLACK)
+        let (mn, mx) = edge_extremes(a, b, c3);
+        // A short-min-edge (or NaN-edged) triangle may canonically merge
+        // (dropped) or snap to aspect INFINITY; either way it must take the
+        // exact scan.
+        !(mn - EDGE_SLACK > 1.0e-9) || (mx + EDGE_SLACK) > SLIVER_ASPECT * (mn - EDGE_SLACK)
     });
     if !raw_may_have_sliver {
         return None;
@@ -131,13 +138,14 @@ pub(crate) fn canonicalize_cut_vertices(mesh: &Mesh, region: Option<Region<'_>>)
             rustc_hash::FxHashMap::default();
         for i in 0..vertex_count {
             let p = pos(i);
-            let key = (dedup_key(p[0]), dedup_key(p[1]), dedup_key(p[2]));
-            let id = *seen.entry(key).or_insert_with(|| {
-                let id = cpos.len();
+            let mut fresh = || {
                 cpos.push(p);
-                id
-            });
-            canon_of[i] = id;
+                cpos.len() - 1
+            };
+            canon_of[i] = match dedup_cell(p) {
+                Some(key) => *seen.entry(key).or_insert_with(fresh),
+                None => fresh(),
+            };
         }
     }
 

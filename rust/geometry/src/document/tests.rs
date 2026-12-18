@@ -126,3 +126,28 @@ fn cross_document_handles_never_alias_same_slots() {
     );
     assert_eq!(second.revision(), 2);
 }
+
+/// A finite direction whose squared length overflows is still a direction:
+/// `[1e200, 0, 1e200]` is the 45° unit vector `[√½, 0, √½]`, but `d.norm()`
+/// returned `inf` and the prism was refused as an invalid sweep extent.
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm_source_capture"))]
+#[test]
+fn retained_prism_accepts_a_direction_whose_squared_length_overflows() {
+    let square = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let prism = |direction: [f64; 3]| RetainedPrism {
+        source_id: 1,
+        role: PrismRole::HalfSpace,
+        frame: IDENTITY,
+        loops: vec![PrismLoop {
+            outer: true,
+            segments: (0..4)
+                .map(|i| PrismSegment::Line { start: square[i], end: square[(i + 1) % 4] })
+                .collect(),
+        }],
+        direction,
+        depth: 1.,
+    };
+    let huge = prism([1e200, 0., 1e200]).lower().expect("huge 45° direction lowers");
+    let unit = prism([1., 0., 1.]).lower().expect("unit 45° direction lowers");
+    assert_eq!(huge.bytes, unit.bytes, "same direction, same wire bytes");
+}

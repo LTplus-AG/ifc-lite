@@ -83,13 +83,20 @@ pub(crate) fn parse_transformation_operator(
     // refused and counted, never a ratio of 0.
     let x_axis_raw = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS1.index())?
-        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)));
+        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)).0);
 
     // Get Axis2 (raw local Y, attribute 1), used below only when its
     // projection is INCONSISTENT with Axis3 × Axis1 (see the y_axis derivation).
-    let y_axis_raw = decoder
+    // Its rescale factor is kept: the projection threshold is absolute.
+    let (y_axis_raw, y_scale) = match decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
-        .map(|d| bounded_direction(Vector3::from(d)));
+    {
+        Some(d) => {
+            let (v, scale) = bounded_direction(Vector3::from(d));
+            (Some(v), scale)
+        }
+        None => (None, 1.0),
+    };
 
     let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
 
@@ -101,7 +108,7 @@ pub(crate) fn parse_transformation_operator(
     } else {
         decoder
             .direction3_at(entity, slot::IfcCartesianTransformationOperator3D::AXIS3.index())?
-            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), |d| bounded_direction(Vector3::from(d)))
+            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), |d| bounded_direction(Vector3::from(d)).0)
     };
 
     // Orthonormalize (Gram-Schmidt), guarding every normalize so a malformed
@@ -132,7 +139,9 @@ pub(crate) fn parse_transformation_operator(
         Some(raw) => {
             let projected = raw - z_axis * raw.dot(&z_axis);
             let projected = projected - x_axis * projected.dot(&x_axis);
-            match projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN) {
+            // Admit the projection as the unscaled Axis2 would have been
+            // admitted: a rescaled huge Axis2 keeps its authored mirror.
+            match projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN / y_scale) {
                 // Consistent with the right-handed frame (dot ≈ 1): keep the
                 // cross product verbatim.
                 Some(v) if v.dot(&cross_y) < 1.0 - 1e-9 => v,
@@ -187,10 +196,11 @@ fn base_axis_2d_x(
 /// largest ratio; ordinary magnitudes keep their exact bits (frozen corpus).
 /// Tiny ratios are left alone: below the normalization threshold they take the
 /// canonical fallback axis, which the retained mapping path mirrors (#7955).
+/// Returns the rescaled direction and the factor it was divided by.
 #[inline]
-fn bounded_direction(v: Vector3<f64>) -> Vector3<f64> {
+fn bounded_direction(v: Vector3<f64>) -> (Vector3<f64>, f64) {
     let m = v.amax();
-    if m > 1e100 { v / m } else { v }
+    if m > 1e100 { (v / m, m) } else { (v, 1.0) }
 }
 
 /// A per-axis scale attribute, falling back to `default` when absent or non-finite.
@@ -332,6 +342,25 @@ mod tests {
             assert!(m.iter().all(|v| v.is_finite()), "{record} {huge}: NaN in {m:?}");
             assert!((m.determinant().abs() - 1.0).abs() < 1e-12, "{record} {huge}: det {}", m.determinant());
             assert!((m - expected).amax() < 1e-12, "{record} {huge}: {m:?} != {expected:?}");
+        }
+    }
+
+    // Rescaling a huge Axis2 must not change whether its projection is
+    // admitted: (1e101, -1e94, 0) projects to -1e94 Y (a mirror), but after
+    // dividing by 1e101 the projection was 1e-7, below the absolute 1e-6
+    // threshold, and the mirror was dropped. Explicit Axis1 = +X, 3D and 2D.
+    #[test]
+    fn huge_axis2_keeps_its_authored_mirror_14048() {
+        for (record, point, axis1, axis2) in [
+            ("#4=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#3,$,$);", "(0.,0.,0.)", "(1.,0.,0.)", "(1.0E101,-1.0E94,0.)"),
+            ("#4=IFCCARTESIANTRANSFORMATIONOPERATOR2D(#1,#2,#3,$);", "(0.,0.)", "(1.,0.)", "(1.0E101,-1.0E94)"),
+        ] {
+            let content = format!("#1=IFCDIRECTION({axis1});\n#2=IFCDIRECTION({axis2});\n#3=IFCCARTESIANPOINT({point});\n{record}\n");
+            let mut decoder = EntityDecoder::new(&content);
+            let entity = decoder.decode_by_id(4).unwrap();
+            let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
+            assert!((m[(1, 1)] + 1.0).abs() < 1e-12, "{record}: Y must be the authored -Y: {m:?}");
+            assert!((m.determinant() + 1.0).abs() < 1e-12, "{record}: det {}", m.determinant());
         }
     }
 }

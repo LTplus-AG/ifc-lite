@@ -42,6 +42,7 @@ import { buildTabularDataStore } from '@ifc-lite/parser';
 import { calculateMeshBounds, createCoordinateInfo } from '@/utils/localParsingUtils';
 import { rebuildSpatialHierarchy } from '@/utils/spatialHierarchy';
 import type { ViewerContextFrame } from './site-context-snapshot';
+import { partMaterial, surfaceColour } from './context-materials';
 import { parcelCasing, parcelDisplayWidth, widenParcelRibbon } from './parcel-outline';
 import {
   buildingLuminanceScale,
@@ -120,10 +121,9 @@ export interface SiteContextDrawOptions {
   style?: ContextVisualStyle;
 }
 
-function materialOf(kind: SiteContextLayerKind, feature: SiteContextFeature, partName?: string): MeshData['material'] {
+function materialOf(kind: SiteContextLayerKind, feature: SiteContextFeature): MeshData['material'] {
   let mat: SiteContextMeshMaterial | undefined;
   if (kind === 'terrain') mat = isSkirt(feature) ? SITE_CONTEXT_MATERIALS.skirt : SITE_CONTEXT_MATERIALS.terrain;
-  else if (kind === 'buildings') mat = partName === 'roof' ? SITE_CONTEXT_MATERIALS.buildingRoof : SITE_CONTEXT_MATERIALS.buildings;
   return mat ? { ...mat } : undefined;
 }
 
@@ -152,26 +152,28 @@ export function siteContextMeshes(doc: Pick<ViewerContextFrame, 'origin'>, layer
       const normals = toViewerAxes(feature.mesh.normals);
       for (const part of parts) {
         if (part.indexCount <= 0) continue;
-        const base = part.name === 'roof' ? palette.buildingRoof : palette[layer.kind];
+        const base = isBuilding && part.name === 'roof' ? palette.buildingRoof : palette[layer.kind];
         const color: [number, number, number, number] = useHypsometric && !isSkirt(feature) && elevRange
           ? hypsometricTerrainColor(meanFeatureElevation(feature), elevRange.minH, elevRange.maxH)
           : isBuilding
             ? scaleRgbaLuminance(base, bldgScale)
             : [base[0], base[1], base[2], base[3]];
-        const material = materialOf(layer.kind, feature, part.name);
+        const partFinish = partMaterial(layer.kind, part.name, bldgScale);
+        const material = partFinish ?? materialOf(layer.kind, feature);
+        const surface = surfaceColour(partFinish, palette);
         meshes.push({
           expressId: expressIdOf(index), ifcType: feature.ifcType, positions, normals,
           indices: feature.mesh.indices.slice(part.firstIndex, part.firstIndex + part.indexCount),
-          origin, color,
+          origin, color: surface ?? color,
           ...(material ? { material } : {}),
-          ...(terrainUvs ? { uvs: terrainUvs } : {}),
+          ...(terrainUvs && !surface ? { uvs: terrainUvs } : {}),
         });
       }
       return;
     }
     const positions = toViewerAxes(isParcel ? widenParcelRibbon(feature.mesh.positions, parcelWidth) : feature.mesh.positions);
     const normals = toViewerAxes(feature.mesh.normals);
-    const material = materialOf(layer.kind, feature);
+    const material = partMaterial(layer.kind, '', bldgScale) ?? materialOf(layer.kind, feature);
     if (
       useHypsometric && !isSkirt(feature) && elevRange
       && elevRange.nonSkirtCount === 1

@@ -51,8 +51,8 @@ export interface SiteContextCategoryState {
 export interface SiteContextRequest {
   /** The georeferenced model the context was fetched around. */
   anchorModelId: string;
-  /** EPSG:2056, easting first. */
-  centre: { x: number; y: number };
+  /** Easting/longitude first. Legacy Swiss requests use EPSG:2056. */
+  centre: { x: number; y: number; crs?: string };
   radius: SiteContextRadius;
   categories: SiteContextLayerKind[];
   imagery: boolean;
@@ -96,6 +96,8 @@ export interface SiteContextModelInfo {
   placementReceipt?: GeodeticPlacementReceipt;
   /** True only for legacy Swiss (v1) site-context documents implicitly framed in EPSG:2056 / EPSG:5728. */
   legacySwiss?: boolean;
+  /** Retire a live-derived layer when its project's declared location changes. */
+  worldwideAnchor?: { modelId: string; declaration: string };
 }
 
 /** What the user last asked for, kept after the run ends so the section can offer it again. */
@@ -166,10 +168,18 @@ function settleFetching(
   return next;
 }
 
-/** A run that ends without finishing: what was in flight returns to idle, finished categories stay. */
-function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories'>): Partial<SiteContextSlice> {
+/** Restore the status and source details of any displayed category that survived cancellation. */
+function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories' | 'siteContextModels'>): Partial<SiteContextSlice> {
+  const categories = settleFetching(state.siteContextCategories, 'idle');
+  for (const [kind, category] of Object.entries(state.siteContextCategories) as Array<[SiteContextLayerKind, SiteContextCategoryState]>) {
+    if (category.status !== 'fetching' || !category.modelId) continue;
+    const displayed = state.siteContextModels.get(category.modelId);
+    if (displayed) categories[kind] = {
+      ...category, status: categoryStatusOf(true, displayed.complete), issues: displayed.issues, attribution: displayed.attribution,
+    };
+  }
   return {
-    siteContextCategories: settleFetching(state.siteContextCategories, 'idle'),
+    siteContextCategories: categories,
     siteContextRequest: null,
     siteContextProgress: null,
     siteContextAbort: null,

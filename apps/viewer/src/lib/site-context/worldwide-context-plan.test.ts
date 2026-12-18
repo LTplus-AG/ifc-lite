@@ -4,12 +4,17 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
+import { deferred } from '@/test/race';
+import proj4 from 'proj4';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { fixtureModel } from '@/test/store-fixture';
+import { useViewerStore } from '@/store';
+import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { regionalContextRequest } from '@/hooks/ingest/regionalContextDescriptor';
 import { sampleTerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
 import { siteContextSpatialReference } from '@/lib/site-context/site-context-model';
-import { useViewerStore } from '@/store';
 import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
-import { fixtureModel } from '@/test/store-fixture';
 import {
   boundsAroundWgs84,
   buildElevationRequestFile,
@@ -55,6 +60,43 @@ test('worldwide request builders produce canonical IfcLiteContextSource descript
   }), /ground grid/i);
 
   clearWorldwideContextPlanCache();
+});
+
+test('the rotated project centre selects native IGN datasets only with declared IGN69 heights', async () => {
+  const original = useViewerStore.getState().models;
+  const crs = 'EPSG:2154';
+  proj4.defs(crs, '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+  const bounds = { min: { x: 10, y: 0, z: -30 }, max: { x: 30, y: 12, z: -10 } };
+  const coordinateInfo: CoordinateInfo = {
+    shiftedBounds: bounds, originalBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+  };
+  const base = fixtureModel('paris');
+  const model = (verticalDatum?: string) => ({
+    ...base,
+    geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+    spatialReference: spatialReferenceFromIfc({
+      coordinateInfo, lengthUnitScale: 1,
+      projectedCRS: { id: 3, name: crs, mapUnitScale: 1, verticalDatum },
+      mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 653210, northings: 6862010, orthogonalHeight: 35,
+        xAxisAbscissa: 0.8, xAxisOrdinate: 0.6, scale: 1 },
+    }),
+  });
+  try {
+    useViewerStore.setState({ models: new Map([[base.id, model('IGN69')]]) });
+    const planned = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
+    // 20 m along both local axes -> E+4, N+28 in Lambert-93.
+    assert.deepEqual(planned?.layers.map(layer => [layer.kind, layer.dataset.datasetId, layer.bounds]), [
+      ['terrain', 'rge-alti', [653114, 6861938, 653314, 6862138]],
+      ['buildings', 'bd-topo-buildings', [653114, 6861938, 653314, 6862138]],
+    ]);
+    useViewerStore.setState({ models: new Map([[base.id, model()]]) });
+    const unknownHeight = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
+    assert.equal(unknownHeight?.verticalCrs, null);
+    assert.deepEqual(unknownHeight?.layers, []);
+  } finally {
+    useViewerStore.setState({ models: original });
+    clearWorldwideContextPlanCache();
+  }
 });
 
 test('freeze guard permits offline packaging only when every source allows offline, export, and cache', () => {
@@ -331,5 +373,125 @@ test('extractTerrainGroundGrid blocks interpolation across sub-cell terrain gaps
     assert.equal(sampleTerrainGroundGrid(grid, 450_200, 5_250_050), null);
   } finally {
     useViewerStore.setState({ models: new Map(), siteContextModels: new Map() });
+  }
+});
+
+test('buildWorldwideLayerFile forwards projectedCenter and refuses terrain missing verticalCrs', async () => {
+  const spatialReference = siteContextSpatialReference(
+    { origin: [450_000, 5_250_000, 0], crs: 'EPSG:32632', verticalCrs: 'EPSG:3855' },
+    'terrain',
+    false,
+  );
+  const noVerticalRef = siteContextSpatialReference(
+    { origin: [400_000, 5_200_000, 0], crs: 'EPSG:32632', verticalCrs: null },
+    'terrain',
+    false,
+  );
+  const makeTerrain = (id: string, ref: ReturnType<typeof siteContextSpatialReference>, ox: number, oy: number) => ({
+    ...fixtureModel(id),
+    spatialReference: ref,
+    geometryResult: {
+      meshes: [{
+        expressId: 1,
+        positions: new Float32Array([0, 0, 0, 500, 0, 0, 500, 0, -500, 0, 0, -500]),
+        normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        color: [0.6, 0.6, 0.6, 1] as [number, number, number, number],
+      }],
+      totalTriangles: 2,
+      totalVertices: 4,
+      coordinateInfo: {
+        originShift: { x: 0, y: 0, z: 0 },
+        originalBounds: { min: { x: 0, y: 0, z: -500 }, max: { x: 500, y: 0, z: 0 } },
+        shiftedBounds: { min: { x: 0, y: 0, z: -500 }, max: { x: 500, y: 0, z: 0 } },
+        hasLargeCoordinates: false,
+      },
+    },
+    info: { kind: 'terrain' as const, attribution: [], issues: [], complete: true, origin: [ox, oy, 0] as [number, number, number] },
+  });
+  const east = makeTerrain('t-east-layer', spatialReference, 450_000, 5_250_000);
+  const westNoVert = makeTerrain('t-west-novert', noVerticalRef, 400_000, 5_200_000);
+  const fpDataset = WORLDWIDE_CONTEXT_CATALOG.datasets.find((d) => d.adapterId === 'footprint-preview-v1');
+  assert.ok(fpDataset);
+
+  try {
+    useViewerStore.setState({
+      models: new Map([['t-west-novert', westNoVert], ['t-east-layer', east]]),
+      siteContextModels: new Map([['t-west-novert', westNoVert.info], ['t-east-layer', east.info]]),
+    });
+    const file = worldwideContextPlan.buildWorldwideLayerFile(
+      { kind: 'buildings', dataset: fpDataset, bounds: [8.3, 47.4, 8.31, 47.41] },
+      'EPSG:32632',
+      'estimated',
+      [450_250, 5_250_250],
+    );
+    const req = regionalContextRequest(JSON.parse(await file.text()));
+    assert.equal(req.provider, 'prepared-footprints');
+    assert.equal(req.groundGrid?.minE, 450_000);
+    assert.equal(req.groundGrid?.verticalCrs, 'EPSG:3855');
+
+    assert.throws(
+      () => worldwideContextPlan.buildWorldwideLayerFile(
+        { kind: 'buildings', dataset: fpDataset, bounds: [8.3, 47.4, 8.31, 47.41] },
+        'EPSG:32632',
+        'estimated',
+        [400_250, 5_200_250],
+      ),
+      /complete terrain in the project’s coordinate system/,
+    );
+  } finally {
+    useViewerStore.setState({ models: new Map(), siteContextModels: new Map() });
+  }
+});
+
+test('reopening a Dutch plan retries the failed relay at the original probe deadline (#13877)', async t => {
+  const original = useViewerStore.getState().models;
+  const crs = 'EPSG:32631';
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+  const coordinateInfo: CoordinateInfo = {
+    shiftedBounds: bounds, originalBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+  };
+  const base = fixtureModel('canal');
+  // The Node runner disables datum grids. Locate the site in UTM and verify
+  // capability refresh independently of admission into RD New.
+  const [eastings, northings] = proj4('EPSG:4326', crs, [4.884, 52.373]);
+  const model = {
+    ...base, geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+    spatialReference: spatialReferenceFromIfc({
+      coordinateInfo, lengthUnitScale: 1,
+      projectedCRS: { id: 3, name: crs, mapUnitScale: 1, verticalDatum: 'NAP' },
+      mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings,
+        orthogonalHeight: 1, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+    }),
+  };
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const probe = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const subscribe = (fn: () => void) => worldwideContextPlan.subscribeWorldwideContextPlan(base.id, 100, fn);
+  const current = () => worldwideContextPlan.getWorldwideContextPlanSnapshot(base.id, 100);
+  try {
+    useViewerStore.setState({ models: new Map([[base.id, model]]) });
+    const first = deferred();
+    const stop = subscribe(first.resolve);
+    await first.promise;
+    assert.equal(probe.mock.callCount(), 1);
+    assert.equal(current()?.layers.some(layer => layer.dataset.adapterId === 'ahn4-dtm-05m-v1'), false);
+    now += 59_999;
+    subscribe(() => assert.fail('removed listener'))();
+    assert.equal(probe.mock.callCount(), 1);
+    probe.mock.mockImplementation(async () => Response.json({ capability: 'dutch-ahn-relay', revision: 1 }));
+    now++;
+    const ready = deferred();
+    const unsubscribe = subscribe(ready.resolve);
+    stop();
+    assert.equal(current(), null);
+    await ready.promise;
+    unsubscribe();
+    assert.equal(probe.mock.callCount(), 2);
+    assert.equal(probe.mock.calls[1].arguments[0], '/api/context/dutch-ahn');
+    assert.ok(current());
+  } finally {
+    useViewerStore.setState({ models: original });
+    clearWorldwideContextPlanCache();
   }
 });

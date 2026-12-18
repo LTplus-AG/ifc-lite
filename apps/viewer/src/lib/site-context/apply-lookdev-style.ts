@@ -17,12 +17,12 @@ import type { LightingPresetId } from '@/lib/lighting-presets';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { isFeatureEnabled } from '@/lib/features';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { buildingColour, surfaceColour } from './context-materials';
 import {
-  buildingLuminanceScale,
   hypsometricBandViewerMesh,
   hypsometricTerrainColor,
   resolveContextPalette,
-  scaleRgbaLuminance,
+  SITE_CONTEXT_MATERIALS,
   type ContextVisualStyle,
 } from './context-lookdev';
 
@@ -37,6 +37,7 @@ interface PreShadowEnvironmentSnapshot {
   envShadowsEnabled: boolean;
   envSunTimeEnabled: boolean;
   envSunTime: number;
+  envSunAngle: number;
   envHardness: number;
   envSoftness: number;
   visualEnhancementsEnabled: boolean;
@@ -44,6 +45,22 @@ interface PreShadowEnvironmentSnapshot {
 }
 
 let savedPreShadowEnv: PreShadowEnvironmentSnapshot | null = null;
+
+function restoreShadowEnvironment(): void {
+  if (!savedPreShadowEnv) return;
+  const state = useViewerStore.getState();
+  const restore = savedPreShadowEnv;
+  savedPreShadowEnv = null;
+  state.setEnvPreset(restore.envPreset);
+  state.setEnvSunAngle(restore.envSunAngle);
+  state.setEnvShadowsEnabled(restore.envShadowsEnabled);
+  state.setEnvSunTimeEnabled(restore.envSunTimeEnabled);
+  state.setEnvSunTime(restore.envSunTime);
+  state.setEnvHardness(restore.envHardness);
+  state.setEnvSoftness(restore.envSoftness);
+  state.setVisualEnhancementsEnabled(restore.visualEnhancementsEnabled);
+  state.setContactShadingQuality(restore.contactShadingQuality);
+}
 
 /** Release cached draped meshes and saved style state when a model leaves or the session resets. */
 export function clearSavedSiteContextDrapes(modelId?: string): void {
@@ -55,14 +72,14 @@ export function clearSavedSiteContextDrapes(modelId?: string): void {
     savedOriginalMeshes.clear();
     savedDrapedMeshes.clear();
     savedImageryMeta.clear();
-    savedPreShadowEnv = null;
+    restoreShadowEnvironment();
   }
 }
 
 registerSiteContextCleanup('drapes', clearSavedSiteContextDrapes);
 
 function isSkirtMesh(mesh: MeshData, anyHasUvs: boolean): boolean {
-  return mesh.material?.roughness === 0.97 || (anyHasUvs && !mesh.uvs && !mesh.textureRef);
+  return mesh.material?.roughness === SITE_CONTEXT_MATERIALS.skirt.roughness || (anyHasUvs && !mesh.uvs && !mesh.textureRef);
 }
 
 function meshMeanY(mesh: MeshData): number {
@@ -101,13 +118,14 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
   const previousStyle = state.siteContextVisualStyle;
   state.setSiteContextVisualStyle(style);
 
-  if (style === 'shadow-study') {
-    if (!savedPreShadowEnv && previousStyle !== 'shadow-study') {
+  if (style === 'shadow-study' && previousStyle !== 'shadow-study') {
+    if (!savedPreShadowEnv) {
       savedPreShadowEnv = {
         envPreset: state.envPreset,
         envShadowsEnabled: state.envShadowsEnabled,
         envSunTimeEnabled: state.envSunTimeEnabled,
         envSunTime: state.envSunTime,
+        envSunAngle: state.envSunAngle,
         envHardness: state.envHardness,
         envSoftness: state.envSoftness,
         visualEnhancementsEnabled: state.visualEnhancementsEnabled,
@@ -117,22 +135,13 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
     if (state.envPreset === 'default') state.setEnvPreset('daylight');
     state.setEnvShadowsEnabled(true);
     state.setEnvSunTimeEnabled(true);
-    state.setEnvSunTime(15.5);
+    if (!state.envSunTimeEnabled) state.setEnvSunTime(15.5);
     state.setEnvHardness(1.35);
     state.setEnvSoftness(0.5);
     state.setVisualEnhancementsEnabled(true);
     if (state.contactShadingQuality === 'off') state.setContactShadingQuality('low');
-  } else if (previousStyle === 'shadow-study' && savedPreShadowEnv) {
-    const restore = savedPreShadowEnv;
-    savedPreShadowEnv = null;
-    state.setEnvPreset(restore.envPreset);
-    state.setEnvShadowsEnabled(restore.envShadowsEnabled);
-    state.setEnvSunTimeEnabled(restore.envSunTimeEnabled);
-    state.setEnvSunTime(restore.envSunTime);
-    state.setEnvHardness(restore.envHardness);
-    state.setEnvSoftness(restore.envSoftness);
-    state.setVisualEnhancementsEnabled(restore.visualEnhancementsEnabled);
-    state.setContactShadingQuality(restore.contactShadingQuality);
+  } else if (style !== 'shadow-study' && previousStyle === 'shadow-study' && savedPreShadowEnv) {
+    restoreShadowEnvironment();
   }
 
   const palette = resolveContextPalette(style);
@@ -170,6 +179,8 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       } else {
         const anyHasUvs = baseMeshes.some((m) => m.uvs !== undefined);
         nextMeshes = baseMeshes.map((mesh) => {
+          const surface = surfaceColour(mesh.material, palette);
+          if (surface) return stripTexture(mesh, surface);
           const base = isSkirtMesh(mesh, anyHasUvs) ? palette.skirt : palette.terrain;
           return { ...mesh, color: [base[0], base[1], base[2], base[3]] };
         });
@@ -184,6 +195,8 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       const yRange = style === 'topographic-elevation' ? terrainYRange(baseMeshes, anyHasUvs) : null;
       const canBand = yRange !== null && yRange.maxY - yRange.minY > 0.5;
       nextMeshes = baseMeshes.flatMap((mesh) => {
+        const surface = surfaceColour(mesh.material, palette);
+        if (surface) return [stripTexture(mesh, surface)];
         const skirt = isSkirtMesh(mesh, anyHasUvs);
         if (skirt) {
           return [stripTexture(mesh, [palette.skirt[0], palette.skirt[1], palette.skirt[2], palette.skirt[3]])];
@@ -198,12 +211,11 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
         return [stripTexture(mesh, color)];
       });
     } else if (info.kind === 'buildings') {
-      nextMeshes = currentMeshes.map((mesh, idx) => {
-        const isRoof = mesh.material?.roughness === 0.72;
-        const base = isRoof ? palette.buildingRoof : palette.buildings;
-        const scale = buildingLuminanceScale(String(mesh.expressId), idx);
-        return { ...mesh, color: scaleRgbaLuminance(base, scale) };
-      });
+      nextMeshes = currentMeshes.map((mesh) => ({ ...mesh, color: buildingColour(mesh, palette) }));
+    } else if (info.kind === 'vegetation') {
+      nextMeshes = currentMeshes.map((mesh) => ({
+        ...mesh, color: surfaceColour(mesh.material, palette) ?? [...palette.vegetation],
+      }));
     } else {
       // Parcel: first mesh per expressId is ribbon, subsequent mesh is dark casing.
       const seenParcel = new Set<number>();

@@ -82,6 +82,8 @@ export interface SiteContextArrival {
   run: AbortController;
   /** The model the site context was fetched around. */
   anchorModelId: string;
+  /** The finite area owns one source per category and may identify the project's building. */
+  wholeCategory?: boolean;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
 }

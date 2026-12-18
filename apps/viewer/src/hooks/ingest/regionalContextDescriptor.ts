@@ -4,7 +4,7 @@
 
 import { validateThreeDBagAreaBounds } from '@ifc-lite/site-context';
 import { validateFootprintRequest } from './footprintContextRequest';
-import type { FootprintMassingMode, RegionalContextRequest, TerrainGroundGrid } from './regionalContextClient';
+import { REGIONAL_AREA_PROVIDERS, type FootprintMassingMode, type RegionalAreaProvider, type RegionalContextRequest, type TerrainGroundGrid } from './regionalContextClient';
 
 const VALID_MASSING_MODES: readonly FootprintMassingMode[] = ['planar', 'source-heights', 'estimated'];
 const MAX_GROUND_GRID_SIDE = 64;
@@ -68,6 +68,20 @@ export function regionalContextRequest(value: unknown): RegionalContextRequest {
     if (!Array.isArray(bounds) || bounds.length !== 4 || bounds.some(value => typeof value !== 'number' || !Number.isFinite(value))
       || Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) throw new Error('Invalid elevation bounds');
     return { provider: 'copernicus-pilot', bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };
+  }
+  const areaProvider = REGIONAL_AREA_PROVIDERS.find(provider => provider === entry.provider);
+  if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && areaProvider) {
+    const { bounds, layer } = entry;
+    if ((layer !== 'terrain' && layer !== 'buildings') || !Array.isArray(bounds) || bounds.length !== 4
+      || bounds.some(value => typeof value !== 'number' || !Number.isFinite(value))
+      || Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds', 'layer'].includes(key))) {
+      throw new Error('Invalid regional area descriptor');
+    }
+    const kind: Partial<Record<RegionalAreaProvider, 'buildings' | 'terrain'>> = {
+      'berlin-lod2': 'buildings', 'berlin-dgm1': 'terrain', 'ahn4-dtm': 'terrain', helsinki: 'terrain',
+    };
+    if (kind[areaProvider] && kind[areaProvider] !== layer) throw new Error('Context provider does not supply this layer');
+    return { provider: areaProvider, layer, bounds: [bounds[0], bounds[1], bounds[2], bounds[3]] };
   }
   if (entry.type === 'IfcLiteContextSource' && entry.version === 1 && entry.provider === '3dbag-area') {
     if (Object.keys(entry).some(key => !['type', 'version', 'provider', 'bounds'].includes(key))) {

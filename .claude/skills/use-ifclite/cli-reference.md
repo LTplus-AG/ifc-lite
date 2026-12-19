@@ -34,6 +34,7 @@ the full SDK API used by `eval`/`run`.
 | `validate` | Structural validation |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Auto-calculated model KPIs and health check |
+| `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
 | `mutate` | Modify properties/attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls |
 | `derive-structural` | Derive a linked structural analysis model |

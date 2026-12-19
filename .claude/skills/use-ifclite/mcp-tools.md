@@ -82,7 +82,7 @@ rule set), `review_findings`, `cost_evaluate`.
 
 **bSDD** — `bsdd_search`, `bsdd_class`, `bsdd_match`, `bsdd_property_sets`.
 
-**Mutations** (hidden under `--read-only`) — `entity_create`, `entity_delete`,
+**Mutations** (hidden under `--read-only`, except read-scoped `mutation_diff`, `storey_plan_add`, `storey_plan_edit`) — `entity_create`, `entity_delete`,
 `entity_set_attribute`, `entity_set_property`, `entity_delete_property`,
 `georeferencing_write` (set/update/remove IfcMapConversion + IfcProjectedCRS, or `site`
 for IfcSite RefLatitude/RefLongitude; refuses rather than guess a CRS, unit or scale),

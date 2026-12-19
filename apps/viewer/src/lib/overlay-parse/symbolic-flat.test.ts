@@ -228,6 +228,13 @@ describe('collectFlatSymbolic', () => {
     assert.strictEqual(releases, 1);
   });
 
+  it('surfaces a release error on a filtered symbolic item (#14132)', () => {
+    const item = poly('IfcWall', 43, 3, [0, 0, 1, 1]);
+    const failure = new Error('polyline release failed');
+    item.free = () => { throw failure; };
+    assert.throws(() => collectFlatSymbolic(makeCollection({ polylines: [item] })), error => error === failure);
+  });
+
   it('survives a structured clone: same ParseResult either side of the boundary', () => {
     const flat = collectFlatSymbolic(
       makeCollection({

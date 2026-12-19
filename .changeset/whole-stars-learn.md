@@ -2,4 +2,4 @@
 "@ifc-lite/geometry": patch
 ---
 
-Preserve the original geometry worker error when releasing a failed mesh collection or partition also throws.
+Preserve the original mesh read error when releasing a WASM mesh, collection, or partition also throws.

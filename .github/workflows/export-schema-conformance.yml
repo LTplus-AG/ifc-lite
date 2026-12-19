@@ -70,6 +70,8 @@ on:
       - "packages/regex-guard/**"
       # The rest of export's build closure (`turbo --filter='@ifc-lite/export^...'`,
       # measured with --dry-run), built by the step before the export test.
+      # `@ifc-lite/geo` comes in through `@ifc-lite/pointcloud`.
+      - "packages/geo/**"
       - "packages/load-trace/**"
       # The LandXML→IFC4X3 converter writes STEP of its own (#4937); the step
       # below grades it with the same validator plus the alignment checker, and
@@ -81,7 +83,6 @@ on:
       # any of them can break this job and must be able to trigger it.
       - "packages/codegen/**"
       - "packages/geometry/**"
-      - "packages/timing-ladder/**"
       - "packages/wasm/**"
       - "packages/wasm-lifecycle/**"
       - "tools/ifcopenshell_reference/check_alignment.py"

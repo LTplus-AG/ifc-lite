@@ -15,6 +15,7 @@ import { useMemo, useState } from 'react';
 import { ArrowUpDown, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PlainButton } from '@/components/ui/plain-button';
 import { registerEnglish, useTranslation, type TranslationKey } from '@/i18n';
 import { retainedGeometryEn } from '@/i18n/catalogues/retained-geometry.en';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
@@ -137,10 +138,10 @@ function UnpublishedRows({ modelId, refused }: { modelId: string; refused: reado
   const header = (key: SortKey | null, label: TranslationKey) => (
     <th scope="col" className="px-2 py-1 text-left font-medium" aria-sort={key && sort.key === key ? (sort.descending ? 'descending' : 'ascending') : undefined}>
       {key ? (
-        <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy(key)}
+        <PlainButton className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy(key)}
           aria-label={t('retainedGeometry.panel.sortBy', { column: t(label) })}>
           {t(label)}<ArrowUpDown aria-hidden className="h-3 w-3" />
-        </button>
+        </PlainButton>
       ) : t(label)}
     </th>
   );
@@ -181,10 +182,10 @@ function UnpublishedRows({ modelId, refused }: { modelId: string; refused: reado
               <tr key={row.expressId} data-retained-row={row.expressId} data-code={row.code}
                 className="cursor-pointer border-t hover:bg-muted/50" onClick={() => select(row)}>
                 <td className="px-2 py-1 tabular-nums">
-                  <button type="button" className="hover:underline" aria-label={t('retainedGeometry.panel.selectRow', { id: String(row.expressId) })}
+                  <PlainButton className="hover:underline" aria-label={t('retainedGeometry.panel.selectRow', { id: String(row.expressId) })}
                     onClick={(event) => { event.stopPropagation(); select(row); }}>
                     {t('retainedGeometry.panel.rowId', { id: String(row.expressId) })}
-                  </button>
+                  </PlainButton>
                 </td>
                 <td className="px-2 py-1">{row.ifcType || t('retainedGeometry.panel.unknownType')}</td>
                 <td className="px-2 py-1 font-mono">{row.code}</td>

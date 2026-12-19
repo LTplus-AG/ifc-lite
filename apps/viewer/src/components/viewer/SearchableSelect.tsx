@@ -32,6 +32,8 @@ import { Search, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@/components/ui/popover';
 import { usePortalContainer } from '@/components/ui/portal-container';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 
 /** Popup's own CSS `max-h` ceiling, via `min()` against
@@ -85,10 +87,9 @@ export function SearchableSelect({
       }}
     >
       <PopoverTrigger asChild>
-        <button
-          type="button"
+        <PlainButton row
           className={cn(
-            'w-full flex items-center justify-between gap-1 text-left',
+            'flex items-center justify-between gap-1',
             'text-xs px-1.5 py-1 bg-card border border-input text-foreground rounded-sm',
             !value && 'text-muted-foreground',
             className,
@@ -96,7 +97,7 @@ export function SearchableSelect({
         >
           <span className="truncate">{value ? display(value) : (placeholder ?? t('searchableSelect.defaultPlaceholder'))}</span>
           <ChevronDown className="h-3 w-3 flex-shrink-0 opacity-50" />
-        </button>
+        </PlainButton>
       </PopoverTrigger>
       {/* Portals straight to <body> (or the popped-out panel window's body,
           #1208, via `usePortalContainer()`) so it clears every
@@ -124,20 +125,19 @@ export function SearchableSelect({
             width: 'var(--radix-popper-anchor-width)',
             maxHeight: `min(${SEARCHABLE_SELECT_POPUP_MAX_HEIGHT}px, var(--radix-popper-available-height))`,
           }}
-          className="z-[120] p-0 flex flex-col"
+          className="z-120 p-0 flex flex-col"
         >
           {options.length > 8 && (
             <div className="flex items-center gap-1 px-1.5 py-1 border-b border-border">
               <Search className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-              <input
+              <Input
                 // eslint-disable-next-line jsx-a11y/no-autofocus -- keeps the filter typeable the instant the popup opens, matching the pre-#5817 focus timing.
                 autoFocus
-                type="text"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder={t('searchableSelect.searchPlaceholder')}
                 aria-label={t('searchableSelect.filterOptionsLabel')}
-                className="flex-1 text-xs bg-transparent border-0 outline-none text-foreground placeholder:text-muted-foreground"
+                className="h-auto flex-1 rounded-none border-0 p-0 text-xs shadow-none focus-visible:ring-0"
               />
             </div>
           )}
@@ -146,11 +146,10 @@ export function SearchableSelect({
               <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('searchableSelect.noMatches')}</div>
             )}
             {filtered.map(opt => (
-              <button
+              <PlainButton row
                 key={opt}
-                type="button"
                 className={cn(
-                  'w-full text-left px-2 py-1 text-xs hover:bg-muted truncate',
+                  'px-2 py-1 text-xs hover:bg-muted truncate',
                   opt === value && 'bg-primary/10 text-primary font-medium',
                 )}
                 onClick={() => {
@@ -160,7 +159,7 @@ export function SearchableSelect({
                 }}
               >
                 {display(opt)}
-              </button>
+              </PlainButton>
             ))}
           </div>
         </PopoverContent>

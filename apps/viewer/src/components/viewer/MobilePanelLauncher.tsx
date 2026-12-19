@@ -33,6 +33,7 @@ import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
 import { MobilePanelHost } from './MobilePanelHost';
 import { mobileNavRowStyle } from './mobile-overlay-layout';
 import { mobileCommandPlacement, mobilePanelHost } from '@/lib/layout/form-factor';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export function MobilePanelLauncher() {
   const { t } = useTranslation();
@@ -67,23 +68,21 @@ export function MobilePanelLauncher() {
       {/* Named by its visible label, so what a sighted user reads is what a
           screen reader announces (WCAG 2.5.3). 44px tall: a phone target. */}
       {!inline && (
-        <button
-          type="button"
+        <PlainButton
           aria-expanded={listOpen}
           data-mobile-panels-launcher
-          className="absolute z-20 inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background/90 pl-3 pr-4 text-sm font-medium text-foreground shadow-sm backdrop-blur-sm touch-manipulation active:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="absolute z-20 inline-flex h-11 items-center gap-2 rounded-md border border-border bg-background/90 pl-3 pr-4 text-sm font-medium text-foreground shadow-sm backdrop-blur-sm touch-manipulation active:bg-muted"
           style={mobileNavRowStyle(placement, 'right')}
           onClick={() => setListOpen((open) => !open)}
         >
           <LayoutGrid className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           {t('shellChrome.layout.panelsLabel')}
-        </button>
+        </PlainButton>
       )}
       {(listOpen || inline) && (
         <>
           {host === 'sheet' && (
-            <button
-              type="button"
+            <PlainButton
               tabIndex={-1}
               aria-label={t('shellChrome.layout.closePanelListAriaLabel')}
               className="absolute inset-0 bg-scrim/40 z-30 animate-in fade-in duration-200"
@@ -99,13 +98,13 @@ export function MobilePanelLauncher() {
                 prevGroup = def.group;
                 return (
                   <li key={id} className={divider ? 'border-t border-border/70' : undefined}>
-                    <button
-                      className="flex w-full items-center gap-3 px-4 min-h-11 text-sm text-left active:bg-muted touch-manipulation"
+                    <PlainButton row
+                      className="flex items-center gap-3 px-4 min-h-11 text-sm active:bg-muted touch-manipulation"
                       onClick={() => openMobilePanel(id)}
                     >
                       <def.Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                       {t(def.titleKey)}
-                    </button>
+                    </PlainButton>
                   </li>
                 );
               })}

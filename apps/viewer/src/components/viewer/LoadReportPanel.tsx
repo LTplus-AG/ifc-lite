@@ -19,6 +19,7 @@
 import { useCallback, useId, useMemo } from 'react';
 import { FileWarning, Download, Focus, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -73,16 +74,15 @@ function AffectedEntityRow({
   }
   return (
     <div>
-      <button
-        type="button"
+      <PlainButton row
         onClick={() => onSelect(entity)}
-        className="flex w-full items-center gap-1.5 rounded pl-2 py-0.5 text-left text-2xs hover:bg-accent"
+        className="flex items-center gap-1.5 rounded pl-2 py-0.5 text-2xs hover:bg-accent"
         title={t('loadReportPanel.selectAndFrameTitle')}
         aria-describedby={refusals ? refusalsId : undefined}
       >
         <Focus className="h-3 w-3 shrink-0 text-muted-foreground" />
         <span className="truncate">{label}</span>
-      </button>
+      </PlainButton>
       {refusals}
     </div>
   );

@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { PropertyValueType } from '@ifc-lite/data';
 import { useTranslation } from '@/i18n';
@@ -183,14 +184,14 @@ export function PropertyEditor({
   if (!isEditing) {
     return (
       <div className="group flex items-center gap-2 min-w-0">
-        <button type="button"
-          className="font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+        <PlainButton
+          className="font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left"
           onClick={() => setIsEditing(true)}
           title={t('propertyEditor.inline.clickToEdit')}
           aria-label={`${propName}: ${displayValue}`}
         >
           {displayValue}
-        </button>
+        </PlainButton>
         <IconButton
           label={t('propertyEditor.inline.editProperty')}
           tooltipSide="left"

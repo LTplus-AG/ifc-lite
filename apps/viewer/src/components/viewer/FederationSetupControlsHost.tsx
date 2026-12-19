@@ -17,6 +17,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { captureModelTagsRequest, EVENT_EDIT_MODEL_TAGS, type ModelTagsRequest } from '@/lib/model-tags/command-target';
 import { useViewerStore } from '@/store';
 import type { FederationSetupSnapshot } from '@/hooks/useFederationSetup';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 
 const FederationSetupControls = lazyChunk(() =>
   import('./FederationSetupControls').then((m) => ({ default: m.FederationSetupControls })),
@@ -82,11 +83,9 @@ export function FederationSetupControlsHost() {
   return (
     <>
       {enabled && (
-        <input
+        <HiddenFileInput
           ref={setupFileInputRef}
-          type="file"
           accept=".json,application/json"
-          className="hidden"
           onChange={handleSetupFileSelected}
         />
       )}

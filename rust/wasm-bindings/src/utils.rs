@@ -114,10 +114,12 @@ fn sanitize_panic_path(file: &str) -> String {
     // drop a home directory outright, then keep at most four segments.
     let segments: Vec<&str> = unified.split('/').filter(|s| !s.is_empty()).collect();
     // Windows paths are case-insensitive: `c:\users\alice\…` is the same home
-    // directory as `C:\Users\alice\…` and must drop the username too.
+    // directory as `C:\Users\alice\…` and must drop the username too. The
+    // LAST marker wins, so an earlier home-like directory (`C:\HOME\cache\…`)
+    // cannot shield the real `Users\<name>` segment that follows it.
     let after_home = match segments
         .iter()
-        .position(|s| s.eq_ignore_ascii_case("users") || s.eq_ignore_ascii_case("home"))
+        .rposition(|s| s.eq_ignore_ascii_case("users") || s.eq_ignore_ascii_case("home"))
     {
         Some(idx) => &segments[(idx + 2).min(segments.len())..],
         None => &segments[..],

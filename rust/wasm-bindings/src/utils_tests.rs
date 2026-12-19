@@ -88,6 +88,21 @@ fn a_lowercase_windows_users_segment_still_drops_the_username() {
 }
 
 #[test]
+fn an_earlier_home_like_directory_does_not_shield_the_username() {
+    // #14048: the scrub must key on the LAST `users`/`home` segment. With the
+    // first match, `C:\HOME\cache\Users\alice\…` kept `Users/alice/…`.
+    for (input, want) in [
+        (r"C:\HOME\cache\Users\alice\src\lib.rs", "src/lib.rs"),
+        (r"D:\Home\Users\alice\lib.rs", "lib.rs"),
+        ("/home/ci/work/Users/alice/a/b.rs", "a/b.rs"),
+    ] {
+        let out = sanitize_panic_path(input);
+        assert!(!out.contains("alice"), "username leaked from {input}: {out}");
+        assert_eq!(out, want, "{input}");
+    }
+}
+
+#[test]
 fn unrecognised_absolute_path_keeps_at_most_a_short_tail() {
     let out = sanitize_panic_path("/opt/some/very/deep/build/tree/crate/src/lib.rs");
     assert_eq!(out, "tree/crate/src/lib.rs");

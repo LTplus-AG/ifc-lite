@@ -11,9 +11,12 @@
 //! The memo is the decoder's `placement_transform_cache`. This module owes it
 //! the discipline its doc names: complete results only, **unscaled** (file
 //! units), column-major, keyed by placement id (plus the owning-grid axis id,
-//! which holds the grid's `ObjectPlacement` world). Errors are never memoised.
+//! which holds the grid's `ObjectPlacement` world). The two key spaces are kept
+//! apart by type: an entry is read for a placement id only after the record is
+//! typed as a placement, and written for an axis id only after it is typed as an
+//! `IfcGridAxis` (`grid_frame`). Errors are never memoised.
 
-use super::chain_walk::{climb, Climb, Frame};
+use super::chain_walk::{climb, kind_of, Climb, Frame};
 use super::{grid, linear, missing, unsupported, Axis2Placement, PlacementResult};
 use crate::math::mat4;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -47,8 +50,12 @@ pub struct Link {
 /// A 2D `RelativePlacement` is honoured, as the IFC select allows.
 pub fn resolve_chain(placement: &DecodedEntity, decoder: &mut EntityDecoder) -> PlacementResult<Matrix4<f64>> {
     // The hot path: a memo hit is one lookup, before anything is allocated.
-    if let Some(m) = decoder.get_placement_transform_cached(placement.id) {
-        return Ok(Matrix4::from_column_slice(&m));
+    // Only a placement is looked up: the memo also holds owning-grid frames
+    // under `IfcGridAxis` ids, which must not answer for the axis itself.
+    if kind_of(&placement.ifc_type).is_some() {
+        if let Some(m) = decoder.get_placement_transform_cached(placement.id) {
+            return Ok(Matrix4::from_column_slice(&m));
+        }
     }
     let mut climbed = Climb::new();
     climb(&mut climbed, placement, decoder, true, true, None)?;

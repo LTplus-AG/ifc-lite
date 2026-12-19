@@ -23,13 +23,15 @@
  *    already write and every IFCX reader here already parses, so nothing is
  *    lost and import restores the pset. It has no official schema, which is
  *    why the default (`onlyKnownProperties: true`, official keys only) does
- *    not write it.
+ *    not write it. The one exception is the set of a parametric object's
+ *    stored inputs: the file carries no parametric data, so it must not claim
+ *    that reserved name and gets the `user::` form `IfcxWriter` writes.
  */
 
 import { PropertyValueType } from '@ifc-lite/data';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, type TypedPropertyValue } from '@ifc-lite/ifcx';
+import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
+import { EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, type TypedPropertyValue } from '@ifc-lite/ifcx';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 
 /** A flat official-schema key two psets on one entity disagreed on (#5376). */
@@ -106,7 +108,9 @@ export function writePsetProperties(
       const known = IFC5_KNOWN_PROP_NAMES.has(prop.name);
       if (onlyKnownProperties && !known) continue;
       const value = toIfcxValue(prop.value, prop.type);
-      if (!onlyKnownProperties) {
+      if (!onlyKnownProperties && pset.name === PARAMETER_VALUES_SET) {
+        attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
+      } else if (!onlyKnownProperties) {
         const typed: TypedPropertyValue = { type: PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel', value: typedScalar(value) };
         attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
       }

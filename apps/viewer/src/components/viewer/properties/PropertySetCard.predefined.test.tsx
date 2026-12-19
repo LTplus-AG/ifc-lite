@@ -44,6 +44,15 @@ describe('PropertySetCard with a predefined set (#12375)', () => {
     assert.equal(lock.getAttribute('aria-hidden'), 'true', 'lock icon is decorative');
   });
 
+  it('shows the values of a parametric object read-only too, with its own reason (ifcx-param#34)', () => {
+    const host = card({ name: 'IfcxParam_Values' });
+    assert.ok(host.textContent?.includes('0.1'), 'the value is shown');
+    assert.equal(host.querySelector('button[aria-label^="LiningDepth"]') === null, true, 'no value editor');
+    const trigger = host.querySelector('button[aria-expanded]');
+    assert.match(trigger?.getAttribute('title') ?? '', /parametric object/);
+    assert.ok(host.querySelector('svg.lucide-lock'), 'a lock marks the set read-only');
+  });
+
   it('control: the same rows in an ordinary set are editable', () => {
     const host = card({ name: 'Pset_DoorCommon' });
     assert.ok(host.querySelector('button[aria-label^="LiningDepth"]'), 'value editor present');

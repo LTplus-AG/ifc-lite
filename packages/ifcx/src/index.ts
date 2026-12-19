@@ -32,6 +32,7 @@ export { IFCX_VERSION } from '@ifc-lite/data';
 
 export { detectFormat } from './detect-format.js';
 export * from './types.js';
+export { EXPORTED_VALUES_PREFIX } from './param/parameter-values.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';
 export { applyTombstones, isTombstoned } from './tombstones.js';

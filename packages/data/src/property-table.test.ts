@@ -15,6 +15,23 @@ import {
 import { PropertyValueType, QuantityType } from './types.js';
 
 describe('PropertyTable round-trip', () => {
+  it('carries a measure type per row across columns transport, and no column when no row has one', () => {
+    const strings = new StringTable();
+    const row = { entityId: 1, psetName: 'P', psetGlobalId: '', propType: PropertyValueType.Real };
+    const measured = new PropertyTableBuilder(strings);
+    measured.add({ ...row, propName: 'width', value: 0.6, dataType: 'IFCLENGTHMEASURE' });
+    measured.add({ ...row, propName: 'ratio', value: 2 });
+    const live = propertyTableFromColumns(structuredClone(propertyTableToColumns(measured.build())), StringTable.fromArray(strings.getAll()));
+    expect(live.getForEntity(1)[0].properties).toEqual([
+      { name: 'width', type: PropertyValueType.Real, value: 0.6, dataType: 'IFCLENGTHMEASURE' },
+      { name: 'ratio', type: PropertyValueType.Real, value: 2 },
+    ]);
+
+    const plain = new PropertyTableBuilder(strings);
+    plain.add({ ...row, propName: 'ratio', value: 2 });
+    expect('dataType' in propertyTableToColumns(plain.build())).toBe(false);
+  });
+
   it('preserves getForEntity / getPropertyValue across columns transport', () => {
     const strings = new StringTable();
     const builder = new PropertyTableBuilder(strings);

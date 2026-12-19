@@ -21,7 +21,7 @@ import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } fr
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
-import { materialAssociations, typeAssociations } from './definitions.js';
+import { materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
 import {
   StringTable,
   RelationshipGraphBuilder,
@@ -159,6 +159,7 @@ function buildRelationships(
 ): RelationshipGraph {
   const builder = new RelationshipGraphBuilder();
   let relId = 1;
+  const types = typeDefinitions(composed);
 
   for (const node of composed.values()) {
     const parentId = pathToId.get(node.path);
@@ -166,7 +167,8 @@ function buildRelationships(
 
     for (const child of node.children.values()) {
       const childId = pathToId.get(child.path);
-      if (childId !== undefined) {
+      // No container holds a type, wherever the file lists its node.
+      if (childId !== undefined && !types.has(child.path)) {
         // Determine relationship type based on node types
         const relType = determineRelationshipType(node, child);
         builder.addEdge(parentId, childId, relType, relId++);

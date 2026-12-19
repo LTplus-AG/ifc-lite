@@ -16,6 +16,8 @@
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { formatHourOfDay, SUN_DAY_START, SUN_DAY_END } from '@/lib/sun-time-of-day';
 import { useTranslation } from '@/i18n';
 
@@ -45,24 +47,21 @@ export function SunTimeControls() {
           <div className="flex flex-col gap-0.5">
             <span className="flex justify-between text-xs uppercase tracking-wider text-muted-foreground">
               <span>{t('viewportLighting.sunTimeControls.sunTimeLabel')}</span>
-              <button
-                type="button"
+              <PlainButton
                 onClick={() => setTime(13)}
                 title={t('viewportLighting.sunTimeControls.resetTitle')}
-                className={cn('tabular-nums transition-colors', Math.abs(time - 13) > 1e-3 && 'text-foreground hover:text-primary')}
+                className={cn('tabular-nums', Math.abs(time - 13) > 1e-3 && 'text-foreground hover:text-primary')}
               >
                 {formatHourOfDay(time)}
-              </button>
+              </PlainButton>
             </span>
-            <input
-              type="range"
+            <RangeInput
               aria-label={t('viewportLighting.sunTimeControls.sunTimeLabel')}
               min={SUN_DAY_START}
               max={SUN_DAY_END}
               step={0.25}
               value={time}
               onChange={(e) => setTime(Number(e.target.value))}
-              className="w-full accent-primary"
             />
           </div>
           {solarActive && (

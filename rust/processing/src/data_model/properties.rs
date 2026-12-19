@@ -336,12 +336,14 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
 }
 
 /// An enumerated / list value: the members joined, or the `null` kind when
-/// the slot is absent, empty or holds only nulls -- the WASM
-/// `values.join(', ') || null` (`property-value-parser.ts`). A `string` kind
-/// with an empty value would read as a present empty-string property.
+/// the join is empty (the slot is absent, empty, holds only nulls, or only
+/// empty strings) -- the WASM `values.join(', ') || null`
+/// (`property-value-parser.ts`), which keeps its candidates either way. A
+/// `string` kind with an empty value would read as a present empty-string
+/// property.
 fn members_value(vals: Option<&ifc_lite_core::AttributeValue>) -> (String, String, Option<String>, Option<Vec<String>>) {
-    match member_list(vals) {
-        Some(members) => (members.join(", "), "string".into(), shared_member_type(vals), Some(members)),
-        None => (String::new(), "null".into(), shared_member_type(vals), None),
-    }
+    let members = member_list(vals);
+    let joined = members.as_ref().map(|m| m.join(", ")).unwrap_or_default();
+    let kind = if joined.is_empty() { "null" } else { "string" };
+    (joined, kind.into(), shared_member_type(vals), members)
 }

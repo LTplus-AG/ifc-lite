@@ -560,6 +560,23 @@ fn b212_a_long_reference_chain_reaches_its_system_and_a_cycle_ends() {
     );
 }
 
+/// The walk follows `ReferencedSource` through classification references
+/// only. A link to another class ends it with no system, as
+/// `walkClassificationChain` does; it used to read that record's slot 3 as a
+/// `ReferencedSource` too, so a property's `Unit` reference led on to a
+/// classification and reported its name.
+#[test]
+fn b212_the_walk_does_not_follow_slot_3_of_a_non_reference() {
+    let dm = association_model(
+        "IFC4",
+        "#5=IFCCLASSIFICATION($,$,$,'Wrong System',$,$,$);\n\
+         #40=IFCPROPERTYSINGLEVALUE('P',$,$,#5);\n\
+         #41=IFCCLASSIFICATIONREFERENCE($,'Via',$,#40,$,$);\n\
+         #10=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21201',$,$,$,(#1),#41);",
+    );
+    assert_eq!(classification_fields(&dm), [(None, s("Via"), None, None)]);
+}
+
 fn document_fields(dm: &DataModel) -> Vec<Fields> {
     dm.documents
         .iter()

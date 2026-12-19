@@ -110,12 +110,9 @@ pub(super) fn extract_classifications(
                 let Some(class_id) = rel.get_ref(slot::IfcRelAssociatesClassification::RELATING_CLASSIFICATION.index()) else {
                     return Vec::new();
                 };
-                // A job at a shadowed span (a duplicate id, #7682) reads
-                // through its own fresh decoder, so it must not share the
-                // split's memo either.
-                let canonical = entity_index.get(&job.id).is_some_and(|&(start, _)| start == job.start);
-                let mut own = SystemMemo::new();
-                let memo = if canonical { memo } else { &mut own };
+                // The memo is keyed by `decode_by_id` results, which resolve
+                // every id to its canonical (last) record on any decoder
+                // (#13980), so a job at a shadowed span shares it safely.
                 let (identification, name, location, system_name) =
                     resolve_classification(decoder, memo, class_id);
 

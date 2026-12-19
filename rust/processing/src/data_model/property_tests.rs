@@ -186,7 +186,8 @@ fn an_empty_enumerated_or_list_value_is_the_null_kind() {
          #22=IFCPROPERTYLISTVALUE('ListNulls',$,($,$),$);\n\
          #23=IFCPROPERTYLISTVALUE('ListAbsent',$,$,$);\n\
          #24=IFCPROPERTYLISTVALUE('ListFull',$,(IFCLABEL('a')),$);\n\
-         #30=IFCPROPERTYSET('Pset0000000000000000B212',$,'Pset_Empty',$,(#20,#21,#22,#23,#24));",
+         #25=IFCPROPERTYENUMERATEDVALUE('EnumBlank',$,(IFCLABEL('')),$);\n\
+         #30=IFCPROPERTYSET('Pset0000000000000000B212',$,'Pset_Empty',$,(#20,#21,#22,#23,#24,#25));",
     );
     let dm = extract_data_model(&ifc);
     let kinds: Vec<_> = dm.property_sets[0]
@@ -202,6 +203,8 @@ fn an_empty_enumerated_or_list_value_is_the_null_kind() {
             ("ListNulls", "", "null", false),
             ("ListAbsent", "", "null", false),
             ("ListFull", "a", "string", true),
+            // `[''].join(', ') || null`: null, with its one candidate kept.
+            ("EnumBlank", "", "null", true),
         ]
     );
 }

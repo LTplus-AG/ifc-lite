@@ -8,7 +8,5 @@
 # data_model sites migrate inside C2 and C6, the rest in the R PRs.
 5 rust/geometry/src/processors/swept/disk.rs
 3 rust/geometry/src/processors/swept/surface_curve.rs
-2 rust/geometry/src/router/instancing.rs
-3 rust/geometry/src/router/mapped_item.rs
 7 rust/geometry/src/router/voids/probe.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

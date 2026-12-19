@@ -72,6 +72,11 @@ import {
 import type { CutPolygon2D, DrawingLine2D, LineOverlayChannel, LineOverlayOptions } from './section-2d-overlay.js';
 import type { SymbolicFillInput, SymbolicTextInput } from './symbolic-overlay-pipelines.js';
 import { RendererOverlays } from './renderer-overlays.js';
+import {
+    activateRendererRasterPipeline, applyRendererRasterResolveOptions, createDefaultLivePipeline,
+    createDefaultPickingDepthProbe, hasRendererActiveClipping, pickRendererAt, pickRendererRect,
+    probeRendererSurface, setRendererLiveRendering,
+} from './renderer-live-hdr-and-picking.js';
 import { resolveSectionPlaneFrame } from './render-section-plane.js';
 import type { Intersection } from './raycaster.js';
 import type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from './snap-detector.js';
@@ -1212,76 +1217,47 @@ export class Renderer {
      */
     getFrameStats(): FrameStats | null { return this._lastFrameStats; }
     setRasterResolveOptions(options: RasterResolveOptions): void {
-        for (const key of ['temporalAA', 'reflections'] as const) if (options[key] !== undefined) this.rasterResolveOptions[key] = options[key];
-        if (options.toneMapping !== undefined) this.rasterResolveOptions.toneMapping = options.toneMapping;
-        if (options.exposureEv !== undefined) this.rasterResolveOptions.exposureEv = options.exposureEv;
-        this.rasterResolve?.setOptions(options);
-        if (this.rasterResolve) this.requestRender();
+        applyRendererRasterResolveOptions(this.rasterResolveOptions, () => this.rasterResolve, options, () => this.requestRender());
     }
     /**
      * Temporarily render IFC in HDR on an SDR viewport. Keep the scene, device,
      * camera and SDR-only overlays alive. Last request wins during shader warmup.
      */
-    async setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
-        const ticket = ++this.liveTicket;
-        if (this.rasterHdr || !this.isReady() || !this.pipeline) return false;
-        if (!enabled) {
-            if (this.parkedPipeline) {
-                const live = this.pipeline;
-                this.activateRasterPipeline(this.parkedPipeline);
-                this.parkedPipeline = null;
-                live.destroy();
-                this.rasterResolve?.destroy();
-                this.rasterResolve = null;
-                this.notifyLiveExit();
-            }
-            return true;
-        }
-        if (this.parkedPipeline) {
-            if (onExit) this.liveExit = onExit;
-            return true;
-        }
-        const original = this.pipeline;
-        const valid = () => ticket === this.liveTicket && this.isReady() && original === this.pipeline
-            && !this.externalTileLayer && !this.gaussianLayer.getBounds() && this.getPointCloudPointCount() === 0
-            && !this.referenceImages.hasImages();
-        if (!valid()) return false;
-        const { RasterResolve } = await loadRasterRuntime();
-        if (!valid()) return false;
-        const live = new RenderPipeline(this.device, 1, 1, 'rgba16float');
-        try {
-            // A quantized batch may be uploaded while either pipeline is parked.
-            if (!await live.ensureQuantizedPipelines() || !valid()) return false;
-            if (!await original.ensureQuantizedPipelines() || !valid()) return false;
-            const resolve = new RasterResolve(this.device.getDevice(), this.device.getFormat(), this.rasterResolveOptions);
-            this.parkedPipeline = original;
-            this.rasterResolve = resolve;
-            this.activateRasterPipeline(live);
-            original.resize(1, 1);
-            this.liveExit = onExit;
-            return true;
-        } finally {
-            if (this.pipeline !== live) live.destroy();
-        }
+    setLiveRendering(enabled: boolean, onExit?: () => void): Promise<boolean> {
+        return setRendererLiveRendering(this.liveRenderingHost(), enabled, onExit);
+    }
+
+    private liveRenderingHost() {
+        return {
+            canvas: this.canvas, drawStream: this.drawStream, shadowScratch: this.shadowScratch,
+            bumpLiveTicket: () => ++this.liveTicket, getLiveTicket: () => this.liveTicket,
+            isRasterHdr: () => this.rasterHdr, isReady: () => this.isReady(),
+            getPipeline: () => this.pipeline, setPipeline: (p: RenderPipeline) => { this.pipeline = p; },
+            getParkedPipeline: () => this.parkedPipeline, setParkedPipeline: (p: RenderPipeline | null) => { this.parkedPipeline = p; },
+            getRasterResolve: () => this.rasterResolve, setRasterResolve: (r: RasterResolve | null) => { this.rasterResolve = r; },
+            getRasterResolveOptions: () => this.rasterResolveOptions,
+            setLiveExit: (fn: (() => void) | undefined) => { this.liveExit = fn; },
+            notifyLiveExit: () => this.notifyLiveExit(),
+            getExternalTileLayer: () => this.externalTileLayer,
+            getGaussianBounds: () => this.gaussianLayer.getBounds(),
+            getPointCloudPointCount: () => this.getPointCloudPointCount(),
+            hasReferenceImages: () => this.referenceImages.hasImages(),
+            getDevice: () => this.device, loadRasterRuntime,
+            createLivePipeline: createDefaultLivePipeline,
+            activateRasterPipeline: (next: RenderPipeline) => this.activateRasterPipeline(next),
+            getOverlayTheme: () => this.overlayTheme,
+            getSkyPass: () => this.skyPass, clearSkyPass: () => { this.skyPass = null; },
+            isShadowsWired: () => this.shadowsWired, setShadowsWired: (w: boolean) => { this.shadowsWired = w; },
+            getShadowPass: () => this.shadowPass, clearShadowPass: () => { this.shadowPass = null; },
+            getPostPasses: () => this.postPasses, clearPostPasses: () => { this.postPasses = null; },
+            getDepthProbe: () => this.depthProbe, setDepthProbe: (p: FrameDepthProbe) => { this.depthProbe = p; },
+            createDepthProbe: createDefaultPickingDepthProbe,
+            requestRender: () => this.requestRender(),
+        };
     }
 
     private activateRasterPipeline(next: RenderPipeline): void {
-        next.resize(this.canvas.width || 1, this.canvas.height || 1);
-        next.selectionColorUniform.update(this.overlayTheme.selection);
-        this.drawStream.destroy();
-        this.skyPass?.destroy(); this.skyPass = null;
-        if (this.shadowsWired && this.pipeline) {
-            this.shadowScratch[17] = 0;
-            this.pipeline.updateShadowUniform(this.shadowScratch);
-            this.pipeline.setShadowDepthView(null);
-            this.shadowsWired = false;
-        }
-        this.shadowPass?.destroy(); this.shadowPass = null;
-        this.postPasses?.destroy(); this.postPasses = null;
-        this.depthProbe?.destroy();
-        this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), next);
-        this.pipeline = next;
-        this.requestRender();
+        activateRendererRasterPipeline(this.liveRenderingHost(), next);
     }
 
     /** Screen-sized render targets currently allocated, by owner (render-target-bytes.ts). */
@@ -1982,6 +1958,19 @@ export class Renderer {
         }
     }
 
+    /** Built once; every field reads the live Renderer, because recovery replaces the device and the layer can change mid-pick. */
+    private readonly _pickingHost = Renderer.createPickingHost(this);
+    private static createPickingHost(owner: Renderer) {
+        return {
+            pickPathAlive: () => owner.pickPathAlive(), activePickClip: () => owner.activePickClip(),
+            getExternalTileLayer: () => owner.externalTileLayer, getDepthProbe: () => owner.depthProbe,
+            get device() { return owner.device; }, get canvas() { return owner.canvas; }, get camera() { return owner.camera; },
+            get pickingManager() { return owner.pickingManager; },
+            pickWithExternalTileLayer, pickRectWithExternalTileLayer,
+            readCanvasCssSize: () => owner.canvasCssSize.read(),
+        };
+    }
+
     /**
      * Pick object at screen coordinates
      *
@@ -1990,15 +1979,13 @@ export class Renderer {
      *
      * Resolves null once the device is gone — see `pickPathAlive()`.
      */
-    async pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
-        if (!this.pickPathAlive()) return null;
-        if (this.externalTileLayer) { const layer = this.externalTileLayer; return pickWithExternalTileLayer(layer, this.device.getDevice(), this.canvas, this.camera, x, y, this.activePickClip(), options, () => this.pickingManager.pick(x, y, options, this.activePickClip()), () => this.externalTileLayer === layer); }
-        return this.pickingManager.pick(x, y, options, this.activePickClip());
+    pick(x: number, y: number, options?: PickOptions): Promise<PickResult | null> {
+        return pickRendererAt(this._pickingHost, x, y, options);
     }
 
     /** The nearest opaque surface the last frame drew under a CSS-px point, or null; renders nothing (#8769, `FrameDepthProbe.probe`). */
-    async probeSurface(x: number, y: number): Promise<{ x: number; y: number; z: number } | null> {
-        return this.pickPathAlive() && this.depthProbe ? this.depthProbe.probe(x, y, this.canvasCssSize.read()) : null;
+    probeSurface(x: number, y: number): Promise<{ x: number; y: number; z: number } | null> {
+        return probeRendererSurface(this._pickingHost, x, y);
     }
 
     /**
@@ -2042,16 +2029,14 @@ export class Renderer {
      *
      * Resolves an empty set once the device is gone — see `pickPathAlive()`.
      */
-    async pickRect(
+    pickRect(
         x0: number,
         y0: number,
         x1: number,
         y1: number,
         options?: PickOptions,
     ): Promise<Set<number>> {
-        if (!this.pickPathAlive()) return new Set();
-        if (this.externalTileLayer) { const layer = this.externalTileLayer; return pickRectWithExternalTileLayer(layer, this.device.getDevice(), this.canvas, this.camera, x0, y0, x1, y1, this.activePickClip(), options, (prePass) => this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip(), prePass), () => this.externalTileLayer === layer); }
-        return this.pickingManager.pickRect(x0, y0, x1, y1, options, this.activePickClip());
+        return pickRendererRect(this._pickingHost, x0, y0, x1, y1, options);
     }
 
     /** Bumped when the clip that picks mirror from the last rendered frame changes (#8886). */
@@ -2060,7 +2045,7 @@ export class Renderer {
     getPickGeometryRevision(): number { return this.scene.getPickGeometryRevision() + this.pickSources.revision(); }
     /** Whether the last rendered frame clipped surfaces (section, terrain or box). */
     hasActiveClipping(): boolean {
-        return this._activePickSection !== null || this._activePickExtraPlanes !== null || this._activePickClipBox !== null;
+        return hasRendererActiveClipping(this._activePickSection, this._activePickExtraPlanes, this._activePickClipBox);
     }
 
     /** Exact visible-surface raycast in CSS canvas coordinates. */

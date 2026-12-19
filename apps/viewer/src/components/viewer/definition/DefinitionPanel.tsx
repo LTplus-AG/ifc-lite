@@ -20,8 +20,8 @@ import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { createDefinitionChecker } from '@/lib/param-definition/check-client';
-import { DEFINITION_BYTE_LIMIT, type DefinitionMessage } from '@/lib/param-definition/check';
-import { isDefinitionDirty, markDefinitionSaved, openDefinition, setDefinitionText, useDefinitionSession } from '@/lib/param-definition/session';
+import { DEFINITION_BYTE_LIMIT, exceedsDefinitionLimit, type DefinitionMessage } from '@/lib/param-definition/check';
+import { isDefinitionDirty, markDefinitionSaved, openDefinition, requestDefinition, setDefinitionText, useDefinitionSession } from '@/lib/param-definition/session';
 import { CodeEditor } from '../CodeEditor';
 import { definitionLanguage } from './definition-language';
 import { DefinitionMessages, messageText } from './DefinitionMessages';
@@ -35,31 +35,36 @@ export function DefinitionPanel() {
   const dirty = useDefinitionSession(isDefinitionDirty);
   const input = useRef<HTMLInputElement>(null);
   const view = useRef<EditorView | null>(null);
-  const requests = useRef(0);
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  async function replaceWith(nextName: string, text: string, documents: string[] = []) {
+  // A closed panel opens nothing: the document outlives it, and so would a slow read.
+  useEffect(() => () => { requestDefinition(); }, []);
+
+  async function replaceWith(isNewest: () => boolean, nextName: string, text: string, documents: string[] = []) {
+    if (exceedsDefinitionLimit(text)) return setRefusal(t('paramDefinition.fileTooLarge', { name: nextName }));
     const open = useDefinitionSession.getState();
     if (isDefinitionDirty(open)) {
       const description = t('paramDefinition.replace.description', { name: open.name ?? '' });
       if (!await confirmDialog({ description, confirmLabel: t('paramDefinition.replace.confirm'), destructive: true })) return;
+      if (!isNewest()) return;
     }
     setRefusal(null);
     openDefinition(nextName, text, documents);
   }
 
   async function openFile(file: File) {
-    const request = ++requests.current;
+    const isNewest = requestDefinition();
     if (file.size > DEFINITION_BYTE_LIMIT) return setRefusal(t('paramDefinition.fileTooLarge', { name: file.name }));
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
     } catch {
       // swallow-ok: the person is told; there is nothing else to do with bytes that are not text
-      return setRefusal(t('paramDefinition.unreadable', { name: file.name }));
+      if (isNewest()) setRefusal(t('paramDefinition.unreadable', { name: file.name }));
+      return;
     }
     // A file chosen later wins, whichever is read first.
-    if (request === requests.current) await replaceWith(file.name, text);
+    if (isNewest()) await replaceWith(isNewest, file.name, text);
   }
 
   function save() {
@@ -81,7 +86,7 @@ export function DefinitionPanel() {
   }
 
   const openButton = <Button size="sm" variant="outline" onClick={() => input.current?.click()}>{t('paramDefinition.open')}</Button>;
-  const modelMenu = <EmbeddedDefinitionsMenu onOpen={(...next) => void replaceWith(...next)} />;
+  const modelMenu = <EmbeddedDefinitionsMenu onOpen={(...next) => void replaceWith(requestDefinition(), ...next)} />;
 
   return (
     <div className="flex h-full flex-col">

@@ -32,7 +32,8 @@ beforeEach(async () => {
   registerEnglish(paramDefinitionEn);
 });
 
-afterEach(() => { cleanup(); useDefinitionSession?.setState(useDefinitionSession.getInitialState(), true); });
+const original = useViewerStore.getState();
+afterEach(() => { cleanup(); useViewerStore.setState(original); useDefinitionSession?.setState(useDefinitionSession.getInitialState(), true); });
 
 /** Stands in for both workers: answers a check with one error, and a model read with its definitions. */
 class FakeWorker {
@@ -151,27 +152,69 @@ describe('definition panel (LTplus-AG/ifcx-param#34)', () => {
     assert.equal(ui.querySelector('output')?.textContent, 'Checking…');
   });
 
+  /** Opens "Copy from model" on a model with these definitions and picks the one called `label`. */
+  async function copyFromModel(ui: HTMLElement, definitions: string[], label: string) {
+    const data = definitions.map((definition, i) => ({ path: `node ${i}`, attributes: { 'ifcxparam::definition': definition } }));
+    const buffer = new TextEncoder().encode(JSON.stringify({ data })).buffer;
+    act(() => useViewerStore.setState({ ifcDataStore: { schemaVersion: 'IFC5', _federatedBuffers: [{ buffer, name: 'a.ifcx' }] } as never }));
+    const trigger = button(ui, 'Copy from model');
+    act(() => { trigger.focus(); });
+    press(trigger, 'Enter');
+    await waitFor(() => document.querySelectorAll('[role="menuitem"]').length === definitions.length, 'the definitions');
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === label);
+    assert.ok(item);
+    click(item);
+  }
+
+  /** A file whose bytes arrive when `finish` is called. */
+  function slowFile(name: string) {
+    let finish: () => void = () => assert.fail('not read');
+    const file = new File([''], name);
+    Object.defineProperty(file, 'arrayBuffer', { value: () => new Promise((resolve) => {
+      finish = () => resolve(new TextEncoder().encode('"slow"').buffer);
+    }) });
+    return { file, finish: async () => { finish(); await advance(20); } };
+  }
+
   it('checks a copy from the model with the other definitions there, so its pins resolve', async () => {
-    const entry = (id: string) => ({ path: id, attributes: { 'ifcxparam::definition': JSON.stringify({ id, version: '1' }) } });
-    const buffer = new TextEncoder().encode(JSON.stringify({ data: [entry('first'), entry('second')] })).buffer;
-    const before = useViewerStore.getState().ifcDataStore;
-    useViewerStore.setState({ ifcDataStore: { schemaVersion: 'IFC5', _federatedBuffers: [{ buffer, name: 'a.ifcx' }] } as never });
-    try {
-      const ui = mount();
-      const trigger = button(ui, 'Copy from model');
-      act(() => { trigger.focus(); });
-      press(trigger, 'Enter');
-      await waitFor(() => document.querySelectorAll('[role="menuitem"]').length === 2, 'both definitions');
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === 'first 1');
-      assert.ok(item);
-      click(item);
-      await waitFor(() => FakeWorker.checks.length > 0, 'the check');
-      const { text, documents } = FakeWorker.checks[0];
-      assert.equal(JSON.parse(text).id, 'first');
-      assert.deepEqual(documents.map((document) => JSON.parse(document).id), ['second']);
-    } finally {
-      act(() => useViewerStore.setState({ ifcDataStore: before }));
-    }
+    await copyFromModel(mount(), ['{"id":"first"}', '{"id":"second"}'], 'first');
+    await waitFor(() => FakeWorker.checks.length > 0, 'the check');
+    const { text, documents } = FakeWorker.checks[0];
+    assert.equal(JSON.parse(text).id, 'first');
+    assert.deepEqual(documents, ['{"id":"second"}']);
+  });
+
+  it('refuses a copy from the model over the size limit, and says so', async () => {
+    const ui = mount();
+    await copyFromModel(ui, [`{"id":"big","x":"${'x'.repeat(DEFINITION_BYTE_LIMIT)}"}`], 'big');
+    assert.match(ui.querySelector('[role="alert"]')?.textContent ?? '', /big\.json was not opened: it is larger than 4 MiB/);
+    assert.equal(useDefinitionSession.getState().name, null);
+  });
+
+  it('drops a file read that a copy from the model overtook', async () => {
+    const ui = mount();
+    const slow = slowFile('slow.json');
+    choose(ui, slow.file);
+    await copyFromModel(ui, ['{"id":"copy"}'], 'copy');
+    await waitFor(() => useDefinitionSession.getState().name === 'copy.json', 'the copy');
+    await slow.finish();
+    assert.equal(useDefinitionSession.getState().name, 'copy.json');
+  });
+
+  it('drops a file read when the panel closes, also once it is open again', async () => {
+    const slow = slowFile('slow.json');
+    choose(mount(), slow.file);
+    cleanup();
+    await slow.finish();
+    assert.equal(useDefinitionSession.getState().name, null);
+
+    const late = slowFile('late.json');
+    choose(mount(), late.file);
+    cleanup();
+    choose(mount(), new File(['"new"'], 'new.json'));
+    await waitFor(() => useDefinitionSession.getState().name === 'new.json', 'the newer file');
+    await late.finish();
+    assert.equal(useDefinitionSession.getState().name, 'new.json');
   });
 
   it('no longer calls the text unsaved once it is saved', () => {
@@ -186,14 +229,11 @@ describe('definition panel (LTplus-AG/ifcx-param#34)', () => {
 
   it('keeps the file chosen last when an earlier one is read after it', async () => {
     const ui = mount();
-    let finish: (bytes: ArrayBuffer) => void = () => assert.fail('not read');
-    const slow = new File(['"slow"'], 'slow.json');
-    Object.defineProperty(slow, 'arrayBuffer', { value: () => new Promise((resolve) => { finish = resolve; }) });
-    choose(ui, slow);
+    const slow = slowFile('slow.json');
+    choose(ui, slow.file);
     choose(ui, new File(['"fast"'], 'fast.json'));
     await waitFor(() => useDefinitionSession.getState().name === 'fast.json', 'the second file');
-    finish(new TextEncoder().encode('"slow"').buffer as ArrayBuffer);
-    await advance(20);
+    await slow.finish();
     assert.equal(useDefinitionSession.getState().name, 'fast.json');
   });
 

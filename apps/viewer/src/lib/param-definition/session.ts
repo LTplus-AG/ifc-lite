@@ -16,6 +16,8 @@ export type DefinitionStatus = 'checking' | 'checked' | 'tooLarge' | 'failed';
 export interface DefinitionSession {
   /** A new one for every document opened, so the editor starts a fresh undo history. */
   openId: number;
+  /** Counts every request to replace the document, so a slower, older one can tell that it lost. */
+  request: number;
   /** File name to save under; null when nothing is open. */
   name: string | null;
   text: string;
@@ -28,15 +30,25 @@ export interface DefinitionSession {
 }
 
 const EMPTY: DefinitionSession = {
-  openId: 0, name: null, text: '', savedText: '', documents: [], status: 'checking', check: null, failure: null,
+  openId: 0, request: 0, name: null, text: '', savedText: '', documents: [], status: 'checking', check: null, failure: null,
 };
 
 export const useDefinitionSession = create<DefinitionSession>(() => EMPTY);
 
+/**
+ * Starts replacing the document, which ends every earlier attempt. The result
+ * says whether this one is still the newest; ask it after each wait.
+ */
+export function requestDefinition(): () => boolean {
+  const request = useDefinitionSession.getState().request + 1;
+  useDefinitionSession.setState({ request });
+  return () => useDefinitionSession.getState().request === request;
+}
+
 export function openDefinition(name: string, text: string, documents: readonly string[] = []): void {
   // The editor holds `\n` only; keeping the file's own breaks would read as an unsaved edit.
   const normal = text.replace(/\r\n?/g, '\n');
-  useDefinitionSession.setState(({ openId }) => ({ ...EMPTY, openId: openId + 1, name, text: normal, savedText: normal, documents }));
+  useDefinitionSession.setState(({ openId, request }) => ({ ...EMPTY, openId: openId + 1, request, name, text: normal, savedText: normal, documents }));
 }
 
 /** An edit. The last check no longer describes the text, so the status says so before the next one starts. */

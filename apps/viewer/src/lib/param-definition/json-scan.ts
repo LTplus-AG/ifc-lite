@@ -25,7 +25,7 @@ export interface JsonProblem { code: JsonProblemCode; from: number; to: number }
 export type JsonScan = { ok: true; root: JsonNode } | { ok: false; problem: JsonProblem };
 
 /** The evaluator's `limitJsonDepth`; it also bounds the recursion here. */
-const MAX_DEPTH = 600;
+export const MAX_DEPTH = 600;
 
 class ScanError extends Error {
   constructor(readonly problem: JsonProblem) { super(problem.code); }

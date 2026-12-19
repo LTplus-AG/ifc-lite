@@ -49,4 +49,36 @@ describe('definitions embedded in an IFCX file (LTplus-AG/ifcx-param#34)', () =>
     assert.equal(editableCopy(broken), '{broken');
     assert.deepEqual(pinnedDocuments(all, good), []);
   });
+
+  const copyOf = (canonical: string) => editableCopy({ label: 'x', canonical });
+
+  it('indents a copy and keeps every token as written', () => {
+    assert.equal(copyOf('{"id":1,"id":2,"value":9007199254740993,"e":1.0E+2,"s":"\\u0041 {,:\\"","none":{},"list":[ ],"a":[1,[true]]}'), String.raw`{
+  "id": 1,
+  "id": 2,
+  "value": 9007199254740993,
+  "e": 1.0E+2,
+  "s": "\u0041 {,:\"",
+  "none": {},
+  "list": [],
+  "a": [
+    1,
+    [
+      true
+    ]
+  ]
+}
+`);
+  });
+
+  it('leaves text nested past the evaluator limit as it is, for the check to report', () => {
+    const text = '['.repeat(8000) + ']'.repeat(8000);
+    assert.equal(copyOf(text), text);
+    assert.equal(checkDefinition(evaluator, copyOf(text)).messages[0].problem, 'depth');
+  });
+
+  it('does not let indentation take a copy past the size limit', () => {
+    const text = `${'['.repeat(500)}${'1,'.repeat(20_000)}1${']'.repeat(500)}`;
+    assert.equal(copyOf(text), text);
+  });
 });

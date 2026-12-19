@@ -177,7 +177,10 @@ impl GeometryRouter {
         // another (a tripped intersection), and whether a twin trips can
         // itself depend on scheduling (a cache hit spends no budget, a miss
         // does), so a per-item claim there would make totals depend on order
-        // and thread count.
+        // and thread count. Known limit (#14192): a claim can be won by an
+        // attempt whose records are later discarded, so an item instance
+        // shared with a product that meshes nothing still counts 0 or 1 by
+        // schedule.
         //
         // Fixes ONLY the double-count half of #4083: two racing MISSES each
         // computing (and each initially recording) the same tear now collapse

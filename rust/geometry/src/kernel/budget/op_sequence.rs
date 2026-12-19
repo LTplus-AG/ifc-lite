@@ -28,7 +28,7 @@ pub(super) fn bump() {
 /// The current thread's (or execution poll's) consultation count. Only
 /// equality between two reads is meaningful.
 #[inline]
-pub fn op_sequence() -> u64 {
+pub(crate) fn op_sequence() -> u64 {
     SEQUENCE.with(Cell::get)
 }
 

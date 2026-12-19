@@ -7,8 +7,10 @@
 //! order, or which element's CSG budget happened to trip.
 //!
 //! `publish_item_cache` claims each new diagnostic in the shared cache's
-//! `diagnostic_claimed` set, per item for a result that is empty in an
-//! untripped element, and by content alone otherwise:
+//! `diagnostic_claimed` set, per item for an EMPTY result that is
+//! budget-independent (the CSG budget's `op_sequence` unchanged since
+//! admission: no budget-governed boolean ran and nothing asked whether the
+//! budget had tripped), and by content alone otherwise:
 //!
 //!  * A NON-EMPTY failing result (a torn union) is cached. Run in sequence,
 //!    the second twin HITS and records nothing: total 1. Raced, both miss;
@@ -19,7 +21,7 @@
 //!    intersection), but the trip is that element's state, not the
 //!    content's, so its claim stays the content claim. Claimed per item, the
 //!    total became 1 or 2 by element order.
-//!  * An EMPTY failing result in an untripped element (an unsupported first
+//!  * A budget-independent EMPTY failing result (an unsupported first
 //!    operand) is never cached.
 //!    Each twin misses and records, in sequence or raced: total 2. Claimed by
 //!    content alone, the second twin's record was retracted. Re-runs of the

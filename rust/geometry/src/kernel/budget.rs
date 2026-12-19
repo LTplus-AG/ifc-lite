@@ -46,7 +46,7 @@ pub(crate) use test_profile::TestProfile;
 #[path = "budget_state.rs"]
 mod state;
 mod op_sequence;
-pub use op_sequence::op_sequence;
+pub(crate) use op_sequence::op_sequence;
 mod effective;
 pub use effective::{effective_element_cap, effective_op_cap};
 pub use state::ElementState;
@@ -382,6 +382,7 @@ pub fn element_count() -> u64 {
 pub(crate) fn snapshot_counters() -> (u64, u64, incidence_work::Snapshot) {
     (COUNT.with(|c| c.get()), ELEM_COUNT.with(|c| c.get()), incidence_work::snapshot())
 }
+// Leaves `op_sequence` advanced on purpose: it only ever reads as "budget-dependent", never falsely independent (#14149).
 pub(crate) fn restore_counters((op, elem, incidence): (u64, u64, incidence_work::Snapshot)) {
     incidence_work::restore(incidence);
     COUNT.with(|c| c.set(op));

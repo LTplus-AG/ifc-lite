@@ -65,6 +65,8 @@ struct Interpreter {
     paths: Vec<PreparedPdfVectorPath>,
     report: ReportBuilder,
     dash_closure: Option<PdfDashClosure>,
+    /// Work shared by every dash seam check on the page (#14048).
+    seam_budget: std::cell::Cell<u64>,
 }
 
 fn dash_closure(version: Option<&str>) -> Option<PdfDashClosure> {
@@ -111,6 +113,7 @@ pub(super) fn run(
         paths: Vec::new(),
         report: ReportBuilder::default(),
         dash_closure: dash_closure(page.pdf_format_version.as_deref()),
+        seam_budget: std::cell::Cell::new(super::limits::PAGE_WORK_BUDGET),
     };
     let mut previous = None;
     for entry in &page.operations {
@@ -259,11 +262,18 @@ impl Interpreter {
             Some("dashVersion".into())
         } else if !s.dash_lengths.is_empty()
             && self.dash_closure.is_some_and(|closure| {
-                let coincident_caps = match closure {
-                    PdfDashClosure::Capped => super::dashes::has_capped_loop,
-                    PdfDashClosure::Joined => super::dashes::has_joined_seam_loop,
-                };
-                coincident_caps(commands, close_last, &s.dash_lengths, s.dash_phase)
+                let mut budget = self.seam_budget.get();
+                let caps = super::dashes::has_coincident_caps(
+                    commands,
+                    close_last,
+                    &s.dash_lengths,
+                    s.dash_phase,
+                    closure == PdfDashClosure::Joined,
+                    s.line_cap == 1,
+                    &mut budget,
+                );
+                self.seam_budget.set(budget);
+                caps
             })
         {
             Some("dashTopology".into())

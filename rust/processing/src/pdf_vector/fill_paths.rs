@@ -34,8 +34,8 @@ fn finish(
             qualify_hulls(controls, remaining)?;
         }
         // A path that returns to its start before closing repeats that vertex.
-        // The ring closes implicitly, so the copy is only a zero-length edge.
-        if ring.len() > 3 && ring.first() == ring.last() {
+        // The ring closes implicitly, so each copy is only a zero-length edge.
+        while ring.len() > 3 && ring.first() == ring.last() {
             ring.pop();
         }
         result.rings.push(std::mem::take(ring));

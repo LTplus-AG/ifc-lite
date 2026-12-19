@@ -181,8 +181,8 @@ pub fn kind_label(kind: &str, count: u32) -> String {
         "pattern" => plural("pattern paint", "pattern paints"),
         "dash" => plural("dashed stroke", "dashed strokes"),
         "dashVersion" => plural(
-            "closed dashed stroke without a PDF version",
-            "closed dashed strokes without a PDF version",
+            "closed dashed stroke with a missing or unrecognized PDF version",
+            "closed dashed strokes with a missing or unrecognized PDF version",
         ),
         "dashTopology" => plural(
             "closed dashed stroke with coincident caps",

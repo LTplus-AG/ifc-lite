@@ -5,6 +5,11 @@
 //! the fidelity sentence names every omission kind, closed dashes whose ends
 //! meet on the seam are reported before planning, and the bottom paint is not
 //! charged for an occlusion union nothing reads.
+//!
+//! The seam cases share one rule: preparation runs the planner's own dash
+//! expansion and reports `dashTopology` when it leaves an open run whose
+//! capped ends meet to within rounding of the coordinates, so the verdict does
+//! not depend on phase rounding or coordinate magnitude.
 
 use ifc_lite_processing::appearance::{
     plan_pdf_fill_annotation, AnnotationPlaneFrame, PdfFillAnnotationRequest,
@@ -86,6 +91,29 @@ fn dashed_square(lengths: Vec<f64>) -> Vec<Op> {
     ]
 }
 
+/// A dashed stroke of `commands` under `prefix` (a transform, a cap, a fill).
+fn dashed(version: &str, prefix: Vec<Op>, lengths: Vec<f64>, phase: f64, commands: Vec<f64>) -> PdfVectorPage {
+    let mut ops = prefix;
+    ops.extend([
+        Op::LineWidth { width: 0.5 },
+        Op::Dash { lengths, phase },
+        Op::Path { paint: PdfVectorPaint::Stroke, commands },
+    ]);
+    page(Some(version), ops)
+}
+
+/// `square()` moved by `(d, d)`, drawn under a transform that moves it back.
+fn shifted_square(d: f64) -> (Op, Vec<f64>) {
+    let commands = square()
+        .chunks(3)
+        .flat_map(|c| match c {
+            [op, x, y] => vec![*op, x + d, y + d],
+            close => close.to_vec(),
+        })
+        .collect();
+    (Op::Transform { matrix: [1., 0., 0., 1., -d, -d] }, commands)
+}
+
 fn visible_kinds(prepared: &PreparedPdfVectorPage) -> Vec<&str> {
     prepared
         .fidelity
@@ -103,8 +131,11 @@ fn issue_14048_describe_spells_out_dash_version_and_dash_topology_omissions() {
     assert_eq!(visible_kinds(&unversioned), ["dashVersion"]);
     assert_eq!(
         unversioned.fidelity.describe(),
-        "partial conversion; omitted 1 closed dashed stroke without a PDF version",
+        "partial conversion; omitted 1 closed dashed stroke with a missing or unrecognized PDF version",
     );
+    // A version with no known dash closure reads the same, not "without".
+    let unknown = prepare_pdf_vector_page(&page(Some("2.1"), dashed_square(vec![4., 4.]))).unwrap();
+    assert_eq!(unknown.fidelity.describe(), unversioned.fidelity.describe());
     // PDF 1.x: one dash covers the whole perimeter, so its capped ends coincide.
     let capped = prepare_pdf_vector_page(&page(Some("1.7"), dashed_square(vec![100., 1.]))).unwrap();
     assert_eq!(visible_kinds(&capped), ["dashTopology"]);
@@ -146,10 +177,10 @@ fn issue_14048_seam_check_covers_the_expansion_snap_envelope_of_a_long_cycle() {
 
 #[test]
 fn issue_14048_pdf_2_dash_just_past_the_seam_stays_exact_and_plans() {
-    // The outer side of the seam band. These dashes run past the seam by more
-    // than expansion's snap envelope but less than twice it, so expansion
-    // joins them into one valid closed outline. A tolerance-only check called
-    // them `dashTopology` and lost pages that plan (review of #14202).
+    // These dashes run past the seam by more than expansion's snap envelope
+    // but less than twice it, so expansion joins them into one valid closed
+    // outline. A tolerance-only check called them `dashTopology` and lost
+    // pages that plan (review of #14202).
     for lengths in [vec![16.00000000000091, 4.], vec![16.000000029802322, 1e6]] {
         let past = page(Some("2.0"), dashed_square(lengths.clone()));
         let prepared = prepare_pdf_vector_page(&past).unwrap();
@@ -204,4 +235,84 @@ fn issue_14048_returning_to_the_start_before_close_adds_no_ring_vertex() {
     let returning = plan(returning);
     assert_eq!(returning.regions.len(), closed.regions.len());
     assert_eq!(returning.geometry_work, closed.geometry_work + 3);
+}
+
+#[test]
+fn issue_14048_seam_check_does_not_trust_phase_rounding() {
+    // Phase 0.3 over [0.1, 0.2, ...] lands a few ulps short of the 16 dash,
+    // in an infinitesimal gap. The 16 dash then covers the ring from [1, 1]
+    // back to [1, 1]. A check that returned early for a phase in a gap called
+    // this page exact, and planning refused it.
+    let rounded = dashed("2.0", vec![], vec![0.1, 0.2, 16., 4.], 0.3, square());
+    assert_eq!(visible_kinds(&prepare_pdf_vector_page(&rounded).unwrap()), ["dashTopology"]);
+    // A tiny negative phase wraps to the full cycle the same way. At 17 the
+    // run's ends are the same point; at 1 they are a few ulps apart.
+    for d in [16., 0.] {
+        let (transform, commands) = shifted_square(d);
+        let wrapped = dashed("2.0", vec![transform], vec![16., 0.2], -1e-20, commands);
+        let prepared = prepare_pdf_vector_page(&wrapped).unwrap();
+        assert_eq!(visible_kinds(&prepared), ["dashTopology"], "shift {d}");
+    }
+}
+
+#[test]
+fn issue_14048_seam_check_compares_run_ends_at_their_coordinate_magnitude() {
+    // At 1e8 a 1e-9 shortfall is far below one ulp: the run's ends are the
+    // same point, although the dash is 1e-9 short in length terms. A
+    // tolerance scaled only by the perimeter missed that under both closures.
+    let (transform, commands) = shifted_square(1e8);
+    for version in ["1.7", "2.0"] {
+        let far = dashed(version, vec![transform.clone()], vec![15.999999999, 4.], 0., commands.clone());
+        let prepared = prepare_pdf_vector_page(&far).unwrap();
+        assert_eq!(visible_kinds(&prepared), ["dashTopology"], "PDF {version}");
+    }
+}
+
+#[test]
+fn issue_14048_round_capped_degenerate_closed_dash_is_reported_not_dropped() {
+    // PDF 32000 8.5.3.2 paints `7 7 m 7 7 l h S` as a dot under round caps.
+    // Expansion has no run for it, so PDF 2.0 dropped the dot silently.
+    let dot = |cap: u8, version: &str| {
+        let fill = Op::Path { paint: PdfVectorPaint::Fill, commands: square() };
+        let page = dashed(version, vec![fill, Op::LineCap { cap }], vec![16., 4.], 0., vec![0., 7., 7., 1., 7., 7., 4.]);
+        prepare_pdf_vector_page(&page).unwrap()
+    };
+    for version in ["1.7", "2.0"] {
+        assert_eq!(visible_kinds(&dot(1, version)), ["dashTopology"], "PDF {version}");
+    }
+    // Butt caps paint nothing there, so PDF 2.0 stays exact.
+    assert!(dot(0, "2.0").fidelity.exact);
+}
+
+#[test]
+fn issue_14048_expansion_refusals_keep_their_own_error() {
+    // The repeated vertex is a zero-length segment. Expansion refuses that
+    // itself, and the planner reports it as such; it is not a seam with
+    // coincident caps, so the page must not drop the stroke as one.
+    let commands = vec![0., 1., 1., 1., 5., 1., 1., 5., 1., 1., 5., 5., 1., 1., 5., 4.];
+    let ops = vec![
+        Op::LineWidth { width: 0.5 },
+        Op::Dash { lengths: vec![16.00004, 1e9], phase: 0. },
+        Op::Path { paint: PdfVectorPaint::FillStroke, commands },
+    ];
+    let degenerate = page(Some("2.0"), ops);
+    let prepared = prepare_pdf_vector_page(&degenerate).unwrap();
+    assert!(prepared.fidelity.exact, "{:?}", prepared.fidelity.summary);
+    let error = plan_pdf_fill_annotation(IFC.as_bytes(), &request(degenerate)).unwrap_err();
+    assert!(error.contains("zero-length segment"), "{error}");
+}
+
+#[test]
+fn issue_14048_every_repeated_start_vertex_is_dropped() {
+    let plan = |commands: Vec<f64>| {
+        let fill = page(Some("2.0"), vec![Op::Path { paint: PdfVectorPaint::Fill, commands }]);
+        plan_pdf_fill_annotation(IFC.as_bytes(), &request(fill)).unwrap()
+    };
+    let closed = plan(square());
+    let mut twice = square();
+    twice.splice(12..12, [1., 1., 1., 1., 1., 1.]);
+    let twice = plan(twice);
+    assert_eq!(twice.regions.len(), closed.regions.len());
+    // Only the six extra command words are charged at intake.
+    assert_eq!(twice.geometry_work, closed.geometry_work + 6);
 }

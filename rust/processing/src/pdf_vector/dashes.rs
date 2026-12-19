@@ -29,10 +29,18 @@ pub(super) fn supported(commands: &[f64], _close_last: bool, pattern: &[f64]) ->
     true
 }
 
+/// The effective even pattern: PDF repeats an odd dash array once.
+fn even(pattern: &[f64]) -> Vec<f64> {
+    let mut effective = pattern.to_vec();
+    if effective.len() % 2 == 1 {
+        effective.extend_from_slice(pattern);
+    }
+    effective
+}
+
 /// Pattern index and its remaining length at the start of a subpath. Phase is
 /// normalized over the cycle of `pattern`, which callers pass already in its
-/// effective even form. Both qualification and expansion use this one helper,
-/// so they always agree on where a subpath starts.
+/// effective even form.
 fn start(pattern: &[f64], phase: f64) -> (usize, f64) {
     let cycle: f64 = pattern.iter().sum();
     let mut offset = phase.rem_euclid(cycle);
@@ -42,6 +50,59 @@ fn start(pattern: &[f64], phase: f64) -> (usize, f64) {
         index = (index + 1) % pattern.len();
     }
     (index, pattern[index] - offset)
+}
+
+/// Length of the closed ring through `points`, closing edge included.
+fn perimeter(points: &[Point]) -> f64 {
+    (0..points.len())
+        .map(|i| {
+            let [a, b] = [points[i], points[(i + 1) % points.len()]];
+            (b[0] - a[0]).hypot(b[1] - a[1])
+        })
+        .sum()
+}
+
+/// Visit each straight subpath as `(points, closed)`. After `h` the current
+/// point only starts a new subpath if a segment follows. Qualification and
+/// expansion share this walk, so they always see the same subpaths.
+fn walk(
+    commands: &[f64],
+    close_last: bool,
+    mut visit: impl FnMut(&[Point], bool) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut points = Vec::new();
+    let mut just_closed = false;
+    let mut cursor = 0;
+    while cursor < commands.len() {
+        match commands[cursor] {
+            0. => {
+                visit(&points, false)?;
+                points.clear();
+                points.push([commands[cursor + 1], commands[cursor + 2]]);
+                cursor += 3;
+                just_closed = false;
+            }
+            1. => {
+                points.push([commands[cursor + 1], commands[cursor + 2]]);
+                cursor += 3;
+                just_closed = false;
+            }
+            4. => {
+                if !just_closed {
+                    visit(&points, true)?;
+                }
+                points.truncate(1);
+                cursor += 1;
+                just_closed = true;
+            }
+            _ => return Err("Planner invariant: unsupported dashed PDF path reached expansion".into()),
+        }
+    }
+    if just_closed {
+        Ok(())
+    } else {
+        visit(&points, close_last)
+    }
 }
 
 /// A capped closed dash whose first on interval covers the whole perimeter has
@@ -54,109 +115,80 @@ pub(super) fn has_capped_loop(
     pattern: &[f64],
     phase: f64,
 ) -> bool {
-    has_coincident_caps(commands, close_last, pattern, phase, false)
-}
-
-/// The PDF 2.0 form of [`has_capped_loop`]. A first on interval that runs past
-/// the seam joins into one closed outline, but one that ends exactly on the
-/// seam leaves the same single open run with coincident caps (#14048).
-pub(super) fn has_joined_seam_loop(
-    commands: &[f64],
-    close_last: bool,
-    pattern: &[f64],
-    phase: f64,
-) -> bool {
-    has_coincident_caps(commands, close_last, pattern, phase, true)
-}
-
-fn has_coincident_caps(
-    commands: &[f64],
-    close_last: bool,
-    pattern: &[f64],
-    phase: f64,
-    joined: bool,
-) -> bool {
-    let mut effective = pattern.to_vec();
-    if effective.len() % 2 == 1 {
-        effective.extend_from_slice(pattern);
-    }
-    let cycle: f64 = effective.iter().sum();
-    let (index, first_on_left) = start(&effective, phase);
-    if index % 2 == 1 {
-        return false;
-    }
-    let qualifies = |points: &[[f64; 2]], closed: bool| {
-        if !closed || points.len() < 2 {
-            return false;
+    let (index, first_on_left) = start(&even(pattern), phase);
+    let mut found = false;
+    // An unsupported opcode ends the walk early; `supported` refuses those
+    // paths before any seam check runs.
+    let _ = walk(commands, close_last, |points, closed| {
+        if index % 2 == 1 || !closed || points.len() < 2 {
+            return Ok(());
         }
         let points = if points.first() == points.last() {
             &points[..points.len() - 1]
         } else {
             points
         };
-        let perimeter = (0..points.len())
-            .map(|i| {
-                let [a, b] = [points[i], points[(i + 1) % points.len()]];
-                (b[0] - a[0]).hypot(b[1] - a[1])
-            })
-            .sum::<f64>();
-        if !perimeter.is_finite() {
-            return false;
-        }
-        let scale = perimeter.abs().max(first_on_left.abs());
-        let n = points.len() as f64;
-        // PDF 1.x keeps its long-standing verdict: a first on interval that
-        // covers or reaches the perimeter has coincident capped ends.
-        if !joined
-            && (perimeter <= first_on_left
-                || (perimeter - first_on_left).abs() <= 32. * f64::EPSILON * scale * n)
-        {
-            return true;
-        }
-        // Expansion snaps a dash boundary onto the closing vertex inside an
-        // envelope that also scales with the cycle. Twice that envelope is
-        // only a prefilter: inside it, the expansion itself decides. A dash
-        // that runs past the seam joins (PDF 2.0) into one closed outline,
-        // one that ends on the seam leaves a single open run whose ends meet.
-        let band = 64. * f64::EPSILON * scale.max(cycle.abs()) * n;
-        if (perimeter - first_on_left).abs() > band {
-            return false;
-        }
-        let mut scratch = 4_000_000;
-        match subpath(points, true, joined, &effective, phase, &mut scratch) {
-            Ok(runs) => matches!(
-                runs.as_slice(),
-                [run] if !run.closed && run.points.first() == run.points.last()
-            ),
-            // Expansion cannot resolve this seam; report it rather than
-            // leave the refusal to the planner.
-            Err(_) => true,
-        }
-    };
-    let mut points = Vec::new();
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        match commands[cursor] {
-            0. => {
-                points.clear();
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-            }
-            1. => {
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-            }
-            4. => {
-                if qualifies(&points, true) {
-                    return true;
-                }
-                points.truncate(1);
-                cursor += 1;
-            }
-            _ => return false,
-        }
+        let perimeter = perimeter(points);
+        let error = 32.
+            * f64::EPSILON
+            * perimeter.abs().max(first_on_left.abs())
+            * points.len() as f64;
+        found |= perimeter.is_finite()
+            && (perimeter <= first_on_left || (perimeter - first_on_left).abs() <= error);
+        Ok(())
+    });
+    found
+}
+
+/// Whether a closed dashed subpath leaves caps the planner cannot draw
+/// (#14048). PDF 1.x keeps [`has_capped_loop`]. Under either closure the
+/// expansion itself then decides: an open run around the ring whose capped
+/// ends meet to within rounding of the coordinates and cycle is reported,
+/// whatever phase, magnitude or snapping produced it. Expansion's own refusals
+/// (a zero-length segment, an unresolved boundary, the budget) stay the
+/// planner's accurate error. `remaining` is shared by every check on a page,
+/// so preparation never expands more than one plan may.
+pub(super) fn has_coincident_caps(
+    commands: &[f64],
+    close_last: bool,
+    pattern: &[f64],
+    phase: f64,
+    join_seam: bool,
+    round_cap: bool,
+    remaining: &mut u64,
+) -> bool {
+    if !join_seam && has_capped_loop(commands, close_last, pattern, phase) {
+        return true;
     }
-    qualifies(&points, close_last)
+    let effective = even(pattern);
+    let cycle: f64 = effective.iter().sum();
+    let mut found = false;
+    let _ = walk(commands, close_last, |points, closed| {
+        let Some(first) = points.first().filter(|_| closed && !found) else {
+            return Ok(());
+        };
+        found = if points.iter().all(|p| p == first) {
+            // PDF 32000 8.5.3.2 paints a degenerate closed subpath as a dot
+            // under round caps. Expansion has no run for it, so the planner
+            // would drop that dot silently.
+            round_cap
+        } else {
+            let n = points.len() as f64;
+            let magnitude = points.iter().flatten().fold(0_f64, |m, c| m.max(c.abs()));
+            // Twice expansion's progress envelope, plus rounding of the two
+            // end points at their coordinate magnitude.
+            let tolerance =
+                f64::EPSILON * (64. * n * cycle.max(perimeter(points)) + 4. * magnitude);
+            let meets = |run: &DashRun| match run.points.as_slice() {
+                [a, _, .., b] if !run.closed => (b[0] - a[0]).hypot(b[1] - a[1]) <= tolerance,
+                _ => false,
+            };
+            subpath(points, true, join_seam, &effective, phase, remaining)
+                .is_ok_and(|runs| runs.iter().any(meets))
+        };
+        Ok(())
+    });
+    found
 }
 
 #[derive(Debug, PartialEq)]
@@ -298,58 +330,14 @@ pub(super) fn expand(
     if pattern.is_empty() || pattern.iter().any(|length| !length.is_finite() || *length <= 0.) {
         return Err("Planner invariant: unsupported PDF dash pattern reached expansion".into());
     }
-    let mut effective = pattern.to_vec();
-    if effective.len() % 2 == 1 {
-        effective.extend_from_slice(pattern);
-    }
+    let effective = even(pattern);
     let mut runs = Vec::new();
-    let mut points = Vec::new();
-    let mut just_closed = false;
-    let mut cursor = 0;
-    while cursor < commands.len() {
-        match commands[cursor] {
-            0. => {
-                append_subpath(
-                    &mut runs,
-                    subpath(&points, false, false, &effective, phase, remaining)?,
-                )?;
-                points.clear();
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-                just_closed = false;
-            }
-            1. => {
-                points.push([commands[cursor + 1], commands[cursor + 2]]);
-                cursor += 3;
-                just_closed = false;
-            }
-            4. => {
-                if !just_closed {
-                    append_subpath(
-                        &mut runs,
-                        subpath(&points, true, join_seam, &effective, phase, remaining)?,
-                    )?;
-                }
-                points.truncate(1);
-                cursor += 1;
-                just_closed = true;
-            }
-            _ => return Err("Planner invariant: unsupported dashed PDF path reached expansion".into()),
-        }
-    }
-    if !just_closed {
+    walk(commands, close_last, |points, closed| {
         append_subpath(
             &mut runs,
-            subpath(
-                &points,
-                close_last,
-                join_seam,
-                &effective,
-                phase,
-                remaining,
-            )?,
-        )?;
-    }
+            subpath(points, closed, join_seam, &effective, phase, remaining)?,
+        )
+    })?;
     Ok(runs)
 }
 

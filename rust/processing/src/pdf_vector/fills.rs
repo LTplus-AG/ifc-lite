@@ -66,7 +66,7 @@ pub(crate) fn compose(
     let paint_count: usize = prepared.paths.iter().map(|p| usize::from(p.paint.fills()) + usize::from(p.paint.strokes())).sum();
     let grid = prepared.tolerance_metres / ((paint_count * 4 + 4) as f64 * 16.);
     let mut budget = Budget {
-        remaining: 4_000_000,
+        remaining: super::limits::PAGE_WORK_BUDGET,
     };
     let [x0, y0, x1, y1] = prepared.page_clip_pdf;
     let clip = vec![vec![
@@ -160,6 +160,6 @@ pub(crate) fn compose(
     Ok(FillGeometry {
         shapes,
         grid_metres: grid,
-        work: 4_000_000 - budget.remaining,
+        work: super::limits::PAGE_WORK_BUDGET - budget.remaining,
     })
 }

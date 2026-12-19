@@ -2,14 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What massing and earthworks may lose when they are emitted as f32. All
-//! lengths here are metres.
+//! What massing may lose when it is emitted as f32. All lengths here are metres.
 
 use crate::plan_check::rings_hold;
-
-/// Thinnest triangle whose loss to f32 rounding matters. Clipping and ear
-/// cutting leave thinner slivers, whose loss opens no visible gap.
-const MIN_TRIANGLE_HEIGHT: f64 = 1e-3;
 
 /// Scratch memory for one check.
 const MAX_CHECK_BYTES: usize = 256 * 1024 * 1024;
@@ -27,25 +22,6 @@ pub(crate) fn movement<const N: usize>(points: impl IntoIterator<Item = [f64; N]
         let drawn = rounded(p, origin);
         std::array::from_fn(|k| most[k].max((drawn[k] - (p[k] - origin[k])).abs()))
     })
-}
-
-/// Whether a triangle survives as f32 vertices relative to `origin`. `Ok(false)`
-/// is a negligible sliver to leave out; a triangle that matters is refused when
-/// rounding would collapse it or turn it over.
-pub(crate) fn survives_f32(tri: [[f64; 3]; 3], origin: [f64; 3]) -> Result<bool, String> {
-    let normal = |[a, b, c]: [[f64; 3]; 3]| {
-        let ab: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
-        let ac: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
-        [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
-    };
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let exact = normal(tri);
-    if dot(normal(tri.map(|p| rounded(p, origin))), exact) > 0.0 { return Ok(true); }
-    let longest = (0..3)
-        .map(|i| { let e: [f64; 3] = std::array::from_fn(|k| tri[(i + 1) % 3][k] - tri[i][k]); dot(e, e).sqrt() })
-        .fold(0.0, f64::max);
-    if dot(exact, exact).sqrt() <= longest * MIN_TRIANGLE_HEIGHT { return Ok(false); }
-    Err(TOO_FAR.into())
 }
 
 /// Refuse open rings that lose an opening, a slit or their own area once drawn.

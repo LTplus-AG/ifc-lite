@@ -36,30 +36,11 @@ height or terrain placement is inferred. The local server preparation command
 uses these rings with the existing `ifc-lite-city-model` tessellator, preserving
 original WKB and nullable source heights in a footprint intermediate.
 
-## Massing and earthworks
+## Massing
 
 `massing::extrude_footprint_massing` extrudes footprint rings into walls, a roof
-and a floor. `earthworks::compute_earthworks` grades pads into a terrain mesh and
-returns cut and fill volumes, the graded surface and LandXML.
-
-- The graded surface covers the terrain exactly once. Terrain that covers the
-  same ground twice, pads that leave it, and batters that run into another pad
-  are refused. This also holds for requests that only ask for the volumes.
-- A batter ends where it first meets the ground along its slope. Its toe turns at
-  every terrain edge that it crosses. Where the slope never meets the ground, the
-  pad's edge stands vertical and `vertical_batter_length_m` reports how much of
-  the outline that is. `batter_footprint_width_m` is the farthest real reach.
-- Where two cuts meet, the lower batter wins; where two fills meet, the higher
-  one. A cut batter that meets a fill batter is refused.
-- A vertical face closes every step between two neighbouring parts: around pads
-  without a batter, between terraces, and beside a batter that ends next to
-  another pad or where the toe jumps past a hump in the ground.
-- Positions are f32 relative to the request's origin. A request is refused if f32
-  would move a vertex by more than 5 mm sideways or 1 mm up or down, or change the
-  depth of a pad or the ground under its batters by more than 5 %.
-- Parts of the surface thinner than 0.01 mm are left out of both outputs.
-- LandXML holds every face of the graded mesh, with as many decimals (4 to 9) as
-  that needs.
+and a floor. Positions are f32 relative to the request's origin. A request whose
+shape would not survive that rounding is refused.
 
 `src/plan_check.rs` of `ifc-lite-city-model` provides the ring checks and the spatial index.
 This crate compiles the same file, so that it stays free of the geometry crate.

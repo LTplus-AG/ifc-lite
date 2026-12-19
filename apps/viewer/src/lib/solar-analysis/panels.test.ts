@@ -139,5 +139,17 @@ test('#13854 fills a square roof with mixed module orientations', () => {
   const layout = optimise([face], settings);
   assert.equal(layout.length, 4);
   assert.equal(new Set(layout.map(panel => panel.width)).size, 2);
+  // Check every pair here, because the optimiser and evaluateLayout share one overlap test.
+  layout.forEach((a, i) => layout.slice(i + 1).forEach(b => assert.ok(
+    a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+    `${JSON.stringify(a)} overlaps ${JSON.stringify(b)}`)));
   assert.deepEqual(evaluateLayout([face], settings, layout), layout);
+});
+
+test('#14190 a panel edge that rounds past a cell boundary does not read the next cell', () => {
+  const face = { ...roof('strip', 0.6, 0.3, [100, -1]), cellSize: 0.3 };
+  const panel = { key: 'strip', x: 0.1, y: 0, width: 0.2, height: 0.3, energy: 0 };
+  assert.ok(panel.x + panel.width > face.cellSize);
+  const [placed] = evaluateLayout([face], { ...spec, width: 0.2, height: 0.3, count: 1 }, [panel]);
+  assert.ok(Math.abs(placed.energy - 100) < 1e-9);
 });

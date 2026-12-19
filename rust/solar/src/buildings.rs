@@ -304,7 +304,7 @@ fn inside_radius(polygon: &Polygon, radius: f64) -> bool {
 }
 
 pub fn buildings(input: &Value) -> Result<Value, String> {
-    solve(input, true)
+    serde_json::to_value(solve(input, true)?).map_err(|e| e.to_string())
 }
 
 /// Refuse surroundings that `buildings` cannot build, on the same path but
@@ -315,7 +315,7 @@ pub fn check(input: &Value) -> Result<Value, String> {
     solve(input, false).map(|_| Value::Null)
 }
 
-fn solve(input: &Value, draw: bool) -> Result<Value, String> {
+fn solve(input: &Value, draw: bool) -> Result<Vec<Row>, String> {
     let mut input: Input = serde_json::from_value(input.clone())
         .map_err(|e| format!("Invalid building input: {e}"))?;
     input.validate()?;
@@ -369,6 +369,9 @@ fn solve(input: &Value, draw: bool) -> Result<Value, String> {
                 )?;
             }
         }
+        if !draw {
+            continue;
+        }
         rows.push(Row {
             name: building
                 .tags
@@ -383,7 +386,7 @@ fn solve(input: &Value, draw: bool) -> Result<Value, String> {
             triangles,
         });
     }
-    serde_json::to_value(rows).map_err(|e| e.to_string())
+    Ok(rows)
 }
 
 #[cfg(test)]

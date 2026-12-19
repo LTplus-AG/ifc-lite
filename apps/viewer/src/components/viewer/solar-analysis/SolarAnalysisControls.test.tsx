@@ -14,6 +14,7 @@ import { resetFeaturesForTest } from '@/lib/features';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useAnalysisHost, type ResolvedSite } from '@/lib/solar-analysis/host';
+import { installSolarWorker } from '@/test/solar-worker-fixture';
 import { clearStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Study } from '@/lib/solar-analysis/types';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
@@ -596,6 +597,56 @@ test('#14190 Clear wins over an open or comparison that is still loading', async
     await wait();
     assert.equal(useAnalysis.getState().study?.name, study.name, 'a later open still works');
   } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 Clear wins at every step after the solver has checked the surroundings', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  let replied = () => {};
+  const restoreWorker = installSolarWorker(() => replied());
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    const { latitude, longitude } = study.options.site;
+    study.weather = { station: 'S', latitude, longitude, offset: 1, distanceKm: 0, hash: 'f'.repeat(64) };
+    study.context = {
+      snapshot: {
+        latitude, longitude, acquired: study.created, osm: '{"elements":[]}', hash: 'f'.repeat(64),
+        settings: { radius: 100, terrainRadius: 5000, horizonRadius: 80_000, origin: [0, 0, 0], excluded: [], overrides: {} },
+        terrain: {
+          near: { size: 3, step: 10, heights: Array<number>(9).fill(0) },
+          far: { size: 3, step: 100, heights: Array<number>(9).fill(0) }, elevation: 420, attribution: 'Terrain credits',
+        },
+      },
+      count: 0, estimated: 0, duplicates: 0, observerHeight: 10, horizon: Array<number>(720).fill(0),
+    };
+    await saveStudy(study);
+    useAnalysis.setState({ study: null });
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+    // Clear one microtask later each time, until an open finishes before its Clear.
+    let opened = false;
+    for (let steps = 0; !opened && steps < 100; steps++) {
+      const reply = new Promise<void>(resolve => { replied = resolve; });
+      click(button(root, 'Open')!);
+      await act(async () => {
+        await reply;
+        for (let i = 0; i < steps; i++) await Promise.resolve();
+        opened = useAnalysis.getState().study !== null;
+        clearStudy();
+        for (let i = 0; i < 20; i++) await settle();
+      });
+      assert.equal(useAnalysis.getState().study, null, `cleared after ${steps} steps`);
+      assert.equal(useAnalysis.getState().error, '');
+    }
+    assert.ok(opened, 'the last open finished before its Clear');
+  } finally {
+    restoreWorker();
     if (original) Object.defineProperty(globalThis, 'indexedDB', original);
     else Reflect.deleteProperty(globalThis, 'indexedDB');
   }

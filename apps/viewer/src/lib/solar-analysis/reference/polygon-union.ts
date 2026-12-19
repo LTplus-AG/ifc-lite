@@ -25,6 +25,15 @@ export function clip(poly: UV[], axis: 0 | 1, limit: number, sign: number): UV[]
   return result;
 }
 
+/**
+ * The part of a polygon inside one grid cell. Gridding and sampling share it, so that
+ * rounding cannot give a cell an area in one and no geometry in the other.
+ */
+export function clipCell(poly: UV[], col: number, row: number, step: number): UV[] {
+  const band = clip(clip(poly, 1, row * step, 1), 1, (row + 1) * step, -1);
+  return clip(clip(band, 0, col * step, 1), 0, (col + 1) * step, -1);
+}
+
 export function polygonArea(poly: UV[]): number {
   let sum = 0;
   for (let i = 2; i < poly.length; i++) {

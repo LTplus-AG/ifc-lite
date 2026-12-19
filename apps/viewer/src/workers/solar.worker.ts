@@ -2,10 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { ready } from '../lib/solar-analysis/engine';
+import { compute, ready } from '../lib/solar-analysis/engine';
 import { StudyScene } from '../lib/solar-analysis/scene';
-import type { Job, Update } from '../lib/solar-analysis/run';
+import type { Check, Job, Update } from '../lib/solar-analysis/run';
 import { isDedicatedWorkerScope, postWorkerMessage } from './workerScope';
+
+function refusal({ site, settings, osm, ...input }: Check['check']): string | null {
+  try {
+    compute<null>('surroundings', { ...site, ...settings, ...input, osm: JSON.parse(osm) });
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
 
 export function createStudyHandler(send: (update: Update) => void, initialize = ready) {
   let staged: StudyScene | undefined;
@@ -18,6 +27,9 @@ export function createStudyHandler(send: (update: Update) => void, initialize = 
         staged = undefined;
         staged = new StudyScene(data);
         send(staged.review(data.snapshot.settings));
+      } else if ('check' in data) {
+        await initialize();
+        send({ refused: refusal(data.check) });
       } else if (!staged) {
         throw new Error('Start a solar study before changing or running it');
       } else if ('settings' in data) {

@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import type { SiteContextFeature, SiteContextLayer } from '@ifc-lite/site-context';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { cleanup, click, render } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
@@ -103,11 +104,22 @@ test('the hidden subject is listed on the card and can be shown and hidden again
   assert.ok(useViewerStore.getState().hiddenEntities.has(globalId), 'and hidden again');
 });
 
-test('worldwide context can hide a duplicate building without restoring other hidden buildings (#14163)', () => {
+test('worldwide context can hide a duplicate building without restoring other hidden buildings (#14163)', (t) => {
   const layer = buildingsLayer(1);
   const { geometryResult, dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0);
-  const anchor = fixtureModel('project', { entities: [{ expressId: 1, type: 'IfcBuilding' }] });
-  const buildings = { ...fixtureModel('context', { idOffset: 1000 }), geometryResult, ifcDataStore: dataStore };
+  const anchor = fixtureModel('project', {
+    idOffset: federationRegistry.registerModel('project', 1),
+    entities: [{ expressId: 1, type: 'IfcBuilding' }],
+  });
+  const maxExpressId = Math.max(...dataStore.entities.expressId);
+  const buildings = {
+    ...fixtureModel('context', { idOffset: federationRegistry.registerModel('context', maxExpressId) }),
+    geometryResult, ifcDataStore: dataStore, maxExpressId,
+  };
+  t.after(() => {
+    federationRegistry.unregisterModel(buildings.id);
+    federationRegistry.unregisterModel(anchor.id);
+  });
   const state = useViewerStore.getState();
   useViewerStore.setState(fixtureModels(anchor, buildings));
   state.registerSiteContextModel(buildings.id, {

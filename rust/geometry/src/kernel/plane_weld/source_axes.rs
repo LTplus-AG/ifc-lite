@@ -8,7 +8,7 @@
 //! Geometrically coincident corners share constraints across both signs of zero;
 //! the caller retains its separate raw proposal and rejection identities.
 
-use super::incidence::point_key;
+use super::separate_incidence::{key, Key};
 use super::lift::on_existing_vertex_grid;
 use crate::kernel::{
     arrangement::Tri,
@@ -25,7 +25,7 @@ use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 
 pub(super) struct SourceAxes {
-    axes: FxHashMap<[u64; 3], u8>,
+    axes: FxHashMap<Key, u8>,
 }
 
 impl SourceAxes {
@@ -55,10 +55,8 @@ impl SourceAxes {
             {
                 continue;
             }
-            if mask != 0 {
-                for point in t {
-                    *axes.entry(point_key(*point)).or_default() |= mask;
-                }
+            for point in t {
+                *axes.entry(key(point)).or_default() |= mask;
             }
         }
         Self { axes }
@@ -77,7 +75,7 @@ impl SourceAxes {
         if host_vertices.contains(&vertex_bits(&primary)) {
             return None; // established host-corner identity is load-bearing
         }
-        let mask = *self.axes.get(&point_key(original))?;
+        let mask = *self.axes.get(&key(&original))?;
         let e = ImplicitPoint::Explicit;
         let mut candidate = primary;
         for (k, axis) in [DropAxis::X, DropAxis::Y, DropAxis::Z]

@@ -46,8 +46,9 @@ pub(crate) use test_profile::TestProfile;
 #[path = "budget_state.rs"]
 mod state;
 mod op_sequence;
-pub(crate) use op_sequence::op_sequence;
 mod effective;
+mod refund;
+pub(crate) use {op_sequence::op_sequence, refund::{element_tripped, refund_element}};
 pub use effective::{effective_element_cap, effective_op_cap};
 pub use state::ElementState;
 
@@ -100,11 +101,11 @@ pub const DEFAULT_CAP: u64 = 500_000;
 /// is ~8× the 99th-percentile healthy element and never false-trips a legitimate
 /// cut, while the pathological slabs that hung the stream (one needed 7.7M
 /// escalations → 4 MINUTES) all sit far above it. At the measured ~50-60k
-/// escalations/sec it bounds a hard element to ~2 s of exact work before its
-/// remaining cuts degrade. The per-element cap only engages when [`begin_element`]
-/// is called (the unified batch path); direct kernel / router / server /
-/// offline-export callers that never open an element scope stay unbounded,
-/// exactly as before — so the pinned kernel snapshots are unchanged.
+/// escalations/sec it bounds a hard element to ~2 s of counted exact work before
+/// its remaining cuts degrade, or ~4 s with a [`refund_element`] (#14136). The
+/// cap only engages when [`begin_element`] is called (the unified batch path);
+/// direct kernel / router / server / offline-export callers that never open an
+/// element scope stay unbounded, so the pinned kernel snapshots are unchanged.
 pub const DEFAULT_ELEMENT_CAP: u64 = 100_000;
 
 /// Global per-boolean cap. `0` ⇒ unbounded (run exact to completion). Any other
@@ -226,6 +227,7 @@ pub fn begin_element() {
     }
     ELEM_CAP.with(|c| c.set(effective_element_cap()));
     ELEM_COUNT.with(|c| c.set(0));
+    refund::begin_element();
 }
 
 /// An open per-element budget scope. Returned by [`enter_element`]; dropping it
@@ -254,6 +256,7 @@ pub struct ElementScope {
     elem_count: u64,
     elem_cap: u64,
     op_sequence: u64,
+    refunded: u64,
     /// Not `Send`: the scope restores the thread-locals of the thread that
     /// opened it, so it must be dropped there.
     _thread_bound: PhantomData<*const ()>,
@@ -270,6 +273,7 @@ pub fn enter_element() -> ElementScope {
         elem_count: ELEM_COUNT.with(Cell::get),
         elem_cap: ELEM_CAP.with(Cell::get),
         op_sequence: op_sequence(),
+        refunded: refund::refunded(),
         _thread_bound: PhantomData,
     };
     begin_element();
@@ -295,6 +299,7 @@ impl Drop for ElementScope {
         ELEM_COUNT.with(|c| c.set(self.elem_count));
         ELEM_CAP.with(|c| c.set(self.elem_cap));
         op_sequence::set(self.op_sequence);
+        refund::restore(self.refunded);
     }
 }
 
@@ -354,7 +359,8 @@ pub fn note_escalation() {
 /// the per-point retriangulation loop so the bail is timely and graceful. Once
 /// the per-element budget is blown, every subsequent boolean the element issues
 /// trips immediately (its `COUNT` resets per [`begin`], but `ELEM_COUNT` does
-/// not), so the element's remaining cuts bail to the #635 AABB fallback.
+/// not), so the element's remaining cuts bail to the #635 AABB fallback, unless
+/// a refused opening union reopens it once ([`refund_element`], #14136).
 /// Every call (like every [`begin`]) bumps [`op_sequence`] (#14149).
 #[inline]
 pub fn tripped() -> bool {

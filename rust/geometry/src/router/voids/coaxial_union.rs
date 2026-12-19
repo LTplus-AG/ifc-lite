@@ -47,9 +47,12 @@
 
 #[path = "coaxial_union3d.rs"]
 mod union3d;
+#[path = "coaxial_union_frame.rs"]
+mod frame;
 #[path = "coaxial_union_snap.rs"]
 mod snap;
 
+use frame::{aabb_overlap, ortho_frame};
 use nalgebra::{Matrix4, Point2, Vector3};
 
 use super::admission::{accept_cut, admit_cutter, min_opening_volume};
@@ -59,6 +62,7 @@ use super::{CutterKind, NORMALIZE_EPSILON};
 use crate::bool2d::union_contours_to_shapes;
 use crate::csg::ClippingProcessor;
 use crate::extrusion::{apply_transform, extrude_profile_watertight};
+use crate::kernel::budget;
 use crate::mesh::Mesh;
 use crate::program::openings::execute::Execution;
 use crate::router::GeometryRouter;
@@ -208,17 +212,30 @@ impl Execution {
             }
         }
 
+        // A refused cluster goes to the exact path, so its work must not use up
+        // that path's element budget (#14136). It still counts until the pass
+        // ends, so the pass itself trips at the element cap.
+        let mut refused = 0;
         for (_, members) in &components {
             if members.len() < 2 {
                 continue; // disjoint singleton → disjoint batching / sequential
             }
-            self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, clipper);
+            // Out of element budget every later attempt is refused, so none
+            // starts. One boolean's own trip does not end the pass.
+            if budget::element_tripped() {
+                break;
+            }
+            let before = budget::element_count();
+            if !self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, clipper) {
+                refused += budget::element_count() - before;
+            }
         }
+        budget::refund_element(refused);
     }
 
     /// Cut one OVERLAPPING cluster (≥ 2 members). Tries the coaxial footprint
     /// union first, then the 3D `union_many` fallback; on any failure leaves every
-    /// member unconsumed for the sequential exact path.
+    /// member unconsumed for the sequential exact path and returns `false`.
     #[allow(clippy::too_many_arguments)]
     fn cut_overlapping_cluster(
         &self,
@@ -228,7 +245,7 @@ impl Execution {
         consumed: &mut [bool],
         host_mutated: &mut bool,
         clipper: &ClippingProcessor,
-    ) {
+    ) -> bool {
         // Coaxial? Every member's axis NEAR-EXACTLY parallel to the reference. The
         // footprint-union path reconstructs each cutter as a prism by projecting its
         // caps ONTO the plane ⟂ `ref_dir`; for a member whose own axis is tilted
@@ -258,7 +275,7 @@ impl Execution {
                         consumed[cands[members[i]].idx] = true;
                     }
                     *host_mutated = true;
-                    return;
+                    return true;
                 }
             }
         }
@@ -268,12 +285,14 @@ impl Execution {
         // cutter through the host, union them in ONE N-ary arrangement, then
         // subtract the single union mesh. On failure the cluster is left unconsumed
         // for the sequential exact path.
-        if union3d::subtract(result, cands, members, clipper) {
+        let cut = !budget::element_tripped() && union3d::subtract(result, cands, members, clipper);
+        if cut {
             for &m in members {
                 consumed[cands[m].idx] = true;
             }
             *host_mutated = true;
         }
+        cut
     }
 
     /// Build the pairwise-disjoint re-extruded prisms for a COAXIAL cluster via
@@ -456,44 +475,6 @@ impl Execution {
         };
         accept_cut(result, cut, max_removed)
     }
-}
-
-/// AABB overlap on all three axes (the batching's disjoint test negated).
-#[inline]
-fn aabb_overlap(alo: &[f64; 3], ahi: &[f64; 3], blo: &[f64; 3], bhi: &[f64; 3]) -> bool {
-    !(ahi[0] < blo[0]
-        || alo[0] > bhi[0]
-        || ahi[1] < blo[1]
-        || alo[1] > bhi[1]
-        || ahi[2] < blo[2]
-        || alo[2] > bhi[2])
-}
-
-/// Orthonormal frame `(u, v, d)` with `d` the unit penetration axis. The helper
-/// world axis is the one LEAST aligned with `d` (deterministic via `total_cmp`),
-/// so `u = normalize(helper × d)` is well-conditioned. `None` for a
-/// non-normalisable axis.
-fn ortho_frame(axis: &Vector3<f64>) -> Option<(Vector3<f64>, Vector3<f64>, Vector3<f64>)> {
-    let d = axis.try_normalize(1e-12)?;
-    let ax = [d.x.abs(), d.y.abs(), d.z.abs()];
-    // Least-aligned world axis: smallest |component|.
-    let mut min_i = 0usize;
-    for i in 1..3 {
-        if ax[i].total_cmp(&ax[min_i]) == std::cmp::Ordering::Less {
-            min_i = i;
-        }
-    }
-    let helper = match min_i {
-        0 => Vector3::new(1.0, 0.0, 0.0),
-        1 => Vector3::new(0.0, 1.0, 0.0),
-        _ => Vector3::new(0.0, 0.0, 1.0),
-    };
-    let u = helper.cross(&d).try_normalize(1e-12)?;
-    let v = d.cross(&u);
-    if !u.iter().chain(v.iter()).chain(d.iter()).all(|c| c.is_finite()) {
-        return None;
-    }
-    Some((u, v, d))
 }
 
 /// Recover a prism cutter's cross-section footprint in the `(u, v)` plane and its

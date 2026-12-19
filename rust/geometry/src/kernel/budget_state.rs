@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned exact-work budget state across synchronous execution polls.
-use super::{incidence_work, COUNT, ELEM_CAP, ELEM_COUNT, ELEM_PEAK, OP_CAP, PEAK};
+use super::{incidence_work, refund, COUNT, ELEM_CAP, ELEM_COUNT, ELEM_PEAK, OP_CAP, PEAK};
 use std::{cell::Cell, marker::PhantomData, sync::atomic::Ordering};
 
 #[derive(Debug)]
@@ -11,6 +11,7 @@ struct Image {
     elem_count: u64,
     elem_cap: u64,
     op_sequence: u64,
+    refunded: u64,
 }
 impl Image {
     fn current() -> Self {
@@ -21,6 +22,7 @@ impl Image {
             elem_count: ELEM_COUNT.with(Cell::get),
             elem_cap: ELEM_CAP.with(Cell::get),
             op_sequence: super::op_sequence::op_sequence(),
+            refunded: refund::refunded(),
         }
     }
     fn install(&self) {
@@ -30,6 +32,7 @@ impl Image {
         ELEM_COUNT.with(|value| value.set(self.elem_count));
         ELEM_CAP.with(|value| value.set(self.elem_cap));
         super::op_sequence::set(self.op_sequence);
+        refund::restore(self.refunded);
     }
     fn record_peaks(&self) {
         if self.count != 0 {

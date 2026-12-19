@@ -15,17 +15,27 @@ impl EntityDecoder<'_> {
     /// geometry cache probe must not scan the project or diagnose a unit
     /// that the selected processor would never have read.
     pub fn cached_unit_scales(&self) -> Option<(f64, f64)> {
-        Some((self.cached_length_unit_scale()?, self.plane_angle_to_radians_cache?))
+        Some((self.cached_length_unit_scale()?, self.cached_plane_angle_to_radians()?))
     }
 
-    /// The cached length scale when it still answers for this decoder's mode:
-    /// a seeded one always does; a resolved one only under the `strict_reals`
-    /// mode it was resolved in, since a lossless read keeps an unusable
-    /// factor's value that a strict one replaces with a counted refusal.
+    /// A cached unit scale when it still answers for this decoder's mode: a
+    /// seeded one always does; a resolved one only under the `strict_reals`
+    /// mode it was resolved in. A lossless read keeps a value (an unusable
+    /// length factor, a unit record holding `1.E400`) that a strict read
+    /// refuses, so a decoder switched to strict must resolve again.
+    #[inline]
+    fn cached_unit_scale(&self, cache: Option<f64>, resolved_strict: bool) -> Option<f64> {
+        cache.filter(|_| self.unit_scales_seeded || resolved_strict == self.strict_reals)
+    }
+
     #[inline]
     fn cached_length_unit_scale(&self) -> Option<f64> {
-        self.length_unit_scale_cache
-            .filter(|_| self.unit_scales_seeded || self.length_unit_scale_strict == self.strict_reals)
+        self.cached_unit_scale(self.length_unit_scale_cache, self.length_unit_scale_strict)
+    }
+
+    #[inline]
+    fn cached_plane_angle_to_radians(&self) -> Option<f64> {
+        self.cached_unit_scale(self.plane_angle_to_radians_cache, self.plane_angle_strict)
     }
 
     /// Multiplier that converts file plane-angle units to radians.
@@ -39,7 +49,7 @@ impl EntityDecoder<'_> {
     /// Without it, `value.to_radians()` is correct only for DEGREE files
     /// and silently shrinks arcs on RADIAN files (issue #820).
     pub fn plane_angle_to_radians(&mut self) -> f64 {
-        if let Some(cached) = self.plane_angle_to_radians_cache {
+        if let Some(cached) = self.cached_plane_angle_to_radians() {
             return cached;
         }
 
@@ -50,6 +60,7 @@ impl EntityDecoder<'_> {
             None => 1.0,
         };
         self.plane_angle_to_radians_cache = Some(scale);
+        self.plane_angle_strict = self.strict_reals;
         scale
     }
 

@@ -30,3 +30,28 @@ ENDSEC;END-ISO-10303-21;";
         assert!(error.to_string().contains("context #1 has invalid Precision"));
     }
 }
+
+/// The precision range must not depend on which decoder mode scans first
+/// (#14048). A strict scan refused a context for an unrepresentable REAL in
+/// its `TrueNorth` slot, so a fresh strict decoder erred where a warm
+/// lossless one answered. Only `Precision` is read, and an unrepresentable
+/// Precision is still an error in both modes.
+#[test]
+fn context_precision_range_is_the_same_in_every_decoder_mode() {
+    let content = b"ISO-10303-21;DATA;
+#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,$,1.E400);
+ENDSEC;END-ISO-10303-21;";
+    let mut lossless = EntityDecoder::new(content);
+    assert_eq!(lossless.geometric_context_precision_range().unwrap(), Some((1e-5, 1e-5)));
+    let mut strict = EntityDecoder::new(content).with_strict_reals();
+    assert_eq!(strict.geometric_context_precision_range().unwrap(), Some((1e-5, 1e-5)));
+    assert_eq!(strict.refused_records(), 0, "the scan admits nothing");
+
+    let overflow = b"ISO-10303-21;DATA;
+#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E400,$,$);
+ENDSEC;END-ISO-10303-21;";
+    for mut decoder in [EntityDecoder::new(overflow), EntityDecoder::new(overflow).with_strict_reals()] {
+        let error = decoder.geometric_context_precision_range().unwrap_err();
+        assert!(error.to_string().contains("context #1 has invalid Precision"), "{error}");
+    }
+}

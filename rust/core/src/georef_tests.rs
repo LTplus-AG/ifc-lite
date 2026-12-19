@@ -909,3 +909,26 @@ fn a_lone_epset_axis_component_is_no_rotation() {
     let (e, n, _) = geo.expect("ePSet answer").local_to_map(10.0, 20.0, 5.0);
     assert!((e - 990.0).abs() < 1e-9 && (n - 1980.0).abs() < 1e-9, "a full pair still rotates: ({e}, {n})");
 }
+
+/// A subnormal axis direction is still a direction (#14048). `hypot` of two
+/// subnormal components is rounded to the subnormal grid (`hypot(5.E-324,
+/// 5.E-324)` is `5.E-324`), so dividing by it gave `(1, 1)` and mapped
+/// `(1,0,0)` to `(1,1,0)` instead of the TS twin's 45° `(0.7071, 0.7071, 0)`.
+#[test]
+fn a_subnormal_axis_direction_is_normalised() {
+    let geo = extract_map_conversion("#11=IFCMAPCONVERSION(#2,#10,0.,0.,0.,5.E-324,5.E-324,1.);")
+        .expect("georeference");
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    assert!(close(geo.local_to_map(1.0, 0.0, 0.0), (h, h, 0.0)), "{:?}", geo.local_to_map(1.0, 0.0, 0.0));
+    assert!((geo.x_axis_abscissa.hypot(geo.x_axis_ordinate) - 1.0).abs() < 1e-15);
+}
+
+/// `map_to_local` divides by a subnormal scale rather than multiplying by its
+/// reciprocal, which overflows (#14048): with `Scale = 1.E-310`, `(1,0,1)`
+/// came back as `(1.E-310, 0, 1.E-310)`.
+#[test]
+fn map_to_local_inverts_a_subnormal_scale() {
+    let geo = GeoReference { scale: 1e-310, ..GeoReference::new() };
+    let (e, n, h) = geo.local_to_map(1.0, 0.0, 1.0);
+    assert_eq!(geo.map_to_local(e, n, h), (1.0, 0.0, 1.0));
+}

@@ -473,5 +473,18 @@ fn coordinate_list_refuses_points_that_are_not_three_values() {
         parse_coordinates_direct_f64(b"( (1.,2.,3.) ,\t(4.,5.,6.) /* c */)"),
         [1., 2., 3., 4., 5., 6.]
     );
-    assert_eq!(parse_coordinates_direct(b"()"), Vec::<f32>::new());
+}
+
+/// A CoordList is `LIST [1:?]`: an empty outer list is no list of points, so
+/// the entity readers refuse it (`None`) rather than answer an empty success
+/// (#14048). The control shows a one-point list is still a parse.
+#[test]
+fn coordinate_list_refuses_an_empty_outer_list() {
+    let empty = b"#1=IFCCARTESIANPOINTLIST3D((),$);";
+    assert_eq!(extract_coordinate_list_from_entity(empty), None);
+    assert_eq!(extract_coordinate_list_from_entity_f64(empty), None);
+    assert_eq!(extract_coordinate_list_from_entity(b"#1=IFCCARTESIANPOINTLIST3D(( ),$);"), None);
+    let one = b"#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)),$);";
+    assert_eq!(extract_coordinate_list_from_entity(one), Some(vec![1.0, 2.0, 3.0]));
+    assert_eq!(extract_coordinate_list_from_entity_f64(one), Some(vec![1.0, 2.0, 3.0]));
 }

@@ -27,7 +27,8 @@ const POINT_ARITY: usize = 3;
 /// LIST [3:3]`: one outer list of points, each exactly [`POINT_ARITY`]
 /// values. A point of two or four values, a value outside a point, a list
 /// nested deeper or anything after the outer list is refused too: flattened,
-/// `((1.,2.),(3.,4.,5.))` shifted every later vertex by one slot.
+/// `((1.,2.),(3.,4.,5.))` shifted every later vertex by one slot. So is an
+/// empty outer list `()` or empty input, which `[1:?]` does not allow.
 ///
 /// `COMMENTS` is a const so the hot, comment-free instantiation carries no
 /// comment check at all (#4720 / #4735): callers dispatch to the `true`
@@ -83,7 +84,9 @@ pub(super) fn read_coordinate_list<T: fast_float2::FastFloat + Into<f64>, const 
             _ => return None,
         }
     }
-    (!after_comma && depth == 0).then_some(result)
+    // Every point is exactly `POINT_ARITY` values, so a non-empty result is
+    // at least one point.
+    (!after_comma && depth == 0 && !result.is_empty()).then_some(result)
 }
 
 /// [`parse_coordinates_direct`] that says when it refused the list (`None`)

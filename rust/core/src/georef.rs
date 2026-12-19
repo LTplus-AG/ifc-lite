@@ -201,13 +201,23 @@ impl GeoReference {
     /// either resets to 1.0 (the TS twin reads a zero `Scale` as 1.0 through
     /// `scale || 1.0`).
     fn sanitize_transform(&mut self) {
-        let len = self.x_axis_abscissa.hypot(self.x_axis_ordinate);
+        let (mut abscissa, mut ordinate) = (self.x_axis_abscissa, self.x_axis_ordinate);
+        let mut len = abscissa.hypot(ordinate);
+        if len > 0.0 && len < f64::MIN_POSITIVE {
+            // A subnormal length is rounded to the subnormal grid:
+            // `hypot(5.E-324, 5.E-324)` is `5.E-324`, so dividing by it gave
+            // `(1, 1)`, not a unit vector. Scale up by an exact power of two
+            // first; normal lengths are untouched.
+            let up = 2f64.powi(1000);
+            (abscissa, ordinate) = (abscissa * up, ordinate * up);
+            len = abscissa.hypot(ordinate);
+        }
         if !(len.is_finite() && len > 0.0) {
             self.x_axis_abscissa = 1.0;
             self.x_axis_ordinate = 0.0;
         } else if (len - 1.0).abs() > f64::EPSILON {
-            self.x_axis_abscissa /= len;
-            self.x_axis_ordinate /= len;
+            self.x_axis_abscissa = abscissa / len;
+            self.x_axis_ordinate = ordinate / len;
         }
         for s in [&mut self.scale, &mut self.factor_x, &mut self.factor_y, &mut self.factor_z] {
             if !(s.is_finite() && *s != 0.0) {
@@ -254,25 +264,22 @@ impl GeoReference {
     pub fn map_to_local(&self, e: f64, n: f64, h: f64) -> (f64, f64, f64) {
         let cos_r = self.x_axis_abscissa;
         let sin_r = self.x_axis_ordinate;
-        // The exact inverse of `local_to_map`'s per-axis scale, falling back
-        // to 1.0 only where that scale has none (zero, or a product that
-        // overflowed or underflowed). An `f64::EPSILON` cut-off left a small
-        // but valid scale (`1.E-9 * 1.E-9`) unapplied, so a round trip
-        // missed by that factor; the TS twin divides by it.
-        let inv = |s: f64| {
-            let r = s.recip();
-            if r.is_finite() && r != 0.0 { r } else { 1.0 }
-        };
+        // Divide by `local_to_map`'s per-axis scale, leaving the axis
+        // unscaled only where that scale has no inverse (zero, or a product
+        // that overflowed or underflowed). An `f64::EPSILON` cut-off left a
+        // small but valid scale (`1.E-9 * 1.E-9`) unapplied, and a reciprocal
+        // overflows for a subnormal one (`1.E-310`); the TS twin divides.
+        let unscale = |v: f64, s: f64| if s.is_finite() && s != 0.0 { v / s } else { v };
         let (sx, sy, sz) = self.axis_scales();
 
         let dx = e - self.eastings;
         let dy = n - self.northings;
 
         // Inverse rotation (transpose), then undo the per-axis scale.
-        let x = inv(sx) * (cos_r * dx + sin_r * dy);
-        let y = inv(sy) * (-sin_r * dx + cos_r * dy);
+        let x = unscale(cos_r * dx + sin_r * dy, sx);
+        let y = unscale(-sin_r * dx + cos_r * dy, sy);
         // Scale applies to z too (IfcMapConversion scales all three axes).
-        let z = inv(sz) * (h - self.orthogonal_height);
+        let z = unscale(h - self.orthogonal_height, sz);
 
         (x, y, z)
     }

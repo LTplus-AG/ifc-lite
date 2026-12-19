@@ -35,7 +35,7 @@ export function PropertiesEmptyOrModelView({
   const metadataModel = (selectedModelId ? models.get(selectedModelId) : undefined)
     ?? (models.size === 1 ? (models.values().next().value as FederatedModel) : undefined);
   if (metadataModel) {
-    return <ModelMetadataPanel model={metadataModel} />;
+    return <ModelMetadataPanel key={metadataModel.id} model={metadataModel} />;
   }
   if (ifcDataStore && models.size === 0 && geometryResult) {
     const legacyModel: FederatedModel = {
@@ -51,7 +51,7 @@ export function PropertiesEmptyOrModelView({
       idOffset: 0,
       maxExpressId: (ifcDataStore as IfcDataStore).entityCount ?? 0,
     };
-    return <ModelMetadataPanel model={legacyModel} />;
+    return <ModelMetadataPanel key={legacyModel.id} model={legacyModel} />;
   }
   return (
     <div className="h-full flex flex-col border-l-2 border-border bg-muted">

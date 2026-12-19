@@ -20,6 +20,7 @@ mod diagnostics;
 mod relations;
 use budget::{AnalysisLimits, ExpansionBudget, LeafBudgetError};
 use diagnostics::Diagnostics;
+use relations::SetKinds;
 
 const MAX_REL_MEMBERS: usize = 100_000;
 const MAX_REF_RECORD_BYTES: usize = 2_000_000;
@@ -30,6 +31,9 @@ const MAX_LEAF_DECODE_BYTES: usize = 128_000_000;
 const MAX_SET_VISITS: usize = 100_000;
 const MAX_REL_LINKS: usize = 100_000;
 const MAX_CONFLICT_COMPARISONS: usize = 100_000;
+/// How often a link may be inspected, admitted or repeated, before the
+/// relationship walk is refused (#14048).
+const INSPECTIONS_PER_LINK: usize = 8;
 
 fn report_once(diagnostics: &mut Diagnostics, message: &'static str) {
     diagnostics.report_once(message);
@@ -109,20 +113,16 @@ fn add_sets(
     product: &mut ProductQuantities, source_sets: SourceSets<'_>,
     budget: &mut ExpansionBudget, diagnostics: &mut Diagnostics,
 ) {
-    if budget.rows == 0 {
-        if !source_sets.ids.is_empty() {
-            report_once(diagnostics, "authored quantity rows exceed work budget");
-        }
-        return;
-    }
-    let mut seen = HashSet::new();
+    // The row budget is refused only when a decoded record would be emitted:
+    // a set with no quantity rows loses nothing (#14048). Every reference is a
+    // visit; the callers hand over each set once (`linked` pairs, de-duplicated
+    // type lists).
     for &set_id in source_sets.ids {
         if budget.sets == 0 {
             report_once(diagnostics, "authored quantity set visits exceed work budget");
             return;
         }
         budget.sets -= 1;
-        if !seen.insert(set_id) { continue; }
         let record_bytes = index.get(&set_id).map_or(0, |(start, end)| end.saturating_sub(*start));
         if record_bytes > MAX_REF_RECORD_BYTES {
             diagnostics.push(format!("quantity set #{set_id}: record exceeds work budget"));
@@ -142,12 +142,11 @@ fn add_sets(
             continue;
         };
         if set.ifc_type != IfcType::IfcElementQuantity { continue; }
-        let Some(leaf_count) = set.attr(slot::IfcElementQuantity::QUANTITIES).and_then(AttributeValue::as_list).map(|items| items.len()) else {
+        let Some(refs) = set.attr(slot::IfcElementQuantity::QUANTITIES).and_then(AttributeValue::as_list) else {
             diagnostics.push(format!("quantity set #{set_id}: malformed quantity list"));
             continue;
         };
-        budget.leaf_counts.insert(set_id, leaf_count);
-        let refs = set.attr(slot::IfcElementQuantity::QUANTITIES).and_then(AttributeValue::as_list).expect("checked quantity list");
+        budget.leaf_counts.insert(set_id, refs.len());
         if let Err(error) = budget.charge_leaf_refs(refs, index) {
             match error {
                 LeafBudgetError::Visits => report_once(diagnostics, "quantity leaf visits exceed work budget"),
@@ -193,6 +192,39 @@ fn add_sets(
             });
         }
     }
+}
+
+/// What one pass over the source contributes: the selected products, the
+/// first project and the property/type relationship records, each read as
+/// the decoder reads its id (the last record of a repeated STEP id).
+struct ScannedSources {
+    products: BTreeMap<u32, ProductQuantities>,
+    project_id: Option<u32>,
+    relationships: Vec<(u32, usize, usize)>,
+}
+
+fn scan_sources(content: &[u8], index: &EntityIndex, ids: Option<&HashSet<u32>>) -> ScannedSources {
+    let mut scanned = ScannedSources { products: BTreeMap::new(), project_id: None, relationships: Vec::new() };
+    let mut scan = EntityScanner::new(content);
+    while let Some((id, name, start, end)) = scan.next_entity() {
+        let kind = ifc_lite_core::ifc_type_from_keyword(name);
+        let relationship = matches!(kind, IfcType::IfcRelDefinesByProperties | IfcType::IfcRelDefinesByType);
+        let product = kind.is_subtype_of(IfcType::IfcProduct) && ids.is_none_or(|selected| selected.contains(&id));
+        if !(relationship || product || kind == IfcType::IfcProject) { continue; }
+        // A record a later one with the same id replaces is not what the
+        // decoder, and so every set, type and unit lookup, reads (#14048).
+        if index.get(&id) != Some(&(start, end)) { continue; }
+        if relationship {
+            scanned.relationships.push((id, start, end));
+        } else if product {
+            scanned.products.insert(id, ProductQuantities {
+                ifc_type: kind.name().into(), authored: Vec::new(), conflicts: Vec::new(),
+            });
+        } else {
+            scanned.project_id.get_or_insert(id);
+        }
+    }
+    scanned
 }
 
 fn conflicts(
@@ -257,42 +289,25 @@ fn analyze_with_limits(
             product_count: 0, products: BTreeMap::new(), diagnostics: Vec::new(),
         };
     }
-    let mut products = BTreeMap::new();
-    let mut project_id = None;
-    let mut products_scan = EntityScanner::new(content);
-    while let Some((id, name, _, _)) = products_scan.next_entity() {
-        if ifc_lite_core::keyword_eq(name, "IFCPROJECT") { project_id.get_or_insert(id); }
-        if ids.is_some_and(|selected| !selected.contains(&id)) { continue; }
-        let kind = ifc_lite_core::ifc_type_from_keyword(name);
-        if kind.is_subtype_of(IfcType::IfcProduct) {
-            products.insert(id, ProductQuantities {
-                ifc_type: kind.name().into(), authored: Vec::new(), conflicts: Vec::new(),
-            });
-        }
-    }
-    let product_count = products.len();
     let index = Arc::new(ifc_lite_processing::build_entity_index_parallel(content));
+    let scanned = scan_sources(content, &index, ids);
+    let mut products = scanned.products;
+    let product_count = products.len();
     let mut decoder = EntityDecoder::with_arc_index(content, index.clone());
     let mut diagnostics = Diagnostics::default();
+    let mut set_kinds = SetKinds::new(content, &index);
     let relations = relations::collect_relationships(
-        content, &mut decoder, &products, limits.links, &mut diagnostics);
+        &mut set_kinds, &mut decoder, &scanned.relationships, &products, limits.links,
+        &mut diagnostics);
     let direct = relations.direct;
     let typed = relations.typed;
-    let project_units = project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
+    let project_units = scanned.project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
     let mut type_defs = HashMap::<u32, Vec<u32>>::new();
     let mut budget = ExpansionBudget { rows: limits.rows, sets: limits.sets,
         leaves: limits.leaves, set_bytes: limits.set_bytes, leaf_bytes: limits.leaf_bytes,
         leaf_counts: HashMap::new() };
     let mut remaining_comparisons = limits.comparisons;
     for (id, product) in &mut products {
-        if budget.rows == 0 || budget.sets == 0 {
-            if direct.contains_key(id) || typed.contains_key(id) {
-                report_once(&mut diagnostics, if budget.rows == 0 {
-                    "authored quantity rows exceed work budget"
-                } else { "authored quantity set visits exceed work budget" });
-            }
-            continue;
-        }
         if let Some(defs) = direct.get(id) {
             add_sets(&mut decoder, &project_units, &index, product,
                 SourceSets { ids: defs, origin: QuantityOrigin::Occurrence }, &mut budget,
@@ -333,6 +348,10 @@ fn analyze_with_limits(
                     };
                     refs.push(id);
                 }
+                // Read once per type: each occurrence then visits each set
+                // that can hold quantities once (#14048).
+                let mut unique = HashSet::with_capacity(refs.len());
+                refs.retain(|&id| unique.insert(id) && set_kinds.may_be_quantity_set(id));
                 refs
             });
             add_sets(&mut decoder, &project_units, &index, product,

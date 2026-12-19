@@ -33,8 +33,8 @@ pub(super) use mapped::MappedKey;
 /// untouched) and never gates mesh computation; it only lets two racing
 /// routers that both MISS the mesh cache agree on which ONE of them keeps the
 /// CSG diagnostic it independently recorded for that miss, so one logical
-/// operation is not counted twice. A cached result's operation is its
-/// content; an uncached one's is its item (#14149).
+/// operation is not counted twice. A non-empty result's operation is its
+/// content; an empty one's is its item (#14149).
 pub type ItemDedupCache = Arc<ItemDedupCacheState>;
 
 /// Backing state behind [`ItemDedupCache`]. Opaque outside this crate: every
@@ -63,12 +63,14 @@ impl ItemDedupCacheState {
     /// racing router already owns this logical operation's diagnostic). Never
     /// unclaims, so this is a per-pass latch, not a ref count.
     ///
-    /// `owner` is `None` for a result published to `meshes`, and the item's
-    /// express id for one that is not (#14149). A cached result is one
-    /// operation per content: later identical items HIT and record nothing,
-    /// so racing misses of them must collapse to one record too, whatever
-    /// the thread count. An uncached result (an empty mesh, or a tripped CSG
-    /// budget) is never hit, so every identical item misses and records; a
+    /// `owner` is `None` for a non-empty result and the item's express id for
+    /// an empty one (#14149). A non-empty result is one operation per
+    /// content: later identical items hit the cache and record nothing, so
+    /// racing misses of them must collapse to one record too, whatever the
+    /// thread count. (A result left uncached because this element's CSG
+    /// budget tripped is still claimed by content: the trip is per-element
+    /// state, and racers with one content must agree on the claim.) An empty
+    /// result is never cached, so every identical item misses and records; a
     /// content-only claim retracted all but the first, and two walls that
     /// each dropped a boolean reported one.
     pub(super) fn claim_diagnostic(&self, key: u128, owner: Option<u32>) -> bool {

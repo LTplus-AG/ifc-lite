@@ -154,18 +154,6 @@ impl GeometryRouter {
             }
             _ => return stamp_direct_instance(mesh, rep),
         };
-        // Whether this result is published to `cache.meshes` (see the
-        // exclusions below): it decides how its diagnostic is claimed.
-        //  - empty meshes (unsupported/degenerate geometry);
-        //  - results produced once the per-element CSG budget has tripped. On a
-        //    trip the boolean bails and `subtract_mesh` returns the UNCUT host
-        //    (records `OperandTooLarge`); since the dedup key is budget-independent
-        //    (structure/quality/scale/RTC), caching that fallback would serve the
-        //    wrong (uncut) mesh to later identical booleans in a fresh-budget
-        //    element (`budget::begin_element()` resets per element). Correctness of
-        //    the cut wins over deduping a degraded result. (#1257 review P1.)
-        let cacheable = !mesh.positions.is_empty() && !crate::kernel::budget::tripped();
-
         // If this item's processor recorded anything new, decide whether THIS
         // router keeps it: the item-dedup cache's `diagnostic_claimed` set
         // (shared with every router built from the same
@@ -173,13 +161,14 @@ impl GeometryRouter {
         // keep the diagnostic for one claim; every other one retracts its own
         // copy of the same logical operation's record.
         //
-        // The claim matches what later occurrences see (#14149). A cacheable
-        // result is claimed by content alone: a sequential twin HITS the cache
-        // and records nothing, so a raced twin must not keep a record either,
-        // or the total would depend on the thread count. An uncached result is
-        // claimed per item: every twin misses and records, sequential or raced,
-        // so each item keeps its own record and only re-runs of the SAME item
-        // collapse.
+        // The claim follows what later occurrences of the content see
+        // (#14149), so it may depend only on the content, never on this
+        // element's budget state. A non-empty result is claimed by content
+        // alone: identical items hit the cache (or, when this element's budget
+        // tripped, miss and lose the claim), so one record survives whatever
+        // the thread count or element order. An empty result is never cached:
+        // every identical item misses and records, sequential or raced, so it
+        // is claimed per item, and only re-runs of the SAME item collapse.
         //
         // Fixes ONLY the double-count half of #4083: two racing MISSES each
         // computing (and each initially recording) the same tear now collapse
@@ -188,16 +177,23 @@ impl GeometryRouter {
         // regardless of what the warm MISS recorded.
         if let Some(before) = failure_mark {
             if let Some(processor) = self.processor_for(&item.ifc_type) {
-                let owner = (!cacheable).then_some(item.id);
+                let owner = mesh.positions.is_empty().then_some(item.id);
                 if processor.bool_failure_count() > before && !cache.claim_diagnostic(key, owner) {
                     processor.truncate_bool_failures_to(before);
                 }
             }
         }
 
-        // Cache the freshly-meshed item under its structural hash, unless
-        // excluded above.
-        if cacheable {
+        // Cache the freshly-meshed item under its structural hash. Two exclusions:
+        //  - empty meshes (unsupported/degenerate geometry);
+        //  - results produced once the per-element CSG budget has tripped. On a
+        //    trip the boolean bails and `subtract_mesh` returns the UNCUT host
+        //    (records `OperandTooLarge`); since the dedup key is budget-independent
+        //    (structure/quality/scale/RTC), caching that fallback would serve the
+        //    wrong (uncut) mesh to later identical booleans in a fresh-budget
+        //    element (`budget::begin_element()` resets per element). Correctness of
+        //    the cut wins over deduping a degraded result. (#1257 review P1.)
+        if !mesh.positions.is_empty() && !crate::kernel::budget::tripped() {
             // Clone into the Arc BEFORE locking: a mesh deep-copy inside the
             // single-Mutex critical section serializes the pool on every miss.
             let cached = Arc::new((mesh.clone(), rep));

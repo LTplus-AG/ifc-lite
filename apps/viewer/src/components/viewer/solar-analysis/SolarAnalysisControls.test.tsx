@@ -638,6 +638,32 @@ test('#14190 an open that fails after Clear leaves no error behind', async () =>
   }
 });
 
+test('#14190 a delete that fails after Clear still tells the user', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const factory = new IDBFactory();
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: factory });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    await saveStudy(study);
+    useAnalysis.setState({ study, error: '' });
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    click(button(root, 'Delete')!);
+    factory.open = () => { throw new Error('Storage is blocked'); };
+    click(button(root, 'Confirm deletion')!);
+    act(() => clearStudy());
+    await wait();
+    assert.match(useAnalysis.getState().error, /Storage is blocked/);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
 test('#14190 a click on a thin roof plan selects the cell drawn there', () => {
   const study = roofStudy();
   // 800 px / 100 m makes the 0.13 m height 1.04 px, drawn on a 2 px canvas.

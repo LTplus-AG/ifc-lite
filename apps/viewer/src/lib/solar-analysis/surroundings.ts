@@ -87,6 +87,36 @@ export function normaliseOsm(text:string) {
   return result;
 }
 
+const points = (value: unknown) => Array.isArray(value) && value.length >= 2 &&
+  value.every((point: NodePoint | null) => Number.isFinite(point?.lat) && Number.isFinite(point?.lon));
+const identity = (type: unknown, id: unknown) => typeof type === 'string' && Number.isSafeInteger(id) && Number(id) >= 0;
+
+/**
+ * Whether the worker can read this stored extract as it is. Checks the structure rather than
+ * normalising again: a member way may be stored inline or as a reference to its own element.
+ */
+export function isNormalisedOsm(text: string): boolean {
+  try {
+    const data: unknown = JSON.parse(text);
+    // Canonical text has no repeated key or 1.0 identity, and escapes only lone surrogates.
+    if (!data || typeof data !== 'object' || Object.keys(data).join() !== 'elements' || !('elements' in data) || !Array.isArray(data.elements) ||
+        JSON.stringify(data) !== text || /(?<!\\)(?:\\\\)*\\ud[89a-f]/.test(text)) return false;
+    const elements: Element[] = data.elements;
+    const ways = new Set(elements.filter(el => el?.type === 'way').map(el => el.id));
+    return elements.every(el => {
+      if (!identity(el?.type, el?.id) || !el.tags || typeof el.tags !== 'object' || Array.isArray(el.tags) ||
+          !Object.values(el.tags).every(value => typeof value === 'string')) return false;
+      if (el.type === 'way') return points(el.geometry) && el.members === undefined;
+      return el.type === 'relation' && el.geometry === undefined && Array.isArray(el.members) && el.members.length > 0 &&
+        el.members.every(member => identity(member?.type, member?.ref) && member.type === 'way' &&
+          (member.role === undefined || typeof member.role === 'string') &&
+          (member.geometry === undefined ? ways.has(member.ref) : points(member.geometry)));
+    });
+  } catch {
+    return false;
+  }
+}
+
 async function download({latitude,longitude}:Site, radius:number, signal:AbortSignal) {
   const area = '(around:'+radius+','+latitude+','+longitude+')';
   const query = '[out:json][timeout:30];(way["building"]'+area+';way["building:part"]'+area+

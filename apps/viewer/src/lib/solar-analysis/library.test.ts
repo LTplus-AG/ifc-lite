@@ -9,6 +9,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { deleteStudy, listStudies, loadStudy, modelFingerprint, rebindStudy, saveStudy } from './library';
+import { normaliseOsm } from './surroundings';
 import type { Study } from './types';
 
 const initial = useViewerStore.getInitialState();
@@ -117,6 +118,13 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
       '{"elements":[{}]}', '{"elements":[{"type":"node","id":1,"lat":47,"lon":8}]}',
       '{"elements":[{"type":"way","tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
       '{"elements":[{"type":"way","id":1,"tags":{"building":"yes","height":8},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      // Forms the Rust reader refuses: numeric or null roles, null members, text geometry, an unresolved member, a lone surrogate, 1.0.
+      ...['"role":5,', '"role":null,'].map(role => `{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"members":[{"type":"way","ref":1,${role}"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}]}`),
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"members":null,"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}',
+      '{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"geometry":"x","members":[{"type":"way","ref":1,"role":"outer","geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}]}',
+      '{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"members":[{"type":"way","ref":1,"role":"outer"}]}]}',
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"\\ud800"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}',
+      '{"elements":[{"type":"way","id":1.0,"tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}',
     ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },
@@ -134,6 +142,23 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
     const copy = structuredClone(context);
     mutate(copy);
     await assert.rejects(saveStudy({ ...draft, context: copy }), /Invalid solar study/);
+  }
+  // `out body; >; out skel qt;` repeats a tagged member way without its tags, so it is stored inline.
+  // A relation with inline members can also repeat a tagged way that came with node references.
+  const nodes = [[0, 0], [0, 1], [1, 1], [1, 0]].map(([lat, lon], i) => ({ type: 'node', id: i + 1, lat, lon }));
+  const way = { type: 'way', id: 10, nodes: [1, 2, 3, 4, 1], tags: { building: 'yes', height: '8', name: 'a\\ud800' } };
+  const relation = (geometry?: object[]) => ({ type: 'relation', id: 20, tags: { type: 'multipolygon', building: 'yes' },
+    members: [{ type: 'way', ref: 10, role: 'outer', ...(geometry && { geometry }) }] });
+  for (const elements of [
+    [way, relation(), ...nodes, { type: 'way', id: 10, nodes: way.nodes }],
+    [way, relation(way.nodes.map(id => ({ lat: nodes[id - 1].lat, lon: nodes[id - 1].lon }))), ...nodes],
+  ]) {
+    const imported = structuredClone(draft);
+    imported.name = 'Imported surroundings';
+    imported.context!.snapshot.osm = normaliseOsm(JSON.stringify({ elements }));
+    assert.notEqual(normaliseOsm(imported.context!.snapshot.osm), imported.context!.snapshot.osm, 'normalising again changes this text');
+    await saveStudy(imported);
+    assert.deepEqual(await loadStudy(imported.name), imported);
   }
   const badGrid = structuredClone(draft);
   badGrid.faces[0].values.buildingShadow = [];

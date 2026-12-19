@@ -4,7 +4,7 @@
 
 
 import { metricKeys, validAreas } from './report-data';
-import { normaliseOsm } from './surroundings';
+import { isNormalisedOsm } from './surroundings';
 import type { Study } from './types';
 
 export const MAX_MODELS = 256;
@@ -141,20 +141,11 @@ function contextSettings(value: unknown): boolean {
     overrides(value.overrides);
 }
 
-/** The worker reads this text as stored, so it must be exactly what the importer writes; no buildings is fine. */
-function osmExtract(value: string): boolean {
-  try {
-    return normaliseOsm(value) === value;
-  } catch {
-    return false;
-  }
-}
-
 function contextSnapshot(value: unknown): boolean {
   return record(value, 'latitude longitude acquired osm terrain hash settings') && coordinates(value) &&
     text(value.acquired, 64) && Number.isFinite(Date.parse(value.acquired)) &&
     text(value.hash, 64) && /^[0-9a-f]{64}$/i.test(value.hash) &&
-    text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES && osmExtract(value.osm) &&
+    text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES && isNormalisedOsm(value.osm) &&
     contextSettings(value.settings) &&
     record(value.terrain, 'near far elevation attribution') && finite(value.terrain.elevation) &&
     text(value.terrain.attribution) && terrainGrid(value.terrain.near) && terrainGrid(value.terrain.far);

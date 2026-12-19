@@ -25,20 +25,20 @@ export function Library({stale}:{stale:boolean}) {
   const [pending,setPending] = useState(false);
   const refresh = useCallback(()=>{ void listStudies().then(setNames).catch(fail); },[]);
   function perform(fn: ()=>Promise<void>) {
-    const started = clearRevision();
     setPending(true);
     patch({error:''});
-    void fn().catch(error => { if (started === clearRevision()) fail(error); }).finally(()=>setPending(false));
+    void fn().catch(fail).finally(()=>setPending(false));
   }
   async function open(name:string, compare:boolean) {
     const started = clearRevision();
-    const saved = await loadStudy(name);
-    if (started !== clearRevision()) return;
+    // Clear withdraws the request to open, so its failure is no longer news. Failed saves and deletes still are.
+    const saved = await loadStudy(name).catch(error => { if (started === clearRevision()) throw error; });
+    if (!saved || started !== clearRevision()) return;
     if (compare) {
       patch({compare:saved,tab:'results'});
       return;
     }
-    if (saved.weather) await ready();
+    if (saved.weather) await ready().catch(error => { if (started === clearRevision()) throw error; });
     if (started !== clearRevision()) return;
     const attached = rebindStudy(saved);
     display(attached ?? saved,attached ? captureAnalysisStamp(true) : null);

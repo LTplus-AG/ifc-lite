@@ -218,7 +218,7 @@ pub(crate) fn resolve_set_writes<'w>(
         match slots.entry(write.dedupe_key()) {
             Entry::Occupied(slot) => {
                 let earlier = group[*slot.get()];
-                group[*slot.get()] = ResolvedWrite { inherited_unit: write.unit().or(earlier.unit()), ..write };
+                group[*slot.get()] = ResolvedWrite { inherited_unit: earlier.unit().or(write.inherited_unit), ..write };
                 displaced.push((earlier, *slot.get()));
             }
             Entry::Vacant(slot) => {

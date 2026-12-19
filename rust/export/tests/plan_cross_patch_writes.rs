@@ -118,6 +118,30 @@ mod plan {
         }
     }
 
+    #[test]
+    fn type_units_survive_replacement_in_plan_order_14184() {
+        let width = |v: &str| PropWrite::new("Pset_WallCommon", "Width", "IFCLENGTHMEASURE", v, PsetKind::Property, PropScope::Type);
+        for schema in SCHEMAS {
+            let source = with(two_walls_of_one_type(schema), "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n");
+            for (a, b) in [(10, 11), (11, 10)] {
+                for override_unit in [false, true] {
+                    let mut later = Vec::new();
+                    if override_unit {
+                        later.push(width("1.1").with_unit("#51"));
+                    }
+                    later.push(width("1200."));
+                    let (report, after) = run(&source, vec![patch(a, vec![width("1000.").with_unit("#36")]), patch(b, later)]);
+                    assert!(report.refusals.is_empty(), "{schema}: {:?}", report.refusals);
+                    let added = records(&after, "IFCPROPERTYSINGLEVALUE('Width'");
+                    assert_eq!(added.len(), 1, "{schema}: {added:?}");
+                    let expected = if override_unit { "#51" } else { "#36" };
+                    assert!(added[0].1.ends_with(&format!("IFCLENGTHMEASURE(1200.),{expected});")), "{schema}: {added:?}");
+                    assert!(after[&42].contains(&format!("(#41,#{})", added[0].0)), "{schema}: {}", after[&42]);
+                }
+            }
+        }
+    }
+
     /// A length `Width` (`#35`, in metres `#51`) in `content`'s set `#31`,
     /// and a millimetre unit `#36`.
     fn with_width(content: Vec<u8>) -> Vec<u8> {
@@ -163,6 +187,40 @@ mod plan {
             assert!(!after.contains_key(&60) && !after.contains_key(&61), "{schema}: the complex property goes with its set");
             assert!(after[&30].contains("IFCLABEL('2HR')"), "{schema}: {}", after[&30]);
             assert_eq!(records(&after, "'FireRating'").len(), 1, "{schema}: no copy of the leaf");
+        }
+    }
+
+    #[test]
+    fn a_complex_property_reused_by_a_clone_keeps_its_leaf_14184() {
+        for schema in SCHEMAS {
+            let history = if schema == "IFC2X3" { "#5" } else { "$" };
+            // The delete releases #61 and #60. Patching the shared set for
+            // wall #11 reuses #60, which must still see the original #30.
+            let extra = format!(
+                "{}{}#60=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#30));\n\
+                 #61=IFCPROPERTYSET('{}',{history},'Pset_Other',$,(#60));\n\
+                 #62=IFCRELDEFINESBYPROPERTIES('{}',{history},$,$,(#11,#12),#61);\n",
+                wall(schema, 11, "Wall 2", 20), wall(schema, 12, "Wall 3", 20), gid(61), gid(62)
+            );
+            let source = with(wall_with_own_pset(schema), &extra);
+            for reverse in [false, true] {
+                let mut plan = vec![
+                    patch(10, vec![label("Pset_WallCommon", "FireRating", "'2HR'", PropScope::Occurrence)]),
+                    patch(11, vec![label("Pset_Other", "Note", "'added'", PropScope::Occurrence)]),
+                ];
+                if reverse {
+                    plan.reverse();
+                }
+                plan.push((ObjectRef::Id(62), Disposition::Delete));
+                let (report, after) = run(&source, plan);
+                assert!(report.refusals.is_empty(), "{schema}: {:?}", report.refusals);
+                assert!(!after.contains_key(&62));
+                assert!(after[&60].contains("(#30)"), "{schema}: {}", after[&60]);
+                assert!(after[&30].contains("IFCLABEL('1HR')"), "{schema}: {}", after[&30]);
+                let updated = records(&after, "IFCLABEL('2HR')");
+                assert_eq!(updated.len(), 1, "{schema}: {updated:?}");
+                assert!(after[&31].contains(&format!("(#{})", updated[0].0)), "{schema}: {}", after[&31]);
+            }
         }
     }
 

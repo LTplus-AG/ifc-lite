@@ -50,6 +50,9 @@ pub(super) struct PatchOutput<'a, 'h> {
 pub(super) struct SoFar {
     batches: HashMap<u32, Batch>,
     folded: HashMap<(u32, String), u32>,
+    /// A type member may be replaced through a different occurrence. Its
+    /// effective unit then comes from the last successful explicit write.
+    type_units: HashMap<(u32, Option<u32>, String), String>,
     released: placement::Released,
 }
 
@@ -103,7 +106,7 @@ impl SoFar {
                 writes.extend(mine.into_iter().cloned());
             }
         }
-        Self { batches, folded: HashMap::new(), released: placement::Released::default() }
+        Self { batches, folded: HashMap::new(), type_units: HashMap::new(), released: placement::Released::default() }
     }
 
     /// `object`'s turn to resolve its occurrence writes in its batch, or
@@ -303,6 +306,13 @@ fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[&PropW
         for refused in apply_set_writes(&target, group, ids, out) {
             landed[refused] = false;
         }
+        for w in group {
+            if w.write.scope == PropScope::Type && landed[w.index] {
+                if let (Some(set), Some(unit)) = (w.set, &w.write.unit) {
+                    out.so_far.type_units.insert((set, w.record, w.write.prop.clone()), unit.clone());
+                }
+            }
+        }
     }
     landed
 }
@@ -316,7 +326,26 @@ fn apply_set_writes<'w>(
     out: &mut PatchOutput<'_, '_>,
 ) -> Vec<usize> {
     let (history, removed) = (&*out.history, &*out.removed);
-    let result = props::resolve_set_writes(target, group, ids, &|ids: &mut IdAllocator| history.take(ids, removed));
+    let units = &out.so_far.type_units;
+    let mut adjusted;
+    let writes = if !units.is_empty() && group[0].write.scope == PropScope::Type {
+        adjusted = group.to_vec();
+        for w in &mut adjusted {
+            if let Some(set) = w.set {
+                w.inherited_unit = units.get(&(set, w.record, w.write.prop.clone())).map(String::as_str);
+            }
+        }
+        &adjusted[..]
+    } else {
+        group
+    };
+    let result = props::resolve_set_writes(target, writes, ids, &|ids: &mut IdAllocator| history.take(ids, removed));
+    let mut refused = Vec::with_capacity(result.refused.len());
+    for (resolved, reason) in result.refused {
+        let write = resolved.write;
+        out.refusals.push(Refusal { object: ObjectRef::Id(target.object_id), reason: format!("{}.{}: {reason}", write.pset, write.prop) });
+        refused.push(resolved.index);
+    }
     if let Some(settles) = result.history {
         out.history.commit(settles);
     }
@@ -348,12 +377,6 @@ fn apply_set_writes<'w>(
                 }
             }
         }
-    }
-    let mut refused = Vec::with_capacity(result.refused.len());
-    for (resolved, reason) in result.refused {
-        let write = resolved.write;
-        out.refusals.push(Refusal { object: ObjectRef::Id(target.object_id), reason: format!("{}.{}: {reason}", write.pset, write.prop) });
-        refused.push(resolved.index);
     }
     refused
 }

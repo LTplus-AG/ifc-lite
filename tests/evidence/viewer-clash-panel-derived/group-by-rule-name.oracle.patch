@@ -1,0 +1,12 @@
+--- a/apps/viewer/src/components/viewer/clash/useClashPanelDerived.ts
++++ b/apps/viewer/src/components/viewer/clash/useClashPanelDerived.ts
+@@ -161,7 +161,7 @@ export function useClashPanelDerived({
+       label:
+         groupBy === 'severity'
+           ? t(SEVERITY[key as ClashSeverity].labelKey)
+           : groupBy === 'rule'
+-            ? key
++            ? ruleNames.get(key) ?? key
+             : key,
+       color: groupBy === 'severity' ? SEVERITY[key as ClashSeverity].color : undefined,
+       items,

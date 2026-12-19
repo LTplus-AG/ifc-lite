@@ -109,10 +109,12 @@ const MEMBER_LISTS: [&str; 5] = ["HasProperties", "Quantities", "HasQuantities",
 /// counterpart of [`pset_owners`]: sharing there is judged at the containing
 /// set, so a set with exactly one owner still looks unshared even when one
 /// of its own members is a value record an exporter deduplicated into a
-/// second, unrelated container. Reads only `leaf`'s own (targeted,
-/// on-demand) referrers, never the whole file.
-pub(super) fn leaf_is_shared(index: &FileIndex, schema: &str, leaf: u32, owner: u32) -> bool {
-    sharing_referrers(index, schema, leaf, &MEMBER_LISTS).iter().any(|&r| r != owner)
+/// second, unrelated container. A container the plan removes for good
+/// (`lost`) shares nothing; one it only releases may come back, so it still
+/// counts. Reads only `leaf`'s own (targeted, on-demand) referrers, never
+/// the whole file.
+pub(super) fn leaf_is_shared(index: &FileIndex, schema: &str, leaf: u32, owner: u32, lost: impl Fn(u32) -> bool) -> bool {
+    sharing_referrers(index, schema, leaf, &MEMBER_LISTS).iter().any(|&r| r != owner && !lost(r))
 }
 
 /// The set in `pset_ids` that a write lands on: `(set, member-list attribute

@@ -365,7 +365,7 @@ fn write_unshared_set<'w>(
     for resolved in group {
         let write = resolved.write;
         let outcome = match resolved.record {
-            Some(member_id) if leaf_is_shared(index, schema, member_id, pset_id) => {
+            Some(member_id) if leaf_is_shared(index, schema, member_id, pset_id, |r| target.lost(r)) => {
                 props_synth::leaf_copy_on_write(schema, &resolved.for_new_record(target), ids, pset_id, member_idx, member_id)
             }
             Some(member_id) => in_place_edits(target, member_id, write).map(PropOutcome::InPlace),

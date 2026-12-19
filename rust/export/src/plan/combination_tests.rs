@@ -712,3 +712,23 @@ fn a_write_of_another_kind_does_not_displace_a_valid_one() {
         }
     }
 }
+
+/// A leaf whose only other container the plan deletes is edited in place,
+/// not copied: the copy would leave the old leaf named by nothing in the
+/// output (#14048 review).
+#[test]
+fn a_leaf_whose_other_container_is_deleted_is_edited_in_place() {
+    for schema in SCHEMAS {
+        let content = String::from_utf8(wall_with_own_pset(schema))
+            .unwrap()
+            .replace("ENDSEC;\nEND-ISO-10303-21;", "#60=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#30));\nENDSEC;\nEND-ISO-10303-21;");
+        let (report, after) = run(
+            content.as_bytes(),
+            vec![(ObjectRef::Id(60), Disposition::Delete), patch(10, vec![prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'")])],
+        );
+        assert!(report.findings.is_empty(), "{schema}: {:?}", report.findings);
+        assert!(!after.contains_key(&60), "{schema}: the complex property goes");
+        assert!(after[&30].contains("IFCLABEL('2HR')"), "{schema}: {}", after[&30]);
+        assert_eq!(after.values().filter(|l| l.contains("'FireRating'")).count(), 1, "{schema}: no copy of the leaf");
+    }
+}

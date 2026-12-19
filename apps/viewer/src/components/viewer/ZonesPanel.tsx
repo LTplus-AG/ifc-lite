@@ -37,6 +37,7 @@ import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { generateZonesFromStoreys } from '@/hooks/useZoneStoreyGeneration';
 import { selectElementsInZone } from '@/hooks/useZoneSelection';
 import { useZoneGeometrySplit } from '@/hooks/useZoneGeometrySplit';
@@ -164,11 +165,9 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
         <IconButton label={t('zonesPanel.header.importSetsTitle')} className="h-7 w-7" onClick={() => importInputRef.current?.click()}>
           <Upload className="h-3.5 w-3.5" />
         </IconButton>
-        <input
+        <HiddenFileInput
           ref={importInputRef}
-          type="file"
           accept=".json,application/json"
-          className="hidden"
           onChange={(e) => { void handleImportFile(e.target.files?.[0]); }}
         />
       </div>

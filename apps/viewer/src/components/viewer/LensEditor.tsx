@@ -10,6 +10,8 @@ import { LENS_PALETTE } from '@/store/slices/lensSlice';
 import { cloneLensRules, isRuleValid, moveItem } from './lens-editor-utils';
 import { LensRuleEditor } from './LensRuleEditor';
 import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { CapturedScopeControl } from './result/CapturedScopeControl';
 
@@ -94,10 +96,10 @@ export function LensEditor({
     <div className="border-2 border-primary bg-card rounded-sm">
       {/* Name input */}
       <div className="px-3 pt-3 pb-2">
-        <input
-          type="text" value={name} aria-label={t('lensPanel.editor.namePlaceholder')}
+        <Input
+          value={name} aria-label={t('lensPanel.editor.namePlaceholder')}
           onChange={(e) => setName(e.target.value)} placeholder={t('lensPanel.editor.namePlaceholder')}
-          className="w-full px-2 py-1.5 text-xs font-bold uppercase tracking-wider bg-muted border border-input text-foreground rounded-sm placeholder:normal-case placeholder:font-normal placeholder:text-muted-foreground"
+          className="h-auto rounded-sm bg-muted px-2 py-1.5 text-xs font-bold uppercase tracking-wider shadow-none placeholder:font-normal placeholder:normal-case"
           // This input appears only when the user opens the editor; focus starts at its name field.
           // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
@@ -129,13 +131,13 @@ export function LensEditor({
           />
         ))}
 
-        <button
+        <PlainButton row
           onClick={addRule}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary hover:text-primary/80 w-full"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary hover:text-primary/80"
         >
           <Plus className="h-3.5 w-3.5" />
           {t('lensPanel.editor.addRule')}
-        </button>
+        </PlainButton>
       </div>
 
       {/* Actions */}

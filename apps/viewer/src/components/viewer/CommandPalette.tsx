@@ -21,6 +21,8 @@ import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog';
 import { PaletteLauncherContext } from './command-palette-launcher';
 import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-layout';
 import { toast } from '@/components/ui/toast';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { Search, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
@@ -308,11 +310,12 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
           {/* Search */}
           <div className="flex items-center gap-2 px-3 py-2 border-b shrink-0">
             <Search className="h-4 w-4 text-muted-foreground shrink-0" />
-            <input
+            <Input
               ref={inputRef}
               value={query}
               onChange={e => { setQuery(e.target.value); setSelectedOptionId(null); }}
               onKeyDown={handleKeyDown}
+              // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- already an input; its options are the listbox below
               role="combobox"
               aria-controls={listId}
               aria-expanded={open}
@@ -320,7 +323,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
               aria-activedescendant={activeOptionId}
               aria-label={t('commandPalette.searchAriaLabel')}
               placeholder={t('commandPalette.searchPlaceholder')}
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="h-auto min-w-0 flex-1 rounded-none border-0 p-0 shadow-none focus-visible:ring-0"
               autoComplete="off"
               spellCheck={false}
             />
@@ -364,10 +367,10 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
             <div className="min-h-0 overflow-y-auto px-3 py-6 text-center text-sm text-muted-foreground">
               <output className="block">{t('commandPalette.noResults')}</output>
               <p className="mt-1">{t('commandPalette.noResultsHint')}</p>
-              <button type="button" className="mt-3 rounded border px-3 py-2 text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              <Button variant="outline" className="mt-3 text-foreground"
                 onClick={() => { setQuery(''); setSelectedOptionId(null); inputRef.current?.focus(); }}>
                 {t('commandPalette.clearSearch')}
-              </button>
+              </Button>
             </div>
           )}
 

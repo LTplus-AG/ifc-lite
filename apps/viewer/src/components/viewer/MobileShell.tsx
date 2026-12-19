@@ -33,6 +33,7 @@ import { MobilePanelHost, MobilePaneSlotProvider } from './MobilePanelHost';
 import { MobilePanelLauncher } from './MobilePanelLauncher';
 import { MobilePanelSheet } from './MobilePanelSheet';
 import { mobileShellLayout } from './mobile-shell-layout';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export function MobileShell({ analysisExtension }: { analysisExtension: AnalysisExtensionDefinition | null }) {
   const { t } = useTranslation();
@@ -72,7 +73,7 @@ export function MobileShell({ analysisExtension }: { analysisExtension: Analysis
 
           {/* A modal sheet's backdrop; a docked pane has none, the model stays interactive. */}
           {panelOpen && host === 'sheet' && (
-            <button type="button" aria-label={t('shellChrome.layout.closePanelsAriaLabel')}
+            <PlainButton aria-label={t('shellChrome.layout.closePanelsAriaLabel')}
               className="absolute inset-0 z-30 border-0 bg-scrim/40 p-0 animate-in fade-in duration-200"
               onClick={() => {
                 setLeftPanelCollapsed(true);

@@ -3,13 +3,13 @@
 //! derived by source-surface incidence over the part's own Boolean lineage and
 //! cross-checked against the kernel's revision-local faces; it is never a
 //! `GetFaces` index. Unattributable or ambiguous parts refuse the product.
-use super::face_attribution::{candidates, resolve, Choice, Halt, Operand, Support, Unproven};
+use super::face_attribution::{candidates, resolve, Candidates, Choice, Halt, Operand, Support, Unproven};
 use super::face_surfaces::{self, NoFaces};
 use super::{Context, Requirement, ShapeOnlyProduct};
-use super::super::publication::{FaceKey, PartFaces};
+use super::super::publication::{FaceKey, PartFaces, ShapePart};
 use super::super::runtime::{NumericalReceipt, ReceiptEvidence};
 use super::super::value::RuntimeRealization;
-use super::super::RetainedExecutionError;
+use super::super::{OwnedResourceContext, RetainedExecutionError, Storage};
 use ifc_lite_geometry::{program::transactions::relative_frame, resource, BoolOp};
 use std::sync::Arc;
 
@@ -124,78 +124,98 @@ fn halt(halt: Halt) -> RetainedExecutionError {
 }
 
 pub(super) fn apply(product: &mut ShapeOnlyProduct, context: &Context<'_>) -> Result<Vec<Requirement>, RetainedExecutionError> {
-    // Curved incidence is bounded by the chord the kernel tessellated with.
-    let chord = context.chord_metres;
     let ShapeOnlyProduct { parts, _storage: storage, normal_planar_fallbacks, .. } = product;
     if parts.len() != context.faces.len() { return Err(refuse(Unproven::Unattributed { entity: None })); }
     for (part, sources) in parts.iter_mut().zip(context.faces) {
         let operands = sources.as_ref().map_err(|unproven| refuse(*unproven))?;
-        let count = part.indices.len() / 3;
-        if part.revision_local_faces.len() != count { return Err(refuse(Unproven::Unattributed { entity: None })); }
-        // Per triangle and source face; swept-disk foot points charge their own evaluations.
-        let work: usize = operands.iter().map(|o| o.faces.len()).sum();
-        let mut order: Vec<usize> = Vec::new();
-        storage.reserve(context.resources, &mut order, count)?;
-        order.extend(0..count);
-        order.sort_unstable_by_key(|&t| (part.revision_local_faces[t], t));
-        let mut choices: Vec<Choice> = Vec::new();
-        storage.reserve(context.resources, &mut choices, count)?;
-        choices.resize(count, (0, 0));
-        let mut start = 0;
-        while start < order.len() {
-            let id = part.revision_local_faces[order[start]];
-            let mut end = start + 1;
-            while end < order.len() && part.revision_local_faces[order[end]] == id { end += 1; }
-            let face = &order[start..end];
-            start = end;
-            let key = if let [Operand { rows_identify_faces: true, faces, item, .. }] = operands.as_slice() {
-                charge(face.len(), 0)?;
-                if id as usize >= faces.len() { return Err(refuse(Unproven::Unattributed { entity: Some(*item) })); }
-                (0, id as usize)
-            } else {
-                let mut lists = Vec::with_capacity(face.len());
-                charge(face.len(), face.len() * std::mem::size_of::<super::face_attribution::Candidates>())?;
-                for &t in face {
-                    charge(work, 0)?;
-                    let corner = |i: u32| -> Option<[f64; 3]> {
-                        let at = (i as usize).checked_mul(3)?;
-                        part.positions.get(at..at + 3).map(|p| [p[0], p[1], p[2]])
-                    };
-                    let (Some(a), Some(b), Some(c)) = (corner(part.indices[3 * t]), corner(part.indices[3 * t + 1]),
-                        corner(part.indices[3 * t + 2])) else { return Err(refuse(Unproven::Unattributed { entity: None })) };
-                    lists.push(candidates(operands, &[a, b, c], chord).map_err(halt)?);
-                }
-                resolve(operands, &lists, chord).map_err(refuse)?
-            };
-            if let Support::Plane { origin, normal } = operands[key.0].faces[key.1].support {
-                let fell_back = super::normals::apply_plane(
-                    part,&operands[key.0].from_part,origin,normal,face,context.resources)?;
-                *normal_planar_fallbacks += usize::from(fell_back);
-                // An authored row has no kernel face to smooth over: a warped row keeps its
-                // facets, and a sliver with no facet of its own takes the row's plane.
-                if fell_back && operands[key.0].rows_identify_faces {
-                    super::normals::apply_row_facets(part,normal,face,context.resources)?;
-                }
-            }
-            for &t in face { choices[t] = key; }
-        }
-        let mut used: Vec<Choice> = Vec::new();
-        storage.reserve(context.resources, &mut used, count)?;
-        used.extend_from_slice(&choices);
-        used.sort_unstable();
-        used.dedup();
-        let mut table = Vec::new();
-        storage.reserve(context.resources, &mut table, used.len())?;
-        for &(o, f) in &used {
-            let mut role = operands[o].faces[f].role.to_string();
-            if let Some(layer) = part.layer { role = format!("{role};band({})", layer.index); }
-            charge(1, role.len())?;
-            table.push(FaceKey { item: operands[o].item, via: operands[o].via, role });
-        }
-        let mut triangles = Vec::new();
-        storage.reserve(context.resources, &mut triangles, count)?;
-        triangles.extend(choices.iter().map(|c| used.binary_search(c).unwrap_or(0) as u32));
-        part.faces = Some(PartFaces { table, triangles });
+        // Curved incidence is bounded by the chord the kernel tessellated with.
+        *normal_planar_fallbacks += attribute(part, operands, context.chord_metres, storage, context.resources)?;
     }
     Ok(vec![Requirement::PersistentFaces])
 }
+
+/// Keys one part's triangles and returns its planar fallbacks. Only the published table
+/// and triangle keys are charged to the product's `storage`; the working lists live on
+/// a local scratch that refunds them when the part is done (#14048).
+fn attribute(part: &mut ShapePart, operands: &[Operand], chord: f64, storage: &mut Storage,
+    resources: &OwnedResourceContext) -> Result<usize, RetainedExecutionError> {
+    let mut scratch = Storage::default();
+    let mut fallbacks = 0;
+    let count = part.indices.len() / 3;
+    if part.revision_local_faces.len() != count { return Err(refuse(Unproven::Unattributed { entity: None })); }
+    // Per triangle and source face; swept-disk foot points and row scans charge their own work.
+    let work: usize = operands.iter().map(|o| o.faces.len()).sum();
+    let mut order: Vec<usize> = Vec::new();
+    scratch.reserve(resources, &mut order, count)?;
+    order.extend(0..count);
+    order.sort_unstable_by_key(|&t| (part.revision_local_faces[t], t));
+    let mut choices: Vec<Choice> = Vec::new();
+    scratch.reserve(resources, &mut choices, count)?;
+    choices.resize(count, (0, 0));
+    let mut start = 0;
+    while start < order.len() {
+        let id = part.revision_local_faces[order[start]];
+        let mut end = start + 1;
+        while end < order.len() && part.revision_local_faces[order[end]] == id { end += 1; }
+        let face = &order[start..end];
+        start = end;
+        let key = if let [Operand { rows_identify_faces: true, faces, item, .. }] = operands {
+            charge(face.len(), 0)?;
+            if id as usize >= faces.len() { return Err(refuse(Unproven::Unattributed { entity: Some(*item) })); }
+            (0, id as usize)
+        } else {
+            charge(face.len(), 0)?;
+            // Held only while this kernel face resolves; dropping it refunds every list.
+            let mut held = Storage::default();
+            let mut lists = Vec::new();
+            held.reserve(resources, &mut lists, face.len())?;
+            for &t in face {
+                charge(work, 0)?;
+                let corner = |i: u32| -> Option<[f64; 3]> {
+                    let at = (i as usize).checked_mul(3)?;
+                    part.positions.get(at..at + 3).map(|p| [p[0], p[1], p[2]])
+                };
+                let (Some(a), Some(b), Some(c)) = (corner(part.indices[3 * t]), corner(part.indices[3 * t + 1]),
+                    corner(part.indices[3 * t + 2])) else { return Err(refuse(Unproven::Unattributed { entity: None })) };
+                let found: Candidates = candidates(operands, &[a, b, c], chord).map_err(halt)?;
+                let bytes = found.matches.capacity() * std::mem::size_of::<(Choice, bool)>();
+                held.charge(resources, resource::Cost { live_bytes: bytes as u64, ..Default::default() })?;
+                lists.push(found);
+            }
+            resolve(operands, &lists, chord).map_err(refuse)?
+        };
+        if let Support::Plane { origin, normal } = operands[key.0].faces[key.1].support {
+            let fell_back = super::normals::apply_plane(
+                part,&operands[key.0].from_part,origin,normal,face,resources)?;
+            fallbacks += usize::from(fell_back);
+            // An authored row has no kernel face to smooth over: a warped row keeps its
+            // facets, and a sliver with no facet of its own takes the row's plane.
+            if fell_back && operands[key.0].rows_identify_faces {
+                super::normals::apply_row_facets(part,normal,face,resources)?;
+            }
+        }
+        for &t in face { choices[t] = key; }
+    }
+    let mut used: Vec<Choice> = Vec::new();
+    scratch.reserve(resources, &mut used, count)?;
+    used.extend_from_slice(&choices);
+    used.sort_unstable();
+    used.dedup();
+    let mut table = Vec::new();
+    storage.reserve(resources, &mut table, used.len())?;
+    for &(o, f) in &used {
+        let mut role = operands[o].faces[f].role.to_string();
+        if let Some(layer) = part.layer { role = format!("{role};band({})", layer.index); }
+        charge(1, role.len())?;
+        table.push(FaceKey { item: operands[o].item, via: operands[o].via, role });
+    }
+    let mut triangles = Vec::new();
+    storage.reserve(resources, &mut triangles, count)?;
+    triangles.extend(choices.iter().map(|c| used.binary_search(c).unwrap_or(0) as u32));
+    part.faces = Some(PartFaces { table, triangles });
+    Ok(fallbacks)
+}
+
+#[cfg(test)]
+#[path = "faces_tests.rs"]
+mod tests;

@@ -34,7 +34,14 @@ impl EntityDecoder<'_> {
                 && !keyword_eq(type_name, "IFCGEOMETRICREPRESENTATIONSUBCONTEXT") {
                 continue;
             }
-            let entity = self.decode_at_uncached(start, end)
+            // Lossless whatever this decoder's mode, so the cached answer does
+            // not depend on which mode scanned first: a strict read refused a
+            // context for an unrepresentable REAL elsewhere in it (`TrueNorth`
+            // components, say) that a warm lossless cache had already read.
+            // An unrepresentable Precision itself fails `is_finite` below.
+            let (context_id, ifc_type, tokens) = self.parse_at(start, end, "geometric_context_precision_range")
+                .map_err(|error| format!("geometric context #{id}: {error}"))?;
+            let (entity, _) = Self::admit_tokens(false, &self.refused_records, context_id, ifc_type, &tokens)
                 .map_err(|error| format!("geometric context #{id}: {error}"))?;
             let attribute = entity.attr(slot::IfcGeometricRepresentationContext::PRECISION)
                 .ok_or_else(|| format!("geometric context #{id} has no Precision attribute"))?;

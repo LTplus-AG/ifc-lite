@@ -27,7 +27,7 @@ export interface ParamAnswer { result: ToolResult; text: string }
 
 type Reply = ParamAnswer | { error: string };
 
-/** The package stops its flex cases after 120 s; this ends a call that does not stop by itself. */
+/** The package stops its flex cases after 120 s; this ends a call that does not stop by itself. Counted from the call's turn, not its arrival. */
 const LIMIT_MS = 180_000;
 /** Calls waiting or running, process-wide. Each may hold a 4 MiB document. */
 const MAX_CALLS = 16;
@@ -120,7 +120,7 @@ export class ParamWorker {
         const onExit = (code: number) => reject(new Error(`the evaluator thread ended with code ${code}`));
         const timer = setTimeout(() => reject(new ToolExecutionError({
           code: ToolErrorCode.TIMEOUT,
-          message: `${name} did not finish within ${this.limitMs / 1000} s and was stopped.`,
+          message: `${name} ran for ${this.limitMs / 1000} s without finishing and was stopped. Time spent waiting for earlier calls does not count.`,
           hint: 'Make the definition smaller or give it fewer flex cases.',
         })), this.limitMs);
         settled = () => {

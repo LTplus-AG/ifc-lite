@@ -90,7 +90,7 @@ describe('ParamWorker', () => {
 
   it('stops a call that passes the time limit', async () => {
     const worker = new ParamWorker(() => modules, 300);
-    await expect(worker.call('spin', {}, ctx())).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await expect(worker.call('spin', {}, ctx())).rejects.toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('waiting for earlier calls does not count') });
   });
 
   it('refuses calls past the waiting limit', async () => {

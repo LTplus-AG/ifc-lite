@@ -686,6 +686,8 @@ jobs:
               # are rare (dependabot bumps).
               - '.github/workflows/**'
               - 'package.json'
+              # check-ifcx-param-pin.mjs reads every tracked manifest, wherever it is.
+              - '**/package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - 'turbo.json'

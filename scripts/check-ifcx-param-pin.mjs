@@ -31,6 +31,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const NAME = 'ifcx-param';
 const FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions'];
+const ALIAS = /^npm:ifcx-param(@|$)/;
 
 /** The versions of the crate a Cargo.lock holds. */
 export function lockedVersions(cargoLock) {
@@ -43,14 +44,20 @@ export function lockedVersions(cargoLock) {
     });
 }
 
-/** Every specifier a manifest gives the npm package, with the field it is in. */
+/**
+ * Every specifier a manifest gives the npm package, with where it stands. Override
+ * objects nest, and "." in one is the version of the package whose key holds it.
+ */
 export function specifiers(manifest) {
-  const tables = FIELDS.map((field) => [field, manifest[field]]);
-  tables.push(['pnpm.overrides', manifest.pnpm?.overrides]);
-  return tables.flatMap(([field, table]) => Object.entries(table ?? {})
+  const walk = (table, at, owner) => Object.entries(table ?? {}).flatMap(([key, spec]) => {
+    const name = key === '.' ? owner : key;
+    const here = `${at}["${key}"]`;
+    if (spec !== null && typeof spec === 'object') return walk(spec, here, name);
     // An override key may carry a range or a parent: `ifcx-param@0`, `a>ifcx-param`.
-    .filter(([key, spec]) => /(^|>)ifcx-param(@|$)/.test(key) || /^npm:ifcx-param(@|$)/.test(String(spec)))
-    .map(([key, spec]) => ({ field, key, spec })));
+    return /(^|>)ifcx-param(@|$)/.test(name) || ALIAS.test(String(spec)) ? [{ at: here, spec }] : [];
+  });
+  return [...FIELDS.map((field) => [field, manifest[field]]), ['pnpm.overrides', manifest.pnpm?.overrides]]
+    .flatMap(([field, table]) => walk(table, field, ''));
 }
 
 const tracked = (root, name) => execFileSync('git', ['ls-files', '-z', '--', name, `*/${name}`], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
@@ -64,9 +71,9 @@ export function check(root) {
   }
   const [want] = versions;
   const npm = tracked(root, 'package.json').flatMap((file) => specifiers(JSON.parse(read(file)))
-    .map((s) => ({ file, ...s })));
+    .map((s) => ({ file, ...s, right: ALIAS.test(String(s.spec)) ? `npm:${NAME}@${want}` : want })));
   if (!npm.length) throw new Error(`no package.json names ${NAME}: remove this check with the last dependency`);
-  return { want, locked, npm, wrong: npm.filter((s) => s.spec !== want && s.spec !== `npm:${NAME}@${want}`) };
+  return { want, locked, npm, wrong: npm.filter((s) => s.spec !== s.right) };
 }
 
 if (isMainEntry(import.meta.url)) {
@@ -74,7 +81,7 @@ if (isMainEntry(import.meta.url)) {
   const root = at === -1 ? resolve(dirname(fileURLToPath(import.meta.url)), '..') : resolve(process.argv[at + 1]);
   try {
     const { want, locked, npm, wrong } = check(root);
-    for (const s of wrong) console.error(`${s.file}: ${s.field}["${s.key}"] is "${s.spec}", but Cargo.lock holds ${NAME} ${want}. Write "${want}".`);
+    for (const s of wrong) console.error(`${s.file}: ${s.at} is "${s.spec}", but Cargo.lock holds ${NAME} ${want}. Write "${s.right}".`);
     if (wrong.length) process.exitCode = 1;
     else console.log(`OK: ${NAME} ${want} in ${locked.map((l) => l.file).join(', ')} and ${npm.map((s) => s.file).join(', ')}.`);
   } catch (err) {

@@ -59,6 +59,27 @@ test('refuses ranges, tags, aliases and overrides that do not name the exact ver
   assert.equal(r.stderr.trim().split('\n').length, cases.length, r.stderr);
 });
 
+test('reads nested overrides, where "." stands for the package that holds it', (t) => {
+  const overrides = {
+    parent: { 'ifcx-param': '0.3.0', deeper: { 'ifcx-param@0': { '.': '0.2.0', other: '1.0.0' } }, fine: { 'ifcx-param': { '.': '0.4.0' } } },
+    other: { '.': '3.0.0' },
+  };
+  const r = run(t, PIN, { 'package.json': { ...dep('0.4.0'), overrides } });
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stderr.trim().split('\n').map((line) => line.split(', but')[0]), [
+    'package.json: overrides["parent"]["ifcx-param"] is "0.3.0"',
+    'package.json: overrides["parent"]["deeper"]["ifcx-param@0"]["."] is "0.2.0"',
+  ]);
+});
+
+test('proposes a remedy that keeps an alias an alias', (t) => {
+  const r = run(t, PIN, { 'package.json': { dependencies: { evaluator: 'npm:ifcx-param@0.3.0', 'ifcx-param': '0.3.0' } } });
+  assert.match(r.stderr, /\["evaluator"\].*Write "npm:ifcx-param@0\.4\.0"\.\n/);
+  assert.match(r.stderr, /\["ifcx-param"\].*Write "0\.4\.0"\.\n/);
+  const fixed = run(t, PIN, { 'package.json': { dependencies: { evaluator: 'npm:ifcx-param@0.4.0' } } });
+  assert.equal(fixed.status, 0, fixed.stderr);
+});
+
 test('needs one version across every tracked lock, and at least one', (t) => {
   const npm = { 'package.json': dep('0.4.0') };
   assert.equal(run(t, PIN, { ...npm, 'tools/product-edit/Cargo.lock': PIN, 'rust/python/Cargo.lock': lockOf() }).status, 0);

@@ -290,13 +290,15 @@ pub(super) fn drop_faces_outside_host(result: Mesh, original_host: &Mesh) -> Mes
         // plane), so a centroid within 1 mm of the reference surface is never
         // one. Parity noise at a corner is bounded the same way (b) bounds it.
         const VERTEX_CLEARANCE: f64 = 1.0e-3;
+        //
+        // Clearance is tested first: most result vertices lie ON the host
+        // surface, where it fails at the first nearby facet, and a parity ray
+        // there is both the costlier test and the unreliable one. Both are
+        // pure, so the order does not change the answer.
         let outside = |p: Point3<f64>| point_outside_mesh_agreed(reference_host, p);
-        let centroid_out = outside(centroid + off)
-            && outside(centroid - off)
-            && point_mesh_distance_exceeds(reference_host, &centroid, VERTEX_CLEARANCE);
-        let vertex_out = [a, b, c].iter().any(|&v| {
-            outside(v) && point_mesh_distance_exceeds(reference_host, &v, VERTEX_CLEARANCE)
-        });
+        let clear = |p: &Point3<f64>| point_mesh_distance_exceeds(reference_host, p, VERTEX_CLEARANCE);
+        let centroid_out = clear(&centroid) && outside(centroid + off) && outside(centroid - off);
+        let vertex_out = [a, b, c].iter().any(|v| clear(v) && outside(*v));
         let kept = !(centroid_out || vertex_out);
         if !kept {
             dropped += 1;

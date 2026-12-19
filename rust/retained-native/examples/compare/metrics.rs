@@ -7,7 +7,7 @@ pub struct Metrics {
     pub area: f64,
     pub bbox: [f64; 6],
     pub defects: usize,
-    pub(crate) edges: BTreeMap<([u64;3],[u64;3]), usize>,
+    pub(crate) edges: BTreeMap<([u64;3],[u64;3]), [usize; 2]>,
     pub(crate) origin: Option<[f64;3]>,
     pub(crate) signed_volume: f64,
     pub(crate) assembly: bool,
@@ -80,14 +80,12 @@ impl Metrics {
             volume += dot(sub(a, origin), cross(sub(b, origin), sub(c, origin))) / 6.;
             for (a, b) in [(a, b), (b, c), (c, a)] {
                 let (a, b) = (key(a), key(b));
-                *self.edges
-                    .entry(if a < b { (a, b) } else { (b, a) })
-                    .or_insert(0usize) += 1;
+                self.edges.entry((a.min(b), a.max(b))).or_default()[usize::from(a > b)] += 1;
             }
         }
         // Material bands are open. Accumulate signed contributions and coordinate
         // edges in one shared frame across the entire closed product skin.
-        let defects = self.edges.values().filter(|&&n| n != 2).count();
+        let defects = self.edges.values().filter(|&&n| n != [1, 1]).count();
         if self.assembly {
             self.signed_volume += volume;
             self.volume = self.signed_volume.abs();

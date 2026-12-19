@@ -63,7 +63,7 @@ pub(super) fn unmodelled_reason(product:u32,decoder:&mut EntityDecoder)->Option<
 }
 /// The product's body items, as production selects them: context-aware (a 2D `Body` is no
 /// body), with unnamed or legacy shapes admitted only beside no primary `Body`, and the
-/// auxiliary `Clearance`/`Box`/`Reference` shapes never. `$` or `*` is no body; any other
+/// auxiliary `Clearance`/`Box`/`Reference` shapes never. Only `$` is no body; any other
 /// malformed slot, shape or representation is an error, never an empty body. A type's slot 6
 /// is its RepresentationMaps: those are the type oracle's (`type_maps`), not this walk's.
 fn body_items(product:u32,decoder:&mut EntityDecoder)->Result<Vec<u32>,String> {

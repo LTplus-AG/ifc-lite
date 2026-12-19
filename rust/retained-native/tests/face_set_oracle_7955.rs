@@ -432,3 +432,37 @@ fn issue_7955_a_closed_mesh_still_needs_row_keys_it_can_place() {
     keys[1] = Some(9999);
     assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), None);
 }
+
+/// #14110: even three unused diagonals cannot fit an extra triangle on a fully fanned row.
+#[test]
+fn issue_14110_unused_diagonals_cannot_explain_an_extra_sliver() {
+    let d = 1e-13;
+    let points = [[0., 0., 0.], [1., -d, 0.], [2., -d, 0.], [3., -d, 0.],
+        [4., -d, 0.], [5., 0., 0.], [0., 2., 0.], [2., 1., 1.]];
+    let pyramid = polygonal(&points, &[&[1, 7, 6, 5, 4, 3, 2], &[1, 2, 8], &[2, 3, 8],
+        &[3, 4, 8], &[4, 5, 8], &[5, 6, 8], &[6, 7, 8], &[7, 1, 8]]);
+    let (mut positions, mut indices, mut keys) = fanned(&pyramid, &[]);
+    push_triangle(&mut positions, &mut indices, [points[1], points[3], points[5]]);
+    keys.push(Some(0));
+    assert!(face_sets::deviation(&pyramid, &positions, &indices, &keys).area_relative <= 1e-9);
+    assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), None);
+}
+
+#[test]
+fn issue_14110_inconsistent_source_winding_is_not_a_drop() {
+    let set = unit_tetrahedron(&[[1, 2, 3], [1, 2, 4], [2, 3, 4], [3, 1, 4]]);
+    let (positions, indices, _) = published_without(&set, &[]);
+    assert_eq!(dropped_triangle_edges(&set, &positions, &indices), None);
+}
+
+#[test]
+fn issue_14110_report_counts_same_direction_pairs_as_defects() {
+    let mut metrics = metrics::Metrics::default();
+    let points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let mut indices = [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3];
+    metrics.add_mesh(&points, &indices).unwrap();
+    assert_eq!(metrics.defects, 0);
+    indices.swap(1, 2);
+    metrics.add_mesh(&points, &indices).unwrap();
+    assert_eq!(metrics.defects, 3);
+}

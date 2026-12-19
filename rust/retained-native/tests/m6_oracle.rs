@@ -122,6 +122,8 @@ fn m6_detection_fails_closed_on_unreadable_or_unnamed_bodies() {
     let unnamed=base.replace(body,&body.replace("'Body'","$"));
     assert!(bounded::applies(unnamed.as_bytes(),173),"an unnamed body still carries its bounded halfspace");
     // A representation slot holding a non-reference is malformed, not absent.
+    let derived=base.replace(product,&product.replace("#9,#172,","#9,*,"));
+    assert!(bounded::applies(derived.as_bytes(),173),"the representation slot cannot be derived");
     let untyped=base.replace(product,&product.replace("#9,#172,","#9,9172,"));
     assert!(bounded::applies(untyped.as_bytes(),173),"an integer in the representation slot is not `$`");
     assert!(bounded::unmodelled_reason(untyped.as_bytes(),173).is_some_and(|r|r.contains("shape of #173 unavailable")));
@@ -155,4 +157,23 @@ fn m6_bounded_body_follows_the_context_aware_selection() {
     let sources=ifc_lite_processing::extract_analytic_quantity_sources(plan.as_bytes(),None);
     let e=bounded::expected(plan.as_bytes(),&sources,173).expect("the chain reads the selected body");
     assert!((e.section_volume.unwrap()-3.).abs()<1e-12,"{:?}",e.section_volume);
+}
+
+/// #14110: a filtered list must not turn a malformed representation into an absent body.
+#[test]
+fn m6_refuses_incomplete_representation_lists_before_selection() {
+    let base = include_str!("../../../tests/fixtures/synthetic-retained/f-e-mapped-booleans.ifc");
+    let shape = "#172=IFCPRODUCTDEFINITIONSHAPE($,$,(#171));";
+    let body = "#171=IFCSHAPEREPRESENTATION(#4,'Body','MappedRepresentation',(#170));";
+    assert!(base.contains(shape) && base.contains(body));
+    for (record, member, malformed) in [
+        (shape, "#171", "171"), (shape, "#171", "#171,171"), (shape, "#171", ""),
+        (shape, "#171", "#170"), (body, "#170", "#170,170"), (body, "#170", ""),
+        (body, "#170", "#172"), (body, "#170", "#9170"),
+    ] {
+        let text = base.replace(record, &record.replace(member, malformed));
+        assert!(bounded::applies(text.as_bytes(), 173), "skipped {malformed:?} in {record}");
+        assert!(bounded::unmodelled_reason(text.as_bytes(), 173).is_some_and(|s| s.contains("unavailable")),
+            "the malformed list must fail before body selection: {malformed:?} in {record}");
+    }
 }

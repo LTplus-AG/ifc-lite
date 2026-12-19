@@ -3,7 +3,7 @@
 //! decided from the source alone (no world placement, no analytic solid). Anything
 //! that cannot be decoded is `Unmodelled`, so the harness fails closed.
 use super::{affine::{mesh_moments,Frame},affine_operator::{mapping,nonrigid},math::*};
-use ifc_lite_core::{slot, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 /// Whether a published product's mapped body carries a nonrigid transform.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,23 +15,47 @@ pub enum Classification {
     /// A mapped body this oracle cannot decode. The harness must fail closed.
     Unmodelled(String),
 }
+// ref_list_at drops malformed members. Check raw members before using the mesh selector,
+// including auxiliary representations that it will skip (#14110).
+fn references(entity: &DecodedEntity, index: usize) -> Option<Vec<u32>> {
+    entity.get(index)?.as_list()?.iter().map(AttributeValue::as_entity_ref)
+        .collect::<Option<Vec<_>>>().filter(|ids| !ids.is_empty())
+}
+
 /// The product's selected representations, as item ids to walk.
 pub(super) fn selected_items(d:&mut EntityDecoder<'_>,id:u32) -> Result<Vec<u32>,String> {
     let unavailable=|what:&str| format!("{what} of #{id} unavailable");
     let p=d.decode_by_id(id).map_err(|_|unavailable("product"))?;
     let reps=if p.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {
         let mut reps=Vec::new();
-        for id in p.ref_list_at(slot::IfcTypeProduct::REPRESENTATION_MAPS).ok_or_else(||unavailable("representation maps"))? {
+        for id in references(&p, slot::IfcTypeProduct::REPRESENTATION_MAPS.index()).ok_or_else(||unavailable("representation maps"))? {
             let map=d.decode_by_id(id).map_err(|_|unavailable("representation map"))?;
+            if map.ifc_type != IfcType::IfcRepresentationMap { return Err(unavailable("representation map")); }
             let rep=map.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION).ok_or_else(||unavailable("mapped representation"))?;
             reps.push(d.decode_by_id(rep).map_err(|_|unavailable("mapped representation"))?);
         }
         reps
     } else {
-        // `Ok(None)` is a product without a body: nothing selected, nothing mapped.
+        if matches!(p.get(slot::IfcProduct::REPRESENTATION.index()), Some(AttributeValue::Derived)) {
+            return Err(unavailable("shape"));
+        }
         let Some(shape)=ifc_lite_geometry::representation::product_shape(&p,d).map_err(|_|unavailable("shape"))? else {return Ok(Vec::new())};
+        let raw = d.decode_by_id(shape.id).map_err(|_| unavailable("shape"))?;
+        references(&raw, slot::IfcProductRepresentation::REPRESENTATIONS.index())
+            .filter(|ids| ids.len() == shape.representations().len()).ok_or_else(|| unavailable("representations"))?;
         shape.representations().to_vec()
     };
+    for rep in &reps {
+        if !matches!(rep.ifc_type, IfcType::IfcShapeRepresentation | IfcType::IfcTopologyRepresentation) {
+            return Err(unavailable("representation"));
+        }
+        for item in references(rep, slot::IfcRepresentation::ITEMS.index()).ok_or_else(|| unavailable("representation items"))? {
+            let target = d.decode_by_id(item).map_err(|_| unavailable("representation item"))?;
+            if !target.ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) {
+                return Err(unavailable("representation item"));
+            }
+        }
+    }
     let mut items=Vec::new();
     // Use the retained selector's predicate: RepresentationType selects body
     // geometry even without an identifier, and direct geometry suppresses maps.

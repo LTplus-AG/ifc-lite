@@ -14,9 +14,34 @@ use crate::extrusion_generic::{
 use crate::math::tol::PARTIAL_VOID_EPS as PARTIAL_VOID_EPSILON;
 use crate::mesh::Mesh;
 use crate::profile::{Profile2D, Profile2DWithVoids, Triangulation, VoidInfo};
-use nalgebra::{Matrix4, Vector3};
+use crate::scalar::GeomScalar;
+use nalgebra::{Matrix4, Point2, Vector3};
 
 pub use crate::extrusion_loft::extrude_profile_lofted;
+
+/// Refuse an extrusion the f32 mesh cannot hold: a depth that is not positive
+/// (NaN included) or past `f32::MAX`, or a profile point with a NaN or out-of-
+/// range coordinate. Unchecked, a unit square at depth 1e39 came back `Ok`
+/// with infinite positions, and a NaN outer corner, which the aspect-ratio
+/// bounding box ignores, skipped the caps and emitted NaN walls (#14048).
+pub(crate) fn validate_extrusion<'a, S: GeomScalar + 'a>(
+    depth: f64,
+    points: impl IntoIterator<Item = &'a Point2<S>>,
+) -> Result<()> {
+    const F32_RANGE: f64 = f32::MAX as f64;
+    if !(depth > 0.0) {
+        return Err(Error::InvalidExtrusion("Depth must be positive".to_string()));
+    }
+    if !(depth <= F32_RANGE) {
+        return Err(Error::InvalidExtrusion("Depth exceeds the f32 mesh range".to_string()));
+    }
+    let in_range = |p: &Point2<S>| p.x.value().abs() <= F32_RANGE && p.y.value().abs() <= F32_RANGE;
+    if points.into_iter().all(in_range) {
+        Ok(())
+    } else {
+        Err(Error::InvalidProfile("Profile point is not finite in f32".to_string()))
+    }
+}
 
 /// Extrude a 2D profile along the Z axis
 #[inline]
@@ -64,11 +89,7 @@ pub fn extrude_profile_watertight(
     depth: f64,
     transform: Option<Matrix4<f64>>,
 ) -> Result<Mesh> {
-    if depth <= 0.0 {
-        return Err(Error::InvalidExtrusion(
-            "Depth must be positive".to_string(),
-        ));
-    }
+    validate_extrusion(depth, profile.outer.iter().chain(profile.holes.iter().flatten()))?;
     if profile.outer.len() < 3 {
         return Err(Error::InvalidExtrusion(
             "Outer boundary needs >= 3 vertices".to_string(),
@@ -144,11 +165,9 @@ pub fn extrude_profile_with_voids(
     depth: f64,
     transform: Option<Matrix4<f64>>,
 ) -> Result<Mesh> {
-    if depth <= 0.0 {
-        return Err(Error::InvalidExtrusion(
-            "Depth must be positive".to_string(),
-        ));
-    }
+    let base = &profile_with_voids.profile;
+    let voids = profile_with_voids.voids.iter().flat_map(|v| &v.contour);
+    validate_extrusion(depth, base.outer.iter().chain(base.holes.iter().flatten()).chain(voids))?;
 
     // Create profile with through-voids as holes
     let profile_with_holes = profile_with_voids.profile_with_through_holes();

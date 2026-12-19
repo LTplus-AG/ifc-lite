@@ -11,6 +11,10 @@ mod position;
 const MINUTE: f64 = 60_000.0;
 const HOUR: f64 = 60.0 * MINUTE;
 const DAY: f64 = 24.0 * HOUR;
+// The viewer sends one span per civil day of at most one calendar year
+// (366, plus a DST-split date). Two years of headroom bounds the samples
+// (each span may expand to 2,880) without refusing any real study (#14048).
+const MAX_DAYS: usize = 2 * 366;
 
 #[derive(Deserialize)]
 struct Site {
@@ -67,7 +71,7 @@ struct Schedule {
 }
 
 pub fn schedule(input: &Value) -> Result<Value, String> {
-    let input: Input = serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
+    let input = Input::deserialize(input).map_err(|error| error.to_string())?;
     if input.year.fract() != 0.0
         || !(100.0..=9998.0).contains(&input.year)
         || input.month.fract() != 0.0
@@ -80,6 +84,9 @@ pub fn schedule(input: &Value) -> Result<Value, String> {
     }
     if input.site.latitude.abs() > 90.0 || input.site.longitude.abs() > 180.0 {
         return Err("Invalid solar study site coordinates".into());
+    }
+    if input.days.len() > MAX_DAYS {
+        return Err(format!("Solar study has more than {MAX_DAYS} civil days"));
     }
 
     let mut daylight = Vec::new();
@@ -195,40 +202,7 @@ fn energy_schedule(
 
         let utc_start = year_start + hour as f64 * HOUR - weather.offset * HOUR;
         let begin = samples.len();
-        let mut sunlit_hours = 0.0;
-        let mut minute = 0.0;
-        while minute < 60.0 {
-            let end = 60.0_f64.min(minute + minutes);
-            let from = utc_start + minute * MINUTE;
-            let to = utc_start + end * MINUTE;
-            let (cuts, count) = if dni > 0.0 {
-                horizon_cuts(from, to, site, 0.)
-            } else {
-                ([from, to, to, to], 2)
-            };
-            for span in cuts[..count].windows(2) {
-                let [start, finish] = [span[0], span[1]];
-                let hours = (finish - start) / HOUR;
-                let direction = if dni > 0.0 {
-                    position::sunlight((start + finish) / 2.0, site)
-                } else {
-                    None
-                };
-                if direction.is_some() {
-                    sunlit_hours += hours;
-                }
-                samples.push(EnergySample {
-                    direction,
-                    hours,
-                    dni: 0.0,
-                    dhi,
-                    ghi,
-                    temperature,
-                    wind,
-                });
-            }
-            minute = end;
-        }
+        let sunlit_hours = push_hour(&mut samples, site, utc_start, minutes, values);
         // A nearby station can see dawn before the site (or dusk after it).
         // Keep diffuse and global radiation, without inventing a site beam.
         if dni > 0.0 && sunlit_hours == 0.0 {
@@ -237,17 +211,7 @@ fn energy_schedule(
             if missing_leap_day && (leap_day..leap_day + 24).contains(&hour) {
                 continue;
             }
-            // Match the 90.833° sunrise zenith in packages/solar. Refraction
-            // and the solar disc affect measurement validity, not ray directions.
-            const APPARENT_HORIZON: f64 = -0.833;
-            let station = match (weather.latitude, weather.longitude) {
-                (Some(latitude), Some(longitude)) => Site { latitude, longitude, ..*site },
-                _ => Site { ..*site },
-            };
-            let (cuts, count) = horizon_cuts(utc_start, utc_start + HOUR, &station, APPARENT_HORIZON);
-            if cuts[..count].windows(2).any(|w| {
-                position::coordinates((w[0] + w[1]) / 2., &station).0 > APPARENT_HORIZON
-            }) {
+            if station_sees_sun(site, weather, utc_start) {
                 continue;
             }
             return Err(format!(
@@ -264,6 +228,68 @@ fn energy_schedule(
         }
     }
     Ok(samples)
+}
+
+// Sample one EPW hour in `minutes` steps, split at horizon crossings. The
+// beam is assigned once the hour's sunlit time is known. Returns that time.
+fn push_hour(
+    samples: &mut Vec<EnergySample>,
+    site: &Site,
+    utc_start: f64,
+    minutes: f64,
+    [dni, dhi, ghi, temperature, wind]: [f64; 5],
+) -> f64 {
+    let mut sunlit_hours = 0.0;
+    let mut minute = 0.0;
+    while minute < 60.0 {
+        let end = 60.0_f64.min(minute + minutes);
+        let from = utc_start + minute * MINUTE;
+        let to = utc_start + end * MINUTE;
+        let (cuts, count) = if dni > 0.0 {
+            horizon_cuts(from, to, site, 0.)
+        } else {
+            ([from, to, to, to], 2)
+        };
+        for span in cuts[..count].windows(2) {
+            let [start, finish] = [span[0], span[1]];
+            let hours = (finish - start) / HOUR;
+            let direction = if dni > 0.0 {
+                position::sunlight((start + finish) / 2.0, site)
+            } else {
+                None
+            };
+            if direction.is_some() {
+                sunlit_hours += hours;
+            }
+            samples.push(EnergySample {
+                direction,
+                hours,
+                dni: 0.0,
+                dhi,
+                ghi,
+                temperature,
+                wind,
+            });
+        }
+        minute = end;
+    }
+    sunlit_hours
+}
+
+// Whether the weather station (or the site, without station coordinates)
+// has the sun above the apparent horizon during this hour.
+fn station_sees_sun(site: &Site, weather: &Weather, utc_start: f64) -> bool {
+    // Match the 90.833° sunrise zenith in packages/solar. Refraction
+    // and the solar disc affect measurement validity, not ray directions.
+    const APPARENT_HORIZON: f64 = -0.833;
+    let station = match (weather.latitude, weather.longitude) {
+        (Some(latitude), Some(longitude)) => Site { latitude, longitude, ..*site },
+        _ => Site { ..*site },
+    };
+    let (cuts, count) = horizon_cuts(utc_start, utc_start + HOUR, &station, APPARENT_HORIZON);
+    cuts[..count].windows(2).any(|w| {
+        position::coordinates((w[0] + w[1]) / 2., &station).0 > APPARENT_HORIZON
+    })
 }
 
 // Split a nominal energy step at horizon crossings so each direction represents

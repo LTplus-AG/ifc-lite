@@ -83,7 +83,7 @@ export function LensCard({
         <PlainButton
           aria-pressed={isActive}
           onClick={() => onToggle(lens.id)}
-          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left"
+          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
         >
           {isActive ? (
             <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />

@@ -185,7 +185,7 @@ export function PropertyEditor({
     return (
       <div className="group flex items-center gap-2 min-w-0">
         <PlainButton
-          className="font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left"
+          className="font-mono text-foreground select-all break-words flex-1 min-w-0 cursor-text border-0 bg-transparent p-0 text-left focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring focus-visible:ring-0"
           onClick={() => setIsEditing(true)}
           title={t('propertyEditor.inline.clickToEdit')}
           aria-label={`${propName}: ${displayValue}`}

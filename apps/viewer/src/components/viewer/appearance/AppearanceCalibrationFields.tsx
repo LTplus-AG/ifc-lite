@@ -45,7 +45,7 @@ export function AppearanceCalibrationFields({ frame, thumbnailUrl, value, onChan
       className="rounded border px-2 py-1 text-xs aria-pressed:border-primary aria-pressed:text-primary"
       aria-pressed={active === index} onClick={() => setActive(index)}>{t('appearance.calibration.pointLabel', { letter: index === 0 ? t('appearance.calibration.letterA') : t('appearance.calibration.letterB') })}</PlainButton>)}</div>
     <PlainButton aria-label={t('appearance.calibration.landmarksAriaLabel')} aria-describedby="appearance-calibration-help"
-      className="relative block w-full overflow-hidden rounded border"
+      className="relative block w-full overflow-hidden rounded border focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-primary focus-visible:ring-0"
       onClick={event => {
         if (event.detail === 0) { choose(cursor); return; }
         const rect = event.currentTarget.querySelector('img')?.getBoundingClientRect();

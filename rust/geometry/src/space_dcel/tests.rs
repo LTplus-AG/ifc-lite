@@ -873,6 +873,29 @@
     }
 
     #[test]
+    fn a_nearly_flush_split_cannot_hide_an_inverted_inset_14211() {
+        // The crossing test treats the tip of this backtrack as an endpoint
+        // hit. Its window is a fraction of the edge, so scale the room too.
+        for side in [1.0, 100.0] {
+            for corner in [0.25, 0.75] {
+                for delta in [1e-8, 4.9e-8, 5.1e-8] {
+                    let walls = thick_loop(&rect(0., 0., side, side), 1, 0.75 * side);
+                    let mut plate = SpacePlate::build(&walls, BuildOptions::default());
+                    let room = plate.rooms().next().unwrap();
+                    let a = plate.find_vertex_near(0., 0., 1e-6).unwrap();
+                    let b = plate.find_vertex_near(side, 0., 1e-6).unwrap();
+                    let bottom = edge_between(&plate, a, b);
+                    let x = if corner < 0.5 { corner - delta } else { corner + delta };
+                    plate.split_edge(bottom, x * side, 0.).unwrap();
+                    let centre = plate.face_outline(room);
+                    assert_eq!(plate.net_outline(room, true), centre, "side={side}, x={x}");
+                    assert_eq!(plate.gap_boundary(room, -1.), centre, "side={side}, x={x}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn net_outline_thickness_survives_an_edge_split() {
         let mut plate = SpacePlate::build(&thick_loop(&rect(0.0, 0.0, 4.0, 3.0), 100, 0.25), BuildOptions::default());
         let room = plate.rooms().next().unwrap();

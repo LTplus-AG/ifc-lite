@@ -266,6 +266,10 @@ fn write_patch_psets(index: &FileIndex, schema: &str, object_id: u32, patch: &Pa
     wrote
 }
 
+/// The group a write joins in [`write_psets`]: its set, else (its set name,
+/// whether it is a property set), and whether it is occurrence-scoped.
+type GroupKey<'a> = (Option<u32>, Option<(&'a str, bool)>, bool);
+
 /// `writes` to `object_id`'s sets, recorded on `out`; for each write,
 /// whether it landed (was not refused).
 /// Writes to one set are resolved together, in the order the set is first
@@ -278,9 +282,7 @@ fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[&PropW
     let mut groups: Vec<Vec<props_target::ResolvedWrite<'_>>> = Vec::new();
     // One set can be both the object's and its type's: an occurrence and a
     // type-scoped write to it stay apart.
-    // Keyed by set, else by (name, is a property set), and by whether the
-    // write is occurrence-scoped.
-    let mut group_of: HashMap<(Option<u32>, Option<(&str, bool)>, bool), usize> = HashMap::new();
+    let mut group_of: HashMap<GroupKey<'_>, usize> = HashMap::new();
     for (i, &w) in writes.iter().enumerate() {
         let resolved = match props_target::resolve_write(&target, w) {
             Ok(resolved) => props_target::ResolvedWrite { index: i, ..resolved },

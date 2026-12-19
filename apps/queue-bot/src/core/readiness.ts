@@ -13,6 +13,8 @@ import { matchesAny } from './glob.js';
 import type { QueuePolicy } from './policy.js';
 import type { CheckState, PrState } from './world.js';
 
+export const RELEASE_FRESHNESS = 'Version Packages freshness v2';
+
 /** Paths whose change needs a maintainer's `/queue approve-workflows` (policy `readiness.workflow_changes`). */
 export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
 
@@ -89,7 +91,7 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
   // a previous workflow. Require the head's fence verdict on every tick,
   // including the final revalidation before landing (#14086).
   const required = isReleaseTrain(pr)
-    ? [...policy.readiness.requiredPrChecks, 'Version Packages freshness']
+    ? [...policy.readiness.requiredPrChecks, RELEASE_FRESHNESS]
     : policy.readiness.requiredPrChecks;
   for (const name of required) {
     const state = checkState(pr, name);

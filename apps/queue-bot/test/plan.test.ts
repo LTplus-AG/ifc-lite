@@ -206,7 +206,7 @@ describe('plan scenarios across ticks', () => {
     expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
   });
 
-  it('requires Version Packages freshness at admission and again before landing (#14086)', () => {
+  it('requires Version Packages freshness v2 at admission and again before landing (#14086)', () => {
     const switches = { queueEnabled: true, grokKill: 'on' as const };
     const train = pr(1, { headRef: 'changeset-release/main' });
     const first = tick(world({ prs: [train], switches }));
@@ -217,8 +217,8 @@ describe('plan scenarios across ticks', () => {
     expect(tick(ready).actions.some(a => a.kind === 'mergeEntry')).toBe(true);
     for (const state of ['failure', 'pending', 'skipped', undefined] as const) {
       const checks = { ...train.checks };
-      if (state) checks['Version Packages freshness'] = state;
-      else delete checks['Version Packages freshness'];
+      if (state) checks['Version Packages freshness v2'] = state;
+      else delete checks['Version Packages freshness v2'];
       const prs = [{ ...train, checks }];
       expect(tick(world({ prs, switches })).actions.some(a => a.kind === 'buildBatch')).toBe(false);
       expect(tick({ ...ready, prs }).actions.some(a => a.kind === 'mergeEntry')).toBe(false);

@@ -74,7 +74,7 @@ fragment QueuePr on PullRequest {
       nodes {
         __typename
         ... on CheckRun { databaseId name status conclusion startedAt completedAt }
-        ... on StatusContext { context state }
+        ... on StatusContext { context state creator { login } }
       }
     } } } }
   }
@@ -192,7 +192,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
         nodes {
           __typename
           ... on CheckRun { databaseId name status conclusion startedAt completedAt }
-          ... on StatusContext { context state }
+          ... on StatusContext { context state creator { login } }
         }
       } } }
     }
@@ -207,7 +207,7 @@ const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContex
   nodes {
     __typename
     ... on CheckRun { databaseId name status conclusion startedAt completedAt }
-    ... on StatusContext { context state }
+    ... on StatusContext { context state creator { login } }
   }
 }`;
 

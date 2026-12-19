@@ -74,8 +74,17 @@ echo "$RESPONSE"
     commit(mainChanges);
     return JSON.stringify([{ head: { sha } }]);
   }
-  return { check, squash };
+  return { check, squash, cwd };
 }
+
+test('#14086 --judge rejects stale version inputs and accepts a clean squash', t => {
+  for (const stale of [false, true]) {
+    const { squash, cwd } = fixture(t);
+    const [pr] = JSON.parse(squash(stale ? { '.changeset/late.md': 'late' } : { 'other.txt': 'unrelated' }));
+    const result = spawnSync(process.execPath, [script, '--judge', pr.head.sha], { cwd, encoding: 'utf8' });
+    assert.equal(result.status, stale ? 1 : 0, result.stderr);
+  }
+});
 
 test('#14086 no pending changesets skips even the API read', t => {
   fixture(t, { pending: false }).check('', false, false);
@@ -144,8 +153,8 @@ test('#14086 a stale event cannot cancel the newest request or write from anothe
 });
 
 test('#14086 a writer-only retry downloads the original generation attempt', () => {
-  const upload = prepare.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
-  const download = refresh.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+  const upload = prepare.steps.find(step => step.id === 'upload');
+  const download = refresh.steps.find(step => step.id === 'download');
   assert.ok(upload.with.name);
   assert.equal(prepare.outputs.artifact, upload.with.name);
   assert.equal(download.with.name, '$' + '{{ needs.prepare.outputs.artifact }}');
@@ -185,5 +194,33 @@ if [ "$2" = repos/a/b/commits/main ]; then echo abc; elif [ "$1" = api ]; then e
       env: { PATH: dir + ':' + process.env.PATH, DRAFT, FENCED: 'true', GITHUB_SHA: 'abc', GITHUB_REPOSITORY: 'a/b', GITHUB_REPOSITORY_OWNER: 'a' } });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), DRAFT === 'true' ? '' : 'pr ready 42 --repo a/b --undo');
+  }
+});
+
+test('#14086 the workflow posts the fence verdict for the exact version head', () => {
+  const config = parse(readFileSync(new URL('../.github/workflows/release-pr-freshness.yml', import.meta.url), 'utf8'));
+  const judge = config.jobs.freshness.steps.find(step => step.env?.FENCED);
+  const tools = `
+    git() { echo mainsha; }
+    node() { return 0; }
+    gh() {
+      case "$2" in
+        */pulls[?]*) echo '{"number":1,"draft":false,"head":{"sha":"prsha"}}' ;;
+        */commits/main) echo mainsha ;;
+        */pulls/1) echo prsha ;;
+        */statuses/*) printf '%s\\n' "$@" >&2 ;;
+        ready) return 0 ;;
+        *) exit 99 ;;
+      esac
+    }
+  `;
+  for (const [FENCED, state] of [['true', 'failure'], ['', 'failure'], ['false', 'success']]) {
+    const run = spawnSync('bash', ['-c', tools + judge.run], {
+      encoding: 'utf8', env: { PATH: process.env.PATH, FENCED, REPO: 'org/repo', OWNER: 'org' },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.stderr.trim().split('\n').slice(0, 6), [
+      'api', 'repos/org/repo/statuses/prsha', '-f', 'state=' + state, '-f', 'context=Version Packages freshness v2',
+    ]);
   }
 });

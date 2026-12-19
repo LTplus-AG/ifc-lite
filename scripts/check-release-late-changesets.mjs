@@ -66,8 +66,7 @@
  * `release-version-changed.mjs` (the verifier gate, measured 60/60 on release
  * commits and 0/40 on ordinary pushes), narrowed to packages that EXISTED at
  * the parent. A brand-new workspace package is a bump there, deliberately, so
- * its first publish is verified. The release verifier explicitly defers an
- * introduction-only tree with pending changesets until its version PR.
+ * its first publish is verified. The release router sends pending changesets to the version PR.
  * Here a new package would be a false positive: an
  * ordinary PR that adds a package ships a changeset for it, and "new package
  * plus pending changeset" is the normal shape of that PR, not a stale release.
@@ -87,7 +86,6 @@
  * real throwaway git repositories.
  */
 
-import { appendFileSync } from 'node:fs';
 import { pendingChangesets } from './lib/pending-changesets.mjs';
 export { pendingChangesets } from './lib/pending-changesets.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
@@ -217,20 +215,12 @@ function evaluate(context, base) {
  * base becomes `<sha>^1`, the entries stacked ahead of it, and `--base` is
  * ignored. On any other ref both are ignored. `--queue-ref` without
  * `--queue-head` on a queue ref is a usage error (exit 2), never `--base`.
- *
- * `--record <file>` appends `status=<0|1|2>` to `<file>` and exits 0 instead
- * of exiting with the status. release.yml passes `$GITHUB_OUTPUT`: it must
- * read the verdict before changesets/action mutates the tree, but fail only
- * at the END of the job, after the version-PR refresh that is the recovery.
- * If this process never gets as far as writing, the status stays unset, and
- * release.yml fails on anything that is not `0`.
  */
 function main(argv) {
   // `null` (flag given without a value) must survive to the usage check, so
   // default only `undefined` (flag absent); `??` would swallow both.
   const withDefault = (v, dflt) => (v === undefined ? dflt : v);
   const context = withDefault(flagValue(argv, '--context'), 'merge');
-  const record = flagValue(argv, '--record');
   const queueRef = flagValue(argv, '--queue-ref');
   const queueHead = flagValue(argv, '--queue-head');
   const queued = typeof queueRef === 'string' && isQueueRef(queueRef);
@@ -238,7 +228,6 @@ function main(argv) {
   if (queued && typeof queueHead === 'string') base = queueEntryBase(queueRef, queueHead);
   if (
     !(context in REMEDY) ||
-    record === null ||
     base === null ||
     queueRef === null ||
     queueHead === null ||
@@ -246,14 +235,11 @@ function main(argv) {
   ) {
     process.stderr.write(
       'usage: check-release-late-changesets.mjs [--context merge|push|release] [--base <rev>] ' +
-        '[--queue-ref <head ref> --queue-head <sha>] [--record <file>]\n'
+        '[--queue-ref <head ref> --queue-head <sha>]\n'
     );
     return 2;
   }
-  const status = evaluate(context, base);
-  if (record === undefined) return status;
-  appendFileSync(record, `status=${status}\n`);
-  return 0;
+  return evaluate(context, base);
 }
 
 if (isMainEntry(import.meta.url)) process.exitCode = main(process.argv.slice(2));

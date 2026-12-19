@@ -211,7 +211,7 @@ The Python wheel `ifclite-geom` is not part of this flow. It publishes to PyPI f
 
 ### A Version Packages PR must be fresh when it lands
 
-changesets/action publishes only from a tree with **no** pending `.changeset/*.md`, and the Release workflow runs once per push to `main`, on its tip. So a push that carries a Version Packages commit *and* a pending changeset opens a new version PR and publishes nothing (#5647). That happens in two ways:
+On pushes to `main`, `version-packages.yml` refreshes the version PR and `release.yml` publishes only from a tree with **no** pending changesets. So a push that carries a Version Packages commit *and* a pending changeset opens a new version PR and publishes nothing (#5647). That happens in two ways:
 
 - The Version Packages PR is stale. It is refreshed by the Version Packages workflow for each push, which lags `main`, and the merge queue (`apps/queue-bot`) tests a temporary batch commit on `main` and squash-merges it onto whatever landed ahead of it. A changeset that landed after the last refresh is still in the tree.
 - A PR with a changeset lands in the same push as the Version Packages commit. The merge queue (`apps/queue-bot`, `.github/queue-bot.yml`) ranks the Version Packages PR (`changeset-release/*`) ahead of normal PRs (behind only `queue:hotfix`), waits for active batches to finish, and tests it directly on `main` (never stacked on another batch), so this only happens when merged outside the queue.
@@ -239,7 +239,7 @@ PR with changeset → Merge to main → "Version Packages" PR created
                     + server-v<server-bin version> → Build server binaries (6 platforms)
 ```
 
-> **Workflow file**: [`.github/workflows/release.yml`](.github/workflows/release.yml)
+> See [version PR refresh](.github/workflows/version-packages.yml) and [publication](.github/workflows/release.yml).
 
 ## Manual Release (Emergency Only)
 

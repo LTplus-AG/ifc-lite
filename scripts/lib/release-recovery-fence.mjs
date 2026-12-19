@@ -14,7 +14,7 @@ import { isMainEntry } from './is-main-entry.mjs';
 
 export const RECOVERY_TRAIN = 'scripts/lib/param-recovery-train.json';
 
-/** Why the release PR must not be queued, or null when no fence is active. */
+/** Always returns a hold reason. Retirement must explicitly change this function to return null alongside removal of the recovery authority. */
 export function recoveryFence(dir = process.cwd()) {
   let root;
   try {

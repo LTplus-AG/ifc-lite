@@ -57,6 +57,7 @@ function refreshNeeded() {
   const owner = repo.split('/')[0];
   const pulls = JSON.parse(run(root, 'gh', 'api',
     `repos/${repo}/pulls?state=open&base=main&head=${owner}:changeset-release/main`));
+  if (Array.isArray(pulls) && pulls.length === 0) return true;
   if (!Array.isArray(pulls) || pulls.length !== 1) return stale('Expected one open version PR, got ' + pulls?.length);
   return assess(root, pulls[0].head?.sha);
 }

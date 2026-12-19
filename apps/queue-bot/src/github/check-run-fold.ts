@@ -39,11 +39,12 @@
  *   does a name with no check run and no status (`missing`).
  */
 
+import { RELEASE_FRESHNESS } from '../core/readiness.js';
 import type { CheckState } from '../core/world.js';
 
 export type RawContext =
   | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; databaseId?: number | null; startedAt?: string | null; completedAt?: string | null }
-  | { __typename: 'StatusContext'; context: string; state: string };
+  | { __typename: 'StatusContext'; context: string; state: string; creator?: { login: string } | null };
 
 const RANK: Record<CheckState, number> = { skipped: 0, success: 1, missing: 2, pending: 3, failure: 4 };
 
@@ -125,9 +126,14 @@ export function foldContexts(raw: ReadonlyArray<RawContext | Record<string, neve
   const checkRuns = nodes.filter((n): n is RawCheckRun => n.__typename === 'CheckRun');
   for (const node of nodes) {
     if (node.__typename === 'CheckRun') {
+      // Only the fence-aware workflow commit status can certify a release train.
+      if (node.name === RELEASE_FRESHNESS) continue;
       if (supersededCancel(node, checkRuns)) continue;
       runs[node.name] = worst(runs[node.name], checkRunState(node.status, node.conclusion));
-    } else statuses[node.context] = worst(statuses[node.context], statusContextState(node.state));
+    } else {
+      const untrusted = node.context === RELEASE_FRESHNESS && node.creator?.login !== 'github-actions[bot]';
+      statuses[node.context] = worst(statuses[node.context], untrusted ? 'failure' : statusContextState(node.state));
+    }
   }
   const out: Record<string, CheckState> = {};
   for (const name of new Set([...Object.keys(runs), ...Object.keys(statuses)])) out[name] = combineSources(runs[name], statuses[name]);

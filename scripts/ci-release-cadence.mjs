@@ -46,7 +46,7 @@
  * and the label actor separately. This script only adds `queue`.
  *
  * THE SWITCH is the repo variable `CI_RELEASE_CADENCE`:
- *   unset / `off` / anything else   today's behaviour: release.yml labels the
+ *   unset / `off` / anything else   today's behaviour: version-packages.yml labels the
  *                                   release PR on every regeneration while
  *                                   CI_RELEASE_LANE=on; this script does nothing.
  *   `on`                            the cadence above (needs CI_RELEASE_LANE=on;
@@ -93,7 +93,7 @@ const norm = (v) => String(v ?? '').toLowerCase();
  * @param {{ lane?: string, cadence?: string }} input
  */
 export function switchesOff({ lane, cadence }) {
-  if (norm(cadence) !== 'on') return 'CI_RELEASE_CADENCE is not on: today\'s behaviour, release.yml labels the release PR on every regeneration while CI_RELEASE_LANE=on';
+  if (norm(cadence) !== 'on') return 'CI_RELEASE_CADENCE is not on: today\'s behaviour, version-packages.yml labels the release PR on every regeneration while CI_RELEASE_LANE=on';
   if (norm(lane) !== 'on') return 'CI_RELEASE_LANE is not on: the release PR is not queued at all, so the cadence labels nothing';
   return null;
 }

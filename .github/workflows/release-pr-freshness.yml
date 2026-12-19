@@ -23,7 +23,7 @@ name: Version Packages PR freshness
 # `gh pr merge --admin` walk past. A stale PR is converted to draft; the
 # refresh (Version Packages workflow for the new `main`, a PAT push to
 # changeset-release/main) triggers this workflow again, which checks the fence and freshness
-# and marks it ready only outside recovery. A `Version Packages freshness` commit status on the PR
+# and marks it ready only outside recovery. A `Version Packages freshness v2` commit status on the PR
 # head carries the reason. The queue also requires success at admission and before landing.
 #
 # NO LABEL. This workflow used to mark its drafts with a `version-pr-stale`
@@ -145,7 +145,7 @@ jobs:
               echo "#${PR} is fresh against main ${MAIN_SHA}: marked ready for review."
             fi
             gh api "repos/${REPO}/statuses/${HEAD_SHA}" -f state=success \
-              -f context="Version Packages freshness" \
+              -f context="Version Packages freshness v2" \
               -f description="Squashed onto main ${MAIN_SHA:0:9}: no pending changesets (#5951)" >/dev/null
             echo "#${PR} is fresh against main ${MAIN_SHA}."
           else
@@ -161,7 +161,7 @@ jobs:
               gh pr ready "${PR}" --repo "${REPO}" --undo
             fi
             gh api "repos/${REPO}/statuses/${HEAD_SHA}" -f state=failure \
-              -f context="Version Packages freshness" \
+              -f context="Version Packages freshness v2" \
               -f description="${WHY} (#5951)" >/dev/null
             echo "::warning title=Version Packages PR is not mergeable as-is (#5951)::#${PR}: ${WHY}. It stays in draft until recovery is retired and freshness passes."
           fi

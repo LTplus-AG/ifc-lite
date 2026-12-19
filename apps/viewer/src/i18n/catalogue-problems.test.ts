@@ -219,3 +219,10 @@ it('shared common.* UI labels exist across all shipped locales without retired d
     assert.equal(key in en, false, `retired duplicate key still present in en: ${key}`);
   }
 });
+
+it('startup metadata matches every lazy definition-editor key and placeholder (LTplus-AG/ifcx-param#34)', async () => {
+  const { paramDefinitionEn } = await import('./catalogues/param-definition.en');
+  for (const [key, value] of Object.entries(paramDefinitionEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});

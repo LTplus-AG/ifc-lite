@@ -131,3 +131,7 @@ pub(super) fn extract_classifications(
         .flatten()
         .collect()
 }
+
+#[cfg(test)]
+#[path = "classifications_tests.rs"]
+mod tests;

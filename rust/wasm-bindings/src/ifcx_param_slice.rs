@@ -374,4 +374,32 @@ mod tests {
         assert_eq!(given["code"], "unresolved", "{given}");
         assert_eq!(given["path"], "#/inputs/frame", "{given}");
     }
+
+    /// A load error only the values in effect reveal is still a load error.
+    #[test]
+    fn a_load_failure_in_resolution_is_a_load_error() {
+        let json = json(Diagnostic::evaluation(Failure::Load {
+            code: "load",
+            path: "#/derived/total".into(),
+        }));
+        assert_eq!(json["status"], "load-error", "{json}");
+        assert_eq!(json["code"], "load", "{json}");
+        assert_eq!(json["path"], "#/derived/total", "{json}");
+    }
+
+    /// A charge over a limit sits at the input that spent it, escaped as a JSON pointer.
+    #[test]
+    fn a_charge_names_its_input() {
+        let charge = |key: Option<&str>| {
+            json(Diagnostic::evaluation(Failure::Charge {
+                code: "limitListBytes",
+                key: key.map(Into::into),
+            }))
+        };
+        let given = charge(Some("a/b~c"));
+        assert_eq!(given["status"], "evaluation-error", "{given}");
+        assert_eq!(given["code"], "limitListBytes", "{given}");
+        assert_eq!(given["path"], "#/inputs/a~1b~0c", "{given}");
+        assert!(charge(None).get("path").is_none());
+    }
 }

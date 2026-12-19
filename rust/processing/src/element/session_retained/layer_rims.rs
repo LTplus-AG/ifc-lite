@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Deterministic rim splits and bounded bit-copy snaps, under the product budget.
-use super::{layer_caps::{curved,on}, layer_mesh::*, publication::ShapePart, error::RetainedExecutionError};
-use ifc_lite_geometry::{program::transactions::LayerInterface, resource::Reservation};
+use super::{layer_caps::{curved,on}, layer_mesh::*, publication::ShapePart, error::RetainedExecutionError, storage::Storage, OwnedResourceContext};
+use ifc_lite_geometry::program::transactions::LayerInterface;
 use std::collections::{BTreeMap,BTreeSet};
 
 /// Mesh bytes one appended split vertex leaves in the published part: its three
@@ -9,6 +9,13 @@ use std::collections::{BTreeMap,BTreeSet};
 /// A fan over a triangle with `k` rim points appends `k + 1` vertices (the points
 /// and its centre) and replaces one triangle with `k + 3`: `k + 2 <= 2 (k + 1)`.
 pub(super) const KEPT_BYTES_PER_SPLIT_VERTEX: u64 = 3 * 8 + 2 * (3 * 4 + 4);
+
+/// Split growth charged for one rim pass and refunded when the pass ends. `Storage`
+/// charges its own bookkeeping, so holding a charge allocates nothing unadmitted.
+pub(super) struct PassCharges<'a> { resources: &'a OwnedResourceContext, held: Storage }
+impl<'a> PassCharges<'a> {
+    pub(super) fn new(resources: &'a OwnedResourceContext) -> Self { Self { resources, held: Storage::default() } }
+}
 
 pub(super) fn weld_tolerance(is_curved: bool) -> f64 { if is_curved { 1e-3 } else { 1e-6 } }
 
@@ -23,7 +30,7 @@ fn rim(mesh: &ShapePart, surface: LayerInterface) -> Result<Rim,RetainedExecutio
     }
     Ok((edges,points.into_values().collect()))
 }
-fn split(mesh: &mut ShapePart, surface: LayerInterface, others: &[Point], tau: f64, held: &mut Vec<Reservation>) -> Result<f64,RetainedExecutionError> {
+fn split(mesh: &mut ShapePart, surface: LayerInterface, others: &[Point], tau: f64, held: &mut PassCharges<'_>) -> Result<f64,RetainedExecutionError> {
     let (edges,_) = rim(mesh,surface)?;
     // Three sorted projections allow output-sensitive interval queries along
     // each edge's longest axis, rather than comparing every triangle pair.
@@ -72,17 +79,15 @@ fn split(mesh: &mut ShapePart, surface: LayerInterface, others: &[Point], tau: f
     mesh.revision_local_faces = faces;
     Ok(maximum)
 }
-fn append(mesh: &mut ShapePart, p: Point, held: &mut Vec<Reservation>) -> Result<u32,RetainedExecutionError> {
+fn append(mesh: &mut ShapePart, p: Point, held: &mut PassCharges<'_>) -> Result<u32,RetainedExecutionError> {
     let index = u32::try_from(mesh.positions.len()/3).map_err(|_| fail("rim_index_overflow"))?;
     // Charge before every growing allocation, including newly split triangles.
     // The caller holds the charge for the rim pass; retaining it would bill the
     // account for these bytes after the mesh that owns them is gone.
-    held.push(ifc_lite_geometry::resource::charge(ifc_lite_geometry::resource::Cost {
-        work: 1, live_bytes: 96, ..Default::default()
-    }).map_err(RetainedExecutionError::Stopped)?);
+    held.held.charge(held.resources, ifc_lite_geometry::resource::Cost { work: 1, live_bytes: 96, ..Default::default() })?;
     mesh.positions.extend(p); Ok(index)
 }
-pub(super) fn conform(left: &mut ShapePart, right: &mut ShapePart, surface: LayerInterface, held: &mut Vec<Reservation>) -> Result<f64,RetainedExecutionError> {
+pub(super) fn conform(left: &mut ShapePart, right: &mut ShapePart, surface: LayerInterface, held: &mut PassCharges<'_>) -> Result<f64,RetainedExecutionError> {
     let tau = weld_tolerance(curved(surface));
     let (_,a) = rim(left,surface)?; let (_,b) = rim(right,surface)?;
     let mut maximum = split(left,surface,&b,tau,held)?.max(split(right,surface,&a,tau,held)?);

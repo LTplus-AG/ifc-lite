@@ -5,6 +5,7 @@
 //! Every expected colour is authored in the source below, never read back from the resolver under test.
 use ifc_lite_core::{EntityDecoder, EntityScanner, IfcType, SourceBundle};
 use ifc_lite_geometry::program::transactions::{Plan, Program, Traversal};
+use ifc_lite_geometry::resource::{BudgetStart, ProductBudget};
 use ifc_lite_geometry::GeometryRouter;
 use ifc_lite_processing::element::retained_runtime::{resolve_appearances, PartAppearance};
 use ifc_lite_processing::element::OwnedMeshProductionData;
@@ -326,4 +327,27 @@ fn m11_a_7955_unbound_parts_keep_style_before_material_before_default() {
             assert_eq!(part.rgba.map(f32::to_bits), expected.map(f32::to_bits), "direct={direct}");
         }
     }
+}
+
+// #14048: binding collected every part's presentation facts before charging them. One extrusion
+// under 32 nested IfcMappedItems is 33 facts, but only the part itself was charged.
+#[test]
+fn m11_a_nested_map_facts_are_charged_before_binding() {
+    let mut rest = format!("{WALL}#100=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#10));#101=IFCREPRESENTATIONMAP(#5,#100);{OCCURRENCE}");
+    let mut map = 101;
+    for level in 0..32 {
+        let (item, rep, next) = (200 + 3 * level, 201 + 3 * level, 202 + 3 * level);
+        rest += &format!("#{item}=IFCMAPPEDITEM(#{map},#42);\
+            #{rep}=IFCSHAPEREPRESENTATION(#2,'Body','MappedRepresentation',(#{item}));#{next}=IFCREPRESENTATIONMAP(#5,#{rep});");
+        map = next;
+    }
+    // #293 is the 32nd mapped item; the product's body holds it directly.
+    let source = source("#293", &rest);
+    let plan = product_plan(&source, 14, false);
+    let data = maps(&source);
+    let resolve = || resolve_appearances(&source, data.clone(), 14, &IfcType::IfcWall, &plan, WALL_GREY);
+    assert_eq!(resolve().unwrap().len(), 1, "unbudgeted, the nested part resolves");
+    let budget = ProductBudget::new(BudgetStart::now(), 2, 88, 60_000);
+    let error = budget.scope(resolve).unwrap_err();
+    assert_eq!(error.refusal().0.code(), "resource_exhausted");
 }

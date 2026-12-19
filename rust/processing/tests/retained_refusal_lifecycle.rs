@@ -54,7 +54,7 @@ impl NumericalReceipt for Receipt {
 #[derive(Clone, Copy)]
 enum LateReply { Transport, Kernel, DeadReceipt, HealthyReceipt, ResourceSettled, ResourceDead }
 #[derive(Clone, Copy)]
-enum ReplyFault { None, InputPreparation, ForeignAdmission, BandTransport, EmptyConstruction }
+enum ReplyFault { None, InputPreparation, ForeignAdmission, BandTransport, EmptyConstruction, ForeignEmptyConstruction }
 struct Peer(Domain, usize, Option<LateReply>, ReplyFault);
 impl RetainedRuntime for Peer {
     type Receipt = Receipt;
@@ -104,12 +104,12 @@ impl AsyncRetainedExecutor for Peer {
             revision_local_faces: (0..6).flat_map(|i| [i,i]).collect(),
             source_face_count: 6, boundary_edges: 0, spine_edges: 0,
         };
-        if matches!(self.3, ReplyFault::EmptyConstruction) {
+        if matches!(self.3, ReplyFault::EmptyConstruction | ReplyFault::ForeignEmptyConstruction) {
             // A well-framed completion with no triangles, which both real runtimes refuse to send.
             mesh = RetainedTessellation { positions: Vec::new(), indices: Vec::new(), flat_corner_normals: Vec::new(),
                 revision_local_faces: Vec::new(), source_face_count: 0, boundary_edges: 0, spine_edges: 0 };
         }
-        let admission = if matches!(self.3, ReplyFault::ForeignAdmission) {
+        let admission = if matches!(self.3, ReplyFault::ForeignAdmission | ReplyFault::ForeignEmptyConstruction) {
             let mut foreign = ifc_lite_geometry::document::GeometryDocument::new();
             let ifc_lite_geometry::document::RetainedRecipe::Extrusion(recipe) = request.recipe()
                 else { panic!("rectangle fixture") };
@@ -299,6 +299,17 @@ fn issue_7955_input_preparation_fault_retires_captured_domain_and_is_charged() {
 
 #[test]
 fn issue_7955_abandoned_foreign_receipt_is_a_fault_not_a_free_controller_cancel() {
+    foreign_receipts_breach_the_contract(ReplyFault::ForeignAdmission);
+}
+
+// #14048: an empty foreign receipt refused as an empty result before its admission was
+// authenticated, so a forged empty reply read as a settled refusal, not a breach.
+#[test]
+fn an_empty_foreign_receipt_is_still_a_contract_breach() {
+    foreign_receipts_breach_the_contract(ReplyFault::ForeignEmptyConstruction);
+}
+
+fn foreign_receipts_breach_the_contract(fault: ReplyFault) {
     let mut domains = Vec::new();
     let mut outcomes = Vec::new();
     let summary = ready(run_model(ifc_lite_core::SourceBundle::new(unvoided_cascade().into_bytes()),
@@ -306,7 +317,7 @@ fn issue_7955_abandoned_foreign_receipt_is_a_fault_not_a_free_controller_cancel(
         || {
             let domain = Domain(Rc::new(Counts::default()));
             domains.push(domain.clone());
-            Ok(Peer(domain, 0, None, ReplyFault::ForeignAdmission))
+            Ok(Peer(domain, 0, None, fault))
         }, |o| outcomes.push(o))).unwrap();
     assert_eq!((summary.published, summary.restarts, domains.len()), (0,3,4));
     assert_eq!(summary.by_code.get("contract_breach"), Some(&4));

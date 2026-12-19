@@ -12,7 +12,8 @@ use crate::element::session_retained::RetainedContextError;
 use crate::element::{ElementJobKind, ElementMeshJob, MeshProductionContext, OwnedMeshProductionData, ProductionModel};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType, SourceBundle};
 use std::sync::Arc;
-use ifc_lite_geometry::resource::Cost;
+use ifc_lite_geometry::program::transactions::PresentationFacts;
+use ifc_lite_geometry::resource::{Cost, Reservation};
 
 pub(super) fn apply(product: &mut ShapeOnlyProduct, context: &Context<'_>) -> Result<Vec<Requirement>, Error> {
     let appearances = resolve_plan(context.model, product.product_id, &product.ifc_type, context.plan, context.element_color)?;
@@ -44,12 +45,7 @@ fn resolve_plan(
     // Binding, decoding and style resolution all run before `apply` charges their
     // results: stop at a fired deadline and admit them to the product budget first.
     budget_checkpoint()?;
-    let values = plan.values().len() as u64;
-    let _bindings = ifc_lite_geometry::resource::charge(Cost {
-        work: values.saturating_add(1),
-        live_bytes: values.saturating_mul(std::mem::size_of::<Bound>() as u64),
-        ..Default::default()
-    }).map_err(Error::Stopped)?;
+    let _bindings = charge_bindings(plan)?;
     let parts: Vec<Bound> = plan.values().enumerate().map(|(index, value)| {
         let mut part = bind(&value.presentation().collect::<Vec<_>>())?;
         if let Some(layers) = plan.layers() { part.source = PartSource::Material(layers.tags[index].material_id); }
@@ -68,6 +64,21 @@ fn resolve_plan(
         product_element_color(&entity, &ctx, &mut decoder, element_color)
     };
     resolve_parts(&AssemblyJob::from(&job), &parts, element_color, model, &mut decoder)
+}
+
+/// Binding copies each part's presentation facts (one per enclosing mapped item plus
+/// the leaf) and keeps its occurrence chain. Charge every fact before any is collected;
+/// counting them walks the plan's own slices and allocates nothing.
+fn charge_bindings(plan: &RetainedProductPlan) -> Result<Reservation, Error> {
+    let values = plan.values().len() as u64;
+    let facts = plan.values().map(|value| value.presentation().count() as u64).fold(0, u64::saturating_add);
+    let fact_bytes = (std::mem::size_of::<PresentationFacts>() + std::mem::size_of::<u32>()) as u64;
+    ifc_lite_geometry::resource::charge(Cost {
+        work: values.saturating_add(facts).saturating_add(1),
+        live_bytes: values.saturating_mul(std::mem::size_of::<Bound>() as u64)
+            .saturating_add(facts.saturating_mul(fact_bytes)),
+        ..Default::default()
+    }).map_err(Error::Stopped)
 }
 
 /// Qualification seam: [`resolve_plan`] over a source and its model maps, with no kernel. A witness walks a real

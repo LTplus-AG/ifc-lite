@@ -18,7 +18,6 @@ impl<R: NumericalReceipt> RuntimeProductExecution<'_, R> {
         }
         match (operation, receipt.kind.evidence()) {
             (PendingRetainedOperation::Construction { expected, document, request, .. }, ReceiptEvidence::Construction(completion)) => {
-                if receipt.is_empty() { return Err(protocol(ReceiptFailure::EmptyConstructionResult)); }
                 if !ifc_lite_geometry::program::transactions::same_admission(request, completion.request()) { return Err(protocol(ReceiptFailure::ForeignSourceAdmission)); }
                 document.validate_retained_completion(completion,
                     owner.incarnation().ok_or(RetainedExecutionError::DomainRetired)?).map_err(protocol)?;
@@ -26,6 +25,9 @@ impl<R: NumericalReceipt> RuntimeProductExecution<'_, R> {
                     || !same_frame(expected.value().evaluation_from_source(), &completion.evaluation_from_source) {
                     return Err(protocol(ReceiptFailure::RetainedFrameMismatch));
                 }
+                // Only an authenticated receipt may report an empty result: a foreign
+                // or misframed one is a contract breach whatever it holds.
+                if receipt.is_empty() { return Err(protocol(ReceiptFailure::EmptyConstructionResult)); }
             }
             (PendingRetainedOperation::Affine { input, matrix, .. }, ReceiptEvidence::Affine { input: identity_input, column_major }) => {
                 input.validate_live().map_err(runtime_fault)?;

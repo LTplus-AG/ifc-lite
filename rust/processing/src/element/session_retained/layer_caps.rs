@@ -70,7 +70,8 @@ pub(super) fn remove(parts: &mut [ShapePart], layers: &LayerCompletion) -> Resul
     let mut displacement: f64 = 0.;
     // Split growth is charged per appended vertex and held only for this pass;
     // publication charges the parts' net growth to the product afterwards.
-    let mut held = Vec::new();
+    let resources = super::OwnedResourceContext::capture_current();
+    let mut held = super::layer_rims::PassCharges::new(&resources);
     for (k,surface) in seams {
         let (left,right) = parts.split_at_mut(k+1);
         displacement = displacement.max(super::layer_rims::conform(&mut left[k], &mut right[0],surface,&mut held)?);

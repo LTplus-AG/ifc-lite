@@ -85,7 +85,9 @@ pub(super) fn admit<R: NumericalReceipt>(witness: &witness::RuntimeProductWitnes
                 .ok_or_else(|| protocol(ReceiptFailure::UndischargedDefinition))?;
             let (base, _) = super::affine_final::chain(node, witness.ledger.len())?;
             let Some(mesh) = base.kind.mesh() else { continue };
-            admit_part(mesh.positions, mesh.indices, &spine_planes(base), super::publication::host_curved(base))?;
+            let planes = spine_planes(base);
+            if planes.is_empty() { continue; }
+            admit_part(mesh.positions, mesh.indices, &planes, super::publication::host_curved(base))?;
         }
         Ok(())
     })

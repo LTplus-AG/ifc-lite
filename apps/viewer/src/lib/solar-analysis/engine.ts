@@ -9,7 +9,7 @@ let pending: ReturnType<typeof init> | undefined;
 export function ready() {
   return pending ??= init().catch(error => { pending = undefined; throw error; });
 }
-export function compute<T>(operation: 'weather'|'layout'|'terrain'|'buildings', input: unknown): T {
+export function compute<T>(operation: 'weather'|'layout'|'terrain'|'buildings'|'surroundings', input: unknown): T {
   return JSON.parse(solarInput(operation, JSON.stringify(input)));
 }
 export function optimise(faces: Surface[], spec: PanelSpec, excluded: string[] = [], pinned: ModulePlacement[] = []) {

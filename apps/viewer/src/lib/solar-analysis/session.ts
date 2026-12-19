@@ -72,7 +72,11 @@ export function cancel() {
   running = null;
   patch({ busy: false, view: null, revise: null, preview: null, begin: null, progress: 0 });
 }
+let clears = 0;
+/** Changes on every Clear, so work started before one can tell it is outdated. */
+export const clearRevision = () => clears;
 export function clearStudy() {
+  clears++;
   cancel();
   showMap(false);
   patch(defaults);

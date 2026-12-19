@@ -17,6 +17,8 @@ mod step_text {
     }
 }
 
+// Nested modules below resolve against the module's own directory.
+#[path = "../src/plan"]
 mod plan {
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
@@ -25,7 +27,7 @@ mod plan {
     use ifc_lite_export::plan::{execute, Disposition, ExportPlan, ObjectRef, Patch, PropScope, PropWrite, PsetKind, WriteReport};
 
     #[allow(dead_code)]
-    #[path = "../../src/plan/test_fixtures.rs"]
+    #[path = "test_fixtures.rs"]
     mod test_fixtures;
 
     use test_fixtures::{gid, wall, wall_with_own_pset, wall_with_type_owned_pset, two_walls_sharing_a_pset};

@@ -101,7 +101,7 @@ fn scan(d:&mut EntityDecoder<'_>,id:u32) -> Result<bool,String> {
 pub fn winding_positive(parts:&[crate::ShapePart]) -> Vec<bool> {
     parts.iter().map(|part|{
         let m=&part.world_from_object;
-        let det=dot([m[0],m[1],m[2]],cross([m[4],m[5],m[6]],[m[8],m[9],m[10]]));
+        let det=det3(m);
         m.iter().all(|v|v.is_finite())&&det.is_finite()&&det!=0.
             &&mesh_moments(&part.positions,&part.indices,m).is_some_and(|v|v.0*det.signum()>0.)
     }).collect()

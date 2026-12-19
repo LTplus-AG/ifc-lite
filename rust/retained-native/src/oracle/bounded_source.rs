@@ -44,7 +44,7 @@ impl Clip {
 }
 /// Handedness of an invertible source frame; singular frames have no oracle.
 pub(super) fn orientation(frame:&[f64;16])->Option<f64> {
-    let det=dot(vector(frame,[1.,0.,0.]),cross(vector(frame,[0.,1.,0.]),vector(frame,[0.,0.,1.])));
+    let det=det3(frame);
     (det.is_finite() && det!=0.).then_some(det.signum())
 }
 pub(super) struct Chain {
@@ -72,6 +72,37 @@ fn body_items(product:u32,decoder:&mut EntityDecoder)->Option<Vec<u32>> {
         }
     }
     Some(items)
+}
+/// The items detection walks: every `Body` representation's, or, without one, every shape
+/// representation's, as production admits an unnamed or legacy body when no `Body` exists.
+/// Only a product with no representation at all has nothing to walk; an unreadable product,
+/// shape or representation is an error, never an empty body.
+fn detection_items(product:u32,decoder:&mut EntityDecoder)->Result<Vec<u32>,String> {
+    let unreadable=|what:&str|format!("product #{product}: {what} unavailable");
+    let entity=decoder.decode_by_id(product).map_err(|_|unreadable("product"))?;
+    // A type's slot 6 is its RepresentationMaps, not a product shape: its maps are the type
+    // oracle's (`type_maps`), and this body walk has nothing of its own to detect there.
+    if entity.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {return Ok(Vec::new());}
+    if !entity.ifc_type.is_subtype_of(IfcType::IfcProduct) {return Err(unreadable("product"));}
+    // Only `$` or `*` is an absent representation; any other non-reference is malformed.
+    let shape=match entity.get(slot::IfcProduct::REPRESENTATION.index()) {
+        Some(ifc_lite_core::AttributeValue::Null|ifc_lite_core::AttributeValue::Derived)=>return Ok(Vec::new()),
+        Some(ifc_lite_core::AttributeValue::EntityRef(id))=>*id,
+        _=>return Err(unreadable("product representation")),
+    };
+    let shape=decoder.decode_by_id(shape).map_err(|_|unreadable("product shape"))?;
+    let list=shape.get(slot::IfcProductRepresentation::REPRESENTATIONS.index()).and_then(|v|v.as_list()).ok_or_else(||unreadable("representation list"))?;
+    let (mut body,mut other,mut has_body)=(Vec::new(),Vec::new(),false);
+    for reference in list {
+        let id=reference.as_entity_ref().ok_or_else(||unreadable("representation reference"))?;
+        let representation=decoder.decode_by_id(id).map_err(|_|unreadable("representation"))?;
+        let items=representation.get(slot::IfcRepresentation::ITEMS.index()).and_then(|v|v.as_list()).ok_or_else(||unreadable("representation items"))?;
+        let items=items.iter().map(|item|item.as_entity_ref().ok_or_else(||unreadable("representation item"))).collect::<Result<Vec<_>,_>>()?;
+        let is_body=representation.get_string(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER.index()).is_some_and(|s|s.trim().eq_ignore_ascii_case("Body"));
+        has_body|=is_body;
+        if is_body {body.extend(items);} else {other.extend(items);}
+    }
+    Ok(if has_body {body} else {other})
 }
 fn chain_with_reason(product:u32,decoder:&mut EntityDecoder,reason:&mut String)->Option<Chain> {
     let items=body_items(product,decoder)?;
@@ -170,12 +201,20 @@ fn arc(a:[f64;2],b:[f64;2],c:[f64;2])->Option<Edge> {
     let start=(-y).atan2(-x);let end=(c[1]-center[1]).atan2(c[0]-center[0]);
     let tau=std::f64::consts::TAU;
     let sweep=if d>0.{(end-start).rem_euclid(tau)}else{-((start-end).rem_euclid(tau))};
-    Some(Edge::Arc{c:center,u:[radius,0.],v:[0.,radius],a:start,sweep})
+    // Near-collinear points divide by a subnormal `d`: an infinite centre is no arc.
+    let finite=center.iter().chain([radius,start,sweep].iter()).all(|v|v.is_finite());
+    (finite && radius>0. && sweep!=0.).then_some(Edge::Arc{c:center,u:[radius,0.],v:[0.,radius],a:start,sweep})
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn m6_near_collinear_arc_points_have_no_arc() {
+        // d = -4e-320 is not zero, but the centre it divides into is infinite.
+        assert!(arc([0.,0.],[1.,1e-320],[2.,0.]).is_none());
+        assert!(arc([0.,0.],[1.,1.],[2.,0.]).is_some());
+    }
     #[test]
     fn m6_7955_mirrored_plane_preserves_removed_side() {
         let bytes=include_bytes!("../../../../tests/fixtures/synthetic-retained/f-f-halfspaces.ifc");
@@ -220,7 +259,7 @@ fn m6_7955_reflected_boundary_pullback_and_partition_sides() {
 /// Detection is independent of the single-host Difference-chain oracle.
 /// Unknown/malformed paths and exhausted map depth fail closed as well.
 pub(super) fn contains_bounded(product:u32,decoder:&mut EntityDecoder)->Result<bool,String> {
-    let items=body_items(product,decoder).unwrap_or_default();
+    let items=detection_items(product,decoder)?;
     let mut pending=items.into_iter().map(|id|(id,0u32)).collect::<Vec<_>>();
     let mut visited=HashSet::new();
     while let Some((id,depth))=pending.pop() {

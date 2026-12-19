@@ -54,11 +54,17 @@ pub(super) fn mapping(d:&mut EntityDecoder<'_>, source:u32,target:u32) -> Option
             (op.real_at(slot::IfcCartesianTransformationOperator2DnonUniform::SCALE2).unwrap_or(s),s),
         _=>(s,s),
     };
-    let matrix=columns(x.map(|v|v*s),y.map(|v|v*s2),z.map(|v|v*s3),d.point3(op.ref_at(O::LOCAL_ORIGIN)?).ok()?);
-    Some((multiply(&matrix,&inverse_rigid(&origin)),items))
+    let local_origin=d.point3(op.ref_at(O::LOCAL_ORIGIN)?).ok()?;
+    // A non-finite scale or origin has no frame; it must not reach the classifier as a matrix.
+    if ![s,s2,s3].into_iter().chain(local_origin).all(f64::is_finite) {return None;}
+    let matrix=columns(x.map(|v|v*s),y.map(|v|v*s2),z.map(|v|v*s3),local_origin);
+    let frame=multiply(&matrix,&inverse_rigid(&origin));
+    frame.iter().all(|v|v.is_finite()).then_some((frame,items))
 }
 // Independent symmetric Jacobi eigensolve for singular values; no production SVD.
 pub(super) fn stretches(m:&Frame) -> Option<(f64,f64)> {
+    // NaN folds away under f64::min/max (min = INF, max = 0): reject it before the solve.
+    if !m[..12].iter().all(|v|v.is_finite()) {return None;}
     let mut a=[[0.;3];3];
     for i in 0..3 {for j in 0..3 {a[i][j]=(0..3).map(|k|m[4*i+k]*m[4*j+k]).sum();}}
     for _ in 0..32 {
@@ -72,11 +78,22 @@ pub(super) fn stretches(m:&Frame) -> Option<(f64,f64)> {
     }
     let min=(0..3).map(|i|a[i][i]).fold(f64::INFINITY,f64::min).sqrt();
     let max=(0..3).map(|i|a[i][i]).fold(0.,f64::max).sqrt();
-    (min>0.&&max.is_finite()).then_some((min,max))
+    (min.is_finite()&&min>0.&&max.is_finite()&&min<=max).then_some((min,max))
 }
 pub(super) fn nonrigid(m:&Frame) -> bool {
     // No singular values to report means a singular map: never rigid.
     let Some((min,max))=stretches(m) else {return true};
-    dot([m[0],m[1],m[2]],cross([m[4],m[5],m[6]],[m[8],m[9],m[10]]))<0.
+    det3(m)<0.
         || (min-1.).abs()>1e-12 || (max-1.).abs()>1e-12
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stretches_of_a_nan_block_are_unknown_not_infinite() {
+        let mut m=IDENTITY;m[10]=f64::NAN;
+        assert_eq!(stretches(&m),None);
+        assert_eq!(stretches(&IDENTITY),Some((1.,1.)));
+    }
 }

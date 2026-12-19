@@ -268,3 +268,46 @@ fn issue_7955_a_dropped_sliver_is_named_and_a_dropped_triangle_with_area_is_not(
     let (positions, indices, _) = fanned(&sliver, &[]);
     assert_eq!(dropped_triangle_edges(&sliver, &positions, &indices), None);
 }
+
+/// A mesh the open-edge count cannot read is no mesh: paired NaN corners share their bits and
+/// would read as closed, and a ragged index list hides a partial triangle.
+#[test]
+fn issue_7955_open_edges_refuse_non_finite_corners_and_ragged_indices() {
+    use ifc_lite_retained_native::oracle::face_set_zero_rows::mesh_open_edges;
+    let set = collinear_row_tetrahedron();
+    let (mut positions, indices, _) = published_without(&set, &[]);
+    assert_eq!(mesh_open_edges(&positions, &indices).map(|open| open.len()), Some(0), "the full set closes");
+    let mut ragged = indices.clone();
+    ragged.push(0);
+    assert_eq!(mesh_open_edges(&positions, &ragged), None);
+    // Every copy of one corner becomes NaN: each edge still pairs with itself bit for bit.
+    let corner = [positions[0], positions[1], positions[2]];
+    for p in positions.chunks_exact_mut(3).filter(|p| **p == corner) { p.fill(f64::NAN); }
+    assert_eq!(mesh_open_edges(&positions, &indices), None);
+}
+
+/// Row keys must name one authored row per published triangle; one past the rows is refused,
+/// never skipped.
+#[test]
+fn issue_7955_zero_area_rows_refuse_row_keys_they_cannot_place() {
+    let set = collinear_row_tetrahedron();
+    let (positions, indices, mut keys) = published_without(&set, &[5]);
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), Some(3));
+    keys.push(Some(9999));
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), None);
+}
+
+/// An edge used three times is non-manifold: a sliver published twice is not a dropped one,
+/// although its edges, too, are "not used twice" and its row area holds.
+#[test]
+fn issue_7955_a_duplicated_sliver_is_not_a_dropped_triangle() {
+    let sliver = pentagon_box(1e-13);
+    let (positions, mut indices, _) = fanned(&sliver, &[]);
+    // The bottom row's last fan triangle a-b-c (row 0, fan index 3) is the 3rd triangle.
+    let extra: Vec<u32> = indices[6..9].to_vec();
+    indices.extend(extra);
+    assert_eq!(dropped_triangle_edges(&sliver, &positions, &indices), None);
+    // Dropped once instead, the same sliver is named.
+    let (positions, indices, _) = fanned(&sliver, &[(0, 3)]);
+    assert_eq!(dropped_triangle_edges(&sliver, &positions, &indices), Some(3));
+}

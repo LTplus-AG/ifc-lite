@@ -76,3 +76,32 @@ fn issue_3641_ordinary_quantity_sources_match_default_snapshot() {
     // float_roundtrip can move a saved f64 by one ULP when parsing it (#7955).
     assert_eq!(serde_json::to_vec_pretty(&actual).unwrap(), std::fs::read(path).unwrap());
 }
+
+#[test]
+fn issue_3641_convex_faces_survive_collinear_corners_and_on_plane_edges() {
+    // A corner on an edge leaves the first three corners collinear: the cap still has a plane.
+    let notched = Convex::extrusion(&[[0.,0.,0.],[1.,0.,0.],[2.,0.,0.],[2.,2.,0.],[0.,2.,0.]], [0.,0.,1.]).unwrap();
+    assert!((notched.volume() - 4.).abs() < 1e-12);
+    // The wedge's x + z = 1 face holds one edge each of the cube's x = 1 and z = 1 faces and
+    // leaves the rest of them outside. Their cyclic rings close as [a, b, a], which is no
+    // face: kept, it has no plane, and the intersection could not cut anything itself.
+    let wedge = Convex::extrusion(&[[-2.,-1.,-2.],[3.,-1.,-2.],[-2.,-1.,3.]], [0.,3.,0.]).unwrap();
+    let cut = box_([0.;3],[1.;3]).intersect(&wedge).unwrap();
+    assert!((cut.volume() - 0.5).abs() < 1e-12);
+    let again = box_([0.;3],[1.;3]).intersect(&cut).expect("an intersection is a convex cutter too");
+    assert!((again.volume() - 0.5).abs() < 1e-12);
+}
+
+#[test]
+fn issue_3641_a_modified_or_incomplete_source_has_no_convex_box() {
+    let bytes = include_bytes!("../../processing/tests/fixtures/issue_3641_voiding_trap.ifc");
+    let sources = ifc_lite_processing::extract_analytic_quantity_sources(bytes, None);
+    let origin = [0.; 3];
+    assert!(ifc_lite_retained_native::oracle::convex::source(&sources, 72216, origin).is_some());
+    let mut modified = sources.clone();
+    modified.extrusion_definitions.instances.get_mut(&72216).unwrap()[0].source_modified = true;
+    assert!(ifc_lite_retained_native::oracle::convex::source(&modified, 72216, origin).is_none(), "a clipped source is not its box");
+    let mut partial = sources.clone();
+    partial.extrusion_definitions.instances.get_mut(&72216).unwrap()[0].status = ifc_lite_geometry::analytic::AnalyticStatus::Unsupported("test".into());
+    assert!(ifc_lite_retained_native::oracle::convex::source(&partial, 72216, origin).is_none(), "an incomplete source is not its box");
+}

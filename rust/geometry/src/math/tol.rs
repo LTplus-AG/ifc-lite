@@ -174,6 +174,20 @@ pub const LENGTH_ZERO_EPS: f64 = 1e-9;
 /// two ends come from independently evaluated parametrisations.
 pub const CURVE_JUNCTION_EPS: f64 = 1e-6;
 
+/// Absolute slack added to a 1 % relative edge-length test on a four-point
+/// rectangle profile, so a zero-length edge does not demand an exact match.
+/// Unit: model units.
+pub(crate) const RECT_PROFILE_EDGE_SLACK: f64 = 1e-6;
+
+/// Slack on a normalised barycentric weight: a point this far outside a
+/// triangle's edge still lies on it, so a point on an edge two triangles
+/// share belongs to both. Unit: dimensionless.
+pub(crate) const BARYCENTRIC_SLACK: f64 = 1e-9;
+
+/// Two sides of a glued cutter membrane give up the same area when they
+/// differ by at most this fraction of the larger. Unit: dimensionless.
+pub(crate) const MEMBRANE_AREA_REL: f64 = 1e-4;
+
 /// Endpoints this close meet at a bounded surface's loop or segment joint.
 /// Unit: model length for a bounded plane, basis parameter coordinates for a p-curve.
 pub(crate) const SURFACE_BOUNDARY_JOIN_EPS: f64 = 1e-7;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Rectangular profile admission and its exact oriented box.
 use super::{unwrap_solid, GeometryRouter, RectParam, RectProbe, UnwrapPolicy};
+use crate::math::tol::RECT_PROFILE_EDGE_SLACK;
 use crate::placement::Axis2Placement;
 use crate::{Point3, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -134,7 +135,7 @@ impl GeometryRouter {
                 }
                 // Rectangle: adjacent edges perpendicular AND opposite edges equal length.
                 let dot = (e0.0 * e1.0 + e0.1 * e1.1) / (xd * yd);
-                if dot.abs() > 0.01 || (len(e2) - xd).abs() > xd * 0.01 + 1e-6 {
+                if dot.abs() > 0.01 || (len(e2) - xd).abs() > xd * 0.01 + RECT_PROFILE_EDGE_SLACK {
                     return None;
                 }
                 // Equal length is not opposite: (0,0),(1,0),(1,1),(1,2) is a
@@ -142,8 +143,8 @@ impl GeometryRouter {
                 // (0,0),(1,0),(1,1),(2,1) a bowtie whose third repeats the first.
                 // Each closing edge must run back along its opposite.
                 let e3 = edge(3);
-                if len((e0.0 + e2.0, e0.1 + e2.1)) > xd * 0.01 + 1e-6
-                    || len((e1.0 + e3.0, e1.1 + e3.1)) > yd * 0.01 + 1e-6
+                if len((e0.0 + e2.0, e0.1 + e2.1)) > xd * 0.01 + RECT_PROFILE_EDGE_SLACK
+                    || len((e1.0 + e3.0, e1.1 + e3.1)) > yd * 0.01 + RECT_PROFILE_EDGE_SLACK
                 {
                     return None;
                 }

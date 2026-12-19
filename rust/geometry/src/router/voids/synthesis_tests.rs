@@ -488,7 +488,7 @@ fn remove_internal_membrane_keeps_the_caps_of_complementary_stacked_prisms() {
 }
 
 /// Glued circular prisms far from the origin (a strip cap against a fan, as
-/// f32 positions 12 km out): the whole membrane still goes, so the 1e-3
+/// f32 positions 12 km out): the whole membrane still goes, so the 1e-4
 /// relative area rule tolerates the rounding of differently triangulated caps.
 #[test]
 fn remove_internal_membrane_removes_a_far_differently_triangulated_disk() {
@@ -503,6 +503,58 @@ fn remove_internal_membrane_removes_a_far_differently_triangulated_disk() {
     assert_eq!(caps_at(&cutter, 0.0), 24 + 22, "premise: a 24-triangle fan and a 22-triangle strip");
     let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes");
+}
+
+/// Two congruent unit-square prisms glued at z = 0 with the same diagonals,
+/// the upper one shifted 1/16 in x. Every interior sample of each seam
+/// triangle lies on its opposite partner and the areas match, but the strips
+/// x < 1/16 and x > 1 are covered by one side only: removing the seam opens
+/// the cutter. The corner samples see the overhang, so nothing goes.
+#[test]
+fn remove_internal_membrane_keeps_the_caps_of_shifted_congruent_prisms() {
+    let shifted: Vec<(f64, f64)> = SQUARE.iter().map(|&(x, y)| (x + 1.0 / 16.0, y)).collect();
+    let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&shifted, 0.0, 1.0, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 4, "premise: two cap triangles per prism at z = 0");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "an overhanging cap is not a membrane");
+}
+
+/// Two laterally separate steps at z = 0, mirrored: a narrow prism on a wide
+/// one, and beside it a wide prism on a narrow one. Each step's narrow cap is
+/// covered by its own wide cap, one facing down and one up, so summed over the
+/// bucket the two imbalances cancelled and both narrow caps went, opening both
+/// steps. Judged per region, each step keeps its faces.
+#[test]
+fn remove_internal_membrane_keeps_two_mirrored_steps_in_one_bucket() {
+    let wide = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
+    let far = |fp: &[(f64, f64)]| fp.iter().map(|&(x, y)| (x + 5.0, y)).collect::<Vec<_>>();
+    let mut cutter = prism(&wide, -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
+    cutter.merge(&prism(&far(&SQUARE), -1.0, 0.0, [false, false]));
+    cutter.merge(&prism(&far(&wide), 0.0, 1.0, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 8, "premise: two cap triangles per prism at z = 0");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "no step face is removed");
+}
+
+/// Identical glued 1500-gon caps (1498 triangles a side, past the pair
+/// budget): each triangle repeats an opposite one exactly, so the whole
+/// membrane goes without sampling, as it did before the coverage test.
+#[test]
+fn remove_internal_membrane_removes_identical_caps_past_the_pair_budget() {
+    let ring: Vec<(f64, f64)> = (0..1500)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / 1500.0;
+            (0.4 * a.cos(), 0.4 * a.sin())
+        })
+        .collect();
+    let mut cutter = prism(&ring, -0.2, 0.0, [false, false]);
+    cutter.merge(&prism(&ring, 0.0, 0.25, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 2 * 1498, "premise: 1498 cap triangles per prism at z = 0");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes");
+    assert_eq!(out.triangle_count(), cutter.triangle_count() - 2 * 1498);
 }
 
 /// A NaN triangle passed both cap guards (`NaN < 1e-12` and

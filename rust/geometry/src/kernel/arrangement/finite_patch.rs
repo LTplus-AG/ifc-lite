@@ -4,8 +4,6 @@
 
 use super::{Tri, dot3, drop_axis_of, coincident_planes, e, orient2d_any, Sign};
 use super::surface::{near_shared_vertices_in, near_plane_normal, whole_cell_band, local_band_or_parallel};
-#[cfg(test)]
-use super::surface::near_shared_surface_tri;
 use crate::kernel::{budget, ImplicitPoint, near_band::NearBand};
 use rustc_hash::FxHashMap;
 use std::cell::OnceCell;

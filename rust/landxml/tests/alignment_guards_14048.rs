@@ -191,7 +191,7 @@ fn issue_14048_point_just_before_an_equation_stays_on_the_back_axis() {
         .expect("station mapping");
     assert_eq!(mapping.displayed_back, mapping.displayed_ahead);
     assert!(
-        (mapping.displayed_ahead - 100_000_049.9999).abs() < 1e-6,
+        (mapping.displayed_ahead - 100_000_049.999_9).abs() < 1e-6,
         "{mapping:?}"
     );
 }

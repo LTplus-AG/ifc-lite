@@ -20,6 +20,7 @@ mod diagnostics;
 mod relations;
 use budget::{AnalysisLimits, ExpansionBudget, LeafBudgetError};
 use diagnostics::Diagnostics;
+use relations::SetKinds;
 
 const MAX_REL_MEMBERS: usize = 100_000;
 const MAX_REF_RECORD_BYTES: usize = 2_000_000;
@@ -33,8 +34,6 @@ const MAX_CONFLICT_COMPARISONS: usize = 100_000;
 /// How often a link may be inspected, admitted or repeated, before the
 /// relationship walk is refused (#14048).
 const INSPECTIONS_PER_LINK: usize = 8;
-/// How much of a record's head is read for its keyword (#14048).
-const MAX_KEYWORD_PEEK_BYTES: usize = 256;
 
 fn report_once(diagnostics: &mut Diagnostics, message: &'static str) {
     diagnostics.report_once(message);
@@ -226,38 +225,6 @@ fn scan_sources(content: &[u8], index: &EntityIndex, ids: Option<&HashSet<u32>>)
         }
     }
     scanned
-}
-
-/// Which referenced sets may be quantity sets, each record read at most once
-/// however many relationships and types name it (#14048).
-struct SetKinds<'a> {
-    content: &'a [u8],
-    index: &'a EntityIndex,
-    known: HashMap<u32, bool>,
-}
-
-impl<'a> SetKinds<'a> {
-    fn new(content: &'a [u8], index: &'a EntityIndex) -> Self {
-        Self { content, index, known: HashMap::new() }
-    }
-
-    /// Whether `id` may name an `IfcElementQuantity`: false only for a record
-    /// the index holds whose keyword, read within its first
-    /// [`MAX_KEYWORD_PEEK_BYTES`], is something else. A missing record, or one
-    /// whose head does not read in that prefix (a long comment, say), stays in
-    /// and is visited, and charged, like a quantity set.
-    fn may_be_quantity_set(&mut self, id: u32) -> bool {
-        let (content, index) = (self.content, self.index);
-        *self.known.entry(id).or_insert_with(|| {
-            #[cfg(test)]
-            tests::KEYWORD_PEEKS.with(|peeks| peeks.set(peeks.get() + 1));
-            let Some(&(start, end)) = index.get(&id) else { return true };
-            content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
-                .and_then(ifc_lite_core::parser::StepRecord::parse)
-                .and_then(|record| record.keyword())
-                .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"))
-        })
-    }
 }
 
 fn conflicts(

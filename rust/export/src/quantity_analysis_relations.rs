@@ -2,10 +2,45 @@
 //! Bounded relationship scan for selected authored quantity products.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use ifc_lite_core::{slot, AttributeValue, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, IfcType};
 use ifc_lite_processing::data_model::type_assignments::{Recorded, TypeAssignments};
-use super::{Diagnostics, SetKinds, ProductQuantities, INSPECTIONS_PER_LINK,
+use super::{Diagnostics, ProductQuantities, INSPECTIONS_PER_LINK,
     MAX_REF_RECORD_BYTES, MAX_REL_MEMBERS, report_once};
+
+/// How much of a record's head is read for its keyword (#14048).
+const MAX_KEYWORD_PEEK_BYTES: usize = 256;
+
+/// Which referenced sets may be quantity sets, each record read at most once
+/// however many relationships and types name it (#14048).
+pub(super) struct SetKinds<'a> {
+    content: &'a [u8],
+    index: &'a EntityIndex,
+    known: HashMap<u32, bool>,
+}
+
+impl<'a> SetKinds<'a> {
+    pub(super) fn new(content: &'a [u8], index: &'a EntityIndex) -> Self {
+        Self { content, index, known: HashMap::new() }
+    }
+
+    /// Whether `id` may name an `IfcElementQuantity`: false only for a record
+    /// the index holds whose keyword, read within its first
+    /// [`MAX_KEYWORD_PEEK_BYTES`], is something else. A missing record, or one
+    /// whose head does not read in that prefix (a long comment, say), stays in
+    /// and is visited, and charged, like a quantity set.
+    pub(super) fn may_be_quantity_set(&mut self, id: u32) -> bool {
+        let (content, index) = (self.content, self.index);
+        *self.known.entry(id).or_insert_with(|| {
+            #[cfg(test)]
+            super::tests::KEYWORD_PEEKS.with(|peeks| peeks.set(peeks.get() + 1));
+            let Some(&(start, end)) = index.get(&id) else { return true };
+            content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
+                .and_then(ifc_lite_core::parser::StepRecord::parse)
+                .and_then(|record| record.keyword())
+                .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"))
+        })
+    }
+}
 
 pub(super) struct SourceRelationships {
     pub direct: HashMap<u32, Vec<u32>>,

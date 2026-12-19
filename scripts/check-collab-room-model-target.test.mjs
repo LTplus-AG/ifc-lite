@@ -46,6 +46,7 @@ const SLICE_MODULES = readdirSync(join(ROOT, SLICES_REL)).filter(
 );
 const MUTATION = 'mutationSlice.ts';
 const AUTHORING = 'mutationSlice.authoringActions.ts';
+const DATA = 'mutationSlice.dataActions.ts';
 const WALL_RESIZE_REL = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_REL = 'apps/viewer/src/lib/remesh/remesh-service.ts';
 const ROTATE_REL = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts';
@@ -59,6 +60,7 @@ const realSlice = Object.fromEntries(
 );
 const realMutation = realSlice[MUTATION];
 const realAuthoring = realSlice[AUTHORING];
+const realData = realSlice[DATA];
 const realWallResize = readFileSync(join(ROOT, WALL_RESIZE_REL), 'utf8');
 const realRemesh = readFileSync(join(ROOT, REMESH_REL), 'utf8');
 const realRotate = readFileSync(join(ROOT, ROTATE_REL), 'utf8');
@@ -136,6 +138,13 @@ test('an element create mirrored from the split-out authoring actions must targe
   assert.match(out, /mutationSlice\.authoringActions\.ts:\d+: `mirrorEntityCreate` is handed `get\(\)\.activeModelId`/);
 });
 
+test('a property edit mirrored from the split-out data actions must target the edited model (#13379)', () => {
+  const data = replaceOnce(realData, 'get().mirrorPropertyEdit(modelId, entityId,', 'get().mirrorPropertyEdit(get().activeModelId, entityId,');
+  const { status, out } = runOn({ slice: { [DATA]: data } });
+  assert.equal(status, 1, out);
+  assert.match(out, /mutationSlice\.dataActions\.ts:\d+: `mirrorPropertyEdit` is handed `get\(\)\.activeModelId`/);
+});
+
 test('removing the entity-remove mirror from the authoring actions fails its floor (#13379)', () => {
   const authoring = replaceOnce(realAuthoring, 'get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
   const { status, out } = runOn({ slice: { [AUTHORING]: authoring } });
@@ -163,7 +172,7 @@ test('a wrong-model call is caught in every mutation-slice module, call-free one
   // The guard used to scan a hand-kept list, which missed modules split out
   // with no call site in them yet. These hold none today; each must still be
   // scanned, like every other module of the slice.
-  for (const name of ['mutationSlice.types.ts', 'mutationSlice.geometryTypes.ts', 'mutationSlice.editor.ts']) {
+  for (const name of ['mutationSlice.types.ts', 'mutationSlice.geometryTypes.ts', 'mutationSlice.editor.ts', 'mutationSlice.splitActions.ts']) {
     assert.ok(SLICE_MODULES.includes(name), `${name} is missing from ${SLICES_REL}`);
   }
   const probe = '\nexport function wrongModel(get) {\n  get().mirrorEntityRemove(get().activeModelId, 0);\n}\n';

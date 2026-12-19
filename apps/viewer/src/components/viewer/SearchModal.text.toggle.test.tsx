@@ -129,4 +129,37 @@ describe('SearchModalText additive toggle', () => {
     assert.strictEqual(state.selectedEntityIds.size, 0);
     assert.strictEqual(state.selectedEntityId, null);
   });
+
+  it('keeps a removed assembly\'s part highlighted when that part is itself a selected result', () => {
+    seed();
+    // Wall Gamma (1011) is one of Wall Alpha's renderable parts and is also selected on its own.
+    const parts: Record<number, number[]> = { 1010: [1011, 2001] };
+    let resolveCalls = 0;
+    useViewerStore.setState({
+      cameraCallbacks: {
+        resolveHighlightIds: (ids: number[]) => {
+          resolveCalls += 1;
+          return ids.flatMap((id) => parts[id] ?? []);
+        },
+      },
+      // Two more entities were already selected (both channels) from the viewport.
+      selectedEntitiesSet: new Set(['m1:12', 'm1:13']),
+      selectedEntity: { modelId: 'm1', expressId: 13 },
+      selectedEntityIds: new Set([1012, 1013]),
+      selectedEntityId: 1013,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 0);
+    shiftToggle(container, 1);
+    assert.deepStrictEqual([...useViewerStore.getState().selectedEntityIds].sort(), [1010, 1011, 1012, 1013, 2001]);
+
+    resolveCalls = 0;
+    shiftToggle(container, 0);
+    // One resolve for the removed result, one batched resolve for everything still selected.
+    assert.strictEqual(resolveCalls, 2);
+    const state = useViewerStore.getState();
+    assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1011, 1012, 1013]);
+    assert.strictEqual(state.selectedEntityId, 1011);
+  });
 });

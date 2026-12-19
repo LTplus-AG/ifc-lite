@@ -28,10 +28,13 @@ export function toggleSearchResultSelection(ref: EntityRef): void {
   if (state.isEntitySelected(ref)) {
     for (const id of highlightIdsFor(ref)) next.add(id);
   } else {
-    const stillNeeded = new Set<number>();
-    for (const key of state.selectedEntitiesSet) {
-      for (const id of highlightIdsFor(stringToEntityRef(key))) stillNeeded.add(id);
-    }
+    // One batched resolve: each call scans the scene's meshes, so a call per
+    // still-selected result made an untick O(selection x meshes).
+    const selected = [...state.selectedEntitiesSet].map((key) => toGlobalIdForRef(state.models, stringToEntityRef(key)));
+    const stillNeeded = new Set([
+      ...(selected.length > 0 ? state.cameraCallbacks.resolveHighlightIds?.(selected) ?? [] : []),
+      ...selected,
+    ]);
     for (const id of highlightIdsFor(ref)) {
       if (!stillNeeded.has(id)) next.delete(id);
     }

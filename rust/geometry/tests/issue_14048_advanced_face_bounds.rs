@@ -100,6 +100,37 @@ fn curve_bounded_plane_refuses_a_hole_holding_part_of_its_outer_boundary_14048()
     }
 }
 
+/// A 10 x 10 square with a slot 0.2 wide cut up from its bottom edge to y = 9, its walls carrying extra vertices at
+/// `(3, 3.5)` and `(3.2, 3)` (area 98.2).
+const SLOT: [[f64; 2]; 10] =
+    [[0., 0.], [3., 0.], [3., 3.5], [3., 9.], [3.2, 9.], [3.2, 3.], [3.2, 0.], [10., 0.], [10., 10.], [0., 10.]];
+/// A 1 to 9 by 3 to 3.5 rectangle across the slot, with extra vertices where its long edges meet the slot's walls.
+const ACROSS_SLOT: [[f64; 2]; 6] = [[1., 3.], [3., 3.], [9., 3.], [9., 3.5], [3.2, 3.5], [1., 3.5]];
+
+/// A hole across a slot whose edges meet the slot's walls only at vertices of one ring or the other: every vertex
+/// and edge midpoint of either ring lies in or on the other, and no two edges cross properly, so the plane was drawn
+/// (area 140.1 against the outer's 98.2). Without the hole's extra vertices it was refused, so the verdict hung on
+/// how the edges were subdivided. Each stretch of an edge between the places it meets the other boundary is now
+/// tested, at the origin and at LV95 map coordinates.
+#[test]
+fn curve_bounded_plane_refuses_a_hole_across_a_slot_however_its_edges_are_split_14048() {
+    for (x, y, at_origin) in [(0.0, 0.0, true), (2_600_000.0, 1_200_000.0, false)] {
+        let shift = |ring: &[[f64; 2]]| ring.iter().map(|p| [p[0] + x, p[1] + y]).collect::<Vec<_>>();
+        let across = bounded_plane(&shift(&SLOT), &shift(&ACROSS_SLOT));
+        assert!(product_mesh(&across, 92).is_none(), "at ({x}, {y}) a hole across the slot is refused");
+        let plain = bounded_plane(&shift(&SLOT), &shift(&[[1., 3.], [9., 3.], [9., 3.5], [1., 3.5]]));
+        assert!(product_mesh(&plain, 92).is_none(), "at ({x}, {y}) the same hole without extra vertices is refused");
+        // Control: beside the slot, with an extra vertex on an edge, the hole is cut out.
+        let beside = bounded_plane(&shift(&SLOT), &shift(&[[4., 3.], [6., 3.], [9., 3.], [9., 3.5], [4., 3.5]]));
+        let mesh = product_mesh(&beside, 92).expect("a hole beside the slot meshes");
+        // f32 output at map coordinates is too coarse for the area.
+        if at_origin {
+            let expected = 98.2 - 2.5;
+            assert!((area(&mesh) - expected).abs() < 1e-4, "area {} expected {expected}", area(&mesh));
+        }
+    }
+}
+
 /// The probe's plane bounded by a composite curve whose middle arc has an
 /// overflowing radius: the arc's samples have a NaN height, while the curve
 /// still closes on finite points. The off-plane check let NaN through.

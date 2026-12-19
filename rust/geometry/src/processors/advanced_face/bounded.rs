@@ -176,28 +176,47 @@ fn on_ring(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
     edges(ring).any(|(a, b)| point_segment_distance(p, a, b) <= SURFACE_BOUNDARY_JOIN_EPS)
 }
 
-/// Whether `hole` leaves `outer`: a vertex or an edge midpoint of it outside, an edge of it crossing an edge of
-/// `outer` by more than the join tolerance, or a vertex or edge midpoint of `outer` strictly inside it. A concave
-/// outer boundary can hold every vertex of a hole whose edge spans one of its notches, or runs through two of its
-/// vertices with the notch between them, as `bounds::outer_clear_of` reads face regions (#9945).
+/// Where the segment `a-b` meets the boundary of `ring`, as parameters along it: its ends, each vertex of `ring`
+/// within the join tolerance of it, and each crossing of an edge of `ring`, sorted. Between two consecutive ones the
+/// segment keeps to one side of `ring`'s boundary.
+fn meets(a: [f64; 2], b: [f64; 2], ring: &[[f64; 2]]) -> Vec<f64> {
+    let cross = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let length2 = e[0] * e[0] + e[1] * e[1];
+    let mut at = vec![0.0, 1.0];
+    for (c, d) in edges(ring) {
+        let (f, g) = ([d[0] - c[0], d[1] - c[1]], [c[0] - a[0], c[1] - a[1]]);
+        if length2 > 0.0 && point_segment_distance(c, a, b) <= SURFACE_BOUNDARY_JOIN_EPS {
+            at.push(((g[0] * e[0] + g[1] * e[1]) / length2).clamp(0.0, 1.0));
+        }
+        let turn = cross(e, f);
+        let (t, u) = (cross(g, f) / turn, cross(g, e) / turn);
+        if turn != 0.0 && (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            at.push(t);
+        }
+    }
+    at.sort_by(f64::total_cmp);
+    at.dedup();
+    at
+}
+
+/// Whether a vertex of `ring`, or the middle of a stretch of one of its edges between two places it meets `other`'s
+/// boundary ([`meets`]), is `off`. Each stretch lies wholly on one side of `other`, so this does not depend on how
+/// either ring's edges are subdivided.
+fn some_stretch(ring: &[[f64; 2]], other: &[[f64; 2]], off: impl Fn([f64; 2]) -> bool) -> bool {
+    edges(ring).any(|(a, b)| {
+        let along = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        off(a) || meets(a, b, other).windows(2).any(|w| off(along((w[0] + w[1]) / 2.0)))
+    })
+}
+
+/// Whether `hole` leaves `outer`: some stretch of its edges lies outside `outer` by more than the join tolerance, or
+/// some stretch of `outer`'s edges strictly inside it. Sampling only vertices and edge midpoints let a hole cross a
+/// notch of a concave outer boundary wherever its edges met the notch's walls at vertices (#14048), as
+/// `bounds::outer_clear_of` reads face regions (#9945).
 fn leaves(hole: &[[f64; 2]], outer: &[[f64; 2]]) -> bool {
-    let inside = |p: [f64; 2]| point_in_polygon(p, outer) || on_ring(p, outer);
-    let within_hole = |p: [f64; 2]| point_in_polygon(p, hole) && !on_ring(p, hole);
-    let mid = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-    // Which side of the line `c-d` (of length `length`) `p` lies on, `0` within the tolerance of it.
-    let side = |c: [f64; 2], d: [f64; 2], length: f64, p: [f64; 2]| {
-        let offset = ((d[0] - c[0]) * (p[1] - c[1]) - (d[1] - c[1]) * (p[0] - c[0])) / length;
-        (offset > SURFACE_BOUNDARY_JOIN_EPS) as i8 - (offset < -SURFACE_BOUNDARY_JOIN_EPS) as i8
-    };
-    let outer_edges: Vec<_> = edges(outer).map(|(c, d)| (c, d, (d[0] - c[0]).hypot(d[1] - c[1]))).collect();
-    edges(hole).any(|(a, b)| {
-        let ab = (b[0] - a[0]).hypot(b[1] - a[1]);
-        !inside(a)
-            || !inside(mid(a, b))
-            || outer_edges.iter().any(|&(c, d, cd)| {
-                side(c, d, cd, a) * side(c, d, cd, b) < 0 && side(a, b, ab, c) * side(a, b, ab, d) < 0
-            })
-    }) || outer_edges.iter().any(|&(v, w, _)| within_hole(v) || within_hole(mid(v, w)))
+    some_stretch(hole, outer, |p| !point_in_polygon(p, outer) && !on_ring(p, outer))
+        || some_stretch(outer, hole, |p| point_in_polygon(p, hole) && !on_ring(p, hole))
 }
 
 pub(super) fn close_ring(points: &mut Vec<Point3<f64>>) -> Result<()> {

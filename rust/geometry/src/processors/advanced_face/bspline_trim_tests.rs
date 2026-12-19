@@ -695,6 +695,39 @@ fn band_with_a_hole_across_its_seam_is_cut_out_14048() {
     }
 }
 
+/// #14048: a hole whose sides lie on the lower ring's vertex meridians
+/// (±pi/16, two chords per arc). The band started on the ring's second
+/// point, on the hole's side, so its seam overlapped that side; the
+/// triangulator refused the overlap and the whole trim was dropped (the
+/// untrimmed cylinder, area 6.27), while the same ring rotated by two
+/// points cut the hole out. The start is now strictly clear of every hole,
+/// so both rotations give the same holed band.
+#[test]
+fn band_seam_on_the_side_of_a_hole_cuts_it_out_whichever_point_starts_the_ring_14048() {
+    use std::f64::consts::{PI, TAU};
+    let sixteenth = PI / 16.0;
+    let mut lower = circle_points(0.0, TAU, 32, 0.25);
+    lower.pop();
+    let mut upper = circle_points(TAU, 0.0, 32, 0.75);
+    upper.pop();
+    let mut hole = circle_points(-sixteenth, sixteenth, 2, 0.6);
+    hole.extend(circle_points(sixteenth, -sixteenth, 2, 0.4));
+    let chord = 2.0 * (PI / 32.0).sin();
+    let expected = 32.0 * chord * 0.5 - 2.0 * chord * 0.2;
+    let mut areas = Vec::new();
+    for rotation in [0, 2] {
+        let mut lower = lower.clone();
+        lower.rotate_left(rotation);
+        let holed = mesh(&polyloop_face(&cylinder(), &[lower, upper.clone(), hole.clone()]), None);
+        let got = area(&holed);
+        assert!((got - expected).abs() < 0.002, "rotation {rotation}: holed band area {got}, expected {expected}");
+        let (z0, z1) = extent(&holed, 2);
+        assert!(z0 >= 0.25 - 1e-6 && z1 <= 0.75 + 1e-6, "rotation {rotation}: band spans z {z0}..{z1}");
+        areas.push(got);
+    }
+    assert!((areas[0] - areas[1]).abs() < 1e-6, "the band does not depend on the ring's first point: {areas:?}");
+}
+
 /// #14048: a comb whose thousands of teeth each run across the trim grid.
 /// Splitting every long edge at each grid line it crosses multiplied the
 /// admitted loop points by the grid's width before the triangulator's

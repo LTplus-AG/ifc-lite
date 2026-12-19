@@ -160,7 +160,7 @@ fn unwrap(ring: &mut [UvPoint], along_u: bool, span: f64) -> Option<i64> {
 /// parameter. The band's seam edges run the band's full height there, so a
 /// hole across them was placed half outside the band and the even-odd fill
 /// left it uncut (#14048). `None` when every point of the ring lies within
-/// some hole's span.
+/// or on the edge of some hole's span.
 fn start_clear_of_holes(rings: &mut [Vec<UvPoint>], a: usize, b: usize, turn_a: i64, along_u: bool, span: f64) -> Option<()> {
     let holes: Vec<(f64, f64)> = (0..rings.len())
         .filter(|&k| k != a && k != b)
@@ -169,11 +169,13 @@ fn start_clear_of_holes(rings: &mut [Vec<UvPoint>], a: usize, b: usize, turn_a: 
             free.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)))
         })
         .collect();
-    // A start on a hole's edge only touches it, unless the hole spans a whole
-    // period, when the seam a period on runs through it.
+    // Strictly outside every hole's span: a seam along a hole's edge overlaps
+    // it, which the triangulator refuses, so the whole trim was dropped or
+    // kept by which point of the ring came first. A hole spanning a whole
+    // period leaves no start clear.
     let clear = |t: f64| holes.iter().all(|&(lo, hi)| {
         let x = (t - lo).rem_euclid(span);
-        hi - lo < span && (x <= 0.0 || x >= hi - lo)
+        x > hi - lo && x < span
     });
     let ring = &mut rings[a];
     let first = if turn_a < 0 { ring.len() - 1 } else { 0 };

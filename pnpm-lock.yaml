@@ -2356,6 +2356,9 @@ importers:
       cross-spawn:
         specifier: ^7.0.6
         version: 7.1.1
+      ifcx-param:
+        specifier: 0.4.0
+        version: 0.4.0
       ws:
         specifier: ^8.23.0
         version: 8.23.1
@@ -6997,6 +7000,11 @@ packages:
 
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
+
+  ifcx-param@0.4.0:
+    resolution: {integrity: sha512-5adULgBtMudej3ogSXAsC16pGf2b5SXkiyWM8gResAxAE2IxsMNj6qiIUMC+r9I787qSFdhovEW/W2u4mDxu1A==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   immediate@3.0.6:
     resolution: {integrity: sha512-XXOFtyqDjNDAQxVfYxuF7g9Il/IbWmmlQg2MYKOH8ExIT1qg6xc4zyS3HaEEATgs1btfzxq15ciUiY7gjSXRGQ==}
@@ -12425,6 +12433,8 @@ snapshots:
       ms: 2.1.3
 
   ieee754@1.2.1: {}
+
+  ifcx-param@0.4.0: {}
 
   immediate@3.0.6: {}
 

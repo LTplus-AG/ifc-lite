@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { INSTRUCTIONS as PARAM_INSTRUCTIONS } from 'ifcx-param/tools';
+
 /** `initialize` instructions for the model server. Keep it under 4 KB and true to the registry. */
 export const SERVER_INSTRUCTIONS = `
 ifc-lite-mcp: IFC/BIM models (IFC2X3, IFC4, IFC4X3, IFC5/IFCX) as tools. Read, query, validate, edit and export building models.
@@ -19,6 +21,10 @@ Start here
 - Compare two models: model_diff, quantity_diff.
 - Script: script_run runs JavaScript against the bim SDK in a sandbox (read-only); script_run_mutate may edit (mutate scope).
 - 3D viewer: viewer_ask, then viewer_open; viewer_colorize, viewer_isolate, viewer_fly_to, viewer_get_selection.
+
+Parametric definitions (param_*)
+${PARAM_INSTRUCTIONS}
+This server has no bundle: a pinned definition, data package or mesh stays unresolved.
 
 Conventions
 - model_id: tools that act on one loaded model take an optional model_id. Omit it when one model is loaded; pass it when several are (MODEL_REQUIRED otherwise). BCF topics, draft layers and the two-model diffs (model_diff, quantity_diff) take no model_id.

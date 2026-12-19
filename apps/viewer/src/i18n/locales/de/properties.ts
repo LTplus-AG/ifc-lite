@@ -75,6 +75,7 @@ export const propertiesDe = {
   "properties.propertySetCard.inheritedFromTypeTooltip": "Vom Typ geerbt — Änderungen gelten für alle Exemplare dieses Typs",
   "properties.propertySetCard.editedBadge": "bearbeitet",
   "properties.propertySetCard.predefinedTooltip": "Vordefinierter Satz (Futter oder Flügel): Die Werte sind Attribute des IFC-Datensatzes und können hier nicht bearbeitet werden",
+  "properties.propertySetCard.parameterValuesTooltip": "Werte eines parametrischen Objekts. Sie können hier nicht bearbeitet werden, weil das Objekt nach einer Änderung neu berechnet werden muss",
   "properties.propertySetCard.propertyModifiedTooltip": "Diese Eigenschaft wurde geändert",
   "properties.unitDisplay.trigger": "Anzeigeeinheiten",
   "properties.unitDisplay.fileUnit": "Dateieinheit",

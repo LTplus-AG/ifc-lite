@@ -79,7 +79,8 @@ describe('parameter values as properties (ifcx-param#34)', () => {
       volume: [0.5, PropertyValueType.Real, 'IFCVOLUMEMEASURE'],
       mass: [3, PropertyValueType.Real, 'IFCMASSMEASURE'],
       motor: [40, PropertyValueType.Real, 'IFCPOWERMEASURE'],
-      drop: [5, PropertyValueType.Real, 'IFCTHERMODYNAMICTEMPERATUREMEASURE'],
+      // A difference: the temperature measure would shift it by 273.15 when shown in Celsius.
+      drop: [5, PropertyValueType.Real, undefined],
     });
   });
 
@@ -128,6 +129,42 @@ describe('parameter values as properties (ifcx-param#34)', () => {
   it('reads only the inputs of the pinned definition', async () => {
     const r = await parseIfcx(buffer(file(scene({ [value('length')]: 2, 'ifcxparam::value::org.example::air.other::length': 9 }))));
     assert.deepEqual(values(r, 'type'), { length: 2 });
+  });
+
+  it('gives no unit when the pinned digest names a document of another id or version', async () => {
+    for (const definition of ['example.org/air/valve@2.0.0', 'example.org/air-valve@1.0.0']) {
+      const key = definition.startsWith('example.org/air/') ? KEY : 'org.example::air-valve';
+      const r = await parseIfcx(buffer(file(scene({ [`ifcxparam::value::${key}::length`]: 2 }, {}, { ref: { definition, digest: DIGEST } }))));
+      assert.deepEqual([params(r, 'type').length.value, params(r, 'type').length.dataType], [2, undefined], definition);
+    }
+  });
+
+  it('reads an integer input as an integer, and as a real only past 32 bits', async () => {
+    for (const [turns, type] of [[4, PropertyValueType.Integer], [-4, PropertyValueType.Integer], [4_000_000_000, PropertyValueType.Real]]) {
+      const read = params(await parseIfcx(buffer(file(scene({ [value('turns')]: turns })))), 'type').turns;
+      assert.deepEqual([read.value, read.type], [turns, type]);
+    }
+  });
+
+  it('shows every stored value, untyped, when the pin is missing or malformed', async () => {
+    const other = 'ifcxparam::value::org.example::air.other::length';
+    for (const definition of [undefined, 'garbage', 'garbage@1', 'example.org/air/valve', 'example.org/air/valve@1', '@1.0.0']) {
+      const r = await parseIfcx(buffer(file(scene({ [value('length')]: 2, [other]: 9 }, {}, { ref: { definition, digest: DIGEST } }))));
+      // Two definitions may share an input id: the second is told apart by its definition.
+      assert.deepEqual(values(r, 'type'), { length: 2, 'org.example::air.other::length': 9 }, definition);
+      assert.equal(params(r, 'type').length.dataType, undefined, definition);
+    }
+  });
+
+  it('shows the stored value alone when a layer also states the set as ordinary properties', async () => {
+    const r = await parseFederatedIfcx([
+      { name: 'base', buffer: buffer(file(scene({ [value('length')]: 2 }), 'base')) },
+      { name: 'edit', buffer: buffer(file([{ path: 'valve', attributes: {
+        [`bsi::ifc::v5a::${SET}::length`]: { type: 'IfcReal', value: 7 }, [`bsi::ifc::v5a::${SET}::extra`]: { type: 'IfcReal', value: 8 },
+      } }], 'edit')) },
+    ]);
+    const shown = sets(r, 'valve').filter((s) => s.name === SET);
+    assert.deepEqual(shown.map((s) => s.properties.map((p) => [p.name, p.value])), [[['length', 2]]]);
   });
 
   it('reads a federated stack alike: a later layer changes the type value every occurrence shows', async () => {

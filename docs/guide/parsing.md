@@ -490,6 +490,27 @@ console.log(`Schema: ${result.schemaVersion}`);  // 'IFC5'
 console.log(`Parse time: ${result.parseTime}ms`);
 ```
 
+A node is read as a type, such as `IfcValveType`, and not as an occurrence when
+its class has a type class in the IFC schema and one of these holds:
+
+- another node of that class inherits it through the matching edge (`valveType`
+  for `IfcValve`),
+- it states `ifcxparam::row` or `ifcxparam::catalog` of its own and no type, as a
+  catalog entry nothing uses yet does.
+
+A node whose class already is a type class is a type too. Types are related to
+their occurrences by `IfcRelDefinesByType` and are not in the spatial tree.
+
+The stored inputs of a parametric object are read as one property set,
+`IfcxParam_Values`, on the type and on each occurrence. The occurrence shows the
+type's values with its own over them. Numbers are SI and carry an IFC measure
+type when the file embeds the pinned definition; a temperature difference has
+none, because IFC's temperature measure is absolute. Other `ifcxparam::` keys
+are not properties. The set is read-only: `MutablePropertyView` and the MCP
+draft layer tools refuse to change it, since a changed input needs the object to
+be evaluated again. If a layer states the same set as ordinary properties, the
+stored inputs win.
+
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
 

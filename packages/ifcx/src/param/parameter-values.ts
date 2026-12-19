@@ -17,13 +17,18 @@ import { ATTR, type ComposedNode } from '../types.js';
 import { definitionKeyOf, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 
 export const PARAM_PREFIX = 'ifcxparam::';
-export const PARAM_VALUES_SET = 'IfcxParam_Values';
 
 const DEFINITION = `${PARAM_PREFIX}definition`;
 const INPUT_KEY = /^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/;
+/** `<definition id>@<version>`, as the ifcx-param common schema spells a pin. */
+const PIN = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\/[a-z0-9][a-z0-9-]*)+)@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 const INT32_MAX = 0x7fffffff;
 
-/** Stored quantities are SI numbers; the measure says which unit a reader shows. */
+/**
+ * Stored quantities are SI numbers; the measure says which unit a reader shows.
+ * `temperatureDifference` has none: IFC's temperature measure is absolute, so a
+ * reader showing Celsius would shift a difference by 273.15.
+ */
 const MEASURES: Readonly<Record<string, string>> = {
   length: 'IFCLENGTHMEASURE',
   angle: 'IFCPLANEANGLEMEASURE',
@@ -31,7 +36,6 @@ const MEASURES: Readonly<Record<string, string>> = {
   volume: 'IFCVOLUMEMEASURE',
   mass: 'IFCMASSMEASURE',
   power: 'IFCPOWERMEASURE',
-  temperatureDifference: 'IFCTHERMODYNAMICTEMPERATUREMEASURE',
 };
 
 export interface ParameterValue {
@@ -95,8 +99,8 @@ export function parameterValueReader(composed: ReadonlyMap<string, ComposedNode>
 
   return (node) => {
     const ref = paramRecord(node.attributes.get(PARAM_REF));
-    const pin = typeof ref?.definition === 'string' ? ref.definition : undefined;
-    const definitionKey = pin?.includes('@') ? definitionKeyOf(pin.slice(0, pin.lastIndexOf('@'))) : undefined;
+    const [pin, id] = (typeof ref?.definition === 'string' && PIN.exec(ref.definition)) || [];
+    const definitionKey = id === undefined ? undefined : definitionKeyOf(id);
     const out = new Map<string, ParameterValue>();
     for (const [key, value] of node.attributes) {
       const match = INPUT_KEY.exec(key);

@@ -1,0 +1,52 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** The stored inputs of a parametric object are read-only until a change re-evaluates it (LTplus-AG/ifcx-param#34). */
+
+import { describe, expect, it } from 'vitest';
+import { PropertyTableBuilder, PropertyValueType, QuantityType, StringTable } from '@ifc-lite/data';
+import { MutablePropertyView, PARAMETER_VALUES_SET } from './index.js';
+
+const REFUSED = /IfcxParam_Values.*read-only/;
+
+function view(): MutablePropertyView {
+  const table = new PropertyTableBuilder(new StringTable());
+  for (const [psetName, propName] of [[PARAMETER_VALUES_SET, 'length'], ['Pset_Own', 'Width']]) {
+    table.add({ entityId: 1, psetName, psetGlobalId: '', propName, propType: PropertyValueType.Real, value: 2 });
+  }
+  return new MutablePropertyView(table.build(), 'm');
+}
+
+describe('the IfcxParam_Values set', () => {
+  const writes: Record<string, (v: MutablePropertyView) => unknown> = {
+    'editing a value': v => v.setProperty(1, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real),
+    'adding a value': v => v.setProperty(1, PARAMETER_VALUES_SET, 'extra', 3, PropertyValueType.Real),
+    'adding the set to another object': v => v.setProperty(2, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real),
+    'deleting a value': v => v.deleteProperty(1, PARAMETER_VALUES_SET, 'length'),
+    'replacing the set': v => v.createPropertySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3 }]),
+    'deleting the set': v => v.deletePropertySet(1, PARAMETER_VALUES_SET),
+    'renaming a value': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET, propName: 'length' }, { psetName: PARAMETER_VALUES_SET, propName: 'size' }),
+    'renaming the set': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET }, { psetName: 'Pset_Other' }),
+    'moving a property into the set': v => v.renameProperty([1], { psetName: 'Pset_Own', propName: 'Width' }, { psetName: PARAMETER_VALUES_SET, propName: 'Width' }),
+    'setting a quantity': v => v.setQuantity(1, PARAMETER_VALUES_SET, 'length', 3),
+    'creating it as a quantity set': v => v.createQuantitySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3, quantityType: QuantityType.Length }]),
+    'deleting a quantity': v => v.deleteQuantity(1, PARAMETER_VALUES_SET, 'length'),
+    'deleting it as a quantity set': v => v.deleteQuantitySet(1, PARAMETER_VALUES_SET),
+  };
+  for (const [name, write] of Object.entries(writes)) {
+    it(`refuses ${name} and changes nothing`, () => {
+      const v = view();
+      expect(() => write(v)).toThrow(REFUSED);
+      expect(v.getMutationCount()).toBe(0);
+      expect(v.hasPendingChanges()).toBe(false);
+      expect(v.getPropertyValue(1, PARAMETER_VALUES_SET, 'length')).toBe(2);
+    });
+  }
+
+  it('leaves the other sets of the object editable', () => {
+    const v = view();
+    v.setProperty(1, 'Pset_Own', 'Width', 3, PropertyValueType.Real);
+    expect(v.getPropertyValue(1, 'Pset_Own', 'Width')).toBe(3);
+  });
+});

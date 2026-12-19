@@ -70,6 +70,25 @@ beforeEach(() => {
   resetLayerWorkspace();
 });
 
+describe('parameter values (ifcx-param#34)', () => {
+  it('refuses to write the IfcxParam_Values set, by set_property or by raw key, and leaves the draft untouched', async () => {
+    const draftId = (await call('create_draft_layer', { intent: 'resize' })).draft_id as string;
+    const ops = [
+      { op: 'set_property', path: WALL, pset: 'IfcxParam_Values', prop: 'length', value: 3 },
+      { op: 'set_attribute', path: WALL, name: 'bsi::ifc::v5a::IfcxParam_Values::length', value: 3 },
+    ];
+    for (const op of ops) {
+      await expect((async () => tool('draft_apply_ops').handler(
+        { draft_id: draftId, ops: [{ op: 'create_entity', path: WALL, ifc_type: 'IfcWall' }, op] }, makeCtx(),
+      ))()).rejects.toThrow(/ops\[1\]: Cannot edit "IfcxParam_Values".*read-only/);
+    }
+    // The refused batches created nothing, so the wall is still unknown.
+    await expect((async () => tool('draft_apply_ops').handler(
+      { draft_id: draftId, ops: [{ op: 'set_attribute', path: WALL, name: 'Name', value: 'W' }] }, makeCtx(),
+    ))()).rejects.toThrow(/not found/);
+  });
+});
+
 describe('create_draft_layer', () => {
   it('rejects invalid scope claims with a structured error', () => {
     expect(() =>

@@ -10,7 +10,8 @@
 import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
-import { PARAM_PREFIX, PARAM_VALUES_SET, parameterValueReader } from './param/parameter-values.js';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { PARAM_PREFIX, parameterValueReader } from './param/parameter-values.js';
 
 export { mirroredFlatPropertyKeys };
 import {
@@ -58,6 +59,10 @@ export function extractProperties(
     // Group attributes by namespace
     const grouped = groupAttributesByNamespace(node.attributes);
 
+    // A layer may state the same set as ordinary properties: the stored inputs are what the object is evaluated from.
+    const parameters = parameterValues(node);
+    if (parameters.length > 0) grouped.delete(PARAMETER_VALUES_SET);
+
     for (const [psetName, props] of grouped) {
       for (const [propName, value] of props) {
         const { propType, propValue } = convertPropertyValue(value);
@@ -73,8 +78,8 @@ export function extractProperties(
       }
     }
 
-    for (const parameter of parameterValues(node)) {
-      builder.add({ entityId: expressId, psetName: PARAM_VALUES_SET, psetGlobalId: '', ...parameter });
+    for (const parameter of parameters) {
+      builder.add({ entityId: expressId, psetName: PARAMETER_VALUES_SET, psetGlobalId: '', ...parameter });
     }
   }
 

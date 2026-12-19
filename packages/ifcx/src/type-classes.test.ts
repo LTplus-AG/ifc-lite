@@ -82,6 +82,33 @@ describe('MEP type nodes are types (ifcx-param#34)', () => {
     for (const path of ['item', 'other']) assert.equal(r.entities.getTypeName(r.pathToId.get(path)!), 'IfcValve', path);
   });
 
+  it('keeps an occurrence that states a row of its own beside its type edge an occurrence', async () => {
+    const r = await parseIfcx(buffer([
+      { path: 'type', attributes: { [CLASS]: cls('IfcValve') } },
+      { path: 'item', attributes: { [CLASS]: cls('IfcValve'), 'ifcxparam::row': 'V25' }, inherits: { valveType: 'type' } },
+    ]));
+    assert.equal(r.entities.getTypeName(r.pathToId.get('item')!), 'IfcValve');
+  });
+
+  it('flags every type class as a type, those whose name does not end in Type too', async () => {
+    for (const code of ['IfcDoorStyle', 'IfcWindowStyle', 'IfcTypeProduct', 'IfcTypeObject', 'IfcValveType']) {
+      const r = await parseIfcx(buffer([{ path: 'type', attributes: { [CLASS]: cls(code) } }]));
+      assert.equal(flags(r, 'type') & EntityFlags.IS_TYPE, EntityFlags.IS_TYPE, code);
+    }
+  });
+
+  it('leaves a type listed under an element out of the storey', async () => {
+    const r = await parseIfcx(buffer([
+      { path: 'project', attributes: { [CLASS]: cls('IfcProject') }, children: { Level: 'storey' } },
+      { path: 'storey', attributes: { [CLASS]: cls('IfcBuildingStorey') }, children: { Host: 'host' } },
+      { path: 'host', attributes: { [CLASS]: cls('IfcElementAssembly') }, children: { Type: 'type', Item: 'item' } },
+      { path: 'type', attributes: { [CLASS]: cls('IfcValve') } },
+      { path: 'item', attributes: { [CLASS]: cls('IfcValve') }, inherits: { valveType: 'type' } },
+    ]));
+    const ids = ['host', 'item'].map((path) => r.pathToId.get(path)!).sort();
+    assert.deepEqual([...r.spatialHierarchy.getStoreyElements(r.pathToId.get('storey')!)].sort(), ids);
+  });
+
   it('does not invent a type class the schema lacks', async () => {
     const r = await parseIfcx(buffer(model('IfcProject', 'projectType')));
     assert.equal(r.entities.getTypeName(r.pathToId.get('type')!), 'IfcProject');

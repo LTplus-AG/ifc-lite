@@ -6,6 +6,7 @@
  * Quantity-set read, write, and undo-removal overlay operations for `MutablePropertyView`.
  */
 
+import { refuseParameterValues } from './parameter-values-set.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
@@ -97,6 +98,7 @@ export function createQuantitySetOverlay(
   qsetName: string,
   quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
 ): Mutation {
+  refuseParameterValues(qsetName, 'replace');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
   let entityQsets = ctx.newQsets.get(entityId);
   if (!entityQsets) {
@@ -149,6 +151,7 @@ export function writeQuantityOverlay(
   unit: string | null | undefined,
   skipHistory: boolean,
 ): Mutation {
+  refuseParameterValues(qsetName, 'edit');
   const key = quantityKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
 
@@ -258,6 +261,7 @@ export function deleteQuantityOverlay(
   quantName: string,
   skipHistory: boolean,
 ): Mutation | null {
+  refuseParameterValues(qsetName, 'delete from');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
   return deleteQuantityMember({
     modelId: ctx.modelId,
@@ -284,6 +288,7 @@ export function deleteQuantitySetOverlayOp(
   entityId: number,
   qsetName: string,
 ): Mutation {
+  refuseParameterValues(qsetName, 'delete');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
   return runDeleteQuantitySetOverlay({
     modelId: ctx.modelId,

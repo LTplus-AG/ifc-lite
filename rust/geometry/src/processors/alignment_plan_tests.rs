@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned ribbon replay, extent and bounded sampling invariants.
-use super::AlignmentPlan;
+use crate::program::OwnedConstructor;
 use crate::processors::IfcAlignmentProcessor;
 use ifc_lite_core::EntityDecoder;
 
-fn lower(length: f64) -> AlignmentPlan {
+fn lower(length: f64) -> OwnedConstructor {
+    use crate::router::GeometryProcessor;
     let source = format!(
         "#1=IFCCARTESIANPOINT((0.,0.,0.));
 #2=IFCCARTESIANPOINT((0.,{length},0.));
@@ -14,7 +15,8 @@ fn lower(length: f64) -> AlignmentPlan {
     let mut decoder = EntityDecoder::new(&source);
     let entity = decoder.decode_by_id(15).unwrap();
     IfcAlignmentProcessor::new()
-        .lower(&entity, &mut decoder)
+        .lower_owned(&entity, &mut decoder, crate::TessellationQuality::Medium, None)
+        .expect("alignment constructor")
         .unwrap()
 }
 
@@ -42,18 +44,17 @@ fn area(mesh: &crate::Mesh) -> f64 {
 #[test]
 fn alignment_ribbon_replays_after_decoder_disposal_with_fixed_width() {
     let plan = lower(4.);
-    let mesh = plan.evaluate();
+    let mesh = plan.clone().evaluate().unwrap();
     assert_eq!(mesh.positions.len() / 3, 10);
     assert_eq!(mesh.indices.len() / 3, 8);
     assert!((area(&mesh) - 2.).abs() < 1e-12);
     assert!(mesh.positions.chunks_exact(3).all(|p| p[2] == 0.));
-    assert_eq!(mesh.positions, plan.clone().evaluate().positions);
+    assert_eq!(mesh.positions, plan.evaluate().unwrap().positions);
 }
 
 #[test]
 fn long_alignment_sampling_stays_bounded_and_reaches_endpoint() {
-    let plan = lower(20000.);
-    let mesh = plan.evaluate();
+    let mesh = lower(20000.).evaluate().unwrap();
     assert_eq!(mesh.positions.len() / 3, 10002);
     assert_eq!(mesh.indices.len() / 3, 10000);
     assert_eq!(mesh.positions[mesh.positions.len() - 2], 20000.);
@@ -74,7 +75,7 @@ fn alignment_without_axis_preserves_explicit_refusal() {
 
 #[test]
 fn ribbon_is_ccw_from_plus_z_with_left_vertices_on_the_left() {
-    let mesh = lower(4.).evaluate();
+    let mesh = lower(4.).evaluate().unwrap();
     // Heading +Y: left of the axis is -X, right is +X, per sample pair.
     assert!(mesh.positions[0] < 0. && mesh.positions[3] > 0.);
     for triangle in mesh.indices.chunks_exact(3) {
@@ -158,7 +159,7 @@ fn a_ribbon_near_the_origin_meshes_absolute_bit_for_bit_a068() {
         .unwrap();
     assert_eq!(mesh.origin, [0.; 3]);
     assert!(!mesh.rtc_applied);
-    assert_eq!(mesh.positions, lower(4.).evaluate().positions);
+    assert_eq!(mesh.positions, lower(4.).evaluate().unwrap().positions);
 }
 
 #[test]

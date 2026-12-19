@@ -88,7 +88,7 @@ impl GeometryProcessor for IfcAlignmentProcessor {
         // The product path (`GeometryRouter::alignment_mesh`) has no RTC in
         // the alignment's frame: a far ribbon is meshed about an f64 anchor in
         // `Mesh::origin` (file units, scaled there with the positions).
-        Ok(self.lower(entity, decoder)?.evaluate_anchored())
+        self.lower(entity, decoder)?.evaluate_anchored()
     }
 
     fn supported_types(&self) -> Vec<IfcType> {

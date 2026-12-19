@@ -93,10 +93,10 @@ pub(crate) fn cap_half_space_clip(
     if mesh.positions.iter().any(|c| !c.is_finite()) {
         return false;
     }
-    // Diagonal-relative tolerance for "lies on the cut plane".
-    let on_plane_eps = (bounds_diagonal(mesh) * 1.0e-5).max(1.0e-6);
+    // Diagonal-relative spatial weld spacing, independent of plane admission.
+    let weld_eps = (bounds_diagonal(mesh) * 1.0e-5).max(1.0e-6);
 
-    // Weld coincident vertices on a spatial grid tied to the on-plane tolerance,
+    // Weld coincident vertices on a diagonal-relative spatial grid,
     // NOT exact f32 bits. Exact-bit welding is too strict for the layer path: the
     // innermost slab is built by TWO successive plane clips (after_prev, then the
     // FLIPPED before_next), and each clip regenerates the section vertices via
@@ -105,11 +105,11 @@ pub(crate) fn cap_half_space_clip(
     // ~1 ULP — both flagged on-plane yet left UNWELDED by an exact-bits key. That
     // 1-ULP gap breaks the boundary chain: a sub-loop dead-ends and is dropped,
     // leaving open edges (a non-watertight slab → "see inside" / no 2D fill).
-    // Quantising to on_plane_eps (orders of magnitude finer than any real wall
+    // Quantising to weld_eps (orders of magnitude finer than any real wall
     // feature) snaps the ULP-twins into one bucket so the loop closes.
     // Single-plane callers (opening cuts) have no such twins, so genuinely
     // distinct corners stay in distinct buckets.
-    let (pos, on_plane, welded) = weld_section(mesh, plane_point, n, on_plane_eps);
+    let (pos, on_plane, welded) = weld_section(mesh, plane_point, n, weld_eps);
 
     let Some(boundary) = section_loops(&mesh.indices, &welded, &on_plane) else {
         return false;

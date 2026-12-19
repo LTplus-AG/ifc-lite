@@ -94,20 +94,20 @@ fn anchor(left_pts: &[Point3<f64>], right_pts: &[Point3<f64>]) -> Option<Point3<
         }
     }
     let large = |c: [f64; 3]| crate::coord_is_large((c[0], c[1], c[2]));
-    (large(min) || large(max)).then(|| Point3::from(std::array::from_fn(|k| ((min[k] + max[k]) * 0.5).round())))
+    (large(min) || large(max)).then(|| Point3::from(std::array::from_fn(|k| min[k].midpoint(max[k]).round())))
 }
 
 impl AlignmentPlan {
     /// The ribbon in the frame it was lowered in: absolute file units, or
     /// relative to the router's RTC (`rtc_applied`) when one was supplied.
-    pub(crate) fn evaluate(&self) -> Mesh {
+    pub(crate) fn evaluate(&self) -> Result<Mesh> {
         let Self::Ribbon { left_pts, right_pts, rtc } = self else {
-            return Mesh::new();
+            return Ok(Mesh::new());
         };
         let offset = rtc.map_or_else(Vector3::zeros, |(x, y, z)| Vector3::new(x, y, z));
-        let mut mesh = ribbon(left_pts, right_pts, offset);
+        let mut mesh = ribbon(left_pts, right_pts, offset)?;
         mesh.rtc_applied = rtc.is_some();
-        mesh
+        Ok(mesh)
     }
 
     /// [`Self::evaluate`] for a plan lowered without RTC, the product path:
@@ -116,29 +116,34 @@ impl AlignmentPlan {
     /// positions keep the ribbon's half-width that absolute narrowing rounds
     /// away (0.5-unit steps at 5,500,000). The caller scales the origin with
     /// the positions; placement adds it back in f64.
-    pub(crate) fn evaluate_anchored(&self) -> Mesh {
+    pub(crate) fn evaluate_anchored(&self) -> Result<Mesh> {
         let Self::Ribbon { left_pts, right_pts, rtc: None } = self else {
             return self.evaluate();
         };
         let Some(anchor) = anchor(left_pts, right_pts) else {
             return self.evaluate();
         };
-        let mut mesh = ribbon(left_pts, right_pts, anchor.coords);
+        let mut mesh = ribbon(left_pts, right_pts, anchor.coords)?;
         mesh.origin = [anchor.x, anchor.y, anchor.z];
-        mesh
+        Ok(mesh)
     }
 }
 
 /// Pack the ribbon, each point less `offset` in f64 before narrowing:
 /// alternating left/right for cache-friendly triangle indexing, pair
 /// (2i, 2i+1) is the cross-section at sample i.
-fn ribbon(left_pts: &[Point3<f64>], right_pts: &[Point3<f64>], offset: Vector3<f64>) -> Mesh {
+fn ribbon(left_pts: &[Point3<f64>], right_pts: &[Point3<f64>], offset: Vector3<f64>) -> Result<Mesh> {
     let n = left_pts.len();
     let mut mesh = Mesh::with_capacity(n * 2, n.saturating_sub(1) * 6);
     let up = Vector3::new(0.0, 0.0, 1.0);
     for (left, right) in left_pts.iter().zip(right_pts) {
         mesh.add_vertex(left - offset, up);
         mesh.add_vertex(right - offset, up);
+    }
+    // A finite sample can overflow either the f64 subtraction or the
+    // f32 conversion. Inspect the actual stored coordinates before indexing.
+    if !mesh.positions.iter().all(|c| c.is_finite()) {
+        return Err(crate::Error::geometry("IfcAlignment has a non-finite rebased position".to_string()));
     }
     for i in 0..n.saturating_sub(1) {
         let a = (i * 2) as u32; // left @ i
@@ -149,7 +154,7 @@ fn ribbon(left_pts: &[Point3<f64>], right_pts: &[Point3<f64>], offset: Vector3<f
         mesh.add_triangle(a, b, d);
         mesh.add_triangle(a, d, c);
     }
-    mesh
+    Ok(mesh)
 }
 
 #[cfg(test)]

@@ -885,22 +885,20 @@ fn a_mesh_with_a_non_finite_vertex_is_left_uncapped_a068() {
 #[test]
 fn a_weld_cells_on_plane_verdict_does_not_depend_on_vertex_order_a068() {
     use super::halfspace_section_weld::weld_section;
-    // Both vertices round into cell z = 1 of a unit grid; the near one lies
+    // Both vertices round into cell z = 1 of a 1e-6 grid. The near one lies
     // within the tolerance of the plane z = 0, the far one does not. Far
     // first used to leave the cell off the plane.
-    let (near, far) = ([0.0f32, 0.0, 0.8], [0.0f32, 0.0, 1.2]);
+    let (near, far) = ([0.0f32, 0.0, 0.8e-6], [0.0f32, 0.0, 1.2e-6]);
     for order in [[near, far], [far, near]] {
         let mut mesh = Mesh::new();
         mesh.positions = order.concat();
-        let (pos, on_plane, welded) = weld_section(&mesh, Point3::origin(), Vector3::z(), 1.0);
+        let (pos, on_plane, welded) = weld_section(&mesh, Point3::origin(), Vector3::z(), 1e-6);
         assert_eq!(welded, [0, 0], "{order:?}");
         assert_eq!(on_plane, [true], "{order:?}");
         assert_eq!(pos, [Point3::new(0.0, 0.0, f64::from(near[2]))], "{order:?}");
     }
-    // Both round into cell 1000001 of a 1e-6 grid and both lie on z = 1 to
-    // f32 rounding, which there exceeds the grid: only the near one is within
-    // it. The far one first left the cell off the plane, as an exact vertex
-    // arriving later never did.
+    // A point ten f32 steps away is outside both the plane rounding
+    // interval and the absolute tolerance, even in the same weld cell.
     let plane = Point3::new(0.0, 0.0, 1.0);
     let (near, far) = ([0.0f32, 0.0, 1.000_000_834_465_026_9], [0.0f32, 0.0, 1.000_001_192_092_895_5]);
     for order in [[near, far], [far, near]] {
@@ -909,8 +907,7 @@ fn a_weld_cells_on_plane_verdict_does_not_depend_on_vertex_order_a068() {
         let (pos, on_plane, welded) = weld_section(&mesh, plane, Vector3::z(), 1e-6);
         assert_eq!(welded, [0, 0], "{order:?}");
         assert_eq!(on_plane, [true], "{order:?}");
-        // The first exact vertex still stands for the cell.
-        assert_eq!(pos, [Point3::new(0.0, 0.0, f64::from(order[0][2]))], "{order:?}");
+        assert_eq!(pos, [Point3::new(0.0, 0.0, f64::from(near[2]))], "{order:?}");
     }
 }
 
@@ -954,4 +951,23 @@ fn a_three_point_collinear_section_cannot_count_as_a_cap_14118() {
     assert_eq!(mesh.positions, before.positions);
     assert_eq!(mesh.indices, before.indices);
     assert_eq!(mesh.normals, before.normals);
+}
+
+#[test]
+fn a_real_rounded_section_survives_but_a_wide_off_plane_ring_does_not_14118() {
+    // At 1000, rounding z to f32 loses more than the absolute tolerance.
+    let plane = Point3::new(0., 0., 1000.000_02);
+    let mut host = unit_box();
+    for p in host.positions.chunks_exact_mut(3) {
+        p[2] += 999.5;
+    }
+    let mut cut = ClippingProcessor::new().clip_mesh(&host, &Plane::new(plane, Vector3::z())).unwrap();
+    assert!(cap_half_space_clip(&mut cut, plane, Vector3::z()));
+    assert_eq!(open_edges(&cut), 0);
+
+    // A large tangential extent must not turn the weld grid into a
+    // tolerance along the normal.
+    let z = 0.001;
+    let mut wide = cone(&[[0., 0., z], [1000., 0., z], [0., 1000., z]], [0., 0., 1.]);
+    assert!(!cap_half_space_clip(&mut wide, Point3::origin(), Vector3::z()));
 }

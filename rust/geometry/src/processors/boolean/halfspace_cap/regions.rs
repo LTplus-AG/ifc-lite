@@ -130,8 +130,15 @@ pub(super) fn fill(
         if !depth[i].is_multiple_of(2) {
             continue;
         }
+        // The three-vertex fast path returns indices even for a straight
+        // line. Count the attempt, but never append a zero-area region.
+        let area = compute_signed_area(ring);
+        if area == 0.0 || !area.is_finite() {
+            attempted += 1;
+            continue;
+        }
         let mut outer = ring.clone();
-        if compute_signed_area(&outer) < 0.0 {
+        if area < 0.0 {
             outer.reverse();
         }
         let holes = immediate_holes(&rings, &depth, i);

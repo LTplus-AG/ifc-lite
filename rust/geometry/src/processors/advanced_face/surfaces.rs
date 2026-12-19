@@ -86,17 +86,11 @@ pub(super) fn lower_cylindrical(
         .filter(|r| r.is_finite() && *r > 0.0)
         .ok_or_else(|| Error::geometry("CylindricalSurface Radius is missing or not a positive length".to_string())))?;
 
-    // Get position/axis from IfcCylindricalSurface (attribute 0)
-    let position_attr = surface.attr(slot::IfcCylindricalSurface::POSITION);
-    let axis_transform = if let Some(attr) = position_attr {
-        if let Some(pos_id) = attr.as_entity_ref() {
-            noting_refusal(face, Axis2Placement::read_id(pos_id, decoder).map_err(Into::into))?.matrix()
-        } else {
-            Matrix4::identity()
-        }
-    } else {
-        Matrix4::identity()
-    };
+    let pos_id = noting_refusal(face, surface
+        .attr(slot::IfcCylindricalSurface::POSITION)
+        .and_then(|attr| attr.as_entity_ref())
+        .ok_or_else(|| Error::geometry("CylindricalSurface Position requires a placement reference".to_string())))?;
+    let axis_transform = noting_refusal(face, Axis2Placement::read_id(pos_id, decoder).map_err(Into::into))?.matrix();
 
     // Extract boundary points using the shared edge-loop sampler so that
     // B-spline and circle edges contribute interpolated points (instead of

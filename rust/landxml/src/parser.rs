@@ -104,7 +104,6 @@ impl TinHandler<'_> {
     /// Take what the driver validated at the document element.
     fn open_root(&mut self, cx: &Cx<'_>) -> Result<()> {
         self.schema = cx.root.schema.clone();
-        self.target_namespace = cx.root.target_namespace.clone();
         if let Some(diagnostic) = cx.root.diagnostic.clone() {
             self.record_capability_diagnostic(diagnostic)?;
         }
@@ -121,12 +120,14 @@ impl TinHandler<'_> {
         // Only a name that can appear in a capture path is counted: the map
         // lives as long as the parent, so counting every distinct child name
         // let a flat root hold one entry per name (#7675, EDGE-LXPARSE-17).
-        let tracked = target && path::ordinal_tracked(local);
+        // The key is the tracked name's static spelling, so counting a
+        // sibling allocates nothing.
+        let tracked = target.then(|| path::ordinal_key(local)).flatten();
         let sibling_ordinal = self.frames.last_mut().map_or(1, |parent| {
-            if !tracked {
+            let Some(key) = tracked else {
                 return 0;
-            }
-            let ordinal = parent.child_ordinals.entry((target, local.to_owned())).or_insert(0);
+            };
+            let ordinal = parent.child_ordinals.entry(key).or_insert(0);
             *ordinal += 1;
             *ordinal
         });
@@ -143,21 +144,24 @@ impl TinHandler<'_> {
                 path,
             });
         }
-        let overlay = matches!(local, "Boundary" | "Breakline" | "Contour");
+        // Each overlay reads its own subtype attribute: a stray `bndType` on a
+        // `Breakline` must not replace its `brkType` (#14048).
+        let overlay_kind_attribute = match local {
+            "Boundary" => Some("bndType"),
+            "Breakline" => Some("brkType"),
+            "Contour" => Some("contType"),
+            _ => None,
+        };
+        let overlay = overlay_kind_attribute.is_some();
         self.frames.push(Frame {
             local: Rc::clone(&cx.frames().last().expect("the driver pushed this element").local),
             target,
             sibling_ordinal,
             child_ordinals: std::collections::HashMap::new(),
             overlay_name: overlay.then(|| attr(attributes, "name").map(str::to_owned)).flatten(),
-            overlay_kind: overlay
-                .then(|| {
-                    attr(attributes, "bndType")
-                        .or_else(|| attr(attributes, "brkType"))
-                        .or_else(|| attr(attributes, "contType"))
-                        .map(str::to_owned)
-                })
-                .flatten(),
+            overlay_kind: overlay_kind_attribute
+                .and_then(|key| attr(attributes, key))
+                .map(str::to_owned),
             overlay_properties: if overlay { retained_properties(attributes) } else { Default::default() },
         });
         Ok(())
@@ -179,8 +183,7 @@ impl TinHandler<'_> {
             }
             "Surface" if cx.path_is(&["LandXML", "Surfaces", "Surface"]) => self.start_surface(attributes),
             "Definition" if cx.path_is(&["LandXML", "Surfaces", "Surface", "Definition"]) => {
-                self.start_definition(attributes);
-                Ok(())
+                self.start_definition(attributes)
             }
             "Metric" | "Imperial" if cx.path_is(&["LandXML", "Units", local]) => self.declare_units(attributes),
             "P" if self.is_tin_leaf(cx, &["LandXML", "Surfaces", "Surface", "Definition", "Pnts", "P"]) => {
@@ -237,12 +240,24 @@ impl TinHandler<'_> {
             contours: Vec::new(),
             properties: retained_properties(attributes),
             definition_properties: crate::LandXmlProperties::new(),
+            has_definition: false,
         });
         Ok(())
     }
 
-    fn start_definition(&mut self, attributes: &Attributes) {
+    /// A `Surface` has at most one `Definition` (LandXML 1.2 schema). A second
+    /// one used to replace the first's `surfType` and attributes while the
+    /// first's points and faces stayed, so the surface was read as a kind and
+    /// with properties that did not describe its geometry (#14048).
+    fn start_definition(&mut self, attributes: &Attributes) -> Result<()> {
         if let Some(surface) = &mut self.surface {
+            if surface.has_definition {
+                return Err(error(
+                    Code::InvalidSemantic,
+                    format!("Surface \"{}\" has more than one Definition", surface.name),
+                ));
+            }
+            surface.has_definition = true;
             surface.definition_properties = retained_properties(attributes);
             surface.kind = match attr(attributes, "surfType").map(str::to_ascii_uppercase).as_deref() {
                 Some("TIN") => LandXmlSurfaceKind::Tin,
@@ -251,6 +266,7 @@ impl TinHandler<'_> {
                 _ => LandXmlSurfaceKind::Other,
             };
         }
+        Ok(())
     }
 
     /// The driver has already refused a second declaration.

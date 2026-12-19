@@ -37,12 +37,4 @@ impl TinHandler<'_> {
             message: "source point has no elevation; no derived geometry is available".to_owned(),
         })
     }
-
-    pub(super) fn reserve_profile_points(&mut self, additional: usize) -> Result<()> {
-        self.profile_points_seen.reserve(additional)
-    }
-
-    pub(super) fn reserve_cross_section_points(&mut self, additional: usize) -> Result<()> {
-        self.cross_section_points_seen.reserve(additional)
-    }
 }

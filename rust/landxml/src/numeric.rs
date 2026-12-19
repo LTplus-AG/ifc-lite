@@ -47,12 +47,23 @@ pub(crate) fn is_rotation_token(token: &str) -> bool {
 /// `rotation`, in `[0, τ)` counter-clockwise and `(-τ, 0]` clockwise. Equal
 /// angles give zero; each caller decides what a coincident pair means.
 pub(crate) fn signed_sweep(start: f64, end: f64, rotation: LandXmlRotation) -> f64 {
-    let raw = (end - start).rem_euclid(std::f64::consts::TAU);
+    // Each direction reduces its own difference, so a short clockwise arc is
+    // never derived as `τ - (nearly τ)`, which cancels its digits (#14048).
     match rotation {
-        LandXmlRotation::CounterClockwise => raw,
-        LandXmlRotation::Clockwise => {
-            -(std::f64::consts::TAU - raw).rem_euclid(std::f64::consts::TAU)
-        }
+        LandXmlRotation::CounterClockwise => sweep_magnitude(end - start),
+        LandXmlRotation::Clockwise => -sweep_magnitude(start - end),
+    }
+}
+
+/// `delta` reduced into `[0, τ)`. `rem_euclid` rounds a tiny negative delta
+/// up to exactly `τ`, outside its own documented range; that is a sweep of
+/// just under a full turn, so it maps to the largest value below `τ`.
+fn sweep_magnitude(delta: f64) -> f64 {
+    let reduced = delta.rem_euclid(std::f64::consts::TAU);
+    if reduced < std::f64::consts::TAU {
+        reduced
+    } else {
+        std::f64::consts::TAU.next_down()
     }
 }
 
@@ -79,6 +90,32 @@ mod tests {
                 "{start} {end}"
             );
         }
+    }
+
+    /// #14048: a delta far below `τ`'s spacing used to round to exactly `τ`
+    /// counter-clockwise and collapse to `-0.0` clockwise, losing the arc.
+    #[test]
+    fn signed_sweep_keeps_tiny_arcs_and_stays_in_range() {
+        let (start, end) = (0.0, -1e-20);
+        let ccw = signed_sweep(start, end, LandXmlRotation::CounterClockwise);
+        assert!((0.0..std::f64::consts::TAU).contains(&ccw), "{ccw}");
+        assert_eq!(ccw, std::f64::consts::TAU.next_down());
+        assert_eq!(signed_sweep(start, end, LandXmlRotation::Clockwise), -1e-20);
+        assert_eq!(
+            signed_sweep(end, start, LandXmlRotation::CounterClockwise),
+            1e-20
+        );
+    }
+
+    /// #14048: a short clockwise sweep is the exact difference, not
+    /// `τ - (τ - d)` with `d` rounded at `τ`'s magnitude.
+    #[test]
+    fn signed_sweep_short_clockwise_arc_has_no_cancellation() {
+        let (start, end) = (1.0, 1.0 - 1e-12);
+        assert_eq!(
+            signed_sweep(start, end, LandXmlRotation::Clockwise),
+            -(start - end)
+        );
     }
 
     #[test]

@@ -159,13 +159,15 @@ impl TinHandler<'_> {
             )
         })?;
         let ordinal = cross_section.surface_source_ids.len() + 1;
-        let name = attr(attributes, "name").map(str::to_owned);
-        if kind == LandXmlCrossSectionSurfaceKind::Sampled && name.is_none() {
-            return Err(error(
-                Code::InvalidSemantic,
-                "CrossSectSurf is missing name",
-            ));
-        }
+        // A sampled surface is identified by its name, so a blank one is as
+        // missing as an absent one, the rule every other required name here
+        // follows (#14048).
+        let name = match kind {
+            LandXmlCrossSectionSurfaceKind::Sampled => {
+                Some(required(attributes, "name", "CrossSectSurf")?.to_owned())
+            }
+            LandXmlCrossSectionSurfaceKind::Design => attr(attributes, "name").map(str::to_owned),
+        };
         let source_id = LandXmlSourceId(format!("{}:surface:{ordinal}", cross_section.source_id.0));
         cross_section.surface_source_ids.push(source_id.clone());
         self.cross_section_surface = Some(CrossSectionSurfaceBuilder {
@@ -180,7 +182,7 @@ impl TinHandler<'_> {
     }
 
     pub(super) fn start_cross_section_point(&mut self, attributes: &Attributes) -> Result<()> {
-        self.reserve_cross_section_points(1)?;
+        self.cross_section_points_seen.reserve(1)?;
         let reference_count = ["pntRef", "alignRef", "planFeatureRef", "parcelRef"]
             .into_iter()
             .filter(|name| attr(attributes, name).is_some())

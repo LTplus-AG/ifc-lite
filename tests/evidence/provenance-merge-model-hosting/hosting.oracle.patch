@@ -1,0 +1,11 @@
+--- a/packages/provenance/src/merge-model-hosting.ts
++++ b/packages/provenance/src/merge-model-hosting.ts
+@@ -261,7 +261,7 @@
+   if (!hostBox) {
+     throw new SpatialRejectionError(opId, `host "${hostId}" of opening "${openingId}" has no geometry`);
+   }
+-  if (!aabbContains(hostBox, hostBox)) {
++  if (!aabbContains(hostBox, box)) {
+     throw new SpatialRejectionError(
+       opId,
+       `opening "${openingId}" would fall outside its host "${hostId}" (hosted openings must stay inside the host)`,

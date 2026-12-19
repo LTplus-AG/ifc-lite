@@ -50,6 +50,8 @@ const FILES = [
   'apps/viewer/src/hooks/ingest/wasmLoadTelemetry.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
   'apps/viewer/src/hooks/ingest/serverLoadComplete.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
   'apps/viewer/src/hooks/ingest/modelInitialize.ts', // loadFile code moved out of useIfcLoader.ts (#13379)
+  'apps/viewer/src/hooks/ingest/localSourceLoad.ts', // loadFile's local-file path, moved out of useIfcLoader.ts
+  'apps/viewer/src/hooks/ingest/wasmModelLoad.ts', // loadFile's WASM path, moved out of useIfcLoader.ts
   'apps/viewer/src/hooks/useClash.ts',
   'apps/viewer/src/hooks/useIDS.ts',
   'apps/viewer/src/components/viewer/ClashPanel.tsx',

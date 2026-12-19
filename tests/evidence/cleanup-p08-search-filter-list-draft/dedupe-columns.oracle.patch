@@ -1,0 +1,9 @@
+--- a/apps/viewer/src/components/viewer/useSearchFilterRowActions.ts
++++ b/apps/viewer/src/components/viewer/useSearchFilterRowActions.ts
+@@ -43,5 +43,5 @@
+     if (rule.kind === 'property' && rule.setName && rule.propertyName) {
+       const key = `property:${rule.setName}:${rule.propertyName}`;
+-      if (false && seenCol.has(key)) continue;
++      if (seenCol.has(key)) continue;
+       seenCol.add(key);
+       columns.push({

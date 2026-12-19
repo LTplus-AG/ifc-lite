@@ -85,20 +85,23 @@ pub(crate) fn parse_transformation_operator(
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS1.index())?
         .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)).0);
 
-    // Get Axis2 (raw local Y, attribute 1), used below only when its
-    // projection is INCONSISTENT with Axis3 × Axis1 (see the y_axis derivation).
-    // Its rescale factor is kept: the projection threshold is absolute.
+    // Keep the rescale factor for the absolute projection threshold below.
     let (y_axis_raw, y_scale) = match decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
     {
         Some(d) => {
-            let (v, scale) = bounded_direction(Vector3::from(d));
+            // In 2D, Z projects out exactly. Drop it before bounding so it
+            // cannot shrink a usable XY direction until its square is zero.
+            let mut y = Vector3::from(d);
+            if is_2d {
+                y.z = 0.0;
+            }
+            let (v, scale) = bounded_direction(y);
             (Some(v), scale)
         }
         None => (None, 1.0),
     };
-
-    let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw, y_scale);
+    let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
 
     // Get Axis3 (raw local Z, attribute 4 for 3D), defaulting to +Z. The 2D
     // subtypes have no Axis3 attribute (attr 4 is Scale2 there), so the 2D
@@ -205,15 +208,12 @@ fn base_axis_2d_x(
     is_2d: bool,
     x_axis_raw: Vector3<f64>,
     y_axis_raw: Option<Vector3<f64>>,
-    y_scale: f64,
 ) -> Vector3<f64> {
     let axis1_absent = entity.attr(slot::IfcCartesianTransformationOperator::AXIS1)
         .is_none_or(|attr| matches!(attr, AttributeValue::Null | AttributeValue::Derived));
     match y_axis_raw {
-        // A rescaled Axis2 is judged, and X built, at its authored length
-        // (`y_scale` is an exact power of two), then bounded like any ratio.
-        Some(d) if is_2d && axis1_absent && d.xy().norm() * y_scale > 1e-9 => {
-            bounded_direction(Vector3::new(d.y, -d.x, 0.0) * y_scale).0
+        Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => {
+            Vector3::new(d.y, -d.x, 0.0)
         }
         _ => x_axis_raw,
     }

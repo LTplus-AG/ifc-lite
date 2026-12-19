@@ -264,15 +264,20 @@ fn mixed_magnitude_axis2_keeps_its_small_ratio_and_the_mirror_14048() {
 }
 
 // IfcBaseAxis 2D: with no Axis1, X is Axis2's clockwise perpendicular when
-// Axis2's in-plane part is not negligible. A rescaled Axis2 was judged by its
-// rescaled in-plane length (1e-5 / 2^164) and fell back to +X; judged by its
-// authored length, as on main, X is (0,-1,0).
+// Axis2's in-plane part is not negligible. With Z = 1e308, scaling the
+// full vector first underflows the squared XY length even before the
+// length can be scaled back up. Neither Z value may change the frame.
 #[test]
 fn rescaled_2d_axis2_still_fixes_the_base_x_axis_14048() {
-    let content = "#1=IFCDIRECTION((1.E-5,0.,1.E200));\n#2=IFCCARTESIANPOINT((0.,0.));\n\
-                   #3=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,#1,#2,$);\n";
-    let mut decoder = EntityDecoder::new(content);
-    let entity = decoder.decode_by_id(3).unwrap();
-    let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
-    assert_eq!([m[(0, 0)], m[(1, 0)], m[(2, 0)]], [0.0, -1.0, 0.0], "X in {m:?}");
+    for z in ["1.E200", "1.E308", "-1.E308"] {
+        let content = format!(
+            "#1=IFCDIRECTION((1.E-5,0.,{z}));\n#2=IFCCARTESIANPOINT((0.,0.));\n\
+             #3=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,#1,#2,$);\n"
+        );
+        let mut decoder = EntityDecoder::new(&content);
+        let entity = decoder.decode_by_id(3).unwrap();
+        let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
+        assert_eq!([m[(0, 0)], m[(1, 0)], m[(2, 0)]], [0.0, -1.0, 0.0], "Z={z}: X in {m:?}");
+        assert_eq!([m[(0, 1)], m[(1, 1)], m[(2, 1)]], [1.0, 0.0, 0.0], "Z={z}: Y in {m:?}");
+    }
 }

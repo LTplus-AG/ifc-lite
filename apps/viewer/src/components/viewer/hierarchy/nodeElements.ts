@@ -8,7 +8,7 @@ import type { FederatedModel } from '@/store';
 import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { collectSpatialSubtreeElementsWithIfcSpace } from '@/store/basketVisibleSet';
-import { ownedAggregationRelationships } from '@/utils/entity-ownership';
+import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { TreeNode, UnifiedStorey } from './types';
 
 /** IFC4.3 facilities and their parts. Each row stands for its whole spatial
@@ -97,8 +97,10 @@ export function createNodeElementsResolver(
       const modelId = node.modelIds[0];
       const legacy = modelId === 'legacy' && !models.has(modelId);
       const store = legacy ? ifcDataStore : models.get(modelId)?.ifcDataStore;
-      const relationships = ownedAggregationRelationships(store, legacy ? legacyView : mutationViews.get(modelId));
-      const localIds = collectSpatialSubtreeElementsWithIfcSpace(store?.spatialHierarchy, facilityId, relationships);
+      const view = legacy ? legacyView : mutationViews.get(modelId);
+      // Contained ids are filtered too: a dangling containment id would alias another model's element once offset (#7890).
+      const localIds = collectSpatialSubtreeElementsWithIfcSpace(store?.spatialHierarchy, facilityId, ownedAggregationRelationships(store, view))
+        ?.filter(entityOwnership(store, view));
       if (localIds) return legacy ? localIds : toGlobalIdsForModel(modelId, localIds);
     } else if (node.type === 'element') {
       // A decomposing assembly folds in its IfcRelAggregates parts so the eye

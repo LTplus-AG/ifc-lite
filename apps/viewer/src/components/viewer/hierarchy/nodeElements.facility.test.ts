@@ -15,10 +15,11 @@ const node = (expressId: number, type: IfcTypeEnum, children: SpatialNode[], ele
   ({ expressId, type, name: `#${expressId}`, children, elements });
 
 // IFC4.3 bridge (#14231): deck #10 sits in the bridge itself, pier #11 in a
-// bridge part, and bearing #12 is aggregated under the pier.
+// bridge part, and bearing #12 is aggregated under the pier. The part's
+// containment also names #999, which the file does not define.
 const roadPart = node(5, IfcTypeEnum.IfcRoadPart, [], [13]);
 const road = node(4, IfcTypeEnum.IfcRoad, [roadPart], []);
-const bridgePart = node(3, IfcTypeEnum.IfcBridgePart, [], [11]);
+const bridgePart = node(3, IfcTypeEnum.IfcBridgePart, [], [11, 999]);
 const bridge = node(2, IfcTypeEnum.IfcBridge, [bridgePart], [10]);
 const project = node(1, IfcTypeEnum.IfcProject, [bridge, road], []);
 const store = {
@@ -43,7 +44,7 @@ it('a facility row stands for its whole spatial subtree, so its eye hides the co
   const elementsOf = resolverFor(new Map([['m1', { ifcDataStore: store } as unknown as FederatedModel]]));
 
   assert.deepEqual([...elementsOf(row('IfcBridge', 2))].sort(), [1010, 1011, 1012],
-    'the bridge brings its own deck, its part\'s pier and the pier\'s aggregated bearing');
+    'the bridge brings its own deck, its part\'s pier and the pier\'s aggregated bearing, not the dangling #999');
   assert.deepEqual([...elementsOf(row('IfcBridgePart', 3))].sort(), [1011, 1012]);
   assert.deepEqual([...elementsOf(row('IfcRoad', 4))], [1013]);
   assert.deepEqual([...elementsOf(row('IfcRoadPart', 5))], [1013]);
@@ -59,7 +60,7 @@ it('a single-file (legacy) facility row resolves from the loose data store (#142
   assert.deepEqual([...elementsOf(row('IfcBridge', 2, 'legacy'))].sort(), [10, 11, 12]);
 });
 
-it('project, site and building rows still stand for nothing (#14231 leaves them as they were)', () => {
+it('the Project row still stands for nothing (#14231 changes only facility rows)', () => {
   const elementsOf = resolverFor(new Map([['m1', { ifcDataStore: store } as unknown as FederatedModel]]));
   assert.deepEqual(elementsOf(row('IfcProject', 1)), []);
 });

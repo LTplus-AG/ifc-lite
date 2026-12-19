@@ -31,10 +31,10 @@ pub(super) use mapped::MappedKey;
 /// diagnostic payload attached to `meshes`. It never changes what a mesh-cache
 /// HIT returns (still no diagnostic — that omission half of #4083 is
 /// untouched) and never gates mesh computation; it only lets two racing
-/// routers that both MISS the mesh cache for the SAME representation item
-/// agree on which ONE of them keeps the CSG diagnostic it independently
-/// recorded for that miss, so one logical operation is not counted twice.
-/// Distinct items with identical content are distinct operations (#14149).
+/// routers that both MISS the mesh cache agree on which ONE of them keeps the
+/// CSG diagnostic it independently recorded for that miss, so one logical
+/// operation is not counted twice. A cached result's operation is its
+/// content; an uncached one's is its item (#14149).
 pub type ItemDedupCache = Arc<ItemDedupCacheState>;
 
 /// Backing state behind [`ItemDedupCache`]. Opaque outside this crate: every
@@ -50,28 +50,31 @@ pub struct ItemDedupCacheState {
     /// Same immutable model lifetime, separate from structural hash hits and
     /// from the merged source registry used for instance recovery (#13915).
     pub(super) mapped: mapped::MappedLeaves,
-    /// `(item_dedup_key, item express id)` pairs for which some router sharing
-    /// this cache has already recorded a CSG diagnostic this pass. See
+    /// `(item_dedup_key, owner)` claims for which some router sharing this
+    /// cache has already recorded a CSG diagnostic this pass. See
     /// [`Self::claim_diagnostic`].
-    diagnostic_claimed: Mutex<FxHashSet<(u128, u32)>>,
+    diagnostic_claimed: Mutex<FxHashSet<(u128, Option<u32>)>>,
 }
 
 impl ItemDedupCacheState {
-    /// First caller for a given `key` and `item` wins (returns `true`,
+    /// First caller for a given `key` and `owner` wins (returns `true`,
     /// meaning: keep the diagnostic you just recorded); every later caller for
     /// the SAME pair loses (returns `false`, meaning: discard it — another
     /// racing router already owns this logical operation's diagnostic). Never
-    /// unclaims, so this is a per-pass, per-item latch, not a ref count.
+    /// unclaims, so this is a per-pass latch, not a ref count.
     ///
-    /// The item's express id is part of the claim (#14149): the content key
-    /// alone also collapsed two DIFFERENT products' structurally identical
-    /// items. An empty result is never cached, so each such item misses, and
-    /// every one after the first lost the content-only claim and had its own
-    /// record retracted: two walls that each dropped a boolean reported one.
-    pub(super) fn claim_diagnostic(&self, key: u128, item: u32) -> bool {
+    /// `owner` is `None` for a result published to `meshes`, and the item's
+    /// express id for one that is not (#14149). A cached result is one
+    /// operation per content: later identical items HIT and record nothing,
+    /// so racing misses of them must collapse to one record too, whatever
+    /// the thread count. An uncached result (an empty mesh, or a tripped CSG
+    /// budget) is never hit, so every identical item misses and records; a
+    /// content-only claim retracted all but the first, and two walls that
+    /// each dropped a boolean reported one.
+    pub(super) fn claim_diagnostic(&self, key: u128, owner: Option<u32>) -> bool {
         self.diagnostic_claimed
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert((key, item))
+            .insert((key, owner))
     }
 }

@@ -154,29 +154,8 @@ impl GeometryRouter {
             }
             _ => return stamp_direct_instance(mesh, rep),
         };
-        // If this item's processor recorded anything new, decide whether THIS
-        // router keeps it: the item-dedup cache's `diagnostic_claimed` set
-        // (shared with every router built from the same
-        // `enable_content_dedup_shared` cache) lets exactly one racing router
-        // keep the diagnostic for one item (`item_dedup_key` plus express id);
-        // every other one retracts its own copy of the same logical
-        // operation's record. A structurally identical item of another
-        // product is its own operation and keeps its own record (#14149).
-        //
-        // Fixes ONLY the double-count half of #4083: two racing MISSES each
-        // computing (and each initially recording) the same tear now collapse
-        // to one record. Does NOT fix the omission half — a cache HIT never
-        // reaches publication at all, so it still reports zero diagnostics
-        // regardless of what the warm MISS recorded.
-        if let Some(before) = failure_mark {
-            if let Some(processor) = self.processor_for(&item.ifc_type) {
-                if processor.bool_failure_count() > before && !cache.claim_diagnostic(key, item.id) {
-                    processor.truncate_bool_failures_to(before);
-                }
-            }
-        }
-
-        // Cache the freshly-meshed item under its structural hash. Two exclusions:
+        // Whether this result is published to `cache.meshes` (see the
+        // exclusions below): it decides how its diagnostic is claimed.
         //  - empty meshes (unsupported/degenerate geometry);
         //  - results produced once the per-element CSG budget has tripped. On a
         //    trip the boolean bails and `subtract_mesh` returns the UNCUT host
@@ -185,7 +164,40 @@ impl GeometryRouter {
         //    wrong (uncut) mesh to later identical booleans in a fresh-budget
         //    element (`budget::begin_element()` resets per element). Correctness of
         //    the cut wins over deduping a degraded result. (#1257 review P1.)
-        if !mesh.positions.is_empty() && !crate::kernel::budget::tripped() {
+        let cacheable = !mesh.positions.is_empty() && !crate::kernel::budget::tripped();
+
+        // If this item's processor recorded anything new, decide whether THIS
+        // router keeps it: the item-dedup cache's `diagnostic_claimed` set
+        // (shared with every router built from the same
+        // `enable_content_dedup_shared` cache) lets exactly one racing router
+        // keep the diagnostic for one claim; every other one retracts its own
+        // copy of the same logical operation's record.
+        //
+        // The claim matches what later occurrences see (#14149). A cacheable
+        // result is claimed by content alone: a sequential twin HITS the cache
+        // and records nothing, so a raced twin must not keep a record either,
+        // or the total would depend on the thread count. An uncached result is
+        // claimed per item: every twin misses and records, sequential or raced,
+        // so each item keeps its own record and only re-runs of the SAME item
+        // collapse.
+        //
+        // Fixes ONLY the double-count half of #4083: two racing MISSES each
+        // computing (and each initially recording) the same tear now collapse
+        // to one record. Does NOT fix the omission half — a cache HIT never
+        // reaches publication at all, so it still reports zero diagnostics
+        // regardless of what the warm MISS recorded.
+        if let Some(before) = failure_mark {
+            if let Some(processor) = self.processor_for(&item.ifc_type) {
+                let owner = (!cacheable).then_some(item.id);
+                if processor.bool_failure_count() > before && !cache.claim_diagnostic(key, owner) {
+                    processor.truncate_bool_failures_to(before);
+                }
+            }
+        }
+
+        // Cache the freshly-meshed item under its structural hash, unless
+        // excluded above.
+        if cacheable {
             // Clone into the Arc BEFORE locking: a mesh deep-copy inside the
             // single-Mutex critical section serializes the pool on every miss.
             let cached = Arc::new((mesh.clone(), rep));

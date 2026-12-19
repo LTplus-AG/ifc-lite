@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 const GATE = join(dirname(fileURLToPath(import.meta.url)), 'check-ifcx-param-pin.mjs');
 
-function run(t, cargo, manifests) {
+function run(t, lock, manifests) {
   const root = mkdtempSync(join(tmpdir(), 'ifcx-param-pin-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  writeFileSync(join(root, 'Cargo.toml'), `[workspace.dependencies]\n${cargo}\n`);
+  writeFileSync(join(root, 'Cargo.lock'), lock);
   for (const [path, manifest] of Object.entries(manifests)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), typeof manifest === 'string' ? manifest : JSON.stringify(manifest));
@@ -27,13 +27,16 @@ function run(t, cargo, manifests) {
   return { status, stdout, stderr };
 }
 
-const PIN = 'ifcx-param = "=0.4.0"';
+const entry = (name, version) => `[[package]]\nname = "${name}"\nversion = "${version}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\ndependencies = [\n "unicode-normalization",\n]\n`;
+const lockOf = (...versions) => ['version = 4\n', entry('ifc-lite-ifcx-kernel', '9.9.9').replace('unicode-normalization', 'ifcx-param'),
+  ...versions.map((version) => entry('ifcx-param', version)), entry('ifcx-param-extra', '8.8.8')].join('\n');
+const PIN = lockOf('0.4.0');
 const dep = (spec, field = 'dependencies') => ({ [field]: { 'ifcx-param': spec } });
 
-test('passes when every manifest pins the crate version exactly', (t) => {
+test('passes when every manifest pins the locked crate version exactly', (t) => {
   const r = run(t, PIN, { 'packages/mcp/package.json': dep('0.4.0'), 'apps/viewer/package.json': dep('0.4.0', 'devDependencies') });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /3 manifest entries/);
+  assert.match(r.stdout, /0\.4\.0 in Cargo\.lock and apps\/viewer\/package\.json, packages\/mcp\/package\.json/);
 });
 
 test('names the one package that drifts, wherever it is', (t) => {
@@ -56,70 +59,23 @@ test('refuses ranges, tags, aliases and overrides that do not name the exact ver
   assert.equal(r.stderr.trim().split('\n').length, cases.length, r.stderr);
 });
 
-test('fails closed without an exact crate pin, or with no manifest to check', (t) => {
-  for (const cargo of ['', 'ifcx-param = "0.4.0"', 'ifcx-param = "^0.4"']) {
-    assert.match(run(t, cargo, { 'package.json': dep('0.4.0') }).stderr, /must pin ifcx-param once/);
-  }
-  const none = run(t, PIN, { 'package.json': { name: 'x' } });
-  assert.equal(none.status, 1);
-  assert.match(none.stderr, /no package\.json names ifcx-param/);
-});
-
-test('reads the table form of the crate pin', (t) => {
-  assert.equal(run(t, 'ifcx-param = { version = "=0.4.0", default-features = false }', { 'package.json': dep('0.4.0') }).status, 0);
-});
-
-test('checks the pin of a separate cargo workspace, and leaves a Git patch or an inherited one alone', (t) => {
-  const tool = (version) => `[dependencies]\nifcx-param = "${version}"\n[patch.crates-io]\nifcx-param = { git = "https://example.org/x.git", rev = "abc" }\n`;
-  const rest = { 'package.json': dep('0.4.0'), 'rust/kernel/Cargo.toml': '[dependencies]\nifcx-param = { workspace = true }\n' };
-  assert.equal(run(t, PIN, { ...rest, 'tools/product-edit/Cargo.toml': tool('=0.4.0') }).status, 0);
-  for (const version of ['=0.3.0', '0.4.0']) {
-    const r = run(t, PIN, { ...rest, 'tools/product-edit/Cargo.toml': tool(version) });
-    assert.equal(r.status, 1, version);
-    assert.ok(r.stderr.startsWith(`tools/product-edit/Cargo.toml: ifcx-param is "${version}"`), r.stderr);
-  }
-});
-
-const others = { 'package.json': dep('0.4.0') };
-
-test('reads every usual way to write the dependency', (t) => {
-  const forms = [
-    (v) => `[dependencies]\n  ifcx-param = "${v}" # why\n`,
-    (v) => `[dependencies.ifcx-param]\nversion = "${v}"\noptional = true\n`,
-    (v) => `  [ dev-dependencies . "ifcx-param" ]\n  version = '${v}'\n`,
-    (v) => `[target.'cfg(unix)'.dependencies.ifcx-param]\nfeatures = []\nversion = "${v}"\n`,
-    (v) => `[target.'cfg(target_arch = "wasm32")'.build-dependencies]\n"ifcx-param" = { features = ["x"], version = "${v}" }\n`,
-    (v) => `[dependencies]\nifcx-param.version = "${v}"\n`,
+test('needs one version across every tracked lock, and at least one', (t) => {
+  const npm = { 'package.json': dep('0.4.0') };
+  assert.equal(run(t, PIN, { ...npm, 'tools/product-edit/Cargo.lock': PIN, 'rust/python/Cargo.lock': lockOf() }).status, 0);
+  const cases = [
+    [PIN, { 'tools/product-edit/Cargo.lock': lockOf('0.3.0') }, /found 0\.4\.0 in Cargo\.lock, 0\.3\.0 in tools\/product-edit\/Cargo\.lock/],
+    [lockOf('0.3.0', '0.4.0'), {}, /found 0\.3\.0 in Cargo\.lock, 0\.4\.0 in Cargo\.lock/],
+    [lockOf(), {}, /found none/],
   ];
-  for (const form of forms) {
-    const good = run(t, PIN, { ...others, 'a/Cargo.toml': form('=0.4.0') });
-    assert.equal(good.status, 0, form('') + good.stderr);
-    assert.match(good.stdout, /3 manifest entries/, form(''));
-    const bad = run(t, PIN, { ...others, 'a/Cargo.toml': form('=0.3.0') });
-    assert.equal(bad.status, 1, form(''));
-    assert.match(bad.stderr, /^a\/Cargo\.toml: ifcx-param is "=0\.3\.0"/, form(''));
+  for (const [lock, more, message] of cases) {
+    const r = run(t, lock, { ...npm, ...more });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, message);
   }
 });
 
-test('fails on a mention it cannot read, and names the line', (t) => {
-  const forms = [
-    '[dependencies]\nevaluator = { package = "ifcx-param", version = "=0.3.0" }\n',
-    '[dependencies.evaluator]\npackage = "ifcx-param"\nversion = "=0.3.0"\n',
-    '[dependencies]\nifcx-param = {\n  version = "=0.3.0" }\n',
-    'dependencies.ifcx-param = "=0.3.0"\n',
-    '[workspace]\ndependencies = { ifcx-param = "=0.3.0" }\n',
-    '[dependencies.ifcx-param]\nversion = """=0.3.0"""\n',
-  ];
-  for (const form of forms) {
-    const r = run(t, PIN, { ...others, 'a/Cargo.toml': form });
-    assert.equal(r.status, 1, form);
-    assert.match(r.stderr, /a\/Cargo\.toml:\d+: cannot read how this names ifcx-param/, form);
-  }
-});
-
-test('ignores the name in a comment, a description, a feature or a longer name', (t) => {
-  const inert = '# ifcx-param\n[package]\ndescription = "ifcx-param kernel"\n[features]\nslice = [\n  "dep:ifcx-param",\n]\n[[bin]]\nname = "ifcx-param-slice"\n[dependencies]\nother = "1" # for ifcx-param\nifcx-param-kernel = "1"\nifcx-param.workspace = true\n';
-  const r = run(t, PIN, { ...others, 'a/Cargo.toml': inert });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /2 manifest entries/);
+test('fails when no manifest names the package', (t) => {
+  const r = run(t, PIN, { 'package.json': { name: 'x' } });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no package\.json names ifcx-param/);
 });

@@ -481,6 +481,8 @@ jobs:
               - 'apps/server/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              # check-ifcx-param-pin.mjs reads every tracked lock, also tools/product-edit's.
+              - '**/Cargo.lock'
               - 'rust-toolchain.toml'
               - 'scripts/build-wasm.sh'
               - 'scripts/lib/stitch-wasm-extras.mjs'

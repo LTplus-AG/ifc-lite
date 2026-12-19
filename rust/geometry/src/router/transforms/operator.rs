@@ -98,7 +98,7 @@ pub(crate) fn parse_transformation_operator(
         None => (None, 1.0),
     };
 
-    let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
+    let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw, y_scale);
 
     // Get Axis3 (raw local Z, attribute 4 for 3D), defaulting to +Z. The 2D
     // subtypes have no Axis3 attribute (attr 4 is Scale2 there), so the 2D
@@ -159,7 +159,7 @@ Ok(transform)
 
 /// IfcSecondProjAxis: the supplied (or default) Axis2 projected perpendicular to
 /// Z and X when it DISAGREES with Z × X (a mirror), else `cross_y` verbatim.
-/// `y_scale` is the factor [`bounded_direction`] divided Axis2 by; the
+/// `y_scale` is the factor [`bounded_direction`] scaled Axis2 down by; the
 /// projection is admitted as the unscaled Axis2 would have been.
 fn second_axis(
     y_arg: Option<Vector3<f64>>,
@@ -174,8 +174,8 @@ fn second_axis(
             let projected = projected - x_axis * projected.dot(x_axis);
             // Admit the projection as the unscaled Axis2 would have been
             // admitted: a rescaled huge Axis2 keeps its authored mirror. Its
-            // projection can be ~1e-200, whose squared norm underflows, so it
-            // is brought to unit magnitude by an exact power of two first.
+            // projection can be small enough that its squared norm underflows,
+            // so it is brought to unit magnitude by an exact power of two first.
             let unit = if y_scale == 1.0 {
                 projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN)
             } else {
@@ -205,11 +205,16 @@ fn base_axis_2d_x(
     is_2d: bool,
     x_axis_raw: Vector3<f64>,
     y_axis_raw: Option<Vector3<f64>>,
+    y_scale: f64,
 ) -> Vector3<f64> {
     let axis1_absent = entity.attr(slot::IfcCartesianTransformationOperator::AXIS1)
         .is_none_or(|attr| matches!(attr, AttributeValue::Null | AttributeValue::Derived));
     match y_axis_raw {
-        Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => Vector3::new(d.y, -d.x, 0.0),
+        // A rescaled Axis2 is judged, and X built, at its authored length
+        // (`y_scale` is an exact power of two), then bounded like any ratio.
+        Some(d) if is_2d && axis1_absent && d.xy().norm() * y_scale > 1e-9 => {
+            bounded_direction(Vector3::new(d.y, -d.x, 0.0) * y_scale).0
+        }
         _ => x_axis_raw,
     }
 }
@@ -217,20 +222,20 @@ fn base_axis_2d_x(
 /// An `IfcDirection` carries only a direction, but its ratios are any finite
 /// reals. Squaring a ratio beyond ~1e154 overflows the norm to +inf, so
 /// `try_normalize` returned a ZERO vector instead of refusing, and the frame
-/// built from it had a NaN or zero column. Rescale such a direction by the
-/// power of two at its largest ratio: that is exact, so every later product,
-/// sum and normalization carries the same bits as the unscaled direction
-/// would (a non-power-of-two divisor rounded each ratio and skewed a nearly
-/// parallel Axis2's projection). Ordinary magnitudes keep their exact bits
-/// (frozen corpus). Tiny ratios are left alone: below the normalization
-/// threshold they take the canonical fallback axis, which the retained mapping
-/// path mirrors (#7955). Returns the rescaled direction and its factor.
+/// built from it had a NaN or zero column. Scale such a direction down by an
+/// exact power of two, only far enough to bring its largest ratio to ~2^500:
+/// squares stay finite, and the small ratios stay normal, so no ratio is
+/// rounded. Every later product, sum and normalization then carries the same
+/// bits as the unscaled direction wherever that was finite. (Dividing by the
+/// largest ratio rounded each ratio, and pushing it to ~1 made a mixed-magnitude
+/// direction's small ratios subnormal.) Directions up to ~2^500 are untouched
+/// (frozen corpus), and tiny ratios keep the canonical fallback axis (#7955).
+/// Returns the rescaled direction and its factor.
 #[inline]
 fn bounded_direction(v: Vector3<f64>) -> (Vector3<f64>, f64) {
-    let m = v.amax();
-    if m > 1e100 {
-        let e = binary_exponent(m).min(1022);
-        (v * pow2(-e), pow2(e))
+    let k = binary_exponent(v.amax()) - 500;
+    if k > 0 {
+        (v * pow2(-k), pow2(k))
     } else {
         (v, 1.0)
     }

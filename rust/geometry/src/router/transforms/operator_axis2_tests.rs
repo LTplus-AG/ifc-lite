@@ -198,16 +198,24 @@ fn nearly_parallel_axis2(axis2: &str) -> Matrix4<f64> {
     parse_transformation_operator(&entity, &mut decoder).expect("operator should parse")
 }
 
-// Dividing a huge Axis2 by its largest ratio rounded each ratio on its own.
-// For an Axis2 nearly parallel to a non-axis-aligned Axis1 that rounding is as
-// large as the authored difference, so the projection skewed: Y left the
-// plane perpendicular to X (X·Y = -0.7071, det -0.7071). Unscaled, the same
-// direction is the authored mirror, det -1. Rescaling by a power of two is
-// exact, so the frame is orthonormal and left-handed, as for the unscaled
-// direction.
+/// `ratios` scaled by the exact power of two `2^k`, as `IfcDirection` text.
+fn scaled_ratios(ratios: [f64; 3], k: i32) -> String {
+    let scale = 2f64.powi(k);
+    ratios.map(|r| format!("{:?}", r * scale).replace('e', "E")).join(",")
+}
+
+// The review's Axis2, two ULPs off the diagonal Axis1 at ~1e102, scaled by
+// 2^400 so it is rescaled. Dividing it by its largest ratio rounded each ratio
+// on its own, by as much as the authored difference, and Y left the plane
+// perpendicular to X (X·Y = -0.7071, det -0.7071). The exact rescale builds
+// the frame the unscaled direction builds: orthonormal, det -1. This pins this
+// one input; it makes no claim about main's absolute admission at large
+// magnitudes in general.
 #[test]
-fn huge_nearly_parallel_axis2_keeps_an_orthonormal_mirror_14048() {
-    let m = nearly_parallel_axis2("1.0000000000000001E102,9.999999999999999E101,0.");
+fn rescaled_axis2_ulps_off_a_diagonal_axis1_builds_the_unscaled_mirror_14048() {
+    // Parsed, not written as literals: the first is not its shortest form.
+    let [a, b] = ["1.0000000000000001E102", "9.999999999999999E101"].map(|r| r.parse::<f64>().unwrap());
+    let m = nearly_parallel_axis2(&scaled_ratios([a, b, 0.0], 400));
     let [x, y, z] = [0, 1, 2].map(|c| Vector3::new(m[(0, c)], m[(1, c)], m[(2, c)]));
     for (name, axis) in [("X", x), ("Y", y), ("Z", z)] {
         assert!((axis.norm() - 1.0).abs() < 1e-12, "|{name}| = {} in {m:?}", axis.norm());
@@ -218,17 +226,53 @@ fn huge_nearly_parallel_axis2_keeps_an_orthonormal_mirror_14048() {
 }
 
 // An Axis2 close to Axis1, whose projection (~1.4e-6) is admitted at both
-// magnitudes, authored at ~1 and scaled by an exact power of two (2^340) past
+// magnitudes, authored at ~1 and scaled by an exact power of two (2^700) past
 // the rescale threshold: one direction, so one frame, bit for bit. Dividing by
 // the largest ratio rounded the second ratio and moved the projected Y.
 // (A closer pair is not comparable: at ~1 its projection falls under the
 // absolute admission threshold and takes Z × X, as on main.)
 #[test]
 fn power_of_two_scaled_axis2_builds_the_same_frame_bits_14048() {
-    let (a, b) = (1.000001_f64, 0.999999_f64);
-    let k = 2f64.powi(340);
-    let unit = nearly_parallel_axis2(&format!("{a:?},{b:?},0."));
-    let huge = nearly_parallel_axis2(&format!("{:?},{:?},0.", a * k, b * k).replace('e', "E"));
+    let unit = nearly_parallel_axis2(&scaled_ratios([1.000001, 0.999999, 0.0], 0));
+    let huge = nearly_parallel_axis2(&scaled_ratios([1.000001, 0.999999, 0.0], 700));
     assert!(unit.determinant() < 0.0, "the authored mirror is kept: {unit:?}");
     assert_eq!(bits(&huge), bits(&unit), "{huge:?} != {unit:?}");
+}
+
+// A mixed-magnitude Axis2: a 1E308 ratio beside a -1E-6 one. Bringing the
+// 1E308 ratio to ~1 made the small one subnormal; it read back as
+// +9.999999999177334e-7, failed the 1e-6 admission and lost the mirror (+Y,
+// det +1). Main, unscaled, keeps it: -Y, det -1. Rescaling only to ~2^500
+// keeps every ratio normal.
+#[test]
+fn mixed_magnitude_axis2_keeps_its_small_ratio_and_the_mirror_14048() {
+    for axis1 in ["$", "#5"] {
+        for axis3 in ["$", "#6"] {
+            let content = format!(
+                "#1=IFCDIRECTION((1.E308,-1.0000000000000002E-6,0.));\n#2=IFCCARTESIANPOINT((0.,0.,0.));\n\
+                 #5=IFCDIRECTION((1.,0.,0.));\n#6=IFCDIRECTION((0.,0.,1.));\n\
+                 #4=IFCCARTESIANTRANSFORMATIONOPERATOR3D({axis1},#1,#2,$,{axis3});\n"
+            );
+            let mut decoder = EntityDecoder::new(&content);
+            let entity = decoder.decode_by_id(4).unwrap();
+            let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
+            let label = format!("Axis1 {axis1}, Axis3 {axis3}");
+            assert_eq!([m[(0, 1)], m[(1, 1)], m[(2, 1)]], [0.0, -1.0, 0.0], "{label}: Y in {m:?}");
+            assert!((m.determinant() + 1.0).abs() < 1e-12, "{label}: det {}", m.determinant());
+        }
+    }
+}
+
+// IfcBaseAxis 2D: with no Axis1, X is Axis2's clockwise perpendicular when
+// Axis2's in-plane part is not negligible. A rescaled Axis2 was judged by its
+// rescaled in-plane length (1e-5 / 2^164) and fell back to +X; judged by its
+// authored length, as on main, X is (0,-1,0).
+#[test]
+fn rescaled_2d_axis2_still_fixes_the_base_x_axis_14048() {
+    let content = "#1=IFCDIRECTION((1.E-5,0.,1.E200));\n#2=IFCCARTESIANPOINT((0.,0.));\n\
+                   #3=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,#1,#2,$);\n";
+    let mut decoder = EntityDecoder::new(content);
+    let entity = decoder.decode_by_id(3).unwrap();
+    let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
+    assert_eq!([m[(0, 0)], m[(1, 0)], m[(2, 0)]], [0.0, -1.0, 0.0], "X in {m:?}");
 }

@@ -237,6 +237,8 @@ fn issue_7955_a_dropped_sliver_is_named_and_a_dropped_triangle_with_area_is_not(
     // The bottom row's last fan triangle is a-b-c (corners 1, 2, 3 of 1,5,4,3,2 reversed order).
     let (positions, indices, keys) = fanned(&sliver, &[(0, 3)]);
     assert_eq!(dropped_triangle_edges(&sliver, &positions, &indices), Some(3));
+    // #14110: the front and bottom fans share diagonal 1-3. The front row
+    // still pairs its own two uses after the bottom row loses one triangle.
     assert!(face_sets::deviation(&sliver, &positions, &indices, &keys).area_relative <= 1e-9, "a sliver carries no row area");
     // The same triangle with real area: edges explain it, but the row area does not hold.
     let wedge = pentagon_box(0.2);

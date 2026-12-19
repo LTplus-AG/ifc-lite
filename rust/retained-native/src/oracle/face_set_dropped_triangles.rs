@@ -27,8 +27,9 @@ fn explain(
     set: &AuthoredFaceSet, positions: &[f64], indices: &[u32], keys: Option<&[Option<u32>]>,
 ) -> Option<usize> {
     let counts = mesh_edge_counts(positions, indices)?;
-    // Removing triangles can only expose single uses, never two in one direction.
-    if counts.values().any(|n| n[0] > 1 || n[1] > 1) { return None; }
+    // Two adjacent rows may share a diagonal. After pairing opposite uses,
+    // a dropped triangle leaves one unmatched use, never a same-way pair.
+    if counts.values().any(|n| *n != [1, 1] && n[0].abs_diff(n[1]) != 1) { return None; }
     let open: BTreeSet<Edge> = counts.iter().filter(|(_, n)| **n != [1, 1]).map(|(edge, _)| *edge).collect();
     if open.is_empty() || set.open_edges != 0 { return None; }
     // A triangulation with n boundary vertices and h holes has n + 2h - 2 triangles.

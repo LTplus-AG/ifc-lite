@@ -82,3 +82,23 @@ fn issue_13091_uint64_no_data_sentinel_is_compared_before_host_precision_checks(
     let r = decode(json!({"n":{"type":"SCALAR","componentType":"UINT64","noData":u64::MAX,"default":7}}), json!({"n":{"values":0}}), 1, &[&u64::MAX.to_le_bytes()]);
     assert!(r.complete); assert_eq!(r.tables[0].rows[0]["n"], 7);
 }
+
+/// #14197: a sentinel matches by value in the stored type, not by JSON spelling.
+#[test]
+fn no_data_matches_numeric_value_in_the_stored_component_type() {
+    let one = |component: &str, sentinel: Value, bytes: &[u8]| {
+        let r = decode(json!({"v":{"type":"SCALAR","componentType":component,"noData":sentinel,"default":7}}), json!({"v":{"values":0}}), 1, &[bytes]);
+        r.tables[0].rows[0]["v"].clone()
+    };
+    assert_eq!(one("FLOAT32", json!(-9999), &(-9999.0f32).to_le_bytes()), json!(7));
+    assert_eq!(one("FLOAT32", json!(0.1), &0.1f32.to_le_bytes()), json!(7));
+    assert_eq!(one("FLOAT64", json!(-9999), &(-9999.0f64).to_le_bytes()), json!(7));
+    assert_eq!(one("UINT8", json!(255.0), &[255]), json!(7));
+    assert_eq!(one("FLOAT32", json!(-9999), &(-9998.0f32).to_le_bytes()), json!(-9998.0));
+    // Neighbouring 64-bit integers share one f64 and must stay distinct.
+    assert_eq!(one("INT64", json!(9_007_199_254_740_992i64), &9_007_199_254_740_991i64.to_le_bytes()), json!(9_007_199_254_740_991i64));
+    let vec2: Vec<u8> = [-9999.0f32, -9999.0, -9999.0, 1.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let r = decode(json!({"v":{"type":"VEC2","componentType":"FLOAT32","noData":[-9999,-9999],"default":[0,0]}}), json!({"v":{"values":0}}), 2, &[&vec2]);
+    assert_eq!(r.tables[0].rows[0]["v"], json!([0, 0]));
+    assert_eq!(r.tables[0].rows[1]["v"], json!([-9999.0, 1.0]));
+}

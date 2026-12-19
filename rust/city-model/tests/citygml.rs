@@ -261,3 +261,15 @@ fn issue_13863_citygml_unresolved_city_object_member_xlink_marks_incomplete() {
         model.diagnostics
     );
 }
+
+/// #14197: an anonymous building took the id of a building that declares it.
+#[test]
+fn generated_citygml_ids_never_collide_with_declared_ids() {
+    let source = r#"<c:CityModel xmlns:c="http://www.opengis.net/citygml/2.0" xmlns:b="http://www.opengis.net/citygml/building/2.0" xmlns:g="http://www.opengis.net/gml"><c:cityObjectMember><b:Building><b:consistsOfBuildingPart><b:BuildingPart g:id="part"/></b:consistsOfBuildingPart></b:Building></c:cityObjectMember><c:cityObjectMember><b:Building g:id="citygml-node-2"/></c:cityObjectMember></c:CityModel>"#;
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    let ids: Vec<_> = model.features.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["citygml-node-2_", "part", "citygml-node-2"]);
+    assert_eq!(model.features[0].children, ["part"]);
+    assert_eq!(model.features[1].parents, ["citygml-node-2_"]);
+    assert!(model.features[2].children.is_empty());
+}

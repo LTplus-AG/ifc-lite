@@ -23,7 +23,10 @@ metadata all have explicit caller-configurable limits. Budget overflow rejects
 admission. Malformed input rejects admission; individual untessellatable surfaces
 emit `surface_refused` and set `complete = false`. Unsupported geometry types,
 GeometryInstance/templates, extensions, and appearance have explicit diagnostics.
-Nonplanar surfaces outside a relative tolerance of 1e-6 are refused. Materials,
+Nonplanar surfaces outside a relative tolerance of 1e-6 are refused. Output
+vertices are f32 relative to the feature origin: a triangle that collapses or
+turns over in f32 is refused, and so is one whose area changes by more than 1e-4
+(relative), unless no vertex moved more than 1e-4 source units. Materials,
 textures, implicit geometry and streaming CityJSONSeq are unsupported.
 
 Native inspection:

@@ -59,12 +59,14 @@ candidate/vertex limits. Its inclusion is conservative by the chord tolerance.
 chainage by source, including planned-but-unqueried windows and an unplanned tail.
 A received empty provider response is valid coverage, not a missing building.
 
-The host must supply source/frame qualification evidence, northern nonpolar
+The host must supply source/frame qualification evidence, nonpolar
 geographic applicability and metric applicability including the buffer. These
 bounds and the qualification reference are retained in the plan. This module
 does not infer a CRS or verify the referenced external evidence. Source intervals
-must cover the finite requested range without gaps in that same verified frame;
-frame transformations, antimeridian, southern and polar cases fail explicitly.
+must cover the finite requested range without gaps in that same verified frame.
+Southern frames down to 80°S are accepted; polar, antimeridian-crossing and
+frame-changing requests fail explicitly. A route that crosses a CRS boundary
+needs one request per frame, each with its axis already expressed in that frame.
 
 A bounded offline CLI consumer is available without changing the metadata WASM:
 

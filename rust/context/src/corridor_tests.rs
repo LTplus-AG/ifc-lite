@@ -63,22 +63,13 @@ fn p5_refuses_unqualified_frames_and_coverage_gaps() {
 }
 
 #[test]
-fn p5_supports_southern_hemisphere_and_explicit_multiframe_boundary_crossing() {
+fn p5_supports_southern_hemisphere_in_one_frame() {
     let mut r = request();
     r.frame.id = "EPSG:32734".into();
     r.frame.geographic_bounds = [18.0, -34.5, 19.0, -33.5];
-    r.partitions[0].frame_id = "EPSG:32734".into();
-    r.partitions[1].frame_id = "EPSG:32735".into();
-    r.partitions[1].frame = Some(CorridorFrame {
-        id: "EPSG:32735".into(),
-        qualification: "Qualified southern UTM 35S partition".into(),
-        geographic_bounds: [24.0, -34.5, 25.0, -33.5],
-        metric_bounds: [-1000.0, -1000.0, 1000.0, 1000.0],
-    });
+    for p in &mut r.partitions { p.frame_id = "EPSG:32734".into(); }
     let plan = plan_corridor(&Arc, &r, || false).unwrap();
     assert_eq!(plan.stop, CorridorStop::Complete);
-    assert!(plan.windows.iter().any(|w| w.frame_id == "EPSG:32734" && w.source == "west"));
-    assert!(plan.windows.iter().any(|w| w.frame_id == "EPSG:32735" && w.source == "east"));
 
     let json_in = serde_json::json!({
         "points": [[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]],
@@ -87,6 +78,33 @@ fn p5_supports_southern_hemisphere_and_explicit_multiframe_boundary_crossing() {
     let planned = plan_polyline_corridor_json(&json_in).unwrap();
     assert_eq!(planned.stop, CorridorStop::Complete);
     assert_eq!(planned.planned_distance_end_m, 100.0);
+}
+/// #14197: one axis cannot have the same coordinates in two CRSs. Relabelling
+/// them placed [500050, 6200000] in both EPSG:32734 and EPSG:32735.
+#[test]
+fn p5_refuses_to_relabel_axis_coordinates_in_another_frame() {
+    let mut r = request();
+    r.frame.id = "EPSG:32734".into();
+    r.partitions[0].frame_id = "EPSG:32734".into();
+    r.partitions[1].frame_id = "EPSG:32735".into();
+    let other = CorridorFrame { id: "EPSG:32735".into(), ..r.frame.clone() };
+    r.partitions[1].frame = Some(other.clone());
+    assert!(plan_corridor(&Arc, &r, || false).unwrap_err().contains("another frame"));
+    r.partitions[1].frame = None;
+    assert!(plan_corridor(&Arc, &r, || false).unwrap_err().contains("another frame"));
+    r.partitions[1].frame_id = "EPSG:32734".into();
+    r.partitions[1].frame = Some(other);
+    assert!(plan_corridor(&Arc, &r, || false).unwrap_err().contains("another frame"));
+}
+#[test]
+fn p5_partition_frame_can_only_narrow_applicability() {
+    let mut r = request();
+    let frame = r.frame.clone();
+    r.partitions[1].frame = Some(CorridorFrame { metric_bounds: [-1000.0, -1000.0, 60.0, 1000.0], ..frame.clone() });
+    assert!(plan_corridor(&Arc, &r, || false).unwrap_err().contains("applicability"));
+    r.partitions[1].frame = Some(frame);
+    r.frame.metric_bounds = [-1000.0, -1000.0, 60.0, 1000.0];
+    assert!(plan_corridor(&Arc, &r, || false).unwrap_err().contains("applicability"));
 }
 #[test]
 fn p5_filters_crossing_buildings_deduplicates_and_shares_work_budget() {

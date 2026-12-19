@@ -468,3 +468,77 @@ fn rejects_seam_triangle_collapsed_by_f32_quantization() {
         Err(CityError::Invalid(_))
     ));
 }
+
+/// #14197: the last two rows are 1 cm apart but 1000 km from the origin, so
+/// f32 puts them on the same line.
+#[test]
+fn rejects_height_grid_triangle_collapsed_by_f32_quantization() {
+    let grid = HeightGrid {
+        width: 2,
+        height: 3,
+        positions: [0.0, -1_000_000.0, -1_000_000.01]
+            .into_iter()
+            .flat_map(|y| [[0.0, y, 10.0], [10.0, y, 10.0]])
+            .collect(),
+        valid: vec![true; 6],
+        metadata: json!({}),
+    };
+    assert!(matches!(
+        build_height_grid(&grid, &Limits::default()),
+        Err(CityError::Invalid(message)) if message.contains("quantization")
+    ));
+}
+
+/// #14197: matching keys and short border distances are not enough. A border
+/// that runs backwards, or a grid that overlaps its neighbour, gets no seam.
+#[test]
+fn seam_refuses_reversed_and_overlapping_borders() {
+    use ifc_lite_city_model::{build_height_grid_seam, GridLatticeKey, SeamBridgeInput, SeamSide};
+    let grid = |xs: [f64; 2], ys: [f64; 2]| HeightGrid {
+        width: 2,
+        height: 2,
+        positions: ys.into_iter().flat_map(|y| xs.map(|x| [x, y, 10.0])).collect(),
+        valid: vec![true; 4],
+        metadata: json!({}),
+    };
+    let seam = |side, grid_a, grid_b| {
+        let key = GridLatticeKey {
+            crs: "EPSG:32632".into(),
+            vertical_crs: "EPSG:3855".into(),
+            source_kind: "DSM".into(),
+            sampling: "pixel-center".into(),
+        };
+        let input = SeamBridgeInput {
+            side,
+            key_a: key.clone(),
+            key_b: key,
+            max_spacing_m: 15.0,
+            grid_a,
+            grid_b,
+        };
+        build_height_grid_seam(&input, &Limits::default()).unwrap()
+    };
+    let (down, up) = ([10.0, 0.0], [0.0, 10.0]);
+    use SeamSide::{EastWest, NorthSouth};
+    // Both row directions are fine as long as the two grids agree.
+    for rows in [down, up] {
+        let model = seam(EastWest, grid([0.0, 10.0], rows), grid([20.0, 30.0], rows)).unwrap();
+        let mesh = &model.features[0].mesh;
+        let area: f64 = mesh
+            .positions
+            .chunks_exact(9)
+            .map(|t| {
+                let p = |i: usize| f64::from(t[i]);
+                ((p(3) - p(0)) * (p(7) - p(1)) - (p(4) - p(1)) * (p(6) - p(0))).abs() / 2.0
+            })
+            .sum();
+        assert_eq!(area, 100.0, "the seam fills exactly the open cell");
+    }
+    assert!(seam(NorthSouth, grid([0.0, 10.0], [30.0, 20.0]), grid([0.0, 10.0], down)).is_some());
+    // Reversed rows: both end distances are 14.1 m, under the limit.
+    assert!(seam(EastWest, grid([0.0, 10.0], down), grid([20.0, 30.0], up)).is_none());
+    assert!(seam(NorthSouth, grid([0.0, 10.0], [30.0, 20.0]), grid([10.0, 0.0], down)).is_none());
+    // B starts inside A, then B starts beyond its own second column.
+    assert!(seam(EastWest, grid([0.0, 10.0], down), grid([5.0, 15.0], down)).is_none());
+    assert!(seam(EastWest, grid([0.0, 10.0], down), grid([20.0, 15.0], down)).is_none());
+}

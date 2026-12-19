@@ -30,7 +30,9 @@ pub struct CorridorPartition {
     pub source: String,
     pub frame_id: String,
     pub distance_range_m: [f64; 2],
-    /// Optional explicit qualified frame when this partition crosses a CRS/provider/antimeridian boundary.
+    /// Optional tighter applicability for this partition, in the request's own frame.
+    /// One axis has coordinates in one frame only, so any other frame is refused:
+    /// plan one request per CRS, each with an axis already expressed in it.
     #[serde(default)]
     pub frame: Option<CorridorFrame>,
 }
@@ -119,17 +121,10 @@ fn validate(request: &CorridorRequest, length: f64) -> Result<(), String> {
             || !p.distance_range_m[1].is_finite() || p.distance_range_m[1] <= cursor || p.distance_range_m[1] > r[1] {
             return Err("source partitions must cover range in order in the qualified frame; transform boundary unsupported".into());
         }
-        match &p.frame {
-            Some(pf) => {
-                if pf.id != p.frame_id { return Err("partition frame.id must match partition frame_id".into()); }
-                validate_frame(pf)?;
-            }
-            None => {
-                if p.frame_id != f.id {
-                    return Err("source partitions must cover range in order in the qualified frame; transform boundary unsupported".into());
-                }
-            }
+        if p.frame_id != f.id || p.frame.as_ref().is_some_and(|pf| pf.id != f.id) {
+            return Err("partition is in another frame than the axis; transform boundary unsupported, plan one request per frame".into());
         }
+        if let Some(pf) = &p.frame { validate_frame(pf)?; }
         cursor = p.distance_range_m[1];
     }
     if cursor != r[1] { return Err("source partitions leave unqualified chainage".into()); }
@@ -198,8 +193,11 @@ pub fn plan_corridor(axis: &impl CorridorAxis, request: &CorridorRequest, cancel
             if start < partition.distance_range_m[0] || end > partition.distance_range_m[1] {
                 return Err("unqualified source partition".into());
             }
-            let frame = partition.frame.as_ref().unwrap_or(&request.frame).metric_bounds;
-            if bounds[0] < frame[0] || bounds[1] < frame[1] || bounds[2] > frame[2] || bounds[3] > frame[3] {
+            let outside = |frame: &CorridorFrame| {
+                let f = frame.metric_bounds;
+                bounds[0] < f[0] || bounds[1] < f[1] || bounds[2] > f[2] || bounds[3] > f[3]
+            };
+            if outside(&request.frame) || partition.frame.as_ref().is_some_and(outside) {
                 return Err("buffer leaves qualified metric frame applicability".into());
             }
             plan.windows.push(CorridorWindow { source: partition.source.clone(), frame_id: partition.frame_id.clone(),

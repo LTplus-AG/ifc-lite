@@ -6,8 +6,9 @@
 //! placement, CRS/vertical operations, resampling and border halos belong to the
 //! caller; this primitive never invents a height or fills a no-data sample.
 use crate::limits::{check, Budget};
+use crate::quantize::{check_upward, localize, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, Limits};
-use nalgebra::Vector3;
+use ifc_lite_geometry::math::v3::{dot, V3};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Error, Write};
@@ -105,22 +106,12 @@ fn triangles(width: usize, height: usize) -> impl Iterator<Item = [usize; 3]> {
         })
     })
 }
-fn oriented(
-    grid: &HeightGrid,
-    mut triangle: [usize; 3],
-) -> Result<([usize; 3], Vector3<f64>), CityError> {
-    let [a, b, c] = triangle.map(|i| Vector3::from(grid.positions[i]));
-    let mut normal = (b - a).cross(&(c - a));
-    if normal.iter().any(|v| !v.is_finite()) || normal.z == 0.0 {
-        return Err(invalid(
-            "height-grid triangle has nonfinite/zero projected area",
-        ));
-    }
-    if normal.z < 0.0 {
-        triangle.swap(1, 2);
-        normal = -normal;
-    }
-    Ok((triangle, normal))
+fn oriented(grid: &HeightGrid, triangle: [usize; 3]) -> Result<([usize; 3], V3), CityError> {
+    let (order, normal, _) = upward(
+        triangle.map(|i| grid.positions[i]),
+        "height-grid triangle",
+    )?;
+    Ok((order.map(|k| triangle[k]), normal))
 }
 
 fn validate(grid: &HeightGrid, limits: &Limits) -> Result<(usize, usize), CityError> {
@@ -219,6 +210,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         indices: Vec::with_capacity(triangle_count * 3),
         parts: Vec::new(),
     };
+    let mut moved = 0.0f64;
     let u_denom = (grid.width - 1) as f64;
     let v_denom = (grid.height - 1) as f64;
     for (i, target) in mapping.iter_mut().enumerate() {
@@ -226,37 +218,39 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
             continue;
         }
         *target = (mesh.positions.len() / 3) as u32;
-        for (coordinate, offset) in grid.positions[i].iter().zip(origin) {
-            let local = (*coordinate - offset) as f32;
-            if !local.is_finite() {
-                return Err(invalid("height-grid local coordinate span exceeds f32"));
-            }
-            mesh.positions.push(local);
-        }
+        let (local, shift) = localize(grid.positions[i], origin)?;
+        mesh.positions.extend(local);
+        moved = moved.max(shift);
         let col = i % grid.width;
         let row = i / grid.width;
         mesh.uvs.push((col as f64 / u_denom) as f32);
         mesh.uvs.push((row as f64 / v_denom) as f32);
     }
-    let mut normals = vec![Vector3::<f64>::zeros(); vertices];
+    let mut normals = vec![[0.0f64; 3]; vertices];
     for triangle in triangles(grid.width, grid.height) {
         if !triangle.iter().all(|&i| grid.valid[i]) {
             continue;
         }
         let (triangle, normal) = oriented(grid, triangle)?;
-        for i in triangle {
-            let index = mapping[i];
+        let vertex = triangle.map(|i| mapping[i]);
+        let local = vertex.map(|v| {
+            let at = v as usize * 3;
+            [mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]]
+        });
+        check_upward(local, normal, moved, "height-grid triangle")?;
+        for index in vertex {
             mesh.indices.push(index);
-            normals[index as usize] += normal;
+            for (sum, v) in normals[index as usize].iter_mut().zip(normal) {
+                *sum += v;
+            }
         }
     }
     for normal in normals {
-        let length = normal.norm();
+        let length = dot(normal, normal).sqrt();
         if !length.is_finite() || length == 0.0 {
             return Err(invalid("height-grid normal accumulation overflow"));
         }
-        mesh.normals
-            .extend((normal / length).iter().map(|v| *v as f32));
+        mesh.normals.extend(normal.map(|v| (v / length) as f32));
     }
     if !mesh.indices.is_empty() {
         mesh.parts.push(CityMeshPart {

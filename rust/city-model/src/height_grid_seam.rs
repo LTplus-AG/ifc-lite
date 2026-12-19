@@ -9,8 +9,9 @@
 //! datums or resolutions are NEVER bridged or interpolated.
 
 use crate::height_grid::HeightGrid;
+use crate::quantize::{check_upward, localize, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Limits};
-use nalgebra::Vector3;
+use ifc_lite_geometry::math::v3::{dot, V3};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -42,59 +43,40 @@ pub struct SeamBridgeInput {
     pub grid_b: HeightGrid,
 }
 
-fn orient(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Result<([usize; 3], Vector3<f64>), CityError> {
-    let va = Vector3::from(a);
-    let vb = Vector3::from(b);
-    let vc = Vector3::from(c);
-    let n = (vb - va).cross(&(vc - va));
-    if n.iter().any(|v| !v.is_finite()) || n.z == 0.0 {
-        return Err(CityError::Invalid("seam triangle has nonfinite/zero projected area".into()));
-    }
-    if n.z < 0.0 { Ok(([0, 2, 1], -n)) } else { Ok(([0, 1, 2], n)) }
+/// One border sample with the neighbour behind it inside its own grid.
+#[derive(Clone, Copy)]
+struct BorderSample {
+    valid: bool,
+    at: V3,
+    inner_valid: bool,
+    inner: V3,
 }
 
-fn validate_quantized_seam_triangle(
-    tri_pts: [[f64; 3]; 3],
-    order: [usize; 3],
-    orig: [f64; 3],
-    f64_normal: Vector3<f64>,
-) -> Result<[[f32; 3]; 3], CityError> {
-    let mut quantized = [[0.0f32; 3]; 3];
-    for (slot, &k) in order.iter().enumerate() {
-        let p = tri_pts[k];
-        let local = [
-            (p[0] - orig[0]) as f32,
-            (p[1] - orig[1]) as f32,
-            (p[2] - orig[2]) as f32,
-        ];
-        if local.iter().any(|v| !v.is_finite()) {
-            return Err(CityError::Invalid("seam coordinates exceed f32 range".into()));
-        }
-        quantized[slot] = local;
-    }
-    let qa = Vector3::from(quantized[0].map(f64::from));
-    let qb = Vector3::from(quantized[1].map(f64::from));
-    let qc = Vector3::from(quantized[2].map(f64::from));
-    let q_normal = (qb - qa).cross(&(qc - qa));
-    if !q_normal.iter().all(|v| v.is_finite())
-        || q_normal.z <= 0.0
-        || q_normal.dot(&f64_normal) <= 0.0
-    {
-        return Err(CityError::Invalid(
-            "f32 coordinate quantization collapsed or inverted seam triangle".into(),
-        ));
-    }
-    let expected_xy = f64_normal.z.abs();
-    let actual_xy = q_normal.z.abs();
-    if expected_xy <= 0.0
-        || !actual_xy.is_finite()
-        || (actual_xy - expected_xy).abs() > expected_xy * 1e-4
-    {
-        return Err(CityError::Invalid(
-            "f32 coordinate quantization distorted seam triangle area".into(),
-        ));
-    }
-    Ok(quantized)
+fn border(grid: &HeightGrid, count: usize, index: impl Fn(usize) -> (usize, usize)) -> Vec<BorderSample> {
+    (0..count)
+        .map(|i| {
+            let (edge, inner) = index(i);
+            BorderSample {
+                valid: grid.valid[edge],
+                at: grid.positions[edge],
+                inner_valid: grid.valid[inner],
+                inner: grid.positions[inner],
+            }
+        })
+        .collect()
+}
+
+/// The winding sign of each triangle that a continuous lattice would have along
+/// one border cell. If all agree, the two seam triangles do not overlap each
+/// other, and neither grid already lies on the side of its border that the
+/// seam fills. Reversed or overlapping borders disagree.
+fn continues_lattice(a: [BorderSample; 2], b: [BorderSample; 2], up: bool) -> bool {
+    let side = |p: V3, q: V3, r: V3| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    let agrees = |v: f64| if up { v > 0.0 } else { v < 0.0 };
+    agrees(side(a[0].at, b[0].at, a[1].at))
+        && agrees(side(b[0].at, b[1].at, a[1].at))
+        && a.iter().all(|s| !s.inner_valid || agrees(side(s.inner, a[0].at, a[1].at)))
+        && b.iter().all(|s| !s.inner_valid || agrees(side(s.inner, b[1].at, b[0].at)))
 }
 
 fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<(), CityError> {
@@ -118,7 +100,8 @@ fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<(), CityErro
 }
 
 /// Build a thin TINRelief strip bridging ONLY compatible, valid shared border edges.
-/// Returns `Ok(None)` when the two lattices are incompatible (caller retains open gap).
+/// Returns `Ok(None)` when the two lattices are incompatible, which includes borders
+/// that run in opposite directions or overlap (caller retains open gap).
 pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Result<Option<CityModel>, CityError> {
     if !input.max_spacing_m.is_finite() || input.max_spacing_m <= 0.0 || input.max_spacing_m > 10_000.0 {
         return Err(CityError::Invalid("invalid seam max_spacing_m".into()));
@@ -129,38 +112,40 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
         return Ok(None);
     }
     let (a, b) = (&input.grid_a, &input.grid_b);
-    type SeamEdge = Vec<(bool, [f64; 3])>;
-    let (edge_a, edge_b): (SeamEdge, SeamEdge) = match input.side {
+    let (edge_a, edge_b) = match input.side {
         SeamSide::EastWest => {
             if a.height != b.height || a.height < 2 || a.width < 2 || b.width < 2 {
                 return Ok(None);
             }
-            let ea = (0..a.height).map(|r| { let i = r * a.width + (a.width - 1); (a.valid[i], a.positions[i]) }).collect();
-            let eb = (0..b.height).map(|r| { let i = r * b.width; (b.valid[i], b.positions[i]) }).collect();
-            (ea, eb)
+            (
+                border(a, a.height, |r| ((r + 1) * a.width - 1, (r + 1) * a.width - 2)),
+                border(b, b.height, |r| (r * b.width, r * b.width + 1)),
+            )
         }
         SeamSide::NorthSouth => {
             if a.width != b.width || a.width < 2 || a.height < 2 || b.height < 2 {
                 return Ok(None);
             }
-            let ea = (0..a.width).map(|c| { let i = (a.height - 1) * a.width + c; (a.valid[i], a.positions[i]) }).collect();
-            let eb = (0..b.width).map(|c| { (b.valid[c], b.positions[c]) }).collect();
-            (ea, eb)
+            (
+                border(a, a.width, |c| ((a.height - 1) * a.width + c, (a.height - 2) * a.width + c)),
+                border(b, b.width, |c| (c, b.width + c)),
+            )
         }
     };
     let n = edge_a.len();
     let mut origin: Option<[f64; 3]> = None;
+    // Every cell must wind the same way, or the strip folds back on itself.
+    let mut winding: Option<bool> = None;
     let mut positions = Vec::<f32>::new();
     let mut normals = Vec::<f32>::new();
     let mut indices = Vec::<u32>::new();
     let mut skipped_nodata = 0usize;
 
     for i in 0..(n - 1) {
-        let (va0, pa0) = edge_a[i];
-        let (va1, pa1) = edge_a[i + 1];
-        let (vb0, pb0) = edge_b[i];
-        let (vb1, pb1) = edge_b[i + 1];
-        if !(va0 && va1 && vb0 && vb1) {
+        let cell_a = [edge_a[i], edge_a[i + 1]];
+        let cell_b = [edge_b[i], edge_b[i + 1]];
+        let ([pa0, pa1], [pb0, pb1]) = (cell_a.map(|s| s.at), cell_b.map(|s| s.at));
+        if !cell_a.iter().chain(&cell_b).all(|s| s.valid) {
             skipped_nodata += 1;
             continue;
         }
@@ -169,11 +154,23 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
         if d0 > input.max_spacing_m || d1 > input.max_spacing_m || d0 < 1e-6 || d1 < 1e-6 {
             return Ok(None);
         }
+        let (_, _, cell_up) = upward([pa0, pb0, pa1], "seam triangle")?;
+        if !continues_lattice(cell_a, cell_b, *winding.get_or_insert(cell_up)) {
+            return Ok(None);
+        }
         let orig = *origin.get_or_insert(pa0);
         for tri_pts in [[pa0, pb0, pa1], [pb0, pb1, pa1]] {
-            let (order, normal) = orient(tri_pts[0], tri_pts[1], tri_pts[2])?;
-            let unit = normal / normal.norm();
-            let quantized = validate_quantized_seam_triangle(tri_pts, order, orig, normal)?;
+            let (order, normal, _) = upward(tri_pts, "seam triangle")?;
+            let length = dot(normal, normal).sqrt();
+            let unit = normal.map(|v| (v / length) as f32);
+            let mut quantized = [[0.0f32; 3]; 3];
+            let mut moved = 0.0f64;
+            for (slot, k) in quantized.iter_mut().zip(order) {
+                let (local, shift) = localize(tri_pts[k], orig)?;
+                *slot = local;
+                moved = moved.max(shift);
+            }
+            check_upward(quantized, normal, moved, "seam triangle")?;
             let next_verts = positions.len() / 3 + 3;
             crate::limits::check(next_verts, limits.max_vertices, "seam bridge vertices")?;
             crate::limits::check(next_verts, limits.max_output_vertices, "seam bridge output vertices")?;
@@ -183,7 +180,7 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
             let base = (positions.len() / 3) as u32;
             for local in quantized {
                 positions.extend_from_slice(&local);
-                normals.extend_from_slice(&[unit.x as f32, unit.y as f32, unit.z as f32]);
+                normals.extend_from_slice(&unit);
             }
             indices.extend_from_slice(&[base, base + 1, base + 2]);
         }

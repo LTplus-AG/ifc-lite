@@ -212,6 +212,9 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
     };
     unsupported(&tree, &mut out)?;
     let mut identities = BTreeMap::new();
+    // Explicit ids are unique (the reader refuses duplicates), so a generated
+    // one only has to avoid them.
+    let explicit: BTreeSet<_> = tree.nodes.iter().filter_map(|n| n.attr(GML, "id")).collect();
     for (i, n) in tree.nodes.iter().enumerate().filter(|(_, n)| building(n)) {
         check(
             identities.len() + 1,
@@ -222,7 +225,13 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
             i,
             n.attr(GML, "id")
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("citygml-node-{i}")),
+                .unwrap_or_else(|| {
+                    let mut id = format!("citygml-node-{i}");
+                    while explicit.contains(id.as_str()) {
+                        id.push('_');
+                    }
+                    id
+                }),
         );
     }
     for (&i, id) in &identities {

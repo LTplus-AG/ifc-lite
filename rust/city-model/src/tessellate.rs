@@ -3,7 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::limits::{check, Budget};
+use crate::quantize::{keeps_area, localize};
 use crate::{CityError, CityMesh};
+use ifc_lite_geometry::math::v2::signed_area_by;
+use ifc_lite_geometry::math::v3::{dot, tri_normal};
 use ifc_lite_geometry::Profile2D;
 use nalgebra::Point2;
 use serde_json::Value;
@@ -87,65 +90,38 @@ fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -
         .collect::<Result<Vec<_>, _>>()
 }
 
+/// `expected_area` is the polygon's true area in its own plane, not a projection.
 fn quantize_and_validate_triangles(
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
     n: Point,
-    axes: [usize; 2],
     expected_area: f64,
     base: u32,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
-    let mut local = Vec::with_capacity(points.len() * 3);
-    for p in points {
-        for k in 0..3 {
-            let x = (p[k] - frame[k]) as f32;
-            if !x.is_finite() {
-                return Err(CityError::Invalid(
-                    "feature span exceeds f32 coordinates".into(),
-                ));
-            }
-            local.push(x);
-        }
+    let mut local = Vec::with_capacity(points.len());
+    let mut moved = 0.0f64;
+    for &p in points {
+        let (point, shift) = localize(p, frame)?;
+        local.push(point);
+        moved = moved.max(shift);
     }
     let mut indices = Vec::with_capacity(triangle_indices.len());
-    let mut actual_f32 = 0.0f64;
+    let mut doubled_area = 0.0f64;
     for t in triangle_indices.chunks_exact(3) {
-        let (a, b, c) = (points[t[0]], points[t[1]], points[t[2]]);
-        let ab = std::array::from_fn::<_, 3, _>(|k| b[k] - a[k]);
-        let ac = std::array::from_fn::<_, 3, _>(|k| c[k] - a[k]);
-        let cross = [
-            ab[1] * ac[2] - ab[2] * ac[1],
-            ab[2] * ac[0] - ab[0] * ac[2],
-            ab[0] * ac[1] - ab[1] * ac[0],
-        ];
-        let ordered = if (0..3).map(|k| cross[k] * n[k]).sum::<f64>() >= 0.0 {
+        let ordered = if dot(tri_normal(points[t[0]], points[t[1]], points[t[2]]), n) >= 0.0 {
             [t[0], t[1], t[2]]
         } else {
             [t[0], t[2], t[1]]
         };
-        let f32_pt = |idx: usize| -> [f64; 3] {
-            let o = idx * 3;
-            [f64::from(local[o]), f64::from(local[o + 1]), f64::from(local[o + 2])]
-        };
-        let (pa, pb, pc) = (f32_pt(ordered[0]), f32_pt(ordered[1]), f32_pt(ordered[2]));
-        let fab = std::array::from_fn::<_, 3, _>(|k| pb[k] - pa[k]);
-        let fac = std::array::from_fn::<_, 3, _>(|k| pc[k] - pa[k]);
-        let fcross = [
-            fab[1] * fac[2] - fab[2] * fac[1],
-            fab[2] * fac[0] - fab[0] * fac[2],
-            fab[0] * fac[1] - fab[1] * fac[0],
-        ];
-        let fdot = (0..3).map(|k| fcross[k] * n[k]).sum::<f64>();
-        if !fdot.is_finite() || fdot <= 0.0 {
+        let [a, b, c] = ordered.map(|i| local[i].map(f64::from));
+        let doubled = dot(tri_normal(a, b, c), n);
+        if !doubled.is_finite() || doubled <= 0.0 {
             return Err(CityError::Invalid(
                 "f32 coordinate quantization collapsed or inverted tessellated triangle".into(),
             ));
         }
-        actual_f32 += ((pb[axes[0]] - pa[axes[0]]) * (pc[axes[1]] - pa[axes[1]])
-            - (pb[axes[1]] - pa[axes[1]]) * (pc[axes[0]] - pa[axes[0]]))
-            .abs()
-            * 0.5;
+        doubled_area += doubled;
         for i in ordered {
             indices.push(
                 base.checked_add(
@@ -155,12 +131,12 @@ fn quantize_and_validate_triangles(
             );
         }
     }
-    if !actual_f32.is_finite() || (actual_f32 - expected_area).abs() > expected_area * 1e-4 {
+    if !keeps_area(expected_area, doubled_area * 0.5, moved) {
         return Err(CityError::Invalid(
             "f32 coordinate quantization distorted tessellated surface area".into(),
         ));
     }
-    Ok((local, indices))
+    Ok((local.into_flattened(), indices))
 }
 
 /// Project to a dominant plane and reuse IFC's production polygon-with-holes
@@ -215,31 +191,13 @@ pub(crate) fn append_surface(
     }
     // Independent area coverage check catches tessellator refusal/sanitisation
     // that would otherwise look like a successful but incomplete polygon.
-    let area = |r: &[Point]| {
-        (0..r.len())
-            .map(|i| {
-                let a = r[i];
-                let b = r[(i + 1) % r.len()];
-                (a[axes[0]] - anchor[axes[0]]) * (b[axes[1]] - anchor[axes[1]])
-                    - (b[axes[0]] - anchor[axes[0]]) * (a[axes[1]] - anchor[axes[1]])
-            })
-            .sum::<f64>()
-            .abs()
-            * 0.5
-    };
+    let flat = |p: Point| [p[axes[0]] - anchor[axes[0]], p[axes[1]] - anchor[axes[1]]];
+    let area = |r: &[Point]| signed_area_by(r.len(), |i| flat(r[i])).abs();
     let expected = area(&rings[0]) - rings[1..].iter().map(|r| area(r)).sum::<f64>();
     let actual = triangles
         .indices
         .chunks_exact(3)
-        .map(|t| {
-            let a = points[t[0]];
-            let b = points[t[1]];
-            let c = points[t[2]];
-            ((b[axes[0]] - a[axes[0]]) * (c[axes[1]] - a[axes[1]])
-                - (b[axes[1]] - a[axes[1]]) * (c[axes[0]] - a[axes[0]]))
-                .abs()
-                * 0.5
-        })
+        .map(|t| signed_area_by(3, |i| flat(points[t[i]])).abs())
         .sum::<f64>();
     if expected <= 0.0 || !actual.is_finite() || (actual - expected).abs() > expected * 1e-7 {
         return Err(CityError::Invalid(
@@ -255,8 +213,7 @@ pub(crate) fn append_surface(
         &triangles.indices,
         frame,
         n,
-        axes,
-        expected,
+        expected / n[axis].abs(),
         base,
     )?;
     *origin = Some(frame);

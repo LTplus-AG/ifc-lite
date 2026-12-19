@@ -10,6 +10,7 @@ mod height_grid;
 mod height_grid_seam;
 mod limits;
 mod parse;
+mod quantize;
 mod tessellate;
 mod xml_tree;
 

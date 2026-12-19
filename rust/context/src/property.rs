@@ -78,7 +78,7 @@ pub(crate) fn decode(definition: &Value, storage: Option<&Value>, rows: usize, v
                 else { let o = array_offsets.as_ref().ok_or("array offsets missing")?; (o[row], o[row + 1]) };
             (start..end).map(read_element).collect::<Result<Vec<_>, _>>().map(Value::Array)?
         } else { read_element(row)? };
-        if definition.get("noData") == Some(&raw) { raw = default.clone(); }
+        if definition.get("noData").is_some_and(|n| scalar::is_no_data(&raw, n, component)) { raw = default.clone(); }
         else {
           scalar::ensure_js_safe(&raw)?;
           if kind != "STRING" && kind != "BOOLEAN" && (normalized || offset.is_some() || scale.is_some()) {

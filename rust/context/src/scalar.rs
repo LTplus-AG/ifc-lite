@@ -55,6 +55,26 @@ pub(crate) fn transform(value: Value, normalized: bool, component: &str, offset:
     Number::from_f64(n).map(Value::Number).ok_or("non-finite transformed value".into())
 }
 
+/// Whether `raw` is the schema's `noData` sentinel. Numbers compare by value in
+/// the stored component type, not by JSON spelling: a FLOAT32 `-9999.0` matches
+/// `-9999`, and a FLOAT32 `0.1` matches `0.1`.
+pub(crate) fn is_no_data(raw: &Value, sentinel: &Value, component: &str) -> bool {
+    /// Exact integer value, so 64-bit sentinels never round together.
+    fn integer(n: &Number) -> Option<i128> {
+        n.as_i64().map(i128::from).or_else(|| n.as_u64().map(i128::from))
+            .or_else(|| n.as_f64().filter(|v| v.fract() == 0.0 && v.abs() < 1e30).map(|v| v as i128))
+    }
+    match (raw, sentinel) {
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_no_data(a, b, component)),
+        (Value::Number(a), Value::Number(b)) => match component {
+            "FLOAT32" => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a as f32 == b as f32),
+            "FLOAT64" => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a == b),
+            _ => integer(a).zip(integer(b)).is_some_and(|(a, b)| a == b),
+        },
+        _ => raw == sentinel,
+    }
+}
+
 /// Check only after raw noData matching, so UINT64_MAX sentinels can become defaults safely.
 pub(crate) fn ensure_js_safe(value: &Value) -> Result<(), String> {
     if let Some(values) = value.as_array() {

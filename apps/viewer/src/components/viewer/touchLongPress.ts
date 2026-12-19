@@ -37,8 +37,8 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
    * menu is still suppressed, so it opens no viewer menu under the drag.
    */
   begin: (touch: Touch, options?: { hold?: boolean }) => void;
-  move: (touch: Touch) => boolean;
-  /** Elapsed time between touch events, excluding delays in dispatch (#14277). */
+  /** Both durations start at touchstart and exclude delays in event dispatch (#14277). */
+  move: (touch: Touch, durationMs: number) => boolean;
   end: (durationMs: number) => boolean;
   cancel: () => void;
   suppressNativeMenu: (event: MouseEvent) => void;
@@ -81,6 +81,11 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
     menuWindow = { ...start, until: Date.now() + MENU_MS };
     retractMenu = onHold(start.x, start.y);
   };
+  const retract = () => {
+    retractMenu?.();
+    menuWindow = null;
+    fired = false;
+  };
   const cancel = () => {
     clearTimer();
     start = null;
@@ -117,9 +122,11 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
         if (start) confirmFrame = requestAnimationFrame(() => { confirmFrame = null; fire(); });
       }, HOLD_MS);
     },
-    move(touch) {
-      if (!start || touch.identifier !== start.id || fired) return fired;
+    move(touch, durationMs) {
+      if (!start || touch.identifier !== start.id || (fired && durationMs >= HOLD_MS)) return fired;
       if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > TAP_SLOP_PX) {
+        // A delayed move that began before the threshold must still reach the orbit.
+        if (fired) retract();
         cancel();
         return false;
       }
@@ -130,14 +137,13 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       // A stall can put even a quick lift behind the timer or its frame (#14277).
       const rested = durationMs >= HOLD_MS;
       if (confirmFrame !== null && rested) fire();
-      if (fired && !rested) retractMenu?.();
+      if (fired && !rested) retract();
       // A muted finger held past the long-press threshold is still a hold: no tool places on its lift (#9223).
       // A press with no hold (a grab) stays the command's press and release, muted or not (#9228).
       const held = rested && (fired || (holds && muted && start !== null));
       // Windows sends a held touch's own menu at the lift, however long the hold, and whether or
       // not a mouse press muted it (#9223): its window runs from the lift.
-      if (fired && !rested) menuWindow = null;
-      else if (fired && menuWindow) menuWindow.until = Date.now() + MENU_MS;
+      if (fired && menuWindow) menuWindow.until = Date.now() + MENU_MS;
       else if (start && (muted || (!holds && rested))) menuWindow = { ...start, until: Date.now() + MENU_MS };
       cancel();
       return held;

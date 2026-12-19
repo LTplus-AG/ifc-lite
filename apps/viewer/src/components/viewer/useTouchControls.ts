@@ -207,7 +207,7 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       touchState.touches = canvasTouches(canvas, e);
 
       if (touchState.touches.length === 1) {
-        if (longPress.move(touchState.touches[0])) return;
+        if (longPress.move(touchState.touches[0], e.timeStamp - touchState.tapStartTime)) return;
         const dx = touchState.touches[0].clientX - touchState.lastCenter.x;
         const dy = touchState.touches[0].clientY - touchState.lastCenter.y;
 

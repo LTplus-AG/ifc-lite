@@ -136,8 +136,8 @@ test('ordinary touch tap selects once and its compatibility click cannot select 
   assert.deepEqual(f.calls.selected, []);
 });
 
-for (const stage of ['picking', 'open', 'replaced'] as const) {
-  test(`a quick lift delivered after the hold frame selects once with the menu ${stage} (#14277)`, async (t) => {
+for (const stage of ['picking', 'open', 'replaced', 'drag'] as const) {
+  test(`a delayed lift after the hold frame preserves the original gesture: ${stage} (#14277)`, async (t) => {
     const f = await fixture();
     const ui = renderCommits(<f.Probe />, () => null);
     t.after(() => useViewerStore.getState().closeContextMenu());
@@ -146,8 +146,8 @@ for (const stage of ['picking', 'open', 'replaced'] as const) {
     t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
     const dispatch = (kind: string, timeStamp: number) => {
       const event = new window.Event(kind, { bubbles: true, cancelable: true });
-      const finger = { identifier: 1, target: f.canvas, clientX: 40, clientY: 30 };
-      Object.defineProperties(event, { timeStamp: { value: timeStamp }, touches: { value: kind === 'touchstart' ? [finger] : [] } });
+      const finger = { identifier: 1, target: f.canvas, clientX: kind === 'touchmove' ? 60 : 40, clientY: 30 };
+      Object.defineProperties(event, { timeStamp: { value: timeStamp }, touches: { value: kind === 'touchend' ? [] : [finger] } });
       f.canvas.dispatchEvent(event);
     };
     act(() => {
@@ -162,9 +162,14 @@ for (const stage of ['picking', 'open', 'replaced'] as const) {
       if (stage === 'replaced') useViewerStore.getState().openContextMenu(42, 40, 30);
     }
     ui.rerender(<f.Probe />);
-    await act(async () => { dispatch('touchend', 1_050); });
-    assert.equal(f.calls.reference, 1);
-    assert.equal(useViewerStore.getState().selectedAppearanceReferenceId, 'drawing:one');
+    const before = { ...f.camera.getPosition() };
+    await act(async () => {
+      if (stage === 'drag') dispatch('touchmove', 1_050);
+      dispatch('touchend', stage === 'drag' ? 1_100 : 1_050);
+    });
+    if (stage === 'drag') assert.notDeepEqual(f.camera.getPosition(), before, 'the drag must orbit');
+    assert.equal(f.calls.reference, stage === 'drag' ? 0 : 1);
+    assert.equal(useViewerStore.getState().selectedAppearanceReferenceId, stage === 'drag' ? null : 'drawing:one');
     const menu = useViewerStore.getState().contextMenu;
     assert.equal(menu.isOpen, stage === 'replaced');
     assert.equal(menu.entityId, stage === 'replaced' ? 42 : null);

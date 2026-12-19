@@ -61,7 +61,7 @@ describe('touchLongPress: a drag delayed by a main-thread stall (#14238)', () =>
     const { press, holds } = harness();
     press.begin(finger(100, 100));
     mock.timers.tick(HOLD_MS + 200); // the pivot raycast stalled the thread; the timer runs first
-    assert.equal(press.move(finger(120, 100)), false, 'the move must reach the orbit, not be swallowed');
+    assert.equal(press.move(finger(120, 100), 50), false, 'the move must reach the orbit, not be swallowed');
     flushFrame();
     assert.deepEqual(holds, [], 'no Entity actions menu for a drag');
     assert.equal(press.end(HOLD_MS + 200), false, 'the lift is not a hold');
@@ -73,8 +73,8 @@ describe('touchLongPress: a drag delayed by a main-thread stall (#14238)', () =>
     mock.timers.tick(HOLD_MS + 10);
     flushFrame();
     assert.deepEqual(holds, [[100, 100]]);
-    assert.equal(press.move(finger(104, 100)), true);
-    assert.equal(press.move(finger(160, 100)), true, 'after the menu opened, the finger no longer orbits');
+    assert.equal(press.move(finger(104, 100), HOLD_MS + 10), true);
+    assert.equal(press.move(finger(160, 100), HOLD_MS + 10), true, 'after the menu opened, the finger no longer orbits');
     assert.equal(press.end(HOLD_MS + 10), true);
     assert.equal(holds.length, 1);
   });
@@ -113,7 +113,7 @@ describe('touchLongPress: a drag delayed by a main-thread stall (#14238)', () =>
     const { press, holds } = harness();
     press.begin(finger(100, 100));
     mock.timers.tick(100);
-    assert.equal(press.move(finger(120, 100)), false);
+    assert.equal(press.move(finger(120, 100), 100), false);
     mock.timers.tick(HOLD_MS);
     flushFrame();
     assert.deepEqual(holds, []);

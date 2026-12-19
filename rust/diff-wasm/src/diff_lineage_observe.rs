@@ -8,18 +8,6 @@ use crate::diff_sidecar_host::*;
 use js_sys::{Array, Map, Object, Set};
 use wasm_bindgen::prelude::*;
 
-// Generic host operators retain JS coercion and exceptions. Domain decisions
-// and their short circuits live below, rather than in a JS algorithm fallback.
-#[wasm_bindgen(inline_js = r#"
-export function lineageLess(a, b) { return a < b; }
-export function lineageGreater(a, b) { return a > b; }
-"#)]
-extern "C" {
-    #[wasm_bindgen(catch, js_name = lineageLess)]
-    fn less(a: &JsValue, b: &JsValue) -> Result<bool>;
-    #[wasm_bindgen(catch, js_name = lineageGreater)]
-    fn greater(a: &JsValue, b: &JsValue) -> Result<bool>;
-}
 fn index(value: &JsValue, index: f64) -> Result<JsValue> {
     get_key(value, &index.into())
 }
@@ -29,22 +17,7 @@ fn length(entry: &JsValue, side: &str) -> Result<JsValue> {
 
 pub fn conflicts(entries: &JsValue) -> Result<JsValue> {
     let errors = Array::new();
-    for side in ["base", "head"] {
-        let seen = Set::new(&JsValue::UNDEFINED);
-        let repeated = Set::new(&JsValue::UNDEFINED);
-        visit(entries, |entry| {
-            visit(&get(&entry, side)?, |key| {
-                if seen.has(&key) { repeated.add(&key); }
-                seen.add(&key);
-                Ok(true)
-            })?;
-            Ok(true)
-        })?;
-        for key in sorted(&repeated)?.iter() {
-            push_message(&errors, &format!("{side} key \""), &key,
-                "\" appears in more than one lineage entry")?;
-        }
-    }
+    crate::diff_sidecar_lineage::push_conflicts(entries, &errors)?;
     Ok(errors.into())
 }
 

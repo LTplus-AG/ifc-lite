@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use ifc_lite_diff::{columns::{decode_columns, FingerprintColumns, ABSENT_STRING},
-    engine::{diff_models, diff_models_for_transport}, transport_options::options_from_json, transport_result::result_to_document};
+    engine::{diff_models, diff_models_for_transport}, transport_options::options_from_json,
+    transport_result::{result_metadata, result_to_document}, DocumentValue};
 use serde_json::{json, Value};
 
 fn columns(rows: &[Value]) -> FingerprintColumns {
@@ -35,14 +36,6 @@ fn restore_many(row: &mut Value, key: &str, source: &[Value]) {
         for index in indices { *index = source[index.as_u64().unwrap() as usize].clone(); }
     }
 }
-fn normalize_numbers(value: &mut Value) {
-    match value {
-        Value::Number(n) => *value = json!(n.as_f64().unwrap()),
-        Value::Array(a) => a.iter_mut().for_each(normalize_numbers),
-        Value::Object(o) => o.values_mut().for_each(normalize_numbers),
-        _ => (),
-    }
-}
 /// #8042: exercise the production column decoder and transport against the
 /// independent TS oracle, restoring row indices exactly as a JS facade must.
 pub fn assert_transport(vector: &Value) {
@@ -51,12 +44,26 @@ pub fn assert_transport(vector: &Value) {
     let b = decode_columns(columns(base)).unwrap();
     let h = decode_columns(columns(head)).unwrap();
     let options = options_from_json(&vector["options"]);
-    let document = result_to_document(&diff_models(&b, &h, &options));
+    let diff = diff_models(&b, &h, &options);
+    let mut document = result_to_document(&diff);
+    // The packed facade streams entries after `result_metadata`; every other
+    // field, optional ones included, must be the full document's.
+    let entries = std::mem::replace(&mut document["entries"], DocumentValue::Array(Vec::new()));
+    assert_eq!(result_metadata(&diff), document, "result metadata case {}", vector["name"]);
+    document["entries"] = entries;
+    // The TS facade drops undefined options but forwards null ones unchanged;
+    // the transport must read a null flag or number exactly like an absent one.
+    let mut nullable = vector["options"].as_object().cloned().unwrap_or_default();
+    for key in ["scope", "stripPlacementGeometry", "moveTolerance", "reshapeTolerance", "maxMoveDistance",
+        "matchUnpairedByContent", "detectSplitMerge", "detectSuccessors", "splitVolumeTolerance", "splitPaddingMin",
+        "splitPaddingRatio", "maxSplitPieces", "successorOverlap", "successorDistance", "classFamilies"] {
+        nullable.entry(key).or_insert(Value::Null);
+    }
     // #8042: omitting a destination-built index must preserve the entire DTO,
     // including retired content matches, aliases, optional fields and row ids.
-    let transported = diff_models_for_transport(&b, &h, &options);
+    let transported = diff_models_for_transport(&b, &h, &options_from_json(&Value::Object(nullable)));
     assert!(transported.core.by_key.is_empty());
-    assert_eq!(result_to_document(&transported), document, "index-free transport case {}", vector["name"]);
+    assert_eq!(result_to_document(&transported), document, "index-free transport with null options, case {}", vector["name"]);
     // This committed corpus contains scalar strings; the UTF-16 corpus checks
     // lossless document results without projecting through serde_json::Value.
     let mut actual: Value = serde_json::from_str(&ifc_lite_diff::sidecar_document::serialize_sidecar(&document)).unwrap();
@@ -76,7 +83,7 @@ pub fn assert_transport(vector: &Value) {
     if let Some(claims) = actual.get_mut("successors").and_then(Value::as_array_mut) {
         for row in claims { restore(row, "base", base); restore(row, "head", head); }
     }
-    let mut expected = vector["expected"].clone();
-    normalize_numbers(&mut actual); normalize_numbers(&mut expected);
-    assert_eq!(actual, expected, "columnar transport case {}", vector["name"]);
+    // Both sides are V8 number text (`serialize_sidecar` and JSON.stringify), so
+    // serde_json reads equal numbers identically: no clone or normalization.
+    assert_eq!(actual, vector["expected"], "columnar transport case {}", vector["name"]);
 }

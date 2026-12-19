@@ -25,7 +25,7 @@ export const propertiesIt = {
   "properties.globe.noResults": "Nessun luogo trovato.",
   "properties.globe.noTiles": "Contesto 3D parzialmente non disponibile.",
   "properties.globe.noTerrain": "Quota sconosciuta · uso 0 m",
-  "properties.globe.coordinates": "{lat}°, {lon}° · E {east} · N {north} · H {height} {unit}",
+  "properties.globe.coordinates": "{lat}°, {lon}° · Est {east} · Nord {north} · Quota {height} {unit}",
   "properties.globe.ground": "Quota stimata {value} m",
   "properties.globe.apply": "Posiziona e regola in 3D",
   "properties.georef.estimateOrigin": "Usa la quota stimata del terreno all’origine · Open-Meteo",

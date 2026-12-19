@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Earth, MapPin, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,7 +22,6 @@ function GlobeContents(props: Props) {
   const { t } = useTranslation();
   const project = useRef(props).current;
   const city = project.city;
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
   const scene = useRef<PlacementScene | null>(null);
   const version = useRef(0);
   const searchVersion = useRef(0);
@@ -72,7 +71,7 @@ function GlobeContents(props: Props) {
   }
   const pickRef = useRef(pick);
   pickRef.current = pick;
-  useEffect(() => {
+  const mountScene = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     let retired = false;
     void import('./placement-globe-scene').then(async ({ openPlacementGlobe }) => {
@@ -95,7 +94,7 @@ function GlobeContents(props: Props) {
       scene.current?.dispose();
       scene.current = null;
     };
-  }, [project, element]);
+  }, [project]);
 
   return (
     <DialogContent viewportBounds="both" className="flex h-dvh max-w-none flex-col gap-0 overflow-hidden p-0">
@@ -116,7 +115,7 @@ function GlobeContents(props: Props) {
         </div>
       </div>
       <div className="relative min-h-0 flex-1">
-        <div className="absolute inset-0" ref={setElement} />
+        <div className="absolute inset-0" ref={mountScene} />
         <div className="absolute inset-x-3 top-3 max-w-sm rounded-md border bg-background p-1 shadow-md">
           <form className="flex gap-1" onSubmit={event => {
             event.preventDefault();
@@ -165,15 +164,19 @@ function GlobeContents(props: Props) {
 export function PlacementGlobe(props: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const enabled = isFeatureEnabled('privacy.third-party');
-  useEffect(() => {
-    if (enabled && probeMapWebglSupport().supported) setOpen(true);
-  }, [enabled]);
-  if (!enabled) return null;
+  const [unsupported, setUnsupported] = useState(false);
+  const openGlobe = useCallback(() => {
+    if (probeMapWebglSupport().supported) setOpen(true);
+    else setUnsupported(true);
+  }, []);
+  const autoOpen = useCallback((button: HTMLButtonElement | null) => {
+    if (button) openGlobe();
+  }, [openGlobe]);
+  if (!isFeatureEnabled('privacy.third-party') || unsupported) return null;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <div className="px-3">
-        <Button size="sm" className="w-full" onClick={() => setOpen(true)}><Earth />{t('properties.globe.title')}</Button>
+        <Button size="sm" className="w-full" ref={autoOpen} onClick={openGlobe}><Earth />{t('properties.globe.title')}</Button>
       </div>
       {open && <GlobeContents {...props} />}
     </Dialog>

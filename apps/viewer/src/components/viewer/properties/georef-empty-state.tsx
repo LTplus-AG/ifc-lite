@@ -27,7 +27,7 @@ import { GeorefReadOnlyNotices } from './georef-notices';
 import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 
-export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coordinateInfo, lengthUnitScale, onPlaced }: {
+export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coordinateInfo, storeyElevations, lengthUnitScale, onPlaced }: {
   georef: GeoreferenceInfo | null | undefined;
   modelId: string | undefined;
   editable: boolean;
@@ -35,6 +35,7 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
   schemaNotice: boolean;
   onPlaced: () => void;
   coordinateInfo?: CoordinateInfo;
+  storeyElevations?: Map<number, number>;
   lengthUnitScale?: number;
 }) {
   const { t } = useTranslation();
@@ -48,7 +49,7 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
         {editable && denied ? (
           <output className="block px-3 py-2 text-xs">{t(mutationDenialKey(denied))}</output>
         ) : editable && modelId && choice ? (
-          <GeorefPlacementDraft choice={choice} modelId={modelId} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale}
+          <GeorefPlacementDraft choice={choice} modelId={modelId} coordinateInfo={coordinateInfo} storeyElevations={storeyElevations} lengthUnitScale={lengthUnitScale}
             onPlaced={onPlaced} onCancel={() => setChoice(undefined)} />
         ) : editable ? (
           <div className="px-3 py-1.5 flex items-center gap-2">

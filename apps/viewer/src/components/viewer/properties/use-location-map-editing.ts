@@ -28,6 +28,7 @@ export interface UseLocationMapEditingParams {
   pickingOrigin: boolean;
   projectedCRS: ProjectedCRS | undefined;
   lengthUnitScale: number;
+  onPinChange?: (picked: boolean) => void;
   onApplyPosition: ((position: PickedPosition) => void) | undefined;
   mapRef: MutableRefObject<InstanceType<typeof import('maplibre-gl').Map> | null>;
   pickedMarkerRef: MutableRefObject<InstanceType<typeof import('maplibre-gl').Marker> | null>;
@@ -45,6 +46,7 @@ export function useLocationMapEditing({
   projectedCRS,
   lengthUnitScale,
   onApplyPosition,
+  onPinChange,
   mapRef,
   pickedMarkerRef,
 }: UseLocationMapEditingParams) {
@@ -117,6 +119,7 @@ export function useLocationMapEditing({
   }
 
   useEffect(() => {
+    onPinChange?.(!!pickedLatLon);
     if (!pickedLatLon || !projectedCRS) return;
 
     let cancelled = false;
@@ -143,7 +146,7 @@ export function useLocationMapEditing({
     });
 
     return () => { cancelled = true; };
-  }, [pickedLatLon, projectedCRS, lengthUnitScale]);
+  }, [pickedLatLon, projectedCRS, lengthUnitScale, onPinChange]);
 
   // Place or move the picked marker on the map
   const updatePickedMarker = useCallback((pos: LatLon, maplibregl: typeof import('maplibre-gl')) => {

@@ -25,7 +25,7 @@ export const propertiesFr = {
   "properties.globe.noResults": "Aucun lieu trouvé.",
   "properties.globe.noTiles": "Contexte 3D partiellement indisponible.",
   "properties.globe.noTerrain": "Terrain inconnu · 0 m utilisé",
-  "properties.globe.coordinates": "{lat}°, {lon}° · E {east} · N {north} · H {height} {unit}",
+  "properties.globe.coordinates": "{lat}°, {lon}° · Est {east} · Nord {north} · Altitude {height} {unit}",
   "properties.globe.ground": "Sol estimé à {value} m",
   "properties.globe.apply": "Placer et ajuster en 3D",
   "properties.georef.estimateOrigin": "Utiliser la hauteur estimée du terrain à l’origine · Open-Meteo",

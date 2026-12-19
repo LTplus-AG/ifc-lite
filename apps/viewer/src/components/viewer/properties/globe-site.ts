@@ -14,6 +14,7 @@ export interface GlobeProject {
   crs: ProjectedCRS;
   conversion: MapConversion;
   coordinateInfo?: CoordinateInfo;
+  storeyElevations?: Map<number, number>;
   lengthUnitScale: number;
   area?: EpsgAreaOfUse;
   city?: PlacementCity;
@@ -37,7 +38,7 @@ export async function projectSite(point: LatLon, project: GlobeProject, heightAt
   const offset = viewerDeltaToProjectedDelta(center.ifcX, -center.ifcY, conversion, crs, lengthUnitScale);
   const draft = { ...conversion, eastings: pin.easting - offset.eastings, northings: pin.northing - offset.northings };
   draft.orthogonalHeight = computeOrthogonalHeightForBaseAltitude({
-    coordinateInfo, projectedCRS: crs, mapConversion: draft, lengthUnitScale, targetBaseAltitude: terrain ?? 0,
+    coordinateInfo, storeyElevations: project.storeyElevations, projectedCRS: crs, mapConversion: draft, lengthUnitScale, targetBaseAltitude: terrain ?? 0,
   });
   if (![draft.eastings, draft.northings, draft.orthogonalHeight].every(Number.isFinite)) return null;
   return { point, draft, terrain };

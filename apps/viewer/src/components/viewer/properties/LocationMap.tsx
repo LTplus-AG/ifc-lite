@@ -14,7 +14,7 @@
  *   - Links to Google Maps, OpenStreetMap, and Google Earth (KMZ export)
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { Map as MapIcon, MapPinOff, Search } from 'lucide-react';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -97,10 +97,9 @@ export function LocationMap({
   );
 
   const editing = useLocationMapEditing({
-    editable, pickingOrigin, projectedCRS, lengthUnitScale, onApplyPosition, mapRef, pickedMarkerRef,
+    editable, pickingOrigin, projectedCRS, lengthUnitScale, onApplyPosition, onPinChange, mapRef, pickedMarkerRef,
   });
 
-  useEffect(() => onPinChange?.(!!editing.pickedLatLon), [editing.pickedLatLon, onPinChange]);
   const map = useLocationMapInstance({
     mapRef, pickedMarkerRef, mapConversion: pickingOrigin ? undefined : mapConversion, projectedCRS, coordinateInfo,
     lengthUnitScale, latLon, locationKind, pickingOrigin, initialArea,

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { getEpsgAreaOfUse, lookupEpsgByCode } from '@ifc-lite/data';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,7 @@ type Props = {
   choice: Choice;
   modelId: string;
   coordinateInfo?: CoordinateInfo;
+  storeyElevations?: Map<number, number>;
   lengthUnitScale?: number;
   onPlaced: () => void;
   onCancel: () => void;
@@ -54,37 +55,35 @@ async function preparePlacement(choice: Choice, unit: number) {
 
 // A CRS alone has no location. Keep preview values out of exports, context
 // requests and undo history until the user confirms an actual position.
-export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUnitScale = 1, onCancel, onPlaced }: Props) {
+export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyElevations, lengthUnitScale = 1, onCancel, onPlaced }: Props) {
   const { t } = useTranslation();
-  const heading = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState(false);
   const [estimate, setEstimate] = useState<number | null>();
   const [useEstimate, setUseEstimate] = useState(true);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
-  useEffect(() => {
-    if (!preview) return;
-    const frame = requestAnimationFrame(() => heading.current?.scrollIntoView?.({ block: 'end' }));
-    return () => cancelAnimationFrame(frame);
-  }, [preview]);
-  useEffect(() => {
+  const prepare = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
     let live = true;
+    let frame: number | undefined;
     void preparePlacement(choice, lengthUnitScale).then(value => {
-      if (live) setPreview(value);
+      if (!live) return;
+      setPreview(value);
+      if (!value) return;
+      frame = requestAnimationFrame(() => element.scrollIntoView?.({ block: 'end' }));
+      if (value.city) {
+        void queryTerrainElevation(value.city).then(metres => {
+          if (live) setEstimate(metres === null ? null : metres / (value.crs.mapUnitScale ?? 1));
+        });
+      }
     }, error => {
       console.warn('[georeference] Could not prepare placement', error);
       if (live) setPreview(null);
     });
-    return () => { live = false; };
+    return () => {
+      live = false;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [choice, lengthUnitScale]);
-
-  useEffect(() => {
-    if (!preview?.city) return;
-    let live = true;
-    void queryTerrainElevation(preview.city).then(metres => {
-      if (live) setEstimate(metres === null ? null : metres / (preview.crs.mapUnitScale ?? 1));
-    });
-    return () => { live = false; };
-  }, [preview]);
 
   // City pins place local Z=0 at ground level. Basements may extend below it.
   // A surveyed origin always overrides the terrain estimate.
@@ -93,7 +92,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
     if (!preview || !Number.isFinite(easting) || !Number.isFinite(northing)) return;
     const { crs, conversion, fields } = preview;
     const orthogonalHeight = height ?? (terrainHeight === null ? 0 : computeOrthogonalHeightForBaseAltitude({
-      coordinateInfo, projectedCRS: crs, mapConversion: conversion, lengthUnitScale, targetBaseAltitude: terrainHeight,
+      coordinateInfo, storeyElevations, projectedCRS: crs, mapConversion: conversion, lengthUnitScale, targetBaseAltitude: terrainHeight,
     }));
     if (!Number.isFinite(orthogonalHeight) || !beginGeorefEdit(modelId, t)) return;
     const batch = newMutationBatchId();
@@ -110,7 +109,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
   }
 
   return (
-    <div ref={heading} className="space-y-2 pb-3 text-xs">
+    <div ref={prepare} className="space-y-2 pb-3 text-xs">
       <div className="flex items-center justify-between gap-2 px-3 pt-2">
         <strong>{choice.name}</strong>
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
@@ -120,7 +119,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
       ) : (
         <>
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
-          <PlacementGlobe modelId={modelId} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale}
+          <PlacementGlobe modelId={modelId} coordinateInfo={coordinateInfo} storeyElevations={storeyElevations} lengthUnitScale={lengthUnitScale}
             crs={preview.crs} conversion={preview.conversion} city={preview.city} area={preview.area}
             onApply={({ draft, terrain }) => apply({
               easting: draft.eastings, northing: draft.northings, terrainHeight: terrain,

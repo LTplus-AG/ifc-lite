@@ -88,6 +88,7 @@ it('#14151 CRS selection opens a cancellable map and exact placement without wri
   await choose('32618');
   await waitFor(() => !!ui.querySelector('input[name="easting"]'), 'exact placement alongside map search');
   assert.ok(ui.querySelector('input[placeholder]'));
+  assert.equal(button('Place on 3D globe'), undefined, 'a rejected WebGL probe also blocks manual opening');
   await choose('Cancel');
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
   assert.ok(button('Add Georeferencing'));

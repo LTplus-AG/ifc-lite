@@ -15,12 +15,14 @@ it('#14151 projects the picked footprint centre, including shifted millimetre ge
     coordinateInfo: {
       hasLargeCoordinates: true, lengthUnitScale: 0.001,
       originShift: { x: 700, y: 0, z: -450 }, wasmRtcOffset: { x: -200, y: 150, z: 0 },
-      shiftedBounds: { min: { x: -10, y: 0, z: -10 }, max: { x: 10, y: 300, z: 10 } },
-      originalBounds: { min: { x: 690, y: 0, z: -460 }, max: { x: 710, y: 300, z: -440 } },
+      shiftedBounds: { min: { x: -10, y: -3, z: -10 }, max: { x: 10, y: 300, z: 10 } },
+      originalBounds: { min: { x: 690, y: -3, z: -460 }, max: { x: 710, y: 300, z: -440 } },
     },
   };
   const target = { lat: 48.8584, lon: 2.2945 };
-  const site = await projectSite(target, project, 36);
+  const withoutLevels = await projectSite(target, project, 36);
+  assert.equal(withoutLevels?.draft.orthogonalHeight, 39, 'without levels the lowest geometry is anchored');
+  const site = await projectSite(target, { ...project, storeyElevations: new Map([[1, -3], [2, 0]]) }, 36);
   assert.ok(site);
   assert.equal(site.draft.orthogonalHeight, 36);
   const centre = await reprojectToLatLon(site.draft, project.crs, project.coordinateInfo, project.lengthUnitScale);

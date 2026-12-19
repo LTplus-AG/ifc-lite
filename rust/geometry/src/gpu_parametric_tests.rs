@@ -749,15 +749,20 @@ fn gpu_extrusions_refuse_thin_translated_plates_when_cpu_unit_rounding_changes_v
 }
 
 #[test]
-fn gpu_extrusions_refuse_negative_determinant_shear_12952() {
+fn gpu_extrusions_admit_every_outward_wound_extrusion_sense_12952() {
+    // An oblique downward direction used to get a det < 0 shear: the CPU
+    // mesh came out inside out and the GPU (which flips winding under a
+    // reflection) had to refuse it. Its local transform is now the same solid
+    // swept back with det > 0, so CPU and GPU agree and both are outward.
+    // The reflection guard itself is pinned in `gpu_parametric_extrusion`.
     for profile in [
         "IFCRECTANGLEPROFILEDEF(.AREA.,$,$,400.,200.)",
         "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#24)",
     ] {
-        for (dz, accepted) in [(-0.8, false), (0.8, true), (-1.0, true)] {
+        for dz in [-0.8, 0.8, -1.0] {
             let (emitted, mesh) = extrusion_admission(profile, [0.; 2], 0., dz, 200., 0.);
-            assert_eq!(emitted, accepted, "ExtrudedDirection z={dz}");
-            assert_eq!(crate::mesh_check::signed_volume(&mesh).is_sign_positive(), accepted);
+            assert!(emitted, "ExtrudedDirection z={dz}");
+            assert!(crate::mesh_check::signed_volume(&mesh) > 0., "ExtrudedDirection z={dz}");
         }
     }
 }

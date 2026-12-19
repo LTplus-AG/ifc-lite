@@ -107,11 +107,22 @@ pub(super) fn is_strictly_simple(pts: &[[f64; 2]]) -> bool {
     })
 }
 
+/// The ray cast alone treats some boundary points as outside. An inset
+/// can lie on the original wall wherever its half-thickness is zero.
+pub(super) fn point_in_or_on_polygon(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
+    point_in_polygon(p, poly)
+        || (0..poly.len()).any(|i| on_segment(p, poly[i], poly[(i + 1) % poly.len()]))
+}
+
 /// Whether `p` lies within `EPS` of the closed segment `a`–`b`.
 fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
     let d = [b[0] - a[0], b[1] - a[1]];
     let r = [p[0] - a[0], p[1] - a[1]];
     let len = d[0].hypot(d[1]);
+    if len == 0.0 {
+        // Both the cross and dot products vanish for every p in this case.
+        return r[0].hypot(r[1]) <= EPS;
+    }
     let along = d[0] * r[0] + d[1] * r[1];
     (d[0] * r[1] - d[1] * r[0]).abs() <= EPS * len
         && along >= -EPS * len

@@ -7,7 +7,8 @@
 //! testing, and vertical plane height setters.
 
 use super::geom2d::{
-    is_simple_polygon, line_intersection, point_in_polygon, polygon_area, representative_point,
+    is_simple_polygon, line_intersection, point_in_or_on_polygon, point_in_polygon, polygon_area,
+    representative_point,
 };
 use super::{FaceId, FacePatch, HalfEdgeId, SpacePlate, VertexId, EPS};
 
@@ -75,7 +76,8 @@ impl SpacePlate {
     /// An edge shared with another room is pinned to the centreline in
     /// **outward** mode so it can't push into the neighbour. Falls back to the
     /// unchanged centreline outline when no offset applies, a corner is
-    /// degenerate, or an inset would invert or self-intersect the polygon.
+    /// degenerate, or an inset would invert, cross itself or put a corner
+    /// outside the room.
     pub fn net_outline(&self, face: FaceId, inset: bool) -> Vec<[f64; 2]> {
         let centre = self.face_outline(face);
         let n = centre.len();
@@ -146,7 +148,7 @@ impl SpacePlate {
         if inset && got.abs() > want.abs() + 1e-6 {
             return centre;
         }
-        if inset && verts.len() == n && all_edges_reversed(&verts, &lines) {
+        if inset && !inset_fits(&centre, &verts, &lines) {
             return centre;
         }
         if !is_simple_polygon(&verts) {
@@ -217,7 +219,7 @@ impl SpacePlate {
             || off_area.abs() <= EPS
             || off_area * net_area < 0.0
             || off_area.abs() > 4.0 * net_area.abs() + 25.0
-            || (factor < 0.0 && all_edges_reversed(&verts, &lines))
+            || (factor < 0.0 && (!inset_fits(&centre, &verts, &lines) || !is_simple_polygon(&verts)))
         {
             return None;
         }
@@ -299,6 +301,14 @@ fn shifted_line(a: [f64; 2], b: [f64; 2], left: f64) -> Option<Line> {
     }
     let (ux, uy) = (dx / l, dy / l);
     Some(([a[0] - uy * left, a[1] + ux * left], [ux, uy]))
+}
+
+/// A short jog may run backwards, but even a simple, correctly wound ring
+/// can push a miter past the opposite wall. Spur caps add extra vertices,
+/// so only compare directions when each line still maps to one edge.
+fn inset_fits(centre: &[[f64; 2]], verts: &[[f64; 2]], lines: &[Line]) -> bool {
+    (verts.len() != lines.len() || !all_edges_reversed(verts, lines))
+        && verts.iter().all(|&p| point_in_or_on_polygon(p, centre))
 }
 
 /// Whether every edge `verts[i]`→`verts[i + 1]` runs against `lines[i]`, the

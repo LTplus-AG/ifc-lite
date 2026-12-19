@@ -22,17 +22,23 @@ export function sourceGraph(
   return { nodes, indices };
 }
 
+/**
+ * Rust decides that a type, with everything below it, is not drawn. It reads that from the STEP
+ * instance a converted node came from, so an IFCX type node states the same fact in that form.
+ */
+const TYPE_INSTANCE = '=IfcType(';
+
 /** Only called when Rust requests this reached node's original attributes. */
 export function writeNodeSource(
-  writer: ImportWriter, node: ComposedNode, pathToId: Map<string, number>, hasEvaluatedMesh = false,
+  writer: ImportWriter, node: ComposedNode, pathToId: Map<string, number>, isType: boolean, hasEvaluatedMesh = false,
 ): void {
   const customData = node.attributes.get('customdata') as { originalStepInstance?: unknown } | undefined;
-  const original = customData?.originalStepInstance;
+  const original = isType ? TYPE_INSTANCE : customData?.originalStepInstance;
   const visibility = (node.attributes.get(ATTR.VISIBILITY) as { visibility?: unknown } | undefined)?.visibility;
   const diffuse = node.attributes.get(ATTR.DIFFUSE_COLOR) as number[] | undefined;
   const opacity = node.attributes.get(ATTR.OPACITY) as number | undefined;
   const matrix = (node.attributes.get(ATTR.TRANSFORM) as UsdTransform | undefined)?.transform;
-  writer.u32(pathToId.get(node.path) === undefined ? 0 : 1)
+  writer.u32(isType || pathToId.get(node.path) !== undefined ? 1 : 0)
     .optionalString(typeof original === 'string' ? original : undefined)
     .optionalString(typeof visibility === 'string' ? visibility : undefined).u32(diffuse ? 1 : 0);
   if (diffuse) writer.values([diffuse[0], diffuse[1], diffuse[2]]);

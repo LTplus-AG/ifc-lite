@@ -522,8 +522,8 @@ present but is not a JSON object reports `invalidStamp`. With a valid pin,
 an empty stamp (`ifcxparam::derived` set to `{}`) reports `outputDigest` because
 the digest map is missing. A valid stamp with `outputDigest: {}` can describe
 a conditional bake that emitted no children. Required envelopes still apply.
-An inheritance cycle or a truncated inherited input reports pending with code
-`unverified` and keeps the stored geometry without dispatching an evaluator.
+An inheritance cycle or a truncated inherited input reports `unverified` with
+that code and keeps the stored geometry without dispatching an evaluator.
 Two inheritance branches carrying a single ancestor’s input share one
 authored opinion. Separate authors conflict even when their values match.
 A forbidden type override or conflicting inherited
@@ -535,8 +535,8 @@ A baked child's digest covers its authored template reference and its own
 null attribute masks, even though those masks disappear from the visible
 attribute map. If the template
 supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
-cannot verify those inherited values. The reader reports pending with
-code `unverified` and keeps the stored geometry without evaluation.
+cannot verify those inherited values. The reader reports `unverified` with that
+code and keeps the stored geometry without evaluation.
 The same applies to inherited USD removal masks and missing or cyclic
 baked templates, even when the child
 owns its mesh. The missing information could affect placement or visibility.
@@ -572,16 +572,24 @@ v1 or unversioned stamps. Evaluators can also express an empty Body or Body part
 and indices stays current on reopen. An empty mesh cannot satisfy a
 required clearance envelope. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
-evaluation. A stale template-only value reports pending instead of dispatching
+evaluation. A stale template-only value reports `stale` instead of dispatching
 an incomplete request. An explicitly unsupported stamp language reports
 `unverified` and prevents evaluation. In both cases the reader keeps the
 stored geometry.
 
-When the input hash matches but the reader cannot fully verify the stored
-bake, it reports pending with code `unverified`. If a profile change triggers
-a successful refresh, the reader uses the refreshed meshes for extraction.
-The diagnostic still refers to the stored bake. Diagnostic silence alone
-cannot authorize a write or certify all transitive dependencies.
+Each occurrence reports at most one status. An occurrence whose stamps and
+digests match its inputs reports `unverified` without a code, because matching
+stamps do not show that the geometry follows from the inputs. With a code, a
+check could not finish: `unverified` for the cases above, or `limitMesh` for a
+baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
+the evaluator refreshed is current and reports nothing. A bake whose digests do
+not match is `invalid`, also when the file does not hold its definition.
+
+Type nodes are not placed objects. The reader does not draw geometry on a node
+that an occurrence inherits through a `*Type` edge, nor on a node without such
+an edge that has a `*Type` class, `ifcxparam::row` or `ifcxparam::catalog`. This
+holds for files without `ifcxparam::` keys too. Occurrences still draw the
+geometry they inherit. A type node that carries a derived record is `invalid`.
 
 ### IFC5 Features
 

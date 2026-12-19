@@ -119,7 +119,7 @@ it('#13035 compares the stamp when reading baked-only and preserves geometry whe
   const diagnostics: ParamDiagnostic[] = [];
   const options: IfcxParseOptions = { onParamDiagnostic: d => diagnostics.push(d) };
   assert.deepEqual(meshWidths(await parseIfcx(base(2), options), 'changed'), [1, 3]);
-  assert.deepEqual(diagnostics.map(({ path, status }) => [path, status]), [['changed', 'stale'], ['current', 'pending']]);
+  assert.deepEqual(diagnostics.map(({ path, status }) => [path, status]), [['changed', 'stale'], ['current', 'unverified']]);
 
   diagnostics.length = 0;
   const evaluateOptions: IfcxParseOptions = { ...options, evaluator: { evaluate } };

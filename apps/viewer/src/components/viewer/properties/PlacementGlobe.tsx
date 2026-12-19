@@ -13,7 +13,7 @@ import { probeMapWebglSupport } from '@/lib/geo/map-webgl-support';
 import type { LatLon } from '@/lib/geo/reproject';
 import type { GeocodeResult } from './location-map-geocode';
 import { insideArea, projectSite, type GlobeProject, type GlobeSite } from './globe-site';
-import type { PlacementScene } from './placement-globe-scene';
+import type { GroundPick, PlacementScene } from './placement-globe-scene';
 
 type Props = GlobeProject & { onApply: (site: GlobeSite) => void };
 type Status = 'loading' | 'ready' | 'locating' | 'outside' | 'failed' | 'pinOnly' | 'preview';
@@ -32,10 +32,9 @@ function GlobeContents(props: Props) {
   const [warning, setWarning] = useState(false);
   const [searching, setSearching] = useState(false);
 
-  function pick(point: LatLon, forceFlight = false, terrain?: number | null) {
+  async function pick(point: LatLon, forceFlight = false, refine?: GroundPick) {
     const globe = scene.current;
     if (!globe) return;
-    globe.cancelPick();
     const request = ++version.current;
     ++searchVersion.current;
     setSearching(false);
@@ -48,7 +47,12 @@ function GlobeContents(props: Props) {
     }
     setStatus('locating');
     const fly = forceFlight || !globe.near();
-    void projectSite(point, project, terrain).then(async next => {
+    try {
+      // Invalidate the old pin before waiting for terrain, so Apply cannot
+      // save the previous location while an oblique pick is resolving.
+      const contact = await refine?.();
+      if (request !== version.current) return;
+      const next = await projectSite(contact?.point ?? point, project, contact?.terrain);
       if (request !== version.current) return;
       if (!next) {
         globe.clear();
@@ -58,13 +62,13 @@ function GlobeContents(props: Props) {
       setSite(next);
       const shown = await globe.preview(next, fly);
       if (request === version.current) setStatus(shown ? 'preview' : 'pinOnly');
-    }).catch(error => {
+    } catch (error) {
       console.warn('[placement] Globe preview failed', error);
       if (request !== version.current) return;
       globe.clear();
       setSite(undefined);
       setStatus('failed');
-    });
+    }
   }
   const pickRef = useRef(pick);
   pickRef.current = pick;
@@ -73,7 +77,7 @@ function GlobeContents(props: Props) {
     let retired = false;
     void import('./placement-globe-scene').then(async ({ openPlacementGlobe }) => {
       if (retired) return;
-      const globe = await openPlacementGlobe(element, project, (p, height) => pickRef.current(p, false, height),
+      const globe = await openPlacementGlobe(element, project, (p, refine) => pickRef.current(p, false, refine),
         () => retired, () => { if (!retired) setWarning(true); });
       if (!globe) return;
       if (retired) { globe.dispose(); return; }

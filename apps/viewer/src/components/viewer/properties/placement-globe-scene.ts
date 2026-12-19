@@ -16,7 +16,9 @@ import type { CesiumModelPrimitive } from '../cesium/cesium-model-renderable';
 import { CITY_COVERAGE } from './CityCoverage';
 import { insideArea, type GlobeProject, type GlobeSite } from './globe-site';
 
-export async function openPlacementGlobe(host: HTMLElement, project: GlobeProject, select: (point: LatLon, height?: number | null) => void,
+export type GroundPick = () => Promise<{ point: LatLon; terrain: number | null }>;
+
+export async function openPlacementGlobe(host: HTMLElement, project: GlobeProject, select: (point: LatLon, refine?: GroundPick) => void,
   retired: () => boolean, warn: () => void) {
   const C = await loadCesium();
   if (retired()) return;
@@ -72,12 +74,9 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       pixelSize: 14, color: C.Color.CYAN, outlineColor: C.Color.BLACK, outlineWidth: 3,
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
     } });
-    let pickRevision = 0;
-    const cancelPick = () => { ++pickRevision; };
     const handler = viewer.screenSpaceEventHandler;
     handler.removeInputAction(C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
     handler.setInputAction(({ position: pixel }: { position: import('cesium').Cartesian2 }) => {
-      const turn = ++pickRevision;
       const picked = scene.pick(pixel)?.id;
       const label = pins.get(picked?.id);
       if (label && (picked !== marker || camera.positionCartographic.height > range * 4)) return select(label);
@@ -94,14 +93,14 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         // Photorealistic tiles have no globe surface. Intersect the camera ray
         // with the local ground plane at ellipsoidal height, not the zero
         // ellipsoid (an oblique pick in Paris otherwise misses by ~100 m).
-        void queryTerrainElevation(point).then(terrain => {
-          if (turn !== pickRevision || !lifetime.isLive(viewer)) return;
+        select(point, async () => {
+          const terrain = await queryTerrainElevation(point);
           const ground = position(point, (terrain ?? 0) + egm96Undulation(point.lat, point.lon));
           const up = C.Ellipsoid.WGS84.geodeticSurfaceNormal(ground);
-          const contact = C.IntersectionTests.rayPlane(ray, C.Plane.fromPointNormal(ground, up));
-          if (!contact) return;
+          const contact = up && C.IntersectionTests.rayPlane(ray, C.Plane.fromPointNormal(ground, up));
+          if (!contact) throw new Error('No ground intersection at this viewing angle');
           const pin = C.Cartographic.fromCartesian(contact);
-          select({ lat: C.Math.toDegrees(pin.latitude), lon: C.Math.toDegrees(pin.longitude) }, terrain);
+          return { point: { lat: C.Math.toDegrees(pin.latitude), lon: C.Math.toDegrees(pin.longitude) }, terrain };
         });
       }
     }, C.ScreenSpaceEventType.LEFT_CLICK);
@@ -172,7 +171,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       });
       return !cancelled() && !!modelRef.current;
     }
-    return { dispose, preview, clear, region, fly, search, cancelPick, range, near: () => camera.positionCartographic.height < range * 4 };
+    return { dispose, preview, clear, region, fly, search, range, near: () => camera.positionCartographic.height < range * 4 };
   } catch (error) {
     dispose();
     throw error;

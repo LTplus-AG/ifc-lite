@@ -1558,3 +1558,23 @@ ENTITY C SUBTYPE OF (A,B); END_ENTITY; END_SCHEMA;`);
   expect(comparison.fp).toEqual(['positive.abovezero|1|a.x']);
   expect(comparison.fn).toEqual(['positive.abovezero|1|b.x']);
 });
+
+it('resolves an aggregate once per model instance and respects transient changes (#14239)', () => {
+  const { schema } = generated('SCHEMA S; ENTITY Item; END_ENTITY; ENTITY Box; Items : LIST OF Item; END_ENTITY; END_SCHEMA;');
+  for (let run = 0; run < 2; run++) {
+    const model = runtime.Model.fromStepText('DATA;#1=ITEM();#2=BOX((#1));ENDSEC;', schema);
+    const box = model.get(2)!;
+    const item = model.get(1)!;
+    let reads = 0;
+    const raw = box.attributes[0];
+    if (!runtime.isAggregate(raw)) throw new Error('Expected a list');
+    const ref = raw[0];
+    Object.defineProperty(raw, 0, { get() { reads++; return ref; } });
+    for (let i = 0; i < 128; i++) expect(runtime.index(runtime.attr(box, 'ITEMS'), 1)).toBe(item);
+    expect(reads).toBeLessThanOrEqual(2);
+    const transient = new runtime.EntityInstance(model, 0, box.entity, [[item]], true);
+    expect(runtime.index(runtime.attr(transient, 'ITEMS'), 1)).toBe(item);
+    runtime.setAttr(transient, 'ITEMS', []);
+    expect(runtime.attr(transient, 'ITEMS')).toHaveLength(0);
+  }
+});

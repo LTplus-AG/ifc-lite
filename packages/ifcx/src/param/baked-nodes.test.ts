@@ -171,6 +171,16 @@ it('ifcx-param#34 the point limit of a file counts each baked node once', () => 
   assert.deepEqual(codes(5), [['valve', undefined], ['shared', undefined], ['last', 'limitMesh']]);
 });
 
+it('ifcx-param#34 a child that fails verification is counted once', () => {
+  const body = bake(triangle());
+  body.attributes['vendor::estimate'] = Number.POSITIVE_INFINITY;
+  const { nodes } = sample({ body });
+  nodes.push({ ...nodes[3], path: 'shared' });
+  const codes = (file: number) => [...checkBakedNodes(compose(nodes), { node: 3, file })].map(([node, { error }]) => [node.path, error?.code]);
+  // Two owners share one three-point child. Counting the failed child twice would trip a file limit of 5.
+  assert.deepEqual(codes(5), [['valve', 'outputDigest'], ['shared', 'outputDigest']]);
+});
+
 it('ifcx-param#34 a mismatch is reported although another check cannot finish', async () => {
   const { nodes, body } = sample();
   nodes[3].inherits = { ...nodes[3].inherits, material: 'missing' };
@@ -201,6 +211,29 @@ it('ifcx-param#34 an evaluation that differs from the stored bake under the same
   assert.deepEqual(await report([nodes], evaluator({ ...triangle(), faceVertexIndices: [0, 2, 1] })), differs);
   assert.deepEqual(await report([nodes], evaluator(triangle(), 'Body.frame')), differs);
   assert.deepEqual(await report([nodes], evaluator(triangle(), 'Body', true)), differs);
+});
+
+it('ifcx-param#34 a classless recorded node still reports a tampered bake', async () => {
+  const { nodes, body, derived } = sample();
+  const clean = sample();
+  nodes[0].children = { ...nodes[0].children, host: 'host' };
+  nodes[3] = { path: 'host', attributes: { 'bsi::ifc::class': { code: 'IfcWall' } }, children: { part: 'part' } };
+  nodes.push({
+    path: 'part', children: { Body: body.path },
+    attributes: { 'ifcxparam::ref': pin, [input]: 4, 'ifcxparam::derived': derived },
+  });
+  body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
+  assert.deepEqual(await report([nodes], never, 1), [['part', 'invalid', 'outputDigest']]);
+
+  // Without the pin and the record the same tamper is already reported.
+  const bare = structuredClone(clean.nodes);
+  bare[0].children = { ...bare[0].children, host: 'host' };
+  bare[3] = { path: 'host', attributes: { 'bsi::ifc::class': { code: 'IfcWall' } }, children: { part: 'part' } };
+  bare.push({ path: 'part', children: { Body: clean.body.path } });
+  const bareBody = bare.find((node) => node.path === clean.body.path);
+  assert.ok(bareBody?.attributes);
+  bareBody.attributes['usd::usdgeom::mesh'] = triangle(1.5);
+  assert.deepEqual(await report([bare], never, 1), [['part', 'invalid', 'outputDigest']]);
 });
 
 it('ifcx-param#34 baked geometry without a derived record is checked against its own marker', async () => {

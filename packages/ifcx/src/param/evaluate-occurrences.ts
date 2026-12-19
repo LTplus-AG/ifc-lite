@@ -115,17 +115,18 @@ function* staleOccurrences(
     const path = node.path;
     const expressId = pathToId.get(path);
     const recorded = node.attributes.has(PARAM_DERIVED);
-    if (recorded && expressId === undefined) continue;
     const invalid = (error: unknown) => {
       const code = error instanceof CarrierError ? error.code : undefined;
       onParamDiagnostic?.({ path, status: code && UNFINISHED.has(code) ? 'unverified' : 'invalid',
         message: errorMessage(error), ...(code ? { code } : {}) });
     };
     // A known mismatch comes first: whatever else is wrong, this geometry is not what its stamps say.
+    // A classless node has no express id, but a tampered bake still has to be reported.
     if (bake.error?.code === 'outputDigest') {
       invalid(bake.error);
       continue;
     }
+    if (recorded && expressId === undefined) continue;
     if (types.has(path) && (ownKeys(node).has(PARAM_DERIVED) || hasBakedChildren(node))) {
       invalid(new Error('A type node cannot carry a derived record or baked geometry'));
       continue;

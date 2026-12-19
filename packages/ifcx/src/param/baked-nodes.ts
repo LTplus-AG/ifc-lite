@@ -154,7 +154,6 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLi
     const points = paramRecord(child.attributes.get(ATTR.MESH))?.points;
     const count = Array.isArray(points) ? points.length : 0;
     if (count > limits.node || filePoints + count > limits.file) throw new CarrierError('limitMesh', child.path);
-    filePoints += count;
     const keys = ownOpinions(child)?.keys;
     if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
     const verified = {
@@ -163,6 +162,8 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLi
       inheritedOutput: !completeBakeTemplates(child, scene)
         || (!!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))),
     };
+    // Count only a child that finished, so a failed revisit cannot charge its points twice.
+    filePoints += count;
     cache.set(child, verified);
     return verified;
   };

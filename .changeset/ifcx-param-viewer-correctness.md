@@ -10,4 +10,5 @@ Read parametric IFCX as the ifcx-param 1.0 draft defines it.
 - A bake whose digests do not match is reported as `invalid` also when the file does not hold its definition.
 - A digest mismatch is reported before any check that could not finish. Baked geometry without a derived record is checked too.
 - An evaluation that has the stored source hash but other geometry is reported as `unverified` with code `outputDigest`.
+- An inherited input that cannot be evaluated now reports `stale` with code `unverified`.
 - A missing definition is still `unresolved`, now with a code when the stored bake could not be checked either.

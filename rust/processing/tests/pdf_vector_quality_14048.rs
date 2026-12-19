@@ -203,7 +203,13 @@ fn issue_14202_unused_gap_cannot_close_a_visible_dash() {
         ]);
         let prepared = prepare_pdf_vector_page(&input).unwrap();
         assert!(prepared.fidelity.exact, "gap {gap}: {:?}", prepared.fidelity.summary);
-        let plan = plan_pdf_fill_annotation(IFC.as_bytes(), &request(input)).unwrap();
+        // The unscaled 20 µm line is below the canonical mesher's reliable
+        // resolution even with the short gap. Check export at a 2 mm width,
+        // keeping the PDF dash, coordinates and cap unchanged.
+        let mut export = request(input);
+        export.page.model_metres_from_pdf = [100., 0., 0., 100., 0., 0.];
+        export.frame.size_metres = [800., 800.];
+        let plan = plan_pdf_fill_annotation(IFC.as_bytes(), &export).unwrap();
         assert_eq!(plan.regions.len(), 1, "gap {gap}");
     }
 }

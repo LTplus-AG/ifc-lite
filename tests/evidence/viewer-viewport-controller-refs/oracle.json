@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skipping camera.enableFirstPersonMode in useViewportControllerRefs leaves walk mode disabled when activeTool switches to walk (#13380).",
+  "key": "apps/viewer/src/components/viewer/viewport/useViewportControllerRefs.ts",
+  "mutation": "tests/evidence/viewer-viewport-controller-refs/walk-first-person-mode.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/Viewport.part2.test.tsx"
+}

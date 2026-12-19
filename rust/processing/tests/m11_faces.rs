@@ -316,7 +316,7 @@ fn issue_14048_rows_without_a_plane_attribute_nothing() {
     // z = 0 facing +Z through the anchor vertex: only the old fallback plane ever held it.
     let stray = tri([2., 2., 0.], [3., 2., 0.], [2., 3., 0.], [0., 0., 1.]);
     let set = [set];
-    assert_eq!(candidates(&set, &stray, CHORD).map_err(proof), Err(Unproven::Unattributed { entity: Some(7) }));
+    assert_eq!(candidates(&set, &stray, CHORD).map(drop).map_err(proof), Err(Unproven::Unattributed { entity: Some(7) }));
     // The real row still attributes its own triangle.
     assert_eq!(key(&set, tri([0.7, 0.7, 1.], [0.9, 0.6, 1.], [0.8, 0.9, 1.], [0., 0., 1.])), Ok((7, "row(1)".into())));
 }

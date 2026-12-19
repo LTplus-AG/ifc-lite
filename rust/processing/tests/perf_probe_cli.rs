@@ -7,7 +7,8 @@
 #[path = "../examples/perf_probe/cli.rs"]
 mod cli;
 #[path = "../examples/perf_probe/result_cache.rs"]
-#[allow(dead_code)]
+// Its unit tests sit mid-file; that lint only fires when it is compiled as a test.
+#[allow(dead_code, clippy::items_after_test_module)]
 mod result_cache;
 #[path = "../examples/perf_probe/summary.rs"]
 mod summary;

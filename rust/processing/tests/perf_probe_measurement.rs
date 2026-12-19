@@ -16,7 +16,8 @@ mod phase_timings;
 #[allow(dead_code)]
 mod probe;
 #[path = "../examples/perf_probe/result_cache.rs"]
-#[allow(dead_code)]
+// Its unit tests sit mid-file; that lint only fires when it is compiled as a test.
+#[allow(dead_code, clippy::items_after_test_module)]
 mod result_cache;
 
 use ifc_lite_processing::ProcessingStats;

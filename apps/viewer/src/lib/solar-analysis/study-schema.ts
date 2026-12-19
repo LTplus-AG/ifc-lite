@@ -74,7 +74,7 @@ function coordinates(value: Record<string, unknown>): boolean {
     finite(value.longitude) && Math.abs(value.longitude) <= 180;
 }
 
-function options(value: unknown): boolean {
+function options(value: unknown): value is Study['options'] {
   return record(value, 'site year month step minutes') &&
     integer(value.year, 100, 9998) && integer(value.month, 0, 12) &&
     positive(value.step) && integer(value.minutes, 1) &&
@@ -141,11 +141,10 @@ function contextSettings(value: unknown): boolean {
     overrides(value.overrides);
 }
 
-/** Saved surroundings must still parse as the importer left them; no buildings is fine. */
+/** The worker reads this text as stored, so it must be exactly what the importer writes; no buildings is fine. */
 function osmExtract(value: string): boolean {
   try {
-    normaliseOsm(value);
-    return true;
+    return normaliseOsm(value) === value;
   } catch {
     return false;
   }
@@ -183,7 +182,7 @@ export function validStudy(value: unknown): value is Study {
       !array(value.faces, MAX_FACES) || !value.faces.length || !metricKeys.some(key => key === value.metric) ||
       !text(value.active)) return false;
 
-  const { step } = (value as unknown as Study).options;
+  const { step } = value.options;
   let cells = 0;
   let triangleCoordinates = 0;
   const keys = new Set<string>();

@@ -20,7 +20,7 @@ import { toGlobalIdFromModels, useViewerStore } from '@/store';
 import { studyShadowsEnabled } from '@/store/slices/solarSlice';
 import { IDBFactory } from 'fake-indexeddb';
 import { cleanup, click, render, settle } from '@/test/render.js';
-import { saveStudy } from '@/lib/solar-analysis/library';
+import { deleteStudy, saveStudy } from '@/lib/solar-analysis/library';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { SolarChunkBoundary } from '../SolarChunkBoundary';
 import { SolarToolbar } from '../solar/SolarToolbar';
@@ -595,6 +595,43 @@ test('#14190 Clear wins over an open or comparison that is still loading', async
     click(button(root, 'Open')!);
     await wait();
     assert.equal(useAnalysis.getState().study?.name, study.name, 'a later open still works');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 the leap-day note appears only for weather without February 29', () => {
+  useViewerStore.setState({ ...fixtureModels(fixtureModel('roof')), solarDateMs: Date.UTC(2024, 5, 21) });
+  useAnalysisHost.setState({ site });
+  for (const [hours, shown] of [[8760, true], [8784, false]] as const) {
+    const values = Array<number>(hours).fill(0);
+    useAnalysis.setState({ weather: { site: `${site.latitude}/${site.longitude}`, hash: 'h', data: { station: 'S', latitude: 47, longitude: 8, offset: 1,
+      distanceKm: 0, dni: values, dhi: values, ghi: values, temperature: values, wind: values } } });
+    assert.equal(/February 29/.test(render(<Setup />).textContent ?? ''), shown, `${hours} hours`);
+  }
+});
+
+test('#14190 an open that fails after Clear leaves no error behind', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    await saveStudy(study);
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    await deleteStudy(study.name);
+    for (const clear of [true, false]) {
+      act(() => useAnalysis.setState({ error: '' }));
+      click(button(root, 'Open')!);
+      if (clear) act(() => clearStudy());
+      await wait();
+      assert.equal(useAnalysis.getState().error !== '', !clear);
+    }
   } finally {
     if (original) Object.defineProperty(globalThis, 'indexedDB', original);
     else Reflect.deleteProperty(globalThis, 'indexedDB');

@@ -113,6 +113,10 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
     // #14190 Surroundings that the study worker could not parse are not reusable.
     ...['{', 'null', '[]', '{"elements":{}}', '{"elements":[null]}', '{"elements":[],"remark":"timeout"}',
       '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"nodes":[1,2,3]}]}',
+      // The importer drops these, but the worker would read them as stored and refuse the file.
+      '{"elements":[{}]}', '{"elements":[{"type":"node","id":1,"lat":47,"lon":8}]}',
+      '{"elements":[{"type":"way","tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"yes","height":8},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
     ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },

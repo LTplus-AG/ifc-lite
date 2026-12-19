@@ -25,9 +25,10 @@ export function Library({stale}:{stale:boolean}) {
   const [pending,setPending] = useState(false);
   const refresh = useCallback(()=>{ void listStudies().then(setNames).catch(fail); },[]);
   function perform(fn: ()=>Promise<void>) {
+    const started = clearRevision();
     setPending(true);
     patch({error:''});
-    void fn().catch(fail).finally(()=>setPending(false));
+    void fn().catch(error => { if (started === clearRevision()) fail(error); }).finally(()=>setPending(false));
   }
   async function open(name:string, compare:boolean) {
     const started = clearRevision();

@@ -40,7 +40,7 @@ const quadratic = (v: string): boolean => {
 };
 
 describe('the ladder is a real instrument', () => {
-  it('exposes the shape the consuming suite pins its comments to', () => {
+  it('exposes the shape the consuming suites pin their comments to', () => {
     // These are quoted as figures in the consumer's docblock; changing one
     // without re-recording those figures is meant to red here.
     expect(BUDGET_MS).toBe(500);

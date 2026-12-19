@@ -81,6 +81,7 @@ on:
       # any of them can break this job and must be able to trigger it.
       - "packages/codegen/**"
       - "packages/geometry/**"
+      - "packages/timing-ladder/**"
       - "packages/wasm/**"
       - "packages/wasm-lifecycle/**"
       - "tools/ifcopenshell_reference/check_alignment.py"

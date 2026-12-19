@@ -2,7 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::{dedup_cell, tri_normal};
+use super::{cluster, tri_normal};
+use crate::math::v3;
 use crate::mesh::Mesh;
 
 // Post-cut aspect threshold for triggering vertex canonicalization (#1007).
@@ -14,10 +15,7 @@ const SLIVER_ASPECT: f64 = 8.0;
 /// `(NaN, NaN)`, which every caller treats as degenerate.
 #[inline]
 fn edge_extremes(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> (f64, f64) {
-    let d = |p: [f64; 3], q: [f64; 3]| {
-        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
-    };
-    let (e0, e1, e2) = (d(a, b), d(b, c), d(c, a));
+    let (e0, e1, e2) = (v3::dist(a, b), v3::dist(b, c), v3::dist(c, a));
     if !(e0.is_finite() && e1.is_finite() && e2.is_finite()) {
         return (f64::NAN, f64::NAN);
     }
@@ -123,32 +121,7 @@ pub(crate) fn canonicalize_cut_vertices(mesh: &Mesh, region: Option<Region<'_>>)
     }
 
     // Map each vertex to the first raw position in its deduplication cell.
-    let pos = |i: usize| -> [f64; 3] {
-        [
-            mesh.positions[i * 3] as f64,
-            mesh.positions[i * 3 + 1] as f64,
-            mesh.positions[i * 3 + 2] as f64,
-        ]
-    };
-    let mut canon_of: Vec<usize> = vec![0; vertex_count];
-    let mut cpos: Vec<[f64; 3]> = Vec::new();
-    {
-        // FxHashMap (canonical ids are insertion-ordered via `cpos.len()`, the
-        // map is only queried by key — output identical, no tree-balance cost).
-        let mut seen: rustc_hash::FxHashMap<(i64, i64, i64), usize> =
-            rustc_hash::FxHashMap::default();
-        for i in 0..vertex_count {
-            let p = pos(i);
-            let mut fresh = || {
-                cpos.push(p);
-                cpos.len() - 1
-            };
-            canon_of[i] = match dedup_cell(p) {
-                Some(key) => *seen.entry(key).or_insert_with(fresh),
-                None => fresh(),
-            };
-        }
-    }
+    let (canon_of, cpos) = cluster::dedup_canonical_vertices(mesh, vertex_count);
 
     // Triangles as canonical-id triples; drop degenerate / out-of-range.
     let mut tris: Vec<[usize; 3]> = Vec::with_capacity(mesh.indices.len() / 3);

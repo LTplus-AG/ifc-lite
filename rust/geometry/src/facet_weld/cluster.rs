@@ -23,13 +23,17 @@ const ANCHOR_ENGAGE_METERS: f64 = 100.0;
 
 /// Step 1: dedup vertices by snapped position so shared corners become one
 /// canonical vertex (watertight weld moves every incident facet together).
+/// Each cell keeps its FIRST raw position; the post-cut canonicalization
+/// shares this map.
 pub(super) fn dedup_canonical_vertices(
     mesh: &Mesh,
     vertex_count: usize,
 ) -> (Vec<usize>, Vec<[f64; 3]>) {
     let mut canon_of: Vec<usize> = vec![0; vertex_count];
     let mut canon_pos: Vec<[f64; 3]> = Vec::new();
-    let mut seen: BTreeMap<(i64, i64, i64), usize> = BTreeMap::new();
+    // FxHashMap: canonical ids are insertion-ordered via `canon_pos.len()` and
+    // the map is only queried by key, so output equals the BTreeMap's.
+    let mut seen: rustc_hash::FxHashMap<(i64, i64, i64), usize> = rustc_hash::FxHashMap::default();
     for (i, slot) in canon_of.iter_mut().enumerate() {
         let p = [
             mesh.positions[i * 3] as f64,

@@ -461,21 +461,31 @@ fn lofted_hole_collapsing_to_a_point_keeps_outward_walls_14048() {
     }
 }
 
-/// A loop whose perimeter is not finite cannot be resampled, so the loft is
-/// refused instead of silently collapsing that loop to its first point
-/// (#14048).
+/// #14048: the LONGER loop (the one that is not resampled) is checked too. Its
+/// ±5e307 span overflows the perimeter, which was only checked on the
+/// shorter, resampled loop, so the loft returned non-finite geometry.
 #[test]
-fn lofted_loop_with_a_non_finite_perimeter_is_refused_14048() {
-    let mut start = create_rectangle(10.0, 10.0);
-    start.add_hole(vec![Point2::new(-1.0, -1.0), Point2::new(f64::NAN, 1.0), Point2::new(1.0, 1.0)]);
-    let mut end = create_rectangle(10.0, 10.0);
-    end.add_hole(vec![
-        Point2::new(-1.0, -1.0),
-        Point2::new(-1.0, 1.0),
-        Point2::new(1.0, 1.0),
-        Point2::new(1.0, -1.0),
+fn lofted_longer_loop_with_an_overflowing_perimeter_is_refused_14048() {
+    let huge = Profile2D::new(vec![
+        Point2::new(-5e307, 0.0),
+        Point2::new(5e307, 0.0),
+        Point2::new(5e307, 1.0),
+        Point2::new(-5e307, 1.0),
     ]);
-    assert!(extrude_profile_lofted(&start, &end, 2.0, None).is_err());
+    let small = Profile2D::new(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0), Point2::new(0.0, 1.0)]);
+    for (start, end) in [(&huge, &small), (&small, &huge)] {
+        let result = extrude_profile_lofted(start, end, 2.0, None);
+        assert!(matches!(result, Err(Error::InvalidProfile(_))), "{result:?}");
+    }
+}
+
+/// #14048: finite f64 loops whose coordinates leave the f32 mesh range
+/// (|x| > ~3.4e38) are refused rather than stored as infinities.
+#[test]
+fn lofted_output_beyond_the_f32_range_is_refused_14048() {
+    let square = |s: f64| create_rectangle(s, s);
+    let result = extrude_profile_lofted(&square(1e39), &square(2e39), 2.0, None);
+    assert!(matches!(result, Err(Error::InvalidProfile(_))), "{result:?}");
 }
 
 /// Twice the area of each triangle, from the mesh's f32 positions.

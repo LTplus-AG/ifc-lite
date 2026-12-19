@@ -8,14 +8,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "parse: entity scan + lookup + preprocess + untimed glue phase, callgrind Ir of own code, single thread",
-      "ceiling": 73185077,
+      "ceiling": 73024862,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:41:12.187Z"
+        "commit": "311e00d77a137027be45688e00f26c377d6b67e1",
+        "measuredAt": "2026-12-19T09:02:56.797Z"
       }
     },
     {
@@ -24,14 +24,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "entity scan phase, callgrind Ir of own code, single thread",
-      "ceiling": 44921009,
+      "ceiling": 44853825,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:41:12.187Z"
+        "commit": "311e00d77a137027be45688e00f26c377d6b67e1",
+        "measuredAt": "2026-12-19T09:02:56.797Z"
       }
     },
     {
@@ -40,14 +40,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "by-id lookup build phase, callgrind Ir of own code, single thread",
-      "ceiling": 7391559,
+      "ceiling": 7311071,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "b9181251d0ca001bad60dc30d7e643141d33553d",
-        "measuredAt": "2026-12-18T09:15:12.897Z"
+        "commit": "311e00d77a137027be45688e00f26c377d6b67e1",
+        "measuredAt": "2026-12-19T09:02:56.797Z"
       }
     },
     {
@@ -88,14 +88,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/AC20-FZK-Haus.ifc",
       "description": "whole pipeline (like total_time_ms) phase, callgrind Ir of own code, single thread",
-      "ceiling": 310605096,
+      "ceiling": 310353093,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:41:12.187Z"
+        "commit": "311e00d77a137027be45688e00f26c377d6b67e1",
+        "measuredAt": "2026-12-19T09:02:56.797Z"
       }
     }
   ]

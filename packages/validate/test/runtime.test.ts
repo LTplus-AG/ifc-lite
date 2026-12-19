@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { uniqueAggregate } from '../src/runtime/unique-aggregate.js';
 import { describe, expect, it } from 'vitest';
 import * as r from '../src/runtime/index.js';
 import { UNKNOWN, type Logical, type Value } from '../src/runtime/values.js';
@@ -152,4 +153,34 @@ it('copies mutable aggregates inside nested Typed values on EXPRESS assignment (
   r.setIndex(r.index(copy, 1), 2, 99);
   expect(r.index(r.index(copy, 1), 2)).toBe(99);
   expect(r.index(r.index(original, 1), 2)).toBe(10);
+});
+
+describe('aggregate uniqueness (#14239)', () => {
+  it('reads reference IDs and simple values a linear number of times', () => {
+    for (const Wrapper of [r.Ref, r.StepInteger]) {
+      for (const size of [128, 1024]) {
+        let reads = 0;
+        const members = Array.from({ length: size }, (_, i) => new Proxy(new Wrapper(i), {
+          get(target, key) {
+            if (key === 'id' || key === 'value') reads++;
+            return Reflect.get(target, key);
+          },
+        }));
+        expect(uniqueAggregate(members)).toBe(true);
+        expect(reads).toBeLessThanOrEqual(size * 4);
+        expect(uniqueAggregate([...members, new Wrapper(0)])).toBe(false);
+      }
+    }
+  });
+
+  it('matches instance comparison even for collisions and indeterminate members', () => {
+    const values: Value[] = [undefined, UNKNOWN, false, 0, -0, NaN, 1, '1', '#1',
+      new r.Ref(1), new r.StepInteger(1), new r.StepReal(1), new r.Typed('A', 1),
+      new r.Typed('B', 1), new r.EnumValue('X'), 'X', new r.BinaryValue('0F'),
+      [undefined], [1, 2], [2, 1], new r.Typed('A', [1, 2])];
+    for (const a of values) for (const b of values) {
+      expect(uniqueAggregate([a, b])).toBe(r.same(a, b) !== true);
+    }
+    expect(uniqueAggregate([new r.Typed('A', 1), new r.Typed('B', 1), new r.Typed('b', 1)])).toBe(false);
+  });
 });

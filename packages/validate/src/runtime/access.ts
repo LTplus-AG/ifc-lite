@@ -18,9 +18,9 @@ import {
 export { EvaluationError } from './errors.js';
 
 const IN_PROGRESS = Symbol('IN_PROGRESS');
-const memo = new WeakMap<EntityInstance, Map<string | InverseMeta, Value | typeof IN_PROGRESS>>();
+const memo = new WeakMap<EntityInstance, Map<string | InverseMeta | AttributeMeta, Value | typeof IN_PROGRESS>>();
 
-function memoized(inst: EntityInstance, key: string | InverseMeta, compute: () => Value): Value {
+function memoized(inst: EntityInstance, key: string | InverseMeta | AttributeMeta, compute: () => Value): Value {
   let cache = memo.get(inst);
   if (!cache) memo.set(inst, (cache = new Map()));
   const hit = cache.get(key);
@@ -86,9 +86,17 @@ export function attr(base: Value, name: string, group?: string): Value {
   switch (slot.k) {
     case 'explicit': {
       const raw = base.attributes[slot.index];
-      const value = base.transient ? raw : resolve(base.model, raw);
-      if (isAggregate(value) && base.model) applyAggregateType(base.model.schema, slot.attribute.type, value);
-      return value;
+      const read = () => {
+        const value = base.transient ? raw : resolve(base.model, raw);
+        if (isAggregate(value) && base.model) applyAggregateType(base.model.schema, slot.attribute.type, value);
+        return value;
+      };
+      // Only immutable model aggregates need a cache. Avoid retaining a map
+      // for scalar reads, and always observe assignments to transient instances.
+      if (base.model && !base.transient && isAggregate(unwrapValue(raw))) {
+        return memoized(base, slot.attribute, read);
+      }
+      return read();
     }
     case 'derived': {
       const fn = slot.fn;

@@ -107,3 +107,12 @@ fn saddles_are_filled() {
     assert_eq!(mask[w + 2], 1);
     assert_eq!(mask[2 * w + 1], 1);
 }
+
+/// The radius-1 opening bounds its column loop with `saturating_sub`, like
+/// its row loop: a zero-width grid is a no-op, not an underflow panic.
+#[test]
+fn radius_one_opening_accepts_zero_width_grid() {
+    let mut mask: Vec<u8> = Vec::new();
+    open_by_reconstruction(&mut mask, 0, 5, 1);
+    assert!(mask.is_empty());
+}

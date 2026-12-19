@@ -26,7 +26,10 @@ mod plan {
     use ifc_lite_core::EntityScanner;
     use ifc_lite_export::plan::{execute, Disposition, ExportPlan, ObjectRef, Patch, PropScope, PropWrite, PsetKind, WriteReport};
 
-    #[allow(dead_code)]
+    // The shared fixture module re-exports scene helpers the crate's own tests
+    // import. This integration test uses only a subset, so those re-exports
+    // are unused here (#14048).
+    #[allow(dead_code, unused_imports)]
     #[path = "test_fixtures.rs"]
     mod test_fixtures;
 

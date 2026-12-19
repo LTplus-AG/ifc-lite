@@ -6,7 +6,7 @@ use crate::element::StyleSource;
 use super::appearance_resolve::{bind, resolve_parts, unsupported, Bound, PartSource};
 use super::{Context, OwnedMeshProductionContext, RetainedProductPlan, Requirement, ShapeOnlyProduct};
 use crate::element::assembly_job::AssemblyJob;
-use crate::element::session_retained::error::RetainedExecutionError as Error;
+use crate::element::session_retained::error::{budget_checkpoint, RetainedExecutionError as Error};
 use crate::element::session_retained::publication::PartAppearance;
 use crate::element::session_retained::RetainedContextError;
 use crate::element::{ElementJobKind, ElementMeshJob, MeshProductionContext, OwnedMeshProductionData, ProductionModel};
@@ -41,6 +41,15 @@ fn resolve_plan(
     element_color: [f32; 4],
 ) -> Result<Vec<PartAppearance>, Error> {
     let source = model.source().ok_or(Error::Source(RetainedContextError::Missing))?;
+    // Binding, decoding and style resolution all run before `apply` charges their
+    // results: stop at a fired deadline and admit them to the product budget first.
+    budget_checkpoint()?;
+    let values = plan.values().len() as u64;
+    let _bindings = ifc_lite_geometry::resource::charge(Cost {
+        work: values.saturating_add(1),
+        live_bytes: values.saturating_mul(std::mem::size_of::<Bound>() as u64),
+        ..Default::default()
+    }).map_err(Error::Stopped)?;
     let parts: Vec<Bound> = plan.values().enumerate().map(|(index, value)| {
         let mut part = bind(&value.presentation().collect::<Vec<_>>())?;
         if let Some(layers) = plan.layers() { part.source = PartSource::Material(layers.tags[index].material_id); }

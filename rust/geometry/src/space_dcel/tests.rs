@@ -841,6 +841,38 @@
     }
 
     #[test]
+    fn split_face_rejects_an_unknown_endpoint_in_either_order_14211() {
+        let mut plate = SpacePlate::build(&loop_segments(&rect(0.0, 0.0, 4.0, 3.0), 1), BuildOptions::default());
+        let room = plate.rooms().next().unwrap();
+        let corner = plate.find_vertex_near(0.0, 0.0, 1e-6).unwrap();
+        let missing = VertexId(u32::MAX);
+        let before = plate.room_patches();
+        for (a, b) in [(corner, missing), (missing, corner)] {
+            assert_eq!(plate.split_face(room, a, b, None), Err(EditError::VerticesNotOnFace));
+            assert_eq!(plate.room_patches(), before);
+        }
+    }
+
+    #[test]
+    fn a_flush_edge_split_cannot_hide_a_doubly_inverted_inset_14211() {
+        // The split projects onto the southwest inset corner. One edge
+        // collapses there, while all remaining edges still run backwards.
+        let mut plate = SpacePlate::build(&thick_loop(&rect(0.0, 0.0, 1.0, 1.0), 1, 0.75), BuildOptions::default());
+        let room = plate.rooms().next().unwrap();
+        let a = plate.find_vertex_near(0.0, 0.0, 1e-6).unwrap();
+        let b = plate.find_vertex_near(1.0, 0.0, 1e-6).unwrap();
+        let bottom = edge_between(&plate, a, b);
+        for split in [false, true] {
+            if split {
+                plate.split_edge(bottom, 0.75, 0.0).unwrap();
+            }
+            let centre = plate.face_outline(room);
+            assert_eq!(plate.net_outline(room, true), centre);
+            assert_eq!(plate.gap_boundary(room, -1.0), centre);
+        }
+    }
+
+    #[test]
     fn net_outline_thickness_survives_an_edge_split() {
         let mut plate = SpacePlate::build(&thick_loop(&rect(0.0, 0.0, 4.0, 3.0), 100, 0.25), BuildOptions::default());
         let room = plate.rooms().next().unwrap();

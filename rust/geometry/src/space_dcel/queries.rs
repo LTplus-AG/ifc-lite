@@ -313,13 +313,13 @@ fn inset_fits(centre: &[[f64; 2]], verts: &[[f64; 2]], lines: &[Line]) -> bool {
 
 /// Whether every edge `verts[i]`→`verts[i + 1]` runs against `lines[i]`, the
 /// line it was offset along: a ring inset past its half-width in both
-/// directions, point-mirrored with its winding intact. A zero-length edge
-/// (two faces exactly flush) does not count as reversed.
+/// directions, point-mirrored with its winding intact. A collinear wall
+/// split can collapse an edge to a point. It contributes no direction.
 fn all_edges_reversed(verts: &[[f64; 2]], lines: &[Line]) -> bool {
     let n = verts.len();
     (0..n).all(|i| {
         let (p, q, d) = (verts[i], verts[(i + 1) % n], lines[i].1);
-        (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] < 0.0
+        p == q || (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] < 0.0
     })
 }
 

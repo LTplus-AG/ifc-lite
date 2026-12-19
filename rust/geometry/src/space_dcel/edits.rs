@@ -126,10 +126,9 @@ impl SpacePlate {
     /// the bridge, so `v` can have several; take the visit whose interior
     /// wedge holds `toward` (#14048), else the last, as before.
     fn cut_exit(&self, face: FaceId, v: VertexId, toward: VertexId) -> Option<HalfEdgeId> {
-        let angle = |to: VertexId| {
-            let (p, q) = (self.vertices[v.0 as usize].pos, self.vertices[to.0 as usize].pos);
-            (q[1] - p[1]).atan2(q[0] - p[0])
-        };
+        let p = self.vertex_position(v)?;
+        let angle = |q: [f64; 2]| (q[1] - p[1]).atan2(q[0] - p[0]);
+        let cut = angle(self.vertex_position(toward)?);
         let ccw = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
         let mut last = None;
         for h in self.face_half_edges(face) {
@@ -139,10 +138,11 @@ impl SpacePlate {
             }
             // Face on the left: its wedge at `v` turns CCW from the outgoing
             // edge to the reversed incoming one. A spur tip's wedge is full.
-            let out = angle(self.dest(h));
-            let span = ccw(out, angle(self.half_edges[he.prev.0 as usize].origin));
+            let out = angle(self.vertex_position(self.dest(h))?);
+            let incoming = self.half_edges[he.prev.0 as usize].origin;
+            let span = ccw(out, angle(self.vertex_position(incoming)?));
             let span = if span > 0.0 { span } else { std::f64::consts::TAU };
-            let off = ccw(out, angle(toward));
+            let off = ccw(out, cut);
             if off > 0.0 && off < span {
                 return Some(h);
             }

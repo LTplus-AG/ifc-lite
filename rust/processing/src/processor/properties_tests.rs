@@ -93,45 +93,25 @@ fn collects_a_single_bare_relating_property_definition() {
 }
 
 #[test]
-fn direct_assignment_applies_every_grouped_property_set() {
+fn lazy_resolution_applies_every_grouped_property_set() {
+    let content = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+        #30=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('value-a'),$);\n\
+        #31=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('value-b'),$);\n\
+        #20=IFCPROPERTYSET('gid1',$,'Pset_A',$,(#30));\n\
+        #22=IFCPROPERTYSET('gid2',$,'Pset_B',$,(#31));\n\
+        #40=IFCRELDEFINESBYPROPERTIES('gid3',$,$,$,(#50),(#20,#22));\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let index = build_entity_index(content);
+    let spans = [index[&40]];
+    let mut decoder = EntityDecoder::with_index(content, index);
     let mut jobs = [EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
-    let property_values_by_id = FxHashMap::from_iter([
-        (30, ("PropA".to_string(), "value-a".to_string())),
-        (31, ("PropB".to_string(), "value-b".to_string())),
-    ]);
-    let property_sets_by_id = FxHashMap::from_iter([
-        (
-            20,
-            PropertySetDefinition {
-                name: Some("Pset_A".to_string()),
-                property_ids: vec![30],
-            },
-        ),
-        (
-            22,
-            PropertySetDefinition {
-                name: Some("Pset_B".to_string()),
-                property_ids: vec![31],
-            },
-        ),
-    ]);
-    let links = [RelDefinesByPropertiesLink {
-        property_set_ids: vec![20, 22],
-        related_object_ids: vec![50],
-    }];
 
-    assign_space_zone_properties(
-        &mut jobs,
-        &FxHashSet::from_iter([50]),
-        &property_values_by_id,
-        &property_sets_by_id,
-        &links,
-    );
+    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
 
     let properties = jobs[0]
         .space_zone_properties
         .as_ref()
-        .expect("direct assignment should retain both grouped property sets");
+        .expect("lazy resolution should retain both grouped property sets");
     assert_eq!(
         properties.get("Pset_A.PropA").map(String::as_str),
         Some("value-a")

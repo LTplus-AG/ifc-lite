@@ -8,6 +8,31 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## An interval pre-filter cannot certify "on the plane" (#14233)
+
+**Shipped: `mixed::validate_one` checks supported seam endpoints with
+`on_plane`, not `on_plane_cached`.** #14183 put the cached-lambda interval
+tier in front of these four checks. A valid endpoint lies ON its carrier and
+support planes, and an interval filter can only certify a nonzero sign, so on
+FZK-Haus and ISSUE_129 the tier never decided a call: every call paid for it
+and then ran the same `on_plane` anyway. Output was unchanged either way. The
+PR has the callgrind figures.
+
+Lessons:
+
+- **Put a filter where the expected answer is the one it can prove.**
+  `on_plane_cached` pays off in `propagate_prepared`, where most candidate
+  points are off the plane and the filter rejects them cheaply. In a
+  validation that expects `Zero` it is pure overhead.
+- **"Verdicts unchanged, cheaper" needs a call-count check.** Under callgrind,
+  compare the call counts of the downstream exact predicates
+  (`predicates::orient3d`, `fixed::indirect_orient3d`) before and after. If
+  they do not drop, the new tier settled nothing.
+- **Attribute a mixed PR per function before rebaselining.** #14183's ISSUE_129
+  gain came entirely from the `finite_patch::near_shared_patch` simplification.
+  Its FZK cost came from this tier, so dropping the tier kept the gain and
+  removed the cost.
+
 ## Main-thread WASM streaming holds the source once (#13914, closed)
 
 **Rejected: holding the source file in wasm across the main-thread stream's

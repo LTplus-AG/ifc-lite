@@ -7,6 +7,11 @@ use crate::api::IfcAPI;
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_processing::element::OwnedMeshProductionData;
 
+// Sibling binding regressions ride this plain `#[cfg(test)]` chain: the
+// feature-gated `api/mod.rs` declarations stop the revert oracle (#14048).
+#[path = "../issue_14048_bindings_tests.rs"]
+mod issue_14048_bindings_tests;
+
 const PLAIN: &str = include_str!("../../../../processing/tests/fixtures/c4_bare_type_map_7782.ifc");
 
 fn authored() -> String {

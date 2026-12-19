@@ -36,9 +36,9 @@ impl ClashChunkWorker {
 
     /// Register shared instanced prototypes (`ranges = [count, ...posR, ...idxR]`).
     #[wasm_bindgen(js_name = registerPrototypes)]
-    pub fn register_prototypes(&mut self, positions: &[f32], indices: &[u32], ranges: &[u32]) -> Result<(), JsValue> {
+    pub fn register_prototypes(&mut self, positions: Vec<f32>, indices: Vec<u32>, ranges: &[u32]) -> Result<(), JsValue> {
         self.inner
-            .register_prototypes_packed(positions.to_vec(), indices.to_vec(), ranges)
+            .register_prototypes_packed(positions, indices, ranges)
             .map_err(js_err)?;
         self.last_floats = Vec::new();
         Ok(())
@@ -63,10 +63,12 @@ impl ClashChunkWorker {
     /// Execute one narrow-phase chunk.
     #[wasm_bindgen(js_name = runChunk)]
     #[allow(clippy::too_many_arguments)]
+    // Owned arenas: the ABI already copies them into wasm memory, so the
+    // worker adopts that copy instead of cloning it again (#14048).
     pub fn run_chunk(
         &mut self,
-        flat_positions: &[f32],
-        flat_indices: &[u32],
+        flat_positions: Vec<f32>,
+        flat_indices: Vec<u32>,
         packed: &[u32],
         inst_mat3: &[f32],
         inst_origins: &[f64],
@@ -76,7 +78,7 @@ impl ClashChunkWorker {
         self.last_floats = Vec::new();
         let res = self.inner
             .run_chunk_packed(
-                flat_positions.to_vec(), flat_indices.to_vec(), packed,
+                flat_positions, flat_indices, packed,
                 inst_mat3, inst_origins, tolerance, clearance,
             )
             .map_err(js_err)?;

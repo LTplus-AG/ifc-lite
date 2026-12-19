@@ -132,7 +132,9 @@
     "check:generated": "node scripts/check-generated.mjs",
     "test:packed": "node scripts/check-packed-workflows.mjs",
     "docs:api": "node scripts/docs/build-api-reference.mjs",
-    "viewer:operations:update": "node scripts/check-viewer-operations.mjs --update"
+    "viewer:operations:update": "node scripts/check-viewer-operations.mjs --update",
+    "skill:proof": "pnpm --filter @ifc-lite/cli exec skillunit proof --config ../../skillunit.yaml",
+    "skill:proof:write": "pnpm --filter @ifc-lite/cli exec skillunit proof --config ../../skillunit.yaml --write"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

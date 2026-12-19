@@ -4,10 +4,13 @@ Headless BIM toolkit. Many commands offer machine-readable output through `--jso
 For tabular JSON from `export` or `schedule`, use `--format json`. `gym` speaks a
 newline-delimited JSON protocol. **stdout = data, stderr = status.** Most commands
 exit 0 on success and 1 on failure; some (for example `flow`) have more codes.
-Read/report commands (`query`, `info`, `props`, `schedule`, `validate`, `eval`) write
-to stdout only and exit 1 if `--out` is passed. Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
+<!-- skillunit:start cli-out-flag-guard -->
+Read/report commands (`query`, `info`, `props`, `schedule`, `validate`, `eval`) write to stdout only and exit 1 if `--out` is passed.
+<!-- skillunit:end cli-out-flag-guard -->
+Run `ifc-lite <command> --help` for the live signature, and `ifc-lite schema` for
 the full SDK API used by `eval`/`run`.
 
+<!-- skillunit:start cli-command-table -->
 | Command | Purpose |
 |---------|---------|
 | `doctor` | Check CLI runtime, package versions and WASM binary |
@@ -34,6 +37,7 @@ the full SDK API used by `eval`/`run`.
 | `validate` | Structural validation |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Auto-calculated model KPIs and health check |
+| `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |
 | `mutate` | Modify properties/attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls |
 | `derive-structural` | Derive a linked structural analysis model |
@@ -54,6 +58,7 @@ the full SDK API used by `eval`/`run`.
 | `check` | Run a `.rules.json` information-validation rule set |
 | `semantic` | Semantic profiles, SHACL validation and SPARQL/JSON providers |
 | `flow` | Evaluate a node graph headlessly; pause and resume reviewed AI proposals |
+<!-- skillunit:end cli-command-table -->
 
 ## query
 
@@ -65,12 +70,14 @@ ifc-lite query model.ifc --type IfcWall --limit 10 --offset 20
 ifc-lite query model.ifc --spatial            # storeys → elements tree
 ```
 
+<!-- skillunit:start cli-query-flags -->
 Flags: `--type <T>` · `--select "<selector>"` · `--where <Pset.Prop=Value>` ·
 `--storey <S>` · `--props` · `--quantities` · `--materials` · `--classifications` ·
 `--attributes` · `--relationships` · `--type-props` · `--documents` · `--all` ·
 `--count` · `--spatial` · `--summary` · `--sum/--avg/--min/--max <Qty>` ·
 `--group-by <key>` · `--sort <key>` · `--desc` · `--unique <path>` ·
 `--property-names` · `--quantity-names` · `--limit <N>` · `--offset <N>` · `--json`
+<!-- skillunit:end cli-query-flags -->
 
 ## props
 
@@ -79,8 +86,10 @@ ifc-lite props model.ifc --id 42
 ```
 
 Returns `attributes`, `properties`, `quantities`, `classifications`,
-`materials`, `typeProperties`, `relationships`. `--id` (and `mutate --id`) requires a
-numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`, matching the row by `GlobalId` and using its `result`).
+`materials`, `typeProperties`, `relationships`.
+<!-- skillunit:start cli-props-id-rule -->
+`--id` (and `mutate --id`) requires a numeric Express ID, not a GlobalId (resolve via `ifc-lite eval model.ifc "ref.expressId" --type IfcWall --json`, matching the row by `GlobalId` and using its `result`).
+<!-- skillunit:end cli-props-id-rule -->
 
 ## export
 
@@ -90,7 +99,9 @@ ifc-lite export model.ifc --format csv --type IfcWall \
 ifc-lite export model.ifc --format ifc --schema IFC4 --out filtered.ifc
 ```
 
+<!-- skillunit:start cli-export-formats -->
 Flags: `--format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet` ·
+<!-- skillunit:end cli-export-formats -->
 `--type <T>` · `--where <Pset.Prop=Value>` · `--storey <S>` · `--columns <a,b,Pset.Prop>` ·
 `--separator <sep>` · `--schema IFC2X3|IFC4|IFC4X3` · `--limit <N>` · `--name <Model>` ·
 `--name-by-global-id` (glb/gltf) · `--out <file>`. 3DM adds `--units`, `--coordinates`,
@@ -100,9 +111,11 @@ default 0.001) and `--blocks-only`. Experimental `--kernel exact|retained` defau
 Retained export requires `--format obj` and an engine directory from `--retained-engine DIR`
 or `IFCLITE_RETAINED_ENGINE`; `--retained-report FILE` writes an optional report.
 
+<!-- skillunit:start cli-export-whole-model -->
 `ifcx`, `usd`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq` and `geoparquet` always export
 the whole model: they ignore `--type`, `--where`, `--storey` and `--limit`.
 `glb` and `gltf` both write binary GLB and require `--out`.
+<!-- skillunit:end cli-export-whole-model -->
 
 `geoparquet` writes a GeoParquet 1.1 file (requires `--out`): one row per entity
 with its plan footprint as WKB (`Footprint`, primary geometry) and `FootprintBbox`,
@@ -127,11 +140,13 @@ ifc-lite schedule model.ifc --preset door --save door-schedule.json
 ifc-lite schedule model.ifc --spec door-schedule.json --format json
 ```
 
+<!-- skillunit:start cli-schedule-flags -->
 Flags: `--type <T>` · `--columns "Header=path,..."` (path = attribute, `Pset.Prop`
 or `Qto.Qty`) · `--preset door|window|space|wall|material-takeoff` ·
 `--where <Pset.Prop=Value>` · `--format csv|json|md|html` · `--sort "Header[:asc|desc],..."` ·
 `--group-by "Header,..."` · `--subtotals "count|sum:H|avg:H|min:H|max:H,..."` ·
 `--spec <file>` / `--save <file>` (an explicit flag beats `--spec`, which beats `--preset`).
+<!-- skillunit:end cli-schedule-flags -->
 
 ## lod
 
@@ -140,9 +155,11 @@ ifc-lite lod model.ifc --level 0 --out model.lod0.json
 ifc-lite lod model.ifc --level 1 --out model.glb --meta model.lod1.json
 ```
 
+<!-- skillunit:start cli-lod-flags -->
 Flags: `--level 0|1` · `--out <file>` (required for LOD1) · `--meta <file>` ·
 `--json`. LOD0 = bbox/transform/centroid/identity
 JSON; LOD1 = GLB + metadata (falls back to box geometry if meshing fails).
+<!-- skillunit:end cli-lod-flags -->
 
 ## ids
 
@@ -172,10 +189,13 @@ ifc-lite bcf add-comment --file topics.bcf --text "Fixed in rev 3" --out updated
 
 ## create
 
+<!-- skillunit:start cli-create-overview -->
 29 element types, with `--pset` / `--qset` / `--material` / `--color`, or
 `--from-json` (reads stdin). Pass `--out <file>`, `--viewer <port>` (stream into
 a running `ifc-lite view`), or both; viewer-only fails if the stream fails.
+<!-- skillunit:end cli-create-overview -->
 
+<!-- skillunit:start cli-create-element-table -->
 | Category | Types |
 |----------|-------|
 | Walls | `wall`, `curtain-wall` |
@@ -187,11 +207,14 @@ a running `ifc-lite view`), or both; viewer-only fails if the stream fails.
 | Circulation | `stair`, `ramp`, `railing` |
 | Foundation | `footing`, `pile` |
 | Other | `space`, `plate`, `furnishing`, `proxy`, `storey` |
+<!-- skillunit:end cli-create-element-table -->
 
+<!-- skillunit:start cli-create-wall-door-note -->
 `wall-door` and `wall-window` need `--wall-id`, but each `create` call builds a
 new model with one element, so the wall does not exist and both currently fail
 with `Unknown wallId`. For hosted doors and windows use the SDK: `addIfcWall`,
 then `addIfcWallDoor` / `addIfcWallWindow` on the same `IfcCreator`.
+<!-- skillunit:end cli-create-wall-door-note -->
 
 ```bash
 ifc-lite create wall --start 0,0,0 --end 5,0,0 --height 3 --thickness 0.2 --out wall.ifc
@@ -201,11 +224,15 @@ ifc-lite create wall --out w.ifc \
 echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' | ifc-lite create wall --from-json --out wall.ifc
 ```
 
+<!-- skillunit:start cli-create-from-json -->
 `--from-json` expects PascalCase keys (`Start`, `End`, `Height`, `Thickness`, etc.); camelCase keys fall back to defaults.
+<!-- skillunit:end cli-create-from-json -->
 
+<!-- skillunit:start cli-create-common-flags -->
 Common flags: `--start/--end/--position <x,y,z>` · `--height/--width/--depth/--thickness <N>` ·
 `--name` · `--project` · `--storey` · `--elevation` · `--pset/--qset/--material <json>` ·
 `--color <r,g,b>` · `--from-json` · `--out <file>` · `--viewer <port>` · `--json`. Coordinates are IFC **Z-up**.
+<!-- skillunit:end cli-create-common-flags -->
 
 ## merge / convert / diff / validate
 
@@ -248,12 +275,14 @@ uncertain (`review`) is never applied.
 
 ## eval / run / schema
 
+<!-- skillunit:start cli-eval-run-schema -->
 ```bash
 ifc-lite eval model.ifc "bim.query().byType('IfcDoor').toArray().filter(d => d.name.includes('Fire'))"
 ifc-lite run analysis.js model.ifc          # `bim` is global in the script
 ifc-lite schema            # full API JSON (namespaces: bim, query, model, viewer, mutate, store, create, export, clash, schedule, ...)
 ifc-lite schema --compact  # names + descriptions only
 ```
+<!-- skillunit:end cli-eval-run-schema -->
 
 `eval` is the most flexible tool — arbitrary SDK code without a dedicated
 subcommand. Always run `ifc-lite schema` first to learn method names/params.
@@ -265,9 +294,11 @@ ifc-lite view model.ifc --port 3456 --no-open       # serves a REST API: /api/co
 ifc-lite analyze model.ifc --viewer 3456 --type IfcWall --missing "Pset_WallCommon.FireRating" --color red --isolate --flyto
 ```
 
+<!-- skillunit:start cli-analyze-flags -->
 `analyze` supports `--where`, `--missing`, `--heatmap <Pset.Prop>`,
 `--palette blue-red|green-red|rainbow`, `--rules <file>`. See the viewer-api
 guide for the full REST surface.
+<!-- skillunit:end cli-analyze-flags -->
 
 ## flow
 

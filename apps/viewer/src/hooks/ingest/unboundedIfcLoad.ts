@@ -8,8 +8,8 @@ import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
 import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
-import { waitRendererReady } from '../sceneSnapshotLoad.js';
-import { getWebGPUStatus } from '../useWebGPU.js';
+import { RENDERER_START_MS, waitRendererReady } from '../sceneSnapshotLoad.js';
+import { webGPUUnavailable } from '../useWebGPU.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
 
@@ -23,14 +23,6 @@ interface StreamingLoad {
   onError: LoadFailureReporter;
   /** Ends the loading UI for a load refused before the session starts. */
   settle: () => void;
-}
-
-/** A cold viewport loads its chunk and starts WebGPU before the renderer exists (#14146). */
-const RENDERER_START_MS = 30_000;
-
-function webgpuUnavailable(): boolean {
-  const status = getWebGPUStatus();
-  return !navigator.gpu || (!status.checking && !status.supported);
 }
 
 type Point = readonly [number, number, number];
@@ -67,7 +59,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
   if (!isCurrent() || signal.aborted) return;
   if (!renderer) {
     // Without WebGPU a retry fails the same way, so it gets no Retry.
-    if (webgpuUnavailable()) args.onError(resolve('unboundedStreaming.error.webgpu'), 'unbounded_webgpu_unavailable', null);
+    if (webGPUUnavailable()) args.onError(resolve('unboundedStreaming.error.webgpu'), 'unbounded_webgpu_unavailable', null);
     else args.onError(resolve('unboundedStreaming.error.rendererUnavailable'), 'unbounded_renderer_unavailable');
     args.settle();
     return;

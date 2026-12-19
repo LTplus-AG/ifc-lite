@@ -221,13 +221,13 @@ export function BCFTopicDetail({
                       {/* Snapshot */}
                       <div className="relative group">
                         {vp.snapshot ? (
-                          <PlainButton aria-label={`${t('bcf.topicDetail.viewpointAlt')} ${index + 1}`} className="block w-full hover:opacity-90 transition-opacity" onClick={() => onActivateViewpoint(vp)}>
+                          <PlainButton aria-label={`${t('bcf.topicDetail.viewpointAlt')} ${index + 1}`} className="block w-full hover:opacity-90 transition-opacity focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary focus-visible:ring-0" onClick={() => onActivateViewpoint(vp)}>
                             <img src={vp.snapshot} alt={t('bcf.topicDetail.viewpointAlt')} className="w-full object-contain" />
                           </PlainButton>
                         ) : (
                           <PlainButton
                             aria-label={`${t('bcf.topicDetail.viewpointAlt')} ${index + 1}`}
-                            className="w-full aspect-video bg-muted flex items-center justify-center hover:bg-muted/80 min-h-30"
+                            className="w-full aspect-video bg-muted flex items-center justify-center hover:bg-muted/80 min-h-30 focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary focus-visible:ring-0"
                             onClick={() => onActivateViewpoint(vp)}
                           >
                             <Camera className="h-6 w-6 text-muted-foreground" />

@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
-import { getAggregatedChildren, IfcTypeEnum } from '@ifc-lite/data';
+import { getAggregatedChildren, yieldForPaint } from '@ifc-lite/data';
+import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
@@ -21,13 +22,25 @@ const EMPTY_GEOMETRY: GeometryResult = {
   coordinateInfo: { originShift: zero, originalBounds: emptyBounds, shiftedBounds: emptyBounds, hasLargeCoordinates: false },
 };
 
-function roofReceivers(store: IfcDataStore, model: string, models: ReturnType<typeof useViewerStore.getState>['models']): Set<number> {
-  const pending = [...store.entities.getByType(IfcTypeEnum.IfcRoof)];
-  for (const type of [IfcTypeEnum.IfcSlab, IfcTypeEnum.IfcCovering, IfcTypeEnum.IfcElementAssembly]) {
-    for (const id of store.entities.getByType(type)) {
-      const predefined = store.entities.getPredefinedType?.(id) || resolveEntityPredefinedType(store, id);
-      if (predefined === (type === IfcTypeEnum.IfcCovering ? 'ROOFING' : 'ROOF')) pending.push(id);
+function roofReceivers(
+  store: IfcDataStore,
+  edits: MutablePropertyView | null | undefined,
+  model: string,
+  models: ReturnType<typeof useViewerStore.getState>['models'],
+): Set<number> {
+  const pending: number[] = [];
+  for (const { expressId: id, type } of iterateEffectiveEntityIds(
+    store, edits, ['IFCROOF', 'IFCSLAB', 'IFCCOVERING', 'IFCELEMENTASSEMBLY'],
+  )) {
+    if (type === 'IFCROOF') {
+      pending.push(id);
+      continue;
     }
+    const edited = edits?.getAttributeMutationsForEntity(id).find(m => m.name === 'PredefinedType')?.value;
+    const predefined = edited !== undefined
+      ? edited.replace(/^\.|\.$/g, '')
+      : (store.entities.getPredefinedType?.(id) || resolveEntityPredefinedType(store, id));
+    if (predefined === (type === 'IFCCOVERING' ? 'ROOFING' : 'ROOF')) pending.push(id);
   }
   return expandReceivers(store, model, models, pending);
 }
@@ -136,7 +149,7 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
       const complete = withInstancedMeshes(geometry, instancedModelRangeOf(modelId, state.models), context);
       const receivers = !store ? (selectedIds.size ? selectedIds : null) : selectedIds.size
         ? expandReceivers(store, modelId, state.models, byModel.get(modelId) ?? [])
-        : roofReceivers(store, modelId, state.models);
+        : roofReceivers(store, edits, modelId, state.models);
       const groups = new Map<number, MeshData[]>();
       for (let i = 0; i < complete.meshes.length; i++) {
         const mesh = complete.meshes[i];
@@ -153,7 +166,7 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
       let batchStart = performance.now();
       for (const [id, parts] of groups) {
         if (performance.now() - batchStart >= 12) {
-          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          await yieldForPaint();
           checkCurrent();
           batchStart = performance.now();
         }

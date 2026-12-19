@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { escapeCsvCell } from '@ifc-lite/export';
 import { buildExportFilename, downloadFile, prependUtf8Bom } from '../export/download.js';
 import {
   assumptions, checkReportSize, comparisonNotes, makeScenario, metricKeys, metrics, reportText,
@@ -12,9 +13,7 @@ import type { Study } from './types.js';
 function csvField(value: string | number | undefined): string {
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
   if (value === undefined) return '';
-  // Spreadsheet evaluation can ignore whitespace and control characters before a formula.
-  const safe = /^[\s\p{Cc}]*[=+\-@]|^[\t\r\n]/u.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
+  return escapeCsvCell(value, { delimiter: ',' });
 }
 
 function reportCsv(scenarios: Scenario[], stale: boolean, notes: string[], identifiers: boolean): Blob {

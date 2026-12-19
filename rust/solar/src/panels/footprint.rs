@@ -78,11 +78,7 @@ impl Node {
                     bounds.bottom * 0.5 + bounds.top * 0.5
                 }
             };
-            triangles.sort_by(|a, b| {
-                center(a)
-                    .partial_cmp(&center(b))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            triangles.sort_by(|a, b| center(a).total_cmp(&center(b)));
             let right = triangles.split_off(triangles.len() / 2);
             Contents::Branch(Box::new([Self::new(triangles), Self::new(right)]))
         };

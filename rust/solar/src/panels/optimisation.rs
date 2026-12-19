@@ -213,11 +213,7 @@ pub(super) fn optimise(
     let orientations = [(spec.width, spec.height), (spec.height, spec.width)];
     let orientations = &orientations[..if spec.width == spec.height { 1 } else { 2 }];
     let mut candidates = collect_candidates(faces, orientations, spec, pinned, work)?;
-    candidates.sort_by(|a, b| {
-        b.energy
-            .partial_cmp(&a.energy)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    candidates.sort_by(|a, b| b.energy.total_cmp(&a.energy));
     let mut best = select(&fixed, &candidates, orientations, spec, work)?;
     let energy = |layout: &[ModulePlacement]| {
         layout

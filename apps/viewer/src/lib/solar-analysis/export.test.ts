@@ -127,9 +127,10 @@ test('CSV has safe spreadsheet text, area-weighted summaries, and only covered c
   const { blob } = await capture('csv', true);
   assert.deepEqual([...new Uint8Array(await blob.arrayBuffer()).subarray(0, 3)], [239, 187, 191]);
   const csv = await blob.text();
-  assert.match(csv, /"roof mean",1,"'\+<script>alert\(1\)<\/script>",,,,1\.5,4,7,,,20,2/);
-  assert.match(csv, /"cell",1,,,1,0,0.5,8,3,,,40,4,1,2,0/);
-  assert.equal([...csv.matchAll(/"cell",/g)].length, 2);
+  assert.match(csv, /Scenario A,metadata,,Name,Scenario A — =Private study/);
+  assert.match(csv, /Scenario A,roof mean,1,'\+<script>alert\(1\)<\/script>,,,,1\.5,4,7,,,20,2/);
+  assert.match(csv, /Scenario A,cell,1,,,1,0,0\.5,8,3,,,40,4,1,2,0/);
+  assert.equal([...csv.matchAll(/^Scenario A,cell,/gm)].length, 2);
 });
 
 test('private exports redact both scenarios and preserve roof-to-panel links in versioned JSON', async () => {

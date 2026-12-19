@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
+import { realRtcAnchorOf } from '@ifc-lite/geometry/world-frame';
 import { resolveEntityRef, toGlobalIdFromModels, useViewerStore, type ViewerState } from '@/store';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import { placementFor } from '@/lib/model-placement/state';
@@ -15,8 +16,8 @@ interface ModelIdentity {
   signature: string;
 }
 
-function xyz(point: { x: number; y: number; z: number } | undefined) {
-  return point && [point.x, point.y, point.z];
+function xyz(point: Readonly<{ x: number; y: number; z: number }> | null | undefined) {
+  return point ? [point.x, point.y, point.z] : undefined;
 }
 
 function workspaceIdentity(state: ViewerState) {
@@ -34,7 +35,7 @@ function workspaceIdentity(state: ViewerState) {
     const info = model.geometryResult?.coordinateInfo;
     const signature = JSON.stringify([
       model.name, hash, translation, rotation.angle, rotation.angle === 0 ? null : rotation.pivot,
-      xyz(info?.originShift), xyz(info?.wasmRtcOffset), info?.lengthUnitScale, info?.buildingRotation,
+      xyz(info?.originShift), xyz(realRtcAnchorOf(model)), info?.lengthUnitScale, info?.buildingRotation,
       model.tessellationTier, model.skipSmallCuts,
     ]);
     models.push({ id, name: model.name, signature });

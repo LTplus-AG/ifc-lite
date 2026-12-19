@@ -224,7 +224,7 @@ fn measured_beam_near_apparent_sunrise_13849() {
 }
 
 #[test]
-fn rejects_more_civil_days_than_two_years_14048() {
+fn rejects_more_civil_days_than_two_years_14048_s5c5() {
     // Every span may expand to 2,880 samples, so the span count is capped
     // well above the one calendar year the viewer sends.
     let request = |count: usize| {

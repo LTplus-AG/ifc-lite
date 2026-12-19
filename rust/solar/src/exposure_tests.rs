@@ -626,5 +626,63 @@ fn assert_unshadowed_square(roof: Face) {
     close(value(&values, "hours"), 1.);
 }
 
-#[path = "receiver_edges_tests.rs"]
-mod receiver_edges_tests;
+fn horizontal_receiver(shift: f64, triangles: &[[[f64; 2]; 3]], size: [f64; 2]) -> Face {
+    let mut roof = face();
+    roof.origin = [shift, 1000.000031, 0.];
+    [roof.width, roof.height] = size;
+    roof.cell_size = size[0].max(size[1]);
+    roof.areas = vec![size[0] * size[1]];
+    roof.triangles = triangles.iter().flatten().flatten().copied().collect();
+    roof
+}
+
+// The same surface's source triangles, at f32 precision. Its rounded plane
+// lies above the ray origins, so it shadows any cell it is not matched to.
+fn receiver_source(roof: &Face, triangles: &[[[f64; 2]; 3]]) -> Source {
+    let mut mesh = blocker("ifc", 0., 1., 1);
+    mesh.id = roof.id;
+    mesh.receiver = true;
+    mesh.triangles = triangles
+        .iter()
+        .flatten()
+        .flat_map(|&[u, v]| [roof.origin[0] + u, roof.origin[1], v].map(|x| x as f32))
+        .collect();
+    mesh
+}
+
+fn repeated_hours(mesh: &Source, roof: &Face, sun: &Value) -> Vec<f64> {
+    // Every run draws fresh std hash keys, so repeats cover many visiting orders.
+    (0..32)
+        .map(|_| {
+            let values = calculate(std::slice::from_ref(mesh), std::slice::from_ref(roof), sun, &mut |_| {});
+            value(&values.unwrap(), "hours")
+        })
+        .collect()
+}
+
+#[test]
+fn overlapping_receiver_triangles_are_refused_at_any_offset_14048_s5c5() {
+    // ABC and ABD both use the directed edge AB and AEB holds its reverse.
+    // Cancelling them pairwise succeeded or failed with the visiting order,
+    // which followed the rounded coordinates: 0 h here, 1 h at x - 1.5 m.
+    let [a, b, c, d, e, f] = [[0., 4.], [4., 4.], [1., 8.], [3., 8.], [3.5, 0.], [2., 5.]];
+    let sun = json!({"daylight":[{"direction":[1,2,0],"hours":1}]});
+    for shift in [0., -1.5] {
+        let roof = horizontal_receiver(shift, &[[a, b, c], [a, b, d], [a, e, b]], [4., 8.]);
+        let mesh = receiver_source(&roof, &[[a, e, c], [c, e, b], [a, b, f], [b, d, f], [d, a, f]]);
+        assert_eq!(repeated_hours(&mesh, &roof, &sun), vec![0.; 32], "x shift {shift}");
+    }
+}
+
+#[test]
+fn collinear_receiver_vertex_is_removed_in_a_fixed_order_14048_s5c5() {
+    // m1 lies within 1 nm of the chord a-m2, and m2 within 1 nm of m1-b, but
+    // neither lies within 1 nm of a-b, so only one of them can be removed.
+    // The source has no vertex at m1 and only matches the boundary left when
+    // m1 goes; removing m2 instead left the receiver shadowing itself.
+    let [a, m1, m2, b, c, d] = [[0., 0.], [1., 1.5e-9], [2., 1.5e-9], [3., 0.], [0., 5.], [2., 1.]];
+    let roof = horizontal_receiver(0., &[[a, m1, c], [m1, m2, c], [m2, b, c]], [2., 4.]);
+    let mesh = receiver_source(&roof, &[[a, m2, c], [m2, b, d], [b, c, d], [c, m2, d]]);
+    let sun = json!({"daylight":[{"direction":[1,2,0],"hours":1}]});
+    assert_eq!(repeated_hours(&mesh, &roof, &sun), vec![1.; 32]);
+}

@@ -75,19 +75,23 @@ fn surface_edges(key: TriangleKey, face: &Face) -> Option<[Edge; 3]> {
 // Interior edges cancel. Peel source triangles from the unmatched receiver
 // boundary until it closes, rejecting gaps, ambiguous edges and overlaps.
 fn retessellated(face: &Face, expected: &Counts, source: &Counts) -> Option<Vec<TriangleKey>> {
-    let mut boundary = HashSet::new();
-    // Overlapping triangles make the edge toggle below order-sensitive.
-    for key in receiver_edges::sorted(expected.keys().filter(|k| !source.contains_key(*k))) {
+    // A directed edge used twice means overlapping triangles. Refuse that
+    // before cancelling, or the outcome would depend on visiting order and
+    // so on absolute coordinates (#14048 S5C5).
+    let mut edges = HashSet::new();
+    for &key in expected.keys().filter(|k| !source.contains_key(*k)) {
         // Zero-area triangles add no boundary at source precision.
         if receiver_edges::collapsed(key) {
             continue;
         }
-        for [a,b] in surface_edges(key, face)? {
-            if !boundary.remove(&[b,a]) && !boundary.insert([a,b]) {
+        for edge in surface_edges(key, face)? {
+            if !edges.insert(edge) {
                 return None;
             }
         }
     }
+    let mut boundary: HashSet<Edge> =
+        edges.iter().copied().filter(|&[a, b]| !edges.contains(&[b, a])).collect();
     receiver_edges::simplify(&mut boundary, face)?;
     let mut work = receiver_edges::sorted(&boundary);
     let mut owners = HashMap::new();

@@ -39,7 +39,7 @@ pub(super) fn between([a, b]: Edge, mid: [u32; 3]) -> bool {
 }
 
 // Walk hash collections in key order. The straightness test is not
-// transitive, so hash order would pick between valid outcomes (#14048).
+// transitive, so hash order would pick between valid outcomes (#14048 S5C5).
 pub(super) fn sorted<'k, T: Ord + Copy + 'k>(items: impl IntoIterator<Item = &'k T>) -> Vec<T> {
     let mut items: Vec<T> = items.into_iter().copied().collect();
     items.sort_unstable();

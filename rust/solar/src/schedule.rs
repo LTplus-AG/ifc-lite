@@ -13,7 +13,7 @@ const HOUR: f64 = 60.0 * MINUTE;
 const DAY: f64 = 24.0 * HOUR;
 // The viewer sends one span per civil day of at most one calendar year
 // (366, plus a DST-split date). Two years of headroom bounds the samples
-// (each span may expand to 2,880) without refusing any real study (#14048).
+// (each span may expand to 2,880) without refusing any real study (#14048 S5C5).
 const MAX_DAYS: usize = 2 * 366;
 
 #[derive(Deserialize)]

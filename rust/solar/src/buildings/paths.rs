@@ -37,14 +37,41 @@ fn valid_node(node: Node) -> Option<Node> {
     })
 }
 
-pub(super) fn path_quality(path: &[Option<Node>]) -> (bool, usize) {
-    let closed = path.len() >= 4
-        && matches!(
-            (path.first(), path.last()),
-            (Some(Some(a)), Some(Some(b)))
-                if valid_node(*a).zip(valid_node(*b)).is_some_and(|(x, y)| x == y)
-        );
-    (closed, path.len())
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PathQuality {
+    pub valid: bool,
+    pub closed: bool,
+    pub len: usize,
+}
+
+pub(super) fn path_quality(path: &[Option<Node>]) -> PathQuality {
+    if !(2..=MAX_RING + 1).contains(&path.len()) {
+        return PathQuality::default();
+    }
+    let mut first = None;
+    let mut prev = None;
+    let mut len = 0usize;
+    for &slot in path {
+        let Some(node) = slot.and_then(valid_node) else {
+            return PathQuality::default();
+        };
+        if first.is_none() {
+            first = Some(node);
+        }
+        if prev != Some(node) {
+            prev = Some(node);
+            len += 1;
+        }
+    }
+    if len < 2 {
+        return PathQuality::default();
+    }
+    let closed = len >= 4 && first == prev;
+    PathQuality {
+        valid: true,
+        closed,
+        len,
+    }
 }
 
 fn raw_path(nodes: &[Option<Node>]) -> Option<Vec<Node>> {

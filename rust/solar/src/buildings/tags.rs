@@ -4,7 +4,6 @@
 
 use std::borrow::Cow;
 
-use super::paths::path_quality;
 use super::{height, is_building, minimum, positive_tag, Element, HashMap, Response, Tags};
 
 // Compare elevations in metres while retaining the original tag for
@@ -34,6 +33,11 @@ impl Dimensions {
             top: first(["height", "building:levels"], height(tags, None).0),
             base: first(["min_height", "building:min_level"], minimum(tags)),
         }
+    }
+
+    fn same_elevations(self, other: Self) -> bool {
+        self.top == other.top
+            && self.base.map(|e| e.elevation) == other.base.map(|e| e.elevation)
     }
 
     pub(super) fn inherit(self, tags: &mut Tags) {
@@ -98,7 +102,7 @@ impl Response {
         let mut relations = Vec::new();
         for element in &mut self.elements {
             if element.kind == "way" {
-                ways.insert(element.id, (&element.tags, path_quality(&element.geometry).0));
+                ways.insert(element.id, (&element.tags, element.quality.closed));
             } else if element.kind == "relation" {
                 relations.push(element);
             }
@@ -213,8 +217,8 @@ pub(super) fn split_tags(
         insert_endpoint(&mut tags, endpoint, remaining)?;
     }
     // Fall back to the stitched ring's agreed base only when neither the way
-    // nor the relation directly provided one.
-    if !tags.contains_key("min_height") && !tags.contains_key("building:min_level") {
+    // nor the relation provided a readable base.
+    if Dimensions::read(&tags).base.is_none() {
         if let Some(endpoint) = ring.base {
             insert_endpoint(&mut tags, endpoint, remaining)?;
         }
@@ -268,8 +272,13 @@ pub(super) fn dimensioned_tags<'a>(
         })
         .collect();
     let mut result = Cow::Borrowed(tags);
-    let separate = dimensions.windows(2).any(|pair| pair[0] != pair[1]);
-    if let Some(first) = dimensions.first().filter(|d| !separate && **d != relation) {
+    let separate = dimensions
+        .windows(2)
+        .any(|pair| !pair[0].same_elevations(pair[1]));
+    if let Some(first) = dimensions
+        .first()
+        .filter(|d| !separate && !d.same_elevations(relation))
+    {
         first.inherit(result.to_mut());
     }
     (result, dimensions, separate)

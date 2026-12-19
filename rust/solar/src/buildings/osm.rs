@@ -18,7 +18,7 @@ mod tags;
 #[path = "volumes.rs"]
 mod volumes;
 
-use paths::{align_hole_to_outer, member_paths, path_quality, Node, Projection};
+use paths::{align_hole_to_outer, member_paths, Node, PathQuality, Projection};
 
 pub(super) type Tags = HashMap<String, String>;
 
@@ -31,6 +31,8 @@ pub(super) struct Response {
 struct Element {
     #[serde(skip)]
     group: Option<u64>,
+    #[serde(skip)]
+    quality: PathQuality,
     #[serde(rename = "type")]
     kind: String,
     id: u64,
@@ -44,6 +46,8 @@ struct Element {
 
 #[derive(Deserialize)]
 struct Member {
+    #[serde(skip)]
+    quality: PathQuality,
     #[serde(rename = "type")]
     kind: String,
     #[serde(rename = "ref")]
@@ -73,7 +77,7 @@ fn is_building(tags: &Tags) -> bool {
 }
 
 fn is_closed_way(ways: &HashMap<u64, &Element>, id: &u64) -> bool {
-    ways.get(id).is_some_and(|w| path_quality(&w.geometry).0)
+    ways.get(id).is_some_and(|w| w.quality.closed)
 }
 
 fn attach_holes(

@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::paths::path_quality;
+use super::paths::{path_quality, PathQuality};
 use super::tags::{inherit_roof, Dimensions};
 use super::{Element, HashMap, Member, Response, Tags, MAX_ELEMENTS, MAX_POINTS};
 
@@ -46,13 +46,15 @@ fn merge_relation_members(
             member.role.clone(),
         );
         let pos = *positions.entry(key).or_insert(list.len());
-        if member.geometry.iter().any(Option::is_none) {
+        member.quality = path_quality(&member.geometry);
+        if !member.quality.valid {
             member.geometry.clear();
         }
         if pos == list.len() {
             list.push(member);
-        } else if path_quality(&member.geometry) > path_quality(&list[pos].geometry) {
+        } else if member.quality > list[pos].quality {
             list[pos].geometry = member.geometry;
+            list[pos].quality = member.quality;
         }
     }
 }
@@ -76,7 +78,8 @@ fn consolidate_elements(raw: Vec<Element>) -> Result<Vec<Element>, String> {
         let slot = *index.entry(element.id).or_insert(elements.len());
         // An incomplete path cannot be projected. Discard it before
         // comparing closure and length, retaining the record's tags.
-        if element.geometry.iter().any(Option::is_none) {
+        element.quality = path_quality(&element.geometry);
+        if !element.quality.valid {
             element.geometry.clear();
         }
         if element.kind == "relation" {
@@ -85,7 +88,7 @@ fn consolidate_elements(raw: Vec<Element>) -> Result<Vec<Element>, String> {
         if slot < elements.len() {
             let quality = |e: &Element| {
                 (
-                    path_quality(&e.geometry),
+                    e.quality,
                     e.tags.get("type").is_some_and(|t| t == "multipolygon"),
                     super::is_building(&e.tags),
                     e.tags.len(),
@@ -160,6 +163,7 @@ fn expand_group(
         let index = *ways.entry(member.id).or_insert_with(|| {
             elements.push(Element {
                 group: None,
+                quality: PathQuality::default(),
                 kind: "way".into(),
                 id: member.id,
                 tags: Tags::new(),
@@ -172,8 +176,9 @@ fn expand_group(
             return Err("OSM element budget exceeded".into());
         }
         let way = &mut elements[index];
-        if path_quality(&member.geometry) > path_quality(&way.geometry) {
+        if member.quality > way.quality {
             way.geometry = member.geometry;
+            way.quality = member.quality;
         }
         way.group = Some(group.id);
         apply_role(&mut way.tags, tag, &group.tags, remaining)?;

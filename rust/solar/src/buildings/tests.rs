@@ -1819,3 +1819,113 @@ fn stitched_open_outer_member_does_not_fail_standalone_pass_14157() {
     assert_eq!(arr[0]["key"], "relation/42");
     assert_eq!(arr[0]["height"], 20.0);
 }
+
+#[test]
+fn invalid_geometry_copy_does_not_replace_valid_copy_14157() {
+    let valid = ring(0., 0., 10., 10.);
+    let mut bad = valid.clone();
+    bad.insert(2, json!({ "lat": 91.0, "lon": 0.0 }));
+
+    // (a) Duplicate standalone way: invalid 6-node copy must not displace valid 5-node ring.
+    let dup_way = input(vec![
+        way(1, json!({"building":"yes","height":"12"}), valid.clone()),
+        way(1, json!({"building":"yes","height":"12"}), bad.clone()),
+    ]);
+    let rows = buildings(&dup_way).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "{rows}");
+    assert_eq!(arr[0]["key"], "way/1");
+
+    // (b) Duplicate relation member geometry: invalid 6-node copy must not displace valid copy.
+    let dup_rel = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"12"},
+            "members":[{"type":"way","ref":1,"role":"outer","geometry":valid}]}),
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"12"},
+            "members":[{"type":"way","ref":1,"role":"outer","geometry":bad}]}),
+    ]);
+    let rows = buildings(&dup_rel).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "{rows}");
+    assert_eq!(arr[0]["key"], "relation/42");
+
+    // (c) Group member carrying invalid 6-node copy must not overwrite valid standalone way.
+    let group_way = input(vec![
+        way(1, json!({"building":"yes","height":"12"}), valid.clone()),
+        json!({"type":"relation","id":99,
+            "tags":{"type":"building","height":"12"},
+            "members":[{"type":"way","ref":1,"role":"outline","geometry":bad}]}),
+    ]);
+    let rows = buildings(&group_way).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "{rows}");
+    assert_eq!(arr[0]["key"], "way/1");
+
+    // (d) Only invalid geometry present still fails explicitly.
+    let only_bad = input(vec![way(1, json!({"building":"yes","height":"12"}), bad)]);
+    assert!(buildings(&only_bad).is_err());
+}
+
+#[test]
+fn unreadable_owner_base_falls_back_to_ring_base_14157() {
+    let outer = ring(0., 0., 10., 10.);
+    let make_scene = |owner_min: &str| {
+        input(vec![
+            json!({"type":"relation","id":42,
+                "tags":{"type":"multipolygon","building":"yes","height":"20"},
+                "members":[
+                    {"type":"way","ref":1,"role":"outer"},
+                    {"type":"way","ref":2,"role":"outer"},
+                    {"type":"way","ref":3,"role":"outer"}
+                ]}),
+            way(1, json!({"height":"20","min_height":owner_min}), outer[..3].to_vec()),
+            way(2, json!({"min_height":"5"}), outer[2..].to_vec()),
+            way(3, json!({"min_height":"10"}), ring(20., 0., 10., 10.)),
+        ])
+    };
+    let min_y = |rows: &Value| {
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == "way/1")
+            .unwrap();
+        triangles(row)
+            .chunks_exact(3)
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min)
+    };
+    let actual = min_y(&buildings(&make_scene("unknown")).unwrap());
+    let expected_five = min_y(&buildings(&make_scene("5")).unwrap());
+    let zero = min_y(&buildings(&make_scene("0")).unwrap());
+    assert!((actual - expected_five).abs() < 1e-6, "actual={actual} expected={expected_five}");
+    assert!((actual - zero - 5.0).abs() < 1e-6, "actual={actual} zero={zero}");
+}
+
+#[test]
+fn equal_base_elevations_do_not_split_relation_14157() {
+    let equal = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"20"},
+            "members":[{"type":"way","ref":1,"role":"outer"},{"type":"way","ref":2,"role":"outer"}]}),
+        way(1, json!({"min_height":"3"}), ring(0., 0., 10., 10.)),
+        way(2, json!({"building:min_level":"1"}), ring(20., 0., 10., 10.)),
+    ]);
+    let rows = buildings(&equal).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "{rows}");
+    assert_eq!(arr[0]["key"], "relation/42");
+
+    // Missing base stays distinct from supplied min_height=0.
+    let missing_vs_zero = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"20"},
+            "members":[{"type":"way","ref":1,"role":"outer"},{"type":"way","ref":2,"role":"outer"}]}),
+        way(1, json!({"min_height":"0"}), ring(0., 0., 10., 10.)),
+        way(2, json!({}), ring(20., 0., 10., 10.)),
+    ]);
+    let rows = buildings(&missing_vs_zero).unwrap();
+    let arr = rows.as_array().unwrap();
+    assert_eq!(arr.len(), 2, "{rows}");
+}

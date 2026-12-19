@@ -73,12 +73,6 @@ fn extracts_grid_axes_from_ifcgrid() {
         data.grid_axes.iter().map(|a| &a.tag).collect::<Vec<_>>(),
     );
 
-    let tags: Vec<&str> = data.grid_axes.iter().map(|a| a.tag.as_str()).collect();
-    assert!(tags.contains(&"A"));
-    assert!(tags.contains(&"B"));
-    assert!(tags.contains(&"1"));
-    assert!(tags.contains(&"2"));
-
     // Axis A endpoints are (0,0)→(10,0). File is in metres so unit scale
     // is identity; the extractor must not warp the values.
     // Axes off y = 0 pin the plan Y-flip on grid endpoints, which axis A
@@ -289,9 +283,9 @@ fn emits_fill_for_ifcannotationfillarea() {
     let f = &data.fills[0];
     assert_eq!(f.ifc_type, "IfcAnnotation");
     assert_eq!(f.holes_offsets.len(), 0, "no inner boundaries in fixture");
-    // 5 outer-boundary points × 2 coords = 10 floats. (The polyline
-    // closes back on the start so the extractor receives 5 points.)
-    assert_eq!(f.points.len(), 10);
+    // The 4 m square (0,0)…(4,4), Y-flipped like every plan point. The
+    // polyline closes back on the start, so the extractor receives 5 points.
+    assert_eq!(f.points, [0.0, 0.0, 4.0, 0.0, 4.0, -4.0, 0.0, -4.0, 0.0, 0.0]);
     // Default fill colour is opaque black when no IfcStyledItem chain.
     assert_eq!(f.fill_color, [0.0, 0.0, 0.0, 1.0]);
 }
@@ -313,4 +307,19 @@ fn emits_ellipse_as_tessellated_polyline() {
             )
         });
     assert!(ellipse.closed, "ellipse tessellation should be closed");
+
+    // Centre (20, 10) becomes (20, -10) after the Y-flip; semi-axes are 3
+    // along x and 1.5 along y. Every vertex lies on that ellipse, and the
+    // tessellation reaches all four extremes.
+    let points: Vec<(f32, f32)> = ellipse.points.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    for &(x, y) in &points {
+        let radius = ((x - 20.0) / 3.0).powi(2) + ((y + 10.0) / 1.5).powi(2);
+        assert!((radius - 1.0).abs() < 1e-3, "({x}, {y}) is off the ellipse");
+    }
+    let (xs, ys): (Vec<f32>, Vec<f32>) = points.into_iter().unzip();
+    let range = |v: &[f32]| v.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &c| (lo.min(c), hi.max(c)));
+    let (x_range, y_range) = (range(&xs), range(&ys));
+    for (actual, expected) in [(x_range.0, 17.0), (x_range.1, 23.0), (y_range.0, -11.5), (y_range.1, -8.5)] {
+        assert!((actual - expected).abs() < 1e-3, "extent x {x_range:?} y {y_range:?}");
+    }
 }

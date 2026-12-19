@@ -167,7 +167,6 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
         depth: u32,
     ) -> Result<Vec<Point3<f64>>> {
-        // IfcCompositeCurve: Segments, SelfIntersect
         let segments_attr = curve
             .attr(slot::IfcCompositeCurve::SEGMENTS)
             .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
@@ -203,31 +202,28 @@ impl ProfileProcessor {
                 if let Some(placement_attr) = segment.attr(slot::IfcCurveSegment::PLACEMENT) {
                     if !placement_attr.is_null() {
                         if let Some(placement) = decoder.resolve_ref(placement_attr)? {
-                            {
-                                let (origin, x_axis) =
-                                    axis2_placement_location_and_x_axis_3d(&placement, decoder)?;
-                                if result.last().is_none_or(|last: &Point3<f64>| {
-                                    (last - origin).norm() > tol::POINT_COINCIDENT_EPS
-                                }) {
-                                    result.push(origin);
-                                }
-                                // Stash the segment's projected terminal in
-                                // case this turns out to be the last segment.
-                                // Read SegmentLength (attr 3); the value may
-                                // be wrapped in an IfcLengthMeasure typed
-                                // record or be a bare REAL.
-                                let segment_length = segment
-                                    .attr(slot::IfcCurveSegment::SEGMENT_LENGTH)
-                                    .and_then(|value| value.as_float())
-                                    .unwrap_or(0.0);
-                                if segment_length > tol::LENGTH_ZERO_EPS {
-                                    last_curve_segment_terminal =
-                                        Some(origin + x_axis * segment_length);
-                                } else {
-                                    last_curve_segment_terminal = None;
-                                }
-                                continue;
+                            let (origin, x_axis) =
+                                axis2_placement_location_and_x_axis_3d(&placement, decoder)?;
+                            if result.last().is_none_or(|last: &Point3<f64>| {
+                                (last - origin).norm() > tol::POINT_COINCIDENT_EPS
+                            }) {
+                                result.push(origin);
                             }
+                            // Stash the segment's projected terminal in
+                            // case this turns out to be the last segment.
+                            // SegmentLength may be wrapped in an
+                            // IfcLengthMeasure typed record or be a bare REAL.
+                            let segment_length = segment
+                                .attr(slot::IfcCurveSegment::SEGMENT_LENGTH)
+                                .and_then(|value| value.as_float())
+                                .unwrap_or(0.0);
+                            if segment_length > tol::LENGTH_ZERO_EPS {
+                                last_curve_segment_terminal =
+                                    Some(origin + x_axis * segment_length);
+                            } else {
+                                last_curve_segment_terminal = None;
+                            }
+                            continue;
                         }
                     }
                 }
@@ -294,7 +290,6 @@ impl ProfileProcessor {
         let prefer_cartesian =
             curve.enum_at(slot::IfcTrimmedCurve::MASTER_REPRESENTATION) == Some("CARTESIAN");
 
-        // Get trim parameters
         let trim1 = curve
             .attr(slot::IfcTrimmedCurve::TRIM1)
             .map(|v| self.extract_trim_select(v, prefer_cartesian, decoder))
@@ -306,7 +301,6 @@ impl ProfileProcessor {
             .transpose()?
             .flatten();
 
-        // Get sense agreement (attribute 3) - default true
         let sense = curve
             .logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT)
             .unwrap_or(true);
@@ -341,7 +335,6 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
         depth: u32,
     ) -> Result<Vec<Point2<f64>>> {
-        // Get segments list (attribute 0)
         let segments_attr = curve
             .attr(slot::IfcCompositeCurve::SEGMENTS)
             .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
@@ -351,7 +344,6 @@ impl ProfileProcessor {
         let mut all_points = Vec::new();
 
         for segment in segments {
-            // IfcCompositeCurveSegment: Transition, SameSense, ParentCurve
             if segment.ifc_type != IfcType::IfcCompositeCurveSegment {
                 continue;
             }

@@ -55,6 +55,12 @@ impl Mesh {
             }
             kept.extend_from_slice(tri);
         }
+        if kept.len() != self.indices.len() {
+            // Triangles were dropped, so a tag list 1:1 with the old triangles
+            // no longer is (see `Mesh::plane_tags`; the split below clears it
+            // on its own path too).
+            self.plane_tags = None;
+        }
         if repair != Repair::None && !slivers.is_empty() {
             split_across_dropped_slivers(self, &mut kept, &slivers, h_eps, repair);
         }
@@ -71,15 +77,52 @@ fn exact_collinear(points: [[f64; 3]; 3]) -> bool {
         })
 }
 
-
 /// Canonical (sorted) form of an undirected edge.
 fn canon(a: Key, b: Key) -> (Key, Key) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
+/// `-0.0`'s bits folded to `+0.0`'s; every other bit pattern unchanged.
+fn fold(c: u32) -> u32 {
+    if c == 0x8000_0000 { 0 } else { c }
+}
+
+/// Vertex `i`'s identity across faces: its f32 bits with `-0.0` folded to
+/// `+0.0`, so a shared corner one face spells `-0.0` (a negated or mirrored
+/// coordinate) still meets its neighbour's `+0.0` on the long edge.
 fn key_of(mesh: &Mesh, i: u32) -> Key {
     let b = i as usize * 3;
-    [mesh.positions[b].to_bits(), mesh.positions[b + 1].to_bits(), mesh.positions[b + 2].to_bits()]
+    [mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]].map(|c| fold(c.to_bits()))
+}
+
+/// Every source vertex's [`key_of`], folded once in one vectorizable pass (the
+/// split keys each vertex many times). An appended apex copy is keyed directly.
+struct Keys(Vec<u32>);
+
+impl Keys {
+    fn new(mesh: &Mesh) -> Self {
+        let whole = mesh.positions.len() / 3 * 3;
+        Self(mesh.positions[..whole].iter().map(|c| fold(c.to_bits())).collect())
+    }
+
+    fn of(&self, mesh: &Mesh, i: u32) -> Key {
+        let b = i as usize * 3;
+        self.0.get(b..b + 3).map_or_else(|| key_of(mesh, i), |k| [k[0], k[1], k[2]])
+    }
+}
+
+/// The long edges to split, the folded keys, and which source vertices lie on
+/// some chain (an appended apex copy is past the end and counts as on one).
+struct Plan<'a> {
+    splits: &'a FxHashMap<(Key, Key), Vec<Apex>>,
+    keys: &'a Keys,
+    on_chain: &'a [bool],
+}
+
+impl Plan<'_> {
+    fn on_chain(&self, i: u32) -> bool {
+        self.on_chain.get(i as usize).copied().unwrap_or(true)
+    }
 }
 
 pub(super) fn pos_of(mesh: &Mesh, i: u32) -> [f64; 3] {
@@ -181,9 +224,10 @@ fn split_across_dropped_slivers(
 
     // Only vertices on some chain can take part in a split; mark them once so
     // the rest of the mesh costs one key per vertex, not six per triangle.
+    let keys = Keys::new(mesh);
     let chain_keys: FxHashSet<Key> = long_edges.iter().flat_map(LongEdge::chain).collect();
     let on_chain: Vec<bool> =
-        (0..mesh.positions.len() as u32 / 3).map(|i| chain_keys.contains(&key_of(mesh, i))).collect();
+        (0..mesh.positions.len() as u32 / 3).map(|i| chain_keys.contains(&keys.of(mesh, i))).collect();
 
     // 2. Only a real T-junction opens the surface: the apex is joined to its
     //    neighbour in the chain A, M1, .., Mk, C by an edge that will exist in
@@ -197,7 +241,7 @@ fn split_across_dropped_slivers(
     for t in kept.chunks_exact(3) {
         for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             if on_chain[u as usize] && on_chain[v as usize] {
-                joined.insert(canon(key_of(mesh, u), key_of(mesh, v)));
+                joined.insert(canon(keys.of(mesh, u), keys.of(mesh, v)));
             }
         }
     }
@@ -237,13 +281,14 @@ fn split_across_dropped_slivers(
     // 3. Re-emit the kept triangles, fanning each one that sits on a split edge.
     let mut out: Vec<u32> = Vec::with_capacity(kept.len() + 6);
     let mut split = false;
+    let plan = Plan { splits: &splits, keys: &keys, on_chain: &on_chain };
     for tri in kept.chunks_exact(3) {
         let tri = [tri[0], tri[1], tri[2]];
         if tri.iter().filter(|&&i| on_chain[i as usize]).count() < 2 {
             out.extend_from_slice(&tri); // no edge can lie on a long edge
             continue;
         }
-        split |= emit(mesh, &splits, tri, 0, h_eps, repair, &mut out);
+        split |= emit(mesh, &plan, tri, 0, h_eps, repair, &mut out);
     }
     *kept = out;
     if split {
@@ -265,7 +310,7 @@ fn split_across_dropped_slivers(
 /// to remove.
 fn emit(
     mesh: &mut Mesh,
-    splits: &FxHashMap<(Key, Key), Vec<Apex>>,
+    plan: &Plan,
     tri: [u32; 3],
     depth: u32,
     h_eps: f64,
@@ -275,8 +320,12 @@ fn emit(
     if depth < 4 {
         for e in 0..3 {
             let (u, v, w) = (tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]);
-            let (ku, kv) = (key_of(mesh, u), key_of(mesh, v));
-            let Some(list) = splits.get(&canon(ku, kv)) else {
+            // A split edge joins two chain vertices; skip keying any other.
+            if !plan.on_chain(u) || !plan.on_chain(v) {
+                continue;
+            }
+            let (ku, kv) = (plan.keys.of(mesh, u), plan.keys.of(mesh, v));
+            let Some(list) = plan.splits.get(&canon(ku, kv)) else {
                 continue;
             };
             let forward = ku <= kv;
@@ -310,7 +359,7 @@ fn emit(
             }
             chain.push(v);
             for s in chain.windows(2) {
-                emit(mesh, splits, [s[0], s[1], w], depth + 1, h_eps, repair, out);
+                emit(mesh, plan, [s[0], s[1], w], depth + 1, h_eps, repair, out);
             }
             return true;
         }
@@ -323,10 +372,13 @@ fn emit(
 /// `lo` → `hi` (canonical order). Reuses the sliver's own apex when the
 /// triangle shares the sliver's edge indices (same face, same attributes) or
 /// the mesh carries no normals; otherwise appends a copy at the apex's exact
-/// position with the normal interpolated along the edge.
+/// position with the normal interpolated along the edge. A position buffer
+/// that is not whole vertices takes the reuse path too: an index appended
+/// after its stray floats would name a vertex straddling them.
 fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let has_normals = mesh.normals.len() == mesh.positions.len();
-    if !has_normals || (apex.source.0 == lo && apex.source.1 == hi) {
+    let whole_vertices = mesh.positions.len().is_multiple_of(3);
+    if !has_normals || !whole_vertices || (apex.source.0 == lo && apex.source.1 == hi) {
         return apex.source.2;
     }
     let n = |i: u32| {
@@ -338,7 +390,10 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     let len = (mix[0] * mix[0] + mix[1] * mix[1] + mix[2] * mix[2]).sqrt();
     let normal = if len > 1e-12 { mix.map(|c| c / len) } else { nl };
     let index = (mesh.positions.len() / 3) as u32;
-    mesh.positions.extend(apex.key.map(f32::from_bits));
+    // The source apex's own bits, not its folded key: the copy must be the
+    // same f32 point to bit-keyed consumers.
+    let source = apex.source.2 as usize * 3;
+    mesh.positions.extend_from_within(source..source + 3);
     mesh.normals.extend(normal.map(|c| c as f32));
     index
 }

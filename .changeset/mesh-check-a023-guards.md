@@ -1,0 +1,5 @@
+---
+"@ifc-lite/wasm": patch
+---
+
+Mesh checks no longer certify degenerate input as closed. A rejected edge walk no longer reports clean defect counts. The exact closure check refuses partial triangles and non-finite corners. The orienter no longer reports a lone needle or collapsed triangle, or a mesh with a NaN or infinite corner, as closed and orientable. Volume references ignore unreferenced positions. The T-junction repair now handles a `-0.0` corner and position buffers with stray floats. Every cleanup that drops triangles now clears stale plane tags. Weld and clip scratch buffers are sized to the vertices a mesh actually uses.

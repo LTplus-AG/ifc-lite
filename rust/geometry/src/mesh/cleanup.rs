@@ -13,6 +13,7 @@ impl Mesh {
     pub fn validate_indices(&mut self) {
         let vertex_count = self.positions.len() / 3;
         if vertex_count == 0 {
+            self.forget_plane_tags_unless(self.indices.len() < 3);
             self.indices.clear();
             return;
         }
@@ -27,8 +28,17 @@ impl Mesh {
                 kept += 3;
             }
         }
+        self.forget_plane_tags_unless(kept == original_len / 3 * 3);
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
+    }
+
+    /// `plane_tags` are 1:1 with the triangles, so a compaction that dropped
+    /// one leaves them describing other triangles (see `Mesh::plane_tags`).
+    fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
+        if !every_triangle_kept {
+            self.plane_tags = None;
+        }
     }
 
     /// Drop triangles that collapsed into degenerate needles when the mesh was
@@ -73,6 +83,7 @@ impl Mesh {
             if kept != read { self.indices[kept..kept + 3].copy_from_slice(&tri); }
             kept += 3;
         }
+        self.forget_plane_tags_unless(kept == original_len / 3 * 3);
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
@@ -145,7 +156,7 @@ impl Mesh {
     /// `position_eps` is the bucket size in metres (1 µm is a safe
     /// default for IFC).
     pub fn welded_by_position(&self, position_eps: f32) -> Mesh {
-        weld_impl(self, position_eps, /*average_normals=*/ true)
+        weld_impl(self, position_eps)
     }
 
     /// Drop triangles whose perpendicular height (= 2·area / longest edge) is

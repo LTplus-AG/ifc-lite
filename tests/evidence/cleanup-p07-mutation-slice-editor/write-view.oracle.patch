@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/store/slices/mutationSlice.editor.ts b/apps/viewer/src/store/slices/mutationSlice.editor.ts
+--- a/apps/viewer/src/store/slices/mutationSlice.editor.ts
++++ b/apps/viewer/src/store/slices/mutationSlice.editor.ts
+@@ -86,5 +86,5 @@ export function resolveEditReadContext(
+  */
+ export function writeView(get: () => ViewerState, modelId: string): MutablePropertyView | null {
+   const state = get();
+-  return state.mutationViews.get(modelId) ?? null;
++  return state.mutationViews.get(modelId) ?? modelEditTarget(state, modelId)?.view ?? null;
+ }

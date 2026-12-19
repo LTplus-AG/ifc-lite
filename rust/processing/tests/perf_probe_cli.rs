@@ -5,6 +5,7 @@
 //! `perf_probe` argument parsing and final verdict (#14048).
 
 #[path = "../examples/perf_probe/cli.rs"]
+#[allow(dead_code)]
 mod cli;
 #[path = "../examples/perf_probe/result_cache.rs"]
 // Its unit tests sit mid-file; that lint only fires when it is compiled as a test.

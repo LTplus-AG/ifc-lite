@@ -45,14 +45,18 @@ pub(crate) fn write_output<W: Write>(
 
     let Resolution { appended, edits_by_id, removed, reasons, refusals, patched, added, patched_objects, dropped_representations, findings, .. } =
         resolution;
-    let defined = DefinedIds::new(index, &removed, &appended);
-    let mut validator = StreamValidator::new(schema);
+    let ifc2x3 = crate::schema_convert::targets_ifc2x3(schema);
+    // Records are validated as they are written, except under IFC2X3, whose
+    // placement pass rewrites and adds records after this loop: those are
+    // validated as the pass writes them (#14048).
+    let mut input_check = (!ifc2x3).then(|| (StreamValidator::new(schema), DefinedIds::new(index, &removed, &appended)));
     let mut type_upper = String::new();
     let mut attribute_edits_refused = 0usize;
     let mut unapplied: Vec<ValidationFinding> = Vec::new();
     let mut written = 0usize;
+    let mut checked = CheckedOutput { out: &mut out, check: ifc2x3.then(|| (StreamValidator::new(schema), Vec::new())) };
     // IFC2X3 places one product per placement (#9209): its records are held to adapt them.
-    let mut body = crate::schema_ifc2x3_placements::Body::new(&mut out, crate::schema_convert::targets_ifc2x3(schema));
+    let mut body = crate::schema_ifc2x3_placements::Body::new(&mut checked, ifc2x3);
 
     for (id, type_name, start, end) in index.records() {
         if removed.contains(&id) {
@@ -74,21 +78,28 @@ pub(crate) fn write_output<W: Write>(
         });
         let written_bytes = edited.as_deref().unwrap_or(bytes);
         body.write_all(written_bytes)?;
-        let line = String::from_utf8_lossy(written_bytes);
         body.write_all(b"\n")?;
         written += 1;
-        type_upper.clear();
-        type_upper.push_str(type_name);
-        type_upper.make_ascii_uppercase();
-        validator.record(id, &type_upper, &line, |r| defined.contains(r));
+        if let Some((validator, defined)) = input_check.as_mut() {
+            type_upper.clear();
+            type_upper.push_str(type_name);
+            type_upper.make_ascii_uppercase();
+            validator.record(id, &type_upper, &String::from_utf8_lossy(written_bytes), |r| defined.contains(r));
+        }
     }
     for (id, text) in &appended {
         body.write_all(text.as_bytes())?;
         body.write_all(b"\n")?;
         written += 1;
-        validator.record(*id, &appended_type(text), text, |r| defined.contains(r));
+        if let Some((validator, defined)) = input_check.as_mut() {
+            validator.record(*id, &appended_type(text), text, |r| defined.contains(r));
+        }
     }
     written = written.saturating_add_signed(body.finish()?);
+    let validator = match (checked.finish(), input_check) {
+        (Some(validator), _) | (None, Some((validator, _))) => validator,
+        (None, None) => StreamValidator::new(schema),
+    };
     out.write_all(b"ENDSEC;\nEND-ISO-10303-21;\n")?;
     out.flush()?;
 
@@ -152,6 +163,59 @@ fn duplicate_sets_on_patched(
     rel_ids.dedup();
     let rels: Vec<String> = rel_ids.into_iter().filter_map(|rel| final_record(rel).map(|(_, text)| text)).collect();
     duplicate_pset_names(schema, rels, final_record, |object| scope.contains(&object))
+}
+
+/// The writer under the IFC2X3 [`Body`](crate::schema_ifc2x3_placements::Body):
+/// validates each record the placement pass writes, in output order, so a
+/// rewritten `ObjectPlacement` or an added placement is checked as written.
+/// Every other schema streams through unchecked here.
+struct CheckedOutput<'o, 's> {
+    out: &'o mut dyn Write,
+    /// The validator and the bytes after the last record it has read.
+    check: Option<(StreamValidator<'s>, Vec<u8>)>,
+}
+
+impl<'s> CheckedOutput<'_, 's> {
+    /// Read the records in `tail`, all of it when `last`, otherwise only up to
+    /// the first record the scanner could not read whole (as the body cuts its
+    /// chunks): one cut off by the end of a write is read with the next.
+    fn read(validator: &mut StreamValidator<'s>, tail: &mut Vec<u8>, last: bool) {
+        let mut scanner = crate::step_text::data_scanner(tail.as_slice());
+        let mut read = 0;
+        let mut type_upper = String::new();
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            if !last && scanner.malformed_record_starts().first().is_some_and(|&bad| end > bad) {
+                break;
+            }
+            type_upper.clear();
+            type_upper.push_str(type_name);
+            type_upper.make_ascii_uppercase();
+            validator.record_in_order(id, &type_upper, &String::from_utf8_lossy(&tail[start..end]));
+            read = end;
+        }
+        tail.drain(..if last { tail.len() } else { read });
+    }
+
+    fn finish(self) -> Option<StreamValidator<'s>> {
+        let (mut validator, mut tail) = self.check?;
+        Self::read(&mut validator, &mut tail, true);
+        Some(validator)
+    }
+}
+
+impl Write for CheckedOutput<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.out.write_all(buf)?;
+        if let Some((validator, tail)) = self.check.as_mut() {
+            tail.extend_from_slice(buf);
+            Self::read(validator, tail, false);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
 }
 
 /// UPPERCASE type of a record this executor synthesized.

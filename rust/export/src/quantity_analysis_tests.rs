@@ -457,8 +457,12 @@ fn issue_5787_conflict_budget_preserves_nontransitive_pairwise_tolerance() {
     assert!(bounded.diagnostics.iter().any(|message| message.contains("conflict comparisons exceed work budget")));
 }
 
+/// #14048: property sets cannot yield quantity rows, so a type reused by
+/// many occurrences filters them once and its occurrences visit none of them.
+/// Before, each occurrence charged every reused property set as a set visit
+/// and the visit budget refused although nothing was lost.
 #[test]
-fn issue_5787_reused_non_quantity_type_sets_have_aggregate_visit_budget() {
+fn issue_14048_reused_non_quantity_type_sets_do_not_spend_set_visits() {
     let ifc = IFC.replace("#15=IFCRELDEFINESBYPROPERTIES('0REL',$,$,$,(#5),#14);", "")
         .replace("(#21),$,$,$,.NOTDEFINED.", "(#60,#61,#62),$,$,$,.NOTDEFINED.")
         .replace("(#5),#22", "(#5,#6),#22")
@@ -473,11 +477,114 @@ fn issue_5787_reused_non_quantity_type_sets_have_aggregate_visit_budget() {
         MAX_CONFLICT_COMPARISONS);
     assert_eq!(result.product_count, 2);
     assert!(result.products.values().all(|product| product.authored.is_empty()));
-    assert_eq!(result.diagnostics.iter().filter(|message|
-        message.contains("set visits exceed work budget")).count(), 1);
-    assert!(result.diagnostics.iter().all(|message| !message.contains("rows exceed work budget")));
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
 
-    let exact = analyze_with_budgets(ifc.as_bytes(), Some(&HashSet::from([5])),
-        MAX_AUTHORED_ROWS, 3, MAX_CONFLICT_COMPARISONS);
-    assert!(exact.diagnostics.is_empty());
+    // A reused quantity set still spends a visit per occurrence.
+    let shared = IFC.replace("#15=IFCRELDEFINESBYPROPERTIES('0REL',$,$,$,(#5),#14);", "")
+        .replace("(#5),#22", "(#5,#6),#22");
+    let bounded = analyze_with_budgets(shared.as_bytes(), None, MAX_AUTHORED_ROWS, 1,
+        MAX_CONFLICT_COMPARISONS);
+    assert_eq!(bounded.products[&5].authored.len(), 1);
+    assert!(bounded.products[&6].authored.is_empty());
+    assert_eq!(bounded.diagnostics, ["authored quantity set visits exceed work budget"]);
+}
+
+/// #14048: the row budget refuses only a row it would drop. A product after
+/// the budget is spent whose sets hold no quantities (a property set, an
+/// empty quantity set or no sets at all) loses nothing.
+#[test]
+fn issue_14048_spent_row_budget_does_not_refuse_products_without_rows() {
+    let ifc = IFC.replace("#30=IFCSIUNIT", concat!(
+        "#42=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('A'),$);\n",
+        "#43=IFCPROPERTYSET('P1',$,'Pset_Example',$,(#42));\n",
+        "#44=IFCELEMENTQUANTITY('Q0',$,'Qto_Empty',$,$,());\n",
+        "#45=IFCRELDEFINESBYPROPERTIES('PREL',$,$,$,(#6),(#43,#44));\n",
+        "#46=IFCWALLTYPE('0EMPTY',$,'Empty',$,$,$,$,$,$,.NOTDEFINED.);\n",
+        "#47=IFCRELDEFINESBYTYPE('ETREL',$,$,$,(#6),#46);\n",
+        "#30=IFCSIUNIT"
+    ));
+    let result = analyze_with_budgets(ifc.as_bytes(), None, 5, MAX_SET_VISITS, MAX_CONFLICT_COMPARISONS);
+    assert_eq!(result.products[&5].authored.len(), 5);
+    assert!(result.products[&6].authored.is_empty());
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+}
+
+/// #14048: one set referenced twice is one source, so it is one set visit
+/// and one link.
+#[test]
+fn issue_14048_repeated_set_references_spend_one_visit_and_one_link() {
+    let ifc = IFC.replace("(#5),#14", "(#5),(#14,#14)");
+    let visits = analyze_with_budgets(ifc.as_bytes(), None, MAX_AUTHORED_ROWS, 2, MAX_CONFLICT_COMPARISONS);
+    assert_eq!(visits.products[&5].authored.len(), 5);
+    assert!(visits.diagnostics.is_empty(), "{:?}", visits.diagnostics);
+
+    for repeated in [ifc.clone(), IFC.replace("(#5),#14", "(#5,#5),#14"), IFC.replace(
+        "#23=IFCRELDEFINESBYTYPE", "#16=IFCRELDEFINESBYPROPERTIES('0REL2',$,$,$,(#5),#14);\n#23=IFCRELDEFINESBYTYPE")] {
+        let links = analyze_with_limits(repeated.as_bytes(), None, AnalysisLimits { links: 2, ..Default::default() });
+        assert_eq!(links.products[&5].authored.len(), 5);
+        assert!(links.diagnostics.is_empty(), "{:?}", links.diagnostics);
+    }
+}
+
+/// #14048: a property set attached beside a quantity set costs no link.
+#[test]
+fn issue_14048_property_sets_spend_no_relationship_links() {
+    let ifc = IFC.replace("(#5),#14", "(#5),(#14,#43)").replace("#30=IFCSIUNIT", concat!(
+        "#42=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('A'),$);\n",
+        "#43=IFCPROPERTYSET('P1',$,'Pset_Example',$,(#42));\n",
+        "#30=IFCSIUNIT"
+    ));
+    let result = analyze_with_limits(ifc.as_bytes(), None, AnalysisLimits { links: 2, ..Default::default() });
+    assert_eq!(result.products[&5].authored.len(), 5);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+}
+
+/// #14048: once a link does not fit, no later relationship is admitted, so
+/// what is kept is a file-order prefix; and a spent budget is not refused for
+/// a relationship naming only products outside the selection.
+#[test]
+fn issue_14048_relationship_admission_stops_at_the_first_refusal() {
+    let ifc = IFC.replace("(#5),#14", "(#5),(#14,#41)").replace("#30=IFCSIUNIT", concat!(
+        "#40=IFCQUANTITYAREA('SecondArea',$,$,2.,$);\n",
+        "#41=IFCELEMENTQUANTITY('Q2',$,'Qto_Second',$,$,(#40));\n",
+        "#30=IFCSIUNIT"
+    ));
+    let refused = analyze_with_limits(ifc.as_bytes(), None, AnalysisLimits { links: 1, ..Default::default() });
+    assert!(refused.products[&5].authored.is_empty(),
+        "the type link after the refused property link must not be admitted");
+    assert_eq!(refused.diagnostics, ["expanded quantity links exceed work budget"]);
+
+    let unselected = IFC.replace("#30=IFCSIUNIT",
+        "#24=IFCRELDEFINESBYPROPERTIES('0REL6',$,$,$,(#6),#14);\n#30=IFCSIUNIT");
+    let spent = analyze_with_limits(unselected.as_bytes(), Some(&HashSet::from([5])),
+        AnalysisLimits { links: 2, ..Default::default() });
+    assert_eq!(spent.products[&5].authored.len(), 5);
+    assert!(spent.diagnostics.is_empty(), "{:?}", spent.diagnostics);
+}
+
+/// #14048: a repeated STEP id is read as its last record, the one every
+/// set, type and unit lookup decodes, for products and relationships alike.
+#[test]
+fn issue_14048_repeated_step_ids_resolve_to_the_last_record() {
+    let ifc = IFC.replace("ENDSEC;\nEND-ISO-10303-21;", concat!(
+        "#6=IFCPROPERTYSINGLEVALUE('NotAWall',$,IFCLABEL('A'),$);\n",
+        "#15=IFCRELDEFINESBYPROPERTIES('0REL',$,$,$,(#6),#21);\n",
+        "ENDSEC;\nEND-ISO-10303-21;"));
+    let result = analyze_authored_quantities(ifc.as_bytes(), None);
+    assert_eq!(result.product_count, 1);
+    assert_eq!(result.products.keys().copied().collect::<Vec<_>>(), [5]);
+    assert_eq!(result.products[&5].authored.iter().map(|q| q.quantity_id).collect::<Vec<_>>(), [20],
+        "#15 is replaced by a relationship naming no selected product");
+}
+
+/// #14048: a set refused for its leaf bytes decodes nothing, so it spends no
+/// leaf visits a later set could use.
+#[test]
+fn issue_14048_refused_leaf_bytes_keep_leaf_visits() {
+    let index = ifc_lite_processing::build_entity_index_parallel(IFC.as_bytes());
+    let (start, end) = index[&20];
+    let result = analyze_with_limits(IFC.as_bytes(), Some(&HashSet::from([5])),
+        AnalysisLimits { leaves: 4, leaf_bytes: end - start, ..Default::default() });
+    assert_eq!(result.products[&5].authored.iter().map(|q| q.quantity_id).collect::<Vec<_>>(), [20]);
+    assert_eq!(result.diagnostics, ["quantity leaf decode bytes exceed work budget"]);
 }

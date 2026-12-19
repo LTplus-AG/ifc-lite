@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::merged::extract_global_id_fast;
 use crate::step_record_frame::record_frame;
@@ -33,17 +33,56 @@ pub(crate) struct StreamValidator<'s> {
     /// First record carrying each GlobalId (always 22 bytes).
     global_ids: FxHashMap<[u8; 22], u32>,
     refs: Vec<u32>,
+    /// Ids [`Self::record_in_order`] has seen, and the references it has not
+    /// resolved yet, `(record, reference)`, settled by [`Self::finish`].
+    seen: FxHashSet<u32>,
+    forward: Vec<(u32, u32)>,
 }
 
 impl<'s> StreamValidator<'s> {
     pub(crate) fn new(schema: &'s str) -> Self {
-        Self { schema, findings: Vec::new(), global_ids: FxHashMap::default(), refs: Vec::new() }
+        Self {
+            schema,
+            findings: Vec::new(),
+            global_ids: FxHashMap::default(),
+            refs: Vec::new(),
+            seen: FxHashSet::default(),
+            forward: Vec::new(),
+        }
     }
 
     /// Check one output record. `type_upper` is its UPPERCASE entity type,
     /// `line` its full text, and `is_defined` answers whether an id is
     /// declared anywhere in the output.
     pub(crate) fn record(&mut self, id: u32, type_upper: &str, line: &str, is_defined: impl Fn(u32) -> bool) {
+        self.check_global_id(id, type_upper, line);
+        self.refs.clear();
+        crate::step_text::refs_in_line(line.as_bytes(), &mut self.refs);
+        for &r in &self.refs {
+            if !is_defined(r) {
+                self.findings.push(missing_ref(id, r));
+            }
+        }
+        self.check_attribute_count(id, type_upper, line);
+    }
+
+    /// [`Self::record`] for output read back as written, when no index of the
+    /// output exists: a reference to a record not seen yet is held until
+    /// [`Self::finish`], which reports it when the record never came.
+    pub(crate) fn record_in_order(&mut self, id: u32, type_upper: &str, line: &str) {
+        self.check_global_id(id, type_upper, line);
+        self.seen.insert(id);
+        self.refs.clear();
+        crate::step_text::refs_in_line(line.as_bytes(), &mut self.refs);
+        for &r in &self.refs {
+            if !self.seen.contains(&r) {
+                self.forward.push((id, r));
+            }
+        }
+        self.check_attribute_count(id, type_upper, line);
+    }
+
+    fn check_global_id(&mut self, id: u32, type_upper: &str, line: &str) {
         if let Some(g) = extract_global_id_fast(type_upper, line.as_bytes()) {
             if let Ok(key) = <[u8; 22]>::try_from(g.as_bytes()) {
                 match self.global_ids.get(&key) {
@@ -57,18 +96,9 @@ impl<'s> StreamValidator<'s> {
                 }
             }
         }
+    }
 
-        self.refs.clear();
-        crate::step_text::refs_in_line(line.as_bytes(), &mut self.refs);
-        for &r in &self.refs {
-            if !is_defined(r) {
-                self.findings.push(ValidationFinding {
-                    express_id: Some(id),
-                    message: format!("#{id} references #{r}, which is not in the file"),
-                });
-            }
-        }
-
+    fn check_attribute_count(&mut self, id: u32, type_upper: &str, line: &str) {
         if let Some(expected) = ifc_lite_core::attribute_names_for_schema(self.schema, type_upper) {
             match attribute_count(line) {
                 Some(count) if count != expected.len() => self.findings.push(ValidationFinding {
@@ -89,9 +119,15 @@ impl<'s> StreamValidator<'s> {
     }
 
     pub(crate) fn finish(mut self, more: Vec<ValidationFinding>) -> Vec<ValidationFinding> {
+        let seen = &self.seen;
+        self.findings.extend(self.forward.iter().filter(|(_, r)| !seen.contains(r)).map(|&(id, r)| missing_ref(id, r)));
         self.findings.extend(more);
         self.findings
     }
+}
+
+fn missing_ref(id: u32, r: u32) -> ValidationFinding {
+    ValidationFinding { express_id: Some(id), message: format!("#{id} references #{r}, which is not in the file") }
 }
 
 /// Objects carrying two `IfcRelDefinesByProperties`-attached sets (either
@@ -123,14 +159,23 @@ pub(crate) fn duplicate_pset_names(
     for rel in rels {
         let Some(attrs) = parse_attrs(&rel) else { continue };
         let Some(related) = attrs.get(related_idx).and_then(|a| a.list.as_ref()) else { continue };
-        let Some(def_id) = attrs.get(def_idx).and_then(|a| a.scalar) else { continue };
-        let (def_type, def_line) = record(def_id).unwrap_or_default();
-        let Some(name_idx) = attribute_index(file_schema, &def_type, "Name") else { continue };
-        let Some(name) = crate::step_text::attribute_of(&def_line, name_idx) else { continue };
-        let name = name.trim().trim_matches('\'').to_string();
-
-        for &object_id in related.iter().flatten().filter(|&&o| in_scope(o)) {
-            names_by_object.entry(object_id).or_default().push(((def_type.clone(), name.clone()), def_id));
+        let Some(definition) = attrs.get(def_idx) else { continue };
+        // IFC4 on also attaches a set of definitions at once, written as a
+        // list or as a typed IFCPROPERTYSETDEFINITIONSET (#14048).
+        let def_ids: Vec<u32> = match (definition.scalar, &definition.list) {
+            (Some(id), _) => vec![id],
+            (None, Some(list)) => list.iter().flatten().chain(&definition.nested).copied().collect(),
+            (None, None) => definition.nested.clone(),
+        };
+        for def_id in def_ids {
+            let Some((def_type, def_line)) = record(def_id) else { continue };
+            let Some(name_idx) = attribute_index(file_schema, &def_type, "Name") else { continue };
+            let Some(name) = crate::step_text::attribute_of(&def_line, name_idx).as_deref().and_then(set_name) else {
+                continue;
+            };
+            for &object_id in related.iter().flatten().filter(|&&o| in_scope(o)) {
+                names_by_object.entry(object_id).or_default().push(((def_type.clone(), name.clone()), def_id));
+            }
         }
     }
 
@@ -152,6 +197,14 @@ pub(crate) fn duplicate_pset_names(
         }
     }
     findings
+}
+
+/// A set's `Name` slot as the text it says: one STEP string with its escapes
+/// decoded, trivia and comments around it allowed. An unset (`$`) or
+/// otherwise non-string `Name` names nothing, so it never matches (#14048).
+fn set_name(slot: &str) -> Option<String> {
+    let literal = crate::schema_structural_values::step_string(slot)?;
+    Some(ifc_lite_core::step_encoding::decode_step_literal(literal.as_bytes())?.into_owned())
 }
 
 fn attribute_count(line: &str) -> Option<usize> {

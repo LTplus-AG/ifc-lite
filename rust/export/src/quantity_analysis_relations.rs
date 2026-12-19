@@ -1,32 +1,31 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bounded relationship scan for selected authored quantity products.
 
-use std::collections::{BTreeMap, HashMap};
-use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityScanner, IfcType};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, IfcType};
 use ifc_lite_processing::data_model::type_assignments::{Recorded, TypeAssignments};
-use super::{Diagnostics, ProductQuantities, MAX_REF_RECORD_BYTES, MAX_REL_MEMBERS, report_once};
+use super::{may_be_quantity_set, Diagnostics, ProductQuantities, MAX_REF_RECORD_BYTES,
+    MAX_REL_MEMBERS, report_once};
 
 pub(super) struct SourceRelationships {
     pub direct: HashMap<u32, Vec<u32>>,
     pub typed: HashMap<u32, u32>,
 }
 
+/// `relationships` are the property/type relationship records in file order.
+/// A link is one new (product, quantity set) or (product, type) pair: property
+/// sets and repeated pairs cost nothing. The first link that does not fit stops
+/// admission, so what is admitted is always a file-order prefix (#14048).
 pub(super) fn collect_relationships(
-    content: &[u8], decoder: &mut EntityDecoder,
-    products: &BTreeMap<u32, ProductQuantities>, link_budget: usize,
-    diagnostics: &mut Diagnostics,
+    content: &[u8], decoder: &mut EntityDecoder, index: &EntityIndex,
+    relationships: &[(u32, usize, usize)], products: &BTreeMap<u32, ProductQuantities>,
+    link_budget: usize, diagnostics: &mut Diagnostics,
 ) -> SourceRelationships {
     let mut direct: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut assignments = TypeAssignments::new();
+    let mut linked: HashSet<(u32, u32)> = HashSet::new();
     let mut remaining_links = link_budget;
-    let mut scan = EntityScanner::new(content);
-    while let Some((id, name, start, end)) = scan.next_entity() {
-        if !ifc_lite_core::keyword_eq(name, "IFCRELDEFINESBYPROPERTIES") &&
-           !ifc_lite_core::keyword_eq(name, "IFCRELDEFINESBYTYPE") { continue; }
-        if remaining_links == 0 {
-            report_once(diagnostics, "quantity relationship links exceed work budget");
-            continue;
-        }
+    'relationships: for &(id, start, end) in relationships {
         if end.saturating_sub(start) > MAX_REF_RECORD_BYTES {
             diagnostics.push(format!("relationship #{id}: record exceeds work budget"));
             continue;
@@ -38,7 +37,8 @@ pub(super) fn collect_relationships(
                 continue;
             }
         };
-        let targets = if rel.ifc_type == IfcType::IfcRelDefinesByProperties {
+        let by_properties = rel.ifc_type == IfcType::IfcRelDefinesByProperties;
+        let targets = if by_properties {
             // Core owns the spellings (single ref, bare or typed set, #7681);
             // this view rejects a non-reference member rather than skip it.
             let members = rel.attr(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION).ok_or("missing RelatingPropertyDefinition").and_then(|value| {
@@ -51,7 +51,13 @@ pub(super) fn collect_relationships(
                 refs.iter().map(AttributeValue::as_entity_ref).collect::<Option<Vec<u32>>>()
                     .ok_or("malformed RelatingPropertyDefinition")
             }) {
-                Ok(refs) => refs,
+                Ok(mut refs) => {
+                    // Only a quantity set can yield rows (#14048).
+                    let mut unique = HashSet::with_capacity(refs.len());
+                    refs.retain(|&set| unique.insert(set) && may_be_quantity_set(content, index, set));
+                    if refs.is_empty() { continue; }
+                    refs
+                }
                 Err(reason) => {
                     diagnostics.push(format!("relationship #{id}: {reason}"));
                     continue;
@@ -82,14 +88,20 @@ pub(super) fn collect_relationships(
                 continue;
             };
             if !products.contains_key(&product_id) { continue; }
-            let cost = if rel.ifc_type == IfcType::IfcRelDefinesByProperties { targets.len() } else { 1 };
+            let cost = if by_properties {
+                targets.iter().filter(|&&set| !linked.contains(&(product_id, set))).count()
+            } else {
+                usize::from(assignments.type_of(product_id) != Some(targets[0]))
+            };
+            if cost == 0 { continue; }
             if cost > remaining_links {
                 report_once(diagnostics, "expanded quantity links exceed work budget");
-                break;
+                break 'relationships;
             }
             remaining_links -= cost;
-            if rel.ifc_type == IfcType::IfcRelDefinesByProperties {
-                direct.entry(product_id).or_default().extend_from_slice(&targets);
+            if by_properties {
+                let sets = direct.entry(product_id).or_default();
+                sets.extend(targets.iter().filter(|&&set| linked.insert((product_id, set))));
             } else {
                 // D42: first wins and conflicts are recorded; this view's policy
                 // is that a conflicted product has no type.

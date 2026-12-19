@@ -3,7 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { planGridSymbols, sectionGridSymbols, withGridSymbols, type Drawing2D, type GridAxisWorld } from '@ifc-lite/drawing-2d';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { gridLineHidden } from '@/lib/grids/grid-axis-owners';
 import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines';
+import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { displayedTranslation } from '@/lib/model-placement/state';
@@ -56,7 +59,7 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
  * A plan draws every visible axis; a cardinal vertical section draws a vertical line and
  * bubble where the plane crosses each one, not limited by the annotation depth slab. A
  * face-pick custom plane draws none. The grid is a reference layer (apps/viewer/AGENTS.md, #8767):
- * hiding an axis (lens hides too), hiding its model and the Grid class toggle apply, isolation does not. Once the symbolic stream is parsed the drawing owns
+ * hiding an axis or its IfcGrid (lens hides too), hiding its model and the Grid class toggle apply, isolation does not. Once the symbolic stream is parsed the drawing owns
  * the grid of `store`: `gridSymbols` is set even when empty, so the annotation overlay does not
  * add back the axes hidden here.
  */
@@ -73,7 +76,7 @@ export function drawingWithGrid(
     /** Global ids, like every hidden set in the viewer. */
     hiddenIds: ReadonlySet<number>;
     /** The data store the symbolic stream was parsed from. */
-    store: object | null;
+    store: IfcDataStore | null;
   },
 ): Drawing2D {
   if (view.custom || symbolicLines.length === 0) return drawing;
@@ -83,10 +86,15 @@ export function drawingWithGrid(
   const { modelId, visible, offset: [dx, dy, dz] } = gridOwner(state, view.store);
   if (!visible) return owned;
   // Hides and lens hides apply, as on the 3D grid overlay.
-  const hidden = (id: number) => view.hiddenIds.has(id) || state.lensHiddenIds.has(id);
+  const isHidden = (expressId: number) => {
+    const id = toGlobalIdFromModels(state.models, modelId, expressId);
+    return view.hiddenIds.has(id) || state.lensHiddenIds.has(id);
+  };
+  const mutationView = modelId === 'legacy' ? getLegacyMutationView(state.mutationViews) : state.mutationViews.get(modelId);
+  const hidden = view.store ? gridLineHidden(view.store, mutationView, isHidden) : isHidden;
   const shift = (p: GridAxisWorld['start']) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
   const axes = gridAxesFromLines(symbolicLines)
-    .filter((axis) => !hidden(toGlobalIdFromModels(state.models, modelId, axis.entityId)))
+    .filter((axis) => !hidden(axis.entityId))
     .map((axis) => ({ ...axis, start: shift(axis.start), end: shift(axis.end) }));
   if (axes.length === 0) return owned;
   if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));

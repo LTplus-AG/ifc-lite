@@ -102,14 +102,23 @@ All geometry functions return plain data (ENU unit vectors), not renderer buffer
 
 Key types: `SunPosition`, `SunTimes`, `Enu`, `SunSample`, `DayPathOptions`, `AnalemmaPath`, `AnalemmaOptions`, `Graticule`, `GraticuleOptions`.
 
-## Viewer Integration
+## Study shadows in the viewer
 
-The IFClite viewer builds a full solar study on top of this package:
+Open **View → Sun study** or search for **Sun study** in the command palette. The same controls are available in **Environment**. For a roof study, frame the roof once and keep the camera fixed as you compare dates.
 
-- **Sun study** (in the **Environment** panel) - Pick a date and time; the viewer computes the sun with `sunPosition` and `sunTimes` for the model's georeferenced site and shows azimuth, altitude, sunrise, sunset and noon. **Day** and **Year** sweep the time of day or the date across the year, and a toggle switches the clock between UTC and site solar time (from the site longitude)
-- **Sun-path dome** - With the 3D world context (Cesium) on, a **Dome** toggle overlays the day arc, hourly analemmas, graticule, compass cardinals, and a live sun marker on the model; the ENU vectors are pinned to the site through an east-north-up frame at the model origin. Without the world context the sun lights the model directly and the panel offers to turn the world context on
-- **Shadow study** - The computed sun direction drives scene lighting for a studied instant; in the world context a **Shadows** toggle adds real cast shadows
+1. Check the coordinates and clock. The viewer uses the projected model anchor first. Without one, it can use the anchor model’s `IfcSite.RefLatitude`, `IfcSite.RefLongitude` and `IfcGeometricRepresentationContext.TrueNorth`. If north is missing, check the assumed model +Y direction. You can enter a study location and the clockwise angle from +Y toward +X, or pick a point on the map when external maps are enabled. These settings leave the IFC file unchanged.
+2. Set the date and time to the minute or scrub the timeline. **Today** keeps the displayed time. **Now** jumps to the current instant. The seasonal shortcuts use approximate dates (20 March, 21 June, 22 September and 21 December). Sunrise, solar noon and sunset jump to calculated events for the displayed day.
+3. Enable **Shadows**. On a projected model, turn on **OSM Buildings** to include neighbouring buildings in the Cesium world view. **Dome** draws the daily arc, hourly paths across the year, and a live sun marker. A manual study location alone cannot align surrounding geometry.
+4. Play **Day** to sweep the selected date or **Year** to compare dates at the selected clock time. Daylight-only playback skips darkness and may move the clock to sunrise. Editing a time pauses playback. Close the panel to keep using the compact controls, or turn the study off to restore normal lighting.
 
-The site location comes from the model's georeferencing, so a correctly georeferenced IFC gets a physically accurate sun with no extra setup.
+### Choose a clock
+
+- **Site time** uses an offline geographic time-zone lookup and the browser’s daylight-saving rules. Check the displayed zone near borders. To override it, enter an IANA name such as `Europe/Zurich` and apply it. Clear the override and apply again to use automatic lookup. The clock shows UTC if no zone is available.
+- **Solar time** uses local mean solar time, derived from longitude at four minutes per degree and rounded to a minute. Solar noon can differ from 12:00.
+- **UTC** shows the absolute instant without a local offset.
+
+Changing clocks preserves the instant. The timeline covers the entire displayed day, including short and long days. A typed time in a spring-forward gap is rejected. During a repeated hour, typing selects the first occurrence and the slider can reach both. The readout identifies polar day and night when sunrise and sunset are absent.
+
+For example, compare 09:00, solar noon and 15:00 on 21 June and 21 December with the same roof view. Check the world layer has loaded before interpreting an unshaded roof. OSM coverage, heights, terrain alignment and shadow-map resolution all affect the result. Use this visual comparison for design review. Estimating photovoltaic yield also requires irradiance, weather and system data.
 
 See the [package README](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/solar) for the full API reference.

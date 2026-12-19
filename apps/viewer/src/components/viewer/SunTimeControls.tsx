@@ -24,7 +24,7 @@ export function SunTimeControls() {
   const setEnabled = useViewerStore((s) => s.setEnvSunTimeEnabled);
   const time = useViewerStore((s) => s.envSunTime);
   const setTime = useViewerStore((s) => s.setEnvSunTime);
-  const solarActive = useViewerStore((s) => s.solarEnabled);
+  const solarActive = useViewerStore((s) => s.solarEnabled && !!s.solarSunDirection);
   const { t } = useTranslation();
 
   return (

@@ -1,4 +1,12 @@
 {
+  "properties.studyLocation.latitude": {
+    "value": "Latitude",
+    "reason": "Latitude is the standard French geographical term for this coordinate."
+  },
+  "properties.studyLocation.longitude": {
+    "value": "Longitude",
+    "reason": "Longitude is the standard French geographical term for this coordinate."
+  },
   "ifcrender.perspective": {
     "value": "Perspective",
     "reason": "“Perspective” is the French projection mode paired with Orthographique."

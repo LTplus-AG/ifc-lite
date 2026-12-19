@@ -1,0 +1,172 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+     License, v. 2.0. If a copy of the MPL was not distributed with this
+     file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IFC Lite · Annual solar study</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f5f1;color:#192e33;font:14px/1.45 system-ui;margin:auto;padding:28px 4%;max-width:1500px;font-variant-numeric:tabular-nums}
+header,.row,nav,.bar,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,38px);letter-spacing:-.045em}h2{font-size:17px}
+small,.muted{color:#53676b}small{font-weight:650;letter-spacing:.08em;text-transform:uppercase}
+button,select,input{font:inherit;accent-color:#196357}button,select{background:white;color:inherit;border:1px solid #cad4ce;border-radius:6px;padding:7px 10px;cursor:pointer}
+button:hover,button:focus-visible{background:#e0efed}.solid{background:#164e48;color:white}.solid:hover,.solid:focus-visible{background:#23675e}
+nav{margin:20px 0 12px;border-block:1px solid #ccd7d2;padding:12px 0}label{display:inline-flex;align-items:center;gap:6px}input[type=range]{width:88px}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:14px 0}
+article,footer{background:white;border:1px solid #dbe1de;border-radius:12px;padding:18px}
+canvas{width:100%;display:block;background:#f3f6f5;border-radius:6px;margin:10px 0}
+strong{font-size:25px;letter-spacing:-.04em}table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:right;padding:6px 0;border-bottom:1px solid #e2e8e6}td:first-child,th:first-child{text-align:left}
+.legend{justify-content:center;gap:8px}.ramp{width:160px;height:10px;border-radius:4px;background:linear-gradient(90deg,#283663,#287a98,#54bda0,#f3d867,#e27a32)}
+#note{font-size:16px;margin:12px 0 4px}footer{font-size:13px}footer p{margin:5px 0;overflow-wrap:anywhere}#views{margin:10px 0}
+@media(max-width:820px){main{grid-template-columns:1fr}article{padding:12px}body{padding:16px 3%}}
+@page{size:A4 landscape;margin:9mm}
+@media print{nav,button,#views,header .row{display:none}body{background:white;padding:0;font-size:11px}h1{font-size:22px}
+main{grid-template-columns:1fr 1fr}article,footer{padding:8px}canvas{max-width:380px;margin:4px auto}footer,table{font-size:10px}
+*{print-color-adjust:exact}#note{font-size:13px}strong{font-size:19px}}
+</style>
+<header><div><small>IFC Lite &nbsp; / &nbsp; Solar feasibility · Reference study</small><h1>Annual roof exposure</h1><p id="site" class="muted"></p></div>
+<div class="row"><button id="csv">Cell CSV</button><button id="download">Save HTML with views</button><button class="solid" id="pdf">Print / PDF</button></div></header>
+<nav>
+<label>Map <select id="metric"></select></label>
+<label>Layout <select id="layout"><option value="fixed">Keep original panels</option><option value="panels">Re-optimise</option></select></label>
+<label><input type="checkbox" id="overlay"> Panels</label>
+<label>Orbit <input type="range" id="yaw" min="-180" max="180" value="-24"></label>
+<label>Tilt <input type="range" id="tilt" min="0" max="53" value="34"></label>
+<button id="save">+ Save view</button>
+</nav>
+<div class="row" id="views"></div>
+<div class="bar"><h2 id="heading"></h2><div class="legend"><span id="min"></span><span class="ramp"></span><span id="max"></span></div></div>
+<main></main>
+<footer><small>Scenario comparison</small><p id="note"></p><p id="details"></p><p id="weather"></p>
+<p class="muted">Geometric sun hours count visible, front-facing hourly midpoints regardless of clouds. Shadow hours count blocked midpoints on that same face. Total irradiation includes direct beam, obstructed isotropic sky and unobstructed ground reflection (albedo 0.20). All IFC triangles are opaque.</p>
+<p class="muted">Flush modules 1.134 × 1.722 m, 430 W each, 0.40 m edge margin, 0.02 m gaps. Faiman temperature proxy, PVWatts DC at −0.35%/°C, 10% lumped losses, 96% conversion, 400 W AC cap per module. Screening estimates only. No structural, access, wiring, snow or approval checks.</p>
+</footer>
+<script id="data" type="application/json">__STUDY_DATA__</script>
+<script id="saved" type="application/json">[]</script>
+<script>
+'use strict';
+const by = id => document.getElementById(id);
+const study = JSON.parse(by('data').textContent);
+const metrics = {total:['Annual irradiation','kWh/m²'], hours:['Sun hours','h'], shadow:['Shadow hours','h'],
+ direct:['Direct irradiation','kWh/m²'],diffuse:['Sky diffuse irradiation','kWh/m²'],ac:['Module yield potential','kWh AC/module']};
+const fmt = n => Math.round(n).toLocaleString('en-US');
+const sum = list => list.reduce((a,b)=>a+b,0);
+const mean = list => sum(list)/list.length;
+const panelEnergy = (s,key) => sum(s.faces.flatMap(f=>f[key].map(p=>p[4])));
+const [base,context] = study.scenarios;
+const {weather:w} = study;
+by('site').textContent = [study.model, study.site.map(n=>n.toFixed(4)+'°').join(', '), w.station+' · '+w.source, '8,760 hours'].join('   /   ');
+by('details').textContent = 'Hypothetical box centred at ['+study.box.slice(0,3).join(', ')+'] m, dimensions '+study.box.slice(3).join(' × ')+' m in IFC coordinates. '+fmt(study.triangles)+' IFC triangles. Grid spacing ≤ '+study.step+' m.';
+by('weather').textContent = study.epw+' · WMO '+w.wmo+' · '+w.distanceKm+' km from site · UTC'+(w.offset>=0?'+':'')+w.offset+' standard time · reference calendar 2025.';
+for(const [key,[name]] of Object.entries(metrics)) by('metric').add(new Option(name,key));
+const views = JSON.parse(by('saved').textContent);
+const controls = ['metric','layout','overlay','yaw','tilt'];
+function current(){return controls.map(id=>id==='overlay'?by(id).checked:by(id).value)}
+function recall(view){controls.forEach((id,i)=>{by(id)[id==='overlay'?'checked':'value']=view[i]});render()}
+function bookmarks(){
+ by('views').replaceChildren();
+ const add=(name,fn)=>{const b=document.createElement('button');b.textContent=name;b.onclick=fn;by('views').append(b)};
+ add('Roof plan',()=>recall(['total','fixed',false,0,0]));
+ add('Shadow study',()=>recall(['shadow','fixed',false,-24,34]));
+ add('Panel comparison',()=>recall(['ac','panels',true,-24,34]));
+ views.forEach((view,i)=>add('View '+(i+1)+' · '+metrics[view[0]][0],()=>recall(view)));
+ if(views.length) add('Clear saved views',()=>{views.length=0;bookmarks()});
+}
+by('save').onclick=()=>{views.push(current());bookmarks()};
+function download(name,body,type){
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([body],{type}));
+ link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+by('download').onclick=()=>{
+ const doc=document.documentElement.cloneNode(true);
+ doc.querySelector('main').replaceChildren();doc.querySelector('#metric').replaceChildren();
+ const saved=doc.querySelector('#saved');
+ saved.textContent=JSON.stringify(views);
+ saved.dataset.current=JSON.stringify(current());
+ download('solar-comparison.html','<!doctype html>'+doc.outerHTML,'text/html');
+};
+by('pdf').onclick=()=>window.print();
+by('csv').onclick=()=>{
+ const rows=[['scenario','ifc_global_id','cell_x','cell_y','sun_h','shadow_h','direct_kWh_m2','sky_kWh_m2','total_kWh_m2','module_kWh_AC']];
+ for(const s of study.scenarios) for(const f of s.faces) f.grid.hours.forEach((_,i)=>{
+   if (!/^[0-3][A-Za-z0-9_$]{21}$/.test(f.id)) throw new Error('Invalid IFC GlobalId');
+   rows.push([s.name,f.id,i%f.nx,Math.floor(i/f.nx),
+     ...['hours','shadow','direct','diffuse','total','ac'].map(k=>f.grid[k][i])]);
+ });
+ download('solar-cells.csv',rows.map(row=>row.join(',')).join('\r\n'),'text/csv');
+};
+function colour(t){
+ const stops=[[40,54,99],[40,122,152],[84,189,160],[243,216,103],[226,122,50]];
+ const a=Math.min(3,Math.floor(4*t));
+ return 'rgb('+stops[a].map((c,i)=>Math.round(c+(stops[a+1][i]-c)*(4*t-a))).join(',')+')';
+}
+function draw(canvas,s,key,lo,hi){
+ const ctx=canvas.getContext('2d');canvas.width=1200;canvas.height=660;
+ const yaw=Number(by('yaw').value)*Math.PI/180, tilt=Number(by('tilt').value)*Math.PI/180;
+ function project(f,x,y){
+  const [a,b,c]=f.origin.map((o,i)=>o+x*f.u[i]+y*f.v[i]);
+  const forward=a*Math.sin(yaw)+b*Math.cos(yaw);
+  return [a*Math.cos(yaw)-b*Math.sin(yaw), -forward*Math.cos(tilt)-c*Math.sin(tilt),
+          c*Math.cos(tilt)-forward*Math.sin(tilt)];
+ }
+ const corners=s.faces.flatMap(f=>[0,f.size[0]].flatMap(x=>[0,f.size[1]].map(y=>project(f,x,y))));
+ const bounds=[0,1].map(i=>{const vals=corners.map(p=>p[i]);return [Math.min(...vals),Math.max(...vals)]});
+ const scale=Math.min(...bounds.map(([a,b],i)=>(i?570:1030)/(b-a)));
+ function rect(f,x,y,dx,dy){
+  ctx.beginPath();
+  for(const [a,b] of [[x,y],[x+dx,y],[x+dx,y+dy],[x,y+dy]]){
+   const [u,v]=project(f,a,b);ctx.lineTo(600+(u-mean(bounds[0]))*scale,330+(v-mean(bounds[1]))*scale);
+  }
+  ctx.closePath();
+ }
+ // Paint far to near using camera-space centres. Intersecting planes are not split.
+ const depth=f=>project(f,f.size[0]/2,f.size[1]/2)[2];
+ for(const f of [...s.faces].sort((a,b)=>depth(a)-depth(b))){
+  const dx=f.size[0]/f.nx,dy=f.size[1]/f.ny;
+  f.grid[key].forEach((value,i)=>{
+   rect(f,i%f.nx*dx,Math.floor(i/f.nx)*dy,dx,dy);
+   ctx.fillStyle=ctx.strokeStyle=colour((value-lo)/(hi-lo));ctx.lineWidth=1.5;ctx.fill();ctx.stroke();
+  });
+  rect(f,0,0,...f.size);ctx.strokeStyle='#18373b';ctx.lineWidth=2;ctx.stroke();
+  if(by('overlay').checked) for(const p of f[by('layout').value]){
+   rect(f,...p);ctx.fillStyle='#142941b8';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.stroke();
+  }
+ }
+ const n=study.north;const a=Math.atan2(n[0],n[1])-yaw;
+ ctx.save();ctx.translate(68,77);ctx.rotate(Math.atan2(Math.sin(a),Math.cos(a)*Math.cos(tilt)));
+ ctx.fillStyle='#18373b';ctx.beginPath();ctx.moveTo(0,-32);ctx.lineTo(16,24);ctx.lineTo(0,14);ctx.lineTo(-16,24);ctx.fill();ctx.restore();
+ ctx.font='bold 24px system-ui';ctx.fillText('N',58,136);
+}
+function render(){
+ const key=by('metric').value, layout=by('layout').value;
+ let min=Infinity, max=-Infinity;
+ for(const scenario of study.scenarios) for(const face of scenario.faces) for(const value of face.grid[key]){
+   if(Number.isFinite(value)){min=Math.min(min,value);max=Math.max(max,value);}
+ }
+ const lo=Number.isFinite(min)?Math.floor(min):0, hi=Math.max(lo+1,Math.ceil(max));
+ by('min').textContent=fmt(lo);by('max').textContent=fmt(hi)+' '+metrics[key][1];
+ by('heading').textContent=metrics[key][0]+' · '+by('layout').selectedOptions[0].text;
+ const main=document.querySelector('main');main.replaceChildren();
+ for(const s of study.scenarios){
+  const card=document.createElement('article');main.append(card);
+  const count=sum(s.faces.map(f=>f[layout].length));
+  card.innerHTML='<small></small><div class="bar"><strong></strong><span></span></div><canvas></canvas><table><thead><tr><th>Roof</th><th>m²</th><th>Sun h</th><th>Shade h</th><th>kWh/m²</th><th>Panels</th></tr></thead><tbody></tbody></table>';
+  card.querySelector('small').textContent=s.name;
+  card.querySelector('strong').textContent=fmt(panelEnergy(s,layout))+' kWh AC/yr';
+  card.querySelector('span').textContent=count+' panels · '+(count*.43).toFixed(2)+' kWp';
+  const canvas=card.querySelector('canvas');canvas.setAttribute('aria-label',s.name+' · '+metrics[key][0]);
+  draw(canvas,s,key,lo,hi);
+  for(const f of s.faces){
+   const tr=card.querySelector('tbody').insertRow();
+   for(const value of [f.name,f.area.toFixed(1),fmt(mean(f.grid.hours)),fmt(mean(f.grid.shadow)),fmt(mean(f.grid.total)),f[layout].length]) tr.insertCell().textContent=value;
+  }
+ }
+ const ref=panelEnergy(base,'fixed'),fixed=panelEnergy(context,'fixed'),best=panelEnergy(context,'panels');
+ by('note').textContent='With the same panel positions, the neighbour reduces estimated annual output by '+fmt(ref-fixed)+' kWh'+(ref?' ('+((ref-fixed)*100/ref).toFixed(1)+'%)':'')+'. Re-optimising recovers '+fmt(best-fixed)+' kWh/yr.';
+}
+for(const id of controls) by(id).oninput=render;
+bookmarks();
+const active=JSON.parse(by('saved').dataset.current ?? 'null');
+if(active) recall(active);else render();
+</script></html>

@@ -61,6 +61,7 @@ export const pack07Ru = {
   "cesiumGeo.overlay.noCustomBasemapWarning": "Пользовательская базовая карта не настроена. Добавьте URL-адрес тайла в разделе Окружение > Базовая карта.",
   "cesiumGeo.overlay.customBasemapUnavailable": "Этот URL-адрес тайла нельзя использовать в качестве базовой карты.",
   "cesiumGeo.overlay.noCustomTilesetWarning": "Пользовательский URL 3D Tiles не настроен. Добавьте его в разделе Окружение > Базовая карта.",
+  "cesiumGeo.overlay.osmUnavailable": "Здания OSM могут быть загружены не полностью. Тени соседних зданий могут отсутствовать.",
   "cesiumGeo.overlay.initFailed": "Инициализация Cesium завершилась неудачей",
   "cesiumGeo.axisHelper.labelX": "X",
   "cesiumGeo.axisHelper.labelY": "Y",

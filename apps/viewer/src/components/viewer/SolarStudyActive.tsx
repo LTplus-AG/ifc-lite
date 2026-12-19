@@ -5,12 +5,20 @@
 import { useSolarEnvironment, type SolarEnvironmentGeoref } from '@/hooks/useSolarEnvironment';
 import { useSolarSweep } from '@/hooks/useSolarSweep';
 
+import { SolarToolbar } from './solar/SolarToolbar';
+import { useViewerStore } from '@/store';
+
 export interface SolarStudyActiveProps {
   georef: SolarEnvironmentGeoref | null;
 }
 
-export function SolarStudyActive({ georef }: SolarStudyActiveProps): null {
+export function SolarStudyActive({ georef }: SolarStudyActiveProps) {
   useSolarEnvironment(georef);
   useSolarSweep();
-  return null;
+  const ready = useViewerStore((s) => s.solarEnabled);
+  return ready ? (
+    <div className="pointer-events-none absolute inset-x-2 top-12 z-20 flex justify-center">
+      <SolarToolbar />
+    </div>
+  ) : null;
 }

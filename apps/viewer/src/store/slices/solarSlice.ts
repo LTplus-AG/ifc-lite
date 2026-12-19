@@ -2,24 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Solar study state slice — drives the georeferenced 3D sun-path dome and
- * shadow study rendered in the Cesium context overlay.
- *
- * The slice itself only owns *intent* (which instant to study, what to show).
- * The heavy lifting — computing the sun direction, enabling Cesium's sun /
- * shadows, and building the dome geometry — happens in CesiumOverlay, which
- * reads this state and writes the resolved {@link SolarSunInfo} back here for
- * the readout panel.
- *
- * Solar study requires Cesium (it renders the model + OSM context with mutual
- * shadows), so the UI turns Cesium on when the study is enabled.
- */
-
+// Shared study intent. WebGPU works independently, while Cesium adds context and the dome.
 import type { StateCreator } from 'zustand';
 
 /** Resolved solar readout for the currently studied instant + site. */
 export interface SolarSunInfo {
+  /** Present for IfcSite/manual studies without a projected anchor. */
+  siteNorth?: number;
+  northAssumed?: boolean;
   /** Site latitude in degrees (north positive), from the model georeference. */
   latitude: number;
   /** Site longitude in degrees (east positive). */
@@ -38,8 +28,25 @@ export interface SolarSunInfo {
 
 /** Which dimension the animation sweep advances. */
 export type SolarSweepMode = 'day' | 'year';
+export type SolarClockMode = 'site' | 'solar' | 'utc';
+
+export interface SolarLocation {
+  northAssumed?: boolean;
+  latitude: number;
+  longitude: number;
+  /** Clockwise from the model's +Y axis toward +X. */
+  north: number;
+}
+
+/** Before location resolution, the study toggle controls the ordinary scene sun. */
+export function studyShadowsEnabled(state: Pick<SolarSlice, 'solarEnabled' | 'solarShowShadows' | 'solarSunDirection'>, normal: boolean) {
+  if (!state.solarEnabled) return normal;
+  return state.solarShowShadows && (!state.solarSunDirection || state.solarSunDirection[1] > 0);
+}
 
 export interface SolarSlice {
+  solarManualSite: SolarLocation | null;
+  setSolarManualSite: (site: SolarLocation | null) => void;
   /** Whether the sun-path / shadow study is active. */
   solarEnabled: boolean;
   /** Studied instant as epoch milliseconds (UTC). */
@@ -58,13 +65,12 @@ export interface SolarSlice {
    * unknown.
    */
   solarSunDirection: [number, number, number] | null;
-  /**
-   * Display times in local solar time derived from the site longitude
-   * (15°/hour) instead of UTC. This is civil-timezone-agnostic on purpose —
-   * sun-path studies care about solar time, and a longitude offset needs no
-   * timezone database or DST rules.
-   */
-  solarUseLocalTime: boolean;
+  solarClockMode: SolarClockMode;
+  /** Automatically resolved IANA zone for the site. */
+  solarTimeZone: string | null;
+  solarTimeZoneOverride: string | null;
+  solarPlaybackSpeed: number;
+  solarDaylightOnly: boolean;
   /** Whether the animation sweep is playing. */
   solarPlaying: boolean;
   /** Which dimension the sweep advances (time-of-day vs day-of-year). */
@@ -77,7 +83,11 @@ export interface SolarSlice {
   setSolarShowShadows: (show: boolean) => void;
   setSolarSunInfo: (info: SolarSunInfo | null) => void;
   setSolarSunDirection: (dir: [number, number, number] | null) => void;
-  setSolarUseLocalTime: (use: boolean) => void;
+  setSolarClockMode: (mode: SolarClockMode) => void;
+  setSolarTimeZone: (zone: string | null) => void;
+  setSolarTimeZoneOverride: (zone: string | null) => void;
+  setSolarPlaybackSpeed: (speed: number) => void;
+  setSolarDaylightOnly: (only: boolean) => void;
   setSolarPlaying: (playing: boolean) => void;
   toggleSolarPlaying: () => void;
   setSolarSweepMode: (mode: SolarSweepMode) => void;
@@ -89,15 +99,19 @@ function defaultSolarDateMs(): number {
 }
 
 export const createSolarSlice: StateCreator<SolarSlice, [], [], SolarSlice> = (set) => ({
+  solarManualSite: null,
+  setSolarManualSite: (solarManualSite) => set({ solarManualSite, solarPlaying: false }),
   solarEnabled: false,
   solarDateMs: defaultSolarDateMs(),
   solarShowSunPath: true,
   solarShowShadows: true,
   solarSunInfo: null,
   solarSunDirection: null,
-  // Default to the site's local solar time (derived from longitude): for a
-  // sun-path study "9am" should mean 9am at the site, not UTC.
-  solarUseLocalTime: true,
+  solarClockMode: 'site',
+  solarTimeZone: null,
+  solarTimeZoneOverride: null,
+  solarPlaybackSpeed: 1,
+  solarDaylightOnly: false,
   solarPlaying: false,
   solarSweepMode: 'day',
 
@@ -109,12 +123,20 @@ export const createSolarSlice: StateCreator<SolarSlice, [], [], SolarSlice> = (s
     set((s) => (s.solarEnabled
       ? { solarEnabled: false, solarSunInfo: null, solarSunDirection: null, solarPlaying: false }
       : { solarEnabled: true })),
-  setSolarDateMs: (ms) => set({ solarDateMs: ms }),
+  setSolarDateMs: (ms) => {
+    if (Number.isFinite(new Date(ms).getTime())) set({ solarDateMs: ms });
+  },
   setSolarShowSunPath: (show) => set({ solarShowSunPath: show }),
   setSolarShowShadows: (show) => set({ solarShowShadows: show }),
   setSolarSunInfo: (info) => set({ solarSunInfo: info }),
   setSolarSunDirection: (dir) => set({ solarSunDirection: dir }),
-  setSolarUseLocalTime: (use) => set({ solarUseLocalTime: use }),
+  setSolarClockMode: (mode) => set({ solarClockMode: mode }),
+  setSolarTimeZone: (zone) => set({ solarTimeZone: zone }),
+  setSolarTimeZoneOverride: (zone) => set({ solarTimeZoneOverride: zone }),
+  setSolarPlaybackSpeed: (speed) => {
+    if (Number.isFinite(speed) && speed > 0) set({ solarPlaybackSpeed: speed });
+  },
+  setSolarDaylightOnly: (only) => set({ solarDaylightOnly: only }),
   setSolarPlaying: (playing) => set({ solarPlaying: playing }),
   toggleSolarPlaying: () => set((s) => ({ solarPlaying: !s.solarPlaying })),
   setSolarSweepMode: (mode) => set({ solarSweepMode: mode }),

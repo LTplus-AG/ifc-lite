@@ -22,9 +22,12 @@ import { useEffect, useRef, type RefObject } from 'react';
 import { useViewerStore } from '@/store';
 import { resolveSkyEnabled } from '@/store/slices/environmentSlice';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { sunPosition, sunTimes } from '@ifc-lite/solar';
-import { applySolarScene, SunPathDome } from '@/lib/geo/cesium-sun';
+import { sunPosition } from '@ifc-lite/solar';
+import { SunPathDome } from '@/lib/geo/cesium-sun';
+import { solarEvents } from '@/lib/solar-events';
+import { studyClock } from '@/lib/solar-time';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
+import { CesiumSolarStudy } from './cesium-solar-study';
 import { getCesiumModule } from './cesium-module';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 
@@ -39,7 +42,7 @@ export interface UseCesiumSolarParams {
   /** Changes when a DIFFERENT primitive reaches the globe, so its shadow
    *  settings are re-applied (#2583 stopped `cesiumGlbLoaded` from moving). */
   modelEpoch: number;
-  /** The 3D-context tileset, which casts and receives shadows with the model. */
+  /** The context tileset, installed before the viewer reports ready. */
   tilesetRef: RefObject<{ shadows?: unknown } | null>;
   coordinateInfo?: CoordinateInfo;
 }
@@ -69,6 +72,9 @@ export function useCesiumSolar({
   const solarDateMs = useViewerStore((s) => s.solarDateMs);
   const solarShowSunPath = useViewerStore((s) => s.solarShowSunPath);
   const solarShowShadows = useViewerStore((s) => s.solarShowShadows);
+  const solarClockMode = useViewerStore((s) => s.solarClockMode);
+  const solarTimeZone = useViewerStore((s) => s.solarTimeZone);
+  const solarTimeZoneOverride = useViewerStore((s) => s.solarTimeZoneOverride);
   const setSolarSunInfo = useViewerStore((s) => s.setSolarSunInfo);
   const rawSkyEnabled = useViewerStore((s) => s.envSkyEnabled);
   const skyEnabledSetByUser = useViewerStore((s) => s.envSkyEnabledSetByUser);
@@ -80,10 +86,16 @@ export function useCesiumSolar({
 
   // Active sun-path dome entity collection (null when solar study is off).
   const sunPathDomeRef = useRef<SunPathDome | null>(null);
-  // UTC calendar day the dome's static geometry was built for.
+  // Displayed day and site the dome's static geometry was built for.
   const sunPathDomeDayRef = useRef<string | null>(null);
-  // Whether the study has ever touched the scene's lighting.
-  const solarTouchedSceneRef = useRef(false);
+  const studyRef = useRef<CesiumSolarStudy | null>(null);
+  const eventsRef = useRef<{ key: string; events: ReturnType<typeof solarEvents> } | null>(null);
+
+  function destroyDome() {
+    sunPathDomeRef.current?.destroy();
+    sunPathDomeRef.current = null;
+    sunPathDomeDayRef.current = null;
+  }
 
   // ─── Effect 4: Solar study — sun-path dome + shadows ────────────────────
   // Drives Cesium's sun/lighting/shadow map from the studied instant, builds
@@ -94,96 +106,82 @@ export function useCesiumSolar({
     const lifetime = viewerLifetimeRef.current;
     const bridge = bridgeRef.current;
     const Cesium = getCesiumModule();
-    if (status !== 'ready' || !viewer || !lifetime?.isLive(viewer) || !bridge || !Cesium) return;
+    if (status !== 'ready' || !viewer || !lifetime?.isLive(viewer) || !Cesium) return;
 
-    // Never mutate the default Cesium lighting until the study is first
-    // enabled — a plain georeferenced model shouldn't have its context
-    // re-lit just because this effect mounts with solar off.
-    if (!solarEnabled && !solarTouchedSceneRef.current) return;
-    solarTouchedSceneRef.current = true;
+    if (!solarEnabled || !bridge) {
+      studyRef.current?.restore(envSkyEnabled);
+      studyRef.current = null;
+      destroyDome();
+      return;
+    }
 
     const date = new Date(solarDateMs);
     const { latitude, longitude, height } = bridge.modelOrigin;
-
-    // Cast/receive shadows on the IFC model and the context tileset.
-    const shadowMode = solarEnabled && solarShowShadows
-      ? Cesium.ShadowMode.ENABLED
-      : Cesium.ShadowMode.DISABLED;
-    if (cesiumModelRef.current) cesiumModelRef.current.shadows = shadowMode;
-    if (tilesetRef.current) tilesetRef.current.shadows = shadowMode;
-
-    applySolarScene(Cesium, viewer, {
+    const sp = sunPosition(date, latitude, longitude);
+    studyRef.current ??= new CesiumSolarStudy(viewer);
+    studyRef.current.update(Cesium, {
       date,
-      enabled: solarEnabled,
       shadows: solarShowShadows,
+      sunAltitude: sp.altitude,
       showSun: envSkyEnabled,
+    }, [cesiumModelRef.current, tilesetRef.current]);
+
+    const position = { latitude, longitude, azimuth: sp.azimuth, altitude: sp.altitude };
+    const clock = studyClock({
+      solarClockMode,
+      solarTimeZone,
+      solarTimeZoneOverride,
+      solarSunInfo: position,
     });
+    const dayBounds = clock.bounds(solarDateMs);
+    const dayKey = `${dayBounds.join(':')}:${latitude},${longitude}`;
+    if (eventsRef.current?.key !== dayKey) {
+      eventsRef.current = { key: dayKey, events: solarEvents(solarDateMs, latitude, longitude, dayBounds) };
+    }
+    setSolarSunInfo({ ...position, ...eventsRef.current.events });
 
-    if (solarEnabled) {
-      // Publish the readout for the panel.
-      const times = sunTimes(date, latitude, longitude);
-      const sp = sunPosition(date, latitude, longitude);
-      setSolarSunInfo({
-        latitude,
-        longitude,
-        azimuth: sp.azimuth,
-        altitude: sp.altitude,
-        sunriseMs: times.sunrise ? times.sunrise.getTime() : null,
-        sunsetMs: times.sunset ? times.sunset.getTime() : null,
-        solarNoonMs: times.solarNoon.getTime(),
-      });
-
-      if (solarShowSunPath) {
-        const dayKey = `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}:${latitude.toFixed(4)},${longitude.toFixed(4)}`;
-        try {
-          if (!sunPathDomeRef.current || sunPathDomeDayRef.current !== dayKey) {
-            // New day or site → rebuild static geometry (day arc + analemmas).
-            sunPathDomeRef.current?.destroy();
-            const bounds = coordinateInfo?.originalBounds;
-            // Size the dome to roughly the model footprint, but clamp to an
-            // architectural scale: with many federated models the combined
-            // bounds can span kilometres, which would push the dome arcs so
-            // far out they read as nothing. Half-diagonal ≈ bounding radius.
-            const rawRadius = bounds
-              ? 0.5 * Math.hypot(
-                  bounds.max.x - bounds.min.x,
-                  bounds.max.y - bounds.min.y,
-                  bounds.max.z - bounds.min.z,
-                )
-              : 80;
-            const radius = Math.min(250, Math.max(40, rawRadius));
-            sunPathDomeRef.current = new SunPathDome(Cesium, viewer, {
-              origin: { latitude, longitude, height },
-              radius,
-              date,
-              showAnalemmas: true,
-            }, lifetime);
-            sunPathDomeDayRef.current = dayKey;
-          } else {
-            // Same day, new time → just move the sun marker + beam.
-            sunPathDomeRef.current.update(date);
-          }
-        } catch (err) {
-          console.warn('[CesiumOverlay] sun-path dome build/update failed:', err);
-        }
-      } else if (sunPathDomeRef.current) {
-        sunPathDomeRef.current.destroy();
-        sunPathDomeRef.current = null;
-        sunPathDomeDayRef.current = null;
+    if (!solarShowSunPath) {
+      destroyDome();
+      return;
+    }
+    const bounds = coordinateInfo?.originalBounds;
+    const rawRadius = bounds
+      ? 0.5 * Math.hypot(
+          bounds.max.x - bounds.min.x,
+          bounds.max.y - bounds.min.y,
+          bounds.max.z - bounds.min.z,
+        )
+      : 80;
+    const radius = Math.min(250, Math.max(40, rawRadius));
+    const year = Number(clock.date(solarDateMs).slice(0, 4));
+    const domeKey = `${dayKey}:${year}:${height}:${radius}`;
+    try {
+      if (sunPathDomeRef.current && sunPathDomeDayRef.current === domeKey) {
+        sunPathDomeRef.current.update(date);
+      } else {
+        destroyDome();
+        sunPathDomeRef.current = new SunPathDome(Cesium, viewer, {
+          origin: { latitude, longitude, height },
+          radius,
+          date,
+          dayBounds,
+          year,
+        }, lifetime);
+        sunPathDomeDayRef.current = domeKey;
       }
-    } else if (sunPathDomeRef.current) {
-      sunPathDomeRef.current.destroy();
-      sunPathDomeRef.current = null;
-      sunPathDomeDayRef.current = null;
+    } catch (err) {
+      console.warn('[CesiumOverlay] sun-path dome build/update failed:', err);
     }
 
-    if (lifetime.isLive(viewer)) viewer.scene.requestRender();
   }, [
-    status,
+    status, viewerRef, viewerLifetimeRef, bridgeRef, cesiumModelRef, tilesetRef,
     bridgeVersion,
     cesiumModelEpoch,
     solarEnabled,
     solarDateMs,
+    solarClockMode,
+    solarTimeZone,
+    solarTimeZoneOverride,
     solarShowSunPath,
     solarShowShadows,
     envSkyEnabled,
@@ -206,21 +204,19 @@ export function useCesiumSolar({
     scene.fog.enabled = envSkyEnabled;
     // Haze on the satellite base map (no-op while the globe is hidden).
     scene.globe.showGroundAtmosphere = envSkyEnabled && scene.globe.show;
-    // Sun billboard only when the solar effect isn't already managing it
-    // (applySolarScene runs with showSun and wins on solar state changes).
-    if (scene.sun && !solarTouchedSceneRef.current) {
+    // An active solar study updates the billboard with the scene lighting.
+    if (scene.sun && !studyRef.current) {
       scene.sun.show = envSkyEnabled;
     }
     if (lifetime.isLive(viewer)) scene.requestRender();
-  }, [status, envSkyEnabled]);
+  }, [status, envSkyEnabled, viewerRef, viewerLifetimeRef]);
 
   const invalidate = () => {
     // Viewer teardown owns the DataSourceCollection. Do not ask a destroyed
     // collection to remove it; retirement makes the dome's late attach a noop.
-    sunPathDomeRef.current?.destroy();
-    sunPathDomeRef.current = null;
-    sunPathDomeDayRef.current = null;
-    solarTouchedSceneRef.current = false;
+    destroyDome();
+    studyRef.current = null;
+    eventsRef.current = null;
   };
 
   return { invalidate };

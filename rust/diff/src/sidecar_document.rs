@@ -117,16 +117,8 @@ fn deleted_keys(value: &Value) -> Value {
     deleted.sort_by(|a, b| key(a).cmp(key(b)));
     Value::Array(deleted)
 }
-/// Native scalar callers retain the existing input and error types.
-pub fn create_sidecar(init: &serde_json::Value, kind: SidecarKind, valid_date: impl Fn(&str) -> bool) -> Result<Value, String> {
-    create_sidecar_document(&init.into(), kind, valid_date).map_err(|error| error.to_string())
-}
-/// Normalize and validate without projecting JS strings through scalar-only JSON.
-pub fn create_sidecar_document(init: &Value, kind: SidecarKind, valid_date: impl Fn(&str) -> bool) -> Result<Value, SidecarDocumentError> {
-    let lineage = matches!(kind, SidecarKind::Lineage);
-    let Some(input) = init["entries"].as_array() else {
-        return Err(SidecarDocumentError { message: format!("Invalid {} sidecar: entries must be an array", kind.label()).into() });
-    };
+/// Keep the first occurrence of each claim before field validation and sorting.
+fn unique_entries(input: &[Value], lineage: bool) -> Vec<Value> {
     let mut seen = HashSet::new();
     let mut entries = vec![];
     for entry in input {
@@ -137,6 +129,20 @@ pub fn create_sidecar_document(init: &Value, kind: SidecarKind, valid_date: impl
         if !seen.insert(tuple) { continue; }
         entries.push(normalize_entry(entry, lineage));
     }
+    entries
+}
+
+/// Native scalar callers retain the existing input and error types.
+pub fn create_sidecar(init: &serde_json::Value, kind: SidecarKind, valid_date: impl Fn(&str) -> bool) -> Result<Value, String> {
+    create_sidecar_document(&init.into(), kind, valid_date).map_err(|error| error.to_string())
+}
+/// Normalize and validate without projecting JS strings through scalar-only JSON.
+pub fn create_sidecar_document(init: &Value, kind: SidecarKind, valid_date: impl Fn(&str) -> bool) -> Result<Value, SidecarDocumentError> {
+    let lineage = matches!(kind, SidecarKind::Lineage);
+    let Some(input) = init["entries"].as_array() else {
+        return Err(SidecarDocumentError { message: format!("Invalid {} sidecar: entries must be an array", kind.label()).into() });
+    };
+    let mut entries = unique_entries(input, lineage);
     entries.sort_by(|a, b| {
         let (ab, bb, ah, bh) = if lineage { (&a["base"][0], &b["base"][0], &a["head"][0], &b["head"][0]) }
             else { (&a["base"], &b["base"], &a["here"], &b["here"]) };
@@ -162,3 +168,7 @@ pub fn parse_sidecar(text: &str, kind: SidecarKind, valid_date: impl Fn(&str) ->
     Ok(value)
 }
 pub fn serialize_sidecar(value: &Value) -> String { sidecar_json::serialize(value) }
+
+#[cfg(test)]
+#[path = "sidecar_document_tests.rs"]
+mod tests;

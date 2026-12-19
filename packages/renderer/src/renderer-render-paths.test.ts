@@ -1019,6 +1019,22 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
         assert.deepEqual(culled[0], eyeFrustum.planes);
     });
 
+    it('renders through the two hosts it built, not through new ones (#14248)', () => {
+        const h = makeHarness();
+        const fields = h.renderer as unknown as Record<string, object>;
+        const reads = { _frameVisibilityHost: 0, _framePassesHost: 0 };
+        for (const name of ['_frameVisibilityHost', '_framePassesHost'] as const) {
+            fields[name] = new Proxy(fields[name], { get(host, member) { reads[name]++; return Reflect.get(host, member); } });
+        }
+        try {
+            h.render();
+            assert.ok(reads._frameVisibilityHost > 0, 'the visibility step reads the cached host');
+            assert.ok(reads._framePassesHost > 0, 'the passes step reads the cached host');
+        } finally {
+            h.renderer.destroy();
+        }
+    });
+
     it('builds its two hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
         const h = makeHarness();
         const fields = h.renderer as unknown as Record<string, unknown>;

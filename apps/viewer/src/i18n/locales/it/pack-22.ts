@@ -335,6 +335,7 @@ export const pack22It = {
   "gaussianCapture.error.shDegree": "Questa acquisizione usa armoniche sferiche di grado {degree}. È supportato un grado pari o inferiore a {limit}.",
   "gaussianCapture.error.sceneSplats": "Aprire questa acquisizione porterebbe la scena a {total} splat, oltre il limite di {limit}. Rimuovi un'acquisizione, poi riprova.",
   "gaussianCapture.error.deviceLost": "Il dispositivo grafico è stato perso; ricarica la pagina e apri di nuovo l'acquisizione.",
+  "gaussianCapture.error.rendererNotStarted": "La vista 3D WebGPU non è riuscita ad avviarsi, quindi questa acquisizione gaussiana non è stata caricata.",
   "gaussianCapture.error.rendererUnavailable": "Il renderer del visualizzatore non può accettare acquisizioni gaussiane al momento; l'acquisizione non è stata decodificata.",
   "gaussianCapture.error.loadFailed": "Impossibile caricare l'acquisizione gaussiana: {reason}",
   "gaussianCapture.error.webgpu": "Le acquisizioni gaussiane richiedono la vista 3D WebGPU, qui non disponibile. L'acquisizione non è stata decodificata.",

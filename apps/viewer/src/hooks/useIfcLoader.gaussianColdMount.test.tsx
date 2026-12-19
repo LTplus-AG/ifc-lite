@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Renderer } from '@ifc-lite/renderer';
+import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
@@ -50,17 +51,17 @@ afterEach(() => {
 
 /** The capture loader on its own, recording every call that reaches the load UI. */
 function start(signal = new AbortController().signal, onBegin = () => {}) {
-  const codes: string[] = [];
+  const codes: string[] = [], messages: string[] = [];
   const calls = { settled: 0, begun: 0 };
   const started = performance.now();
   const outcome = loadGaussianCapture({
     file: capture(), admission: { kind: 'capture', format: 'gaussian-ply', count: 2, shDegree: 0 },
     target: { kind: 'primary' }, modelId: 'cold', signal, isCurrent: () => !signal.aborted,
     begin: () => { calls.begun++; onBegin(); }, settleLoadUi: () => { calls.settled++; },
-    showLoadError: (_message, code) => { codes.push(code); },
+    showLoadError: (message, code) => { codes.push(code); messages.push(message); },
     finalize: async () => { assert.fail('no capture may be published'); },
   });
-  return { outcome, codes, calls, elapsed: () => performance.now() - started };
+  return { outcome, codes, messages, calls, elapsed: () => performance.now() - started };
 }
 
 it('loads a capture whose renderer registers after the load starts', async () => {
@@ -159,6 +160,7 @@ it('refuses when a registered renderer never finishes starting', { timeout: 20_0
   const run = start();
   setTimeout(() => clock.advance(31_000), 50);
   assert.equal(await run.outcome, 'failed');
+  assert.deepEqual(run.messages, [resolve('gaussianCapture.error.rendererNotStarted')]);
   assert.deepEqual(run.codes, ['gaussian_renderer_initializing']);
   assert.deepEqual(run.calls, { settled: 1, begun: 0 });
 });

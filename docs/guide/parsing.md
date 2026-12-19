@@ -592,7 +592,8 @@ checked against its own marker, and is `invalid` on a node with a pin.
 Type nodes are not placed objects, so the reader does not draw their geometry.
 A type node is a node with an IFC type class (`IfcValveType`), a node that an
 occurrence inherits through the edge named after its class (`valveType` for
-`IfcValve`), or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
+`IfcValve`), a classless node that another classless node inherits through a
+`*Type` edge, or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
 no `*Type` edge. An element whose class has no type class in IFC stays an
 element. This holds for files without `ifcxparam::` keys too. Occurrences still
 draw the geometry they inherit, also when only their type lists them. A type node

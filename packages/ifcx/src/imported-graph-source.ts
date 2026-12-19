@@ -5,7 +5,7 @@ import { ATTR, type ComposedNode, type UsdTransform } from './types.js';
 import { POINTCLOUD_ATTR_KEYS } from '@ifc-lite/pointcloud/ifcx';
 import { getNodeLineage, type TraversalFrame } from './traversal.js';
 import { ImportWriter } from './imported-wire.js';
-import { typePathOf } from './param/type-node.js';
+import { isOccurrenceOf } from './param/type-node.js';
 
 /** Snapshot ordered source edges. This enumerates source, never geometry work. */
 export function sourceGraph(
@@ -37,7 +37,7 @@ export function writeNodeSource(
   // A type node shows no geometry of its own, and no part below it is drawn at the type. The one
   // thing a type can list that is placed is an occurrence of it.
   const isType = types.has(node.path);
-  const isTypePart = parent !== null && types.has(parent.node.path) && typePathOf(node) !== parent.node.path;
+  const isTypePart = parent !== null && types.has(parent.node.path) && !isOccurrenceOf(node, parent.node.path);
   const customData = node.attributes.get('customdata') as { originalStepInstance?: unknown } | undefined;
   const original = isTypePart ? TYPE_INSTANCE : customData?.originalStepInstance;
   const visibility = (node.attributes.get(ATTR.VISIBILITY) as { visibility?: unknown } | undefined)?.visibility;

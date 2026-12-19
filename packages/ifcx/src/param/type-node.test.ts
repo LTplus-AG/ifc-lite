@@ -114,11 +114,27 @@ it('ifcx-param#34 only the edge named after the occurrence’s class makes its t
   assert.deepEqual(await read([project, wall, node('other', 'IfcWall', { ...at5, inherits: { prototypeType: 'wall' } })]), ['other@5', 'wall@0']);
   assert.deepEqual(await read([project, wall, node('other', 'IfcDoor', { ...at5, inherits: { wallType: 'wall' } })]), ['other@5', 'wall@0']);
   assert.deepEqual(await read([project, wall, node('other', 'IfcWall', { ...at5, inherits: { wallType: 'wall' } })]), ['other@5']);
-  // A node without a class is no occurrence, so what it inherits is no type.
+  // A classless *Type target is still a type: its geometry is drawn at the inheriting node only.
   assert.deepEqual(await read([
     node('host', 'IfcWall', { children: { part: 'part', shape: 'shape' } }), node('shape', undefined, MESHED),
     node('part', undefined, { inherits: { undefinedType: 'shape', wallType: 'shape' } }),
-  ]), ['host@0', 'host@0']);
+  ]), ['host@0']);
+});
+
+it('ifcx-param#34 a classless *Type target under a classed ancestor is not drawn twice', async () => {
+  const data = [
+    node('project', 'IfcProject', { children: { S: 'S' } }),
+    node('S', 'IfcBuildingStorey', { children: { type: 'type', occurrence: 'occurrence' } }),
+    node('type', undefined, MESHED),
+    node('occurrence', undefined, { inherits: { windowType: 'type' } }),
+  ];
+  assert.deepEqual(await read(data), ['S@0']);
+  // A classless prototypeType edge still does not hide a placed wall.
+  assert.deepEqual(await read([
+    node('project', 'IfcProject', { children: { wall: 'wall', part: 'part' } }),
+    node('wall', 'IfcWall', MESHED),
+    node('part', undefined, { inherits: { prototypeType: 'wall' } }),
+  ]), ['part@0', 'wall@0']);
 });
 
 it('ifcx-param#34 an element whose class has no type class keeps its geometry', async () => {

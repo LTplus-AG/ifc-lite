@@ -30,11 +30,28 @@ function typeEdgeOf(code: string | undefined): string | undefined {
   return code && /^Ifc./.test(code) ? `${code[3].toLowerCase()}${code.slice(4)}Type` : undefined;
 }
 
+function starTypeTargets(node: ComposedNode): string[] {
+  return Object.entries(node.inherits ?? {})
+    .filter(([edge, target]) => edge.endsWith('Type') && target !== node.path)
+    .map(([, target]) => target);
+}
+
 /** The path of the type a node is an occurrence of. */
 export function typePathOf(node: ComposedNode): string | undefined {
-  const edge = typeEdgeOf(classCode(node));
-  const target = edge && node.inherits && Object.hasOwn(node.inherits, edge) ? node.inherits[edge] : undefined;
-  return target === node.path ? undefined : target;
+  const code = classCode(node);
+  if (code) {
+    const edge = typeEdgeOf(code);
+    const target = edge && node.inherits && Object.hasOwn(node.inherits, edge) ? node.inherits[edge] : undefined;
+    return target === node.path ? undefined : target;
+  }
+  // A classless node has no class-named edge. A *Type inherit still names a type.
+  return starTypeTargets(node)[0];
+}
+
+/** Whether `node` is an occurrence of the type at `typePath`. */
+export function isOccurrenceOf(node: ComposedNode, typePath: string): boolean {
+  if (typePathOf(node) === typePath) return true;
+  return classCode(node) === undefined && starTypeTargets(node).includes(typePath);
 }
 
 /**
@@ -44,6 +61,8 @@ export function typePathOf(node: ComposedNode): string | undefined {
  * - a node with `ifcxparam::row` or `ifcxparam::catalog` of its own and no `*Type` edge.
  *
  * A classed node counts for the last two only if IFC has a type class for it, since otherwise it stays an element.
+ * A classless node that inherits through a `*Type` edge still names a type when the target is classless or a type
+ * class: otherwise that target is drawn under a classed ancestor and again through the inherit.
  * A type node without a class has the value `undefined`: it is no IFC entity, but its geometry is a type's too.
  */
 export function typeNodes(composed: ReadonlyMap<string, ComposedNode>): Map<string, string | undefined> {
@@ -56,8 +75,16 @@ export function typeNodes(composed: ReadonlyMap<string, ComposedNode>): Map<stri
   for (const node of composed.values()) {
     const code = classCode(node);
     if (code && isTypeClass(code)) add(node.path);
-    const type = typePathOf(node);
-    if (type !== undefined) add(type);
+    if (code) {
+      const type = typePathOf(node);
+      if (type !== undefined) add(type);
+    } else {
+      for (const target of starTypeTargets(node)) {
+        const targetCode = classCode(composed.get(target));
+        // A placed element keeps its geometry: a classless *Type edge is not that element's type edge.
+        if (!targetCode || isTypeClass(targetCode)) add(target);
+      }
+    }
     if (Object.keys(node.inherits ?? {}).some(edge => edge.endsWith('Type'))) continue;
     const own = ownKeys(node);
     if (TYPE_KEYS.some(key => own.has(key))) add(node.path);

@@ -1018,9 +1018,43 @@ describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
         assert.deepEqual(queried, [modelFrustum.planes]);
         assert.deepEqual(culled[0], eyeFrustum.planes);
     });
+
+    it('builds its two hosts once, and every member keeps reading and writing the live renderer (#14207)', () => {
+        const h = makeHarness();
+        const fields = h.renderer as unknown as Record<string, unknown>;
+        // Members whose renderer field has another name; the rest are called the same.
+        const renamed: Record<string, string> = {
+            selection: '_selection', selectionHighlight: '_selectionHighlight', visibilityEpochs: '_visibilityEpochs', markerVisibility: '_markerVisibility',
+            xrayEpochs: '_xrayEpochs', visibilityVersion: '_visibilityVersion', lastColorOverrideGen: '_lastColorOverrideGen', xrayVersion: '_xrayVersion',
+            partialBatchEpoch: '_partialBatchEpoch', lastHadPartialSources: '_lastHadPartialSources', xrayAlpha: '_xrayAlpha', xrayAlphaEpoch: '_xrayAlphaEpoch',
+            frameVisibility: '_frameVisibility', pickClipRevision: '_pickClipRevision', loggedSectionBounds: '_loggedSectionBounds', sectionFrameInput: '_sectionFrameInput',
+            activePickSection: '_activePickSection', sectionExcludedIds: '_sectionExcludedIds', gpuVisibility: '_gpuVisibility',
+            activePickExtraPlanes: '_activePickExtraPlanes', activePickClipBox: '_activePickClipBox',
+        };
+        const hosts = [fields._frameVisibilityHost, fields._framePassesHost] as Record<string, unknown>[];
+        h.render();
+        assert.deepEqual([fields._frameVisibilityHost === hosts[0], fields._framePassesHost === hosts[1]], [true, true]);
+        try {
+            for (const host of hosts) {
+                for (const [member, { get, set, value }] of Object.entries(Object.getOwnPropertyDescriptors(host))) {
+                    assert.ok(get || typeof value === 'function', `${member} was copied when the host was built`);
+                    if (!get) continue;
+                    const field = renamed[member] ?? member;
+                    assert.ok(field in fields, `${field} is a renderer field`);
+                    const original = fields[field], replacement = {}, written = {};
+                    fields[field] = replacement;
+                    assert.equal(host[member], replacement, `${member} reads the live field`);
+                    if (set) { host[member] = written; assert.equal(fields[field], written, `${member} writes the live field`); }
+                    fields[field] = original;
+                }
+            }
+        } finally {
+            h.renderer.destroy();
+        }
+    });
 });
 
-it('a device promise that reports a loss already latched records it as the replacement loss (#14180)', async () => {
+it('a device promise that reports a loss already latched records it as the replacement loss (#14176)', async () => {
     const h = makeHarness(true);
     const fields = h.renderer as unknown as Record<string, unknown>;
     let lose!: (info: { message: string; reason: string }) => void;

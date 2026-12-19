@@ -62,9 +62,9 @@ import type {
     Mesh,
     BatchedMesh,
 } from './types.js';
-import { normalizeFrameClearColor, prepareRendererFramePasses } from './renderer-frame-setup.js';
-import { prepareRendererFrameVisibility } from './renderer-frame-visibility.js';
-import { VisualEnhancementResolver, livePostEffects } from './visual-enhancement.js';
+import { normalizeFrameClearColor, prepareRendererFramePasses, type RendererFramePassesHost } from './renderer-frame-setup.js';
+import { prepareRendererFrameVisibility, type RendererFrameVisibilityHost } from './renderer-frame-visibility.js';
+import { VisualEnhancementResolver } from './visual-enhancement.js';
 import { resolveSectionPlaneFrames, type SectionFrameInput, type SectionPlaneFrame } from './section-plane-frames.js';
 import {
     MESH_FLAGS_BYTE_OFFSET,
@@ -113,7 +113,6 @@ import { BatchVisibilityCache } from './batch-visibility.js';
 import { FrameEntityVisibility } from './entity-visibility-table.js';
 import { captureRendererScreenshot } from './renderer-screenshot.js';
 import { traceRendererColorFrameEncoder, beginRendererColorFrameCapture, cancelRendererColorFrame, discardRendererColorFrameReadback, encodeRendererColorFrameCapture, requestRendererColorFrame, retryRendererColorFrame, settleRendererColorFrameCapture, type RendererColorFrame, type RendererColorFrameCapture } from './renderer-color-readback.js';
-import { shouldRouteMeshTransparent, DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import { XRayAlpha, XRayEpochTracker } from './xray-alpha.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import {
@@ -1296,26 +1295,7 @@ export class Renderer {
         if (options.restoreEvictedForCapture && this.pipeline) {
             this.scene.restoreAllEvicted(device, this.pipeline);
         }
-        const frameVisibility = prepareRendererFrameVisibility(((owner: Renderer) => ({
-            canvas: owner.canvas, scene: owner.scene, visualEnhancementResolver: owner.visualEnhancementResolver,
-            interactionEffects: owner.interactionEffects, selection: owner._selection,
-            visibilityEpochs: owner._visibilityEpochs, markerVisibility: owner._markerVisibility,
-            xrayEpochs: owner._xrayEpochs, selectionHighlight: owner._selectionHighlight,
-            raycastEngine: owner.raycastEngine, defaultGhostAlpha: DEFAULT_GHOST_ALPHA,
-            get pipeline() { return owner.pipeline; },
-            get visibilityVersion() { return owner._visibilityVersion; }, set visibilityVersion(v) { owner._visibilityVersion = v; },
-            get lastColorOverrideGen() { return owner._lastColorOverrideGen; }, set lastColorOverrideGen(v) { owner._lastColorOverrideGen = v; },
-            get xrayVersion() { return owner._xrayVersion; }, set xrayVersion(v) { owner._xrayVersion = v; },
-            get partialBatchEpoch() { return owner._partialBatchEpoch; }, set partialBatchEpoch(v) { owner._partialBatchEpoch = v; },
-            get lastHadPartialSources() { return owner._lastHadPartialSources; }, set lastHadPartialSources(v) { owner._lastHadPartialSources = v; },
-            get xrayAlpha() { return owner._xrayAlpha; }, set xrayAlpha(v) { owner._xrayAlpha = v; },
-            get xrayAlphaEpoch() { return owner._xrayAlphaEpoch; }, set xrayAlphaEpoch(v) { owner._xrayAlphaEpoch = v; },
-            createMeshFromData: (piece) => owner.createMeshFromData(piece),
-            createMergedMeshes: (pieces, merged) => owner.createMergedMeshes(pieces, merged),
-            ensureMeshResources: () => owner.ensureMeshResources(),
-            requestRender: () => owner.requestRender(),
-            getSectionExclusions: sectionExclusions,
-        }))(this), options, device, sourceCullFrustum);
+        const frameVisibility = prepareRendererFrameVisibility(this._frameVisibilityHost, options, device, sourceCullFrustum);
         const {
             visualEnhancement, interacting, hasIsolatedFilter, hasVisibilityFiltering,
             selectedExpressIds, newVisibilityVersion, colorOverrideGen,
@@ -1351,33 +1331,7 @@ export class Renderer {
         try {
             const clearColor = normalizeFrameClearColor(options);
             colorCapture = beginRendererColorFrameCapture(this, currentTexture, this.canvas.width, this.canvas.height, this.device.getFormat());
-            const framePasses = prepareRendererFramePasses(((owner: Renderer) => ({
-                canvas: owner.canvas, device: owner.device, camera: owner.camera, scene: owner.scene,
-                raycastEngine: owner.raycastEngine, frameVisibility: owner._frameVisibility,
-                pickClipRevision: owner._pickClipRevision, uniformScratch: owner.uniformScratch,
-                uniformScratchU32: owner.uniformScratchU32, uniformOverrideU32: owner.uniformOverrideU32,
-                shadowScratch: owner.shadowScratch,
-                get pipeline() { return owner.pipeline; }, get pixelRatio() { return owner.pixelRatio; },
-                get rasterResolve() { return owner.rasterResolve; }, get rasterResolveOptions() { return owner.rasterResolveOptions; },
-                get loggedSectionBounds() { return owner._loggedSectionBounds; }, get visibilityVersion() { return owner._visibilityVersion; },
-                get sectionFrameInput() { return owner._sectionFrameInput; }, set sectionFrameInput(v) { owner._sectionFrameInput = v; },
-                get activePickSection() { return owner._activePickSection; }, set activePickSection(v) { owner._activePickSection = v; },
-                get sectionExcludedIds() { return owner._sectionExcludedIds; }, set sectionExcludedIds(v) { owner._sectionExcludedIds = v; },
-                get gpuVisibility() { return owner._gpuVisibility; }, set gpuVisibility(v) { owner._gpuVisibility = v; },
-                get activePickExtraPlanes() { return owner._activePickExtraPlanes; }, set activePickExtraPlanes(v) { owner._activePickExtraPlanes = v; },
-                get activePickClipBox() { return owner._activePickClipBox; }, set activePickClipBox(v) { owner._activePickClipBox = v; },
-                get shadowPass() { return owner.shadowPass; }, set shadowPass(v) { owner.shadowPass = v; },
-                get shadowsWired() { return owner.shadowsWired; }, set shadowsWired(v) { owner.shadowsWired = v; },
-                resolveSectionFrame: (opts, log) => owner.resolveSectionFrame(opts, log),
-                activePickClip: () => owner.activePickClip(), getModelBounds: () => owner.getModelBounds(),
-                shadowOccluderBatches: (opts, dev) => owner.shadowOccluderBatches(opts, dev),
-                requestRender: () => owner.requestRender(),
-                livePostEffects, shouldRouteMeshTransparent, packIndividualMeshUniforms,
-                traceColorFrameEncoder: traceRendererColorFrameEncoder,
-                beginGpuTiming: (dev, enc) => beginRendererGpuTiming(owner, dev, enc),
-                poolCullParams, setFrameLeadCommands, encodeSunShadowPass,
-                getSectionExclusions: sectionExclusions,
-            }))(this), {
+            const framePasses = prepareRendererFramePasses(this._framePassesHost, {
                 options, device, currentTexture, colorCapture, viewProj, relativeToEyeFrame,
                 rteCullFrustum, rteCullCamera, visibility: frameVisibility,
             });
@@ -1636,6 +1590,52 @@ export class Renderer {
             if (deferOpaqueVisibilityFrame(error, () => this.requestRender())) return false;
             this.containFrameThrow(error, 'encode'); return false;
         }
+    }
+
+    /** The two frame-setup hosts, built once. Every field is read through `owner`: the constructor assigns some of them later, and recovery replaces the device. */
+    private readonly _frameVisibilityHost = Renderer.createFrameVisibilityHost(this);
+    private static createFrameVisibilityHost(owner: Renderer): RendererFrameVisibilityHost {
+        return {
+            get canvas() { return owner.canvas; }, get scene() { return owner.scene; }, get pipeline() { return owner.pipeline; },
+            get visualEnhancementResolver() { return owner.visualEnhancementResolver; }, get interactionEffects() { return owner.interactionEffects; },
+            get selection() { return owner._selection; }, get selectionHighlight() { return owner._selectionHighlight; },
+            get visibilityEpochs() { return owner._visibilityEpochs; }, get markerVisibility() { return owner._markerVisibility; },
+            get xrayEpochs() { return owner._xrayEpochs; }, get raycastEngine() { return owner.raycastEngine; },
+            get visibilityVersion() { return owner._visibilityVersion; }, set visibilityVersion(v) { owner._visibilityVersion = v; },
+            get lastColorOverrideGen() { return owner._lastColorOverrideGen; }, set lastColorOverrideGen(v) { owner._lastColorOverrideGen = v; },
+            get xrayVersion() { return owner._xrayVersion; }, set xrayVersion(v) { owner._xrayVersion = v; },
+            get partialBatchEpoch() { return owner._partialBatchEpoch; }, set partialBatchEpoch(v) { owner._partialBatchEpoch = v; },
+            get lastHadPartialSources() { return owner._lastHadPartialSources; }, set lastHadPartialSources(v) { owner._lastHadPartialSources = v; },
+            get xrayAlpha() { return owner._xrayAlpha; }, set xrayAlpha(v) { owner._xrayAlpha = v; },
+            get xrayAlphaEpoch() { return owner._xrayAlphaEpoch; }, set xrayAlphaEpoch(v) { owner._xrayAlphaEpoch = v; },
+            createMeshFromData: (piece) => owner.createMeshFromData(piece), createMergedMeshes: (pieces, merged) => owner.createMergedMeshes(pieces, merged),
+            ensureMeshResources: () => owner.ensureMeshResources(), requestRender: () => owner.requestRender(), getSectionExclusions: sectionExclusions,
+        };
+    }
+    private readonly _framePassesHost = Renderer.createFramePassesHost(this);
+    private static createFramePassesHost(owner: Renderer): RendererFramePassesHost {
+        return {
+            get canvas() { return owner.canvas; }, get device() { return owner.device; }, get camera() { return owner.camera; },
+            get scene() { return owner.scene; }, get raycastEngine() { return owner.raycastEngine; }, get pipeline() { return owner.pipeline; },
+            get frameVisibility() { return owner._frameVisibility; }, get pickClipRevision() { return owner._pickClipRevision; }, get pixelRatio() { return owner.pixelRatio; },
+            get uniformScratch() { return owner.uniformScratch; }, get uniformScratchU32() { return owner.uniformScratchU32; },
+            get uniformOverrideU32() { return owner.uniformOverrideU32; }, get shadowScratch() { return owner.shadowScratch; },
+            get rasterResolve() { return owner.rasterResolve; }, get rasterResolveOptions() { return owner.rasterResolveOptions; },
+            get loggedSectionBounds() { return owner._loggedSectionBounds; }, get visibilityVersion() { return owner._visibilityVersion; },
+            get sectionFrameInput() { return owner._sectionFrameInput; }, set sectionFrameInput(v) { owner._sectionFrameInput = v; },
+            get activePickSection() { return owner._activePickSection; }, set activePickSection(v) { owner._activePickSection = v; },
+            get sectionExcludedIds() { return owner._sectionExcludedIds; }, set sectionExcludedIds(v) { owner._sectionExcludedIds = v; },
+            get gpuVisibility() { return owner._gpuVisibility; }, set gpuVisibility(v) { owner._gpuVisibility = v; },
+            get activePickExtraPlanes() { return owner._activePickExtraPlanes; }, set activePickExtraPlanes(v) { owner._activePickExtraPlanes = v; },
+            get activePickClipBox() { return owner._activePickClipBox; }, set activePickClipBox(v) { owner._activePickClipBox = v; },
+            get shadowPass() { return owner.shadowPass; }, set shadowPass(v) { owner.shadowPass = v; },
+            get shadowsWired() { return owner.shadowsWired; }, set shadowsWired(v) { owner.shadowsWired = v; },
+            resolveSectionFrame: (opts, log) => owner.resolveSectionFrame(opts, log),
+            activePickClip: () => owner.activePickClip(), getModelBounds: () => owner.getModelBounds(),
+            shadowOccluderBatches: (opts, dev) => owner.shadowOccluderBatches(opts, dev), requestRender: () => owner.requestRender(),
+            traceColorFrameEncoder: traceRendererColorFrameEncoder, beginGpuTiming: (dev, enc) => beginRendererGpuTiming(owner, dev, enc),
+            packIndividualMeshUniforms, poolCullParams, setFrameLeadCommands, encodeSunShadowPass, getSectionExclusions: sectionExclusions,
+        };
     }
 
     /** Built once; every field reads the live Renderer, because recovery replaces the device and the layer can change mid-pick. */

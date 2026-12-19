@@ -49,6 +49,7 @@ const NOT_PLAIN = new Set([
   'non-reference members of a set are skipped',
   'a string that looks like a reference is text',
   'a nested list holds no direct reference',
+  'a set whose first member is a string is still a set',
 ]);
 
 describe.skipIf(vectors.length === 0)('RelatingPropertyDefinition: parity with the Rust reader (#7681)', () => {

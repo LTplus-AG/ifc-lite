@@ -2769,6 +2769,23 @@ ${quantities('#22,#23')}`);
 #75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),(#32,'bad'));`, '#3,#4', 'IFC4X3');
         assertSourceMatchesEmptyView(badSetOccWithType, { elementVolume: 20, complete: false });
 
+        // 2b. The same set with its members swapped, `('bad',#32)`: decoded as
+        // `['bad', 32]`, it is still a set and not a typed value `BAD(#32)` (#14169).
+        const swappedSetType = await parse(`${typeBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),('bad',#32));`, '#3,#4', 'IFC4X3');
+        expect(swappedSetType.onDemandQuantityMap?.get(30)).toBeUndefined();
+        expect(swappedSetType.selectionRelationshipIndex?.exceptionalSubjects.get(30)).toEqual([75]);
+        assertSourceMatchesEmptyView(swappedSetType, { elementVolume: 8, complete: true });
+
+        const swappedSetOcc = await parse(`${occBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),('bad',#32));`, '#3,#4', 'IFC4X3');
+        expect(swappedSetOcc.selectionRelationshipIndex?.exceptionalSubjects.get(10)).toEqual([75]);
+        assertSourceMatchesEmptyView(swappedSetOcc, { elementVolume: null, complete: false });
+
+        const swappedSetOccWithType = await parse(`${occWithTypeFallbackBase}
+#75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#10),('bad',#32));`, '#3,#4', 'IFC4X3');
+        assertSourceMatchesEmptyView(swappedSetOccWithType, { elementVolume: 20, complete: false });
+
         // 3. Non-plain set `(#32,1500)`.
         const strayNumType = await parse(`${typeBase}
 #75=IFCRELDEFINESBYPROPERTIES('g',$,$,$,(#30),(#32,1500));`, '#3,#4', 'IFC4X3');

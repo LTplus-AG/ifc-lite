@@ -29,14 +29,7 @@ export function VisualPlacement({ modelId }: { modelId: string }) {
 
     const current = getPlacementGeorefContext();
     if (current?.modelId !== modelId || !current.canEdit) return;
-    const state = useViewerStore.getState();
-    if (!canMutateData(state, modelId)) return;
-    if (!state.session && !state.enterModelWorkspace({ modelId, startIn3D: true })) return;
-    state.setCesiumPlacementEditMode(true);
-    if (!useViewerStore.getState().cesiumPlacementEditMode) return;
-    state.setCesiumEnabled(true);
-    state.setActiveTool('cesium-placement');
-    if (useViewerStore.getState().cesiumPlacementEditMode) state.openPanelInHome('placement', 'programmatic');
+    startVisualPlacement(modelId);
   }
 
   return (
@@ -45,4 +38,17 @@ export function VisualPlacement({ modelId }: { modelId: string }) {
       {t('cesiumGeo.placement.visualAdjustment')}
     </Button>
   );
+}
+
+// A freshly projected globe pin already passed the authoring guard. Its
+// placement context is published on the next render, after the CRS is saved.
+export function startVisualPlacement(modelId: string) {
+  const state = useViewerStore.getState();
+  if (!canMutateData(state, modelId)) return;
+  if (!state.session && !state.enterModelWorkspace({ modelId, startIn3D: true })) return;
+  state.setCesiumPlacementEditMode(true);
+  if (!useViewerStore.getState().cesiumPlacementEditMode) return;
+  state.setCesiumEnabled(true);
+  state.setActiveTool('cesium-placement');
+  if (useViewerStore.getState().cesiumPlacementEditMode) state.openPanelInHome('placement', 'programmatic');
 }

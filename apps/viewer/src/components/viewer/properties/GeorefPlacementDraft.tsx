@@ -17,6 +17,8 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import type { CityCoverageLocation } from './CityCoverage';
 import { toDialogResult, type EpsgResult } from './epsg-lookup-results';
 import { beginGeorefEdit, epsgFields } from './georef-authoring';
+import { startVisualPlacement } from './VisualPlacement';
+import { PlacementGlobe } from './PlacementGlobe';
 import { LocationMap, type PickedPosition } from './location-map-gate';
 
 type Choice = EpsgResult | CityCoverageLocation;
@@ -34,7 +36,7 @@ async function preparePlacement(choice: Choice, unit: number) {
   const entry = city && await lookupEpsgByCode(String(city.epsg));
   const result = 'code' in choice ? choice : entry && toDialogResult(entry);
   if (result?.kind !== 'Projected') return null;
-  const area = city ? undefined : await getEpsgAreaOfUse(result.code).catch(error => {
+  const area = await getEpsgAreaOfUse(result.code).catch(error => {
     console.warn('[georeference] Could not frame the coordinate system', error);
     return undefined;
   });
@@ -87,7 +89,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
   // City pins place local Z=0 at ground level. Basements may extend below it.
   // A surveyed origin always overrides the terrain estimate.
   const cityHeight = useEstimate && estimate != null ? estimate : 0;
-  function apply({ easting, northing, terrainHeight }: PickedPosition, height?: number) {
+  function apply({ easting, northing, terrainHeight }: PickedPosition, height?: number, refine = false) {
     if (!preview || !Number.isFinite(easting) || !Number.isFinite(northing)) return;
     const { crs, conversion, fields } = preview;
     const orthogonalHeight = height ?? (terrainHeight === null ? 0 : computeOrthogonalHeightForBaseAltitude({
@@ -104,6 +106,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
     ], batch);
     setGeorefFields(modelId, 'projectedCRS', fields, batch);
     onPlaced();
+    if (refine) startVisualPlacement(modelId);
   }
 
   return (
@@ -117,6 +120,11 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
       ) : (
         <>
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
+          <PlacementGlobe modelId={modelId} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale}
+            crs={preview.crs} conversion={preview.conversion} city={preview.city} area={preview.area}
+            onApply={({ draft, terrain }) => apply({
+              easting: draft.eastings, northing: draft.northings, terrainHeight: terrain,
+            }, draft.orthogonalHeight, true)} />
           {preview.city && !picked && (
             <div className="space-y-1 px-3">
               <p>{t('properties.locationMap.elevation')} · {cityHeight} {preview.crs.mapUnit}</p>
@@ -130,7 +138,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
               )}
             </div>
           )}
-          <LocationMap editable startPicking={!preview.city} initialArea={preview.area} projectedCRS={preview.crs} mapConversion={preview.conversion}
+          <LocationMap editable startPicking={!preview.city} initialArea={preview.city ? undefined : preview.area} projectedCRS={preview.crs} mapConversion={preview.conversion}
             coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onApplyPosition={apply} onPinChange={setPicked} />
           {preview.city && !picked && (
             <div className="px-3">

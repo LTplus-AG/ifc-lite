@@ -2,36 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * The georeference drag gizmo — a scene overlay only (#5505: the docked
- * `placement` panel's Georeference tab now carries the metrics/nudge/apply
- * chrome that used to live in this component's floating card, under
- * `CesiumPlacementEditor.tsx`). This file keeps exactly the parts that must
- * stay drawn over the 3D view: the XY drag plane, the height and rotation
- * handles, and their screen projection. It also publishes the active
- * model's georeference context (`lib/geo/placement-georef-runtime.ts`) so the
- * side panel — mounted elsewhere in the tree — can show the same numbers and
- * drive apply/reset without recomputing the expensive federated-geometry
- * `georef` memo a second time.
- *
- * Re-render wake (#5995, following #5510's `GizmoOverlay`/`WallEndpointOverlay`/
- * `PlacementGizmo` swap): this used to run its own unconditional
- * `requestAnimationFrame` loop, recomputing the plane/height-handle screen
- * projection every frame for as long as `editMode` was true — the same
- * per-component-timer defect class the scene kernel's shared `SceneProjector`
- * (#5486) exists to fix. `useProjectorTick` subscribes to that one shared
- * loop instead; the projection itself is now computed directly in the render
- * body (`projectGizmoGeometry` below) rather than pushed into state from an
- * effect, so there is no longer a frame of lag between a wake and the new
- * screen position painting. The projection math itself — `camera.projectToScreen`
- * against `getGlobalRenderer()`'s camera/canvas — is unchanged; only the
- * "when do we recompute it" trigger moved onto the kernel. `unprojectToRay`
- * (the drag math, `rayFromPointerEvent`) stays direct: it is an on-demand,
- * per-pointer-event call, not a per-frame poll, and the shared projector's
- * `ProjectorCamera` doesn't expose it anyway (#5486 keeps that interface to
- * `projectToScreen` only).
- */
-
+// The gizmo shares its store draft with the Georeference tab. Projection wakes
+// with the scene's shared projector, including on camera motion.
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -45,6 +17,7 @@ import {
   getMapUnitScale,
   intersectRayWithHorizontalPlane,
   projectedDeltaToViewerDeltaForGeometry,
+  viewerDeltaToProjectedDelta,
   viewerDeltaToProjectedDeltaForGeometry,
 } from '@/lib/geo/cesium-placement';
 import { orthogonalHeightDeltaToViewerDeltaForGeometry, viewerHeightDeltaToOrthogonalHeightDeltaForGeometry } from '@/lib/geo/viewer-up-scale';
@@ -53,7 +26,11 @@ import { viewerFrameCenter } from '@/lib/geo/map-absolute';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
 import { publishPlacementGeorefContext } from '@/lib/geo/placement-georef-runtime';
 import { useViewerStore } from '@/store';
-import { axisAngleDegrees, axisFromAngleDegrees, round2, roundToMm } from './cesium-placement-math';
+import { axisAngleDegrees, round2, roundToMm } from './cesium-placement-math';
+import { placementWorldToViewerPoint, viewerPointToPlacementWorld } from '@/lib/geo/placement-rotation';
+import type { TypeHiddenIds } from '../type-hidden-index';
+import { RotationPivotPicker } from './RotationPivotPicker';
+import { getGizmoWorldSize, projectGizmoGeometry, rayFromPointerEvent, rotationTipWorld, type WorldPoint } from './placement-gizmo-geometry';
 import { useCesiumPlacementController } from './useCesiumPlacementController';
 
 interface CesiumPlacementGizmoProps {
@@ -64,55 +41,8 @@ interface CesiumPlacementGizmoProps {
   coordinateInfo?: CoordinateInfo;
   lengthUnitScale?: number;
   storeyElevations?: Map<number, number>;
-}
-
-type ScreenPoint = { x: number; y: number };
-type WorldPoint = { x: number; y: number; z: number };
-type GizmoProjection = { center: ScreenPoint; heightTip: ScreenPoint; rotationTip: ScreenPoint | null; planeCorners: [ScreenPoint, ScreenPoint, ScreenPoint, ScreenPoint] };
-interface ProjectorCameraLike {
-  projectToScreen(p: WorldPoint, w: number, h: number): ScreenPoint | null;
-}
-
-/**
- * The plane-corners/height-tip/center screen projection for the drag gizmo,
- * pure and synchronous — called directly from the render body (see the
- * module docblock) rather than from an effect, so a `useProjectorTick` wake
- * repaints in the same frame instead of one frame behind.
- */
-function projectGizmoGeometry(
-  camera: ProjectorCameraLike,
-  canvas: { clientWidth: number; clientHeight: number },
-  anchorWorld: WorldPoint,
-  gizmoHalfWorldSize: number,
-  deltaAngleDegrees: number,
-): GizmoProjection | null {
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  const center = camera.projectToScreen(anchorWorld, w, h);
-  const heightAxisMeters = gizmoHalfWorldSize * 1.25;
-  const heightTip = camera.projectToScreen({ ...anchorWorld, y: anchorWorld.y + heightAxisMeters }, w, h);
-  const rotationRadians = deltaAngleDegrees * Math.PI / 180;
-  const ux = { x: Math.cos(rotationRadians), z: -Math.sin(rotationRadians) };
-  const uz = { x: Math.sin(rotationRadians), z: Math.cos(rotationRadians) };
-  const corner = (sx: number, sz: number) => camera.projectToScreen(
-    { x: anchorWorld.x + ux.x * sx + uz.x * sz, y: anchorWorld.y, z: anchorWorld.z + ux.z * sx + uz.z * sz }, w, h,
-  );
-  const c0 = corner(-gizmoHalfWorldSize, -gizmoHalfWorldSize);
-  const c1 = corner(gizmoHalfWorldSize, -gizmoHalfWorldSize);
-  const c2 = corner(gizmoHalfWorldSize, gizmoHalfWorldSize);
-  const c3 = corner(-gizmoHalfWorldSize, gizmoHalfWorldSize);
-  if (!center || !heightTip || !c0 || !c1 || !c2 || !c3) return null;
-  return { center, heightTip, rotationTip: corner(gizmoHalfWorldSize * 1.5, 0), planeCorners: [c0, c1, c2, c3] };
-}
-
-function getGizmoWorldSize(coordinateInfo: CoordinateInfo | undefined): number {
-  const bounds = coordinateInfo?.originalBounds;
-  if (!bounds) return 25;
-  const dx = bounds.max.x - bounds.min.x;
-  const dy = bounds.max.y - bounds.min.y;
-  const dz = bounds.max.z - bounds.min.z;
-  const size = Math.max(dx, dy, dz) * 0.45;
-  return Math.min(80, Math.max(15, size));
+  typeHidden?: TypeHiddenIds;
+  computedIsolatedIds?: Set<number> | null;
 }
 
 // Drag math is anchored in WORLD SPACE (ray-plane / ray-line intersection)
@@ -122,36 +52,14 @@ function getGizmoWorldSize(coordinateInfo: CoordinateInfo | undefined): number {
 type DragState =
   | { mode: 'height'; anchorX: number; anchorZ: number; startWorldY: number; startDraft: { orthogonalHeight: number } }
   | { mode: 'xy'; planeY: number; startHit: WorldPoint; startDraft: { eastings: number; northings: number } }
-  | { mode: 'rotation'; anchor: WorldPoint; startPointerAngle: number; startAngle: number };
+  | { mode: 'rotation'; anchor: WorldPoint; planeY: number; startPointerAngle: number; startAngle: number;
+    startConversion: MapConversion; pivotWorld: WorldPoint };
 
 function pointerAngleAroundAnchor(hit: WorldPoint, anchor: WorldPoint): number | null {
   const x = hit.x - anchor.x;
   const z = hit.z - anchor.z;
   // The viewer's -Z is IFC's +Y, so rotating toward -Z increases the IFC angle.
   return Math.hypot(x, z) > 1e-6 ? Math.atan2(-z, x) * 180 / Math.PI : null;
-}
-
-interface PointerRay {
-  origin: { x: number; y: number; z: number };
-  direction: { x: number; y: number; z: number };
-}
-
-/**
- * Resolve a CSS-pixel pointer event into a world-space ray via the renderer
- * camera. Returns null when the renderer/canvas isn't mounted yet.
- */
-function rayFromPointerEvent(clientX: number, clientY: number): PointerRay | null {
-  const renderer = getGlobalRenderer();
-  const camera = renderer?.getCamera();
-  const canvas = renderer?.getCanvas();
-  if (!camera || !canvas) return null;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  const bufferX = ((clientX - rect.left) / rect.width) * canvas.width;
-  const bufferY = ((clientY - rect.top) / rect.height) * canvas.height;
-  const ray = camera.unprojectToRay(bufferX, bufferY, canvas.width, canvas.height);
-  if (!ray) return null;
-  return ray;
 }
 
 export function CesiumPlacementGizmo({
@@ -162,10 +70,12 @@ export function CesiumPlacementGizmo({
   coordinateInfo,
   lengthUnitScale = 1,
   storeyElevations,
+  typeHidden,
+  computedIsolatedIds,
 }: CesiumPlacementGizmoProps) {
   const { t } = useTranslation();
   const controller = useCesiumPlacementController({ modelId, mapConversion, baseMapConversion, projectedCRS, coordinateInfo, lengthUnitScale });
-  const { editMode, activeDraft, guardConversion, updateDraft } = controller;
+  const { editMode, activeDraft, guardConversion, mapAbsoluteActive, rotationPivotWorld, setRotationAngle, updateDraft } = controller;
   const dragStateRef = useRef<DragState | null>(null);
   // Losing edit capability removes the captured handle. A later session must
   // start with a new press, rather than continuing its abandoned gesture.
@@ -194,15 +104,28 @@ export function CesiumPlacementGizmo({
     if (editMode) useViewerStore.getState().openPanelInHome('placement', 'programmatic');
   }, [editMode]);
 
+  const { deltaAngle, deltaE, deltaN, deltaH } = controller;
   const anchorWorld = useMemo((): WorldPoint => {
     const center = viewerFrameCenter(coordinateInfo);
     // Storey elevations use the original frame. Project the chosen elevation
     // in the same shifted frame as the Cesium camera and model.
     const anchorY = findClampAnchorY(coordinateInfo?.originalBounds, storeyElevations)
       - (coordinateInfo?.originShift.y ?? 0);
+    let east = deltaE;
+    let north = deltaN;
+    if (deltaAngle !== 0 && !mapAbsoluteActive) {
+      // Track the center's projected displacement, including the linear
+      // rotation term. The authored origin offsets alone move even when
+      // the center is the pivot and should remain fixed.
+      const world = viewerPointToPlacementWorld(center, coordinateInfo);
+      const before = viewerDeltaToProjectedDelta(world.x, world.z, baseMapConversion, projectedCRS, lengthUnitScale);
+      const after = viewerDeltaToProjectedDelta(world.x, world.z, guardConversion, projectedCRS, lengthUnitScale);
+      east += after.eastings - before.eastings;
+      north += after.northings - before.northings;
+    }
     const xyOffset = projectedDeltaToViewerDeltaForGeometry(
-      controller.deltaE,
-      controller.deltaN,
+      east,
+      north,
       guardConversion,
       projectedCRS,
       lengthUnitScale,
@@ -212,10 +135,12 @@ export function CesiumPlacementGizmo({
     return {
       x: center.x + xyOffset.x,
       y: anchorY + orthogonalHeightDeltaToViewerDeltaForGeometry(
-        controller.deltaH, guardConversion, projectedCRS, lengthUnitScale, coordinateInfo),
+        deltaH, guardConversion, projectedCRS, lengthUnitScale, coordinateInfo),
       z: center.z + xyOffset.z,
     };
-  }, [guardConversion, coordinateInfo, controller.deltaE, controller.deltaN, controller.deltaH, lengthUnitScale, projectedCRS, storeyElevations]);
+  }, [baseMapConversion, coordinateInfo, deltaE, deltaN, deltaH, deltaAngle,
+    guardConversion, lengthUnitScale, mapAbsoluteActive, projectedCRS, storeyElevations]);
+  const pivot = useMemo(() => placementWorldToViewerPoint(rotationPivotWorld, coordinateInfo), [rotationPivotWorld, coordinateInfo]);
   const gizmoHalfWorldSize = useMemo(() => getGizmoWorldSize(coordinateInfo), [coordinateInfo]);
 
   const renderer = editMode ? getGlobalRenderer() : null;
@@ -224,6 +149,19 @@ export function CesiumPlacementGizmo({
   const projection = editMode && camera && canvas
     ? projectGizmoGeometry(camera, canvas, anchorWorld, gizmoHalfWorldSize, controller.deltaAngle)
     : null;
+
+  const center = viewerFrameCenter(coordinateInfo);
+  const width = canvas?.clientWidth ?? 0;
+  const height = canvas?.clientHeight ?? 0;
+  const project = (point: WorldPoint) => camera?.projectToScreen(point, width, height) ?? null;
+  const pivotScreen = mapAbsoluteActive ? null : project(pivot);
+  // An IFC origin (or picked point) can be outside the current view. Keep
+  // the ring near the visible model in that case, with the same rotation axis.
+  const pivotVisible = pivotScreen && pivotScreen.x >= 0 && pivotScreen.y >= 0
+    && pivotScreen.x <= width && pivotScreen.y <= height;
+  const rotationHandleCenter = pivotVisible ? pivot : center;
+  const rotationTip = mapAbsoluteActive ? null : project(rotationTipWorld(rotationHandleCenter, gizmoHalfWorldSize * 1.5, deltaAngle));
+  const rotationPlaneY = rotationHandleCenter.y;
 
   const handleHeightPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
     if (!projection) return;
@@ -250,13 +188,16 @@ export function CesiumPlacementGizmo({
   const handleRotationPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
     if (e.button !== 0 || dragStateRef.current) return;
     const ray = rayFromPointerEvent(e.clientX, e.clientY);
-    const hit = ray && intersectRayWithHorizontalPlane(ray, anchorWorld.y);
-    const startPointerAngle = hit && pointerAngleAroundAnchor(hit, anchorWorld);
+    const hit = ray && intersectRayWithHorizontalPlane(ray, rotationPlaneY);
+    const startPointerAngle = hit && pointerAngleAroundAnchor(hit, pivot);
     if (startPointerAngle === null) return;
     e.preventDefault(); e.stopPropagation();
     capturePointer(e.currentTarget, e.pointerId);
-    dragStateRef.current = { mode: 'rotation', anchor: anchorWorld, startPointerAngle, startAngle: axisAngleDegrees(activeDraft) };
-  }, [activeDraft, anchorWorld]);
+    dragStateRef.current = {
+      mode: 'rotation', anchor: pivot, planeY: rotationPlaneY, startPointerAngle,
+      startAngle: axisAngleDegrees(guardConversion), startConversion: guardConversion, pivotWorld: rotationPivotWorld,
+    };
+  }, [guardConversion, pivot, rotationPivotWorld, rotationPlaneY]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent<Element>) => {
     const dragState = dragStateRef.current;
@@ -267,10 +208,10 @@ export function CesiumPlacementGizmo({
     if (!ray) return;
 
     if (dragState.mode === 'rotation') {
-      const hit = intersectRayWithHorizontalPlane(ray, dragState.anchor.y);
+      const hit = intersectRayWithHorizontalPlane(ray, dragState.planeY);
       const angle = hit && pointerAngleAroundAnchor(hit, dragState.anchor);
       if (angle !== null) {
-        updateDraft(axisFromAngleDegrees(dragState.startAngle + angle - dragState.startPointerAngle));
+        setRotationAngle(dragState.startAngle + angle - dragState.startPointerAngle, dragState.startConversion, dragState.pivotWorld);
       }
       return;
     }
@@ -303,7 +244,7 @@ export function CesiumPlacementGizmo({
       eastings: round2(dragState.startDraft.eastings + projectedDelta.eastings),
       northings: round2(dragState.startDraft.northings + projectedDelta.northings),
     });
-  }, [baseMapConversion, coordinateInfo, lengthUnitScale, projectedCRS, updateDraft]);
+  }, [baseMapConversion, coordinateInfo, lengthUnitScale, projectedCRS, setRotationAngle, updateDraft]);
 
   const handlePointerUp = useCallback((e: React.PointerEvent<Element>) => {
     if (!dragStateRef.current) return;
@@ -311,9 +252,42 @@ export function CesiumPlacementGizmo({
     releasePointer(e.currentTarget, e.pointerId);
   }, []);
 
-  if (!editMode || !projection) return null;
+  if (!editMode) return null;
+  if (activeDraft.pickingRotationPivot && !mapAbsoluteActive) {
+    return <RotationPivotPicker modelId={modelId} coordinateInfo={coordinateInfo}
+      groundY={coordinateInfo?.shiftedBounds?.min.y ?? anchorWorld.y}
+      typeHidden={typeHidden} computedIsolatedIds={computedIsolatedIds} />;
+  }
+  const rotationControls = (
+    <>
+      <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+        {rotationTip && (
+          <circle cx={rotationTip.x} cy={rotationTip.y} r="9" fill="none" stroke="white" strokeWidth="3" />
+        )}
+        {pivotScreen && (
+          <g transform={`translate(${pivotScreen.x} ${pivotScreen.y})`} pointerEvents="none">
+            <circle r="8" className="fill-background stroke-foreground" strokeWidth="2" />
+            <path d="M -5 0 H 5 M 0 -5 V 5" className="stroke-primary" strokeWidth="2" />
+            <text x="12" y="4" className="fill-foreground stroke-background" strokeWidth="3"
+              paintOrder="stroke" fontSize="12" fontWeight="600">{t('cesiumGeo.placement.pivotLabel')}</text>
+          </g>
+        )}
+      </svg>
+      {rotationTip && (
+        <Button variant="ghost" size="icon"
+          type="button"
+          aria-label={t('cesiumGeo.placement.dragRotationAriaLabel')}
+          title={t('cesiumGeo.placement.dragRotationAriaLabel')}
+          className="absolute z-23 cursor-grab rounded-full bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"
+          style={{ left: rotationTip.x - 16, top: rotationTip.y - 16, width: 32, height: 32 }}
+          onPointerDown={handleRotationPointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
+        />
+      )}
+    </>
+  );
+  if (!projection) return rotationControls;
 
-  const { planeCorners, center, heightTip, rotationTip } = projection;
+  const { planeCorners, center: padCenter, heightTip } = projection;
   const planePoints = planeCorners.map((point) => `${point.x},${point.y}`).join(' ');
   const minPlaneX = Math.min(...planeCorners.map((p) => p.x));
   const maxPlaneX = Math.max(...planeCorners.map((p) => p.x));
@@ -340,17 +314,14 @@ export function CesiumPlacementGizmo({
           </polygon>
           <line x1={xAxisStart.x} y1={xAxisStart.y} x2={xAxisEnd.x} y2={xAxisEnd.y} stroke="white" strokeWidth="2" opacity="0.8" pointerEvents="none" />
           <line x1={zAxisStart.x} y1={zAxisStart.y} x2={zAxisEnd.x} y2={zAxisEnd.y} stroke="white" strokeWidth="2" opacity="0.8" pointerEvents="none" />
-          <text x={center.x} y={maxPlaneY + 22} textAnchor="middle" fill="rgb(153 246 228)" fontSize="11" fontFamily="monospace" fontWeight="700" pointerEvents="none">
+          <text x={padCenter.x} y={maxPlaneY + 22} textAnchor="middle" fill="rgb(153 246 228)" fontSize="11" fontFamily="monospace" fontWeight="700" pointerEvents="none">
             {t('cesiumGeo.placement.dragXYLabel')}
           </text>
-          <line x1={center.x} y1={center.y} x2={heightTip.x} y2={heightTip.y} stroke="rgb(251 191 36)" strokeWidth="3" strokeLinecap="round" opacity="0.95" />
+          <line x1={padCenter.x} y1={padCenter.y} x2={heightTip.x} y2={heightTip.y} stroke="rgb(251 191 36)" strokeWidth="3" strokeLinecap="round" opacity="0.95" />
           <circle cx={heightTip.x} cy={heightTip.y} r="10" fill="rgb(251 191 36)" stroke="white" strokeWidth="2" cursor="grab" pointerEvents="none">
             <title>{t('cesiumGeo.placement.dragHeightTitle')}</title>
           </circle>
-          {rotationTip && (
-            <circle cx={rotationTip.x} cy={rotationTip.y} r="9" fill="none" stroke="white" strokeWidth="3" pointerEvents="none" />
-          )}
-          <circle cx={center.x} cy={center.y} r="4" fill="white" stroke="rgb(45 212 191)" strokeWidth="2" />
+          <circle cx={padCenter.x} cy={padCenter.y} r="4" fill="white" stroke="rgb(45 212 191)" strokeWidth="2" />
         </g>
       </svg>
 
@@ -371,16 +342,7 @@ export function CesiumPlacementGizmo({
         style={{ left: heightTip.x - 18, top: heightTip.y - 18, width: 36, height: 36 }}
         onPointerDown={handleHeightPointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
       />
-      {rotationTip && (
-        <Button variant="ghost" size="icon"
-          type="button"
-          aria-label={t('cesiumGeo.placement.dragRotationAriaLabel')}
-          title={t('cesiumGeo.placement.dragRotationAriaLabel')}
-          className="absolute z-23 cursor-grab rounded-full bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"
-          style={{ left: rotationTip.x - 16, top: rotationTip.y - 16, width: 32, height: 32 }}
-          onPointerDown={handleRotationPointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
-        />
-      )}
+      {rotationControls}
     </>
   );
 }

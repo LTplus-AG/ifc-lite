@@ -5,8 +5,25 @@
 //! index-width selection; accessor assembly in [`super::emit_mesh`] consumes the written
 //! ranges it returns.
 
+use crate::error::ExportError;
+
 use super::build::MeshView;
 use super::schema::{Buffer, BufferView};
+
+/// The largest buffer glTF can describe: `buffer.byteLength` and every
+/// offset into it are 32-bit.
+#[cfg(not(test))]
+fn buffer_limit() -> u64 {
+    u32::MAX as u64
+}
+
+// Test seam (#14048): a test lowers the limit for its own thread, so the
+// over-4-GiB refusal runs end to end on a model of a few bytes. The cell lives
+// in the tests, which then still build against a chunker without the seam.
+#[cfg(test)]
+fn buffer_limit() -> u64 {
+    super::tests::BUFFER_LIMIT.with(std::cell::Cell::get)
+}
 
 /// Written binary offsets and bounds returned by [`Chunker::write_mesh_f32`].
 pub(super) struct WrittenMeshF32 {
@@ -53,6 +70,11 @@ pub(super) struct Chunker<'s> {
     cap: usize,
     next_buffer: u32,
     sink: Option<&'s mut dyn FnMut(String, Vec<u8>)>,
+    /// [`buffer_limit`] when this chunker was made.
+    limit: u64,
+    /// The largest buffer that passed `limit`, recorded instead of panicking;
+    /// [`Chunker::refuse_oversize`] turns it into `TooLarge`.
+    oversize: Option<u64>,
 }
 
 impl<'s> Chunker<'s> {
@@ -73,6 +95,27 @@ impl<'s> Chunker<'s> {
             cap,
             next_buffer: 0,
             sink,
+            limit: buffer_limit(),
+            oversize: None,
+        }
+    }
+
+    /// Record a buffer of `bytes` if it is past the limit; true when it is.
+    fn note_oversize(&mut self, bytes: u64) -> bool {
+        if bytes <= self.limit {
+            return false;
+        }
+        self.oversize = Some(self.oversize.map_or(bytes, |seen| seen.max(bytes)));
+        true
+    }
+
+    /// [`ExportError::TooLarge`] if any buffer passed the glTF 32-bit limit,
+    /// carrying the largest BIN size (a lower bound on the GLB container).
+    /// Every caller checks this before it packs or serializes (#14048).
+    pub(super) fn refuse_oversize(&self) -> Result<(), ExportError> {
+        match self.oversize {
+            Some(bytes) => Err(ExportError::TooLarge { bytes }),
+            None => Ok(()),
         }
     }
 
@@ -96,12 +139,19 @@ impl<'s> Chunker<'s> {
             return;
         }
         let (pl, nl, il, ul) = (self.pos.len(), self.norm.len(), self.idx.len(), self.uv.len());
+        // Summed in u64: four runs can pass `usize` on wasm32.
+        if self.note_oversize([pl, nl, il, ul].iter().map(|&n| n as u64).sum()) {
+            // The export is refused, so drop the runs rather than describe
+            // them; a zero-length placeholder keeps one buffer per flush.
+            self.pos.clear();
+            self.norm.clear();
+            self.idx.clear();
+            self.uv.clear();
+            self.buffers.push(Buffer { byte_length: 0, uri: None });
+            self.next_buffer += 1;
+            return;
+        }
         let total = pl + nl + il + ul;
-        assert!(
-            total <= u32::MAX as usize,
-            "GLB binary buffer is {total} bytes, over the glTF 32-bit buffer limit \
-             (4 GiB); the model is too large for a single GLB",
-        );
         let buf = self.next_buffer;
         self.buffer_views.push(BufferView {
             buffer: buf,
@@ -171,11 +221,9 @@ impl<'s> Chunker<'s> {
         let offset = runs + self.img.len();
         self.img.extend_from_slice(bytes);
         let total = runs + self.img.len();
-        assert!(
-            total <= u32::MAX as usize,
-            "GLB binary buffer is {total} bytes, over the glTF 32-bit buffer limit \
-             (4 GiB); the model is too large for a single GLB",
-        );
+        // Past the limit the offsets below truncate; the recorded oversize
+        // refuses the export before any of them is written out.
+        self.note_oversize(runs as u64 + self.img.len() as u64);
         self.buffers[0].byte_length = total as u32;
         self.buffer_views.push(BufferView {
             buffer: 0,

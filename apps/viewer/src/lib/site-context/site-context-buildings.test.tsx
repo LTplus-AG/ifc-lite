@@ -20,6 +20,7 @@ import { cleanup, click, render } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { SiteContextCard } from '@/components/viewer/properties/SiteContextCard';
+import { readPushPullTarget } from '@/lib/push-pull/push-pull-target';
 import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
 import { subjectOf } from '@/hooks/ingest/siteContextLoad';
 import { applyInitialHiddenState } from '@/hooks/ingest/initialHiddenState';
@@ -113,7 +114,13 @@ test('worldwide context can hide a duplicate building without restoring other hi
     kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
     worldwideAnchor: { modelId: anchor.id, declaration: 'placement' },
   });
+  const current = useViewerStore.getState();
+  assert.equal(readPushPullTarget(current, buildings.id, 1), null);
+  assert.ok(!useViewerStore.getState().mutationViews.has(buildings.id));
   const duplicate = state.toGlobalId(buildings.id, 1);
+  // The real federated renderer stores global mesh IDs, while the inspector
+  // receives the model-local EXPRESS id.
+  for (const mesh of geometryResult.meshes) mesh.expressId = state.toGlobalId(buildings.id, mesh.expressId);
   const hiddenSubject = state.toGlobalId(buildings.id, 2);
   applyInitialHiddenState(buildings.id, [2]);
   state.setSelectedEntityId(duplicate);

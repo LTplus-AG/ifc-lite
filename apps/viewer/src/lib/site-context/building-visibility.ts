@@ -18,7 +18,7 @@ export function canHideContextBuilding(state: State, modelId: string, expressId:
   const info = state.siteContextModels.get(modelId);
   return info?.kind === 'buildings' && !!info.worldwideAnchor
     && !state.hiddenEntities.has(toGlobalIdFromModels(state.models, modelId, expressId))
-    && !!state.models.get(modelId)?.geometryResult?.meshes.some(mesh => mesh.expressId === expressId);
+    && state.models.get(modelId)?.ifcDataStore?.entities.getTypeName(expressId) === 'IfcBuilding';
 }
 
 export function hideContextBuilding(modelId: string, expressId: number): void {

@@ -75,7 +75,10 @@ impl SpacePlate {
         self.half_edges[s_t.0 as usize].alive = false;
         self.vertices[tip.0 as usize].outgoing = None;
         self.vertices[tip.0 as usize].alive = false;
-        self.repair_vertex_outgoing(j, s_t);
+        // `b` leaves J and survives, so no scan for a replacement is needed.
+        if self.vertices[j.0 as usize].outgoing == Some(s_t) {
+            self.vertices[j.0 as usize].outgoing = Some(b);
+        }
         if matches!(self.faces[f.0 as usize].half_edge, Some(h) if h == s || h == s_t) {
             self.faces[f.0 as usize].half_edge = Some(a);
         }
@@ -155,7 +158,7 @@ impl SpacePlate {
 
     /// Remove the wall `edge`, choosing the right semantics from its two
     /// incident faces, and auto-clean the orphans it leaves:
-    /// - room ↔ room → union the two rooms (`merge_faces`);
+    /// - room ↔ room → union the two rooms (`merge_faces`), then `prune_orphans`;
     /// - bridge (same face both sides) → delete it, give the cycle it cut off
     ///   its own face (`split_bridge_cycles`), then `prune_orphans`;
     /// - outer ↔ outer → delete it + `prune_orphans`;
@@ -172,7 +175,11 @@ impl SpacePlate {
         let drop_outer = self.faces[f_drop.0 as usize].is_outer;
 
         if f_keep != f_drop && !keep_outer && !drop_outer {
-            return self.merge_faces(edge); // two real rooms → union
+            // Two real rooms → union. The wall's ends can be left as redundant
+            // collinear nodes, or the rest of its chain as a spur (#14048).
+            self.merge_faces(edge)?;
+            self.prune_orphans();
+            return Ok(self.live_room_patch(f_keep).into_iter().collect());
         }
         if f_keep != f_drop && keep_outer != drop_outer {
             return Err(EditError::BordersExterior); // would open a room
@@ -213,12 +220,13 @@ impl SpacePlate {
         }
 
         self.prune_orphans();
+        Ok(self.live_room_patch(f_keep).into_iter().collect())
+    }
 
-        let mut out = Vec::new();
-        if self.faces[f_keep.0 as usize].alive && !self.faces[f_keep.0 as usize].is_outer {
-            out.push(self.face_patch(f_keep));
-        }
-        Ok(out)
+    /// The patch of `f` if it is still a live interior face.
+    fn live_room_patch(&self, f: FaceId) -> Option<FacePatch> {
+        let face = &self.faces[f.0 as usize];
+        (face.alive && !face.is_outer).then(|| self.face_patch(f))
     }
 
     /// After a bridge splice in `remove_edge`, the face's one cycle
@@ -234,7 +242,7 @@ impl SpacePlate {
         if !self.half_edges[hn.0 as usize].alive || !self.half_edges[tn.0 as usize].alive {
             return;
         }
-        let walk = |start: HalfEdgeId| FaceWalk { plate: self, start: Some(start), cur: None };
+        let walk = |start: HalfEdgeId| FaceWalk::new(self, Some(start));
         let cycle_h: Vec<HalfEdgeId> = walk(hn).collect();
         if cycle_h.contains(&tn) {
             return; // still one cycle

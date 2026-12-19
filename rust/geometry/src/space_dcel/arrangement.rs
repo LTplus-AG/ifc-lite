@@ -36,10 +36,20 @@ impl Arrangement {
         // has no position to snap to and its cut parameters cannot be
         // ordered. A build never fails, so dropping it is the fail-closed
         // choice.
+        //
+        // A NaN or negative tolerance means no snapping (#14048): left as is,
+        // NaN fails every distance test (so even coincident corners stay
+        // apart) and a negative one inverts the corner-snap bboxes. Likewise a
+        // NaN or negative half-thickness is centreline-only, the value the
+        // wasm boundary already clamps to.
+        let snap = if snap >= 0.0 { snap } else { 0.0 };
         let mut owned: Vec<InputSegment> = segments
             .iter()
             .filter(|s| s.a.iter().chain(&s.b).all(|c| c.is_finite()))
-            .copied()
+            .map(|s| {
+                let half_thickness = if s.half_thickness >= 0.0 { s.half_thickness } else { 0.0 };
+                InputSegment { half_thickness, ..*s }
+            })
             .collect();
         snap_corners(&mut owned, snap);
         let segments: &[InputSegment] = &owned;
@@ -174,6 +184,18 @@ impl Arrangement {
             if cuts.len() <= 2 {
                 push_edge(&mut edges, &mut seen, cuts[0].1, cuts[1].1, source, ht);
                 continue;
+            }
+            // Order the cuts by where their vertices ARE (#14048). A crossing
+            // that snapped onto an existing vertex keeps its raw parameter, so
+            // sorting by that could emit the chain out of order and fold back.
+            let (pa, pb) = (vertices[seeds[i].a], vertices[seeds[i].b]);
+            let d = [pb[0] - pa[0], pb[1] - pa[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            if len2 > 0.0 {
+                for cut in &mut cuts[2..] {
+                    let p = vertices[cut.1];
+                    cut.0 = ((p[0] - pa[0]) * d[0] + (p[1] - pa[1]) * d[1]) / len2;
+                }
             }
             // Finite input (filtered above) gives finite params; NaN-last keeps it total.
             cuts.sort_by(|p, q| cmp_f64_nan_last(p.0, q.0));

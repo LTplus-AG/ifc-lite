@@ -6,12 +6,6 @@
 //! points' input decoding, option resolution, and the `EditError` ->
 //! stable-code table.
 //!
-//! Not everything that decodes a wire buffer for space-plate lives here.
-//! `add_face` still decodes its own coords inline in `space_plate.rs`, inside
-//! the `#[wasm_bindgen]` method, and is untested. Moving it is a separate
-//! change; this doc says so rather than letting the module name imply a
-//! coverage it does not have.
-//!
 //! Split out of `space_plate.rs` because extracting these for direct testing
 //! pushed that file past the 400-line module-size ratchet. The ratchet's rule
 //! is split, never add an allowlist row, so this is the split. (No line count
@@ -30,6 +24,10 @@ mod tests;
 /// few seconds while sitting far above any real floor plan (hundreds of walls).
 const MAX_INPUT_SEGMENTS: usize = 16384;
 const MAX_INPUT_RECTS: usize = 4096;
+/// The same edge budget for one authored room ring: `SpacePlate::add_face`
+/// tests every edge pair for self-intersection (O(n^2)), so an unbounded ring
+/// is as much a DoS as an unbounded segment list (#14048).
+const MAX_FACE_VERTICES: usize = MAX_INPUT_SEGMENTS;
 
 /// Resolve `(snap_tolerance, min_area)` against [`BuildOptions::default`]: a
 /// value `<= 0` (including exactly `0`) takes the default, any positive value
@@ -102,6 +100,20 @@ pub(crate) fn build_wall_rects(rect_coords: &[f64]) -> Result<Vec<[[f64; 2]; 4]>
         .chunks_exact(8)
         .map(|c| [[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]])
         .collect())
+}
+
+/// Pure core of [`SpacePlateHandle::add_face`]: validate the flat ring
+/// `[x0, y0, x1, y1, …]` (stride 2, no repeated closing vertex) and build its
+/// points. The vertex count is derived from the wire length and refused
+/// BEFORE collecting, like [`build_segments`].
+pub(crate) fn build_face_ring(coords: &[f64]) -> Result<Vec<[f64; 2]>, String> {
+    if !coords.len().is_multiple_of(2) {
+        return Err("coords length must be even (x, y per vertex)".to_string());
+    }
+    if coords.len() / 2 > MAX_FACE_VERTICES {
+        return Err("too many vertices for a space-plate room".to_string());
+    }
+    Ok(coords.chunks_exact(2).map(|c| [c[0], c[1]]).collect())
 }
 
 /// Pure core of [`edit_err`]: the `EditError` variant's stable code (matches

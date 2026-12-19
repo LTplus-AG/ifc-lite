@@ -35,7 +35,7 @@ use ifc_lite_geometry::space_dcel::{
 use serde::Serialize;
 
 use super::space_plate_input::{
-    build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
+    build_face_ring, build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
 };
 use wasm_bindgen::prelude::*;
 
@@ -267,10 +267,8 @@ impl SpacePlateHandle {
     /// connected component — it does not merge into existing topology.
     #[wasm_bindgen(js_name = addFace)]
     pub fn add_face(&mut self, coords: &[f64], source: i32) -> Result<JsValue, JsValue> {
-        if !coords.len().is_multiple_of(2) {
-            return Err(JsValue::from_str("coords length must be even (x, y per vertex)"));
-        }
-        let pts: Vec<[f64; 2]> = coords.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        // Refuses rings over the segment ceiling (16384 vertices); see `build_face_ring`.
+        let pts = build_face_ring(coords).map_err(|e| JsValue::from_str(&e))?;
         let src = if source < 0 { None } else { Some(source as u32) };
         let patch = self.inner.add_face(&pts, src).map_err(edit_err)?;
         patches_to_js(vec![patch])

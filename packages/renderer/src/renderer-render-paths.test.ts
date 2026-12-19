@@ -631,6 +631,30 @@ it('#13207 temporal AA jitters, accumulates eight samples, then stops and releas
     }
 });
 
+it('init() records its generation, resets the picker, publishes readiness and honours its options (#14129)', async () => {
+    const h = makeHarness(true);
+    const fields = h.renderer as unknown as Record<string, unknown>;
+    const recovery = fields.recovery as { initStartedGeneration: number };
+    const initOnce = (options?: { clearDeviceLost?: boolean; publishReady?: boolean }) =>
+        (fields.initOnce as (generation: number, o?: typeof options) => Promise<void>).call(h.renderer, fields.initGeneration as number, options);
+    const reset = () => Object.assign(fields, { pipeline: null, picker: {}, pickerReady: false, ready: false, deviceLost: true });
+    h.renderer['device'].init = async () => { /* device stub already initialized */ };
+    h.renderer['overlays'].init = () => { /* no browser text atlas */ };
+    try {
+        reset();
+        await h.renderer.init();
+        assert.equal(recovery.initStartedGeneration, fields.initGeneration);
+        assert.deepEqual([fields.picker, fields.pickerReady, fields.deviceLost, h.renderer.isReady()], [null, true, false, true]);
+
+        reset();
+        await initOnce({ clearDeviceLost: false, publishReady: false });
+        assert.deepEqual([fields.deviceLost, fields.ready], [true, false], 'recovery clears and publishes on its own');
+    } finally {
+        fields.picker = null;
+        h.renderer.destroy();
+    }
+});
+
 // #8564 round 5: section resolution used to persist the visible Gaussian union
 // into fit bounds. Exercise the real render/submit path, not just layer callbacks.
 for (const action of ['hide', 'remove'] as const) {

@@ -133,7 +133,17 @@ const FIXTURE: &str = "tests/fixtures/synthetic-retained/f-f-halfspaces.ifc";
 fn hand_rows_match_however_the_fixture_path_is_spelled_14048() {
     // #14048 (review): `a/./b` and `a//b` skipped the 41 m3 authority for product 1004.
     let (dot, doubled) = ("tests/fixtures/./synthetic-retained/f-f-halfspaces.ifc", "tests/fixtures//synthetic-retained/f-f-halfspaces.ifc");
-    for spelling in [format!("./{FIXTURE}"), format!("/checkout/{FIXTURE}"), FIXTURE.replace('/', "\\"), dot.into(), doubled.into(), "tests/fixtures/x/../synthetic-retained/f-f-halfspaces.ifc".into()] {
+    // #14293: a relative path can still match via the normalized fallback key.
+    // An absolute path with an interior dot requires a normalized suffix match.
+    for spelling in [
+        format!("./{FIXTURE}"),
+        format!("/checkout/{FIXTURE}"),
+        format!("/checkout/{dot}"),
+        FIXTURE.replace('/', "\\"),
+        dot.into(),
+        doubled.into(),
+        "tests/fixtures/x/../synthetic-retained/f-f-halfspaces.ifc".into(),
+    ] {
         let mut hand = hand_volumes::HandVolumes::parse(hand_volumes::REGISTERED).unwrap();
         hand.visit(&spelling);
         assert!(hand.finish().unwrap_err().contains("1004"), "{spelling}: an unconsumed row of a compared fixture is stale");

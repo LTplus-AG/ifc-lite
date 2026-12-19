@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's point-cloud branch, split out of useIfcLoader.ts (#13379), must settle a spatial preflight failure locally instead of rethrowing it",
+  "key": "apps/viewer/src/hooks/ingest/pointCloudModelLoad.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-point-cloud/rethrow-preflight-failure.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.e57PreflightFailure.test.tsx"
+}

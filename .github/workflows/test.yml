@@ -481,6 +481,8 @@ jobs:
               - 'apps/server/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              # check-ifcx-param-pin.mjs reads every tracked lock, also tools/product-edit's.
+              - '**/Cargo.lock'
               - 'rust-toolchain.toml'
               - 'scripts/build-wasm.sh'
               - 'scripts/lib/stitch-wasm-extras.mjs'
@@ -684,6 +686,8 @@ jobs:
               # are rare (dependabot bumps).
               - '.github/workflows/**'
               - 'package.json'
+              # check-ifcx-param-pin.mjs reads every tracked manifest, wherever it is.
+              - '**/package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - 'turbo.json'
@@ -2324,6 +2328,10 @@ jobs:
           exit "$status"
       - name: Check Rust crate version matches the declared major offset
         run: node scripts/check-rust-major-offset.mjs
+      # The npm package and the crate are one evaluator: a package.json on another
+      # version would evaluate a definition differently from the Rust slice.
+      - name: Check every ifcx-param npm pin matches the crate pin
+        run: node scripts/check-ifcx-param-pin.mjs
       # A hidden tab never delivers an animation frame, so an unbounded
       # `await new Promise(r => requestAnimationFrame(r))` in the load pipeline
       # parks finalize / WASM release / setLoading(false) until the user comes

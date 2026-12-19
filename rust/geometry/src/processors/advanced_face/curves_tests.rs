@@ -417,7 +417,10 @@ fn reversed_bspline_edge_has_the_same_points() {
 
 /// A curve that keeps turning (a cubic spiral, eight control points a turn
 /// for eight turns, a kilometre across, so the chord tolerance never stops
-/// it) stops at the deterministic cap, scaled by quality.
+/// it) stops at the deterministic cap, scaled by quality. Its 60 knot spans
+/// outnumber the grid, so the knots break it; each span's share of the cap
+/// rounds to a power of two and the deepest give up a level until the whole
+/// fits, so the count stays within an eighth under the cap.
 #[test]
 fn bspline_edge_refinement_is_capped() {
     let mut content = String::new();
@@ -440,7 +443,8 @@ fn bspline_edge_refinement_is_capped() {
         let start = Point3::new(1000.0, 0.0, 0.0);
         let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, quality).unwrap();
         let cap = (MAX_BSPLINE_EDGE_SEGMENTS as f64 * quality.density_factor()) as usize;
-        assert_eq!(pts.len(), cap, "{quality:?}: start + {} interior samples, cap {cap}", pts.len() - 1);
+        let samples = pts.len();
+        assert!(samples <= cap && samples * 8 >= cap * 7, "{quality:?}: start + {} interior samples, cap {cap}", samples - 1);
     }
 }
 

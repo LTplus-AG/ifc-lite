@@ -78,9 +78,10 @@ pub(super) const MAX_BSPLINE_CURVE_CONTROL_POINTS: usize = 8192;
 /// or a surface profile) may take at `Medium`, scaled by the quality's
 /// density factor. The sampler halves a span while its chord misses the
 /// quality's chord tolerance (`TessellationQuality::chord_tolerance`) and it
-/// turns more than `tol::EDGE_SEGMENT_ANGLE`, each grid span at most
-/// `log2(cap / grid)` times. 128 segments of 12 degrees is about four full
-/// turns; the basin rim in the buildingSMART Annex E sample takes 44.
+/// turns more than `tol::EDGE_SEGMENT_ANGLE`, each span only as deep as its
+/// share of this cap allows (`curve_breaks::span_depths`). 128 segments of
+/// 12 degrees is about four full turns; the basin rim in the buildingSMART
+/// Annex E sample takes 44.
 pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
 
 // ───────────────────────── curve-cap diagnostic relay ─────────────────────

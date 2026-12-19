@@ -273,7 +273,7 @@ impl<'s> Chunker<'s> {
             self.norm.extend_from_slice(&vbuf);
         }
 
-        let small_indices = nverts <= u16::MAX as u32 + 1;
+        let small_indices = indices_fit_u16(nverts);
         let idx_off = self.idx.len() as u32;
         self.idx.reserve(mesh.indices.len() * if small_indices { 2 } else { 4 } + 3);
         if small_indices {
@@ -288,6 +288,16 @@ impl<'s> Chunker<'s> {
         }
         WrittenMeshQuantized { bv, pos_off, norm_off, idx_off, qmin, qmax, center, half, small_indices }
     }
+}
+
+/// Whether a mesh of `nverts` vertices may use `UNSIGNED_SHORT` (5123) indices.
+///
+/// glTF 2.0 §3.7.2.1 forbids the component type's maximum value as an index
+/// (it is the primitive-restart sentinel), so the largest legal `u16` index is
+/// 65534 and the largest `u16` mesh is 65535 vertices. The one predicate for
+/// every assembler: the declared `componentType` and the bytes written agree.
+pub(super) fn indices_fit_u16(nverts: u32) -> bool {
+    nverts <= u16::MAX as u32
 }
 
 /// Per-mesh local bbox center + half-extent (degenerate axes guarded to 1.0).

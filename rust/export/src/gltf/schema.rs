@@ -147,6 +147,16 @@ pub(super) struct Accessor {
     pub(super) max: Option<[f32; 3]>,
 }
 
+/// Whether every accessor `min`/`max` is finite. JSON has no `Infinity`, so a
+/// non-finite bound serializes as `null`, which the glTF schema rejects.
+pub(super) fn accessor_bounds_finite(accessors: &[Accessor]) -> bool {
+    accessors
+        .iter()
+        .flat_map(|a| a.min.iter().chain(&a.max))
+        .flatten()
+        .all(|v| v.is_finite())
+}
+
 #[derive(Serialize)]
 pub(super) struct BufferView {
     pub(super) buffer: u32,

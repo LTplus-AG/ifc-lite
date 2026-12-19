@@ -10,6 +10,7 @@ use rustc_hash::FxHashMap;
 use ifc_lite_core::EntityIndex;
 use ifc_lite_processing::{process, OnBatch};
 
+use super::build::geometry_ok;
 use super::material::geom_color_key;
 use super::options::{GltfOptions, GltfStats, VisibilityFilter};
 use super::streaming::streamed_request;
@@ -233,11 +234,7 @@ pub(super) fn write_bounded_glb(
                 }
                 crate::frame::to_yup_into(&mut yscratch, &m.positions, &m.normals, &m.indices, m.origin);
                 let y = &yscratch;
-                if y.indices.is_empty()
-                    || y.positions.len() < 9
-                    || !y.positions.len().is_multiple_of(3)
-                    || y.normals.len() != y.positions.len()
-                {
+                if !geometry_ok(&y.positions, &y.normals, &y.indices) {
                     continue;
                 }
                 let meta = metas.get(cursor).unwrap_or_else(|| {

@@ -232,6 +232,64 @@ fn issue_14048_far_sta_start_does_not_merge_two_real_matches() {
     }
 }
 
+fn far_origin_single() -> LandXmlAlignment {
+    line_alignment(-1e9, 1e9 + 1000.0, equation(10.0, 9.9995))
+}
+
+#[test]
+fn issue_14048_slack_does_not_merge_a_label_shown_twice_near_an_equation() {
+    // staAhead 9.9995 is displayed at internal 9.9995 (first span, display
+    // origin -1e9) and again at 10.0: two real matches 5e-4 apart, even
+    // though the first span's 1e-3 slack reaches the equation.
+    let alignment = far_origin_single();
+    let distances = alignment
+        .distances_for_station(9.9995)
+        .expect("inverse lookup");
+    assert_eq!(distances.len(), 2, "{distances:?}");
+    assert!(
+        (distances[1] - distances[0] - 5e-4).abs() < 1e-6,
+        "{distances:?}"
+    );
+    assert_eq!(
+        alignment
+            .probe_at_station(9.9995, 0.0)
+            .expect_err("duplicate label")
+            .code,
+        "LXMLA205"
+    );
+}
+
+#[test]
+fn issue_14048_slack_does_not_split_a_label_shown_once() {
+    // 10.00025 is displayed only at internal 10.00075; the first span merely
+    // reaches it through its 1e-3 slack, which must not add a second match.
+    let alignment = far_origin_single();
+    let distances = alignment
+        .distances_for_station(10.00025)
+        .expect("inverse lookup");
+    assert_eq!(distances.len(), 1, "{distances:?}");
+    assert!(
+        (distances[0] - (1e9 + 10.00075)).abs() < 1e-6,
+        "{distances:?}"
+    );
+    alignment
+        .probe_at_station(10.00025, 0.0)
+        .expect("one real match");
+    // Same with a reset equation at 0: 0.0005 is displayed only past it.
+    let mut with_reset = line_alignment(-1e9, 1e9 + 1000.0, equation(0.0, 0.0));
+    let mut second = equation(10.0, 9.9995);
+    second.source_id = id("eq:2");
+    with_reset.station_equations.push(second);
+    let distances = with_reset
+        .distances_for_station(0.0005)
+        .expect("inverse lookup");
+    assert_eq!(distances.len(), 1, "{distances:?}");
+    assert!(
+        (distances[0] - (1e9 + 0.0005)).abs() < 1e-6,
+        "{distances:?}"
+    );
+}
+
 #[test]
 fn issue_14048_staback_slack_is_what_the_inverse_lookup_round_trips() {
     // A 1e9-sized previous station must not admit a staBack the inverse

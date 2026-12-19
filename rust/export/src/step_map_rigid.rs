@@ -32,21 +32,11 @@ pub(super) fn plan(
         return Err("no represented placement roots to normalize".into());
     }
     super::rigid_ownership::validate(records, &products, &placements, decoder)?;
-    let project_record = records
+    let project = records
         .iter()
         .find(|record| record.kind == IfcType::IfcProject)
         .ok_or("project is missing")?;
-    let project = decoder
-        .decode_by_id(project_record.id)
-        .map_err(|error| error.to_string())?;
-    let declared: HashSet<_> = project
-        .ref_list_at(slot::IfcProject::REPRESENTATION_CONTEXTS)
-        .ok_or("Project RepresentationContexts is invalid")?
-        .into_iter()
-        .collect();
-    if !declared.contains(&context) {
-        return Err("map SourceCRS is outside the project contexts".into());
-    }
+    let declared = preflight::project_contexts(project.id, context, decoder)?;
     let contexts = super::rigid_contexts::representation_contexts(
         &representations,
         &shapes,
@@ -156,7 +146,7 @@ fn placement_consumers(
         // Alignments and their linear placements are ordinary root-frame
         // consumers (see `placement_root`); grids and structural analysis
         // models carry frames this root edit does not own.
-        if record.kind.is_subtype_of(IfcType::IfcStructuralItem)
+        if preflight::structural(&record.kind)
             || matches!(record.kind, IfcType::IfcGrid | IfcType::IfcGridPlacement)
         {
             return Err(format!(

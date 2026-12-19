@@ -257,6 +257,13 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withUnit('SITE_FOOT', '0.3048')))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
     });
 
+    it.each([['on one line', ''], ['across LF', '\n'], ['across CRLF', '\r\n']])('reads a commented ConversionFactor value %s as the readers read it (#14048)', async (_, eol) => {
+      const source = withUnit('FOOT', '0.3048').replace('IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048)', `IFCMEASUREWITHUNIT(/* ft */IFCLENGTHMEASURE(/* m */${eol}0.3048)`);
+      const out = text(down(await parse(model('IFC4', source))));
+      expect(property(out, 'MapUnit')).toContain("IFCLABEL('FOOT')");
+      expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
+    });
+
     it('is refused when the name and the ConversionFactor disagree', async () => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withUnit('FOOT', '1.0')))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
     });

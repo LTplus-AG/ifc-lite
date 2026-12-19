@@ -31,7 +31,10 @@ pub fn expected(
     let cutter_volume = cutters
         .iter()
         .try_fold(0., |v, id| Some(v + nominal(sources, *id)?.0))?;
-    if !host_volume.is_finite() || !cutter_volume.is_finite() {
+    // Finite sources can still sum past f64 (a 1e308 placement plus a 1e308 depth): an
+    // infinite bound is no expectation.
+    if !host_volume.is_finite() || !cutter_volume.is_finite()
+        || host_bbox.is_some_and(|b| b.iter().any(|v| !v.is_finite())) {
         return None;
     }
     // Parallel prisms integrate exactly; any other extrusion cutters go through section_net.
@@ -87,7 +90,7 @@ pub fn prism_result_volume(
         .instances
         .get(&host)?
         .first()?;
-    let basis = Basis::new(&prism::profile_frame(sources, first)?)?;
+    let basis = Basis::for_instance(sources, first)?;
     let hosts = prism::prisms(sources, host, &basis)?;
     let mut cuts = Vec::new();
     for id in cutters {

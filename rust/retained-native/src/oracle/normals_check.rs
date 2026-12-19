@@ -42,6 +42,33 @@ impl Surface {
         }
     }
     pub fn curved(&self) -> bool { !matches!(self, Self::Plane { .. }) }
+    /// Every coordinate is finite.
+    pub fn is_finite(&self) -> bool {
+        let values: Vec<f64> = match self {
+            Self::Plane { origin, normal } => origin.iter().chain(normal).copied().collect(),
+            Self::ArcWall { center, u, v, d, sign } => center.iter().chain(u).chain(v).chain(d).chain([sign]).copied().collect(),
+            Self::Disk { directrix, radius, sign } => {
+                let curve: Vec<f64> = match directrix {
+                    AnalyticCurveSegment::Line { start, end } => start.iter().chain(end).copied().collect(),
+                    AnalyticCurveSegment::Arc { center, normal, x_axis, radius, start_angle, sweep_angle } =>
+                        center.iter().chain(normal).chain(x_axis).chain([radius, start_angle, sweep_angle]).copied().collect(),
+                };
+                curve.into_iter().chain([*radius, *sign]).collect()
+            }
+        };
+        values.iter().all(|v| v.is_finite())
+    }
+    /// The same surface with `t` subtracted from its position, for sampling points that are
+    /// relative to `t`: incidence then does not depend on how far `t` is from the world origin.
+    fn shifted(&self, t: [f64; 3]) -> Self {
+        let mut s = self.clone();
+        match &mut s {
+            Self::Plane { origin: p, .. } | Self::ArcWall { center: p, .. }
+            | Self::Disk { directrix: AnalyticCurveSegment::Arc { center: p, .. }, .. } => *p = sub(*p, t),
+            Self::Disk { directrix: AnalyticCurveSegment::Line { start, end }, .. } => { *start = sub(*start, t); *end = sub(*end, t); }
+        }
+        s
+    }
     #[allow(dead_code)] // Source assembly is native-only; browser reads its source-only reference.
     pub(super) fn reversed(mut self, sign: f64) -> Self {
         match &mut self {
@@ -101,6 +128,12 @@ pub fn check_mesh(positions: &[f64], indices: &[u32], frame: &[f64;16], normals:
         return Err("normal mesh cardinality or frame".into());
     }
     let mut result = Check::default();
+    // Sample relative to the frame's translation, with each surface moved by the same amount:
+    // incidence is then decided at the mesh's own scale, not after rounding at world scale.
+    let translation = [frame[12],frame[13],frame[14]];
+    let shifted: Vec<Surface> = source.iter().map(|s| s.shifted(translation)).collect();
+    let incident = |s: &Surface, points: &[[f64;3]], tolerance: f64|
+        points.iter().all(|&p| s.sample(p).is_some_and(|(_,d)| d.is_finite() && d <= tolerance));
     for (t,triangle) in indices.chunks_exact(3).enumerate() {
         let mut local = [[0.;3];3];
         for (corner,&v) in triangle.iter().enumerate() {
@@ -108,24 +141,26 @@ pub fn check_mesh(positions: &[f64], indices: &[u32], frame: &[f64;16], normals:
             if p.iter().any(|v| !v.is_finite()) {return Err("nonfinite position".into());}
             local[corner].copy_from_slice(p);
         }
-        let points = local.map(|p| transform(frame,p));
+        let points = local.map(|p| vector(frame,p));
         let facet = facet(local,frame).ok_or("degenerate triangle")?;
         let sliver = is_sliver(local,frame);
         let centroid = add(points[0],scale(add(sub(points[1],points[0]),sub(points[2],points[0])),1./3.));
-        let surface_index = source.iter().position(|s| {
-            let incidence = if s.curved() {0.001001} else {1e-6};
-            points.iter().chain([&centroid]).all(|&p| s.sample(p).is_some_and(|(_,d)| d.is_finite() && d <= incidence))
+        let selected = shifted.iter().position(|s| {
+            incident(s,&[points[0],points[1],points[2],centroid],if s.curved() {0.001001} else {1e-6})
                 && s.sample(centroid).is_some_and(|(n,_)|
                     if s.curved() {angle(n,facet) <= 0.0873} else {dot(n,facet) > 0.})
         });
-        result.surface_indices.push(surface_index);
-        let surface = surface_index.map(|i| &source[i]);
-        let unattributed = surface.is_none() && !source.is_empty();
         // A sliver's own direction is noise, so the plane chosen by it proves nothing: on an
-        // edge it may be incident to several planes, and any of them is a true answer.
-        let candidates: Vec<&Surface> = if sliver && !surface.is_some_and(Surface::curved) {
-            source.iter().filter(|s| points.iter().all(|&p| s.sample(p).is_some_and(|(_,d)| d.is_finite() && d <= 1e-6))).collect()
+        // edge it may be incident to several planes, and any of them is a true answer. With
+        // no plane on the noise's side it is still incident to them, so it stays attributed.
+        let candidates: Vec<usize> = if sliver && !selected.is_some_and(|i| shifted[i].curved()) {
+            (0..shifted.len()).filter(|&i| incident(&shifted[i],&points,1e-6)).collect()
         } else { Vec::new() };
+        let surface_index = selected.or_else(|| candidates.iter().copied().find(|&i| !shifted[i].curved()))
+            .or_else(|| candidates.first().copied());
+        result.surface_indices.push(surface_index);
+        let surface = surface_index.map(|i| &shifted[i]);
+        let unattributed = surface.is_none() && !source.is_empty();
         for (c,&point) in points.iter().enumerate() {
             let offset = (t*3+c)*3;
             let normal = [normals[offset],normals[offset+1],normals[offset+2]];
@@ -135,7 +170,7 @@ pub fn check_mesh(positions: &[f64], indices: &[u32], frame: &[f64;16], normals:
             // No source surface is incident: the corner is unattributed, not a planar pass.
             if unattributed { result.unattributed += 1; continue; }
             let expected = surface.and_then(|s| s.sample(point)).map_or(facet,|(n,_)| n);
-            let error = candidates.iter().filter_map(|s| s.sample(point).map(|(n,_)| angle(n,normal)))
+            let error = candidates.iter().filter_map(|&i| shifted[i].sample(point).map(|(n,_)| angle(n,normal)))
                 .fold(angle(expected,normal),f64::min);
             if surface.is_some_and(Surface::curved) {
                 result.smoothed_curved += usize::from(angle(facet,normal) > 1e-9);

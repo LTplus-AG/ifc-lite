@@ -170,3 +170,87 @@ ENDSEC;END-ISO-10303-21;";
         assert!((a - b).abs() < 1e-12, "{actual:?}");
     }
 }
+
+// Review round 2 (#14127). Each case failed on the first round's head.
+
+#[test]
+fn issue_14048_a_georeferenced_sliver_cut_stays_inside_m3() {
+    // A 2.2 x 0.8 cut centred (1, 0.4001) through the full height leaves the wall's y 0..1e-4:
+    // 2 x 1e-4 x 3 = 6e-4 m3. 5,000 km north, composing each frame's translation at world
+    // magnitude before subtracting cost 3.9e-6 of it, past the 1e-6 M3 limit.
+    let profile = "#8010=IFCCARTESIANPOINT((1.,0.4001));\n#8011=IFCAXIS2PLACEMENT2D(#8010,$);\n#8012=IFCRECTANGLEPROFILEDEF(.AREA.,$,#8011,2.2,0.8);\n";
+    let mut moved = sources(&with(&format!("{profile}{}", opening(8100, "#8012", "0.,0.,0.", "0.,0.,1.", 3.))));
+    for instance in moved.extrusion_definitions.instances.values_mut().flatten() {
+        instance.world_from_source.as_mut().unwrap()[13] += 5_000_000.;
+    }
+    let hand = 2. * (0.4001 - 0.8 / 2.) * 3.;
+    let volume = openings::prism_result_volume(&moved, 22, &[8107]).expect("georeferenced parallel prisms");
+    assert!(((volume - hand) / hand).abs() <= 1e-9, "{volume} vs {hand}");
+}
+
+#[test]
+fn issue_14048_an_arc_without_a_frame_or_a_profile_without_loops_has_no_volume() {
+    // A zero x-axis, or a normal along it, spans no circle: its "column" integrated to an
+    // authoritative 0 m3 against nominal bounds of 0.27 pi.
+    for (normal, x_axis) in [([0., 0., 1.], [0.; 3]), ([1., 0., 0.], [1., 0., 0.])] {
+        let mut bad = column();
+        for boundary in &mut bad.extrusion_definitions.sources[0].source.profile.as_mut().unwrap().loops {
+            for segment in &mut boundary.segments {
+                if let AnalyticCurveSegment::Arc { normal: n, x_axis: x, .. } = segment { *n = normal; *x = x_axis; }
+            }
+        }
+        assert_eq!(openings::prism_result_volume(&bad, 22, &[]), None, "normal {normal:?}, x {x_axis:?}");
+        assert_eq!(openings::expected(&bad, 22, &[]).and_then(|e| e.result_volume), None, "normal {normal:?}, x {x_axis:?}");
+    }
+    let mut empty = column();
+    empty.extrusion_definitions.sources[0].source.profile.as_mut().unwrap().loops.clear();
+    assert_eq!(openings::prism_result_volume(&empty, 22, &[]), None);
+}
+
+#[test]
+fn issue_14048_overflowing_finite_sources_have_no_expectation() {
+    // A 1e308 placement plus a 1e308 depth: every input finite, the top at infinity.
+    let mut far = sources(WALL);
+    far.extrusion_definitions.sources[0].source.depth = Some(1e308);
+    for instance in far.extrusion_definitions.instances.values_mut().flatten() {
+        instance.world_from_source.as_mut().unwrap()[14] = 1e308;
+    }
+    assert!(openings::expected(&far, 22, &[]).is_none());
+}
+
+#[test]
+fn issue_14048_incidence_does_not_depend_on_the_frame_translation() {
+    let normals = [0., 0., 1.].repeat(3);
+    let mut frame = IDENTITY;
+    for (z, translation, attributed) in [(0.9999e-6, 0., true), (0.9999e-6, 5_000_000., true), (2e-6, 0., false), (2e-6, 1e20, false)] {
+        frame[14] = translation;
+        let positions = [0., 0., z, 1., 0., z, 0., 1., z];
+        let plane = [Surface::Plane { origin: [0., 0., translation], normal: [0., 0., 1.] }];
+        let check = check_mesh(&positions, &[0, 1, 2], &frame, &normals, &plane).unwrap();
+        assert_eq!(check.unattributed == 0, attributed, "z {z} at {translation}: {check:?}");
+    }
+}
+
+#[test]
+fn issue_14048_a_sliver_whose_noise_faces_no_plane_is_still_attributed() {
+    // The floor/wall edge sliver with its 1e-15 noise flipped: the facet faces +y, away from
+    // the wall and across the floor, so it selects neither, yet both are incident to it.
+    let positions = [0., 0., 0., 1., 0., 0., 0.5, 0., -1e-15];
+    let planes = [Surface::Plane { origin: [0.; 3], normal: [0., -1., 0.] }, Surface::Plane { origin: [0.; 3], normal: [0., 0., 1.] }];
+    let check = check_mesh(&positions, &[0, 1, 2], &IDENTITY, &[0., 0., 1.].repeat(3), &planes).unwrap();
+    assert_eq!((check.unattributed, check.planar, check.planar_radians), (0, 3, 0.), "{check:?}");
+    // An incident sliver still fails a normal that is neither plane's.
+    let check = check_mesh(&positions, &[0, 1, 2], &IDENTITY, &[1., 0., 0.].repeat(3), &planes).unwrap();
+    assert!(check.planar_radians > 1., "{check:?}");
+}
+
+#[test]
+fn issue_14048_an_empty_mesh_and_an_unreferenced_nan_vertex_are_checked_by_what_is_referenced() {
+    let plane = [Surface::Plane { origin: [0.; 3], normal: [0., 0., 1.] }];
+    let empty = check_mesh(&[], &[], &IDENTITY, &[], &plane).unwrap();
+    assert_eq!((empty.corners, empty.unattributed, empty.surface_indices.len()), (0, 0, 0));
+    let positions = [0., 0., 0., 1., 0., 0., 0., 1., 0., f64::NAN, 0., 0.];
+    let check = check_mesh(&positions, &[0, 1, 2], &IDENTITY, &[0., 0., 1.].repeat(3), &plane).unwrap();
+    assert_eq!((check.corners, check.planar, check.planar_radians), (3, 3, 0.));
+    assert!(check_mesh(&positions, &[0, 1, 3], &IDENTITY, &[0., 0., 1.].repeat(3), &plane).is_err(), "a referenced NaN vertex");
+}

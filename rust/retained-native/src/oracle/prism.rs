@@ -4,7 +4,12 @@ use super::{clipping::Edge, math::*};
 use ifc_lite_geometry::analytic::{AnalyticCurveSegment, AnalyticStatus, ProfileLoopKind};
 use ifc_lite_processing::{AnalyticQuantitySources, ExtrusionInstance};
 
+/// A host-relative orthonormal plane. `anchor` is a world point subtracted before any
+/// frame is composed, so georeferenced translations cancel exactly instead of rounding
+/// each composed profile translation at world magnitude first.
 pub(super) struct Basis {
+    anchor: [f64; 3],
+    /// Relative to `anchor`.
     origin: [f64; 3],
     x: [f64; 3],
     y: [f64; 3],
@@ -12,24 +17,48 @@ pub(super) struct Basis {
 }
 impl Basis {
     pub fn new(frame: &[f64; 16]) -> Option<Self> {
-        if frame.iter().any(|v| !v.is_finite()) {
+        Self::anchored(frame, [0.; 3])
+    }
+    /// The basis of one instance's profile plane, anchored at its own world translation.
+    pub(super) fn for_instance(sources: &AnalyticQuantitySources, i: &ExtrusionInstance) -> Option<Self> {
+        let world = i.world_from_source?;
+        let anchor = [world[12], world[13], world[14]];
+        Self::anchored(&profile_frame_at(sources, i, anchor)?, anchor)
+    }
+    fn anchored(frame: &[f64; 16], anchor: [f64; 3]) -> Option<Self> {
+        if frame.iter().chain(&anchor).any(|v| !v.is_finite()) {
             return None;
         }
         let x = unit(vector(frame, [1., 0., 0.]))?;
         let z = unit(cross(x, vector(frame, [0., 1., 0.])))?;
         Some(Self {
+            anchor,
             origin: transform(frame, [0.; 3]),
             x,
             y: cross(z, x),
             z,
         })
     }
-    pub(super) fn origin(&self) -> [f64; 3] { self.origin }
+    /// The absolute world origin.
+    pub(super) fn origin(&self) -> [f64; 3] { std::array::from_fn(|i| self.anchor[i] + self.origin[i]) }
     pub(super) fn vector(&self, p: [f64; 3]) -> [f64; 3] {
         [dot(p, self.x), dot(p, self.y), dot(p, self.z)]
     }
     pub(super) fn point(&self, p: [f64; 3]) -> [f64; 3] {
-        self.vector(sub(p, self.origin))
+        self.vector(sub(sub(p, self.anchor), self.origin))
+    }
+}
+/// A segment whose analytic frame is usable: [`AnalyticCurveSegment::endpoint_frame`]
+/// (finite, a positive radius, a finite end angle, defined end tangents), and for an arc a
+/// unit normal and x-axis at right angles. A zero or parallel axis spans no circle, so its
+/// "arc" has no area and no wall, which would otherwise read as an authoritative zero.
+pub(super) fn sweepable(segment: &AnalyticCurveSegment) -> bool {
+    let Some(frame) = segment.endpoint_frame() else { return false };
+    frame.start_tangent.is_some() && frame.end_tangent.is_some() && match segment {
+        AnalyticCurveSegment::Line { .. } => true,
+        AnalyticCurveSegment::Arc { normal, x_axis, sweep_angle, .. } => (dot(*normal, *normal) - 1.).abs() <= 1e-9
+            && (dot(*x_axis, *x_axis) - 1.).abs() <= 1e-9 && dot(*normal, *x_axis).abs() <= 1e-9
+            && *sweep_angle != 0.,
     }
 }
 #[derive(Clone)]
@@ -44,18 +73,18 @@ pub(super) fn profile_frame(
     sources: &AnalyticQuantitySources,
     i: &ExtrusionInstance,
 ) -> Option<[f64; 16]> {
-    let s = &sources
-        .extrusion_definitions
-        .sources
-        .iter()
-        .find(|s| s.key == i.source)?
-        .source;
+    profile_frame_at(sources, i, [0.; 3])
+}
+/// [`profile_frame`] with `anchor` subtracted from the world translation before composing.
+fn profile_frame_at(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, anchor: [f64; 3]) -> Option<[f64; 16]> {
+    let s = &sources.extrusion_definitions.sources.iter().find(|s| s.key == i.source)?.source;
     let p = s.profile.as_ref()?;
+    let mut world = i.world_from_source?;
+    for k in 0..3 {
+        world[12 + k] -= anchor[k];
+    }
     Some(multiply(
-        &multiply(
-            &i.world_from_source?,
-            s.position_matrix.as_ref().unwrap_or(&IDENTITY),
-        ),
+        &multiply(&world, s.position_matrix.as_ref().unwrap_or(&IDENTITY)),
         p.profile_position.as_ref().unwrap_or(&IDENTITY),
     ))
 }
@@ -81,7 +110,10 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
         .find(|s| s.key == i.source)?
         .source;
     let profile = source.profile.as_ref()?;
-    let frame = profile_frame(sources, i)?;
+    if profile.loops.is_empty() {
+        return None;
+    }
+    let frame = profile_frame_at(sources, i, basis.anchor)?;
     let solid = multiply(
         &i.world_from_source?,
         source.position_matrix.as_ref().unwrap_or(&IDENTITY),
@@ -96,9 +128,9 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
     {
         return None;
     }
-    // Host-relative without a round trip through absolute world coordinates: the two
-    // frames' translations cancel first, so a georeferenced profile keeps its f64 detail.
-    let offset = sub(transform(&frame, [0.; 3]), basis.origin());
+    // Host-relative without a round trip through absolute world coordinates: both frames
+    // were composed relative to the basis anchor, so a georeferenced profile keeps its detail.
+    let offset = sub(transform(&frame, [0.; 3]), basis.origin);
     let point = |p: [f64; 3]| {
         let relative = vector(&frame, p);
         basis.vector(std::array::from_fn(|k| relative[k] + offset[k]))
@@ -127,13 +159,7 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
                     start_angle,
                     sweep_angle,
                 } => {
-                    if !start_angle.is_finite()
-                        || !sweep_angle.is_finite()
-                        || sweep_angle == 0.
-                        || sweep_angle.abs() > std::f64::consts::TAU + 1e-12
-                        || !radius.is_finite()
-                        || radius <= 0.
-                    {
+                    if !sweepable(segment) || sweep_angle.abs() > std::f64::consts::TAU + 1e-12 {
                         return None;
                     }
                     let c = point(center);
@@ -153,10 +179,15 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
             };
             edges.push(edge);
         }
-        if edges.is_empty() || edges.len() > 4096 {
+        // A loop that bounds no area is no profile: never an authoritative zero volume.
+        let area: f64 = edges.iter().map(Edge::integral).sum();
+        if edges.is_empty() || edges.len() > 4096 || !area.is_finite() || area == 0. {
             return None;
         }
         loops.push((boundary.kind == ProfileLoopKind::Outer, edges));
+    }
+    if !(z + d[2]).is_finite() {
+        return None;
     }
     Some(Prism {
         loops,

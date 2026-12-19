@@ -54,3 +54,29 @@ fn issue_14048_a_disk_needs_a_radius_and_a_sweeping_directrix() {
         assert!(disk(std::slice::from_ref(&segment), radius, inner).is_none(), "{segment:?} r={radius} inner={inner:?}");
     }
 }
+
+/// Review round 2 (#14127): `start_angle + sweep_angle` past f64 once gave a NaN end cap,
+/// and a zero or parallel x-axis a zero cap normal. The canonical endpoint frame refuses both.
+#[test]
+fn issue_14048_a_disk_end_cap_needs_a_finite_frame() {
+    let arc = |normal, x_axis, start_angle, sweep_angle| AnalyticCurveSegment::Arc {
+        center: [0.; 3], normal, x_axis, radius: 2., start_angle, sweep_angle };
+    let z = [0., 0., 1.];
+    assert!(disk(&[arc(z, [1., 0., 0.], 0., 1.)], 0.1, None).is_some());
+    for (segment, case) in [(arc(z, [1., 0., 0.], f64::MAX, f64::MAX), "overflowing end angle"),
+        (arc(z, [0.; 3], 0., 1.), "zero x-axis"), (arc(z, z, 0., 1.), "x-axis along the normal")] {
+        assert!(disk(&[segment], 0.1, None).is_none(), "{case}");
+    }
+}
+
+/// Review round 2 (#14127): finite inputs can overflow; a 1e308 placement plus a 1e308 depth
+/// put the end cap at infinity.
+#[test]
+fn issue_14048_an_overflowing_extrusion_has_no_normals() {
+    let mut deep = source(WALL);
+    deep.depth = Some(1e308);
+    let mut far = IDENTITY;
+    far[14] = 1e308;
+    assert!(extrusion(&deep, &IDENTITY).is_some(), "1e308 deep at the origin is finite");
+    assert!(extrusion(&deep, &far).is_none());
+}

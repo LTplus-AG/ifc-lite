@@ -769,6 +769,7 @@ test('#14190 a failed save stays visible and keeps the edit in a reopened panel'
     hold();
     const workers: { onerror?: (event: { message: string }) => void }[] = [];
     Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+      onerror?: (event: { message: string }) => void;
       constructor() { workers.push(this); }
       postMessage() {}
       terminate() {}

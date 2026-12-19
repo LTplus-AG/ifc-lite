@@ -148,8 +148,8 @@ pub struct SpecularMaterial {
 }
 
 impl SpecularMaterial {
-    fn is_empty(&self) -> bool {
-        self.metallic.is_none() && self.roughness.is_none()
+    pub(super) fn has_finish(&self) -> bool {
+        self.metallic.is_some() || self.roughness.is_some()
     }
 }
 
@@ -282,7 +282,7 @@ fn rendering_specular_material(
             .filter(|(is_roughness, _)| *is_roughness)
             .map(|(_, value)| value.clamp(0.0, 1.0));
         let material = SpecularMaterial { metallic, roughness };
-        return (!material.is_empty()).then_some(material);
+        return material.has_finish().then_some(material);
     }
 
     let reflectance_is_metal = method.is_some_and(reflectance_method_is_metal);
@@ -314,7 +314,7 @@ fn rendering_specular_material(
         metallic,
         roughness: highlight_roughness.or(factor_roughness),
     };
-    (!material.is_empty()).then_some(material)
+    material.has_finish().then_some(material)
 }
 
 /// Extract the metallic/roughness pair from an `IfcSurfaceStyle`'s first

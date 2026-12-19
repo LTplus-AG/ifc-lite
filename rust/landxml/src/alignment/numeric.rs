@@ -138,9 +138,12 @@ fn station_mapping(
             ));
         }
         // Absolute 1e-9 is below one ULP for stations >= ~1e7, so the
-        // boundary test must scale with the station magnitude.
+        // boundary test must scale with the station magnitude. One signed
+        // delta: two separately rounded comparisons could both fail and put
+        // a point just before the boundary on the ahead axis.
         let tolerance = station_tolerance(internal, equation.sta_internal);
-        if internal < equation.sta_internal - tolerance {
+        let delta = internal - equation.sta_internal;
+        if delta < -tolerance {
             let value = displayed + direction * (internal - previous_internal);
             return Ok(LandXmlStationMapping {
                 geometric_distance: internal - sta_start,
@@ -149,7 +152,7 @@ fn station_mapping(
                 is_equation_boundary: false,
             });
         }
-        if (internal - equation.sta_internal).abs() <= tolerance {
+        if delta <= tolerance {
             return Ok(LandXmlStationMapping {
                 geometric_distance: internal - sta_start,
                 displayed_back: equation
@@ -179,7 +182,7 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
         if !equation.sta_internal.is_finite()
             || !equation.sta_ahead.is_finite()
             || equation.sta_back.is_some_and(|value| !value.is_finite())
-            || equation.sta_internal > end + station_tolerance(end, equation.sta_internal)
+            || equation.sta_internal - end > station_tolerance(end, equation.sta_internal)
             || out_of_order(index, equation, previous)
         {
             return Err(diagnostic(
@@ -194,8 +197,11 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
             direction * (equation.sta_internal - previous),
             "station equation derived station overflows",
         )?;
+        // expected_back inherits the rounding of the internal stations it
+        // was derived from, which can dwarf the label's own magnitude.
+        let derived = station_tolerance(equation.sta_internal, previous);
         if equation.sta_back.is_some_and(|back| {
-            (back - expected_back).abs() > station_tolerance(back, expected_back)
+            (back - expected_back).abs() > station_tolerance(back, expected_back).max(derived)
         }) {
             return Err(diagnostic(
                 &equation.source_id,
@@ -232,10 +238,13 @@ fn finite_add(
 /// increasing" means at every station magnitude.
 fn out_of_order(index: usize, equation: &LandXmlStationEquation, previous: f64) -> bool {
     let tolerance = station_tolerance(previous, equation.sta_internal);
+    let gap = equation.sta_internal - previous;
     if index == 0 {
-        equation.sta_internal < previous - tolerance
+        gap < -tolerance
     } else {
-        equation.sta_internal <= previous + tolerance
+        // Each boundary owns a +/- tolerance window; overlapping windows
+        // would put one internal station on both equations.
+        gap <= 2.0 * tolerance
     }
 }
 fn station_tolerance(left: f64, right: f64) -> f64 {

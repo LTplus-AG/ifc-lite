@@ -47,18 +47,22 @@ impl LandXmlAlignment {
         }
         let end = self.sta_start + self.length;
         let mut out: Vec<f64> = Vec::new();
+        let mut last_error = 0.0;
         let (mut lower, mut display_start, mut direction) = (self.sta_start, self.sta_start, 1.0);
         // One internal-station span per equation plus the trailing span.
         let uppers = self.station_equations.iter().map(Some).chain([None]);
         for equation in uppers {
             let upper = equation.map_or(end, |equation| equation.sta_internal);
-            // Station arithmetic carries ULP-scale error (1.5e-8 at 1e8) from
-            // both the internal span and the displayed label, so an absolute
-            // 1e-9 would open false gaps and split duplicates.
-            let tolerance =
-                station_tolerance(lower, upper).max(station_tolerance(station, display_start));
             let candidate = lower + (station - display_start) / direction;
-            if candidate >= lower - tolerance && candidate <= upper + tolerance {
+            // Station arithmetic carries ULP-scale error (1.5e-8 at 1e8), so
+            // an absolute 1e-9 opens false gaps. Each endpoint test scales
+            // only with what rounds into it (the label inputs, the candidate
+            // and that endpoint): scaling by the whole span would let a far
+            // endpoint (1e9) widen the test at a near one (10).
+            let label = station_tolerance(station, display_start);
+            let below = label.max(station_tolerance(candidate, lower));
+            let above = label.max(station_tolerance(candidate, upper));
+            if candidate - lower >= -below && candidate - upper <= above {
                 // The label tolerance can exceed the internal span's, so keep
                 // the hit inside its own span: a label just short of staAhead
                 // is the boundary, not a point before it. `max`/`min`, not
@@ -70,13 +74,17 @@ impl LandXmlAlignment {
                     None => candidate.max(lower),
                 };
                 let distance = (candidate - self.sta_start).clamp(0.0, self.length);
-                // True duplicate labels closer than ~1e-12 x the label collapse
+                // Two hits of one boundary each carry their own rounding, so
+                // they merge within the sum of both errors. True duplicate
+                // labels closer than ~1e-12 x the label therefore collapse
                 // into one match, the same slack staBack validation accepts.
+                let error = label.max(station_tolerance(candidate, self.sta_start));
                 if out
                     .last()
-                    .is_none_or(|previous| (distance - *previous).abs() > tolerance)
+                    .is_none_or(|previous| (distance - *previous).abs() > last_error + error)
                 {
                     out.push(distance);
+                    last_error = error;
                     if max_matches.is_some_and(|maximum| out.len() > maximum) {
                         return Err(diagnostic(
                             &self.source_id,

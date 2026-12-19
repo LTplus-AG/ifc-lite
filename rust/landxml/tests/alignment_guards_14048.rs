@@ -114,22 +114,120 @@ fn issue_14048_inverse_lookup_has_no_false_gap_at_large_station_magnitudes() {
     assert_eq!(probe.geometric_distance, 100.3);
 }
 
+fn two_equations(first: (f64, f64), second: (f64, f64)) -> LandXmlAlignment {
+    let mut alignment = line_alignment(1e9, 100.0, equation(first.0, first.1));
+    let mut second = equation(second.0, second.1);
+    second.source_id = id("eq:2");
+    alignment.station_equations.push(second);
+    alignment
+}
+
 #[test]
-fn issue_14048_scaled_window_tolerance_does_not_split_one_label_into_two() {
-    // staBack sits 5e-4 off the derived axis, which validation accepts at 1e9
-    // (scaled tolerance 1e-3). The label then lies within tolerance of both
-    // spans, and those two hits must dedupe to one match, not LXMLA205.
-    let label = 1e9 + 50.0 + 5e-4;
-    let mut alignment = line_alignment(1e9, 100.0, equation(1e9 + 50.0, label));
-    alignment.station_equations[0].sta_back = Some(label);
+fn issue_14048_one_boundary_hit_from_two_spans_is_one_match() {
+    // `(1e9 + 10.3) + 40.4` rounds 1.2e-7 below `1e9 + 50.7`, so the continuous
+    // label 40.4 is hit from both spans at points that differ only by
+    // rounding; an absolute 1e-9 dedupe reported them as a duplicate label.
+    let alignment = two_equations((1e9 + 10.3, 0.0), (1e9 + 50.7, 40.4));
     let distances = alignment
-        .distances_for_station(label)
+        .distances_for_station(40.4)
         .expect("inverse lookup");
     assert_eq!(distances.len(), 1, "{distances:?}");
-    assert!((distances[0] - 50.0).abs() < 1e-3);
+    assert!((distances[0] - 50.7).abs() < 1e-6);
     alignment
-        .probe_at_station(label, 0.0)
+        .probe_at_station(40.4, 0.0)
         .expect("one label, one probe");
+}
+
+#[test]
+fn issue_14048_staback_tolerance_scales_with_the_internal_stations() {
+    // The derived back station inherits 1e9-scale rounding (~1e-7) even
+    // though the label itself is only 40.4.
+    let mut alignment = two_equations((1e9 + 10.3, 0.0), (1e9 + 50.7, 40.4));
+    alignment.station_equations[1].sta_back = Some(40.4);
+    let mapping = alignment
+        .station_at_distance(50.7)
+        .expect("authored staBack is consistent");
+    assert!(mapping.is_equation_boundary, "{mapping:?}");
+    assert_eq!(mapping.displayed_back, 40.4);
+}
+
+#[test]
+fn issue_14048_far_span_endpoint_does_not_merge_near_duplicates() {
+    // Astra repro A: the 1e9 end must not widen the dedupe at the 10 boundary;
+    // 9.99975 is displayed twice, 5e-4 apart.
+    let alignment = line_alignment(0.0, 1e9, equation(10.0, 9.9995));
+    let distances = alignment
+        .distances_for_station(9.99975)
+        .expect("inverse lookup");
+    assert_eq!(distances.len(), 2, "{distances:?}");
+    assert!((distances[0] - 9.99975).abs() < 1e-9);
+    assert!((distances[1] - 10.00025).abs() < 1e-9);
+}
+
+#[test]
+fn issue_14048_far_span_endpoint_does_not_hide_a_gap() {
+    // Astra repro B: labels 10..20 are a gap; 19.9995 must not resolve.
+    let alignment = line_alignment(0.0, 1e9, equation(10.0, 20.0));
+    assert!(alignment
+        .distances_for_station(19.9995)
+        .expect("inverse lookup")
+        .is_empty());
+    assert_eq!(
+        alignment
+            .probe_at_station(19.9995, 0.0)
+            .expect_err("gap")
+            .code,
+        "LXMLA204"
+    );
+}
+
+#[test]
+fn issue_14048_point_just_before_an_equation_stays_on_the_back_axis() {
+    // Astra repro: separately rounded `<` and `abs() <=` tests both failed at
+    // distance 49.9999, mapping it onto the 500 ahead axis.
+    let alignment = line_alignment(1e8, 100.0, equation(100_000_050.0, 500.0));
+    let mapping = alignment
+        .station_at_distance(49.9999)
+        .expect("station mapping");
+    assert_eq!(mapping.displayed_back, mapping.displayed_ahead);
+    assert!(
+        (mapping.displayed_ahead - 100_000_049.9999).abs() < 1e-6,
+        "{mapping:?}"
+    );
+}
+
+#[test]
+fn issue_14048_equations_with_overlapping_windows_are_refused() {
+    // 0.0015 apart at 1e9 clears a single 1e-3 tolerance, but the two
+    // +/- 1e-3 boundary windows overlap: the midpoint would sit on both.
+    let alignment = two_equations((1e9 + 10.0, 500.0), (1e9 + 10.0015, 600.0));
+    assert_eq!(
+        alignment
+            .station_at_distance(10.00075)
+            .expect_err("overlapping equation windows")
+            .code,
+        "LXMLA207"
+    );
+}
+
+#[test]
+fn issue_14048_inner_span_hit_stays_inside_its_span_for_large_labels() {
+    // A label 5e-4 past the 25..50 span's end (within the 1e9 label
+    // tolerance) is that span's end boundary, not a point beyond it.
+    let mut alignment = line_alignment(0.0, 100.0, equation(25.0, 1e9));
+    let mut second = equation(50.0, 2e9);
+    second.source_id = id("eq:2");
+    alignment.station_equations.push(second);
+    assert_eq!(
+        alignment
+            .distances_for_station(1e9 + 25.0005)
+            .expect("inverse lookup"),
+        vec![50.0]
+    );
+    assert_eq!(
+        alignment.distances_for_station(0.0).expect("start label"),
+        vec![0.0]
+    );
 }
 
 #[test]

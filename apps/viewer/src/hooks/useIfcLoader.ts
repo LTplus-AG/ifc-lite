@@ -103,6 +103,7 @@ import {
 } from './ingest/geometryHandleDisposal.js';
 import { inspectGaussianAdmission } from './ingest/gaussianAdmission.js';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
+import { pointCloudRenderer } from './ingest/pointCloudRenderer.js';
 import { detectPointCloudFormat } from './ingest/pointCloudFormat.js';
 import { bindPointCloudIdentity } from './ingest/pointCloudIdentity.js';
 import { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad, settlePointCloudLoadFailure } from './ingest/pointCloudSpatialLoad.js';
@@ -855,42 +856,10 @@ export function useIfcLoader() {
       // LAS / LAZ point clouds: stream chunks straight to the renderer.
       // No on-disk cache, no server upload — the data goes worker → GPU.
       if (format === 'las' || format === 'laz' || format === 'ply' || format === 'pcd' || format === 'e57' || format === 'pts' || format === 'xyz') {
-        const renderer = getGlobalRenderer();
-        if (!renderer) {
-          showLoadError('Renderer not initialised — try again after the viewer mounts.', 'renderer_not_ready');
-          updateModel(modelId, { loadState: 'error', loadError: 'renderer-missing' });
-          settleLoadUi();
-          return;
-        }
-        // A point cloud dropped before IFC still waits for async WebGPU initialization.
-        //
-        // The wait REJECTS for two reasons, and they read differently to a
-        // user. `RendererDestroyedError`: the viewport unmounted underneath it
-        // — `Viewport` builds a new Renderer per mount, so the instance
-        // captured above is gone for good and no readiness will ever be
-        // published on it (a layout swap, or a StrictMode remount in dev).
-        // `RendererDeviceLostError`: the GPU device died mid-drop, which the
-        // device-loss toast already reports; the drop still has to stop, since
-        // nothing can be streamed into a dead device. Neither is a
-        // decode/stream failure, so both are handled here rather than by the
-        // outer catch — which would file them as load errors and capture an
-        // exception for something that is not one.
-        try {
-          await renderer.whenReady();
-        } catch (err) {
-          console.warn('[useIfc] renderer was not usable while waiting for readiness:', err);
-          if (isStale()) return;
-          const deviceLost = err instanceof Error && err.name === 'RendererDeviceLostError';
-          showLoadError(deviceLost
-            ? 'The graphics device was lost during the load — reload the page and drop the point cloud again.'
-            : 'Viewer was reinitialised during the load — drop the point cloud again.', deviceLost ? 'renderer_device_lost' : 'renderer_destroyed');
-          updateModel(modelId, {
-            loadState: 'error',
-            loadError: deviceLost ? 'renderer-device-lost' : 'renderer-destroyed',
-          });
-          settleLoadUi();
-          return;
-        }
+        const renderer = await pointCloudRenderer({
+          isStale, showLoadError, settleLoadUi, updateModelError: loadError => updateModel(modelId, { loadState: 'error', loadError }),
+        });
+        if (!renderer) return;
         setProgress({ phase: `Streaming ${format.toUpperCase()}`, percent: 5 });
         const blob = file;
         const incCount = useViewerStore.getState().incrementPointCloudAssetCount;

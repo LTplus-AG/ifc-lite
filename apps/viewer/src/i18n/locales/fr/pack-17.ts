@@ -279,6 +279,8 @@ export const pack17Fr = {
   "gaussianCapture.error.rendererUnavailable": "Le moteur de rendu ne peut pas accepter de captures gaussiennes actuellement ; la capture n’a pas été décodée.",
   "gaussianCapture.error.loadFailed": "Impossible de charger la capture gaussienne : {reason}",
   "gaussianCapture.error.webgpu": "Les captures gaussiennes nécessitent la vue 3D WebGPU, indisponible ici. La capture n’a pas été décodée.",
+  "pointCloudLoad.error.rendererUnavailable": "La vue 3D WebGPU n’a pas pu démarrer ; ce nuage de points n’a donc pas pu être chargé.",
+  "pointCloudLoad.error.webgpu": "Les nuages de points nécessitent la vue 3D WebGPU, qui n’est pas disponible dans ce navigateur.",
   "gaussianCapture.export.notice": {"one": "{formatted} capture gaussienne chargée. Les données des captures ne sont pas incluses dans cet export. Utilisez « Télécharger le fichier positionné » pour le PLY gaussien. Les captures BCF peuvent montrer les captures gaussiennes visibles.", "other": "{formatted} captures gaussiennes chargées. Les données des captures ne sont pas incluses dans cet export. Utilisez « Télécharger le fichier positionné » pour le PLY gaussien. Les captures BCF peuvent montrer les captures gaussiennes visibles.", "many": "{formatted} captures gaussiennes chargées. Les données des captures ne sont pas incluses dans cet export. Utilisez « Télécharger le fichier positionné » pour le PLY gaussien. Les captures BCF peuvent montrer les captures gaussiennes visibles."},
   "gaussianCapture.row.summary": {"one":"{formatted} splat · non étalonnée","other":"{formatted} splats · non étalonnée","many":"{formatted} splats · non étalonnée"},
   "gaussianCapture.row.inspect": "Afficher les détails de la capture",

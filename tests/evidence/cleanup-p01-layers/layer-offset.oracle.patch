@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/material_layer_index/buildup.rs b/rust/geometry/src/material_layer_index/buildup.rs
+--- a/rust/geometry/src/material_layer_index/buildup.rs
++++ b/rust/geometry/src/material_layer_index/buildup.rs
+@@ -59,3 +59,3 @@
+     let offset = usage
+-        .real_at(IfcMaterialLayerSetUsage::REFERENCE_EXTENT)
++        .real_at(IfcMaterialLayerSetUsage::OFFSET_FROM_REFERENCE_LINE)
+         .unwrap_or(0.0);

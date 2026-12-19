@@ -55,15 +55,17 @@ pub(crate) fn signed_sweep(start: f64, end: f64, rotation: LandXmlRotation) -> f
     }
 }
 
-/// `delta` reduced into `[0, τ)`. `rem_euclid` rounds a tiny negative delta
-/// up to exactly `τ`, outside its own documented range; that is a sweep of
-/// just under a full turn, so it maps to the largest value below `τ`.
+/// `delta` reduced into `[0, τ)`, always `+0.0` rather than `-0.0` so the
+/// caller's sign alone sets the direction (`evaluate_curve` takes its
+/// `signum`). `rem_euclid` rounds a tiny negative delta up to exactly `τ`,
+/// outside its own documented range; that is a sweep of just under a full
+/// turn, so it maps to the largest value below `τ`. NaN stays NaN.
 fn sweep_magnitude(delta: f64) -> f64 {
-    let reduced = delta.rem_euclid(std::f64::consts::TAU);
-    if reduced < std::f64::consts::TAU {
-        reduced
-    } else {
+    let reduced = delta.rem_euclid(std::f64::consts::TAU) + 0.0;
+    if reduced >= std::f64::consts::TAU {
         std::f64::consts::TAU.next_down()
+    } else {
+        reduced
     }
 }
 
@@ -105,6 +107,20 @@ mod tests {
             signed_sweep(end, start, LandXmlRotation::CounterClockwise),
             1e-20
         );
+    }
+
+    /// #14048: a zero sweep keeps the rotation's sign even from signed-zero
+    /// angles, and a NaN angle is not turned into a near-full sweep.
+    #[test]
+    fn signed_sweep_zero_keeps_rotation_sign_and_nan_propagates() {
+        for (start, end) in [(-0.0, 0.0), (0.0, -0.0), (0.0, 0.0), (-0.0, -0.0)] {
+            let ccw = signed_sweep(start, end, LandXmlRotation::CounterClockwise);
+            let cw = signed_sweep(start, end, LandXmlRotation::Clockwise);
+            assert!(ccw == 0.0 && ccw.is_sign_positive(), "{start} {end}");
+            assert!(cw == 0.0 && cw.is_sign_negative(), "{start} {end}");
+        }
+        assert!(signed_sweep(f64::NAN, 1.0, LandXmlRotation::CounterClockwise).is_nan());
+        assert!(signed_sweep(1.0, f64::NAN, LandXmlRotation::Clockwise).is_nan());
     }
 
     /// #14048: a short clockwise sweep is the exact difference, not

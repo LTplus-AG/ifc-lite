@@ -3,11 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! #14048 (packet B199): TIN source parser and profile semantics. Each test
-//! names the behaviour it pins; every one failed before its fix.
+//! names the behaviour it pins. The `..._still_parse` tests are guards that
+//! pass with or without the fix; every other test failed before its fix.
 
 use ifc_lite_landxml::{
+    parse_landxml_pipe_networks_with_cancel, parse_landxml_plan_with_cancel,
     parse_landxml_tin_with_cancel, LandXmlDiagnosticCode, LandXmlError, LandXmlLimits,
-    LandXmlSurfaceKind, LandXmlTinDocument, LANDXML_12_NAMESPACE,
+    LandXmlPlanLimits, LandXmlRenderState, LandXmlSurfaceKind, LandXmlTinDocument,
+    LANDXML_12_NAMESPACE,
 };
 
 fn parse(xml: &str) -> Result<LandXmlTinDocument, LandXmlError> {
@@ -49,16 +52,58 @@ fn overlay_kind_reads_the_elements_own_subtype_attribute() -> Result<(), LandXml
     Ok(())
 }
 
-/// A second `Definition` used to overwrite the first's `surfType` and
-/// attributes while keeping its points and faces, so a rendered TIN came out
-/// as a preserved GRID described by the wrong properties.
+/// The schema lets a `Surface` repeat `Definition` (`maxOccurs="3"` on its
+/// choice). A later one used to retype the surface and replace the first's
+/// properties while the geometry stayed, so `TIN` then `GRID` turned a
+/// rendered TIN into a preserved GRID described by the second's attributes.
+/// Now only that surface is degraded: typed `Other`, not rendered, the first
+/// definition's properties kept, a warning naming the count. The rest of the
+/// document still loads.
 #[test]
-fn a_second_definition_in_one_surface_is_refused() {
-    let error = refusal(&surface_document(&format!(
-        r#"<Surface name="s"><Definition surfType="TIN" area="1">{TIN_POINTS}</Definition><Definition surfType="GRID" area="2"/></Surface>"#
-    )));
-    assert_eq!(error.code, LandXmlDiagnosticCode::InvalidSemantic);
-    assert!(error.message.contains("more than one Definition"), "{}", error.message);
+fn a_surface_with_several_definitions_degrades_alone() -> Result<(), LandXmlError> {
+    let grid = r#"<Definition surfType="GRID" area="2"/>"#;
+    let tin = |area: u8, first_id: u8| {
+        let (a, b, c) = (first_id, first_id + 1, first_id + 2);
+        format!(
+            r#"<Definition surfType="TIN" area="{area}"><Pnts><P id="{a}">0 0 0</P><P id="{b}">0 1 0</P><P id="{c}">1 0 0</P></Pnts><Faces><F>{a} {b} {c}</F></Faces></Definition>"#
+        )
+    };
+    let cases = [
+        ("grid then TIN", format!("{grid}{}", tin(1, 1)), 3, "2"),
+        ("TIN then TIN", format!("{}{}", tin(1, 1), tin(3, 4)), 6, "1"),
+        ("TIN then grid", format!("{}{grid}", tin(1, 1)), 3, "1"),
+    ];
+    for (label, definitions, points, first_area) in cases {
+        let parsed = parse(&format!(
+            r#"<LandXML xmlns="{LANDXML_12_NAMESPACE}" version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces><Surface name="before"><Definition surfType="TIN">{TIN_POINTS}</Definition></Surface><Surface name="ambiguous">{definitions}</Surface><Surface name="after"><Definition surfType="TIN">{TIN_POINTS}</Definition></Surface></Surfaces><Alignments><Alignment name="A" length="300" staStart="100"><CoordGeom/></Alignment></Alignments></LandXML>"#
+        ))?;
+        let [before, ambiguous, after] = parsed.surfaces.as_slice() else {
+            panic!("{label}: expected three surfaces, got {}", parsed.surfaces.len());
+        };
+        for neighbour in [before, after] {
+            assert_eq!(neighbour.kind, LandXmlSurfaceKind::Tin, "{label}");
+            assert_eq!(neighbour.render_state, LandXmlRenderState::Rendered, "{label}");
+        }
+        assert_eq!(parsed.alignments.len(), 1, "{label}");
+        assert_eq!(ambiguous.kind, LandXmlSurfaceKind::Other, "{label}");
+        assert_eq!(ambiguous.render_state, LandXmlRenderState::Unsupported, "{label}");
+        assert_eq!(ambiguous.points.len(), points, "{label}: TIN source points are kept");
+        assert_eq!(
+            ambiguous.definition_properties.get("area").map(String::as_str),
+            Some(first_area),
+            "{label}: the first Definition's properties are kept"
+        );
+        assert!(
+            parsed
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("\"ambiguous\" has 2 Definition elements")),
+            "{label}: {:?}",
+            parsed.warnings
+        );
+        assert!(parsed.capabilities.renderable_tin, "{label}");
+    }
+    Ok(())
 }
 
 /// One `Definition` per surface, across surfaces, is still the normal case.
@@ -68,6 +113,7 @@ fn one_definition_per_surface_still_parses() -> Result<(), LandXmlError> {
         r#"<Surface name="a"><Definition surfType="TIN">{TIN_POINTS}</Definition></Surface><Surface name="b"><Definition surfType="GRID"/></Surface>"#
     )))?;
     assert_eq!(parsed.surfaces[0].kind, LandXmlSurfaceKind::Tin);
+    assert_eq!(parsed.surfaces[0].render_state, LandXmlRenderState::Rendered);
     assert_eq!(parsed.surfaces[1].kind, LandXmlSurfaceKind::Grid);
     Ok(())
 }
@@ -87,6 +133,33 @@ fn retained_properties_keep_attributes_that_only_start_with_xmlns() -> Result<()
         Some("3")
     );
     Ok(())
+}
+
+/// The pipe family used the same `starts_with("xmlns")` filter.
+#[test]
+fn pipe_properties_keep_attributes_that_only_start_with_xmlns() {
+    let xml = format!(
+        r#"<LandXML xmlns="{LANDXML_12_NAMESPACE}" version="1.2"><Units><Metric linearUnit="meter"/></Units><PipeNetworks><PipeNetwork name="n" pipeNetType="storm" xmlnsTag="kept" xmlns:r="urn:r"><Structs><Struct name="A"><Center>0 0 0</Center><CircStruct diameter="1"/></Struct><Struct name="B"><Center>0 1 0</Center><CircStruct diameter="1"/></Struct></Structs><Pipes><Pipe name="P" refStart="A" refEnd="B"><CircPipe diameter="1"/></Pipe></Pipes></PipeNetwork></PipeNetworks></LandXML>"#
+    );
+    let document =
+        parse_landxml_pipe_networks_with_cancel(xml.as_bytes(), &LandXmlLimits::default(), None)
+            .expect("pipes");
+    let json = serde_json::to_string(&document).expect("json");
+    assert!(json.contains(r#""xmlnsTag":"kept""#), "{json}");
+    assert!(!json.contains("xmlns:"), "{json}");
+}
+
+/// The plan family used the same `starts_with("xmlns")` filter.
+#[test]
+fn plan_properties_keep_attributes_that_only_start_with_xmlns() {
+    let xml = format!(
+        r#"<LandXML xmlns="{LANDXML_12_NAMESPACE}" version="1.2"><Units><Metric linearUnit="meter"/></Units><PlanFeatures><PlanFeature name="f" xmlnsTag="kept" xmlns:v="urn:v"/></PlanFeatures></LandXML>"#
+    );
+    let parsed = parse_landxml_plan_with_cancel(xml.as_bytes(), &LandXmlPlanLimits::default(), None)
+        .expect("plan");
+    let properties = &parsed.plan_features[0].properties;
+    assert_eq!(properties.get("xmlnsTag").map(String::as_str), Some("kept"));
+    assert!(!properties.contains_key("xmlns:v"));
 }
 
 /// A sampled `CrossSectSurf` is identified by its name. A blank one used to

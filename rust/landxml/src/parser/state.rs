@@ -200,8 +200,11 @@ pub(crate) struct SurfaceBuilder {
     pub(crate) contours: Vec<LandXmlPolyline>,
     pub(crate) properties: crate::LandXmlProperties,
     pub(crate) definition_properties: crate::LandXmlProperties,
-    /// Whether this surface's one `Definition` has opened.
-    pub(crate) has_definition: bool,
+    /// `Definition` elements opened so far; more than one leaves the
+    /// surface unrendered (see `TinHandler::start_definition`).
+    pub(crate) definition_count: usize,
+    /// Whether the most recently opened `Definition` is `surfType="TIN"`.
+    pub(crate) definition_is_tin: bool,
 }
 
 /// Source attributes minus namespace declarations. Only `xmlns` and

@@ -21,6 +21,13 @@ impl TinHandler<'_> {
         surface: &SurfaceBuilder,
         terrain_diagnostic: Option<&LandXmlTerrainDiagnostic>,
     ) -> Result<LandXmlRenderState> {
+        if surface.definition_count > 1 {
+            self.warnings.push(format!(
+                "Surface \"{}\" has {} Definition elements; it was preserved without rendering, with the first Definition's properties, because they do not describe one surface",
+                surface.name, surface.definition_count
+            ));
+            return Ok(LandXmlRenderState::Unsupported);
+        }
         match surface.kind {
             LandXmlSurfaceKind::Tin if surface.points.len() >= 3 && !surface.faces.is_empty() => {
                 let mut repeated_vertex_faces = 0_usize;

@@ -183,7 +183,8 @@ impl TinHandler<'_> {
             }
             "Surface" if cx.path_is(&["LandXML", "Surfaces", "Surface"]) => self.start_surface(attributes),
             "Definition" if cx.path_is(&["LandXML", "Surfaces", "Surface", "Definition"]) => {
-                self.start_definition(attributes)
+                self.start_definition(attributes);
+                Ok(())
             }
             "Metric" | "Imperial" if cx.path_is(&["LandXML", "Units", local]) => self.declare_units(attributes),
             "P" if self.is_tin_leaf(cx, &["LandXML", "Surfaces", "Surface", "Definition", "Pnts", "P"]) => {
@@ -240,33 +241,38 @@ impl TinHandler<'_> {
             contours: Vec::new(),
             properties: retained_properties(attributes),
             definition_properties: crate::LandXmlProperties::new(),
-            has_definition: false,
+            definition_count: 0,
+            definition_is_tin: false,
         });
         Ok(())
     }
 
-    /// A `Surface` has at most one `Definition` (LandXML 1.2 schema). A second
-    /// one used to replace the first's `surfType` and attributes while the
-    /// first's points and faces stayed, so the surface was read as a kind and
-    /// with properties that did not describe its geometry (#14048).
-    fn start_definition(&mut self, attributes: &Attributes) -> Result<()> {
+    /// The schema lets a `Surface` repeat `Definition` (its `SourceData |
+    /// Definition | Watersheds` choice has `maxOccurs="3"`), but this model
+    /// has one kind and one property set per surface. A later `Definition`
+    /// used to overwrite the first's `surfType` and attributes while every
+    /// definition's points and faces accumulated, so the surface was typed by
+    /// whichever came last (#14048). Now such a surface keeps the first
+    /// definition's properties and every TIN definition's source records,
+    /// but is typed `Other` and is not rendered; `finish_surface` says why.
+    /// The rest of the document is unaffected.
+    fn start_definition(&mut self, attributes: &Attributes) {
         if let Some(surface) = &mut self.surface {
-            if surface.has_definition {
-                return Err(error(
-                    Code::InvalidSemantic,
-                    format!("Surface \"{}\" has more than one Definition", surface.name),
-                ));
-            }
-            surface.has_definition = true;
-            surface.definition_properties = retained_properties(attributes);
-            surface.kind = match attr(attributes, "surfType").map(str::to_ascii_uppercase).as_deref() {
+            surface.definition_count += 1;
+            let kind = match attr(attributes, "surfType").map(str::to_ascii_uppercase).as_deref() {
                 Some("TIN") => LandXmlSurfaceKind::Tin,
                 Some("GRID") => LandXmlSurfaceKind::Grid,
                 Some("VOLUME") => LandXmlSurfaceKind::Volume,
                 _ => LandXmlSurfaceKind::Other,
             };
+            surface.definition_is_tin = kind == LandXmlSurfaceKind::Tin;
+            if surface.definition_count == 1 {
+                surface.definition_properties = retained_properties(attributes);
+                surface.kind = kind;
+            } else {
+                surface.kind = LandXmlSurfaceKind::Other;
+            }
         }
-        Ok(())
     }
 
     /// The driver has already refused a second declaration.
@@ -287,10 +293,11 @@ impl TinHandler<'_> {
         Ok(())
     }
 
-    /// A point or face leaf of a TIN `Definition`.
+    /// A point or face leaf of a TIN `Definition`. Keyed on the open
+    /// definition, so a surface with several still keeps each TIN one's
+    /// source records.
     fn is_tin_leaf(&self, cx: &Cx<'_>, path: &[&str]) -> bool {
-        cx.path_is(path)
-            && self.surface.as_ref().is_some_and(|surface| surface.kind == LandXmlSurfaceKind::Tin)
+        cx.path_is(path) && self.surface.as_ref().is_some_and(|surface| surface.definition_is_tin)
     }
 
     /// `SourceData` coordinate lists and the polylines of overlays.

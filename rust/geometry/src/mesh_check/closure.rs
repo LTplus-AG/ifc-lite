@@ -165,8 +165,9 @@ pub fn directed_closed_exact(mesh: &Mesh) -> bool {
     if mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) {
         return false;
     }
-    let ledger = EdgeLedger::build(mesh, VertexKey::Bits, Degenerate::Reject);
-    ledger.directed_closed() && referenced_positions_finite(mesh)
+    // The ledger indexes the position buffer directly.
+    referenced_positions_finite(mesh)
+        && EdgeLedger::build(mesh, VertexKey::Bits, Degenerate::Reject).directed_closed()
 }
 
 /// Every position a triangle references exists and is finite.

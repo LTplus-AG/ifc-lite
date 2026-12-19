@@ -15,8 +15,8 @@ pub(super) const WELD_SCALE: f64 = 1.0e5;
 
 /// A coordinate's weld-grid key: `(v * WELD_SCALE).round() as i64`, bit for
 /// bit, via `grid::round_i64_exact` instead of a libm `round` call per
-/// coordinate. Clears `exact` for a NaN, infinite or huge (`>= 2^52` grid
-/// steps) coordinate: its key fuses it with unrelated vertices, so the welded
+/// coordinate. Clears `exact` for non-finite or out-of-i64-range
+/// grid coordinates: a saturated key can merge unrelated vertices, so the welded
 /// topology says nothing about the mesh. The flag costs nothing on the hot path.
 #[inline(always)]
 fn grid_key(v: f32, exact: &mut bool) -> i64 {

@@ -180,7 +180,7 @@ pub fn orient_mesh_outward(mesh: &mut Mesh) -> bool {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
-    if ntri < 2 {
+    if ntri < 2 || !mesh.indices.len().is_multiple_of(3) {
         return OrientVerdict::INDETERMINATE;
     }
     // Bail cleanly on malformed buffers instead of panicking on an out-of-range

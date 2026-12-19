@@ -38,11 +38,10 @@ pub(crate) fn round_i32(x: f32) -> i32 {
     }
 }
 
-/// [`round_i32`] for `f64` into `i64`: `x.round() as i64`, exact below 2^52.
-/// Also clears `exact` when `x` is NaN or `|x| >= 2^52`: there the key no
-/// longer names `x` alone (a huge value truncates, NaN keys to 0, ±∞
-/// saturates). The flag is written only on that cold branch, so a caller pays
-/// nothing for it on the hot path.
+/// [`round_i32`] for f64 into i64. At and above 2^52 in magnitude the
+/// input is already integral. Only a non-finite or out-of-range value
+/// loses its grid key. The upper bound is exclusive: i64::MAX rounds to
+/// 2^63 as f64, while -2^63 is exactly representable.
 #[inline(always)]
 pub(crate) fn round_i64_exact(x: f64, exact: &mut bool) -> i64 {
     let truncated = x as i64;
@@ -50,7 +49,8 @@ pub(crate) fn round_i64_exact(x: f64, exact: &mut bool) -> i64 {
         let fraction = x - truncated as f64;
         truncated + i64::from(fraction >= 0.5) - i64::from(fraction <= -0.5)
     } else {
-        *exact = false;
+        const LIMIT: f64 = -(i64::MIN as f64);
+        *exact &= (-LIMIT..LIMIT).contains(&x);
         truncated
     }
 }
@@ -105,19 +105,22 @@ mod tests {
         }
     }
 
-    /// The exact flag survives every in-range key and is cleared, with the
-    /// same key, by NaN, ±∞ and anything at or past 2^52.
     #[test]
-    fn round_i64_exact_flags_only_the_inexact_branch_14048() {
-        for x in [0.0, -0.0, 2.5, -2.5, 4_503_599_627_370_495.5, -4_503_599_627_370_495.5] {
+    fn exact_grid_keys_cover_the_signed_range_14122() {
+        let limit = 2.0_f64.powi(63);
+        let integral = 2.0_f64.powi(52);
+        for x in [0.0, -0.0, 2.5, -2.5, integral.next_down(), -integral.next_down(),
+            integral, -integral, -limit, limit.next_down()] {
             let mut exact = true;
-            assert_eq!(round_i64_exact(x, &mut exact), round_i64(x), "{x:e}");
+            assert_eq!(round_i64_exact(x, &mut exact), x.round() as i64, "{x:e}");
             assert!(exact, "{x:e}");
         }
-        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4_503_599_627_370_496.0, -1.0e300] {
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, limit, (-limit).next_down()] {
             let mut exact = true;
-            assert_eq!(round_i64_exact(x, &mut exact), round_i64(x), "{x:e}");
+            assert_eq!(round_i64_exact(x, &mut exact), x.round() as i64, "{x:e}");
             assert!(!exact, "{x:e}");
+            round_i64_exact(integral, &mut exact);
+            assert!(!exact, "a later valid corner cannot restore the verdict");
         }
     }
 }

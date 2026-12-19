@@ -57,22 +57,24 @@ function validStoredStudy(study: unknown): study is Study {
   return study.faces.every(face => face.guid.trim() !== '' && (!binding || binding.participants.has(face.model)));
 }
 
-/** Ask the solver itself whether it can build these surroundings again, with the worker's own input. */
-async function solvable({ context, options }: Study): Promise<boolean> {
-  if (!context) return true;
+/**
+ * Ask the solver itself whether it can build these surroundings again, with the worker's input but
+ * without the model's roofs, which a saved study does not hold. Returns its reason if it cannot.
+ */
+async function unsolvable({ context, options }: Study): Promise<string | null> {
+  if (!context) return null;
   const { osm, terrain, settings, latitude, longitude } = context.snapshot;
   await ready();
   try {
     compute<null>('surroundings', { ...options.site, ...settings, latitude, longitude, osm: JSON.parse(osm), ground: terrain.near });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }
 
 export async function saveStudy(study: Study): Promise<void> {
-  const invalid = 'Invalid solar study or study size exceeds storage limits.';
-  if (!validStoredStudy(study)) throw new Error(invalid);
+  if (!validStoredStudy(study)) throw new Error('Invalid solar study or study size exceeds storage limits.');
   // Check ownership against the original workspace only. A stale snapshot
   // may still be archived after the user edits or closes its models.
   const binding = parseBinding(study.fingerprint);
@@ -84,7 +86,8 @@ export async function saveStudy(study: Study): Promise<void> {
     }
   }
   const snapshot = structuredClone(study);
-  if (!await solvable(snapshot)) throw new Error(invalid);
+  const reason = await unsolvable(snapshot);
+  if (reason) throw new Error(`Invalid solar study surroundings: ${reason}`);
   await transaction('readwrite', async store => {
     if (await request(store.count()) >= MAX_STUDIES && await request(store.getKey(snapshot.name)) === undefined) {
       throw new Error('Solar study library is full. Delete a study before saving a new one.');
@@ -105,7 +108,9 @@ export async function loadStudy(name: string): Promise<Study> {
   if (!validStudyName(name)) throw new Error('Invalid solar study name.');
   const study = await transaction<unknown>('readonly', store => request(store.get(name)));
   if (study === undefined) throw new Error('Saved solar study was not found.');
-  if (!validStoredStudy(study) || study.name !== name || !await solvable(study)) throw new Error('Invalid saved solar study.');
+  if (!validStoredStudy(study) || study.name !== name) throw new Error('Invalid saved solar study.');
+  const reason = await unsolvable(study);
+  if (reason) throw new Error(`Invalid saved solar study surroundings: ${reason}`);
   return study;
 }
 

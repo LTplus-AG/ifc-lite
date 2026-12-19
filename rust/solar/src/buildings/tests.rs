@@ -1966,4 +1966,22 @@ fn check_refuses_what_buildings_refuses() {
         assert_eq!(buildings(&input).is_ok(), accepted);
         assert_eq!(check(&input), buildings(&input).map(|_| Value::Null));
     }
+    // Comparing large outlines with the model's own roofs costs as much in both.
+    let circle = |id, radius: f64| {
+        let points = (0..=1_999).map(|i| {
+            let (sin, cos) = (f64::from(i % 1_999) / 1_999.0 * std::f64::consts::TAU).sin_cos();
+            node(radius * cos, radius * sin)
+        });
+        way(id, tags(), points.collect())
+    };
+    let mut crowded = input(vec![circle(1, 50.), circle(2, 30.)]);
+    crowded["origin"] = json!([0, 10, 0]);
+    crowded["ground"]["heights"] = json!([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert!(check(&crowded).is_ok() && buildings(&crowded).is_ok());
+    crowded["footprints"] = json!([[-80., -80., 80., -80., 80., 80.], [-80., -80., 80., 80., -80., 80.]]);
+    crowded["footprintBases"] = json!([10., 10.]);
+    crowded["footprintTops"] = json!([20., 20.]);
+    let refused = Err("Building comparison budget exceeded".to_owned());
+    assert_eq!(check(&crowded), refused);
+    assert!(buildings(&crowded) == refused);
 }

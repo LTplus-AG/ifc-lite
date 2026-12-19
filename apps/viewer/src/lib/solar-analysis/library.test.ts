@@ -47,6 +47,25 @@ function study(): Study {
   };
 }
 
+/** Write a record past `saveStudy`, as an older or different program could have. */
+async function store(record: { name: string }): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('studies', 'readwrite');
+      tx.objectStore('studies').put(record, record.name);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 test('local study storage snapshots data, replaces by name and deletes', async () => {
   const draft = study();
   await assert.rejects(saveStudy({ ...draft, fingerprint: 'malformed' }), /Invalid solar study/); // #13855
@@ -71,24 +90,10 @@ test('invalid solar grids and corrupt stored records are rejected', async () => 
   await assert.rejects(saveStudy(draft), /Invalid solar study/);
   assert.deepEqual(await loadStudy('Annual'), study());
 
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error);
-  });
-  try {
-    // #13855 Read records written outside saveStudy through the same validation.
-    for (const record of [{ ...study(), version: 2 }, { ...study(), fingerprint: 'malformed' }]) {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction('studies', 'readwrite');
-        tx.objectStore('studies').put(record, 'Annual');
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-      });
-      await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
-    }
-  } finally {
-    db.close();
+  // #13855 Read records written outside saveStudy through the same validation.
+  for (const record of [{ ...study(), version: 2 }, { ...study(), fingerprint: 'malformed' }]) {
+    await store(record);
+    await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
   }
 });
 
@@ -147,6 +152,7 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
       // Repeated references are merged before the outer is joined, which leaves half an outline.
       relation([['outer', [[0, 0], [0, 1], [1, 1]]], ['outer', [[0, 0], [1, 0], [1, 1]]]]).replace('"ref":2', '"ref":1'),
     ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
+    coverage => { coverage.snapshot.latitude = 46; },
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },
     coverage => { coverage.snapshot.terrain.far.heights.pop(); },
@@ -164,6 +170,12 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
     mutate(copy);
     await assert.rejects(saveStudy({ ...draft, context: copy }), /Invalid solar study/);
   }
+  // #14190 Opening asks the solver too, and passes on its reason.
+  const unbuildable = structuredClone(draft);
+  unbuildable.name = 'Unbuildable';
+  unbuildable.context!.snapshot.osm = courtyard([[3, 3], [3, 4], [4, 4], [3, 3]]);
+  await store(unbuildable);
+  await assert.rejects(loadStudy(unbuildable.name), /Invalid saved solar study surroundings: \S/);
   // `out body; >; out skel qt;` repeats a tagged member way without its tags, so it is stored inline.
   // A relation with inline members can also repeat a tagged way that came with node references.
   const nodes = [[0, 0], [0, 1], [1, 1], [1, 0]].map(([lat, lon], i) => ({ type: 'node', id: i + 1, lat, lon }));
@@ -371,20 +383,6 @@ test('#14186 rejects studies with no roof faces while allowing empty active on n
   await saveStudy(noActive);
   assert.deepEqual(await loadStudy(noActive.name), noActive);
 
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error);
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('studies', 'readwrite');
-      tx.objectStore('studies').put(empty, 'Annual');
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-    });
-    await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
-  } finally {
-    db.close();
-  }
+  await store(empty);
+  await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
 });

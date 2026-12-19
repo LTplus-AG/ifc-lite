@@ -308,8 +308,9 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
 }
 
 /// Refuse surroundings that `buildings` cannot build, on the same path but
-/// without meshing. Only its limit on drawn triangles is left out, because that
-/// depends on the IFC roofs that hide buildings.
+/// without drawing. Its limit on drawn triangles is left out, and the comparisons
+/// with IFC roofs count only if the caller has the `footprints`. A saved study has
+/// none, so `buildings` can still refuse it with a message for a larger model.
 pub fn check(input: &Value) -> Result<Value, String> {
     solve(input, false).map(|_| Value::Null)
 }
@@ -343,9 +344,6 @@ fn solve(input: &Value, draw: bool) -> Result<Value, String> {
         for polygon in &mut building.polygons {
             polygon.prepare_roof(&mut remaining)?;
         }
-        if !draw {
-            continue;
-        }
         let mut duplicate = true;
         for polygon in &building.polygons {
             let roof = polygon.roof.as_ref().expect("roof prepared above");
@@ -360,7 +358,7 @@ fn solve(input: &Value, draw: bool) -> Result<Value, String> {
                 continue;
             }
             duplicate = false;
-            if !building.excluded && !polygon.excluded && !polygon.outline {
+            if draw && !building.excluded && !polygon.excluded && !polygon.outline {
                 roof.append(
                     &input,
                     polygon,

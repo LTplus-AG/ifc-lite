@@ -413,12 +413,12 @@ fn an_in_place_quantity_write_must_match_the_existing_quantity_kind() {
     let schema = "IFC4";
     let content = wall_with_type_owned_quantity_set(schema);
     let index = FileIndex::complete(&content);
+    let mut ids = IdAllocator::after(index.max_id);
     let area = write("Qto_WallBaseQuantities", "Length", "IFCAREAMEASURE", "3.5", PropScope::Type, PsetKind::Quantity);
-    let target = super::WriteTarget::read(&index, schema, 10);
-    let err = super::in_place_edits(&target, 41, &area).unwrap_err();
+    let err = resolve_prop_write(&index, schema, 10, &area, &mut ids, None).unwrap_err();
     assert!(err.contains("IFCQUANTITYAREA"), "{err}");
     let length = write("Qto_WallBaseQuantities", "Length", "IFCLENGTHMEASURE", "3.5", PropScope::Type, PsetKind::Quantity);
-    assert!(super::in_place_edits(&target, 41, &length).is_ok());
+    assert!(matches!(resolve_prop_write(&index, schema, 10, &length, &mut ids, None), Ok(PropOutcome::InPlace(_))));
 }
 
 /// The other direction: a type-scoped write to a set an occurrence

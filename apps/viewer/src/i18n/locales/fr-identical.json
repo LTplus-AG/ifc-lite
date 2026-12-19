@@ -2354,5 +2354,13 @@
   "lcaPanel.col.impact": {
     "value": "Impact",
     "reason": "\"Impact\" is the same word in this language."
+  },
+  "paramDefinition.messages": {
+    "value": "Messages",
+    "reason": "“Messages” is the same word in French for a list of check results."
+  },
+  "paramDefinition.mode.script": {
+    "value": "Script",
+    "reason": "“Script” is the standard French term for a program written in the editor."
   }
 }

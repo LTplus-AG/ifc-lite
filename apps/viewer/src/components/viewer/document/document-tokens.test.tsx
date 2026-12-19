@@ -556,11 +556,11 @@ describe('Document panel UI token & primitive convergence', () => {
       />,
     );
     const colorInput = colorUi.querySelector<HTMLInputElement>('input[type="color"]');
-    assert.ok(colorInput !== null, 'Expected shared <Input type="color">');
-    assert.ok(classTokens(colorInput).includes('h-6'), 'color <Input> preserves h-6');
-    assert.ok(classTokens(colorInput).includes('w-8'), 'color <Input> preserves w-8');
-    assert.ok(classTokens(colorInput).includes('border-border'), 'color <Input> uses border-border');
-    assert.ok(classTokens(colorInput).includes('shadow-none'), 'color <Input> clears shadow-none');
+    assert.ok(colorInput !== null, 'Expected shared <ColorInput>');
+    assert.ok(classTokens(colorInput).includes('h-6'), 'ColorInput keeps h-6');
+    assert.ok(classTokens(colorInput).includes('w-8'), 'ColorInput keeps w-8');
+    // ColorInput sets shrink-0; the previous shared <Input type="color"> did not.
+    assert.ok(classTokens(colorInput).includes('shrink-0'), 'OptionalColorPicker uses ColorInput');
     const resetColorBtn = colorUi.querySelector<HTMLButtonElement>('button[aria-label="Reset heading colour"]');
     assert.ok(resetColorBtn !== null, 'Expected color reset Button');
     click(resetColorBtn);

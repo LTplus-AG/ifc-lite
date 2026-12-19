@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's IFCX branch, split out of useIfcLoader.ts (#13379), must publish the parsed model through finalizeModel",
+  "key": "apps/viewer/src/hooks/ingest/ifcxModelLoad.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-ifcx/throw-before-ifcx-finalize.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcFederation.composedIdRange.test.tsx"
+}

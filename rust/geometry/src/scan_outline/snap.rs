@@ -18,7 +18,7 @@
 //! Merged edges are refitted, up to `PASSES` times. An edge without enough
 //! evidence keeps its own line.
 
-use super::fit::{cap_position, edge_line, fit_edge, intersect, Line};
+use super::fit::{cap_position, edge_line, fit_edge, intersect, line_distance, project, Line};
 use super::grid::PointIndex;
 use super::ScanOutlineOptions;
 use crate::math::v2::dist;
@@ -205,7 +205,9 @@ fn rebuild(verts: &[[f64; 2]], lines: &[Line], fitted: &[bool], ctx: &SnapContex
         prev = b;
     }
     let k = groups.len();
-    if k == n || k < 3 {
+    // One group per edge and no rebuilt corner means nothing changed. A
+    // one-edge end cap keeps the count but moves the end face, so it counts.
+    if k < 3 || (k == n && groups.iter().all(|g| g.corner.is_none())) {
         return None;
     }
     // Each group starts where the previous group's line meets its own.
@@ -265,20 +267,17 @@ fn angle_between(a: Line, b: Line) -> f64 {
 /// they are projected onto the fitted line first.)
 fn collinear(verts: &[[f64; 2]], n: usize, line: Line, line_len: f64, e: usize, le: Line, tol: f64) -> bool {
     let (e0, e1) = (verts[e], verts[(e + 1) % n]);
-    let d = |p: [f64; 2], l: Line| ((p[0] - l.point[0]) * l.dir[1] - (p[1] - l.point[1]) * l.dir[0]).abs();
     if dist(e0, e1) <= line_len {
-        d(project(e0, le), line).max(d(project(e1, le), line)) <= tol
+        line_distance(project(e0, le), line).max(line_distance(project(e1, le), line)) <= tol
     } else {
         // The wall so far is the shorter part: its anchor and a point
         // `line_len` along it must sit on the edge's line.
         let half = [line.dir[0] * line_len * 0.5, line.dir[1] * line_len * 0.5];
         let (p0, p1) = ([line.point[0] - half[0], line.point[1] - half[1]], [line.point[0] + half[0], line.point[1] + half[1]]);
-        d(p0, le).max(d(p1, le)) <= tol
+        line_distance(p0, le).max(line_distance(p1, le)) <= tol
     }
 }
 
-fn project(p: [f64; 2], l: Line) -> [f64; 2] {
-    let t = (p[0] - l.point[0]) * l.dir[0] + (p[1] - l.point[1]) * l.dir[1];
-    [l.point[0] + t * l.dir[0], l.point[1] + t * l.dir[1]]
-}
-
+#[cfg(test)]
+#[path = "snap_tests.rs"]
+mod tests;

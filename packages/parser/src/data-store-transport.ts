@@ -105,6 +105,7 @@ export function collectTransferables(payload: DataStoreTransport): Transferable[
     payload.properties.valueBool,
     payload.properties.unitId,
   ]) push(arr.buffer);
+  if (payload.properties.dataType) push(payload.properties.dataType.buffer);
 
   // QuantityTableColumns
   for (const arr of [

@@ -14,6 +14,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import { convertStepLine } from './schema-converter.js';
 import { StepExporter } from './step-exporter.js';
 import { resolveMissingEnumMember } from './schema-enum-policy.js';
+import { EnumReconciliation } from './schema-converter-enums.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 
@@ -77,5 +78,20 @@ describe('schema conversion reconciles enum members the target lacks (#5365)', (
     expect(label('DistributionPointFunction', 'UserDefinedType')).toEqual({ kind: 'notdefined' });
     // `Function` owns `UserDefinedFunction` by its full name.
     expect(label('PointFunction', 'Function', 'UserDefinedFunction')).toEqual({ kind: 'notdefined' });
+  });
+});
+
+describe('EnumReconciliation reads STEP comments as trivia (#14048)', () => {
+  const door = (head: string, member: string) => `${head}=IFCDOOR('g',$,'D',$,$,$,$,$,1.,1.,${member},$,$);`;
+  const want = (head: string) => `${head}=IFCDOOR('g',$,'D',$,'TURNSTILE',$,$,$,1.,1.,.USERDEFINED.,$,$);`;
+
+  it('a comment before the `=` holding `(` or `=` does not hide the record (#14048)', () => {
+    expect(new EnumReconciliation().apply(door('#5/* ( = */', '.TURNSTILE.'), 'IFC4')).toBe(want('#5/* ( = */'));
+  });
+
+  it('a comment around a member in any enum slot is trivia (#14048)', () => {
+    const enums = new EnumReconciliation();
+    expect(enums.apply(door('#6', '/* c */.TURNSTILE. '), 'IFC4')).toBe(want('#6'));
+    expect(enums.apply(door('#7', '/* c */.GATE.'), 'IFC4')).toBe(door('#7', '/* c */.GATE.'));
   });
 });

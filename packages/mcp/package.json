@@ -80,6 +80,7 @@
     "@ifc-lite/wasm": "workspace:^",
     "@modelcontextprotocol/server": "^2.4.0",
     "cross-spawn": "^7.0.6",
+    "ifcx-param": "0.4.0",
     "ws": "^8.23.0",
     "yjs": "^13.6.33"
   },

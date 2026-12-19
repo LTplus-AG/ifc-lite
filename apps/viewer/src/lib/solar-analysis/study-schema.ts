@@ -48,7 +48,7 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function positive(value: unknown): boolean {
+function positive(value: unknown): value is number {
   return finite(value) && value > 0;
 }
 
@@ -73,7 +73,7 @@ function coordinates(value: Record<string, unknown>): boolean {
     finite(value.longitude) && Math.abs(value.longitude) <= 180;
 }
 
-function options(value: unknown): boolean {
+function options(value: unknown): value is Study['options'] {
   return record(value, 'site year month step minutes') &&
     integer(value.year, 100, 9998) && integer(value.month, 0, 12) &&
     positive(value.step) && integer(value.minutes, 1) &&
@@ -140,8 +140,8 @@ function contextSettings(value: unknown): boolean {
     overrides(value.overrides);
 }
 
-function contextSnapshot(value: unknown): boolean {
-  return record(value, 'latitude longitude acquired osm terrain hash settings') && coordinates(value) &&
+function contextSnapshot(value: unknown, site: Study['options']['site']): boolean {
+  return record(value, 'latitude longitude acquired osm terrain hash settings') && value.latitude === site.latitude && value.longitude === site.longitude &&
     text(value.acquired, 64) && Number.isFinite(Date.parse(value.acquired)) &&
     text(value.hash, 64) && /^[0-9a-f]{64}$/i.test(value.hash) &&
     text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES &&
@@ -150,23 +150,29 @@ function contextSnapshot(value: unknown): boolean {
     text(value.terrain.attribution) && terrainGrid(value.terrain.near) && terrainGrid(value.terrain.far);
 }
 
-function coverage(value: unknown): boolean {
+function coverage(value: unknown, site: Study['options']['site']): boolean {
   return value === undefined ||
     (record(value, 'snapshot count estimated duplicates observerHeight horizon') &&
       integer(value.count, 0, MAX_CONTEXT_BUILDINGS) && integer(value.estimated, 0, value.count) &&
       integer(value.duplicates, 0, MAX_CONTEXT_BUILDINGS) && finite(value.observerHeight) &&
-      grid(value.horizon, 720) && contextSnapshot(value.snapshot));
+      grid(value.horizon, 720) && contextSnapshot(value.snapshot, site));
+}
+
+/** The producer's own rule, so a grid neither leaves the face nor stops short of it. */
+function cellCount(span: number, step: number): number {
+  return Math.ceil(span / step);
 }
 
 export function validStudy(value: unknown): value is Study {
   if (!record(value, 'version name created options faces models fingerprint spec placements excluded pinned metric active viewpoint', 'weather context') ||
       value.version !== 1 || !validStudyName(value.name) || !text(value.created, 64) ||
-      !Number.isFinite(Date.parse(value.created)) || !options(value.options) || !weather(value.weather) || !coverage(value.context) ||
+      !Number.isFinite(Date.parse(value.created)) || !options(value.options) || !weather(value.weather) || !coverage(value.context, value.options.site) ||
       !text(value.fingerprint, MAX_FINGERPRINT) || !panelSpec(value.spec) || !viewpoint(value.viewpoint) ||
       !array(value.models, MAX_MODELS) || !value.models.every(model => text(model)) ||
       !array(value.faces, MAX_FACES) || !value.faces.length || !metricKeys.some(key => key === value.metric) ||
       !text(value.active)) return false;
 
+  const { step } = value.options;
   let cells = 0;
   let triangleCoordinates = 0;
   const keys = new Set<string>();
@@ -177,6 +183,8 @@ export function validStudy(value: unknown): value is Study {
         !vector(face.origin) || !vector(face.u) || !vector(face.v) || !vector(face.normal) ||
         !positive(face.width) || !positive(face.height) ||
         !integer(face.nx, 1, MAX_CELLS) || !integer(face.ny, 1, MAX_CELLS)) return false;
+    const cell = face.cellSize ?? step;
+    if (face.nx !== cellCount(face.width, cell) || face.ny !== cellCount(face.height, cell)) return false;
 
     const size = face.nx * face.ny;
     cells += size;

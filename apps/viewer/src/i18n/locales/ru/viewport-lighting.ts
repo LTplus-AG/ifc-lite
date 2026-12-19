@@ -257,7 +257,7 @@ export const viewportLightingRu = {
   "solarAnalysis.minutes": "Интервал (мин)",
   "solarAnalysis.weather": "Файл погоды (EPW)",
   "solarAnalysis.optional": "Для расчёта часов солнца и тени файл необязателен. Для оценки облучения и выработки загрузите типовой метеорологический год.",
-  "solarAnalysis.leap": "Метеоданные охватывают 365 дней. 29 февраля учитывается только при геометрическом расчёте часов солнца и тени.",
+  "solarAnalysis.leap": "Метеоданные охватывают 365 дней. Для энергии 29 февраля повторяются данные за 28 февраля.",
   "solarAnalysis.remove": "Убрать",
   "solarAnalysis.preview": "Проверить поверхности",
   "solarAnalysis.running": "Подготовка исследования",

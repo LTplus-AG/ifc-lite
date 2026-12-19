@@ -342,3 +342,71 @@ fn closure_outcomes_list_only_their_own_products_7955() {
         assert_eq!(summary[key]["products"].as_array().map(Vec::len), Some(count), "{key}");
     }
 }
+
+/// #14048: a wall the analytic walk omitted (its per-product work ran out) and that published
+/// with no other source check is unverified, named by the walk's final diagnostic for it.
+#[test]
+fn an_analytic_omission_reaches_unverified_14048() {
+    let text = include_bytes!("../../../../tests/fixtures/synthetic-retained/f-c-extrusion.ifc");
+    let mut sources = ifc_lite_processing::extract_analytic_quantity_sources(text, None);
+    let walk = "product #12: representation items exceed work budget";
+    sources.extrusion_definitions.diagnostics.push("product #12: extrusion instances exceed total output budget".into());
+    sources.swept_disk_descriptions.diagnostics.push(walk.into());
+    sources.extrusion_definitions.diagnostics.push("product #123: representation items exceed work budget".into());
+    let mut report = Report::default();
+    report.record_analytic_omission("m:12", &sources, 12, false);
+    // Another product's diagnostic is not this one's, and a checked source needs no row.
+    report.record_analytic_omission("m:1", &sources, 1, false);
+    report.record_analytic_omission("m:123", &sources, 123, true);
+    let summary = report.summary();
+    assert_eq!(summary["unverified"]["count"], 1, "{}", summary["unverified"]);
+    assert_eq!(summary["unverified"]["byFamily"]["analyticSourceOmitted"][walk], 1);
+    assert_eq!(summary["unverified"]["gated"], 0, "report-only: the gates are unchanged");
+    assert!(report.violations.is_empty());
+}
+
+/// A closed axis-aligned box from `lo` to `hi`, outward (or inside out with `inverted`).
+fn cuboid_mesh(lo: f64, hi: f64, inverted: bool) -> (Vec<[f64; 3]>, Vec<u32>) {
+    let points = (0..8).map(|i| [if i & 1 == 0 { lo } else { hi }, if i & 2 == 0 { lo } else { hi }, if i & 4 == 0 { lo } else { hi }]).collect();
+    let mut triangles = vec![0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+    if inverted { for t in triangles.chunks_exact_mut(3) { t.swap(1, 2); } }
+    (points, triangles)
+}
+
+fn cuboid(lo: f64, hi: f64, inverted: bool) -> Metrics {
+    let (points, triangles) = cuboid_mesh(lo, hi, inverted);
+    let mut measured = Metrics::default();
+    measured.add_mesh(&points, &triangles).unwrap();
+    measured
+}
+
+/// Gate changes approved by Louis (signed volume, #14048): an inside-out solid used to
+/// read as its absolute volume and pass the source and exact volume gates. It now fails.
+#[test]
+fn an_inside_out_solid_fails_the_volume_gates_14048() {
+    let outward = cuboid(0., 2., false);
+    assert!((outward.volume - 8.).abs() < 1e-12);
+    let inverted = cuboid(0., 2., true);
+    assert_eq!((inverted.defects, inverted.volume), (0, -outward.volume));
+    let mut report = Report::default();
+    report.check_measurements(false, "m:1", false, false, &inverted, Some(&inverted), Some(&outward), Some((8., None)), &tolerances(), false);
+    assert!(report.violations.iter().any(|v| v.contains("source volume deviation")), "{:?}", report.violations);
+    assert!(report.violations.iter().any(|v| v.contains("exact volumeRelative deviation")), "{:?}", report.violations);
+}
+
+/// The other side of the same change: a correctly oriented hollow solid published as an
+/// outward shell and its inward-facing cavity shell measures outer minus cavity and passes.
+/// The absolute volume added the cavity instead and failed it.
+#[test]
+fn a_correctly_oriented_solid_with_a_cavity_still_passes_14048() {
+    let mut hollow = cuboid(0., 3., false);
+    assert!((cuboid(1., 2., true).volume + 1.).abs() < 1e-12, "an inward cavity shell measures negative");
+    let (points, inward) = cuboid_mesh(1., 2., true);
+    hollow.add_mesh(&points, &inward).unwrap();
+    assert_eq!(hollow.defects, 0);
+    assert!((hollow.volume - 26.).abs() < 1e-12, "outer 27 minus cavity 1, not 28: {}", hollow.volume);
+    let mut report = Report::default();
+    report.check_measurements(false, "m:2", false, false, &hollow, Some(&hollow), Some(&hollow), Some((26., Some([0., 0., 0., 3., 3., 3.]))), &tolerances(), false);
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    assert!(report.universe_mismatch.is_empty());
+}

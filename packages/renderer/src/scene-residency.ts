@@ -13,7 +13,6 @@ import { LATTICE_KEY_SUFFIX } from './scene-bucket-routing.js';
 import { repartitionHydratedRecoveryBucket } from './scene-device-recovery.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import type { Scene } from './scene.js';
-import type { BatchedMesh } from './types.js';
 
 // The cold tier is prepared only for scenes with a persisted geometry provider.
 let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
@@ -52,20 +51,6 @@ export function setGpuResidencyBudgetIn(scene: Scene, bridge: SceneResidencyBrid
   }
   scene.gpuBudgetBytes = bytes;
   bridge.setResidencyOverBudgetWarned(scene, false);
-}
-
-/** Queue an evicted warm or cold bucket for time-sliced GPU restore. */
-export function requestBatchResidencyIn(
-  scene: Pick<Scene, 'buckets' | 'coldBuckets' | 'residencyRestoreQueue' | 'subsetResidency'>,
-  batch: BatchedMesh,
-): void {
-  const bucket = scene.buckets.get(batch.colorKey);
-  if (!bucket || bucket.batchedMesh !== batch) return;
-  // Warm (CPU kept) OR cold (disk-restorable) — both are restorable.
-  if (bucket.meshData.length > 0 || scene.coldBuckets.has(bucket.key)) {
-    scene.residencyRestoreQueue.add(bucket.key);
-    scene.subsetResidency.warmOnly.delete(bucket.key);
-  }
 }
 
 /** Rebuild evicted batches from bucket CPU meshData within `budgetMs`. */

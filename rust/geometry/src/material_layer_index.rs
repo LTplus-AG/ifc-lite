@@ -18,7 +18,10 @@
 //! recorded as [`LayerBuildup::NotSliceable`] so the caller can fall back
 //! to its existing path.
 
-use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner, IfcType};
+mod buildup;
+
+use buildup::resolve_buildup;
+use ifc_lite_core::{slot::IfcRelAssociatesMaterial, EntityDecoder, EntityScanner};
 use rustc_hash::FxHashMap;
 
 /// Which local axis the material layers stack along.
@@ -190,16 +193,15 @@ impl MaterialLayerIndex {
             Err(_) => return,
         };
 
-        // IfcRelAssociatesMaterial:
-        //   4: RelatedObjects (list)
-        //   5: RelatingMaterial (IfcMaterialSelect ref)
-        let relating_id = match entity.get_ref(5) {
-            Some(id) => id,
-            None => return,
+        // from_spans accepts caller-supplied offsets. A span may name a
+        // different record, so keep these reads independent of its type.
+        let Some(relating_id) = entity.ref_at(IfcRelAssociatesMaterial::RELATING_MATERIAL.index()) else {
+            return;
         };
-        let related_attr = match entity.get(4) {
-            Some(a) => a,
-            None => return,
+        // ref_list_at also accepts bare references. RelatedObjects must
+        // be an aggregate, even when it contains only one object.
+        let Some(related_attr) = entity.attr(IfcRelAssociatesMaterial::RELATED_OBJECTS.index()) else {
+            return;
         };
         let related_ids: Vec<u32> = match related_attr.as_list() {
             Some(list) => list.iter().filter_map(|v| v.as_entity_ref()).collect(),
@@ -354,120 +356,6 @@ impl MaterialLayerIndex {
     }
 }
 
-/// Resolve an `IfcMaterialSelect` ID into a [`LayerBuildup`].
-///
-/// Follows the one path that maps to planar cutting: `LayerSetUsage ->
-/// LayerSet -> Layers`. Anything else is `NotSliceable`.
-fn resolve_buildup(material_select_id: u32, decoder: &mut EntityDecoder) -> LayerBuildup {
-    let entity = match decoder.decode_by_id(material_select_id) {
-        Ok(e) => e,
-        Err(_) => return LayerBuildup::NotSliceable,
-    };
-
-    match entity.ifc_type {
-        IfcType::IfcMaterialLayerSetUsage => resolve_layer_set_usage(&entity, decoder),
-        // All other material representations either carry no geometry
-        // (IfcMaterial, IfcMaterialList, IfcMaterialConstituentSet) or
-        // describe cross-section rather than layers (IfcMaterialProfileSet,
-        // IfcMaterialProfileSetUsage). Caller falls back to uniform colour.
-        _ => LayerBuildup::NotSliceable,
-    }
-}
-
-/// Decode an `IfcMaterialLayerSetUsage` into a sliceable buildup.
-///
-/// Attribute layout
-/// (<https://standards.buildingsmart.org/IFC/RELEASE/IFC4_ADD2_TC1/HTML/schema/ifcproductextension/lexical/ifcmateriallayersetusage.htm>):
-///   0: ForLayerSet (ref IfcMaterialLayerSet)
-///   1: LayerSetDirection (IfcLayerSetDirectionEnum)
-///   2: DirectionSense (IfcDirectionSenseEnum)
-///   3: OffsetFromReferenceLine (IfcLengthMeasure)
-fn resolve_layer_set_usage(usage: &DecodedEntity, decoder: &mut EntityDecoder) -> LayerBuildup {
-    let layer_set_id = match usage.get_ref(0) {
-        Some(id) => id,
-        None => return LayerBuildup::NotSliceable,
-    };
-    let axis = match usage
-        .get(1)
-        .and_then(|a| a.as_enum())
-        .map(str::to_ascii_uppercase)
-    {
-        Some(s) if s == "AXIS1" => LayerAxis::Axis1,
-        Some(s) if s == "AXIS2" => LayerAxis::Axis2,
-        Some(s) if s == "AXIS3" => LayerAxis::Axis3,
-        // Missing or unrecognised → walls default to AXIS2 per spec, but
-        // rather than guess, treat as unsliceable.
-        _ => return LayerBuildup::NotSliceable,
-    };
-    let direction_sense = match usage
-        .get(2)
-        .and_then(|a| a.as_enum())
-        .map(str::to_ascii_uppercase)
-    {
-        Some(s) if s == "POSITIVE" => 1.0_f64,
-        Some(s) if s == "NEGATIVE" => -1.0_f64,
-        _ => return LayerBuildup::NotSliceable,
-    };
-    let offset = usage.get_float(3).unwrap_or(0.0);
-
-    let layer_set_entity = match decoder.decode_by_id(layer_set_id) {
-        Ok(e) => e,
-        Err(_) => return LayerBuildup::NotSliceable,
-    };
-    if layer_set_entity.ifc_type != IfcType::IfcMaterialLayerSet {
-        return LayerBuildup::NotSliceable;
-    }
-
-    // IfcMaterialLayerSet.MaterialLayers at attr 0
-    let layer_ids: Vec<u32> = match layer_set_entity.get(0).and_then(|a| a.as_list()) {
-        Some(list) => list.iter().filter_map(|v| v.as_entity_ref()).collect(),
-        None => return LayerBuildup::NotSliceable,
-    };
-    if layer_ids.is_empty() {
-        return LayerBuildup::NotSliceable;
-    }
-
-    let mut layers = Vec::with_capacity(layer_ids.len());
-    for layer_id in &layer_ids {
-        let layer = match decoder.decode_by_id(*layer_id) {
-            Ok(e) => e,
-            Err(_) => return LayerBuildup::NotSliceable,
-        };
-        // Tapered walls use IfcMaterialLayerWithOffsets (subtype of
-        // IfcMaterialLayer). The interface between such layers is a ruled
-        // surface, not a plane — bail to uniform fallback.
-        if layer.ifc_type != IfcType::IfcMaterialLayer {
-            return LayerBuildup::NotSliceable;
-        }
-        // IfcMaterialLayer:
-        //   0: Material (IfcMaterial ref, OPTIONAL)
-        //   1: LayerThickness (IfcPositiveLengthMeasure)
-        let material_id = layer.get_ref(0).unwrap_or(0);
-        let thickness = layer.get_float(1).unwrap_or(0.0);
-        if !thickness.is_finite() || thickness <= 0.0 {
-            // Spec forbids zero/negative thickness but malformed files exist.
-            // Skip the layer rather than the whole buildup.
-            continue;
-        }
-        layers.push(LayerInfo {
-            material_id,
-            thickness,
-        });
-    }
-
-    if layers.len() < 2 {
-        // A single-layer wall doesn't need slicing — uniform fallback is fine.
-        return LayerBuildup::NotSliceable;
-    }
-
-    LayerBuildup::Sliceable {
-        layers,
-        axis,
-        direction_sense,
-        offset_from_reference_line: offset,
-    }
-}
-
 // #7955: retain exact's private helper; expose reuse only in retained builds.
 #[cfg(feature = "retained-runtime")]
 pub(crate) fn resolve_retained_buildup(id: u32, decoder: &mut EntityDecoder) -> LayerBuildup {
@@ -475,89 +363,5 @@ pub(crate) fn resolve_retained_buildup(id: u32, decoder: &mut EntityDecoder) -> 
 }
 
 #[cfg(test)]
-mod flat_roundtrip_tests {
-    use super::*;
-
-    fn sample_index() -> MaterialLayerIndex {
-        let mut index = MaterialLayerIndex::new();
-        // A three-layer sliceable wall (Axis2, POSITIVE, offset -0.15).
-        index.element_to_buildup.insert(
-            100,
-            LayerBuildup::Sliceable {
-                layers: vec![
-                    LayerInfo { material_id: 200, thickness: 0.05 },
-                    LayerInfo { material_id: 201, thickness: 0.2 },
-                    LayerInfo { material_id: 200, thickness: 0.05 },
-                ],
-                axis: LayerAxis::Axis2,
-                direction_sense: 1.0,
-                offset_from_reference_line: -0.15,
-            },
-        );
-        // A two-layer slab along Axis3, NEGATIVE, with a zero-material air gap.
-        index.element_to_buildup.insert(
-            101,
-            LayerBuildup::Sliceable {
-                layers: vec![
-                    LayerInfo { material_id: 0, thickness: 0.1 },
-                    LayerInfo { material_id: 300, thickness: 0.25 },
-                ],
-                axis: LayerAxis::Axis3,
-                direction_sense: -1.0,
-                offset_from_reference_line: 0.0,
-            },
-        );
-        // A NotSliceable association (single material / constituent set).
-        index
-            .element_to_buildup
-            .insert(102, LayerBuildup::NotSliceable);
-        index
-    }
-
-    #[test]
-    fn to_flat_from_flat_is_identity() {
-        let index = sample_index();
-        let flat = index.to_flat();
-        let restored = MaterialLayerIndex::from_flat(
-            &flat.element_ids,
-            &flat.axis,
-            &flat.layer_counts,
-            &flat.direction_sense,
-            &flat.offset,
-            &flat.layer_material_ids,
-            &flat.layer_thicknesses,
-        )
-        .expect("well-formed");
-        assert_eq!(
-            index, restored,
-            "flat round-trip must reproduce the index bit-for-bit"
-        );
-    }
-
-    #[test]
-    fn empty_index_round_trips_to_empty() {
-        let index = MaterialLayerIndex::new();
-        let flat = index.to_flat();
-        assert!(flat.element_ids.is_empty());
-        let restored = MaterialLayerIndex::from_flat(
-            &flat.element_ids,
-            &flat.axis,
-            &flat.layer_counts,
-            &flat.direction_sense,
-            &flat.offset,
-            &flat.layer_material_ids,
-            &flat.layer_thicknesses,
-        )
-        .expect("well-formed");
-        assert_eq!(index, restored);
-        assert!(restored.is_empty());
-    }
-
-    #[test]
-    fn from_flat_bails_on_truncated_buffer() {
-        // element_ids says one record but the per-record arrays are empty:
-        // refused, not a panic, an OOB index or a partial index.
-        let restored = MaterialLayerIndex::from_flat(&[100], &[], &[], &[], &[], &[], &[]);
-        assert!(restored.is_none());
-    }
-}
+#[path = "material_layer_index_tests.rs"]
+mod flat_roundtrip_tests;

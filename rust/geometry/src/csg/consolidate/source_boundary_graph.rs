@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Exact source topology for the optional boundary-preserving retry.
-use super::plane_merge::PlaneTri;
+use super::{plane_merge::PlaneTri, supported_cells::point_key as key};
 use nalgebra::Point3;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,9 +15,6 @@ pub(super) struct Partition {
     pub components: Vec<Vec<usize>>,
 }
 
-fn key(p: &Point3<f64>) -> [u64; 3] {
-    [p.x, p.y, p.z].map(|x| if x == 0.0 { 0 } else { x.to_bits() })
-}
 
 /// Only exact opposed EDGES join faces. Vertex-touching sheets remain separate
 /// components; duplicate, same-direction and nonmanifold edge uses refuse.

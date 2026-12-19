@@ -23,6 +23,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
+import { IconButton } from '@/components/ui/icon-button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { clearProvider, saveCredential } from '@/services/api-keys';
 import { isPlainAsciiWorkspaceId } from '@/lib/llm/anthropic-client';
@@ -56,9 +58,7 @@ interface ByokCredentialFormProps {
 }
 
 /** Both credential boxes share this so they stay identical by construction. */
-const INPUT_CLASS =
-  'w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm font-mono '
-  + 'focus:outline-none focus:ring-1 focus:ring-ring';
+const INPUT_CLASS = 'bg-background font-mono';
 
 export function ByokCredentialForm({
   provider,
@@ -133,7 +133,7 @@ export function ByokCredentialForm({
             : t('chatByok.credentialForm.pasteKeyLabel')}
         </label>
         <div className="relative">
-          <input
+          <Input
             ref={keyRef}
             id={`byok-${provider}-input`}
             type={show ? 'text' : 'password'}
@@ -145,14 +145,14 @@ export function ByokCredentialForm({
             spellCheck={false}
             className={`${INPUT_CLASS} pr-8`}
           />
-          <button
-            type="button"
+          <IconButton
+            size="icon-2xs"
             onClick={() => setShow(!show)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            aria-label={show ? t('chatByok.credentialForm.hideKeyAria') : t('chatByok.credentialForm.showKeyAria')}
+            className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
+            label={show ? t('chatByok.credentialForm.hideKeyAria') : t('chatByok.credentialForm.showKeyAria')}
           >
             {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-          </button>
+          </IconButton>
         </div>
         {keyValid && trimmedKey.length > 0 && trimmedKey !== savedKey && (
           <p className="text-2xs text-ok flex items-center gap-1">
@@ -175,7 +175,7 @@ export function ByokCredentialForm({
               {t('chatByok.credentialForm.workspaceOptionalSuffix')}
             </span>
           </label>
-          <input
+          <Input
             id="byok-anthropic-workspace"
             type="text"
             aria-invalid={!workspaceClean}

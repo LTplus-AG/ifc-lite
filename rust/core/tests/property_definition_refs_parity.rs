@@ -55,7 +55,7 @@ fn refs_of(attr5: &str) -> Option<Vec<u32>> {
 /// reference names none either. Kept out of the shared vectors because the
 /// TypeScript byte reader reads `[20]` here too.
 #[test]
-#[ignore = "defect: AttributeValue::as_ref_members unwraps a single EntityRef inside ANY typed value, not only IFCPROPERTYSETDEFINITIONSET (attribute_value.rs, #7681)"]
+#[ignore = "defect #14169: AttributeValue::as_ref_members unwraps a single EntityRef inside ANY typed value, not only IFCPROPERTYSETDEFINITIONSET (attribute_value.rs)"]
 fn another_typed_wrapper_of_one_reference_names_none() {
     assert_eq!(refs_of("IFCOTHERSET(#20)"), None);
     assert_eq!(refs_of("IFCLABEL(#20)"), None);

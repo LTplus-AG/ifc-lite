@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import type { PropertySet } from './encodingUtils';
 import { setDisplayName } from './setDisplayName';
 import { PropertyValueType } from '@ifc-lite/data';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
 import type { ProjectUnits } from '@ifc-lite/parser';
 import { useTranslation } from '@/i18n';
 import { usePersistentDisclosure } from './usePersistentDisclosure';
@@ -72,15 +73,16 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
     ? 'border-l-2 border-l-overlay-accent'
     : '';
 
-  const predefinedStatus = pset.predefined ? t('properties.propertySetCard.predefinedTooltip') : undefined;
+  const readOnlyStatus = pset.predefined ? t('properties.propertySetCard.predefinedTooltip')
+    : pset.name === PARAMETER_VALUES_SET ? t('properties.propertySetCard.parameterValuesTooltip') : undefined;
 
   return (
     <Collapsible open={open || !!searchQuery || containsFocused} onOpenChange={searchQuery || containsFocused ? undefined : setOpen} className={cn(INSPECTOR_SECTION, accentClass, 'group')}>
       <InspectorSectionTrigger
         title={<PropertySearchHighlight text={setDisplayName(pset.name, t('properties.propertySet.unnamed'))} query={searchQuery} />}
         count={pset.properties.length}
-        accessibleStatus={predefinedStatus}
-        tooltip={predefinedStatus}
+        accessibleStatus={readOnlyStatus}
+        tooltip={readOnlyStatus}
         icon={<>
           {isNewPset && (
             <Tooltip>
@@ -98,7 +100,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
               <TooltipContent>{t('properties.propertySetCard.hasMutationsTooltip')}</TooltipContent>
             </Tooltip>
           )}
-          {pset.predefined && (
+          {readOnlyStatus && (
             <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
           )}
           {isTypeProperty && !isNewPset && !hasMutations && (
@@ -125,7 +127,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
             const isMutated = prop.isMutated;
             const propKey = keyFor(prop.name);
             const isFocused = focusedPropKey != null && focusedPropKey === propKey;
-            const editing = Boolean(enableEditing && modelId && entityId && !searchQuery && !pset.predefined);
+            const editing = Boolean(enableEditing && modelId && entityId && !searchQuery && !readOnlyStatus);
             const nameClass = cn('min-w-0 truncate', isMutated ? 'text-foreground' : 'text-muted-foreground');
             const nameText = <PropertySearchHighlight text={prop.name} query={searchQuery} />;
             const nameTrigger = parsed.ifcType ? (

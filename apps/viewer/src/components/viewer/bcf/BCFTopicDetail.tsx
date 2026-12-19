@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { PlainButton } from '@/components/ui/plain-button';
 import type { BCFTopic, BCFViewpoint } from '@ifc-lite/bcf';
 import { useTranslation } from '@/i18n';
 import { PriorityBadge, formatDate, formatDateTime, TOPIC_STATUSES } from './bcfHelpers';
@@ -220,24 +221,23 @@ export function BCFTopicDetail({
                       {/* Snapshot */}
                       <div className="relative group">
                         {vp.snapshot ? (
-                          <button type="button" aria-label={`${t('bcf.topicDetail.viewpointAlt')} ${index + 1}`} className="block w-full hover:opacity-90 transition-opacity focus-visible:ring-2 focus-visible:ring-ring" onClick={() => onActivateViewpoint(vp)}>
+                          <PlainButton aria-label={`${t('bcf.topicDetail.viewpointAlt')} ${index + 1}`} className="block w-full hover:opacity-90 transition-opacity focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary focus-visible:ring-0" onClick={() => onActivateViewpoint(vp)}>
                             <img src={vp.snapshot} alt={t('bcf.topicDetail.viewpointAlt')} className="w-full object-contain" />
-                          </button>
+                          </PlainButton>
                         ) : (
-                          <button
-                            type="button"
+                          <PlainButton
                             aria-label={`${t('bcf.topicDetail.viewpointAlt')} ${index + 1}`}
-                            className="w-full aspect-video bg-muted flex items-center justify-center hover:bg-muted/80 transition-colors min-h-[120px] focus-visible:ring-2 focus-visible:ring-ring"
+                            className="w-full aspect-video bg-muted flex items-center justify-center hover:bg-muted/80 min-h-30 focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary focus-visible:ring-0"
                             onClick={() => onActivateViewpoint(vp)}
                           >
                             <Camera className="h-6 w-6 text-muted-foreground" />
-                          </button>
+                          </PlainButton>
                         )}
-                        {/* Delete button - hover only */}
+                        {/* Delete button - on hover or keyboard focus */}
                         <IconButton
                           label={t('bcf.topicDetail.deleteViewpointAria')}
                           variant="destructive"
-                          className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteViewpoint(vp.guid);
@@ -291,9 +291,8 @@ export function BCFTopicDetail({
                   >
                     {/* Show associated viewpoint thumbnail if present */}
                     {associatedViewpoint?.snapshot && (
-                      <button
-                        type="button"
-                        className="mb-2 block w-full rounded overflow-hidden border border-border hover:opacity-80 transition-opacity focus-visible:ring-2 focus-visible:ring-ring"
+                      <PlainButton
+                        className="mb-2 block w-full rounded overflow-hidden border border-border hover:opacity-80 transition-opacity"
                         onClick={() => onActivateViewpoint(associatedViewpoint)}
                       >
                         <img
@@ -301,7 +300,7 @@ export function BCFTopicDetail({
                           alt={t('bcf.topicDetail.associatedViewpointAlt')}
                           className="w-full max-h-24 object-contain bg-muted"
                         />
-                      </button>
+                      </PlainButton>
                     )}
                     <div className="flex items-center gap-2 mb-1 text-xs text-muted-foreground">
                       {comment.author && <><User className="h-3 w-3" /><span>{comment.author.split('@')[0]}</span></>}

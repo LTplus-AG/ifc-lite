@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { BATCH_CONSTANTS } from './constants.js';
 import { tombstoneInstanceRecords } from './instanced-tombstones.js';
 import { hostsOtherEntities } from './mesh-entity-hosting.js';
 import type { Scene } from './scene.js';
@@ -106,12 +107,8 @@ export function removeMeshesForEntityIn(scene: Scene, bridge: SceneEntityRemoval
       const idx = bucket.meshData.indexOf(meshData);
       if (idx >= 0) {
         bucket.meshData.splice(idx, 1);
-        // Match the byte-accounting `splitMeshForStreaming` uses
-        // (positions + normals). Without this, the bucket's size
-        // estimate stays inflated after removal and
-        // `resolveActiveBucket` may force unnecessary splits on
-        // subsequent inserts.
-        const bytes = meshData.positions.byteLength + meshData.normals.byteLength;
+        // Refund the same packed stride as bucket routing, including the entity ID.
+        const bytes = (meshData.positions.length / 3) * BATCH_CONSTANTS.BYTES_PER_VERTEX;
         bucket.vertexBytes = Math.max(0, bucket.vertexBytes - bytes);
       }
       affectedKeys.add(bucket.key);

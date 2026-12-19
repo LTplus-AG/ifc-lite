@@ -43,12 +43,14 @@
  *     written rather than the day someone updates this file;
  *   - each one must both TAKE a `modelId` and resolve through the single call
  *     that binds the store to it, so the gate cannot be half-performed;
- *   - every call site is checked, not just one, and the per-action counts are
- *     floored so a deletion is a deliberate diff.
+ *   - every call site is checked, not just one, and the counts are floored per
+ *     (module, action) so a deletion is a deliberate diff, and a call added in
+ *     one module cannot stand in for one lost from another.
  *
  * Run via `node scripts/check-collab-room-model-target.mjs` (CI node-test job).
  */
 
+import { readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as scan from './lib/collab-room-region-scan.mjs';
@@ -60,7 +62,15 @@ const ROOT =
     : join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const COLLAB_SLICE = 'apps/viewer/src/store/slices/collabSlice.ts';
-const MUTATION_SLICE = 'apps/viewer/src/store/slices/mutationSlice.ts';
+const SLICES_DIR = 'apps/viewer/src/store/slices';
+// The mutation slice is mutationSlice.ts plus every `mutationSlice.*.ts` split
+// out of it (#13379), tests aside. The list is read from the directory rather
+// than spelled here, so a module extracted later is scanned the day it lands,
+// not the day someone remembers to add it.
+const MUTATION_SLICE_FILES = readdirSync(join(ROOT, SLICES_DIR))
+  .filter((name) => /^mutationSlice(\..+)?\.ts$/.test(name) && !/\.test\.ts$/.test(name))
+  .sort()
+  .map((name) => `${SLICES_DIR}/${name}`);
 const MUTATION_WALL_RESIZE = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_SERVICE = 'apps/viewer/src/lib/remesh/remesh-service.ts'; // re-meshed geometry is mirrored here (#6232)
 const MUTATION_ROTATE_ENTITY = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts'; // the shared STEP rotate tail (#8446)
@@ -78,7 +88,7 @@ const region = (file, marker, label) => scan.region(file, marker, label, fail);
 const assertRegion = (reg, spec) => scan.assertRegion(reg, spec, fail);
 
 const collab = load(COLLAB_SLICE);
-const mutation = load(MUTATION_SLICE);
+const mutationSlice = MUTATION_SLICE_FILES.map(load);
 const mutationWallResize = load(MUTATION_WALL_RESIZE);
 const remeshService = load(REMESH_SERVICE);
 const mutationRotateEntity = load(MUTATION_ROTATE_ENTITY);
@@ -279,30 +289,42 @@ is the dangerous half.`,
 // getting it wrong re-opens the corruption one level up: passing
 // `activeModelId` would make the gate approve a private model's edit. Every
 // call is checked (not "at least one"), and the counts are floored so deleting
-// a call site is a deliberate, visible diff rather than a free pass.
+// a call site is a deliberate, visible diff rather than a free pass. Floors are
+// pinned per module, so a call added in one module cannot hide one lost from
+// another.
 //
 // `mutationSlice.collab-gate.test.ts` also pins the three property/attribute mirrors.
 const CALL_SITE_FLOOR = {
-  mirrorPropertyEdit: 1,
-  mirrorPropertyDelete: 1,
-  mirrorAttributeEdit: 1,
-  mirrorPlacementEdit: 5, // four moves' `publishMove(state, modelId, …)`, which mirrors and records them, and one rotate (#10810)
-  mirrorEntityRemove: 1,
-  mirrorEntityCreate: 1, // runInStoreElementBuilder: every add*, addColumn included
-  mirrorEntityGeometry: 1, // requestRemesh: every re-mesh (add*, resize, their undo / redo), one call per re-meshed element (#6232)
-  readCollabPlacement: 3,
-  collabTranslateEntity: 2,
-  collabRotateEntity: 1,
+  'apps/viewer/src/store/slices/mutationSlice.ts': {
+    mirrorPlacementEdit: 4, // the four moves' `publishMove(state, modelId, …)`, which mirrors and records them (#10810)
+    readCollabPlacement: 3,
+    collabTranslateEntity: 2,
+    collabRotateEntity: 1,
+  },
+  'apps/viewer/src/store/slices/mutationSlice.dataActions.ts': {
+    mirrorPropertyEdit: 1,
+    mirrorPropertyDelete: 1,
+    mirrorAttributeEdit: 1,
+  },
+  'apps/viewer/src/store/slices/mutationSlice.authoringActions.ts': {
+    mirrorEntityRemove: 1,
+    mirrorEntityCreate: 1, // runInStoreElementBuilder: every add*, addColumn included
+  },
+  [MUTATION_ROTATE_ENTITY]: { mirrorPlacementEdit: 1 }, // the rotate (#10810)
+  [REMESH_SERVICE]: { mirrorEntityGeometry: 1 }, // requestRemesh: every re-mesh (add*, resize, their undo / redo), one call per re-meshed element (#6232)
 };
 {
   const entityActionNames = new Set(entityActions.map((a) => a.name));
-  const seen = new Map();
+  const seen = new Map(); // file → (action → count)
+  const scanned = [...mutationSlice, mutationWallResize, remeshService, mutationRotateEntity];
   const CALL_RE = /(?:get\(\)\.((?:mirror|collab|readCollab)[A-Za-z]*)\(|\bpublishMove\([^,]*,)\s*([A-Za-z0-9_.()!]*)/g;
-  for (const file of [mutation, mutationWallResize, remeshService, mutationRotateEntity]) {
+  for (const file of scanned) {
+    const counts = new Map();
+    seen.set(file.rel, counts);
     for (const m of file.clean.matchAll(CALL_RE)) {
       const [, name = 'mirrorPlacementEdit', firstArg] = m;
       if (!entityActionNames.has(name)) continue;
-      seen.set(name, (seen.get(name) ?? 0) + 1);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
       if (firstArg !== 'modelId') {
         fail([
           `${file.rel}:${file.lineOf(m.index)}: \`${name}\` is handed \`${firstArg}\`, not \`modelId\`.`,
@@ -315,16 +337,28 @@ defect this guard exists to prevent.`,
       }
     }
   }
-  for (const [name, floor] of Object.entries(CALL_SITE_FLOOR)) {
-    const count = seen.get(name) ?? 0;
-    if (count < floor) {
+  for (const [rel, floors] of Object.entries(CALL_SITE_FLOOR)) {
+    const counts = seen.get(rel);
+    if (!counts) {
       fail([
-        `collab call sites: \`${name}\` is called ${count}× across ${MUTATION_SLICE}, ${MUTATION_WALL_RESIZE}, ${REMESH_SERVICE} and ${MUTATION_ROTATE_ENTITY}, expected at least ${floor}.`,
+        `collab call sites: ${rel} has floors in this guard but is not a file it scans.`,
         '',
-        'A call site was removed or renamed. If the removal is deliberate, lower the',
-        'floor in this guard in the same commit; otherwise an edit path silently',
-        'stopped syncing to the room.',
+        'The module was renamed or removed. Move its floors to the module that now',
+        'makes those calls, in the same commit.',
       ]);
+      continue;
+    }
+    for (const [name, floor] of Object.entries(floors)) {
+      const count = counts.get(name) ?? 0;
+      if (count < floor) {
+        fail([
+          `collab call sites: \`${name}\` is called ${count}× in ${rel}, expected at least ${floor}.`,
+          '',
+          'A call site was removed, renamed or moved. If that is deliberate, move or',
+          'lower its floor in this guard in the same commit; otherwise an edit path',
+          'silently stopped syncing to the room.',
+        ]);
+      }
     }
   }
 }
@@ -337,7 +371,9 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-const callSiteTotal = Object.values(CALL_SITE_FLOOR).reduce((a, b) => a + b, 0);
+const callSiteTotal = Object.values(CALL_SITE_FLOOR)
+  .flatMap((floors) => Object.values(floors))
+  .reduce((a, b) => a + b, 0);
 console.log(
-  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across 4, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
+  `check-collab-room-model-target: OK (3 regions across 2 files, call sites across ${3 + MUTATION_SLICE_FILES.length} files, ${entityActions.length} entity actions self-gated, ${callSiteTotal} call sites bound to modelId)`,
 );

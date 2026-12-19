@@ -30,6 +30,7 @@ import {
 } from '@/lib/cost/cost-tree';
 import { useCostBackend } from './useCostBackend';
 import type { CostModelEntry } from './useCostModels';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface CostTreeViewProps {
   entries: CostModelEntry[];
@@ -78,8 +79,7 @@ function ItemRow({
         style={{ paddingLeft: `${depth * 14 + 4}px` }}
       >
         {hasChildren ? (
-          <button
-            type="button"
+          <PlainButton
             onClick={(e) => {
               e.stopPropagation();
               setExpanded((v) => !v);
@@ -93,7 +93,7 @@ function ItemRow({
             aria-label={expanded ? t('costPanel.collapse') : t('costPanel.expand')}
           >
             {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          </button>
+          </PlainButton>
         ) : (
           <span className="w-3 shrink-0" />
         )}
@@ -180,12 +180,12 @@ function CostGraphTree({
       {(state.cyclic || state.mixedCurrency) && (
         <div className="mb-1 flex flex-wrap gap-1">
           {state.cyclic && (
-            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs font-medium text-amber-700 dark:text-amber-400">
+            <span className="inline-flex items-center gap-1 rounded border border-warn-border bg-warn-surface px-1.5 py-0.5 text-2xs font-medium text-warn">
               <AlertTriangle className="h-2.5 w-2.5" /> {t('costPanel.cyclicBadge')}
             </span>
           )}
           {state.mixedCurrency && (
-            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs font-medium text-amber-700 dark:text-amber-400">
+            <span className="inline-flex items-center gap-1 rounded border border-warn-border bg-warn-surface px-1.5 py-0.5 text-2xs font-medium text-warn">
               <Coins className="h-2.5 w-2.5" /> {t('costPanel.mixedCurrencyBadge')}
             </span>
           )}

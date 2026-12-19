@@ -73,7 +73,7 @@ export function EntityResultRow({ entity, onClick, detailsOpen, onToggleDetails 
           </div>
         </PlainButton>
         <PlainButton
-          className="shrink-0 p-3 rounded hover:bg-accent"
+          className="shrink-0 p-3 rounded hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
           onClick={onToggleDetails}
           aria-expanded={detailsOpen}
           aria-label={t(detailsOpen ? 'idsPanel.hideDetails' : 'idsPanel.showDetails')}

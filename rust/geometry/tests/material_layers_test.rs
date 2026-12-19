@@ -672,3 +672,34 @@ fn axis3_stacks_the_layers_through_the_extrusion_depth() {
         "AXIS3 POSITIVE, millimetres",
     );
 }
+
+/// #13373. A layer with no material still contributes its thickness. The
+/// usage offset must stay independent of the optional reference extent.
+#[test]
+fn reversed_layer_set_keeps_the_air_gap_and_signed_offset_13373() {
+    let content = "DATA;
+#10=IFCMATERIAL('Brick',$,$);
+#11=IFCMATERIALLAYER(#10,0.2,$,$,$,$,$);
+#12=IFCMATERIALLAYER($,0.04,.T.,$,$,$,$);
+#13=IFCMATERIALLAYER(#10,0.,$,$,$,$,$);
+#14=IFCMATERIALLAYERSET((#11,#13,#12),'Double skin',$);
+#15=IFCMATERIALLAYERSETUSAGE(#14,.AXIS3.,.NEGATIVE.,-0.12,2.8);
+#16=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#1,#2),#15);
+#17=IFCRELASSOCIATESMATERIAL('b',$,$,$,(#1),#10);
+#18=IFCRELASSOCIATESMATERIAL('c',$,$,$,#3,#15);
+ENDSEC;";
+    let mut decoder = EntityDecoder::new(content);
+    let index = MaterialLayerIndex::from_content(content, &mut decoder);
+    let Some(LayerBuildup::Sliceable {
+        layers, axis, direction_sense, offset_from_reference_line,
+    }) = index.get(1) else {
+        panic!("the second association should preserve the sliceable buildup");
+    };
+    assert_eq!(*axis, LayerAxis::Axis3);
+    assert_eq!((*direction_sense, *offset_from_reference_line), (-1., -0.12));
+    assert_eq!(layers.len(), 2);
+    assert_eq!((layers[0].material_id, layers[0].thickness), (10, 0.2));
+    assert_eq!((layers[1].material_id, layers[1].thickness), (0, 0.04));
+    assert_eq!(index.get(1), index.get(2));
+    assert!(index.get(3).is_none(), "RelatedObjects requires a list");
+}

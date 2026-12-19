@@ -76,6 +76,7 @@ export const propertiesIt = {
   "properties.propertySetCard.inheritedFromTypeTooltip": "Ereditato dal tipo: le modifiche si applicano a tutte le istanze di questo tipo",
   "properties.propertySetCard.editedBadge": "modificato",
   "properties.propertySetCard.predefinedTooltip": "Set predefinito (telaio o anta): i suoi valori sono attributi del record IFC e non possono essere modificati qui",
+  "properties.propertySetCard.parameterValuesTooltip": "Valori di un oggetto parametrico. Non possono essere modificati qui, perché dopo una modifica l'oggetto deve essere ricalcolato",
   "properties.propertySetCard.propertyModifiedTooltip": "Questa proprietà è stata modificata",
   "properties.unitDisplay.trigger": "Unità di visualizzazione",
   "properties.unitDisplay.fileUnit": "Unità del file",

@@ -23,6 +23,7 @@
 import React, { useCallback, useRef } from 'react';
 import { FileText, Layers, Palette, ScanLine } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n/en';
@@ -142,8 +143,7 @@ export function DrawingInspector({ vm, layers, panelWidth }: DrawingInspectorPro
       style={{ width }}
       data-drawing-inspector
     >
-      <button
-        type="button"
+      <PlainButton
         aria-label={t('section2d.inspector.resizeLabel')}
         className="absolute -left-1 top-0 z-10 h-full w-2 cursor-ew-resize touch-none"
         onPointerDown={handleResizeStart}

@@ -4,6 +4,7 @@
 
 import { withoutComments } from './step-comment-skip.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { frameArgs, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { OwnerHistoryFill } from './schema-converter-owner-history.js';
 import { IFC2X3_REQUIRED_SLOTS, type Ifc2x3RequiredSlot } from './generated/ifc2x3-required-slots.js';
 
@@ -89,13 +90,12 @@ export class Ifc2x3SlotFill {
    * slots was established.
    */
   private fillRequired(line: string, maxReferenceId?: number): string {
-    const open = line.indexOf('(');
-    const close = line.lastIndexOf(')');
-    const eq = line.indexOf('=');
-    if (eq < 0 || open <= eq || close <= open) return line;
-    const row = BY_TYPE.get(line.slice(eq + 1, open).trim().toUpperCase());
+    // A comment before the `=` may hold a `(` or `=` (#14048).
+    const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
+    if (frame === null) return line;
+    const row = BY_TYPE.get(line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase());
     if (row === undefined) return line;
-    const values = splitTopLevelStepArguments(line.slice(open + 1, close), maxReferenceId);
+    const values = splitTopLevelStepArguments(frameArgs(line, frame), maxReferenceId);
     if (values === null || values.length !== row.arity) return line;
     let changed = false;
     for (const [index, , fill] of row.slots) {
@@ -107,6 +107,6 @@ export class Ifc2x3SlotFill {
       values[index] = fill;
       changed = true;
     }
-    return changed ? `${line.slice(0, open + 1)}${values.join(',')}${line.slice(close)}` : line;
+    return changed ? withFrameArgs(line, frame, values.join(',')) : line;
   }
 }

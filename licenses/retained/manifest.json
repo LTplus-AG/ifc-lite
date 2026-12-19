@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "ff009ec84d16d82fb42957d2c36a80ade028eee72a846bcbeffa0a16ea2d84c4",
+  "manifestSha256": "604ecccf0c1e7da58598cdb0d4c6836f311aecb1207e7b3176bd37d156533d5c",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -858,9 +858,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -2320,9 +2320,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -3540,9 +3540,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -4370,9 +4370,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustversion",
@@ -8370,7 +8370,7 @@
     },
     {
       "name": "rustc-hash",
-      "version": "2.1.4",
+      "version": "2.1.5",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",

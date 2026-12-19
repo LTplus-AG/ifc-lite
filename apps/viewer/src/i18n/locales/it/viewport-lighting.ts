@@ -253,7 +253,7 @@ export const viewportLightingIt = {
   "solarAnalysis.minutes": "Intervallo (min)",
   "solarAnalysis.weather": "File meteo (EPW)",
   "solarAnalysis.optional": "Facoltativo per le ore di sole e ombra. Carica un anno meteorologico tipico per stimare l’irradiazione e la produzione FV.",
-  "solarAnalysis.leap": "I dati meteo coprono 365 giorni. Il 29 febbraio conta solo nel calcolo geometrico delle ore di sole e ombra.",
+  "solarAnalysis.leap": "I dati meteo coprono 365 giorni. L’energia del 29 febbraio riprende i dati meteo del 28 febbraio.",
   "solarAnalysis.remove": "Rimuovi",
   "solarAnalysis.preview": "Verifica le superfici",
   "solarAnalysis.running": "Preparazione dello studio",

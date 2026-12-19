@@ -439,3 +439,52 @@ fn process_triangulated_faceset_direct_refuses_pn_index_7689() {
     let without = b"#77=IFCTRIANGULATEDFACESET(#78,$,$,((1,2,3)),$);";
     assert!(process_triangulated_faceset_direct(without, |_| Some(points.to_vec())).is_some());
 }
+
+/// A CoordList point is `LIST [3:3]`. The walk only checked the list's
+/// balance, so a two-value point was flattened into the stream and every
+/// later vertex shifted one slot: `((1.,2.),(3.,4.,5.))` read as the five
+/// values `[1, 2, 3, 4, 5]`, i.e. the points `(1,2,3)` and a dangling `(4,5)`.
+/// Values outside a point (depth 0 or 1) and lists nested deeper were taken
+/// as coordinates too. Each must refuse the list, comment-aware twin included
+/// (#14048).
+#[test]
+fn coordinate_list_refuses_points_that_are_not_three_values() {
+    for list in [
+        &b"((1.,2.),(3.,4.,5.))"[..],
+        b"((1.,2.,3.),(4.,5.,6.,7.))",
+        b"((1.,2.,3.),())",
+        b"(1.,2.,3.)",
+        b"1.,2.,3.",
+        b"((1.,2.,3.),4.)",
+        b"(((1.,2.,3.)))",
+        b"((1.,2.,3.)),((4.,5.,6.))",
+        b"((1.,2.) /* c */,(3.,4.,5.))",
+    ] {
+        let shown = String::from_utf8_lossy(list);
+        assert_eq!(parse_coordinates_direct_f64(list), Vec::<f64>::new(), "{shown}");
+        assert_eq!(parse_coordinates_direct(list), Vec::<f32>::new(), "{shown}");
+    }
+    assert_eq!(
+        extract_coordinate_list_from_entity(b"#1=IFCCARTESIANPOINTLIST3D(((1.,2.),(3.,4.,5.)),$);"),
+        None
+    );
+    // Control: well-formed points still read, with trivia between them.
+    assert_eq!(
+        parse_coordinates_direct_f64(b"( (1.,2.,3.) ,\t(4.,5.,6.) /* c */)"),
+        [1., 2., 3., 4., 5., 6.]
+    );
+}
+
+/// A CoordList is `LIST [1:?]`: an empty outer list is no list of points, so
+/// the entity readers refuse it (`None`) rather than answer an empty success
+/// (#14048). The control shows a one-point list is still a parse.
+#[test]
+fn coordinate_list_refuses_an_empty_outer_list() {
+    let empty = b"#1=IFCCARTESIANPOINTLIST3D((),$);";
+    assert_eq!(extract_coordinate_list_from_entity(empty), None);
+    assert_eq!(extract_coordinate_list_from_entity_f64(empty), None);
+    assert_eq!(extract_coordinate_list_from_entity(b"#1=IFCCARTESIANPOINTLIST3D(( ),$);"), None);
+    let one = b"#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)),$);";
+    assert_eq!(extract_coordinate_list_from_entity(one), Some(vec![1.0, 2.0, 3.0]));
+    assert_eq!(extract_coordinate_list_from_entity_f64(one), Some(vec![1.0, 2.0, 3.0]));
+}

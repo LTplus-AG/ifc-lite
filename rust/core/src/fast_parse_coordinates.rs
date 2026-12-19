@@ -10,6 +10,9 @@
 use super::{comments, estimate_float_count};
 use crate::parser::{is_step_space, parse_step_numeric, skip_step_trivia};
 
+/// Values per point of an `IfcCartesianPointList3D` (`LIST [3:3]`).
+const POINT_ARITY: usize = 3;
+
 /// Walk a `((x,y,z),(…))` coordinate list the way the tokenizer reads it:
 /// items separated by exactly one `,`, lists opened by `(` and closed by `)`,
 /// STEP whitespace (and `/* … */` comments when `COMMENTS`) as trivia, and
@@ -19,6 +22,13 @@ use crate::parser::{is_step_space, parse_step_numeric, skip_step_trivia};
 /// one (`nan`, `$`), a dropped comma (`1.52 .3`), a missing value (`1.,,2.`),
 /// a trailing comma (`(1.,2.,)`) or an unbalanced list (`((1.,2.,3.)`). A
 /// refused list is never read as a shorter or shifted one (#5266).
+///
+/// The shape is the `IfcCartesianPointList3D.CoordList` one, `LIST [1:?] OF
+/// LIST [3:3]`: one outer list of points, each exactly [`POINT_ARITY`]
+/// values. A point of two or four values, a value outside a point, a list
+/// nested deeper or anything after the outer list is refused too: flattened,
+/// `((1.,2.),(3.,4.,5.))` shifted every later vertex by one slot. So is an
+/// empty outer list `()` or empty input, which `[1:?]` does not allow.
 ///
 /// `COMMENTS` is a const so the hot, comment-free instantiation carries no
 /// comment check at all (#4720 / #4735): callers dispatch to the `true`
@@ -31,8 +41,9 @@ pub(super) fn read_coordinate_list<T: fast_float2::FastFloat + Into<f64>, const 
     let (mut pos, len) = (0, bytes.len());
     // `after_item`: a value or a closed list was just read, so `,` or `)`
     // must come next. `after_comma`: a `,` was just read, so an item must.
-    // `depth`: open lists, which must all close by the end of input.
-    let (mut after_item, mut after_comma, mut depth) = (false, false, 0usize);
+    // `depth`: open lists (1 = the outer list, 2 = a point), which must all
+    // close by the end of input. `point_len`: values read in the open point.
+    let (mut after_item, mut after_comma, mut depth, mut point_len) = (false, false, 0usize, 0usize);
     loop {
         if COMMENTS {
             pos = skip_step_trivia(bytes, pos)?;
@@ -43,30 +54,39 @@ pub(super) fn read_coordinate_list<T: fast_float2::FastFloat + Into<f64>, const 
         }
         let Some(&b) = bytes.get(pos) else { break };
         match b {
-            b',' if after_item => {
+            b',' if after_item && depth > 0 => {
                 (after_item, after_comma) = (false, true);
                 pos += 1;
             }
             b')' if !after_comma && depth > 0 => {
+                if depth == 2 {
+                    if point_len != POINT_ARITY {
+                        return None;
+                    }
+                    point_len = 0;
+                }
                 after_item = true;
                 depth -= 1;
                 pos += 1;
             }
-            b'(' if !after_item => {
+            b'(' if !after_item && depth < 2 => {
                 after_comma = false;
                 depth += 1;
                 pos += 1;
             }
-            _ if !after_item => {
+            _ if !after_item && depth == 2 => {
                 let (value, consumed) = parse_step_numeric::<T>(&bytes[pos..])?;
                 result.push(value);
                 (after_item, after_comma) = (true, false);
+                point_len += 1;
                 pos += consumed;
             }
             _ => return None,
         }
     }
-    (!after_comma && depth == 0).then_some(result)
+    // Every point is exactly `POINT_ARITY` values, so a non-empty result is
+    // at least one point.
+    (!after_comma && depth == 0 && !result.is_empty()).then_some(result)
 }
 
 /// [`parse_coordinates_direct`] that says when it refused the list (`None`)

@@ -207,7 +207,9 @@ fn simplify_with_guard(
                 })
                 .find(|&k| keep[k]);
             let (prev, next) = match (prev, next) {
-                (Some(p), Some(n)) if p != i && n != i && p != n => (p, n),
+                // `(1..n)` offsets never revisit `i`; only `p == n` (two live
+                // vertices) leaves no corner to test.
+                (Some(p), Some(n)) if p != n => (p, n),
                 _ => continue,
             };
             let a = ring[prev];
@@ -273,7 +275,8 @@ pub(super) fn clean_ring(
 /// The width gate is what keeps a real opening on a large face, which the plane
 /// share alone filled (#4698). The share gate is what keeps a hairline ring that
 /// is most of its plane, such as a µm-deep reveal lip. Fewer than three vertices
-/// is noise.
+/// is noise, and so is a ring whose area is not finite: a NaN or infinite
+/// coordinate makes every comparison below meaningless.
 ///
 pub(super) fn ring_is_noise(
     ring: &[nalgebra::Point2<f64>],
@@ -287,7 +290,7 @@ pub(super) fn ring_is_noise(
     let edges = || (0..n).map(|i| (ring[i], ring[(i + 1) % n]));
     let twice_signed_area: f64 = edges().map(|(a, b)| a.x * b.y - b.x * a.y).sum();
     let area = (twice_signed_area * 0.5).abs();
-    if area < NOISE_AREA {
+    if !area.is_finite() || area < NOISE_AREA {
         return true;
     }
     if !(area < plane_area * NOISE_PLANE_SHARE) {
@@ -307,16 +310,21 @@ const NOISE_AREA: f64 = 1.0e-8;
 /// Share of its plane under which a thin ring counts as noise ([`ring_is_noise`]).
 const NOISE_PLANE_SHARE: f64 = 1.0e-4;
 
+/// `2^floor(log2(x))`, exactly, for every positive finite `x` (0 otherwise).
 pub(super) fn floor_pow2(x: f64) -> f64 {
     if !x.is_finite() || x <= 0.0 {
         return 0.0;
     }
-    // 2^floor(log2(x)) via the unbiased exponent of the f64 representation.
-    let exp = x.to_bits() >> 52 & 0x7ff; // biased exponent
-    let unbiased = exp as i64 - 1023;
-    // f64::powi keeps a power-of-two base exact; 2.0_f64.powi is exact for the
-    // representable exponent range we hit (|coords| ≲ 1e7 ⇒ exponent ≲ 24).
-    2.0_f64.powi(unbiased as i32)
+    let bits = x.to_bits();
+    let exp = bits >> 52; // biased exponent; the sign bit is clear here
+    if exp == 0 {
+        // Subnormal: no implicit leading bit, so the value is its highest set
+        // mantissa bit. Reading the exponent field alone would return 2^-1023,
+        // up to 2^51 times `x`.
+        return f64::from_bits(1 << (63 - bits.leading_zeros()));
+    }
+    // Normal: clearing the mantissa keeps exactly the leading power of two.
+    f64::from_bits(exp << 52)
 }
 
 #[cfg(test)]

@@ -50,6 +50,35 @@ async function touch(device: CDPSession, type: 'touchStart' | 'touchMove' | 'tou
   await device.send('Input.dispatchTouchEvent', { type, touchPoints: points });
 }
 
+/**
+ * A one-finger drag, dispatched as one synchronous burst inside the page.
+ *
+ * The viewer turns a finger that rests `HOLD_MS` (500 ms, `touchLongPress.ts`)
+ * without leaving tap slop into a long press: the orbit is swallowed and the
+ * "Entity actions" menu opens. Sent as separate CDP `Input.dispatchTouchEvent`
+ * round trips, the first move could reach the page more than 500 ms after the
+ * start on a loaded runner, so the drag became a hold. One `page.evaluate`
+ * runs start, moves and end in a single task, so the hold timer cannot fire
+ * between them however slow the runner is (#14226).
+ */
+async function orbitOneFinger(page: Page, center: { x: number; y: number }): Promise<void> {
+  await page.evaluate(({ x, y }) => {
+    const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-viewport="main"]');
+    if (!canvas) throw new Error('viewer canvas is missing');
+    const send = (type: 'touchstart' | 'touchmove' | 'touchend', px: number | null) => {
+      const finger = px === null ? [] : [new Touch({ identifier: 1, target: canvas, clientX: px, clientY: y })];
+      const changed = px === null ? [new Touch({ identifier: 1, target: canvas, clientX: x + 100, clientY: y })] : finger;
+      canvas.dispatchEvent(new TouchEvent(type, {
+        touches: finger, targetTouches: finger, changedTouches: changed, bubbles: true, cancelable: true,
+      }));
+    };
+    send('touchstart', x);
+    for (let dx = 20; dx <= 100; dx += 20) send('touchmove', x + dx);
+    send('touchend', null);
+  }, center);
+  await page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r)); });
+}
+
 async function visibleFaces(page: Page): Promise<Array<{ globalId: number; x: number; y: number }>> {
   return page.evaluate(() => {
     const state = globalThis.__ifc_lite_viewer_store__.getState();
@@ -233,11 +262,7 @@ test('one finger orbits, two fingers pinch, taps select and measure, and hold op
   const device = await page.context().newCDPSession(page);
   try {
     const beforeOrbit = await viewpoint(page);
-    await touch(device, 'touchStart', [{ ...center, id: 1 }]);
-    for (let dx = 20; dx <= 100; dx += 20) {
-      await touch(device, 'touchMove', [{ x: center.x + dx, y: center.y, id: 1 }]);
-    }
-    await touch(device, 'touchEnd', []);
+    await orbitOneFinger(page, center);
     const afterOrbit = await viewpoint(page);
     expect(afterOrbit.position).not.toEqual(beforeOrbit.position);
 

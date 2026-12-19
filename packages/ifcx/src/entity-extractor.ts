@@ -113,8 +113,7 @@ export function extractEntities(
     // shows a geometry indicator for scan entries.
     const hasGeometry = (geometryIndex.get(node.path) ?? false) || isPointCloud;
 
-    // Check if this is a type definition
-    const isType = typeCode.toUpperCase().endsWith('TYPE');
+    const isType = typeDefs.has(node.path);
 
     // Extract objectType the same way. It used to be filled with `typeCode`,
     // which fabricated an ObjectType for every IFCX-sourced entity: every

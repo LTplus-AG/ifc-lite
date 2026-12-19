@@ -14,11 +14,15 @@ import { resetFeaturesForTest } from '@/lib/features';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useAnalysisHost, type ResolvedSite } from '@/lib/solar-analysis/host';
-import { useAnalysis } from '@/lib/solar-analysis/session';
+import { emptySurroundings, installSolarWorker } from '@/test/solar-worker-fixture';
+import { clearStudy, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Study } from '@/lib/solar-analysis/types';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
 import { studyShadowsEnabled } from '@/store/slices/solarSlice';
-import { cleanup, click, render, settle } from '@/test/render.js';
+import { IDBFactory } from 'fake-indexeddb';
+import { cleanup, click, render, settle, type } from '@/test/render.js';
+import { deleteStudy, loadStudy, saveStudy } from '@/lib/solar-analysis/library';
+import { useLibrary } from '@/lib/solar-analysis/library-actions';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { SolarChunkBoundary } from '../SolarChunkBoundary';
 import { SolarToolbar } from '../solar/SolarToolbar';
@@ -58,6 +62,7 @@ afterEach(() => {
   resetFeaturesForTest();
   useViewerStore.setState(useViewerStore.getInitialState(), true);
   useAnalysis.setState(useAnalysis.getInitialState(), true);
+  useLibrary.setState(useLibrary.getInitialState(), true);
   useAnalysisHost.setState(useAnalysisHost.getInitialState(), true);
   modelIndices(useViewerStore.getState().models);
 });
@@ -566,4 +571,303 @@ test('#13857 a roof plan click supersedes a pending 3D pick', async () => {
   await pending;
   assert.equal(useAnalysis.getState().cell, 1);
   assert.deepEqual(applied, []);
+});
+
+test('#14190 Clear wins over an open or comparison that is still loading', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    await saveStudy(study);
+    useAnalysis.setState({ study });
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    for (const label of ['Open', 'Compare']) {
+      act(() => useAnalysis.setState({ study, compare: null }));
+      click(button(root, label)!);
+      act(() => clearStudy());
+      await wait();
+      assert.equal(useAnalysis.getState().study, null);
+      assert.equal(useAnalysis.getState().compare, null);
+      assert.equal(useAnalysis.getState().tab, 'setup');
+    }
+    click(button(root, 'Open')!);
+    await wait();
+    assert.equal(useAnalysis.getState().study?.name, study.name, 'a later open still works');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 Clear wins at every step after the solver has checked the surroundings', async () => {
+  initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  let replied = () => {};
+  const restoreWorker = installSolarWorker({ onReply: () => replied() });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    const { latitude, longitude } = study.options.site;
+    study.weather = { station: 'S', latitude, longitude, offset: 1, distanceKm: 0, hash: 'f'.repeat(64) };
+    study.context = emptySurroundings(study.options.site);
+    await saveStudy(study);
+    useAnalysis.setState({ study: null });
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+    // Clear one microtask later each time, until an open finishes before its Clear.
+    let opened = false;
+    for (let steps = 0; !opened && steps < 100; steps++) {
+      const reply = new Promise<void>(resolve => { replied = resolve; });
+      click(button(root, 'Open')!);
+      await act(async () => {
+        await reply;
+        for (let i = 0; i < steps; i++) await Promise.resolve();
+        opened = useAnalysis.getState().study !== null;
+        clearStudy();
+        for (let i = 0; i < 20; i++) await settle();
+      });
+      assert.equal(useAnalysis.getState().study, null, `cleared after ${steps} steps`);
+      assert.equal(useAnalysis.getState().error, '');
+    }
+    assert.ok(opened, 'the last open finished before its Clear');
+  } finally {
+    restoreWorker();
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+/** A library with its own storage, whose panel can close and open again while the study worker is held. */
+async function withLibrary(run: (library: {
+  mount: () => Promise<HTMLElement>; wait: () => Promise<void>; hold: () => () => void; slow: Study;
+}) => Promise<void>) {
+  initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  let restoreWorker = installSolarWorker();
+  const slow = roofStudy();
+  slow.faces[0].guid = 'roof-guid';
+  slow.context = emptySurroundings(slow.options.site);
+  try {
+    await run({
+      slow, wait,
+      hold() {
+        restoreWorker();
+        let release = () => {};
+        const held = new Promise<void>(resolve => { release = resolve; });
+        restoreWorker = installSolarWorker({ hold: () => held });
+        return release;
+      },
+      async mount() {
+        cleanup();
+        const root = render(<Library stale={false} />);
+        const list = root.querySelector('details')!;
+        act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+        await wait();
+        return root;
+      },
+    });
+  } finally {
+    restoreWorker();
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+}
+const names = (root: HTMLElement) => [...root.querySelectorAll('p[title]')].map(p => p.textContent);
+const nameStudy = (root: HTMLElement, name: string) => type(root.querySelector('input')!, name);
+
+test('#14190 a reopened panel waits for the open or comparison that is still loading', async () => {
+  await withLibrary(async ({ mount, wait, hold, slow }) => {
+    const other = { ...roofStudy(), name: 'Other', faces: slow.faces };
+    await saveStudy(slow);
+    await saveStudy(other);
+    const ask = (root: HTMLElement, name: string, label: string) => {
+      const row = [...root.querySelectorAll<HTMLElement>('div')].find(div => div.querySelector(':scope > p')?.textContent === name);
+      click(button(row!, label)!);
+    };
+    for (const label of ['Open', 'Compare']) {
+      const release = hold();
+      act(() => useAnalysis.setState({ study: other, compare: null }));
+      const shown = () => (label === 'Open' ? useAnalysis.getState().study : useAnalysis.getState().compare)?.name;
+      ask(await mount(), slow.name, label);
+      const root = await mount();
+      assert.equal(root.querySelector('fieldset')!.disabled, true, label);
+      ask(root, other.name, label);
+      release();
+      await wait();
+      assert.equal(shown(), slow.name, label);
+      ask(root, other.name, label);
+      await wait();
+      assert.equal(shown(), 'Other', label);
+      assert.equal(useAnalysis.getState().error, '');
+    }
+  });
+});
+
+test('#14190 studies saved around a reopened panel keep their own names and contents', async () => {
+  await withLibrary(async ({ mount, wait, hold, slow }) => {
+    const release = hold();
+    act(() => useAnalysis.setState({ study: slow }));
+    let root = await mount();
+    nameStudy(root, 'First');
+    click(button(root, 'Save study and view')!);
+    root = await mount();
+    nameStudy(root, 'Second');
+    click(button(root, 'Save study and view')!);
+    act(() => updateStudy({ metric: 'shadow' })); // made while the first save is still being checked
+    release();
+    await wait();
+    assert.deepEqual(names(root), ['First']);
+    assert.equal(useAnalysis.getState().study?.name, 'First');
+    assert.equal(useAnalysis.getState().study?.metric, 'shadow');
+    nameStudy(root, 'Second');
+    click(button(root, 'Save study and view')!);
+    await wait();
+    assert.equal((await loadStudy('First')).metric, 'hours');
+    assert.equal((await loadStudy('Second')).metric, 'shadow');
+    assert.equal(useAnalysis.getState().study?.name, 'Second');
+  });
+});
+
+test('#14190 a reopened panel shows what a save or delete did after it opened', async () => {
+  await withLibrary(async ({ mount, wait, hold, slow }) => {
+    const release = hold();
+    act(() => useAnalysis.setState({ study: { ...slow, name: 'First' } }));
+    click(button(await mount(), 'Save study and view')!);
+    let root = await mount();
+    assert.deepEqual(names(root), []);
+    release();
+    await wait();
+    assert.deepEqual(names(root), ['First']);
+    assert.ok(button(root, 'Replace saved study'));
+    // A save queued before the delete keeps the delete waiting too.
+    const releaseSave = hold();
+    const queued = saveStudy({ ...slow, name: 'Queued' });
+    click(button(root, 'Delete')!);
+    click(button(root, 'Confirm deletion')!);
+    root = await mount();
+    assert.deepEqual(names(root), ['First']);
+    releaseSave();
+    await queued;
+    await wait();
+    assert.deepEqual(names(root), ['Queued']);
+  });
+});
+
+test('#14190 a failed save stays visible and keeps the edit in a reopened panel', async () => {
+  await withLibrary(async ({ mount, wait, hold, slow }) => {
+    await saveStudy(slow);
+    hold();
+    const workers: { onerror?: (event: { message: string }) => void }[] = [];
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+      onerror?: (event: { message: string }) => void;
+      constructor() { workers.push(this); }
+      postMessage() {}
+      terminate() {}
+    } });
+    act(() => useAnalysis.setState({ study: { ...slow, metric: 'shadow' } }));
+    click(button(await mount(), 'Replace saved study')!);
+    const root = await mount();
+    click(button(root, 'Open')!);
+    await wait();
+    assert.equal(workers.length, 1);
+    act(() => workers[0].onerror!({ message: 'The check failed.' }));
+    await wait();
+    assert.equal(workers.length, 1, 'the open was not queued');
+    assert.equal(useAnalysis.getState().error, 'The check failed.');
+    assert.equal(useAnalysis.getState().study?.metric, 'shadow');
+    assert.equal(root.querySelector('fieldset')!.disabled, false);
+  });
+});
+
+test('#14190 the leap-day note appears only for weather without February 29', () => {
+  useViewerStore.setState({ ...fixtureModels(fixtureModel('roof')), solarDateMs: Date.UTC(2024, 5, 21) });
+  useAnalysisHost.setState({ site });
+  for (const [hours, shown] of [[8760, true], [8784, false]] as const) {
+    const values = Array<number>(hours).fill(0);
+    useAnalysis.setState({ weather: { site: `${site.latitude}/${site.longitude}`, hash: 'h', data: { station: 'S', latitude: 47, longitude: 8, offset: 1,
+      distanceKm: 0, dni: values, dhi: values, ghi: values, temperature: values, wind: values } } });
+    assert.equal(/February 29/.test(render(<Setup />).textContent ?? ''), shown, `${hours} hours`);
+  }
+});
+
+test('#14190 an open that fails after Clear leaves no error behind', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    await saveStudy(study);
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    await deleteStudy(study.name);
+    for (const clear of [true, false]) {
+      act(() => useAnalysis.setState({ error: '' }));
+      click(button(root, 'Open')!);
+      if (clear) act(() => clearStudy());
+      await wait();
+      assert.equal(useAnalysis.getState().error !== '', !clear);
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 a delete that fails after Clear still tells the user', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const factory = new IDBFactory();
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: factory });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    await saveStudy(study);
+    useAnalysis.setState({ study, error: '' });
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    click(button(root, 'Delete')!);
+    factory.open = () => { throw new Error('Storage is blocked'); };
+    click(button(root, 'Confirm deletion')!);
+    act(() => clearStudy());
+    await wait();
+    assert.match(useAnalysis.getState().error, /Storage is blocked/);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 a click on a thin roof plan selects the cell drawn there', () => {
+  const study = roofStudy();
+  // 800 px / 100 m makes the 0.13 m height 1.04 px, drawn on a 2 px canvas.
+  Object.assign(study.faces[0], { width: 100, height: 0.13, nx: 1000, ny: 2, cellSize: 0.1, areas: Array(2000).fill(0.01),
+    triangles: [0, 0, 100, 0, 100, 0.13, 0, 0, 100, 0.13, 0, 0.13],
+    values: { hours: Array(2000).fill(1), shadow: Array(2000).fill(0) } });
+  useAnalysis.setState({ study, cell: null });
+  const root = render(<Results study={study} stale={false} />);
+  const canvas = root.querySelector('figure canvas');
+  assert.ok(canvas);
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 800, 200);
+  const pick = (clientY: number) => act(() => {
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 400.4, clientY }));
+  });
+  pick(50); // empty canvas above the roof
+  assert.equal(useAnalysis.getState().cell, null);
+  pick(110); // 0.1125 m up: second row
+  assert.equal(useAnalysis.getState().cell, 1500);
 });

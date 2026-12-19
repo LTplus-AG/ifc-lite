@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! M4 gates each capped band and its sum against independent IFC integrals.
+use super::clips::tolerance;
 pub(super) fn check(product: &super::ShapeOnlyProduct, sources: &super::SourceContext<'_>,
     tolerances: &serde_json::Value) -> Vec<super::OracleResult> {
     if !product.parts.iter().any(|p|p.layer.is_some()) {return Vec::new();}
@@ -14,13 +15,18 @@ pub(super) fn check(product: &super::ShapeOnlyProduct, sources: &super::SourceCo
         sum+=volume;
         let expected=part.layer.and_then(|l|expected.volumes.get(usize::from(l.index))).copied().unwrap_or(f64::NAN);
         let value=super::super::metrics::relative(volume,expected);
-        let limit=tolerances["layerBandVolumeRelative"][key].as_f64().unwrap_or(0.);
+        let limit=tolerance(tolerances,"layerBandVolumeRelative",key);
         results.push(super::OracleResult{family:"layerBandVolumeRelative",value,limit,pass:value<=limit,gated:true,..Default::default()});
     }
     let value=super::super::metrics::relative(sum,expected.opened_volume);
-    let limit=tolerances["layerBandSumRelative"][key].as_f64().unwrap_or(0.);
+    let limit=tolerance(tolerances,"layerBandSumRelative",key);
     results.push(super::OracleResult{family:"layerBandSumRelative",value,limit,pass:value<=limit,gated:true,..Default::default()});
-    let limit=tolerances["layerCapWeldMetres"][key].as_f64().unwrap_or(0.);
-    results.push(super::OracleResult{family:"layerCapWeldMetres",value:product.max_snap_metres,limit,pass:product.max_snap_metres<=limit,gated:true,..Default::default()});
+    results.push(weld(product.max_snap_metres,tolerances,key));
     results
+}
+/// The cap weld gate. A snap is a distance: a negative or non-finite one is a broken
+/// measurement, never one within the limit.
+pub(crate) fn weld(snap:f64,tolerances:&serde_json::Value,key:&str)->super::OracleResult {
+    let limit=tolerance(tolerances,"layerCapWeldMetres",key);
+    super::OracleResult{family:"layerCapWeldMetres",value:snap,limit,pass:snap.is_finite()&&(0. ..=limit).contains(&snap),gated:true,..Default::default()}
 }

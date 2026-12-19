@@ -365,3 +365,74 @@ fn de_boor_oracle_agrees_on_every_knot_vector_7687() {
     }
     eprintln!("worst error {worst:e}");
 }
+
+#[test]
+fn short_knot_tables_zero_pad_missing_basis_functions() {
+    // #4901: at 1.5 the two complete quadratic bases contribute
+    // (2 - u)^2 / 2 and u * (2 - u) / 2 + (2 - u) * (u - 1).
+    let quadratic = bspline_basis_table(2, 1.5, &[0., 0., 1., 2., 2.], 4);
+    assert_eq!(quadratic, [0.125, 0.625, 0.0, 0.0]);
+    let exhausted = bspline_basis_table(3, 0.7, &[0., 0.5, 1., 1.5], 4);
+    assert_eq!(exhausted, [0.0; 4]);
+}
+
+/// The two-buffer table build as it shipped before it was done in place,
+/// level by level into a fresh vector, for the bit comparison below.
+fn two_buffer_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Vec<f64> {
+    let degree = degree.min(MAX_BSPLINE_DEGREE);
+    if count == 0 || knots.len() < 2 {
+        return vec![0.0; count];
+    }
+    let width = count.saturating_add(degree).saturating_add(1).min(knots.len() - 1);
+    let mut cur: Vec<f64> = (0..width).map(|i| if knots[i] <= u && u < knots[i + 1] { 1.0 } else { 0.0 }).collect();
+    close_end_span(&mut cur, degree, u, knots);
+    for k in 1..=degree {
+        if cur.len() <= 1 {
+            cur.clear();
+            break;
+        }
+        let mut next = vec![0.0; cur.len() - 1];
+        for (i, slot) in next.iter_mut().enumerate() {
+            let left = if i + k < knots.len() {
+                let denom = knots[i + k] - knots[i];
+                if denom.abs() < tol::BASIS_EPS { 0.0 } else { (u - knots[i]) / denom * cur[i] }
+            } else {
+                0.0
+            };
+            let right = if i + k + 1 < knots.len() && i + 1 < cur.len() {
+                let denom = knots[i + k + 1] - knots[i + 1];
+                if denom.abs() < tol::BASIS_EPS { 0.0 } else { (knots[i + k + 1] - u) / denom * cur[i + 1] }
+            } else {
+                0.0
+            };
+            *slot = left + right;
+        }
+        cur = next;
+    }
+    cur.resize(count, 0.0);
+    cur
+}
+
+/// #14048: the in-place build gives every cell the bits the two-buffer build
+/// did, on clamped, unclamped, non-monotone, NaN and short knot tables.
+#[test]
+fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
+    let cases: &[(usize, &[f64], usize)] = &[
+        (3, &[0., 0., 0., 0., 0.3, 0.7, 1., 1., 1., 1.], 6),
+        (2, &[0., 1., 2., 3., 4., 5., 6.], 4),
+        (3, &[0., 0.5, 0.2, 1., 0.9, 1.5, 2., 0.1, 3.], 5),
+        (2, &[0., 0., f64::NAN, 1., 1., 1.], 3),
+        (3, &[0., 0.5, 1., 1.5], 4),
+        (5, &[0., 0., 1., 2., 2.], 4),
+        (1, &[0., 0., 1., 1.], 2),
+    ];
+    for &(degree, knots, count) in cases {
+        for s in 0..=40 {
+            let u = -0.1 + 3.2 * s as f64 / 40.0 + 1.0 / 7.0;
+            let got = bspline_basis_table(degree, u, knots, count);
+            let want = two_buffer_basis_table(degree, u, knots, count);
+            let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&got), bits(&want), "degree {degree} knots {knots:?} u {u}");
+        }
+    }
+}

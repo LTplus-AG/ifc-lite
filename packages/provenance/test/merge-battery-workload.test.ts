@@ -16,7 +16,8 @@ import type { EntityState } from '../src/merge-model.js';
 const SEED = 20260724;
 
 describe('buildBaseModel', () => {
-  /** Bounds of an entity's single mesh (the base model never cuts or multi-meshes). */
+  /** Bounds of an entity's single mesh (the base model never cuts or
+   *  multi-meshes). */
   const boundsOf = (entity: EntityState): Aabb => aabbFromMesh([...entity.meshes.values()][0]!);
 
   it('lays out 2 storeys x 12 grid elements, every other one hosting an opening strictly inside it (B4.2; pinned for the #13375 workload move)', () => {

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useState } from 'react';
 import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { rasterLandmarkAt, rasterLandmarkFraction, completeRasterCalibration, type RasterCalibration, type RasterCalibrationFrame } from '@/lib/appearance/raster-calibration.js';
 import { useTranslation } from '@/i18n';
 
@@ -40,11 +41,11 @@ export function AppearanceCalibrationFields({ frame, thumbnailUrl, value, onChan
   return <fieldset disabled={disabled} className="space-y-2">
     <legend className="mb-2 text-xs font-medium">{t('appearance.calibration.legend')}</legend>
     <p className="text-2xs text-muted-foreground">{t('appearance.calibration.description')}</p>
-    <div className="flex gap-2">{([0, 1] as const).map(index => <button key={index} type="button"
+    <div className="flex gap-2">{([0, 1] as const).map(index => <PlainButton key={index}
       className="rounded border px-2 py-1 text-xs aria-pressed:border-primary aria-pressed:text-primary"
-      aria-pressed={active === index} onClick={() => setActive(index)}>{t('appearance.calibration.pointLabel', { letter: index === 0 ? t('appearance.calibration.letterA') : t('appearance.calibration.letterB') })}</button>)}</div>
-    <button type="button" aria-label={t('appearance.calibration.landmarksAriaLabel')} aria-describedby="appearance-calibration-help"
-      className="relative block w-full overflow-hidden rounded border focus-visible:outline focus-visible:outline-primary"
+      aria-pressed={active === index} onClick={() => setActive(index)}>{t('appearance.calibration.pointLabel', { letter: index === 0 ? t('appearance.calibration.letterA') : t('appearance.calibration.letterB') })}</PlainButton>)}</div>
+    <PlainButton aria-label={t('appearance.calibration.landmarksAriaLabel')} aria-describedby="appearance-calibration-help"
+      className="relative block w-full overflow-hidden rounded border"
       onClick={event => {
         if (event.detail === 0) { choose(cursor); return; }
         const rect = event.currentTarget.querySelector('img')?.getBoundingClientRect();
@@ -69,9 +70,9 @@ export function AppearanceCalibrationFields({ frame, thumbnailUrl, value, onChan
         return <span key={index} aria-hidden="true" className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary px-1 text-xs font-bold text-primary-foreground"
           style={{ left: `${x * 100}%`, top: `${y * 100}%` }}>{index === 0 ? t('appearance.calibration.letterA') : t('appearance.calibration.letterB')}</span>;
       })}
-      <span aria-hidden="true" className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-black/60"
+      <span aria-hidden="true" className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-scrim-foreground bg-scrim/60"
         style={{ left: `${cursor[0] * 100}%`, top: `${cursor[1] * 100}%` }} />
-    </button>
+    </PlainButton>
     <p id="appearance-calibration-help" className="text-2xs text-muted-foreground">{t('appearance.calibration.helpText')}</p>
     <label className="block space-y-1 text-2xs"><span>{t('appearance.calibration.distanceLabel')}</span>
       <Input type="number" min="0" step="any" value={distance} aria-label={t('appearance.calibration.distanceLabel')}

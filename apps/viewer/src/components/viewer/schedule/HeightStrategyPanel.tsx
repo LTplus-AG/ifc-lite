@@ -11,8 +11,8 @@
 
 import { Ruler } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { GenerateScheduleOptions } from './generate-schedule';
@@ -50,15 +50,13 @@ export function HeightStrategyPanel({
             })}
           </span>
         </div>
-        <Input
+        <RangeInput
           id="gen-tol"
-          type="range"
           min={0.5}
           max={10}
           step={0.25}
           value={heightTolerance}
           onChange={(e) => onHeightToleranceChange(parseFloat(e.target.value))}
-          className="h-auto w-full border-0 p-0 shadow-none accent-primary"
         />
         <p className="text-2xs text-muted-foreground">
           {t('schedule.heightStrategy.description')}

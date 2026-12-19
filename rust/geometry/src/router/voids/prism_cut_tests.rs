@@ -1412,7 +1412,7 @@ fn host_box(lo: V3, hi: V3) -> Vec<PTri> {
 /// Crossing reveal seams on a SIDE STRIP intersect in the strip's own
 /// `(s, w)` coordinates; that crossing must lift onto the strip plane, not be
 /// read as a cap-plane `(u, v)` point (which put it 4.6 m away at
-/// `[1.0, 0.5, 0.0]`).
+/// `[1.0, 0.5, 0.0]`) (#14048).
 #[test]
 fn strip_seam_crossing_lifts_onto_the_strip_plane() {
     use super::caps::{build_face_cap, cap_plane_breakpoints};
@@ -1447,7 +1447,8 @@ fn strip_seam_crossing_lifts_onto_the_strip_plane() {
 }
 
 /// A coordinate whose grid cell saturates `i64` must intern without
-/// overflowing the neighbour offset, and still dedup / separate correctly.
+/// overflowing the neighbour offset, and still dedup / separate correctly
+/// (#14048).
 #[test]
 fn point_pool_interns_saturated_cells_without_overflow() {
     use super::cap_cdt::PointPool;
@@ -1461,7 +1462,7 @@ fn point_pool_interns_saturated_cells_without_overflow() {
 }
 
 /// Welding within `8 * SNAP_GRID` must not stitch a slab THINNER than the
-/// weld (a 110 µm cutter is admitted) into non-monotonic planes.
+/// weld (a 110 µm cutter is admitted) into non-monotonic planes (#14048).
 #[test]
 fn try_merge_prisms_refuses_a_slab_thinner_than_the_weld() {
     let a = rect_stack(&[0.0, 1.0], &[([0.0, 0.0], [1.0, 1.0])]);
@@ -1478,7 +1479,8 @@ fn try_merge_prisms_refuses_a_slab_thinner_than_the_weld() {
 
 /// `ExistingFloors` is indexed by stack end. On a two-slab pocket whose TOP
 /// floor is retained, the interior step cap (j = 1) must still be built and
-/// the top cap (j = 2), not j = 1, skipped.
+/// the top cap (j = 2), not j = 1, skipped (#14048). Latent in production:
+/// `adjust_paired_cap` returns `[None; 2]` for multi-slab stacks.
 #[test]
 fn retained_top_floor_skips_the_top_cap_of_a_stepped_stack() {
     let pf = rect_stack(&[0.0, 0.5, 1.0], &[([1.0, 1.0], [2.0, 2.0]), ([0.0, 0.0], [3.0, 3.0])]);
@@ -1492,7 +1494,8 @@ fn retained_top_floor_skips_the_top_cap_of_a_stepped_stack() {
 }
 
 /// The crossing cache must key a vertex stored as `-0.0` by one triangle and
-/// `+0.0` by its neighbour identically, so both get the same crossing bits.
+/// `+0.0` by its neighbour identically, so both get the same crossing bits
+/// (#14048).
 #[test]
 fn cached_crossing_folds_negative_zero_for_shared_edges() {
     use super::face::{cached_crossing, CrossCache};
@@ -1506,7 +1509,7 @@ fn cached_crossing_folds_negative_zero_for_shared_edges() {
 }
 
 /// A zero-length strip edge has no along-edge axis: its face coordinates
-/// must stay finite instead of dividing by zero.
+/// must stay finite instead of dividing by zero (#14048).
 #[test]
 fn face_coords_of_a_degenerate_strip_stay_finite() {
     use super::face::face_coords;

@@ -97,7 +97,7 @@ fn small_box(origin: [f64; 3]) -> Mesh {
 }
 
 /// A trailing partial position or index triple is malformed input, not a
-/// smaller mesh: detection must refuse it instead of truncating.
+/// smaller mesh: detection must refuse it instead of truncating (#14048).
 #[test]
 fn detect_mesh_prism_refuses_partial_triples() {
     assert!(detect_mesh_prism_in_host_frame(&small_box([0.0; 3]), [0.0; 3]).is_some());
@@ -110,7 +110,7 @@ fn detect_mesh_prism_refuses_partial_triples() {
 }
 
 /// The enclosed-volume reconcile sums about a local vertex: about the world
-/// origin a 0.2 m³ box 50 km out measured ~0.19 m³ and was refused.
+/// origin a 0.2 m³ box 50 km out measured ~0.19 m³ and was refused (#14048).
 #[test]
 fn detect_mesh_prism_volume_holds_far_from_the_world_origin() {
     for r in [0.0, 5.0e4] {

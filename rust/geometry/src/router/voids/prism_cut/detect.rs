@@ -58,8 +58,7 @@ pub(super) fn detect_prism(verts: &[V3], tris: &[[usize; 3]], mesh_vol: f64) -> 
             let a = dot(*n, d).abs();
             if a > 0.9999 {
                 let w = dot(verts[t[0]], d);
-                // The whole facet must be planar in depth.
-                // `!(.. <= ..)` so a NaN depth counts as off-plane.
+                // The whole facet must be planar in depth (a NaN depth counts as off-plane).
                 if t
                     .iter()
                     .any(|&i| !((dot(verts[i], d) - w).abs() <= plane_tol))

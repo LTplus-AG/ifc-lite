@@ -27,7 +27,19 @@ export function useViewportGeoreference(
   const setCesiumAvailable = useViewerStore((s) => s.setCesiumAvailable);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
 
+  // Keep the placement panel context available regardless of map/solar toggles.
+  // The Cesium overlay and solar study also consume this effective georeference.
   const sourceGeoref = useMemo(() => {
+    // Check federated models, preferring the user-pinned anchor when present.
+    // Matches findReferenceGeorefModel() in useIfcFederation so the Cesium bridge
+    // and the parse-time alignment agree on which model drives the world frame.
+    //
+    // The ungated `selectAnchorGeoref` (lib/geo/useAnchorGeoreference) shares this
+    // "pinned anchor, else first model with a usable map-conversion georef"
+    // selection for the basepoint overlay and the measure-tool XYZ readout. This
+    // memo stays bespoke on purpose: it iterates in the store's insertion order
+    // (not loadedAt), and includes the storey elevations that the Cesium
+    // bridge consumes. Draft preview is layered after CRS classification.
     const orderedModels = (() => {
       if (!anchorModelIdOverride) return Array.from(storeModels);
       const entries = Array.from(storeModels);
@@ -86,6 +98,9 @@ export function useViewportGeoreference(
     ifcDataStore,
     georefMutations,
     mutationVersion,
+    // Only the (stable) coordinateInfo is read here, not the whole result —
+    // depending on `mergedGeometryResult` re-runs this on every streamed
+    // geometry batch, re-triggering the property-set georef scan each time.
     mergedCoordinateInfo,
     anchorModelIdOverride,
   ]);
@@ -93,6 +108,8 @@ export function useViewportGeoreference(
   const projectionKind = usePlacementProjectionKind(sourceGeoref?.projectedCRS);
   const georef = useMemo(() => {
     if (!sourceGeoref) return null;
+    // Pending classification must expose the authored anchor, while retaining
+    // a valid projected draft for its eventual preview (#7060).
     const preview = projectionKind === 'projected'
       && cesiumPlacementDraftModelId === sourceGeoref.sourceModelId ? cesiumPlacementDraft : null;
     return {

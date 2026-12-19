@@ -59,6 +59,10 @@ export function useViewportFileIngestion(
     files: File[],
     handles?: (FileSystemFileHandle | undefined)[],
   ) => {
+    // Read the loaded state now, not at render: bundle preparation awaits
+    // before routing, and a model that arrived meanwhile must be added to,
+    // not replaced (#4476 review).
+    // Every branch's load is refused under a workflow lease; say so before any clear.
     if (refuseWhileWorkflowBusy(t)) return;
     const current = viewerStoreApi.getState();
     const hasModelsLoaded = current.models.size > 0 || (current.geometryResult?.meshes?.length ?? 0) > 0;
@@ -78,12 +82,26 @@ export function useViewportFileIngestion(
     if (!refuseWhileWorkflowBusy(t)) await loadFile(file);
   }, [loadFile, t]);
 
-  // Serialize cloud source-download batches through the shared source-load queue.
+  // Cloud source providers (Dalux Build, etc.) download bytes outside the
+  // viewer and hand them off via this event rather than calling addModel()
+  // directly — keeps the sources UI decoupled from viewer internals.
+  //
+  // Batches are SERIALIZED through the shared source-load queue: a second
+  // batch arriving while the first is still loading must not run
+  // `resetViewerState()` / `clearAllModels()` mid-finalize, and two
+  // `addModel` loops must never interleave (the WASM parser is not
+  // thread-safe). Per-model syncs (syncSourceModel) route through the same
+  // queue, so a Sync clicked mid-batch waits its turn too. "Are models
+  // loaded?" is read from the store at run time, not from a closure captured
+  // at dispatch time. Each item's buffer reference is dropped as soon as its
+  // model has loaded so a large batch is not held in memory wholesale.
   useEffect(() => {
     const handleSourceDownload = (event: Event) => {
       const detail = (event as SourceDownloadEvent).detail;
       if (detail.items.length === 0) return;
       markLoadIntent();
+      // Take ownership of the items and drop the event's own reference so
+      // consumed buffers become collectable as the queue works through them.
       const batch: Array<SourceDownloadItem | null> = [...detail.items];
       detail.items.length = 0;
 
@@ -106,12 +124,17 @@ export function useViewportFileIngestion(
           for (let i = 0; i < batch.length; i++) {
             const item = batch[i];
             if (!item) continue;
-            if (refuseWhileWorkflowBusy(t)) break;
-            batch[i] = null;
+            if (refuseWhileWorkflowBusy(t)) break; // a workflow took the lease between items
+            batch[i] = null; // release the buffer once this iteration owns it
+            // `item.name` comes from a remote provider's file listing — it is
+            // untrusted input reaching a filename position (the File
+            // constructor, the model name, and every toast below). Sanitize
+            // once and use the sanitized value everywhere downstream.
             const safeName = sanitizeModelFilename(item.name);
             const file = new File([item.buffer], safeName);
             const providerTitle =
               sourceHost?.get(item.tag.provider)?.manifest.title ?? item.tag.provider;
+            // Isolate per-item failures so one bad download never aborts remaining items in the batch.
             try {
               const modelId = await addModel(file, { name: safeName });
               if (modelId) {
@@ -141,8 +164,12 @@ export function useViewportFileIngestion(
     return () => window.removeEventListener(SOURCE_DOWNLOAD_EVENT, handleSourceDownload);
   }, [addModel, resetViewerState, clearAllModels, sourceHost, t]);
 
+  // Window drops on any viewer chrome route through the same guarded loader.
+  // Unsupported WebGPU reports through the shared load-error card (#5851).
   const handleDrop = useCallback((dataTransfer: DataTransfer) => {
-    markLoadIntent();
+    markLoadIntent(); // before any await: start-screen idle work stands down (load-intent.ts)
+    // Capture live handles synchronously — the DataTransferItemList is neutered
+    // once the drop event returns, so this must run before any await.
     const handlesPromise = handlesFromDataTransfer(dataTransfer);
     const droppedFiles = Array.from(dataTransfer.files);
     const attempt = () => {

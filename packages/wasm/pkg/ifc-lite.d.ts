@@ -1558,8 +1558,8 @@ export class MeshDataJs {
     readonly positions: Float32Array;
     readonly roughness: number | undefined;
     /**
-     * Optional SurfaceColour for the "Shading" GLB-export choice — only
-     * present when the file authored a distinct DiffuseColour. JS sees
+     * Optional distinct DiffuseColour for the "Shading" GLB-export choice —
+     * only present when the file authored one as an `IfcColourRgb`. JS sees
      * `undefined` when absent (most files).
      */
     readonly shadingColor: Float32Array | undefined;

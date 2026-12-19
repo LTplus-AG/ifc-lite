@@ -25,6 +25,7 @@ export const propertiesRu = {
   "properties.globe.noResults": "Места не найдены.",
   "properties.globe.noTiles": "Часть 3D-окружения недоступна.",
   "properties.globe.noTerrain": "Высота неизвестна · принято 0 м",
+  "properties.globe.coordinates": "{lat}°, {lon}° · В {east} · С {north} · Выс. {height} {unit}",
   "properties.globe.ground": "Оценка высоты земли {value} м",
   "properties.globe.apply": "Разместить и уточнить в 3D",
   "properties.georef.estimateOrigin": "Использовать расчётную высоту рельефа в начале координат · Open-Meteo",

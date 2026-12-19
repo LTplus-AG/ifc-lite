@@ -25,6 +25,10 @@ export const PLACEMENT_CITIES: readonly PlacementCity[] = [
   { name: 'Zürich', lat: 47.3769, lon: 8.5417, epsg: 2056 },
 ];
 
+function epsgCode(city: PlacementCity) {
+  return `EPSG:${city.epsg}`;
+}
+
 function normalize(text: string) {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
@@ -32,7 +36,7 @@ function normalize(text: string) {
 export function PlacementCities({ query, onPick }: { query: string; onPick: (city: PlacementCity) => void }) {
   const term = normalize(query);
   const cities = PLACEMENT_CITIES.filter(city =>
-    [city.name, city.alias ?? '', `EPSG:${city.epsg}`].some(label => normalize(label).includes(term)));
+    [city.name, city.alias ?? '', epsgCode(city)].some(label => normalize(label).includes(term)));
   if (!cities.length) return null;
   return (
     <ul className="grid grid-cols-2 gap-1">
@@ -42,7 +46,7 @@ export function PlacementCities({ query, onPick }: { query: string; onPick: (cit
             onClick={() => onPick(city)}>
             <MapPin aria-hidden className="size-3.5 shrink-0" />
             <span className="truncate">{city.name}
-              <span className="block text-2xs font-normal text-muted-foreground">EPSG:{city.epsg}</span>
+              <span className="block text-2xs font-normal text-muted-foreground">{epsgCode(city)}</span>
             </span>
           </Button>
         </li>

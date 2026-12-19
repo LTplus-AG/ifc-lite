@@ -37,6 +37,7 @@ export const propertiesEn = {
   "properties.globe.noResults": "No places found.",
   "properties.globe.noTiles": "Some 3D context is unavailable.",
   "properties.globe.noTerrain": "Ground unknown · using 0 m",
+  "properties.globe.coordinates": "{lat}°, {lon}° · E {east} · N {north} · H {height} {unit}",
   "properties.globe.ground": "Estimated ground {value} m",
   "properties.globe.apply": "Place and refine in 3D",
   'properties.georef.estimateOrigin': 'Use estimated ground height at the origin · Open-Meteo',

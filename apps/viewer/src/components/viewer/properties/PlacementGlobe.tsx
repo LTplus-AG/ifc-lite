@@ -148,8 +148,11 @@ function GlobeContents(props: Props) {
           <output className="block">{t(`properties.globe.${status}`)}</output>
           {warning && <p>{t('properties.globe.noTiles')}</p>}
           {site && <p className="font-mono tabular-nums">
-            {site.point.lat.toFixed(6)}°, {site.point.lon.toFixed(6)}° · E {site.draft.eastings.toFixed(3)} · N {site.draft.northings.toFixed(3)} ·
-            {' '}H {site.draft.orthogonalHeight.toFixed(3)} {project.crs.mapUnit} · {site.terrain === null
+            {t('properties.globe.coordinates', {
+              lat: site.point.lat.toFixed(6), lon: site.point.lon.toFixed(6),
+              east: site.draft.eastings.toFixed(3), north: site.draft.northings.toFixed(3),
+              height: site.draft.orthogonalHeight.toFixed(3), unit: project.crs.mapUnit,
+            })} · {site.terrain === null
               ? t('properties.globe.noTerrain') : t('properties.globe.ground', { value: site.terrain })}
           </p>}
         </div>

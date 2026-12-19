@@ -74,7 +74,7 @@ export const pack29De = {
   'unboundedStreaming.chip.aria': 'Schreibgeschützter Streaming-Modus für große Dateien',
   'unboundedStreaming.chip.ariaWithSize': 'Schreibgeschützter Streaming-Modus für große Dateien ({size})',
   'unboundedStreaming.error.webgpu': 'Das Streaming großer IFC-Modelle benötigt die WebGPU-3D-Ansicht, die in diesem Browser nicht verfügbar ist. Das Modell wurde nicht geöffnet.',
-  'unboundedStreaming.error.rendererUnavailable': 'Die WebGPU-3D-Ansicht ist nicht rechtzeitig gestartet, daher konnte dieses große IFC-Modell nicht gestreamt werden. Das Modell wurde nicht geöffnet.',
+  'unboundedStreaming.error.rendererUnavailable': 'Die WebGPU-3D-Ansicht konnte nicht gestartet werden, daher konnte dieses große IFC-Modell nicht gestreamt werden. Das Modell wurde nicht geöffnet.',
   "newIfc.title": "Neue IFC-Datei prüfen",
   "newIfc.scope": "Erstellt nur ein neues Projekt, natives Grundstück/Gebäude und die angegebenen Geschosse. Einheiten und Höhen müssen angegeben werden; Bauteilgeometrie und Entwurfsanforderungen werden nicht abgeleitet.",
   "newIfc.noUndo": "Dies erstellt eine separate Datei. Dateidownload und Ersetzen einer Viewer-Sitzung sind keine Modellbearbeitungen und können nicht über die Modellbearbeitung rückgängig gemacht werden.",

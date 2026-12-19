@@ -69,7 +69,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
     // Without WebGPU a retry fails the same way, so it gets no Retry.
     if (webgpuUnavailable()) args.onError(resolve('unboundedStreaming.error.webgpu'), 'unbounded_webgpu_unavailable', null);
     else args.onError(resolve('unboundedStreaming.error.rendererUnavailable'), 'unbounded_renderer_unavailable');
-    return args.settle();
+    args.settle();
+    return;
   }
   const session = new UnboundedSessionCoordinator(file, renderer);
   let unsubscribe: (() => void) | undefined;

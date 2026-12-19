@@ -72,7 +72,7 @@ export const pack33It = {
   "unboundedStreaming.chip.aria": "Modalità streaming di sola lettura per file di grandi dimensioni",
   "unboundedStreaming.chip.ariaWithSize": "Modalità streaming di sola lettura per file di grandi dimensioni ({size})",
   "unboundedStreaming.error.webgpu": "Lo streaming di modelli IFC di grandi dimensioni richiede la vista 3D WebGPU, che non è disponibile in questo browser. Il modello non è stato aperto.",
-  "unboundedStreaming.error.rendererUnavailable": "La vista 3D WebGPU non si è avviata in tempo, quindi questo modello IFC di grandi dimensioni non è stato trasmesso in streaming. Il modello non è stato aperto.",
+  "unboundedStreaming.error.rendererUnavailable": "La vista 3D WebGPU non è riuscita ad avviarsi, quindi questo modello IFC di grandi dimensioni non è stato trasmesso in streaming. Il modello non è stato aperto.",
   "newIfc.title": "Revisiona nuovo file IFC",
   "newIfc.scope": "Crea solo un nuovo progetto, Site/Building nativi e i piani forniti. Unità e quote devono essere fornite; non vengono dedotte geometrie di elementi né requisiti di progetto.",
   "newIfc.noUndo": "Questa operazione crea un file separato. Scaricare un file e sostituire una sessione del visualizzatore non sono modifiche di creazione e non dispongono dell'annullamento delle modifiche al modello.",

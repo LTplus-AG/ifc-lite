@@ -269,6 +269,17 @@ fn issue_14048_seam_check_compares_run_ends_at_their_coordinate_magnitude() {
 }
 
 #[test]
+fn issue_14048_a_dash_folding_back_at_a_hairpin_is_not_a_seam() {
+    // `1 2 m 7 2 l h` runs out and back along one line. After a 4 gap, the 4
+    // dash goes from [5, 2] to the far vertex and back to [5, 2]: it ends
+    // where it started without wrapping the 12 ring, so its caps do not
+    // coincide and the page stays exact, as on `main`.
+    let hairpin = dashed("2.0", vec![], vec![4., 8.], -4., vec![0., 1., 2., 1., 7., 2., 4.]);
+    let prepared = prepare_pdf_vector_page(&hairpin).unwrap();
+    assert!(prepared.fidelity.exact, "{:?}", prepared.fidelity.summary);
+}
+
+#[test]
 fn issue_14048_round_capped_degenerate_closed_dash_is_reported_not_dropped() {
     // PDF 32000 8.5.3.2 paints `7 7 m 7 7 l h S` as a dot under round caps.
     // Expansion has no run for it, so PDF 2.0 dropped the dot silently.

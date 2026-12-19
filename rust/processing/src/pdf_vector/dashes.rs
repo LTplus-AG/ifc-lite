@@ -142,8 +142,9 @@ pub(super) fn has_capped_loop(
 
 /// Whether a closed dashed subpath leaves caps the planner cannot draw
 /// (#14048). PDF 1.x keeps [`has_capped_loop`]. Under either closure the
-/// expansion itself then decides: an open run around the ring whose capped
-/// ends meet to within rounding of the coordinates and cycle is reported,
+/// expansion itself then decides: an open run that goes all the way round the
+/// ring and whose capped ends meet to within rounding of the coordinates and
+/// cycle is reported,
 /// whatever phase, magnitude or snapping produced it. Expansion's own refusals
 /// (a zero-length segment, an unresolved boundary, the budget) stay the
 /// planner's accurate error. `remaining` is shared by every check on a page,
@@ -174,13 +175,22 @@ pub(super) fn has_coincident_caps(
             round_cap
         } else {
             let n = points.len() as f64;
+            let ring = perimeter(points);
             let magnitude = points.iter().flatten().fold(0_f64, |m, c| m.max(c.abs()));
-            // Twice expansion's progress envelope, plus rounding of the two
-            // end points at their coordinate magnitude.
-            let tolerance =
-                f64::EPSILON * (64. * n * cycle.max(perimeter(points)) + 4. * magnitude);
+            // Twice expansion's progress envelope, plus rounding of the
+            // vertices at their coordinate magnitude.
+            let tolerance = f64::EPSILON * n * (64. * cycle.max(ring) + 4. * magnitude);
+            // A run that folds back at a hairpin vertex can also end where it
+            // started; only one that wraps the whole ring has coincident caps.
             let meets = |run: &DashRun| match run.points.as_slice() {
-                [a, _, .., b] if !run.closed => (b[0] - a[0]).hypot(b[1] - a[1]) <= tolerance,
+                [a, _, .., b] if !run.closed => {
+                    let length: f64 = run
+                        .points
+                        .windows(2)
+                        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                        .sum();
+                    (b[0] - a[0]).hypot(b[1] - a[1]) <= tolerance && ring - length <= tolerance
+                }
                 _ => false,
             };
             subpath(points, true, join_seam, &effective, phase, remaining)

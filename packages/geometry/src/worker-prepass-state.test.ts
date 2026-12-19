@@ -22,7 +22,7 @@ const wasm = vi.hoisted(() => {
   const installs = vi.fn<(bytes: Uint8Array) => void>();
   const shardedPrepass = vi.fn<() => void>();
   const stashFinishes = vi.fn<(ids: Uint32Array, finishes: Float32Array) => void>();
-  const finalize = vi.fn<() => object>(() => ({}));
+  const finalize = vi.fn<(bytes: Uint8Array) => object>(() => ({}));
   const emptyShard = () => ({
     ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array(), classes: new Uint8Array(), handoff: 0,
   });
@@ -32,7 +32,7 @@ const wasm = vi.hoisted(() => {
     scanEntityIndexShard() { return emptyShard(); }
     buildPrePassStreamingSharded() { shardedPrepass(); }
     setPrepassGeometryFinishes(ids: Uint32Array, finishes: Float32Array) { stashFinishes(ids, finishes); }
-    finalizePrepassStyles() { return finalize(); }
+    finalizePrepassStyles(bytes: Uint8Array) { return finalize(bytes); }
   }
   return { installs, shardedPrepass, stashFinishes, finalize, MockIfcAPI };
 });
@@ -124,11 +124,17 @@ describe('WorkerPrepass copy retries (#14144)', () => {
   });
 
   it('re-stashes finishes before the finalize copy retry consumes them', () => {
-    wasm.finalize.mockImplementationOnce(() => { throw new TypeError('shared view refused'); });
+    // Refuse any SAB-backed view, so only a private copy can succeed.
+    wasm.finalize.mockImplementation((bytes) => {
+      if (bytes.buffer instanceof SharedArrayBuffer) throw new TypeError('shared view refused');
+      return {};
+    });
+    const sharedBuffer = new SharedArrayBuffer(8);
+    new Uint8Array(sharedBuffer).set([1, 2, 3, 4, 5, 6, 7, 8]);
     const geomIds = Uint32Array.of(7);
     const geomFinishes = Float32Array.of(0.5, 0.25);
     const message: GeometryWorkerFinalizeStylesMessage = {
-      type: 'finalize-styles', sharedBuffer: new SharedArrayBuffer(8),
+      type: 'finalize-styles', sharedBuffer,
       orphanIds: new Uint32Array(), orphanColors: new Float32Array(), geomIds, geomColors: new Float32Array(4), geomFinishes,
       colourMapSpans: new Uint32Array(), materialDefSpans: new Uint32Array(), relMaterialSpans: new Uint32Array(),
       voidSpans: new Uint32Array(), fillsSpans: new Uint32Array(), aggregateSpans: new Uint32Array(), planeAngleToRadians: 1,
@@ -136,6 +142,9 @@ describe('WorkerPrepass copy retries (#14144)', () => {
     new WorkerPrepass().finalize(new IfcAPI(), message);
 
     expect(wasm.finalize).toHaveBeenCalledTimes(2);
+    const retried = wasm.finalize.mock.calls[1][0];
+    expect(retried.buffer).toBeInstanceOf(ArrayBuffer);
+    expect(Array.from(retried)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(wasm.stashFinishes).toHaveBeenCalledTimes(2);
     expect(wasm.stashFinishes).toHaveBeenNthCalledWith(2, geomIds, geomFinishes);
     const [firstStash, secondStash] = wasm.stashFinishes.mock.invocationCallOrder;

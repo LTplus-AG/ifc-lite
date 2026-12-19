@@ -15,18 +15,23 @@ const wasm = vi.hoisted(() => {
   const created: Array<{ sourceBytes?: number }> = [];
   const installed: Uint8Array[] = [];
   const releases = vi.fn();
+  // Byte length installed at the moment each batch ran, so ordering is pinned.
+  const batchSources: Array<number | undefined> = [];
   const batches = vi.fn((): { length: number; geometryHashCount: number; free: () => void } => ({ length: 0, geometryHashCount: 0, free: releases }));
   class MockIfcAPI {
     state: { sourceBytes?: number } = {};
     constructor() { created.push(this.state); }
     setSourceBytes(bytes: Uint8Array) { this.state.sourceBytes = bytes.byteLength; installed.push(bytes); }
-    processGeometryBatchFromSource = batches;
+    processGeometryBatchFromSource = (...args: unknown[]) => {
+      batchSources.push(installed.at(-1)?.byteLength);
+      return (batches as (...a: unknown[]) => ReturnType<typeof batches>)(...args);
+    };
     scanEntityIndexShardFromSource() {
       return { ids: new Uint32Array(), starts: new Uint32Array(), lengths: new Uint32Array(), classes: new Uint8Array(), handoff: 0 };
     }
     free() {}
   }
-  return { created, installed, batches, releases, MockIfcAPI };
+  return { created, installed, batches, batchSources, releases, MockIfcAPI };
 });
 
 vi.mock('@ifc-lite/wasm', () => ({
@@ -40,12 +45,20 @@ vi.mock('@ifc-lite/wasm', () => ({
 const posted: Array<{ type: string }> = [];
 let originalSelf: unknown;
 let originalPostMessage: unknown;
+let originalOnMessage: unknown;
 let importCounter = 0;
 const wasmModule = {} as WebAssembly.Module;
 
 async function send(data: unknown): Promise<void> {
   (self as unknown as Worker).onmessage!({ data } as MessageEvent);
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  // A macrotask boundary drains every queued microtask the handler chained.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function patterned(byteLength: number): SharedArrayBuffer {
+  const buffer = new SharedArrayBuffer(byteLength);
+  new Uint8Array(buffer).forEach((_, i, bytes) => { bytes[i] = (i * 7 + 3) & 0xff; });
+  return buffer;
 }
 
 function streamStart(sharedBuffer: ArrayBufferLike, sourceSessionId?: string) {
@@ -64,6 +77,7 @@ function scanShard(sharedBuffer: SharedArrayBuffer, sourceSessionId: string) {
 beforeEach(async () => {
   wasm.created.length = 0;
   wasm.installed.length = 0;
+  wasm.batchSources.length = 0;
   wasm.batches.mockReset();
   wasm.batches.mockImplementation(() => ({ length: 0, geometryHashCount: 0, free: wasm.releases }));
   wasm.releases.mockClear();
@@ -72,6 +86,7 @@ beforeEach(async () => {
   const g = globalThis as Record<string, unknown>;
   originalSelf = g.self;
   originalPostMessage = g.postMessage;
+  originalOnMessage = g.onmessage;
   g.self = globalThis;
   g.postMessage = (message: { type: string }) => { posted.push(message); };
   importCounter += 1;
@@ -83,6 +98,8 @@ afterEach(() => {
   const g = globalThis as Record<string, unknown>;
   if (originalSelf === undefined) delete g.self; else g.self = originalSelf;
   if (originalPostMessage === undefined) delete g.postMessage; else g.postMessage = originalPostMessage;
+  // Importing the worker binds globalThis.onmessage (self aliases globalThis).
+  if (originalOnMessage === undefined) delete g.onmessage; else g.onmessage = originalOnMessage;
 });
 
 it('#14144: a fresh IfcAPI receives the installed source again', async () => {
@@ -100,11 +117,15 @@ it('#14144: stream end forgets the source so a later API starts empty', async ()
   await send({ type: 'init', wasmModule });
   await send(scanShard(file, 'file'));
   await send(streamStart(file, 'file'));
-  await send({ type: 'stream-end' });
-
+  // The same load keeps its source through stream-start: a fresh API still gets it.
   await send({ type: 'init', wasmModule });
   expect(wasm.created).toHaveLength(2);
-  expect(wasm.created[1].sourceBytes).toBeUndefined();
+  expect(wasm.created[1].sourceBytes).toBe(64);
+
+  await send({ type: 'stream-end' });
+  await send({ type: 'init', wasmModule });
+  expect(wasm.created).toHaveLength(3);
+  expect(wasm.created[2].sourceBytes).toBeUndefined();
 });
 
 it('#14144: a different load on a reused worker meshes from its own bytes', async () => {
@@ -116,6 +137,8 @@ it('#14144: a different load on a reused worker meshes from its own bytes', asyn
   await send({ type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 2) });
 
   expect(wasm.batches).toHaveBeenCalledTimes(1);
+  // The batch itself ran against the second file, not installed after it.
+  expect(wasm.batchSources).toEqual([32]);
   expect(wasm.installed.at(-1)?.byteLength).toBe(32);
   expect(wasm.created).toHaveLength(1);
 });
@@ -126,13 +149,15 @@ it('#14144: a refused SAB view is reinstalled from a private copy before the ret
     return { length: 0, geometryHashCount: 0, free: wasm.releases };
   });
   await send({ type: 'init', wasmModule });
-  await send(streamStart(new SharedArrayBuffer(32)));
+  const file = patterned(32);
+  await send(streamStart(file));
   await send({ type: 'stream-chunk', jobsFlat: Uint32Array.of(1, 0, 2) });
 
   expect(wasm.installed).toHaveLength(2);
   expect(wasm.installed[0].buffer).toBeInstanceOf(SharedArrayBuffer);
   expect(wasm.installed[1].buffer).toBeInstanceOf(ArrayBuffer);
-  expect(wasm.installed[1].byteLength).toBe(32);
+  // The private copy carries the file's bytes, not a blank allocation.
+  expect(Array.from(wasm.installed[1])).toEqual(Array.from(new Uint8Array(file)));
   expect(wasm.batches).toHaveBeenCalledTimes(2);
   expect(wasm.releases).toHaveBeenCalledTimes(1);
   expect(wasm.created).toHaveLength(1);

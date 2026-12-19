@@ -49,7 +49,8 @@ export function patch(changes: Partial<Session>) {
     : changes);
 }
 export const current = useAnalysis.getState;
-export const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : String(e) });
+/** An empty error would show nothing. */
+export const fail = (e: unknown) => patch({ error: (e instanceof Error ? e.message : String(e)) || 'The solar study failed without a reason.' });
 export function showMap(showing: boolean) {
   if (showing) useViewerStore.getState().setSolarPlaying(false);
   useAnalysisHost.setState({ showing });
@@ -62,8 +63,9 @@ export function display(study: Study, stamp: AnalysisStamp | null) {
   cancel();
   present(study, stamp);
 }
+/** Keeps the error: one that came since this study was asked for is about something else. */
 function present(study: Study, stamp: AnalysisStamp | null) {
-  patch({ study, stamp, tab: 'results', panels: false, compare: null, cell: null, error: '' });
+  patch({ study, stamp, tab: 'results', panels: false, compare: null, cell: null });
   showMap(!!stamp);
 }
 let running: AbortController | null = null;
@@ -185,7 +187,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
       active: faces[0].key, viewpoint: state.cameraCallbacks.getViewpoint?.() ?? null,
     };
     present(study, stamp);
-    if (weather) updateStudy({ placements: optimise(faces, spec) });
+    if (weather) patch({ study: { ...study, placements: optimise(faces, spec) } });
   } catch (error) {
     if (!signal.aborted) fail(error);
   } finally {

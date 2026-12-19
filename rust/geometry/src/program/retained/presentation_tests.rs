@@ -27,8 +27,15 @@ fn textured_item_presentation_charges_no_texture_storage() {
         let presentation = RetainedPresentation::item(7, &router, Some(&map));
         let usage = account.usage();
         assert_eq!((usage.copy_bytes, usage.live_bytes, usage.work), (0, 0, 0));
-        assert!(format!("{presentation:?}").contains("texture_pending: true"));
+        assert!(presentation.texture_pending && presentation.template && !presentation.placeholder);
+        assert_eq!((presentation.geometry_id, presentation.style_source_id), (7, 7));
     });
+}
+
+#[test]
+fn untextured_item_presentation_is_not_pending() {
+    let presentation = RetainedPresentation::item(7, &GeometryRouter::new(), None);
+    assert!(!presentation.texture_pending);
 }
 
 #[test]
@@ -38,8 +45,8 @@ fn textured_item_presentation_survives_a_zero_storage_budget() {
     let account = crate::resource::ExecutionAccount::new(crate::resource::ExecutionPolicy::Bounded(
         crate::resource::ResourceLimits { copy_bytes: Some(0), live_bytes: Some(0), ..Default::default() }));
     account.scope(|| {
-        let presentation = format!("{:?}", RetainedPresentation::item(7, &router, Some(&map)));
-        assert!(!presentation.contains("Err"), "{presentation}");
+        let presentation = RetainedPresentation::item(7, &router, Some(&map));
+        assert!(presentation.texture_pending);
         assert_eq!(account.usage().live_bytes, 0);
     });
 }

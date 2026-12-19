@@ -13,7 +13,7 @@ import type { Study } from './types.js';
 function csvField(value: string | number | undefined): string {
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
   if (value === undefined) return '';
-  return escapeCsvCell(value, { delimiter: ',' });
+  return escapeCsvCell(value, { delimiter: ',', exemptNumbers: false });
 }
 
 function reportCsv(scenarios: Scenario[], stale: boolean, notes: string[], identifiers: boolean): Blob {

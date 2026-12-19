@@ -164,7 +164,7 @@ export function validStudy(value: unknown): value is Study {
       !Number.isFinite(Date.parse(value.created)) || !options(value.options) || !weather(value.weather) || !coverage(value.context) ||
       !text(value.fingerprint, MAX_FINGERPRINT) || !panelSpec(value.spec) || !viewpoint(value.viewpoint) ||
       !array(value.models, MAX_MODELS) || !value.models.every(model => text(model)) ||
-      !array(value.faces, MAX_FACES) || !metricKeys.some(key => key === value.metric) ||
+      !array(value.faces, MAX_FACES) || !value.faces.length || !metricKeys.some(key => key === value.metric) ||
       !text(value.active)) return false;
 
   let cells = 0;

@@ -485,3 +485,21 @@ test('#13855 identical malformed fingerprints cannot establish matching inputs',
   const { blob } = await capture('html', false, fixture, fixture);
   assert.match(await blob.text(), /Input fingerprints cannot be verified/);
 });
+
+test('#14186 CSV preserves signed text values with apostrophe guard', async () => {
+  const signed = { ...fixture, faces: [{ ...fixture.faces[0], name: '-007' }] };
+  const csv = await (await capture('csv', true, undefined, signed)).blob.text();
+  assert.match(csv, /Scenario A,roof mean,1,'-007,,,,1\.5,4,7,,,20,2/);
+});
+
+test('#14186 redacted comparisons flag changed participating models without leaking names', async () => {
+  const binding = (entries: string[][]) => JSON.stringify(['site', entries]);
+  const both: Study = { ...fixture, fingerprint: binding([['a', 'roof'], ['b', 'blocker']]), models: ['Roof.ifc', 'Blocker.ifc'] };
+  const roofOnly: Study = { ...fixture, fingerprint: binding([['a', 'roof']]), models: ['Roof.ifc'] };
+  const sameBindingDifferentModels: Study = { ...both, models: ['Roof.ifc'] };
+  for (const comparison of [roofOnly, sameBindingDifferentModels]) {
+    const html = await (await capture('html', false, comparison, both)).blob.text();
+    assert.match(html, /Input fingerprints differ\./);
+    assert.doesNotMatch(html, /Roof\.ifc|Blocker\.ifc/);
+  }
+});

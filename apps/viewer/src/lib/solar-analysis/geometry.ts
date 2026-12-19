@@ -10,6 +10,7 @@ import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
+import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { resolveEntityRef, toGlobalIdFromModels, useViewerStore } from '@/store';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
@@ -134,7 +135,7 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
         // Remesh publishes all replacement pieces for an entity; resident meshes supersede OPFS cache per entity.
         const superseded = new Set<number>();
         for (const mesh of resident.meshes) {
-          if (mesh.indices.length || mesh.compact) superseded.add(mesh.expressId);
+          if (!meshIsResident(mesh) || mesh.indices.length || mesh.compact) superseded.add(mesh.expressId);
         }
         const flatMeshes: MeshData[] = [];
         for (const mesh of cached) {

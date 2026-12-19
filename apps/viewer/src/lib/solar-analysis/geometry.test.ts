@@ -8,7 +8,11 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer';
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { startGeometryBacking, stopGeometryBacking } from '@/lib/geometry-backing/active-backing';
+import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { IfcParser } from '@ifc-lite/parser';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
@@ -215,6 +219,63 @@ END-ISO-10303-21;`);
   });
   const sources = await collectSources([], new AbortController().signal);
   assert.deepEqual(sources.map(s => [s.id, s.receiver]), [[1, true], [2, false]]);
+});
+
+it('supersedes stale OPFS-cached roof pieces when resident replacement geometry is CPU-released (#14186)', async () => {
+  const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCROOF('0000000000000000000001',$,'Roof',$,$,$,$,.FLAT_ROOF.);
+ENDSEC;
+END-ISO-10303-21;`);
+  const ifcDataStore = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const model = { ...fixtureModel('released-cached', { idOffset: 1_000_000 }), maxExpressId: 1, ifcDataStore };
+  const models = new Map([[model.id, model]]);
+  const editedRoof: MeshData = {
+    expressId: toGlobalIdFromModels(models, model.id, 1), origin: [10, 2, 3],
+    positions: new Float32Array([0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1]),
+    normals: new Float32Array(12), indices: new Uint32Array([0, 1, 2, 2, 1, 3]), color: [1, 1, 1, 1],
+  };
+  const bounds = { min: { x: 1, y: 2, z: 3 }, max: { x: 11, y: 2, z: 4 } };
+  const geometryResult: GeometryResult = {
+    meshes: [editedRoof], totalTriangles: 2, totalVertices: 4,
+    coordinateInfo: { originShift: bounds.min, shiftedBounds: bounds, originalBounds: bounds, hasLargeCoordinates: false },
+  };
+  const staleRoof = { ...editedRoof, expressId: 1, origin: [1, 2, 3] as [number, number, number], positions: editedRoof.positions.slice() };
+  setOpfsAnalysisBacking(ifcDataStore, {
+    flatEvidence: [],
+    readMeshes: async () => [staleRoof],
+  });
+  useViewerStore.setState({
+    ...fixtureModels(fixtureModel('primary'), { ...model, geometryResult }),
+    modelPlacement: emptyPlacementState(), pendingMeshTranslations: new Map(),
+  });
+  const previousKeyRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
+  Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true, value: IDBKeyRange });
+  const tap = await startGeometryBacking(useViewerStore, {
+    chunkBytes: 64, queueBytes: 4096,
+    database: { name: `solar-opfs-release-${process.pid}`, factory: new IDBFactory(), locks: null },
+  });
+  try {
+    await tap.seal();
+    releaseCpuMeshBuffers([editedRoof]);
+    assert.equal(meshIsResident(editedRoof), false);
+    assert.equal(editedRoof.indices.length, 0);
+
+    const sources = await collectSources([], new AbortController().signal, [model.id]);
+    assert.equal(sources.length, 1);
+    assert.ok(sources[0].receiver);
+    assert.deepEqual(Array.from(sources[0].triangles), [
+      10, 2, 3, 10, 2, 4, 11, 2, 3,
+      11, 2, 3, 10, 2, 4, 11, 2, 4,
+    ]);
+  } finally {
+    await stopGeometryBacking(tap);
+    if (previousKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', previousKeyRange);
+    else Reflect.deleteProperty(globalThis, 'IDBKeyRange');
+  }
 });
 
 it('rejects an aborted collection', async () => {

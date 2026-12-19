@@ -207,14 +207,17 @@ export function makeScenario(study: Study, label: string, identifiers: boolean) 
 export type Scenario = ReturnType<typeof makeScenario>;
 export type Roof = Scenario['faces'][number];
 
-function inputWarning(first: string, second: string): string | null {
-  const a = parseBinding(first);
-  const b = first === second ? a : parseBinding(second);
+function inputWarning(first: Study, second: Study): string | null {
+  const a = parseBinding(first.fingerprint);
+  const b = first.fingerprint === second.fingerprint ? a : parseBinding(second.fingerprint);
   if (!a || !b) return 'Input fingerprints cannot be verified.';
   const signatures = new Set(a.entries.values());
-  const match = a.frame === b.frame && a.entries.size === b.entries.size &&
+  const sameBindings = a.frame === b.frame && a.entries.size === b.entries.size &&
     [...b.entries.values()].every(signature => signatures.has(signature));
-  return match ? null : 'Input fingerprints differ.';
+  const modelsA = [...first.models].sort();
+  const modelsB = [...second.models].sort();
+  const sameModels = modelsA.length === modelsB.length && modelsA.every((name, i) => name === modelsB[i]);
+  return sameBindings && sameModels ? null : 'Input fingerprints differ.';
 }
 
 export function comparisonNotes(a: Study, b: Study): string[] {
@@ -244,7 +247,7 @@ export function comparisonNotes(a: Study, b: Study): string[] {
   if (a.weather?.hash !== b.weather?.hash || a.weather?.offset !== b.weather?.offset
     || a.weather?.station !== b.weather?.station || a.weather?.latitude !== b.weather?.latitude
     || a.weather?.longitude !== b.weather?.longitude || a.weather?.distanceKm !== b.weather?.distanceKm) notes.push('Weather inputs differ.');
-  const warning = inputWarning(a.fingerprint, b.fingerprint);
+  const warning = inputWarning(a, b);
   if (warning) notes.push(warning);
   if (!!a.context !== !!b.context) notes.push('Surroundings context is missing from one scenario.');
   if (a.context && b.context) {

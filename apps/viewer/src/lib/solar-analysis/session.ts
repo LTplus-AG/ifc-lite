@@ -164,7 +164,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
     recipe.site = { latitude, longitude, zone, east, north };
     const spec = { width: 1.134, height: 1.722, watts: 430, count: 12, margin: .4, gap: .02 };
     const created = new Date().toISOString();
-    const fingerprint = modelFingerprint();
+    const fingerprint = modelFingerprint(ids);
     const study: Study = {
       version: 1, context, created, name: created.slice(0,19).replace('T',' '), fingerprint, models: names, options: recipe,
       weather: weather && { station: weather.station, latitude: weather.latitude, longitude: weather.longitude,

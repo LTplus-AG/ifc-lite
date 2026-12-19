@@ -62,8 +62,9 @@ export async function saveStudy(study: Study): Promise<void> {
   }
   // Check ownership against the original workspace only. A stale snapshot
   // may still be archived after the user edits or closes its models.
-  if (study.fingerprint && study.fingerprint === modelFingerprint()) {
-    const rebound = rebindStudy(study);
+  const bindingIds = [...(parseBinding(study.fingerprint)?.entries.keys() ?? [])];
+  if (study.fingerprint && bindingIds.length && study.fingerprint === modelFingerprint(bindingIds)) {
+    const rebound = rebindStudy(study, bindingIds);
     if (!rebound || rebound.faces.some((face, i) =>
       face.id !== study.faces[i].id || face.model !== study.faces[i].model)) {
       throw new Error('Invalid solar study receiver identity.');

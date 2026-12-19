@@ -20,10 +20,13 @@ function xyz(point: Readonly<{ x: number; y: number; z: number }> | null | undef
   return point ? [point.x, point.y, point.z] : undefined;
 }
 
-function workspaceIdentity(state: ViewerState) {
+function workspaceIdentity(state: ViewerState, modelIds?: readonly string[]) {
   if (state.modelPlacement.preview || state.pendingMeshTranslations?.size || state.models.size > MAX_MODELS) return null;
+  const wanted = modelIds ? new Set(modelIds) : null;
+  if (wanted && !wanted.size) return null;
   const models: ModelIdentity[] = [];
   for (const [id, model] of state.models) {
+    if (wanted && !wanted.has(id)) continue;
     // Storeless models still enter collectSources as shading geometry and lack source attestation, so fail closed.
     if (!model.ifcDataStore) return null;
     const hash = model.sourceContentHash;
@@ -40,7 +43,7 @@ function workspaceIdentity(state: ViewerState) {
     ]);
     models.push({ id, name: model.name, signature });
   }
-  if (!models.length) return null;
+  if (!models.length || (wanted && models.length !== wanted.size)) return null;
   models.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const frame = placementFrameKey(state);
   const fingerprint = JSON.stringify([frame, models.map(({ id, signature }) => [id, signature])]);
@@ -48,8 +51,8 @@ function workspaceIdentity(state: ViewerState) {
 }
 
 /** Includes the original runtime bindings so the saved face owners can be mapped on reload. */
-export function modelFingerprint(): string {
-  return workspaceIdentity(useViewerStore.getState())?.fingerprint ?? '';
+export function modelFingerprint(modelIds?: readonly string[]): string {
+  return workspaceIdentity(useViewerStore.getState(), modelIds)?.fingerprint ?? '';
 }
 
 export function parseBinding(fingerprint: string) {
@@ -89,10 +92,10 @@ function matchModels(fingerprint: string, identity: NonNullable<ReturnType<typeo
   return bindings;
 }
 
-export function rebindStudy(study: Study): Study | null {
+export function rebindStudy(study: Study, modelIds?: readonly string[]): Study | null {
   if (!validStudy(study) || !study.fingerprint) return null;
   const state = useViewerStore.getState();
-  const identity = workspaceIdentity(state);
+  const identity = workspaceIdentity(state, modelIds);
   if (!identity) return null;
   const bindings = matchModels(study.fingerprint, identity);
   if (!bindings) return null;

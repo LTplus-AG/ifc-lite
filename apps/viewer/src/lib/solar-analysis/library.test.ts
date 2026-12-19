@@ -243,3 +243,44 @@ test('#13855 fails closed when a storeless shading model is loaded alongside a s
   assert.equal(modelFingerprint(), '');
   assert.equal(rebindStudy(saved), null);
 });
+
+test('#14186 fingerprints only participating models and still validates receiver identity', async () => {
+  useViewerStore.setState(fixtureModels(roof('roof-original'), blocker('blocker-original')));
+  const all = modelFingerprint();
+  const roofOnly = modelFingerprint(['roof-original']);
+  assert.ok(all && roofOnly && all !== roofOnly);
+
+  const filtered = { ...study(), fingerprint: roofOnly, models: ['Roof.ifc'] };
+  assert.equal(rebindStudy(filtered, ['roof-original'])?.faces[0].id, 7);
+  await saveStudy(filtered);
+  assert.deepEqual(await loadStudy(filtered.name), filtered);
+
+  const tampered = { ...filtered, faces: [{ ...filtered.faces[0], id: 8 }] };
+  await assert.rejects(saveStudy(tampered), /receiver identity/);
+});
+
+test('#14186 rejects studies with no roof faces while allowing empty active on nonempty studies', async () => {
+  const empty = { ...study(), faces: [], active: '', placements: [], pinned: [], excluded: [] };
+  await assert.rejects(saveStudy(empty), /Invalid solar study/);
+
+  const noActive = { ...study(), active: '' };
+  await saveStudy(noActive);
+  assert.deepEqual(await loadStudy(noActive.name), noActive);
+
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('studies', 'readwrite');
+      tx.objectStore('studies').put(empty, 'Annual');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
+  } finally {
+    db.close();
+  }
+});

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/lists/ListColumnPicker.tsx",
+  "mutation": "tests/evidence/viewer-list-column-picker/submit-custom-column.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/lists/ListBuilder.test.tsx",
+  "why": "ListColumnPicker extraction preserves custom regex column submission; surgical mutation omits onSubmit(draft) so the ListBuilder DOM witness observes the regression."
+}

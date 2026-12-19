@@ -376,3 +376,24 @@ fn hierarchy_ids_and_diagnostics_count_towards_the_metadata_limit() {
         Err(CityError::Limit(_))
     ));
 }
+
+/// #14197: one polygon, once inside a LoD and once outside any. Which one came
+/// first decided whether the LoD was kept.
+#[test]
+fn a_polygon_keeps_its_lod_in_either_order() {
+    let bare = r##"<g:MultiSurface><g:surfaceMember x:href="#roof"/></g:MultiSurface>"##;
+    let lod = format!(
+        "<b:lod2MultiSurface><g:MultiSurface><g:surfaceMember>{}</g:surfaceMember></g:MultiSurface></b:lod2MultiSurface>",
+        polygon("roof")
+    );
+    for inner in [format!("{bare}{lod}"), format!("{lod}{bare}")] {
+        for preferred_lod in [None, Some("2".to_owned())] {
+            let options = ParseOptions { preferred_lod, ..Default::default() };
+            let model = parse_citygml(document(&inner).as_bytes(), &options).unwrap();
+            let parts = &model.features[0].mesh.parts;
+            assert_eq!(parts.len(), 1);
+            assert_eq!(parts[0].lod.as_deref(), Some("2"));
+            assert!(model.complete, "{:?}", model.diagnostics);
+        }
+    }
+}

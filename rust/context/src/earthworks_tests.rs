@@ -56,7 +56,9 @@ fn analytical_cut_fill_and_sloped_zero_contour_split_are_exact() {
     assert!((res.total_fill_area_m2 - 800.0).abs() < 1e-6);
     assert!((res.pads[0].max_cut_depth_m - 2.0).abs() < 1e-6);
     assert!((res.pads[0].max_fill_depth_m - 2.0).abs() < 1e-6);
-    assert!((res.pads[0].batter_footprint_width_m - 3.0).abs() < 1e-6);
+    // To the east the ground keeps rising by 1 in 10: w = 1.5 * (2 + w / 10).
+    assert!((res.pads[0].batter_footprint_width_m - 3.0 / 0.85).abs() < 1e-6);
+    assert_eq!(res.pads[0].vertical_batter_length_m, 0.0);
 
     let mesh = res.graded_mesh.as_ref().unwrap();
     assert!(mesh.indices.len() >= 18);

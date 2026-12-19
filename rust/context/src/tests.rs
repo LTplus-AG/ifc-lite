@@ -146,3 +146,15 @@ fn fixed_array_offset_and_scale_apply_per_element() {
     let flat = decode(schema("VEC2", json!([1, 2]), json!([[1, 1], [1, 1]])), values, 1, &[&vectors]);
     assert!(!flat.complete, "a flat offset does not say which element it belongs to");
 }
+
+/// #14197: a property that was refused still used up the budget for its name.
+#[test]
+fn a_refused_property_gives_its_expansion_budget_back() {
+    let rows = 100_000;
+    let long = "a".repeat(256);
+    let schema = json!({ long.clone(): {"type":"STRING","default":"x".repeat(100)}, "b": {"type":"STRING","default":"y".repeat(100)} });
+    let r = decode(schema, json!({}), rows, &[]);
+    assert_eq!(r.issues.len(), 1, "{:?}", r.issues);
+    assert!(r.issues[0].contains(&long));
+    assert_eq!(r.tables[0].rows[rows - 1]["b"], "y".repeat(100));
+}

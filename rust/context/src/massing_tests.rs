@@ -205,3 +205,39 @@ fn glb_scene_is_y_up_and_indices_are_checked() {
     broken.indices[0] = (broken.positions.len() / 3) as u32;
     assert!(encode_massing_glb(&[broken], json!({})).is_err());
 }
+
+/// #14197: every wall and cap triangle survived, yet the opening was gone.
+#[test]
+fn an_opening_that_f32_would_close_refuses_the_footprint() {
+    let build = |width: f64, length: f64, hole: Vec<[f64; 2]>| {
+        let outer = vec![[0.0, 0.0], [length, 0.0], [length, width], [0.0, width], [0.0, 0.0]];
+        extrude_footprint_massing(&MassingFeatureInput {
+            id: "b".into(),
+            rings: vec![outer, hole],
+            height: MassingHeight::Estimated { height_m: 10.0 },
+            source_wkb_hex: "00".into(),
+            attributes: Value::Null,
+            base_elevation_m: 0.0,
+            foundation_depth_m: 0.0,
+        })
+    };
+    let diamond = |x: f64, y: f64, w: f64, h: f64| vec![[x, y - h], [x - w, y], [x, y + h], [x + w, y], [x, y - h]];
+    assert!(build(10.0, 1_000_000.0, diamond(999_992.0, 5.0, 0.01, 4.0)).unwrap_err().contains("f32"));
+    let err = build(1000.0, 1000.0, diamond(990.0, 990.0, 2e-5, 4.0)).unwrap_err();
+    assert!(err.contains("f32"), "{err}");
+    let mesh = build(1000.0, 1000.0, diamond(990.0, 990.0, 0.01, 4.0)).unwrap();
+    assert!((roof_signed_area(&mesh) - 1_000_000.0 + 0.08).abs() < 1.0);
+}
+
+/// Real outlines have corners that are almost straight. One such corner refused
+/// the whole building.
+#[test]
+fn nearly_straight_corners_do_not_refuse_the_footprint() {
+    for bend in [1e-12, 1e-9, 1e-7, 1e-6, 1e-5, 1e-3] {
+        for sign in [1.0, -1.0] {
+            let ring = vec![[0.0, 0.0], [213.7, sign * bend], [431.3, 0.0], [431.3, 80.1], [0.0, 80.1], [0.0, 0.0]];
+            let mesh = massing(ring).unwrap_or_else(|e| panic!("bend {bend}: {e}"));
+            assert!((roof_signed_area(&mesh) - 431.3 * 80.1).abs() < 1.0);
+        }
+    }
+}

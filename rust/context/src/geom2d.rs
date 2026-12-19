@@ -40,30 +40,6 @@ pub(crate) fn tri_area_2d(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
 /// solvers accept. It keeps every derived area and volume finite.
 pub(crate) const MAX_METRES: f64 = 1.0e9;
 
-/// Thinnest triangle in metres whose loss to f32 rounding matters. Clipping and
-/// ear cutting leave thinner slivers, whose loss opens no visible gap.
-const MIN_TRIANGLE_HEIGHT: f64 = 1e-3;
-
-/// Whether a triangle survives as f32 vertices relative to `origin`. `Ok(false)`
-/// is a negligible sliver to leave out; a triangle that matters is refused when
-/// rounding would collapse it or turn it over.
-pub(crate) fn survives_f32(tri: [[f64; 3]; 3], origin: [f64; 3]) -> Result<bool, String> {
-    let normal = |[a, b, c]: [[f64; 3]; 3]| {
-        let ab: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
-        let ac: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
-        [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
-    };
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let exact = normal(tri);
-    let rounded = normal(tri.map(|p| std::array::from_fn(|k| f64::from((p[k] - origin[k]) as f32))));
-    if dot(rounded, exact) > 0.0 { return Ok(true); }
-    let longest = (0..3)
-        .map(|i| { let e: [f64; 3] = std::array::from_fn(|k| tri[(i + 1) % 3][k] - tri[i][k]); dot(e, e).sqrt() })
-        .fold(0.0, f64::max);
-    if dot(exact, exact).sqrt() <= longest * MIN_TRIANGLE_HEIGHT { return Ok(false); }
-    Err("geometry is too far from its origin for its detail to survive f32 coordinates".into())
-}
-
 /// Unsigned XY area of a 3D convex/simple polygon.
 pub(crate) fn poly_area_2d_3d(poly: &[[f64; 3]]) -> f64 {
     if poly.len() < 3 {
@@ -216,6 +192,16 @@ pub(crate) fn clip_half_plane(poly: &[[f64; 3]], a: [f64; 2], b: [f64; 2]) -> Ve
     out
 }
 
+/// The part of triangle `src` inside the CCW triangle `clip` in XY.
+pub(crate) fn clip_tri_to_tri_xy(src: [[f64; 3]; 3], clip: [[f64; 2]; 3]) -> Vec<[f64; 3]> {
+    let mut poly = src.to_vec();
+    for i in 0..3 {
+        poly = clip_half_plane(&poly, clip[i], clip[(i + 1) % 3]);
+        if poly.len() < 3 { return Vec::new(); }
+    }
+    poly
+}
+
 /// Split a 3D polygon in XY by directed line `a -> b` into `(left_inside, right_outside)`.
 pub(crate) fn split_half_plane_xy(
     poly: &[[f64; 3]],
@@ -256,16 +242,10 @@ pub(crate) fn split_half_plane_xy(
     (inside, outside)
 }
 
-/// Subtract one CCW 2D triangle `clip` from a collection of 3D convex polygons in XY,
+/// Subtract one convex CCW polygon `clip` from a collection of 3D convex polygons in XY,
 /// returning only the non-overlapping outside remainder pieces with exact interpolated Z.
-pub(crate) fn subtract_triangle_xy(
-    polys: Vec<Vec<[f64; 3]>>,
-    clip: [[f64; 2]; 3],
-) -> Vec<Vec<[f64; 3]>> {
-    let min_x = clip[0][0].min(clip[1][0]).min(clip[2][0]);
-    let max_x = clip[0][0].max(clip[1][0]).max(clip[2][0]);
-    let min_y = clip[0][1].min(clip[1][1]).min(clip[2][1]);
-    let max_y = clip[0][1].max(clip[1][1]).max(clip[2][1]);
+pub(crate) fn subtract_convex_xy(polys: Vec<Vec<[f64; 3]>>, clip: &[[f64; 2]]) -> Vec<Vec<[f64; 3]>> {
+    let [min_x, min_y, max_x, max_y] = bounds_2d(clip.iter().copied());
     let mut next = Vec::with_capacity(polys.len());
     for poly in polys {
         if poly.len() < 3 {
@@ -280,9 +260,11 @@ pub(crate) fn subtract_triangle_xy(
             continue;
         }
         let mut inside = poly;
-        for edge in 0..3 {
-            let (in_part, out_part) =
-                split_half_plane_xy(&inside, clip[edge], clip[(edge + 1) % 3]);
+        for edge in 0..clip.len() {
+            let (a, b) = (clip[edge], clip[(edge + 1) % clip.len()]);
+            // A repeated corner has no direction, so everything would lie on both sides of it.
+            if (b[0] - a[0]).hypot(b[1] - a[1]) < 1e-9 { continue; }
+            let (in_part, out_part) = split_half_plane_xy(&inside, a, b);
             if out_part.len() >= 3 && poly_area_2d_3d(&out_part) > 1e-10 {
                 next.push(out_part);
             }
@@ -293,6 +275,12 @@ pub(crate) fn subtract_triangle_xy(
         }
     }
     next
+}
+
+/// `[min_x, min_y, max_x, max_y]` of some points.
+pub(crate) fn bounds_2d(points: impl IntoIterator<Item = [f64; 2]>) -> [f64; 4] {
+    let empty = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    points.into_iter().fold(empty, |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 
 /// Safe deterministic ear-clipping triangulation of a CCW simple (or weakly-simple

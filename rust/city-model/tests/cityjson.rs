@@ -435,3 +435,17 @@ fn diagnostics_count_towards_the_metadata_limit() {
         Err(ifc_lite_city_model::CityError::Limit(_))
     ));
 }
+
+/// #14197: every surface repeats its LoD, so a long one multiplies.
+#[test]
+fn part_names_and_lods_count_towards_the_metadata_limit() {
+    let mut v = source(json!(vec![json!([[0, 1, 2, 3]]); 100]), "MultiSurface");
+    let mut options = ParseOptions::default();
+    options.limits.max_output_metadata_bytes = 50_000;
+    assert!(parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options).is_ok());
+    v["CityObjects"]["building"]["geometry"][0]["lod"] = json!("2".repeat(1000));
+    assert!(matches!(
+        parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options),
+        Err(ifc_lite_city_model::CityError::Limit(_))
+    ));
+}

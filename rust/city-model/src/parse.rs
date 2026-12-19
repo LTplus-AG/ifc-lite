@@ -40,9 +40,11 @@ fn strings(
     values
         .iter()
         .map(|v| {
-            v.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| invalid("hierarchy reference must be string"))
+            let id = v
+                .as_str()
+                .ok_or_else(|| invalid("hierarchy reference must be string"))?;
+            budget.text(id.len())?;
+            Ok(id.to_owned())
         })
         .collect()
 }
@@ -153,6 +155,7 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
             .and_then(Value::as_str)
             .ok_or_else(|| invalid("CityObject type missing"))?;
         budget.metadata(&value["attributes"])?;
+        budget.text(id.len() + object_type.len())?;
         let mut feature = CityFeature {
             id: id.clone(),
             object_type: object_type.into(),
@@ -261,17 +264,17 @@ fn process_geometry(
                 if let Some(value) = semantic {
                     budget.metadata(value)?;
                 }
+                let name = semantic.and_then(|v| v["type"].as_str()).unwrap_or(kind);
+                let lod = lod(&geometry["lod"]);
+                budget.text(name.len() + lod.as_ref().map_or(0, String::len))?;
                 mesh.parts.push(CityMeshPart {
-                    name: semantic
-                        .and_then(|v| v["type"].as_str())
-                        .unwrap_or(kind)
-                        .into(),
+                    name: name.into(),
                     first_index,
                     index_count,
                     geometry_index,
                     surface_index: ordinal,
                     boundary_path: path,
-                    lod: lod(&geometry["lod"]),
+                    lod,
                     semantic: semantic.cloned(),
                 });
             }

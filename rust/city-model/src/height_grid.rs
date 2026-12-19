@@ -6,9 +6,10 @@
 //! placement, CRS/vertical operations, resampling and border halos belong to the
 //! caller; this primitive never invents a height or fills a no-data sample.
 use crate::limits::{check, Budget};
-use crate::quantize::{localize, localize_upward, upward};
+use crate::plan_check::{first_overlap, steps_forward};
+use crate::quantize::{localize, localize_upward, too_large, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, Limits};
-use ifc_lite_geometry::math::v3::{dot, V3};
+use ifc_lite_geometry::math::v3::{dot, sub, V3};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Error, Write};
@@ -120,6 +121,24 @@ fn oriented(grid: &HeightGrid, triangle: [usize; 3]) -> Result<([usize; 3], V3, 
         "height-grid triangle",
     )?;
     Ok((order.map(|k| triangle[k]), normal, already_up))
+}
+
+/// Whether a lattice covers no ground twice, read from the vertices it draws.
+/// `at` and `valid` address it row by row.
+pub(crate) fn covers_once(
+    [width, height]: [usize; 2],
+    at: impl Fn(usize) -> V3,
+    valid: impl Fn(usize) -> bool,
+    max_bytes: usize,
+) -> Result<bool, CityError> {
+    let plan = |i: usize| [at(i)[0], at(i)[1]];
+    if steps_forward(width, height, plan) {
+        return Ok(true);
+    }
+    let drawn: Vec<_> = triangles(width, height).filter(|t| t.iter().all(|&i| valid(i))).collect();
+    let spare = max_bytes.saturating_sub(drawn.capacity().saturating_mul(size_of::<[usize; 3]>()));
+    let overlap = first_overlap(drawn.len(), |t| drawn[t].map(plan), 0.0, spare).map_err(too_large)?;
+    Ok(overlap.is_none())
 }
 
 fn validate(grid: &HeightGrid, limits: &Limits) -> Result<(usize, usize), CityError> {
@@ -247,6 +266,14 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
                 *sum += v;
             }
         }
+    }
+    let drawn = |i: usize| match mapping[i] {
+        u32::MAX => sub(grid.positions[i], origin),
+        k => std::array::from_fn(|axis| f64::from(mesh.positions[k as usize * 3 + axis])),
+    };
+    let spare = limits.max_bytes - source_bytes - buffers;
+    if !covers_once([grid.width, grid.height], drawn, |i| grid.valid[i], spare)? {
+        return Err(invalid("height grid folds back over itself"));
     }
     for normal in normals {
         let length = dot(normal, normal).sqrt();

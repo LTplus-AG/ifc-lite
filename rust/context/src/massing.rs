@@ -6,9 +6,10 @@
 //! Missing heights never become measured elevations: estimated massing is always
 //! opt-in and explicitly tagged on every emitted feature and GLB node extra.
 
+use crate::rounding::{movement, overlapping_faces, rings_survive, rounded, TOO_FAR};
 use crate::geom2d::{
-    approx_eq_2d, in_cone_ccw, on_segment_2d, point_in_open_poly_xy, segments_intersect_closed,
-    signed_area_2d, survives_f32, triangulate_ccw, MAX_METRES,
+    approx_eq_2d, cross_2d, in_cone_ccw, on_segment_2d, point_in_open_poly_xy, segments_intersect_closed,
+    signed_area_2d, triangulate_ccw, MAX_METRES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -200,6 +201,34 @@ fn normalize_open_ring(ring: &[[f64; 2]], want_ccw: bool) -> Result<Vec<[f64; 2]
     Ok(open)
 }
 
+/// The outline of a cap with its holes bridged in, and its triangles.
+type Cap = (Vec<[f64; 2]>, Vec<[usize; 3]>);
+
+/// The roof or floor of a prism. Refuses
+/// a prism whose openings, outline or height `[z0, z1]` are lost in f32.
+fn cap_triangles(
+    exterior: &[[f64; 2]], holes: &[Vec<[f64; 2]>], origin: [f64; 3], [z0, z1]: [f64; 2],
+) -> Result<Cap, String> {
+    let cap_poly = bridge_holes(exterior.to_vec(), holes)?;
+    let drawn = |i: usize| rounded(cap_poly[i], origin);
+    // Corners that are nearly straight round to nothing; the walls close over them.
+    let cap_tris: Vec<[usize; 3]> = triangulate_ccw(&cap_poly)?
+        .into_iter()
+        .filter(|t| cross_2d(drawn(t[0]), drawn(t[1]), drawn(t[2])) > 0.0)
+        .collect();
+    let rings: Vec<&[[f64; 2]]> = std::iter::once(exterior).chain(holes.iter().map(Vec::as_slice)).collect();
+    rings_survive(&rings, origin)?;
+    let drawn_height = rounded([0.0, 0.0, z1], origin)[2] - rounded([0.0, 0.0, z0], origin)[2];
+    if cap_tris.is_empty() || (drawn_height - (z1 - z0)).abs() > (z1 - z0) * 5e-2 {
+        return Err(TOO_FAR.into());
+    }
+    let moved = movement(cap_poly.iter().copied(), origin);
+    if overlapping_faces(cap_tris.len(), |t| cap_tris[t].map(drawn), moved)?.is_some() {
+        return Err("footprint covers the same ground twice".into());
+    }
+    Ok((cap_poly, cap_tris))
+}
+
 /// Extrude a closed planar footprint (with optional holes) into a 3D prism mesh.
 pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingMesh, String> {
     if input.id.is_empty() || input.id.len() > 256 {
@@ -254,8 +283,7 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
     }
     let origin = [exterior[0][0], exterior[0][1], input.base_elevation_m];
 
-    let cap_poly = bridge_holes(exterior.clone(), &holes)?;
-    let cap_tris = triangulate_ccw(&cap_poly)?;
+    let (cap_poly, cap_tris) = cap_triangles(&exterior, &holes, origin, [z0, z1])?;
 
     let mut positions = Vec::<f32>::new();
     let mut normals = Vec::<f32>::new();
@@ -272,16 +300,13 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
         idx
     };
 
-    let cap_at = |tri: &[usize; 3], z: f64| tri.map(|i| [cap_poly[i][0], cap_poly[i][1], z]);
-
     // Roof cap (+Z)
     let roof_first = indices.len() as u32;
     let roof_base = (positions.len() / 3) as u32;
     for p in &cap_poly {
         push_v([p[0], p[1], z1], [0.0, 0.0, 1.0], &mut positions, &mut normals);
     }
-    for tri @ [a, b, c] in &cap_tris {
-        if !survives_f32(cap_at(tri, z1), origin)? { continue; }
+    for [a, b, c] in &cap_tris {
         indices.extend_from_slice(&[roof_base + *a as u32, roof_base + *b as u32, roof_base + *c as u32]);
     }
     let roof_count = indices.len() as u32 - roof_first;
@@ -300,7 +325,7 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
                 continue;
             }
             let [b0, b1, t1, t0] = [[p0[0], p0[1], z0], [p1[0], p1[1], z0], [p1[0], p1[1], z1], [p0[0], p0[1], z1]];
-            if !survives_f32([b0, b1, t1], origin)? || !survives_f32([b0, t1, t0], origin)? {
+            if rounded(p0, origin) == rounded(p1, origin) {
                 continue;
             }
             let wn = [(dy / len) as f32, (-dx / len) as f32, 0.0];
@@ -315,8 +340,7 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
     for p in &cap_poly {
         push_v([p[0], p[1], z0], [0.0, 0.0, -1.0], &mut positions, &mut normals);
     }
-    for tri @ [a, b, c] in &cap_tris {
-        if !survives_f32(cap_at(tri, z0), origin)? { continue; }
+    for [a, b, c] in &cap_tris {
         indices.extend_from_slice(&[floor_base + *a as u32, floor_base + *c as u32, floor_base + *b as u32]);
     }
     let wall_count = indices.len() as u32 - wall_first;

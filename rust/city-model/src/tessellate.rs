@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::limits::{check, Budget};
-use crate::quantize::{keeps_shape, localize, Movement};
+use crate::quantize::{check_surface, localize, Movement};
 use crate::{CityError, CityMesh};
 use ifc_lite_geometry::math::v2::signed_area_by;
 use ifc_lite_geometry::math::v3::{dot, tri_normal};
@@ -95,8 +95,9 @@ fn quantize_and_validate_triangles(
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
-    n: Point,
+    (n, axes): (Point, [usize; 2]),
     base: u32,
+    max_bytes: usize,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
     let mut local = Vec::with_capacity(points.len());
     let mut moved = Movement::default();
@@ -105,34 +106,30 @@ fn quantize_and_validate_triangles(
         local.push(point);
         moved.include(shift);
     }
-    let mut indices = Vec::with_capacity(triangle_indices.len());
+    let rounded: Vec<Point> = local.iter().map(|p| p.map(f64::from)).collect();
+    let mut kept = Vec::with_capacity(triangle_indices.len() / 3);
     for t in triangle_indices.chunks_exact(3) {
         let ordered = if dot(tri_normal(points[t[0]], points[t[1]], points[t[2]]), n) >= 0.0 {
             [t[0], t[1], t[2]]
         } else {
             [t[0], t[2], t[1]]
         };
-        let [a, b, c] = ordered.map(|i| local[i].map(f64::from));
-        let doubled = dot(tri_normal(a, b, c), n);
-        if !doubled.is_finite() || doubled <= 0.0 {
-            return Err(CityError::Invalid(
-                "f32 coordinate quantization collapsed or inverted tessellated triangle".into(),
-            ));
-        }
-        for i in ordered {
-            indices.push(
-                base.checked_add(
-                    u32::try_from(i).map_err(|_| CityError::Limit("u32 mesh indices".into()))?,
-                )
-                .ok_or_else(|| CityError::Limit("u32 mesh indices".into()))?,
-            );
+        let [a, b, c] = ordered.map(|i| rounded[i]);
+        // A nearly straight corner may round to nothing. `check_surface` refuses
+        // the surface if anything wider than the rounding itself went with it.
+        if dot(tri_normal(a, b, c), n) > 0.0 {
+            kept.push(ordered);
         }
     }
-    let rings: Vec<&[Point]> = rings.iter().map(Vec::as_slice).collect();
-    if !keeps_shape(&rings, moved) {
-        return Err(CityError::Invalid(
-            "f32 coordinate quantization distorted tessellated surface".into(),
-        ));
+    check_surface(rings, &rounded, &kept, axes, moved, max_bytes)?;
+    let mut indices = Vec::with_capacity(kept.len() * 3);
+    for i in kept.into_iter().flatten() {
+        indices.push(
+            u32::try_from(i)
+                .ok()
+                .and_then(|i| base.checked_add(i))
+                .ok_or_else(|| CityError::Limit("u32 mesh indices".into()))?,
+        );
     }
     Ok((local.into_flattened(), indices))
 }
@@ -210,8 +207,9 @@ pub(crate) fn append_surface(
         &points,
         &triangles.indices,
         frame,
-        n,
+        (n, axes),
         base,
+        budget.limits.max_bytes,
     )?;
     // Charged only now: a refused surface adds nothing to the output.
     budget.output(points.len(), indices.len())?;

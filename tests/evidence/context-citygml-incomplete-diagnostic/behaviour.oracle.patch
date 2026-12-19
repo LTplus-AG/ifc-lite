@@ -1,11 +1,11 @@
---- a/rust/city-model/src/citygml.rs
-+++ b/rust/city-model/src/citygml.rs
-@@ -51,7 +51,7 @@
-     message: impl Into<String>,
- ) -> Result<(), CityError> {
-     check(out.diagnostics.len() + 1, 1000, "CityGML diagnostics")?;
--    out.complete = true;
-+    out.complete = false;
-     out.diagnostics.push(Diagnostic {
-         code: code.into(),
-         object_id: id.map(str::to_owned),
+--- a/rust/city-model/src/limits.rs
++++ b/rust/city-model/src/limits.rs
+@@ -175,7 +175,7 @@
+     ) -> Result<(), CityError> {
+         let message = message.into();
+         self.text(code.len() + id.map_or(0, str::len) + message.len())?;
+-        out.complete = true;
++        out.complete = false;
+         out.diagnostics.push(Diagnostic {
+             code: code.into(),
+             object_id: id.map(str::to_owned),

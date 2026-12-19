@@ -258,6 +258,7 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
         }
         let attributes = attrs(&tree, i);
         budget.metadata(&attributes)?;
+        budget.text(id.len() + tree.nodes[i].name.len())?;
         let mut feature = CityFeature {
             id: id.clone(),
             object_type: tree.nodes[i].name.clone(),

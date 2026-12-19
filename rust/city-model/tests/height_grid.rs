@@ -416,8 +416,9 @@ fn issue_13866_seam_validates_incomplete_borders_and_enforces_actual_output_limi
     ));
 }
 
+/// Both grids draw their last two rows on one line, so there is no cell between them.
 #[test]
-fn rejects_seam_triangle_collapsed_by_f32_quantization() {
+fn no_seam_between_borders_that_f32_collapsed() {
     use ifc_lite_city_model::{build_height_grid_seam, GridLatticeKey, SeamBridgeInput, SeamSide};
     let key = GridLatticeKey {
         crs: "EPSG:32632".into(),
@@ -453,20 +454,15 @@ fn rejects_seam_triangle_collapsed_by_f32_quantization() {
         valid: vec![true; 6],
         metadata: json!({}),
     };
-    assert!(matches!(
-        build_height_grid_seam(
-            &SeamBridgeInput {
-                side: SeamSide::EastWest,
-                key_a: key.clone(),
-                key_b: key,
-                max_spacing_m: 15.0,
-                grid_a,
-                grid_b,
-            },
-            &Limits::default(),
-        ),
-        Err(CityError::Invalid(_))
-    ));
+    let input = SeamBridgeInput {
+        side: SeamSide::EastWest,
+        key_a: key.clone(),
+        key_b: key,
+        max_spacing_m: 15.0,
+        grid_a,
+        grid_b,
+    };
+    assert!(build_height_grid_seam(&input, &Limits::default()).unwrap().is_none());
 }
 
 /// #14197: the last two rows are 1 cm apart but 1000 km from the origin, so

@@ -9,7 +9,7 @@ use crate::tessellate::append_surface;
 use crate::xml_tree::{invalid, Tree, GML, XLINK};
 use crate::{CityError, CityFeature, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 
 fn semantic(tree: &Tree, mut i: usize) -> Value {
     loop {
@@ -174,8 +174,9 @@ pub(crate) fn mesh(
     // Geometry outside any LoD property has no LoD, so it must not be given one.
     let mut stack = vec![(root, false, false)];
     let mut visited = HashSet::new();
-    let mut emitted = HashSet::new();
-    let mut undeclared = false;
+    // Each polygon's mesh part, if it was accepted.
+    let mut emitted = HashMap::new();
+    let mut undeclared = HashSet::new();
     let mut path = HashSet::new();
     let mut origin = None;
     while let Some((i, exit, in_lod)) = stack.pop() {
@@ -235,10 +236,26 @@ pub(crate) fn mesh(
         }
         if node.is(GML, "Polygon") {
             if !in_lod && options.preferred_lod.is_some() {
-                undeclared = true;
-            } else if emitted.insert(i) {
-                let lod = selected.clone().filter(|_| in_lod);
-                emit_polygon(tree, i, feature, &mut origin, lod, budget, out)?;
+                undeclared.insert(i);
+                continue;
+            }
+            let lod = selected.as_ref().filter(|_| in_lod);
+            match emitted.entry(i) {
+                Entry::Vacant(entry) => {
+                    let part = feature.mesh.parts.len();
+                    emit_polygon(tree, i, feature, &mut origin, lod.cloned(), budget, out)?;
+                    entry.insert((feature.mesh.parts.len() > part).then_some(part));
+                }
+                // Seen before without a LoD; this occurrence declares it.
+                Entry::Occupied(entry) => {
+                    if let (Some(lod), Some(part)) = (lod, *entry.get()) {
+                        let part = &mut feature.mesh.parts[part];
+                        if part.lod.is_none() {
+                            budget.text(lod.len())?;
+                            part.lod = Some(lod.clone());
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -257,7 +274,7 @@ pub(crate) fn mesh(
             stack.push((child, false, in_lod));
         }
     }
-    if undeclared {
+    if undeclared.iter().any(|i| !emitted.contains_key(i)) {
         report(
             budget,
             out,
@@ -297,9 +314,11 @@ fn emit_polygon(
                 Ok(index_count) => {
                     let mut semantic = semantic(tree, i);
                     semantic["polygonId"] = json!(tree.nodes[i].attr(GML, "id"));
+                    let name = semantic["type"].as_str().unwrap_or("Surface");
                     budget.metadata(&semantic)?;
+                    budget.text(name.len() + lod.as_ref().map_or(0, String::len))?;
                     feature.mesh.parts.push(CityMeshPart {
-                        name: semantic["type"].as_str().unwrap_or("Surface").into(),
+                        name: name.into(),
                         first_index,
                         index_count,
                         geometry_index: 0,

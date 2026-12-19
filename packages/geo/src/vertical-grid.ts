@@ -41,7 +41,11 @@ export interface VerticalShiftGrid {
 
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   let { crypto } = globalThis as { crypto?: Crypto };
-  if (!crypto) {
+  if (!crypto?.subtle) {
+    // Browsers have it only on https pages and localhost.
+    if (typeof document !== 'undefined' || typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== 'undefined') {
+      throw new Error('Checking a geoid grid needs Web Crypto, which browsers offer only on secure (https) pages');
+    }
     // Node 18 has Web Crypto, but not as a global. The name is a variable so that
     // browser bundlers leave this import alone.
     const nodeCrypto = 'node:crypto';

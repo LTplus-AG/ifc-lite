@@ -36,6 +36,28 @@ height or terrain placement is inferred. The local server preparation command
 uses these rings with the existing `ifc-lite-city-model` tessellator, preserving
 original WKB and nullable source heights in a footprint intermediate.
 
+## Massing and earthworks
+
+`massing::extrude_footprint_massing` extrudes footprint rings into walls, a roof
+and a floor. `earthworks::compute_earthworks` grades pads into a terrain mesh and
+returns cut and fill volumes, the graded surface and LandXML.
+
+- The graded surface covers the terrain exactly once. Terrain that covers the
+  same ground twice, pads that leave it, and batters that run into another pad
+  are refused.
+- A batter ends where it first meets the ground along its slope. Where it never
+  does, the edge stands vertical and `vertical_batter_length_m` reports how much
+  of the outline that is. `batter_footprint_width_m` is the farthest real reach.
+- Where two cuts meet, the lower batter wins; where two fills meet, the higher
+  one. A cut batter that meets a fill batter is refused.
+- Positions are f32 relative to the request's origin. An origin too far away for
+  the geometry's detail is refused. Corners that are straight to within rounding
+  may be lost.
+- LandXML holds every face of the graded surface.
+
+`src/plan_check.rs` of `ifc-lite-city-model` provides the ring and overlap checks.
+This crate compiles the same file, so that it stays free of the geometry crate.
+
 ## Finite corridor planning (P5, qualification still open)
 
 `corridor::plan_corridor` samples a retained numeric axis in physical horizontal

@@ -11,7 +11,16 @@ pub mod massing;
 pub mod solar_shadow;
 pub mod terrain_clip;
 mod footprint;
+mod earthworks_batter;
+mod earthworks_edges;
+mod earthworks_mesh;
 pub(crate) mod geom2d;
+mod landxml_tin;
+// Shared as source: depending on the crate would pull in the IFC geometry runtime.
+#[allow(dead_code)]
+#[path = "../../city-model/src/plan_check.rs"]
+mod plan_check;
+mod rounding;
 pub use footprint::{decode_wkb_footprint, Footprint};
 mod property;
 mod scalar;
@@ -97,10 +106,15 @@ pub fn decode_property_tables(extension_json: &str, views: &[&[u8]]) -> Result<M
         };
         let mut rows: Vec<Map<String, Value>> = (0..count).map(|_| Map::new()).collect();
         for (name, definition) in schema {
-            let result = property::expand(&mut expanded_bytes, name.len(), count, "property name")
-                .and_then(|()| property::decode(definition, properties.and_then(|p| p.get(name)), count, views, &mut cells_used, &mut expanded_bytes));
+            // A property that fails is not in the result, so it gives its bytes back.
+            let mut expanded = expanded_bytes;
+            let result = property::expand(&mut expanded, name.len(), count, "property name")
+                .and_then(|()| property::decode(definition, properties.and_then(|p| p.get(name)), count, views, &mut cells_used, &mut expanded));
             match result {
-                Ok(values) => for (row, value) in rows.iter_mut().zip(values) { row.insert(name.clone(), value); },
+                Ok(values) => {
+                    expanded_bytes = expanded;
+                    for (row, value) in rows.iter_mut().zip(values) { row.insert(name.clone(), value); }
+                }
                 Err(error) => issues.push(format!("table {table_index} property {name}: {error}")),
             }
         }

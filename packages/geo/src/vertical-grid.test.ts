@@ -62,13 +62,27 @@ describe('IFCG vertical datum shift grids', () => {
 
   it('works where Web Crypto is not a global, as on Node 18 (#14197)', async () => {
     const own = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
-    assert.ok(own?.configurable);
+    assert.ok(!own || own.configurable);
     const expected = (await sampleSwissGeoidGrid()).sha256;
     Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
     try {
       assert.equal((await sampleSwissGeoidGrid()).sha256, expected);
     } finally {
-      Object.defineProperty(globalThis, 'crypto', own);
+      if (own) Object.defineProperty(globalThis, 'crypto', own);
+      else Reflect.deleteProperty(globalThis, 'crypto');
+    }
+  });
+
+  it('says why a grid cannot be checked on an insecure page (#14197)', async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
+    Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
+    try {
+      await assert.rejects(sampleSwissGeoidGrid(), /https/);
+    } finally {
+      Reflect.deleteProperty(globalThis, 'document');
+      if (own) Object.defineProperty(globalThis, 'crypto', own);
+      else Reflect.deleteProperty(globalThis, 'crypto');
     }
   });
 

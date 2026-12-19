@@ -12,13 +12,14 @@
 //! Every pad must lie completely on the terrain. A pad over missing terrain is
 //! refused, because its unmeasured part would otherwise read as zero cut and fill.
 
+use crate::earthworks_batter::tie_pads_to_ground;
+use crate::earthworks_mesh::{build_graded_mesh, orient_ccw_xy, ParsedPad, Tri3};
 use crate::geom2d::{
-    clip_half_plane, poly_area_2d_3d, signed_area_2d, tri_area_2d, triangulate_ccw, MAX_METRES,
+    clip_tri_to_tri_xy, poly_area_2d_3d, signed_area_2d, tri_area_2d, triangulate_ccw, MAX_METRES,
 };
+use crate::landxml_tin::encode_landxml_tin;
+use crate::rounding::overlapping_faces;
 use serde::{Deserialize, Serialize};
-#[path = "earthworks_mesh.rs"]
-mod mesh;
-use mesh::{build_graded_mesh, encode_landxml_tin, ParsedPad};
 
 const MAX_TRIANGLES: usize = 500_000;
 const MAX_PADS: usize = 64;
@@ -66,7 +67,11 @@ pub struct PadEarthworksSummary {
     pub max_cut_depth_m: f64,
     pub max_fill_depth_m: f64,
     pub perimeter_m: f64,
+    /// Farthest that a sloped batter reaches out from the pad. 0 without one.
     pub batter_footprint_width_m: f64,
+    /// Pad edge that stands vertical although a batter was asked for, because the
+    /// slope never meets the ground on the terrain or only beyond another pad.
+    pub vertical_batter_length_m: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -93,15 +98,6 @@ pub struct EarthworksResult {
 fn decompose_pad_triangles(open_ccw: &[[f64; 2]]) -> Result<Vec<[[f64; 2]; 3]>, String> {
     let tris = triangulate_ccw(open_ccw)?;
     Ok(tris.into_iter().map(|[a, b, c]| [open_ccw[a], open_ccw[b], open_ccw[c]]).collect())
-}
-
-fn clip_tri_to_tri_xy(src: [[f64; 3]; 3], clip: [[f64; 2]; 3]) -> Vec<[f64; 3]> {
-    let mut poly = src.to_vec();
-    for i in 0..3 {
-        poly = clip_half_plane(&poly, clip[i], clip[(i + 1) % 3]);
-        if poly.len() < 3 { return Vec::new(); }
-    }
-    poly
 }
 
 struct Accum {
@@ -265,6 +261,16 @@ fn pads_overlap_xy(a: &ValidatedPad<'_>, b: &ValidatedPad<'_>) -> bool {
 /// Compute exact analytical cut/fill volumes and optional graded TIN mesh + LandXML export.
 pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, String> {
     let world = validate_terrain(&req.terrain)?;
+    let terrain: Vec<Tri3> = req
+        .terrain
+        .indices
+        .chunks_exact(3)
+        .map(|t| orient_ccw_xy([world[t[0] as usize], world[t[1] as usize], world[t[2] as usize]]))
+        .collect();
+    // Ground that is there twice would be dug out twice, and hides ground that is missing.
+    if overlapping_faces(terrain.len(), |t| terrain[t].map(|p| [p[0] - world[0][0], p[1] - world[0][1]]), 0.0)?.is_some() {
+        return Err("the terrain covers the same ground twice".into());
+    }
     if req.pads.is_empty() || req.pads.len() > MAX_PADS {
         return Err("earthworks requires 1..64 grading pads".into());
     }
@@ -285,8 +291,7 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
         let mut covered = 0.0f64;
         let mut acc = Accum { cut_vol: 0.0, fill_vol: 0.0, cut_area: 0.0, fill_area: 0.0, max_cut: 0.0, max_fill: 0.0 };
 
-        for tri in req.terrain.indices.chunks_exact(3) {
-            let (a, b, c) = (world[tri[0] as usize], world[tri[1] as usize], world[tri[2] as usize]);
+        for &[a, b, c] in &terrain {
             if a[0].max(b[0]).max(c[0]) < vpad.min_x || a[0].min(b[0]).min(c[0]) > vpad.max_x
                 || a[1].max(b[1]).max(c[1]) < vpad.min_y || a[1].min(b[1]).min(c[1]) > vpad.max_y { continue; }
             for clip_t in &vpad.tris {
@@ -304,8 +309,8 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
             return Err(format!("grading pad '{}' is not completely on the terrain ({covered:.3} of {pad_area:.3} m2)", pad.id));
         }
         let max_depth = acc.max_cut.max(acc.max_fill);
-        let batter_width = pad.batter_slope_ratio.filter(|r| r.is_finite() && *r > 0.0).map_or(0.0, |r| max_depth * r);
-        if !batter_width.is_finite() { return Err("batter slope ratio is too large".into()); }
+        let batter_slope_ratio = pad.batter_slope_ratio.filter(|r| r.is_finite() && *r > 0.0);
+        if batter_slope_ratio.is_some_and(|r| !(max_depth * r).is_finite()) { return Err("batter slope ratio is too large".into()); }
         tot_cut += acc.cut_vol;
         tot_fill += acc.fill_vol;
         tot_ca += acc.cut_area;
@@ -321,22 +326,33 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
             max_cut_depth_m: acc.max_cut,
             max_fill_depth_m: acc.max_fill,
             perimeter_m: vpad.perimeter_m,
-            batter_footprint_width_m: batter_width,
+            batter_footprint_width_m: 0.0,
+            vertical_batter_length_m: 0.0,
         });
         parsed_pads.push(ParsedPad {
             closed_ccw: vpad.closed_ccw,
             tris: vpad.tris,
             target_z: pad.target_elevation_m,
-            batter_slope_ratio: pad.batter_slope_ratio.filter(|r| r.is_finite() && *r > 0.0),
+            batter_slope_ratio,
         });
     }
 
-    let graded = if req.include_graded_mesh || req.include_landxml {
-        Some(build_graded_mesh(&world, &req.terrain.indices, req.terrain.origin, &parsed_pads)?)
-    } else {
-        None
+    let want_mesh = req.include_graded_mesh || req.include_landxml;
+    let mut graded = None;
+    if want_mesh || parsed_pads.iter().any(|pad| pad.batter_slope_ratio.is_some()) {
+        let tie = tie_pads_to_ground(&parsed_pads, &terrain);
+        for (summary, extent) in summaries.iter_mut().zip(&tie.extents) {
+            summary.batter_footprint_width_m = extent.width_m;
+            summary.vertical_batter_length_m = extent.vertical_m;
+        }
+        if want_mesh {
+            graded = Some(build_graded_mesh(&terrain, req.terrain.origin, &parsed_pads, &tie)?);
+        }
+    }
+    let landxml = match &graded {
+        Some(mesh) if req.include_landxml => Some(encode_landxml_tin(mesh)?),
+        _ => None,
     };
-    let landxml = if req.include_landxml { graded.as_ref().map(encode_landxml_tin) } else { None };
     Ok(EarthworksResult {
         pads: summaries,
         total_cut_volume_m3: tot_cut,
@@ -352,3 +368,6 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
 #[cfg(test)]
 #[path = "earthworks_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "earthworks_surface_tests.rs"]
+mod surface_tests;

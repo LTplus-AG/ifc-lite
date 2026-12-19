@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 
+thread_local! {
+    /// Set records the analysis reads for their keyword on this thread.
+    pub(super) static KEYWORD_PEEKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const IFC: &str = r#"ISO-10303-21;
 HEADER;
 FILE_SCHEMA(('IFC4'));
@@ -686,4 +691,25 @@ fn issue_14048_repeated_type_pairs_spend_one_link() {
     let result = analyze_with_limits(ifc.as_bytes(), None, AnalysisLimits { links: 4, ..Default::default() });
     assert_eq!(result.products[&6].authored.len(), 4, "the link after the repeated pair is admitted");
     assert_eq!(result.diagnostics, ["product #5: conflicting IfcRelDefinesByType assignments"]);
+}
+
+/// #14048 review N1: a set's keyword is read once per record, however many
+/// relationships and types name it, so naming the same sets again and again
+/// does not repeat the read.
+#[test]
+fn issue_14048_each_set_keyword_is_read_once() {
+    let repeats = (100..120).map(|id| format!("#{id}=IFCRELDEFINESBYPROPERTIES('R{id}',$,$,$,(#5),(#14,#41,#43));\n"))
+        .collect::<String>();
+    let ifc = IFC.replace("(#21),$,$,$,.NOTDEFINED.", "(#21,#43,#21),$,$,$,.NOTDEFINED.")
+        .replace("#30=IFCSIUNIT", &format!(concat!(
+            "#40=IFCQUANTITYAREA('SecondArea',$,$,2.,$);\n",
+            "#41=IFCELEMENTQUANTITY('Q2',$,'Qto_Second',$,$,(#40));\n",
+            "#42=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('A'),$);\n",
+            "#43=IFCPROPERTYSET('P1',$,'Pset_Example',$,(#42));\n",
+            "{}#30=IFCSIUNIT"), repeats));
+    KEYWORD_PEEKS.with(|peeks| peeks.set(0));
+    let result = analyze_authored_quantities(ifc.as_bytes(), None);
+    assert_eq!(result.products[&5].authored.len(), 6);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(KEYWORD_PEEKS.with(std::cell::Cell::get), 4, "#14, #41, #43 and #21, once each");
 }

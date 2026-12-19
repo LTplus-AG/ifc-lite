@@ -116,15 +116,14 @@ fn add_sets(
 ) {
     // The row budget is refused only when a decoded record would be emitted:
     // a set with no quantity rows loses nothing (#14048). Every reference is a
-    // visit; the callers hand over each set once.
-    let mut seen = HashSet::new();
+    // visit; the callers hand over each set once (`linked` pairs, de-duplicated
+    // type lists).
     for &set_id in source_sets.ids {
         if budget.sets == 0 {
             report_once(diagnostics, "authored quantity set visits exceed work budget");
             return;
         }
         budget.sets -= 1;
-        if !seen.insert(set_id) { continue; }
         let record_bytes = index.get(&set_id).map_or(0, |(start, end)| end.saturating_sub(*start));
         if record_bytes > MAX_REF_RECORD_BYTES {
             diagnostics.push(format!("quantity set #{set_id}: record exceeds work budget"));
@@ -229,17 +228,36 @@ fn scan_sources(content: &[u8], index: &EntityIndex, ids: Option<&HashSet<u32>>)
     scanned
 }
 
-/// Whether `id` may name an `IfcElementQuantity`: false only for a record the
-/// index holds whose keyword, read within its first [`MAX_KEYWORD_PEEK_BYTES`],
-/// is something else. A missing record, or one whose head does not read in
-/// that prefix (a long comment, say), stays in and is visited, and charged,
-/// like a quantity set.
-fn may_be_quantity_set(content: &[u8], index: &EntityIndex, id: u32) -> bool {
-    let Some(&(start, end)) = index.get(&id) else { return true };
-    content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
-        .and_then(ifc_lite_core::parser::StepRecord::parse)
-        .and_then(|record| record.keyword())
-        .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"))
+/// Which referenced sets may be quantity sets, each record read at most once
+/// however many relationships and types name it (#14048).
+struct SetKinds<'a> {
+    content: &'a [u8],
+    index: &'a EntityIndex,
+    known: HashMap<u32, bool>,
+}
+
+impl<'a> SetKinds<'a> {
+    fn new(content: &'a [u8], index: &'a EntityIndex) -> Self {
+        Self { content, index, known: HashMap::new() }
+    }
+
+    /// Whether `id` may name an `IfcElementQuantity`: false only for a record
+    /// the index holds whose keyword, read within its first
+    /// [`MAX_KEYWORD_PEEK_BYTES`], is something else. A missing record, or one
+    /// whose head does not read in that prefix (a long comment, say), stays in
+    /// and is visited, and charged, like a quantity set.
+    fn may_be_quantity_set(&mut self, id: u32) -> bool {
+        let (content, index) = (self.content, self.index);
+        *self.known.entry(id).or_insert_with(|| {
+            #[cfg(test)]
+            tests::KEYWORD_PEEKS.with(|peeks| peeks.set(peeks.get() + 1));
+            let Some(&(start, end)) = index.get(&id) else { return true };
+            content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
+                .and_then(ifc_lite_core::parser::StepRecord::parse)
+                .and_then(|record| record.keyword())
+                .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"))
+        })
+    }
 }
 
 fn conflicts(
@@ -310,8 +328,9 @@ fn analyze_with_limits(
     let product_count = products.len();
     let mut decoder = EntityDecoder::with_arc_index(content, index.clone());
     let mut diagnostics = Diagnostics::default();
+    let mut set_kinds = SetKinds::new(content, &index);
     let relations = relations::collect_relationships(
-        content, &mut decoder, &index, &scanned.relationships, &products, limits.links,
+        &mut set_kinds, &mut decoder, &scanned.relationships, &products, limits.links,
         &mut diagnostics);
     let direct = relations.direct;
     let typed = relations.typed;
@@ -365,7 +384,7 @@ fn analyze_with_limits(
                 // Read once per type: each occurrence then visits each set
                 // that can hold quantities once (#14048).
                 let mut unique = HashSet::with_capacity(refs.len());
-                refs.retain(|&id| unique.insert(id) && may_be_quantity_set(content, &index, id));
+                refs.retain(|&id| unique.insert(id) && set_kinds.may_be_quantity_set(id));
                 refs
             });
             add_sets(&mut decoder, &project_units, &index, product,

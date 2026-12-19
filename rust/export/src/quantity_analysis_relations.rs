@@ -2,9 +2,9 @@
 //! Bounded relationship scan for selected authored quantity products.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, IfcType};
+use ifc_lite_core::{slot, AttributeValue, EntityDecoder, IfcType};
 use ifc_lite_processing::data_model::type_assignments::{Recorded, TypeAssignments};
-use super::{may_be_quantity_set, Diagnostics, ProductQuantities, INSPECTIONS_PER_LINK,
+use super::{Diagnostics, SetKinds, ProductQuantities, INSPECTIONS_PER_LINK,
     MAX_REF_RECORD_BYTES, MAX_REL_MEMBERS, report_once};
 
 pub(super) struct SourceRelationships {
@@ -21,7 +21,7 @@ pub(super) struct SourceRelationships {
 /// not fit stops admission, so what is admitted is always a file-order prefix
 /// (#14048).
 pub(super) fn collect_relationships(
-    content: &[u8], decoder: &mut EntityDecoder, index: &EntityIndex,
+    set_kinds: &mut SetKinds<'_>, decoder: &mut EntityDecoder,
     relationships: &[(u32, usize, usize)], products: &BTreeMap<u32, ProductQuantities>,
     link_budget: usize, diagnostics: &mut Diagnostics,
 ) -> SourceRelationships {
@@ -60,7 +60,7 @@ pub(super) fn collect_relationships(
                 Ok(mut refs) => {
                     // Only a quantity set can yield rows (#14048).
                     let mut unique = HashSet::with_capacity(refs.len());
-                    refs.retain(|&set| unique.insert(set) && may_be_quantity_set(content, index, set));
+                    refs.retain(|&set| unique.insert(set) && set_kinds.may_be_quantity_set(set));
                     if refs.is_empty() { continue; }
                     refs
                 }

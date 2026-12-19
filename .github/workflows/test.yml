@@ -3426,8 +3426,8 @@ jobs:
   # THE PR LANE FOR RUST (CI redesign, step 5): workspace clippy and
   # `cargo test --workspace`, on every push, warm from main's shared cache.
   # The off-by-default feature legs that used to follow in this same job --
-  # parquet-bos, csg_manifold_gate, csg_capture, the all-features clippy --
-  # are `rust-full` below, which runs on push to main and in the merge queue
+  # parquet-bos, meter-cli, csg_manifold_gate, csg_capture, the all-features
+  # clippy -- are `rust-full` below, which runs on push to main and in the merge queue
   # and is judged by the aggregate there. Measured before the split: this
   # job was 21.4-25.0 min cold on a hosted runner (the `Cargo cache` step
   # took 12 s, i.e. a miss, on every PR because main saved no cache), and it
@@ -3661,8 +3661,8 @@ jobs:
         if: always() && env.CARGO_TARGET_DIR != ''
         run: rm -f "${CARGO_TARGET_DIR}/.unfinished"
 
-      # The feature legs (parquet-bos, csg_manifold_gate, csg_capture, the
-      # all-features clippy) run in `rust-full` below -- OFF the PR lane,
+      # The feature legs (parquet-bos, meter-cli, csg_manifold_gate,
+      # csg_capture, the all-features clippy) run in `rust-full` below -- OFF the PR lane,
       # ON push to main and in the merge queue, where the aggregate judges
       # them. See that job for why each exists.
 
@@ -3896,6 +3896,13 @@ jobs:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-export --features parquet-bos
 
+      # The semantic fuel meter is a bin with `required-features =
+      # ["meter-cli"]`, so cargo silently skips it, tests included, in the
+      # workspace test and clippy runs. The test names the bin, so a rename
+      # or removal fails the step instead of matching nothing (#13842).
+      - name: Rust tests (semantic-wasm meter-cli feature)
+        run: cargo test --locked -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm
+
       # #7955 H1: the opt-in `retained-browser` feature of ifc-lite-wasm keeps
       # the retained executor out of the default engine bundle, so the
       # workspace clippy/test above never compile it. Lint and test it here
@@ -3914,6 +3921,9 @@ jobs:
 
       - name: Clippy (parquet-bos feature)
         run: cargo clippy -p ifc-lite-export --features parquet-bos --all-targets -- -D warnings
+
+      - name: Clippy (semantic-wasm meter-cli feature)
+        run: cargo clippy --locked -p ifc-lite-semantic-wasm --features meter-cli --all-targets -- -D warnings
 
       # Same rule, same reason (#3440). `csg_manifold_gate` is off by default
       # because the fallback a rejection reaches is worse than the tear it

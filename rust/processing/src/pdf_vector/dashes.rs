@@ -29,6 +29,21 @@ pub(super) fn supported(commands: &[f64], _close_last: bool, pattern: &[f64]) ->
     true
 }
 
+/// Pattern index and its remaining length at the start of a subpath. Phase is
+/// normalized over the cycle of `pattern`, which callers pass already in its
+/// effective even form. Both qualification and expansion use this one helper,
+/// so they always agree on where a subpath starts.
+fn start(pattern: &[f64], phase: f64) -> (usize, f64) {
+    let cycle: f64 = pattern.iter().sum();
+    let mut offset = phase.rem_euclid(cycle);
+    let mut index = 0;
+    while offset >= pattern[index] {
+        offset -= pattern[index];
+        index = (index + 1) % pattern.len();
+    }
+    (index, pattern[index] - offset)
+}
+
 /// A capped closed dash whose first on interval covers the whole perimeter has
 /// coincident, independently capped ends. The general open-stroke contour is
 /// self-touching there, so this remains an explicit topology omission until it
@@ -39,21 +54,37 @@ pub(super) fn has_capped_loop(
     pattern: &[f64],
     phase: f64,
 ) -> bool {
+    has_coincident_caps(commands, close_last, pattern, phase, false)
+}
+
+/// The PDF 2.0 form of [`has_capped_loop`]. A first on interval that runs past
+/// the seam joins into one closed outline, but one that ends exactly on the
+/// seam leaves the same single open run with coincident caps (#14048).
+pub(super) fn has_joined_seam_loop(
+    commands: &[f64],
+    close_last: bool,
+    pattern: &[f64],
+    phase: f64,
+) -> bool {
+    has_coincident_caps(commands, close_last, pattern, phase, true)
+}
+
+fn has_coincident_caps(
+    commands: &[f64],
+    close_last: bool,
+    pattern: &[f64],
+    phase: f64,
+    joined: bool,
+) -> bool {
     let mut effective = pattern.to_vec();
     if effective.len() % 2 == 1 {
         effective.extend_from_slice(pattern);
     }
     let cycle: f64 = effective.iter().sum();
-    let mut offset = phase.rem_euclid(cycle);
-    let mut index = 0;
-    while offset >= effective[index] {
-        offset -= effective[index];
-        index = (index + 1) % effective.len();
-    }
+    let (index, first_on_left) = start(&effective, phase);
     if index % 2 == 1 {
         return false;
     }
-    let first_on_left = effective[index] - offset;
     let qualifies = |points: &[[f64; 2]], closed: bool| {
         if !closed || points.len() < 2 {
             return false;
@@ -69,12 +100,38 @@ pub(super) fn has_capped_loop(
                 (b[0] - a[0]).hypot(b[1] - a[1])
             })
             .sum::<f64>();
-        let error = 32.
-            * f64::EPSILON
-            * perimeter.abs().max(first_on_left.abs())
-            * points.len() as f64;
-        perimeter.is_finite()
-            && (perimeter <= first_on_left || (perimeter - first_on_left).abs() <= error)
+        if !perimeter.is_finite() {
+            return false;
+        }
+        let scale = perimeter.abs().max(first_on_left.abs());
+        let n = points.len() as f64;
+        // PDF 1.x keeps its long-standing verdict: a first on interval that
+        // covers or reaches the perimeter has coincident capped ends.
+        if !joined
+            && (perimeter <= first_on_left
+                || (perimeter - first_on_left).abs() <= 32. * f64::EPSILON * scale * n)
+        {
+            return true;
+        }
+        // Expansion snaps a dash boundary onto the closing vertex inside an
+        // envelope that also scales with the cycle. Twice that envelope is
+        // only a prefilter: inside it, the expansion itself decides. A dash
+        // that runs past the seam joins (PDF 2.0) into one closed outline,
+        // one that ends on the seam leaves a single open run whose ends meet.
+        let band = 64. * f64::EPSILON * scale.max(cycle.abs()) * n;
+        if (perimeter - first_on_left).abs() > band {
+            return false;
+        }
+        let mut scratch = 4_000_000;
+        match subpath(points, true, joined, &effective, phase, &mut scratch) {
+            Ok(runs) => matches!(
+                runs.as_slice(),
+                [run] if !run.closed && run.points.first() == run.points.last()
+            ),
+            // Expansion cannot resolve this seam; report it rather than
+            // leave the refusal to the planner.
+            Err(_) => true,
+        }
     };
     let mut points = Vec::new();
     let mut cursor = 0;
@@ -143,13 +200,7 @@ fn subpath(
     if !cycle.is_finite() || cycle <= 0. {
         return Err("PDF dash cycle exceeds numeric range".into());
     }
-    let mut offset = phase.rem_euclid(cycle);
-    let mut pattern_index = 0;
-    while offset >= pattern[pattern_index] {
-        offset -= pattern[pattern_index];
-        pattern_index = (pattern_index + 1) % pattern.len();
-    }
-    let mut dash_left = pattern[pattern_index] - offset;
+    let (mut pattern_index, mut dash_left) = start(pattern, phase);
     let starts_on = pattern_index % 2 == 0;
     let mut run = Vec::new();
     let segment_count = points.len() - usize::from(!closed);

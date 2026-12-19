@@ -16,8 +16,8 @@ pub const MAX_LISTED_OMISSIONS: usize = 4096;
 #[serde(rename_all = "camelCase")]
 pub struct Omission {
     /// `text`, `image`, `pattern`, `clip`, `transparency`, `dash`,
-    /// `curvedStroke`, `hairline`, `hidden`, `annotation`
-    /// or `unsupported:<pinned operator>`.
+    /// `dashVersion`, `dashTopology`, `curvedStroke`, `hairline`, `hidden`,
+    /// `annotation` or `unsupported:<pinned operator>`.
     pub kind: String,
     pub operator_ordinal: u32,
     /// Conservative extent in unrotated PDF user space (CropBox coordinates).
@@ -130,7 +130,9 @@ impl ReportBuilder {
         hash.bytes(FIDELITY_ALGORITHM.as_bytes());
         hash.bytes(b"\0");
         hash.bytes(request_sha256.as_bytes());
-        hash.bytes(serde_json::to_vec(&verdict).unwrap_or_default());
+        // `Verdict` holds only strings, numbers and booleans, and the writer
+        // never fails, so this serialization cannot error.
+        let _ = serde_json::to_writer(&mut hash, &verdict);
         FidelityReport {
             sha256: hash.finish_hex(),
             algorithm: FIDELITY_ALGORITHM,
@@ -178,7 +180,14 @@ pub fn kind_label(kind: &str, count: u32) -> String {
         "transparency" => plural("transparent path", "transparent paths"),
         "pattern" => plural("pattern paint", "pattern paints"),
         "dash" => plural("dashed stroke", "dashed strokes"),
-        "roundCapJoin" => plural("round-cap/join stroke", "round-cap/join strokes"),
+        "dashVersion" => plural(
+            "closed dashed stroke without a PDF version",
+            "closed dashed strokes without a PDF version",
+        ),
+        "dashTopology" => plural(
+            "closed dashed stroke with coincident caps",
+            "closed dashed strokes with coincident caps",
+        ),
         "curvedStroke" => plural("curved stroke", "curved strokes"),
         "hairline" => plural("hairline stroke", "hairline strokes"),
         "hidden" => plural("hidden path", "hidden paths"),

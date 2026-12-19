@@ -17,7 +17,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { resolve } from '@/i18n/registry';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
-import { hungRenderer, movableClock } from '@/test/hung-renderer';
+import { ended, hungRenderer, movableClock } from '@/test/hung-renderer';
 import { scanTestRenderer } from '@/test/scan-federation';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -42,7 +42,7 @@ function truncatedE57(): File {
 
 const state = () => useViewerStore.getState();
 const load = (kind: 'primary' | 'federated' = 'federated') =>
-  act(async () => { await loader!.loadFile(truncatedE57(), { kind, modelId: 'scan' }); });
+  act(async () => { await ended(loader!.loadFile(truncatedE57(), { kind, modelId: 'scan' })); });
 const reset = () => {
   setGlobalRendererRef(null);
   state().resetViewerState();
@@ -71,7 +71,7 @@ afterEach(async () => {
 
 it('refuses when a registered renderer never finishes starting', LIMIT, async (t) => {
   const clock = movableClock(t);
-  const renderer = hungRenderer();
+  const renderer = hungRenderer(t);
   setGlobalRendererRef({ current: renderer });
   whenAwaited(renderer, () => clock.advance(31_000));
   await load();
@@ -81,8 +81,8 @@ it('refuses when a registered renderer never finishes starting', LIMIT, async (t
 });
 
 for (const kind of ['primary', 'federated'] as const) {
-  it(`ends a cancelled ${kind} load while the renderer is still starting`, LIMIT, async () => {
-    const renderer = hungRenderer();
+  it(`ends a cancelled ${kind} load while the renderer is still starting`, LIMIT, async (t) => {
+    const renderer = hungRenderer(t);
     setGlobalRendererRef({ current: renderer });
     let cancelled = false;
     whenAwaited(renderer, () => { state().activeLoadCanceller!(); cancelled = true; });
@@ -93,17 +93,40 @@ for (const kind of ['primary', 'federated'] as const) {
   });
 }
 
+// Wait for two polls, so an incidental GPU read before the lazy import cannot trigger the test.
+function duringMountWait(action: () => void) {
+  const gpu = {};
+  let firstTurn = true;
+  let scheduled = false;
+  Object.defineProperty(navigator, 'gpu', { configurable: true, get() {
+    if (firstTurn) queueMicrotask(() => { firstTurn = false; });
+    else if (!scheduled) { scheduled = true; setTimeout(action, 0); }
+    return gpu;
+  } });
+}
+
+it('refuses with Retry if WebGPU is available but the viewport never mounts', LIMIT, async (t) => {
+  const clock = movableClock(t);
+  duringMountWait(() => clock.advance(31_000));
+  await load();
+  assert.equal(state().error, resolve('pointCloudLoad.error.rendererUnavailable'));
+  assert.ok(state().lastLoadRetry);
+  assert.equal(state().loading, false);
+});
+
+it('ends without a refusal when cancelled before the viewport mounts', LIMIT, async () => {
+  let cancelled = false;
+  duringMountWait(() => { state().activeLoadCanceller!(); cancelled = true; });
+  await load();
+  assert.ok(cancelled);
+  assert.equal(state().error, null);
+  assert.equal(state().loading, false);
+});
+
 it('waits for a viewport that mounts after the load starts', LIMIT, async () => {
   const { renderer } = scanTestRenderer();
   renderer.whenReady = async () => {};
-  const gpu = {};
-  let asked = false;
-  // The viewport mounts only once the loader has found no renderer and asks whether one can come.
-  Object.defineProperty(navigator, 'gpu', { configurable: true, get() {
-    if (!asked) setTimeout(() => setGlobalRendererRef({ current: renderer }), 20);
-    asked = true;
-    return gpu;
-  } });
+  duringMountWait(() => setGlobalRendererRef({ current: renderer }));
   await load();
   assert.match(state().error ?? '', /file is invalid/i, 'the load reached the spatial preflight');
 });

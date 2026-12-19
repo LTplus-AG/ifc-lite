@@ -6,13 +6,13 @@ import { Renderer } from '@ifc-lite/renderer';
 import type { TestContext } from 'node:test';
 
 /** A real renderer whose real `init()` hangs: the browser never answers `requestDevice`. Sets `navigator.gpu`; the test restores it. */
-export function hungRenderer(): Renderer {
+export function hungRenderer(t: TestContext): Renderer {
   Object.defineProperty(navigator, 'gpu', { configurable: true, value: {
     getPreferredCanvasFormat: () => 'bgra8unorm',
     requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: () => new Promise(() => {}) }),
   } });
-  const canvas = { width: 256, height: 256, getBoundingClientRect: () => ({ width: 256, height: 256 }) };
-  const renderer = new Renderer(canvas as unknown as HTMLCanvasElement);
+  const renderer = new Renderer(document.createElement('canvas'));
+  t.after(() => renderer.destroy());
   void renderer.init().catch(() => { /* swallow-ok: teardown may end the hung init */ });
   return renderer;
 }
@@ -23,4 +23,11 @@ export function movableClock(t: TestContext) {
   let offset = 0;
   t.mock.method(performance, 'now', () => real() + offset);
   return { advance: (ms: number) => { offset += ms; }, real };
+}
+
+/** A load that hangs fails its test: the timer keeps node from cancelling the whole file instead. */
+export async function ended<T>(load: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('the load never ended')), 10_000); });
+  try { return await Promise.race([load, hung]); } finally { clearTimeout(timer); }
 }

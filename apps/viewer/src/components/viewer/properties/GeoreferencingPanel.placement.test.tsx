@@ -6,6 +6,8 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { resolve } from '@/i18n/registry';
 import { IfcParser } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
 import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
@@ -32,7 +34,7 @@ async function choose(label: string) {
   click(target);
 }
 
-async function open() {
+async function open(coordinateInfo?: CoordinateInfo, storeyElevations?: Map<number, number>) {
   markMapWebglUnsupported('probe_no_context');
   const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
   const data = await new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
@@ -40,7 +42,8 @@ async function open() {
     ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }),
     editEnabled: false, workspaceMode: 'view', georefMutations: new Map(),
   });
-  const ui = render(<GeoreferencingPanel georef={null} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001} />);
+  const ui = render(<GeoreferencingPanel georef={null} modelId="m" schemaVersion="IFC4" enableEditing lengthUnitScale={0.001}
+    coordinateInfo={coordinateInfo} storeyElevations={storeyElevations} />);
   await choose('Add Georeferencing');
   return ui;
 }
@@ -125,4 +128,29 @@ it('#14151 city placement remains usable without terrain data', async () => {
   await choose('Place at Paris');
   await settle();
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 0);
+});
+
+it('#14151 applies a searched terrain height at the ground storey above a basement', async () => {
+  const bounds = { min: { x: 0, y: -3, z: 0 }, max: { x: 10, y: 8, z: 10 } };
+  const ui = await open({
+    hasLargeCoordinates: false, lengthUnitScale: 0.001, originShift: { x: 0, y: 0, z: 0 },
+    originalBounds: bounds, shiftedBounds: bounds,
+  }, new Map([[1, -3], [2, 0]]));
+  const code = document.body.querySelector<HTMLInputElement>('[role="dialog"] input');
+  assert.ok(code);
+  type(code, '32618');
+  await choose('32618');
+  const selector = `input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`;
+  await waitFor(() => !!ui.querySelector(selector), 'map search');
+  globalThis.fetch = async input => String(input).includes('nominatim')
+    ? Response.json([{ lat: '40.758', lon: '-73.9855', display_name: 'Times Square' }])
+    : Response.json({ elevation: [100] });
+  const search = ui.querySelector<HTMLInputElement>(selector);
+  assert.ok(search);
+  type(search, 'Times Square');
+  await choose('Times Square');
+  const apply = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
+  await waitFor(() => button(apply)?.disabled === false, 'terrain and projected coordinates');
+  await choose(apply);
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 100);
 });

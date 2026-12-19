@@ -51,12 +51,12 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         duration, offset: new C.HeadingPitchRange(C.Math.toRadians(24), C.Math.toRadians(pitch), distance),
       });
     };
-    function region(animated = true) {
+    const region = (animated = true) => {
       const destination = area ? C.Rectangle.fromDegrees(area.west, area.south, area.east, area.north)
         : C.Cartesian3.fromDegrees(city?.lon ?? 10, city?.lat ?? 25, 19_000_000);
       if (animated) camera.flyTo({ destination, duration });
       else camera.setView({ destination });
-    }
+    };
     region(false);
     const pins = new Map<string, LatLon>();
     for (const location of PLACEMENT_CITIES) {
@@ -106,7 +106,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
     }, C.ScreenSpaceEventType.LEFT_CLICK);
     const source = state.cesiumDataSource;
     let credits: import('cesium').Credit[] = [];
-    async function search(query: string) {
+    const search = async (query: string) => {
       if (source !== 'google-photorealistic') return geocodeSearch(query);
       const service = new C.IonGeocoderService({ scene, geocodeProviderType: C.IonGeocodeProviderType.GOOGLE });
       const results = await service.geocode(query);
@@ -119,7 +119,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         const centre = destination instanceof C.Rectangle ? C.Rectangle.center(destination) : C.Cartographic.fromCartesian(destination);
         return { display_name: displayName, lat: C.Math.toDegrees(centre.latitude), lon: C.Math.toDegrees(centre.longitude) };
       });
-    }
+    };
     if (state.cesiumIonToken && state.cesiumTerrainEnabled) {
       void C.createWorldTerrainAsync().then(terrain => {
         if (lifetime.isLive(viewer)) viewer.terrainProvider = terrain;
@@ -138,14 +138,14 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
     const modelRef: { current: CesiumModelPrimitive | null } = { current: null };
     const glbCacheRef: { current: CesiumModelGlbCache } = { current: null };
     let revision = 0;
-    function clear() {
+    const clear = () => {
       revision++;
       marker.show = false;
       if (modelRef.current) scene.primitives.remove(modelRef.current);
       modelRef.current = null;
       scene.requestRender();
-    }
-    async function preview(site: GlobeSite, focus: boolean) {
+    };
+    const preview = async (site: GlobeSite, focus: boolean) => {
       const turn = ++revision;
       const cancelled = () => turn !== revision || !lifetime.isLive(viewer);
       const bridge = await createCesiumBridge(site.draft, project.crs, coordinateInfo, project.lengthUnitScale);
@@ -170,7 +170,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         isSuperseded: cancelled, onInstalled: () => scene.requestRender(),
       });
       return !cancelled() && !!modelRef.current;
-    }
+    };
     return { dispose, preview, clear, region, fly, search, range, near: () => camera.positionCartographic.height < range * 4 };
   } catch (error) {
     dispose();

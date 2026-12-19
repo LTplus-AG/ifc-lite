@@ -109,6 +109,13 @@ import { traceRendererColorFrameEncoder, beginRendererColorFrameCapture, cancelR
 import { shouldRouteMeshTransparent, DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
+import {
+    captureRendererColorFrame, clearRendererSection2DExtraOverlays, clearRendererSection2DOverlay, destroyRenderer,
+    getRendererGPUDevice, getRendererSectionPlaneFrames, hasRendererSection2DOverlay, isRendererReady,
+    setRendererClashContactLines, setRendererClashIntersectionSolid, setRendererClashOverlapBox,
+    setRendererGpuInstancing, setRendererLineOverlay, uploadRendererAnnotationFills3D,
+    uploadRendererAnnotationTexts3D, uploadRendererSection2DOverlay,
+} from './renderer-overlays-and-readiness.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import { loadRasterRuntime } from './raster-runtime.js';
 import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
@@ -2216,19 +2223,11 @@ export class Renderer {
      * minimum occurrence count delays engagement until the load reaches it.
      */
     setGpuInstancing(enabled: boolean, minOccurrences = 0): boolean {
-        this.requestRender();
-        return this.scene.setGpuInstancing(enabled, minOccurrences); // false: refused while instanced geometry exists
+        return setRendererGpuInstancing({ scene: this.scene, requestRender: () => this.requestRender() }, enabled, minOccurrences);
     }
 
     /** MEASURED external surface, not the 4400-line `Scene`: widening `SceneContents` is a published-API decision, not a detail — see `scene-contents.ts`. */
-    getScene(): SceneContents & Required<Pick<SceneContents, 'iterateMeshData'>> {
-        return this.scene;
-    }
-
-    // ─── Overlay facade ──────────────────────────────────────────────────
-    // The section-plane gizmo, the 2D section drawing/cap and the symbolic
-    // annotation overlays live in `RendererOverlays` (issue #2425). These
-    // methods are the published surface; the bodies moved with the state.
+    getScene(): SceneContents & Required<Pick<SceneContents, 'iterateMeshData'>> { return this.scene; }
 
     /**
      * Upload 2D section drawing data for 3D overlay rendering.
@@ -2259,24 +2258,20 @@ export class Renderer {
         },
         planeId?: string,
     ): void {
-        this.overlays.uploadSection2DOverlay(polygons, lines, axis, position, sectionRange, flipped, customPlane, planeId);
+        uploadRendererSection2DOverlay(this.overlays, polygons, lines, axis, position, sectionRange, flipped, customPlane, planeId);
     }
 
     /**
      * Clear the 2D section overlay: the primary plane's cap, or with `planeId`
      * the cap of that cutting plane beyond the first (#7545).
      */
-    clearSection2DOverlay(planeId?: string): void {
-        this.overlays.clearSection2DOverlay(planeId);
-    }
+    clearSection2DOverlay(planeId?: string): void { clearRendererSection2DOverlay(this.overlays, planeId); }
 
     /** Every section plane's world frame (#7545), for the UI's tags and handle: the last frame's bounds and rotation, and `planes` (the caller's newest) when given. */
-    getSectionPlaneFrames(planes?: Pick<SectionFrameInput, 'primary' | 'extras'>): SectionPlaneFrame[] { const i = this._sectionFrameInput; return i ? resolveSectionPlaneFrames(planes ? { ...i, ...planes } : i) : []; }
+    getSectionPlaneFrames(planes?: Pick<SectionFrameInput, 'primary' | 'extras'>): SectionPlaneFrame[] { return getRendererSectionPlaneFrames(this._sectionFrameInput, planes, resolveSectionPlaneFrames); }
 
     /** Clear the caps of every cutting plane beyond the first whose id is not in `keep` (#7545). */
-    clearSection2DExtraOverlays(keep: readonly string[] = []): void {
-        this.overlays.clearSection2DExtraOverlays(keep);
-    }
+    clearSection2DExtraOverlays(keep: readonly string[] = []): void { clearRendererSection2DExtraOverlays(this.overlays, keep); }
 
     /**
      * Set the one colour vocabulary every overlay draws in (#5484): the selection
@@ -2327,9 +2322,7 @@ export class Renderer {
      * `options.sectionClipped` (#8767) clips this upload like the model: by the section plane, the
      * extra cutting planes and the clip box. Off by default, so a channel draws whole unless asked.
      */
-    setLineOverlay(channel: LineOverlayChannel, vertices: LineVertices | null, options?: LineOverlayOptions): void {
-        this.overlays.setLineOverlay(channel, vertices, options);
-    }
+    setLineOverlay(channel: LineOverlayChannel, vertices: LineVertices | null, options?: LineOverlayOptions): void { setRendererLineOverlay(this.overlays, channel, vertices, options); }
 
     /**
      * Show (or clear) the clash-overlap box: the wireframe AABB of a focused
@@ -2339,11 +2332,7 @@ export class Renderer {
      * across `setOverlayTheme` calls (#5490). Pass `null` to clear.
      * `min`/`max` are world-space corners (clash works in world frame).
      */
-    setClashOverlapBox(
-        box: { min: [number, number, number]; max: [number, number, number]; color?: [number, number, number, number] } | null,
-    ): void {
-        this.overlays.setClashOverlapBox(box);
-    }
+    setClashOverlapBox(box: { min: [number, number, number]; max: [number, number, number]; color?: [number, number, number, number] } | null): void { setRendererClashOverlapBox(this.overlays, box); }
 
     /**
      * Draw the focused clash's CONTACT geometry as 3D line segments — the real
@@ -2354,11 +2343,7 @@ export class Renderer {
      * the clash-box line buffer, so only one of this / setClashOverlapBox is
      * shown at a time.
      */
-    setClashContactLines(
-        lines: { vertices: LineVertices; color?: [number, number, number, number] } | null,
-    ): void {
-        this.overlays.setClashContactLines(lines);
-    }
+    setClashContactLines(lines: { vertices: LineVertices; color?: [number, number, number, number] } | null): void { setRendererClashContactLines(this.overlays, lines); }
 
     /**
      * Draw the focused clash's TRUE INTERSECTION VOLUME — the actual overlap
@@ -2370,34 +2355,24 @@ export class Renderer {
      * one, box/lines as the fallback when it didn't). Omit `color` to follow
      * the overlay theme's `clashOverlap`, as for `setClashOverlapBox`.
      */
-    setClashIntersectionSolid(
-        solid: { positions: Float32Array | Float64Array; origin?: [number, number, number]; indices: Uint32Array; color?: [number, number, number, number] } | null,
-    ): void {
-        this.overlays.setClashIntersectionSolid(solid);
-    }
+    setClashIntersectionSolid(solid: { positions: Float32Array | Float64Array; origin?: [number, number, number]; indices: Uint32Array; color?: [number, number, number, number] } | null): void { setRendererClashIntersectionSolid(this.overlays, solid); }
 
     /**
      * Upload filled IfcAnnotation regions for the symbolic overlay
      * (issue #653). Pass an empty array to clear.
      */
-    uploadAnnotationFills3D(fills: readonly SymbolicFillInput[]): void {
-        this.overlays.uploadAnnotationFills3D(fills);
-    }
+    uploadAnnotationFills3D(fills: readonly SymbolicFillInput[]): void { uploadRendererAnnotationFills3D(this.overlays, fills); }
 
     /**
      * Upload IfcAnnotation text labels for the symbolic overlay
      * (issue #653). Pass an empty array to clear.
      */
-    uploadAnnotationTexts3D(texts: readonly SymbolicTextInput[]): void {
-        this.overlays.uploadAnnotationTexts3D(texts);
-    }
+    uploadAnnotationTexts3D(texts: readonly SymbolicTextInput[]): void { uploadRendererAnnotationTexts3D(this.overlays, texts); }
 
     /**
      * Check if 2D section overlay has geometry to render
      */
-    hasSection2DOverlay(): boolean {
-        return this.overlays.hasSection2DOverlay();
-    }
+    hasSection2DOverlay(): boolean { return hasRendererSection2DOverlay(this.overlays); }
 
     /**
      * Get render pipeline (for batching). DELIBERATELY NOT NARROWED, unlike
@@ -2405,9 +2380,7 @@ export class Renderer {
      * `RenderPipeline` members — all 12 call sites pass the handle straight
      * back into a `SceneContents` upload method typed for the real class.
      */
-    getPipeline(): RenderPipeline | null {
-        return this.pipeline;
-    }
+    getPipeline(): RenderPipeline | null { return this.pipeline; }
 
     /** Report Gaussian qualification and the current renderer lifetime; this does not enable rendering. */
     getGaussianReadiness() { return this.gaussianLayer.readiness(); }
@@ -2432,9 +2405,7 @@ export class Renderer {
      * synchronously, so a latch left standing until the queued body clears it
      * cannot make this method spuriously false in the meantime.
      */
-    isReady(): boolean {
-        return this.ready && !this.deviceLost && this.device.isInitialized() && this.pipeline !== null;
-    }
+    isReady(): boolean { return isRendererReady({ device: this.device, isReadyFlag: () => this.ready, isDeviceLost: () => this.deviceLost, getPipeline: () => this.pipeline }); }
 
     /**
      * Get the GPU device (returns null if not initialized, or if the device
@@ -2457,16 +2428,11 @@ export class Renderer {
      * hands the device back to a `SceneContents` method. See `isDeviceLost()` /
      * `onDeviceLost()` for the recovery contract.
      */
-    getGPUDevice(): GPUDevice | null {
-        if (!this.device.isInitialized() || this.deviceLost) {
-            return null;
-        }
-        return this.device.getDevice();
-    }
+    getGPUDevice(): GPUDevice | null { return getRendererGPUDevice({ device: this.device, isDeviceLost: () => this.deviceLost }); }
 
     captureScreenshot(): Promise<string | null> { return captureRendererScreenshot(this.device, this.canvas); }
     /** Capture the next submitted frame's bounded color pixels, not compositor state. */
-    captureColorFrame(diagnostic = false): Promise<RendererColorFrame | null> { return requestRendererColorFrame(this, !this.destroyed && !this.deviceLost && this.device.isInitialized(), () => this.requestRender(), diagnostic); }
+    captureColorFrame(diagnostic = false): Promise<RendererColorFrame | null> { return captureRendererColorFrame(this, { device: this.device, isDestroyed: () => this.destroyed, isDeviceLost: () => this.deviceLost, requestRender: () => this.requestRender() }, diagnostic, requestRendererColorFrame); }
 
     /**
      * Destroy the renderer and release all GPU resources.
@@ -2500,10 +2466,11 @@ export class Renderer {
      * `whenReady()` for the rejection contract.
      */
     destroy(): void {
-        this.initGeneration++;
-        this.destroyed = true; cancelRendererColorFrame(this); this.canvasCssSize.disconnect();
-        this.teardown();
-        this.rejectReadyWaiters(rendererDestroyedError());
+        destroyRenderer({
+            bumpInitGeneration: () => { this.initGeneration++; }, setDestroyed: (d) => { this.destroyed = d; },
+            cancelColorFrame: () => cancelRendererColorFrame(this), disconnectCanvasCssSize: () => this.canvasCssSize.disconnect(),
+            teardown: () => this.teardown(), rejectReadyWaiters: () => this.rejectReadyWaiters(rendererDestroyedError()),
+        });
     }
 
     /**

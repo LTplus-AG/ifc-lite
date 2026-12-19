@@ -88,6 +88,18 @@ describe('touchLongPress: a drag delayed by a main-thread stall (#14238)', () =>
     assert.deepEqual(holds, [[100, 100]]);
   });
 
+  it('a new press before the pending frame drops the old hold: no menu for the new finger', () => {
+    const { press, holds } = harness();
+    press.begin(finger(100, 100));
+    mock.timers.tick(HOLD_MS + 10);
+    press.begin(finger(200, 200)); // lift and re-press within one frame
+    flushFrame();
+    assert.deepEqual(holds, [], 'the stale frame must not open a menu at the new press');
+    mock.timers.tick(HOLD_MS + 10);
+    flushFrame();
+    assert.deepEqual(holds, [[200, 200]], 'the new press still holds on its own timer');
+  });
+
   it('a move before HOLD_MS still cancels the hold as before', () => {
     const { press, holds } = harness();
     press.begin(finger(100, 100));

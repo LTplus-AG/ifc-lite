@@ -49,7 +49,7 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
    * stalled main thread (the synchronous pivot raycast after `begin`) can let
    * the timer task run before the finger's first `touchmove`, which the
    * browser holds back until the next frame. Moves are dispatched before rAF
-   * callbacks, so a drag's move still cancels the hold here.
+   * callbacks (rAF-aligned input, in Chromium), so a drag's move still cancels the hold here.
    */
   let confirmFrame: number | null = null;
   let start: (MenuPoint & { id: number }) | null = null;
@@ -72,6 +72,7 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
   };
   /** Open the hold's menu: at the frame after the timer, or at a lift that came first. */
   const fire = () => {
+    // From end(), cancel the frame still pending; from that frame, there is nothing left to cancel.
     if (confirmFrame !== null) cancelAnimationFrame(confirmFrame);
     confirmFrame = null;
     if (!start) return;
@@ -112,7 +113,7 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       if (!hold) return;
       timer = setTimeout(() => {
         timer = null;
-        if (start) confirmFrame = requestAnimationFrame(fire);
+        if (start) confirmFrame = requestAnimationFrame(() => { confirmFrame = null; fire(); });
       }, HOLD_MS);
     },
     move(touch) {

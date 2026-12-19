@@ -19,6 +19,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { resolveChatViewportScreenshot } from './chatViewportCapture.js';
@@ -234,7 +235,7 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
       </div>
 
       {/* Code content */}
-      <pre className="px-3 py-2 text-xs font-mono overflow-x-auto max-h-[300px] overflow-y-auto">
+      <pre className="px-3 py-2 text-xs font-mono overflow-x-auto max-h-75 overflow-y-auto">
         <code>{block.code}</code>
       </pre>
 
@@ -242,9 +243,9 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
       {(isRunning || hasOutput) && (
         <div className="border-t">
           {/* Console header */}
-          <button
+          <PlainButton row
             onClick={() => setConsoleOpen(!consoleOpen)}
-            className="flex items-center gap-1.5 w-full px-2 py-1 bg-muted text-muted-foreground hover:bg-muted/80 transition-colors"
+            className="flex items-center gap-1.5 px-2 py-1 bg-muted text-muted-foreground hover:bg-muted/80"
           >
             {consoleOpen ? (
               <ChevronDown className="h-3 w-3 shrink-0" />
@@ -267,11 +268,11 @@ export const ExecutableCodeBlock = memo(function ExecutableCodeBlock({
                 {t('chat.codeBlock.durationBadge', { ms: result.durationMs })}
               </span>
             )}
-          </button>
+          </PlainButton>
 
           {/* Console body */}
           {consoleOpen && (
-            <div className="bg-muted px-2 py-1.5 text-xs font-mono max-h-[200px] overflow-y-auto">
+            <div className="bg-muted px-2 py-1.5 text-xs font-mono max-h-50 overflow-y-auto">
               {/* Running indicator */}
               {isRunning && (!hasLogs) && (
                 <div className="flex items-center gap-1.5 text-info py-0.5">

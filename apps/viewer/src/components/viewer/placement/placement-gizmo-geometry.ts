@@ -77,4 +77,3 @@ export function rayFromPointerEvent(clientX: number, clientY: number): Ray3 | nu
   if (!ray) return null;
   return ray;
 }
-

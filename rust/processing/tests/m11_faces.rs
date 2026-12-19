@@ -406,4 +406,9 @@ fn issue_14048_row_extent_scans_charge_the_product_budget() {
     let list = account.scope(|| candidates(&set, &corners, CHORD)).map_err(proof).unwrap();
     assert_eq!(list.matches, vec![((0, 0), false)], "on the row's plane, outside its pieces");
     assert!(account.usage().work >= 256, "every piece scanned is charged: {}", account.usage().work);
+    // #14203. Even a candidate that misses the row's footprint occupies a
+    // match slot until the caller finishes resolving this kernel face.
+    assert_eq!(account.usage().live_bytes, std::mem::size_of::<(Choice, bool)>() as u64);
+    drop(list);
+    assert_eq!(account.usage().live_bytes, 0);
 }

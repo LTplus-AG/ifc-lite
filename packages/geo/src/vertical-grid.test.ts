@@ -119,7 +119,9 @@ describe('IFCG vertical datum shift grids', () => {
 
     const fwdPt = forward.transform([2683000, 1247000, 410.0]);
     assert.ok(fwdPt !== null && fwdPt[2] !== undefined);
-    assert.ok(fwdPt[2] > 412.0 && fwdPt[2] < 413.5);
+    // swisstopo's approximate formula puts this point at 8.53750 E, 47.36861 N:
+    // 1 + 2 * 0.53750 + 4 * 0.36861 = 3.5494.
+    assert.ok(Math.abs(fwdPt[2] - 413.5494) < 1e-3, String(fwdPt[2]));
 
     const reverse = await resolveTransformOperation({
       source: { crs: { epsg: 'EPSG:2056' }, vertical: { datum: 'EPSG:5728', unitToMetres: 1 } },

@@ -40,10 +40,14 @@ export interface VerticalShiftGrid {
 }
 
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  // Node 18 has Web Crypto, but not as a global.
-  const { subtle } = globalThis.crypto
-    ?? (await import(/* @vite-ignore */ /* webpackIgnore: true */ 'node:crypto')).webcrypto;
-  const digest = await subtle.digest('SHA-256', bytes);
+  let { crypto } = globalThis as { crypto?: Crypto };
+  if (!crypto) {
+    // Node 18 has Web Crypto, but not as a global. The name is a variable so that
+    // browser bundlers leave this import alone.
+    const nodeCrypto = 'node:crypto';
+    ({ webcrypto: crypto } = await import(/* @vite-ignore */ nodeCrypto) as { webcrypto: Crypto });
+  }
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 

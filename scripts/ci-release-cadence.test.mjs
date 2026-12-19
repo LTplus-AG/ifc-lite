@@ -11,6 +11,7 @@
  */
 
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,10 +25,12 @@ import {
   QUEUE_LABEL,
   decideScheduled,
   redChecks,
-  run,
+  run as scheduledRun,
 } from './ci-release-cadence.mjs';
-import { RECOVERY_TRAIN, recoveryFence } from './lib/release-recovery-fence.mjs';
+import { recoveryFence } from './lib/release-recovery-fence.mjs';
 
+const RECOVERY_TRAIN = 'scripts/lib/param-recovery-train.json';
+const run = (argv, env, api, now) => scheduledRun(argv, env, api, now, () => null);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
 const workflow = (name) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', name), 'utf8'));
@@ -120,8 +123,7 @@ function fakeApi(routes) {
 }
 
 const prJson = (pr) => JSON.stringify(pr);
-/** No recovery fence: TMP holds no train file. */
-const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on', RELEASE_RECOVERY_FENCE_DIR: TMP };
+const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
 
 /** A checkout whose train file holds `text`. */
 function fencedDir(name, text = JSON.stringify({ root: '17.1.0' })) {
@@ -353,24 +355,8 @@ test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and call
 test('WIRING: version-packages.yml labels on regeneration only with the cadence off and no recovery fence', () => {
   const steps = workflow('version-packages.yml').jobs.refresh.steps;
   const label = steps.findIndex((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
-  const fence = steps.findIndex((s) => s.id === 'fence');
-  assert.ok(fence >= 0 && fence < label, 'the fence is read before the label step');
-  assert.equal(steps[fence].run, 'node scripts/lib/release-recovery-fence.mjs');
-  assert.deepEqual([...steps[label].run.matchAll(/--add-label (\S+)/g)].map(match => match[1]), [QUEUE_LABEL]);
-  assert.equal(steps[label].if, "steps.changesets.outputs.pr-number != '' && steps.fence.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
-});
-
-test('WIRING: version-packages.yml persists no credential and hands RELEASE_PAT only to the quota check and changesets/action', () => {
-  const steps = workflow('version-packages.yml').jobs.refresh.steps;
-  const checkout = steps.find((s) => String(s.uses).startsWith('actions/checkout@'));
-  assert.equal(checkout.with['persist-credentials'], false);
-  assert.equal(checkout.with.token, undefined, 'checkout uses the default token');
-  const pat = expr('secrets.RELEASE_PAT');
-  const holders = steps.filter((s) => JSON.stringify(s).includes(pat)).map((s) => s.name);
-  assert.deepEqual(holders, ['Check the release credential\'s API quota', 'Create or refresh the version PR']);
-  const changesets = steps.find((s) => s.name === 'Create or refresh the version PR');
-  assert.equal(changesets.with['github-token'], pat, 'changesets/action authenticates its push with github-token');
-  assert.ok(steps.indexOf(changesets) > steps.findIndex((s) => s.name === 'Install Dependencies'));
+  assert.ok(label >= 0);
+  assert.equal(steps[label].if, "steps.current.outputs.number != '' && needs.prepare.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
 });
 
 test('WIRING: release-pr-cadence.yml checks out the recovery train it reads', () => {
@@ -379,10 +365,23 @@ test('WIRING: release-pr-cadence.yml checks out the recovery train it reads', ()
   assert.ok(cone.some((dir) => RECOVERY_TRAIN.startsWith(`${dir}/`)), cone.join(','));
 });
 
-test('FENCE (#13830): no train file is no fence; a train file fences, unreadable or not', () => {
-  assert.equal(recoveryFence(TMP), null);
-  assert.match(recoveryFence(fencedDir('fence-root')), /recovery fence holds main at 17\.1\.0/);
-  assert.match(recoveryFence(fencedDir('fence-garbled', '{')), /recovery fence holds main at an unreadable root/);
+test('#14086 production fence command holds even on a missing, renamed or malformed train', () => {
+  const step = workflow('version-packages.yml').jobs.prepare.steps.find(s => s.id === 'fence');
+  const [node, script] = step.run.split(' ');
+  assert.equal(node, 'node');
+  for (const [i, input] of [undefined, '{', 'null', '{}', '{"root":{}}', '{"root":"17.1.0"}'].entries()) {
+    const cwd = input === undefined ? TMP : fencedDir('case-' + i, input);
+    const output = join(cwd, 'output');
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, script)], {
+      cwd, encoding: 'utf8', env: { GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8'), 'fenced=true\n');
+    if (i === 5) {
+      assert.equal(result.stderr, '');
+      assert.match(result.stdout, /17\.1\.0/);
+    } else assert.match(result.stderr, /::error.*Invalid recovery train/);
+  }
 });
 
 test('FENCE (#13830): a fence skips decisions that would otherwise queue or keep a label', () => {
@@ -396,10 +395,9 @@ test('FENCE (#13830): a fence skips decisions that would otherwise queue or keep
 });
 
 test('CLI FENCE (#13830): scheduled and manual runs skip with no API call while the fence holds', () => {
-  const dir = fencedDir('fence-cli');
   for (const event of ['schedule', 'workflow_dispatch']) {
     const { api, calls } = fakeApi(scheduledRoutes());
-    const { line } = run(['--scheduled'], { ...ENV, RELEASE_RECOVERY_FENCE_DIR: dir, GITHUB_EVENT_NAME: event }, api, AT_0915);
+    const { line } = scheduledRun(['--scheduled'], { ...ENV, GITHUB_EVENT_NAME: event }, api, AT_0915);
     assert.match(line, /skipped: the #13830 recovery fence holds main at 17\.1\.0/);
     assert.equal(calls.length, 0, event);
   }

@@ -16,7 +16,7 @@ const manifest = version => JSON.stringify({ version }) + '\n';
 
 // #14086: exercise the CLI with a local origin and real divergent histories.
 // Only the REST response is simulated.
-function fixture(t, { pending = true } = {}) {
+function fixture(t, { pending = true, second = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'refresh-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cwd = join(dir, 'repo');
@@ -37,7 +37,9 @@ function fixture(t, { pending = true } = {}) {
     return git('rev-parse', 'HEAD');
   }
   mkdirSync(join(cwd, '.changeset'));
+  mkdirSync(join(cwd, 'scripts'));
   commit({ 'package.json': manifest('1.0.0'), '.changeset/README.md': 'readme',
+    ...(second ? { '.changeset/second.md': 'second' } : {}),
     ...(pending ? { '.changeset/first.md': 'first' } : {}) });
 
   const request = join(dir, 'request');
@@ -114,35 +116,66 @@ test('#14086 an unreadable squash requires regeneration even if all changesets d
   check(squash({ 'main.txt': 'test' }, { 'package.json': '{', '.changeset/first.md': null }), true);
 });
 
-test('#14086 only the latest main refresh may version packages and it cannot publish', () => {
-  const workflow = parse(readFileSync(new URL('../.github/workflows/version-packages.yml', import.meta.url), 'utf8'));
-  assert.deepEqual(workflow.on, { push: { branches: ['main'] }, workflow_dispatch: null });
-  assert.deepEqual(workflow.permissions, { contents: 'read' });
-  assert.deepEqual(workflow.concurrency, { group: 'version-packages-main', 'cancel-in-progress': true });
-  const { refresh } = workflow.jobs;
-  assert.equal(refresh.if, "github.ref == 'refs/heads/main'");
-  assert.equal(refresh.environment, undefined);
-  assert.deepEqual(refresh.permissions, { contents: 'write', 'pull-requests': 'write' });
-  const { steps } = refresh;
-  const probe = steps.find(s => s.id === 'refresh');
-  assert.equal(probe.run, 'node scripts/check-version-pr-refresh-needed.mjs');
-  const action = steps.find(s => s.id === 'changesets');
-  const gated = "steps.refresh.outputs.needed == 'true'";
-  const install = steps.find(s => s.run === 'pnpm install --frozen-lockfile');
-  const quota = steps.find(s => s.run === 'node scripts/check-release-credential-quota.mjs');
-  assert.deepEqual(steps.filter(s => s === probe || s === install || s === quota || s === action),
-    [probe, install, quota, action]);
-  for (const step of [install, quota, action]) assert.equal(step.if, gated);
-  assert.equal(action.uses, 'changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51');
-  assert.equal(action.with['version-script'], 'pnpm run version');
+for (const file of ['.changeset/first.md', '.changeset/config.json', 'scripts/sync-versions.js', 'rust-major-offset.json']) {
+  test('#14086 regenerate after version input drift in ' + file, t => {
+    const { check, squash } = fixture(t, { second: true });
+    check(squash({ [file]: file.endsWith('.md') ? null : '{}' },
+      { '.changeset/first.md': null, '.changeset/second.md': null, 'package.json': manifest('1.0.1') }), true);
+  });
+}
+
+const workflow = parse(readFileSync(new URL('../.github/workflows/version-packages.yml', import.meta.url), 'utf8'));
+const { prepare, refresh } = workflow.jobs;
+test('#14086 a stale event cannot cancel the newest request or write from another commit', t => {
+  assert.deepEqual(workflow.concurrency, { group: 'version-packages-main', queue: 'max' });
+  const dir = mkdtempSync(join(tmpdir(), 'event-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [tool, key] of [['git', 'HEAD'], ['gh', 'TIP']]) {
+    writeFileSync(join(dir, tool), '#!/bin/sh\necho "$' + key + '"\n', { mode: 0o755 });
+  }
+  const guard = refresh.steps[refresh.steps.findIndex(step => step.id === 'changesets') - 1];
+  assert.deepEqual(prepare.steps[prepare.steps.findIndex(step => step.id === 'refresh') - 1], guard);
+  for (const [HEAD, TIP, expected] of [['a', 'a', 0], ['a', 'b', 1], ['b', 'a', 1], ['b', 'b', 1]]) {
+    const result = spawnSync('bash', ['-c', guard.run], { encoding: 'utf8',
+      env: { PATH: dir + ':' + process.env.PATH, HEAD, TIP, GITHUB_REPOSITORY: 'a/b', GITHUB_SHA: 'a' } });
+    assert.equal(result.status, expected, result.stderr);
+    if (expected) assert.equal(result.stdout.trim(), `::error::Superseded version request. HEAD=${HEAD} event=a main=${TIP}`);
+  }
+});
+
+test('#14086 only the clean writer gets the PAT, generation and install use read-only permissions', () => {
+  assert.equal(prepare.if, "github.ref == 'refs/heads/main'");
+  assert.deepEqual(prepare.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(refresh.needs, ['prepare', 'protect']);
+  assert.deepEqual(refresh.permissions, { contents: 'read', 'pull-requests': 'write' });
   const pat = '$' + '{{ secrets.RELEASE_PAT }}';
+  const holders = job => job.steps.filter(s => Object.values({ ...s.env, ...s.with }).some(value => value === pat));
+  assert.deepEqual(holders(prepare), []);
+  for (const job of [prepare, refresh]) {
+    assert.equal(job.steps[0].with['persist-credentials'], false);
+    assert.equal(job.steps[0].with.token, undefined);
+  }
+  const action = refresh.steps.find(s => s.id === 'changesets');
+  const quota = refresh.steps.find(s => s.name === "Check the release credential's API quota");
+  assert.deepEqual(holders(refresh), [quota, action]);
   assert.equal(action.with['github-token'], pat);
-  assert.equal(quota.env.GH_TOKEN, pat);
-  assert.equal(steps[0].with.ref, 'main');
-  assert.equal(steps[0].with.token, undefined);
-  assert.equal(steps[0].with['persist-credentials'], false);
-  assert.equal(action.with['publish-script'],
-    `node -e "console.error('version-packages.yml must never publish'); process.exit(1)"`);
-  const format = steps.find(s => s.name === 'Identify private version bumps in the release PR');
-  assert.equal(format.if, "steps.changesets.outputs.pr-number != ''");
+  assert.equal(action.with['version-script'], 'git apply $' + '{{ runner.temp }}/version/version.patch');
+  assert.equal(action.with['pr-draft'], "$" + "{{ needs.prepare.outputs.fenced != 'false' && 'create' || '' }}");
+  assert.deepEqual(holders(workflow.jobs.protect), []);
+  assert.equal(refresh.steps.find(s => s.id === 'current').if, undefined);
+});
+
+test('#14086 an existing ready PR with a queue label becomes draft before regeneration', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'draft-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh
+if [ "$2" = repos/a/b/commits/main ]; then echo abc; elif [ "$1" = api ]; then echo "42 $DRAFT abc"; else echo "$@"; fi
+`, { mode: 0o755 });
+  const [protect] = workflow.jobs.protect.steps;
+  for (const DRAFT of ['true', 'false']) {
+    const result = spawnSync('bash', ['-c', protect.run], { encoding: 'utf8',
+      env: { PATH: dir + ':' + process.env.PATH, DRAFT, FENCED: 'true', GITHUB_SHA: 'abc', GITHUB_REPOSITORY: 'a/b', GITHUB_REPOSITORY_OWNER: 'a' } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), DRAFT === 'true' ? '' : 'pr ready 42 --repo a/b --undo');
+  }
 });

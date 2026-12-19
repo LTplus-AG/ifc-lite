@@ -241,12 +241,11 @@ function readQueueLabelEvents(api, repo, number, removals) {
  * @param {Date} now
  * @returns {{ code: number, line: string }}
  */
-export function run(argv, env = process.env, api = ghApi, now = new Date()) {
+export function run(argv, env = process.env, api = ghApi, now = new Date(), readFence = recoveryFence) {
   const repo = env.REPO;
   if (!repo || !repo.includes('/')) throw new Error('REPO (owner/name) is required');
   if (argv[0] !== '--scheduled') throw new Error('--scheduled is required');
   const switches = { lane: env.CI_RELEASE_LANE, cadence: env.CI_RELEASE_CADENCE };
-  const fenceDir = env.RELEASE_RECOVERY_FENCE_DIR ?? process.cwd();
   const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
   let line;
   let warning = null;
@@ -256,7 +255,7 @@ export function run(argv, env = process.env, api = ghApi, now = new Date()) {
     line = `release-pr-cadence (scheduled): nothing done: ${off}`;
   } else {
     // A fence is read before any API call and holds every later decision.
-    switches.fence = recoveryFence(fenceDir);
+    switches.fence = readFence();
     const pr = switches.fence ? null : findReleasePr(api, repo);
     // Each read only while the decision so far would still add the label.
     let d = decideScheduled({ ...switches, pr });

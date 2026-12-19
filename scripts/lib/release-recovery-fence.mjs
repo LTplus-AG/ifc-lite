@@ -7,7 +7,7 @@
 // file exists, release.yml's route refuses any other version, so a merged
 // Version Packages PR would strand main with unpublished bumps. Nothing may
 // request the queue for that PR until a reviewed change retires the fence and
-// removes the file. Refreshing the PR stays allowed.
+// removes the guard. A missing file cannot retire it. Refreshing the PR stays allowed.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMainEntry } from './is-main-entry.mjs';
@@ -16,18 +16,15 @@ export const RECOVERY_TRAIN = 'scripts/lib/param-recovery-train.json';
 
 /** Why the release PR must not be queued, or null when no fence is active. */
 export function recoveryFence(dir = process.cwd()) {
-  let text;
+  let root;
   try {
-    text = readFileSync(join(dir, RECOVERY_TRAIN), 'utf8');
+    const train = JSON.parse(readFileSync(join(dir, RECOVERY_TRAIN), 'utf8'));
+    root = train?.root;
+    if (typeof root !== 'string' || !/^\d+\.\d+\.\d+$/.test(root)) throw new Error('invalid root version');
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
+    console.error('::error title=Invalid recovery train::' + RECOVERY_TRAIN + ': ' + error.message);
+    root = 'an unreadable root';
   }
-  // An unreadable train still fences: release.yml would refuse the push too.
-  let root = 'an unreadable root';
-  try {
-    root = JSON.parse(text).root ?? root;
-  } catch {}
   return `the #13830 recovery fence holds main at ${root}; retire it before queueing a Version Packages PR`;
 }
 

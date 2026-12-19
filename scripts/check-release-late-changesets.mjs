@@ -59,8 +59,8 @@
  *     runs this check (`--context merge`, `--base <main tip>`); a stale PR is
  *     converted to a draft, which not even an admin bypass can merge.
  *   - `.github/workflows/release.yml`, the backstop: a release commit that
- *     reaches `main` anyway turns its Release run red instead of silently
- *     opening a version PR. `--context release`.
+ *     reaches `main` anyway fails the Release route before publication. The
+ *     independent Version Packages workflow can still refresh the PR. `--context release`.
  *
  * WHAT COUNTS AS A RELEASE COMMIT. `versionChanged` from
  * `release-version-changed.mjs` (the verifier gate, measured 60/60 on release
@@ -138,15 +138,15 @@ const REMEDY = {
   merge:
     'Landing this queue entry would put a Version Packages commit and pending changesets into one push to main, ' +
     'which publishes nothing (changesets/action only publishes a tree with no pending changesets). ' +
-    'If this is the Version Packages PR, it is stale: let the Release run for the latest main push refresh it, then queue it again. ' +
+    'If this is the Version Packages PR, it is stale: let the Version Packages workflow for the latest main push refresh it, then queue it again. ' +
     'If this is an ordinary PR queued behind the Version Packages PR, queue it again once that PR has landed on main.',
   push:
     'This push put a Version Packages commit and pending changesets on main together, so its Release run publishes nothing. ' +
-    'Wait for that Release run to refresh the Version Packages PR, then merge the refreshed PR on its own; ' +
+    'Wait for the Version Packages workflow to refresh the Version Packages PR, then merge the refreshed PR on its own; ' +
     '`changeset publish` then ships every workspace version that is not on npm yet, including the ones bumped here.',
   release:
     'This release commit published NOTHING: changesets/action only publishes a tree with no pending changesets, ' +
-    'so it took the version-PR path. Recover by merging the refreshed Version Packages PR on its own; ' +
+    'so the Release route refused publication. Recover by merging the refreshed Version Packages PR on its own; ' +
     '`changeset publish` then ships every workspace version that is not on npm yet, including the ones bumped here.',
 };
 

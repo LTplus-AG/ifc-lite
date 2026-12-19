@@ -329,14 +329,13 @@ jobs:
     environment: release-publish
     permissions:
       contents: write
-      pull-requests: write
       id-token: write
     outputs:
       published: ${{ steps.changesets.outputs.published }}
       version: ${{ steps.get-version.outputs.version }}
       # Should the publish verifiers run for this commit? See the comment on
       # `version_changed` in the `pre` step, and on `verify-npm-publish`.
-      verify: ${{ needs.route.outputs.mode == 'ordinary' && steps.bootstrap.outputs.mode != 'bootstrap' && (steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true') }}
+      verify: ${{ steps.bootstrap.outputs.mode != 'bootstrap' && (steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true') }}
       # What the publish step did, so `verify-npm-publish` can fail at once on a
       # failed publish instead of polling npm for packages nobody published
       # (Release runs 46256234582, 46261481714, 46307768159 held the `queue:
@@ -366,20 +365,12 @@ jobs:
       # the crates.io OIDC exchange — would take `verify` down with it, and
       # both verifiers would skip DESPITE `!cancelled()`, on exactly the broken
       # release that needs them. It needs no toolchain to do its job: `node`
-      # and `find` only, both present on the runner image.
+      # only, present on the runner image.
       - name: Capture pre-release state
         id: pre
         run: |
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
           echo "sb_version=$(node -p "require('./packages/server-bin/package.json').version")" >> "$GITHUB_OUTPUT"
-          # The same files @changesets/read counts as changesets (its
-          # `ignoredMdFiles`): top-level `*.md`, no dotfiles, not README (any
-          # case), AGENTS.md, CLAUDE.md or GEMINI.md. It must agree with
-          # changesets/action, because it gates release artifacts. This repo
-          # does not use pre mode. The publish toolchain is gated on the
-          # exact count, read after `pnpm install`.
-          echo "pending=$(find .changeset -maxdepth 1 -name '*.md' ! -name '.*' ! -iname 'README.md' ! -name 'AGENTS.md' ! -name 'CLAUDE.md' ! -name 'GEMINI.md' | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
-
           # Does THIS commit carry a version bump?
           #
           # This is what gates the publish verifiers below, and it answers a
@@ -412,21 +403,9 @@ jobs:
           # the step alive; the second line makes anything that is not
           # literally `false` — including the empty string an exit-0 run that
           # printed nothing would leave — open the gate.
-          # An introduction-only push with pending changesets refreshes the
-          # version PR; its new packages are not due on npm yet. Existing
-          # version bumps and unknown states still open verification.
-          VERSION_CHANGED=$(node scripts/release-version-changed.mjs --defer-pending-introductions) || VERSION_CHANGED=true
+          VERSION_CHANGED=$(node scripts/release-version-changed.mjs) || VERSION_CHANGED=true
           [ "${VERSION_CHANGED}" = "false" ] || VERSION_CHANGED=true
           echo "version_changed=${VERSION_CHANGED}" >> "$GITHUB_OUTPUT"
-
-      # Record the full push verdict before publication. The final step
-      # fails on any nonzero or missing status (#5647).
-      - name: Check for changesets a release commit left pending
-        id: late-changesets
-        continue-on-error: true
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: node scripts/check-release-late-changesets.mjs --context release --base "${BEFORE}" --record "$GITHUB_OUTPUT"
 
       # Check the dedicated PAT's quota before minting tokens or publishing (#5693).
       - name: Check the release credential's API quota
@@ -460,7 +439,6 @@ jobs:
       # Confirm the router's zero count with changesets/action's own reader.
       # A disagreement must fail before the protected job can write a PR.
       - name: Read pending changesets
-        id: changesets-read
         run: |
           # The same calls as changesets/action's readChangesetState, from the
           # packages @changesets/cli depends on: readPreState (which also
@@ -483,7 +461,6 @@ jobs:
             echo "::error::pending changeset count disagrees with the ordinary release route"
             exit 1
           fi
-          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       # rust-toolchain.toml pins nightly-2025-11-15 + wasm32-unknown-unknown.
       # `rustup show` installs that exact toolchain on GHA runners; matches
@@ -495,7 +472,6 @@ jobs:
       # toolchain since M9). Single-sourced in
       # .github/actions/setup-wasm-build (shared with test.yml).
       - name: Setup WASM build toolchain
-        if: steps.changesets-read.outputs.publish == 'true'
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: release
@@ -505,7 +481,6 @@ jobs:
       # tests/models/ifc5/*.ifcx (pointcloud, export, ifcx) can run.
       # Mirrors the Test workflow; key changes only when the manifest does.
       - name: Cache test fixtures
-        if: steps.changesets-read.outputs.publish == 'true'
         id: fixtures-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -517,11 +492,10 @@ jobs:
           key: release-fixtures-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json') }}
 
       - name: Fetch fixtures
-        if: steps.changesets-read.outputs.publish == 'true' && steps.fixtures-cache.outputs.cache-hit != 'true'
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
         run: pnpm fixtures
 
       - name: Verify fixtures
-        if: steps.changesets-read.outputs.publish == 'true'
         run: pnpm fixtures:check
 
       # Build the publishable artifacts. Typecheck / ESM-resolution /
@@ -531,14 +505,12 @@ jobs:
       # already passed all of them. Repeating them would add ~8 min
       # per release without changing the verdict.
       - name: Build Packages
-        if: steps.changesets-read.outputs.publish == 'true'
         run: pnpm build
 
       # `files` in packages/wasm/package.json lists pkg-core; npm packs a
       # missing listed file silently, so refuse here instead of publishing a
       # `@ifc-lite/wasm/core` export that 404s.
       - name: Verify the geometry-core bundle was built
-        if: steps.changesets-read.outputs.publish == 'true'
         run: |
           for f in ifc-lite_bg.wasm ifc-lite.js ifc-lite.d.ts; do
             test -s "packages/wasm/pkg-core/$f" || { echo "::error::packages/wasm/pkg-core/$f missing: BUILD_CORE=1 did not reach scripts/build-wasm.sh"; exit 1; }
@@ -549,7 +521,6 @@ jobs:
       # its reviewed archives to release-all in this job's temporary directory.
       - name: Gate the param-runtime first publication
         id: bootstrap
-        if: steps.changesets-read.outputs.publish == 'true'
         env:
           PARAM_RUNTIME_APPROVAL: ${{ vars.PARAM_RUNTIME_APPROVAL }}
           VERSION_CHANGED: ${{ steps.pre.outputs.version_changed }}
@@ -610,16 +581,14 @@ jobs:
         uses: taiki-e/install-action@4f5ee4a4759116abc6b10af05f20374e179d8ca3 # cargo-semver-checks (snapshot pinned 2026-08)
 
       - name: Publish packages
-        if: steps.changesets-read.outputs.publish == 'false' || steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
+        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           # Only version-packages.yml may regenerate the PR.
-          version-script: node -e "process.exit(1)"
+          version-script: node -e "console.error('::error::Release cannot regenerate a version PR'); process.exit(1)"
           # Continuation already built, tested and packed the approved set.
-          publish-script: ${{ needs.route.outputs.mode == 'refresh' && 'node scripts/release-recovery.mjs deny' || steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release' }}
-          commit-message: 'chore: version packages'
-          pr-title: 'chore: version packages'
+          publish-script: ${{ steps.bootstrap.outputs.mode == 'continue' && 'node scripts/release-all.mjs' || 'pnpm run release' }}
           github-token: ${{ secrets.RELEASE_PAT }}
         env:
           PARAM_RUNTIME_DIR: ${{ steps.bootstrap.outputs.dir }}
@@ -692,7 +661,7 @@ jobs:
       # one, which a single shared flag would skip forever — the same
       # "one flag, two questions" mistake in miniature.
       - name: Decide release artifacts
-        if: needs.route.outputs.mode == 'ordinary' && (steps.changesets-read.outputs.publish == 'false' || steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue')
+        if: steps.bootstrap.outputs.mode == 'ordinary' || steps.bootstrap.outputs.mode == 'continue'
         id: release-gate
         run: |
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
@@ -704,7 +673,7 @@ jobs:
           # version PR merges its changesets are already consumed, so a run
           # whose publish fails outright — bad credentials, a build error, the
           # npm 404 on an unbootstrapped package that stranded crates.io for
-          # nine days — still arrives here with PENDING=0. Inferring "released"
+          # nine days — still has no pending changesets. Inferring "released"
           # from that would tag versions that never shipped.
           #
           # npm is the durable evidence, and each tag is gated on the version
@@ -718,8 +687,6 @@ jobs:
             echo "npm published in this run"
             root_released=true
             sb_released=true
-          elif [ "${PENDING}" != "0" ]; then
-            echo "${PENDING} changeset(s) were pending — nothing to tag"
           else
             ROOT_PKG=$(node -e '
               const fs = require("fs");
@@ -761,7 +728,6 @@ jobs:
           # (zizmor template-injection).
           VERSION: ${{ steps.pre.outputs.version }}
           SB_VERSION: ${{ steps.pre.outputs.sb_version }}
-          PENDING: ${{ steps.pre.outputs.pending }}
           PUBLISHED: ${{ steps.changesets.outputs.published }}
 
       - name: Get Version
@@ -879,22 +845,6 @@ jobs:
           # identity, so the event fires and binaries build + upload to this tag.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
           SB_VERSION: ${{ steps.release-gate.outputs.sb_version }}
-
-      # Fail a missing or nonzero late-changeset verdict even after a publish failure.
-      - name: Fail a release commit that published nothing
-        # `outcome != 'skipped'`: when an earlier step failed, the check never
-        # ran and the job is already red for the real reason; a second
-        # "could not evaluate" error would only point operators the wrong way.
-        if: ${{ !cancelled() && steps.late-changesets.outcome != 'skipped' && steps.late-changesets.outputs.status != '0' }}
-        run: |
-          if [ "${STATUS}" = "1" ]; then
-            echo "::error title=Release commit still carries changesets (#5647)::This push (up to ${GITHUB_SHA}) bumps workspace versions but its tip still carries pending changesets, so nothing was published. Merge the refreshed Version Packages PR on its own to publish; see the 'Check for changesets a release commit left pending' step for the list, and RELEASE.md."
-          else
-            echo "::error title=Late-changeset gate failed::scripts/check-release-late-changesets.mjs could not evaluate this commit (status '${STATUS}'). See the 'Check for changesets a release commit left pending' step."
-          fi
-          exit 1
-        env:
-          STATUS: ${{ steps.late-changesets.outputs.status }}
 
   # ── Publish verification ────────────────────────────────────────────────
   #

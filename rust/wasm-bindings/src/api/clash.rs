@@ -131,45 +131,48 @@ pub struct ClashRunResult {
     bounds: Vec<f64>,
 }
 
+// Getters copy each column straight from wasm memory into a fresh JS typed
+// array (the same JS type a `Vec` return declares). Returning `self.x.clone()`
+// copied it twice: once on the Rust heap, then again into JS (#14048).
 #[wasm_bindgen]
 impl ClashRunResult {
     #[wasm_bindgen(getter)]
-    pub fn a(&self) -> Vec<u32> {
-        self.a.clone()
+    pub fn a(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.a.as_slice())
     }
 
     #[wasm_bindgen(getter)]
-    pub fn b(&self) -> Vec<u32> {
-        self.b.clone()
+    pub fn b(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.b.as_slice())
     }
 
     #[wasm_bindgen(getter)]
-    pub fn status(&self) -> Vec<u8> {
-        self.status.clone()
+    pub fn status(&self) -> js_sys::Uint8Array {
+        js_sys::Uint8Array::from(self.status.as_slice())
     }
 
     #[wasm_bindgen(getter)]
-    pub fn distance(&self) -> Vec<f64> {
-        self.distance.clone()
+    pub fn distance(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.distance.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = distanceKind)]
-    pub fn distance_kind(&self) -> Vec<u8> {
-        self.distance_kind.clone()
+    pub fn distance_kind(&self) -> js_sys::Uint8Array {
+        js_sys::Uint8Array::from(self.distance_kind.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = depthFloor)]
-    pub fn depth_floor(&self) -> Vec<f64> {
-        self.depth_floor.clone()
+    pub fn depth_floor(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.depth_floor.as_slice())
     }
 
     #[wasm_bindgen(getter)]
-    pub fn points(&self) -> Vec<f64> {
-        self.points.clone()
+    pub fn points(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.points.as_slice())
     }
 
     #[wasm_bindgen(getter)]
-    pub fn bounds(&self) -> Vec<f64> {
-        self.bounds.clone()
+    pub fn bounds(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.bounds.as_slice())
     }
 }

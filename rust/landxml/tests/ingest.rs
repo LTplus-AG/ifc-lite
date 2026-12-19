@@ -2331,8 +2331,9 @@ fn issue_14201_refused_synthesis_preserves_only_authored_records() {
     let accepted = parse(source.as_bytes()).unwrap();
     let full = &accepted.surfaces[0];
     assert_eq!(full.faces.len(), 4);
-    assert_eq!(full.points.len(), 5);
-    assert!(full.points[4].id.starts_with("terrain:"));
+    assert!(full.points.iter().any(|point| {
+        point.id.starts_with("terrain:") && point.elevation == 2.0
+    }));
     let limits = LandXmlLimits {
         max_faces: 3,
         ..LandXmlLimits::default()

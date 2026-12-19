@@ -98,6 +98,9 @@ pub(crate) struct Diagnostic {
 /// How many load errors a diagnostic message lists before it counts the rest.
 const LISTED_LOAD_ERRORS: usize = 10;
 
+/// How many load errors of one kind ifcx-param lists.
+const LOAD_LIST_CAP: usize = 1_000;
+
 impl Diagnostic {
     fn new(status: &'static str, message: String) -> Self {
         Self {
@@ -120,7 +123,7 @@ impl Diagnostic {
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
     fn load(errors: LoadErrors) -> Self {
         // The total counts the invalid members, past the 1,000 the list holds too. Unsupported
-        // ones are only known from the list, so past 1,000 of them this is a lower bound.
+        // ones are only known from the list, so a full list of them gives a lower bound.
         let unsupported = errors
             .iter()
             .filter(|e| !matches!(e, LoadError::Invalid { .. }))
@@ -141,15 +144,22 @@ impl Diagnostic {
             .collect::<Vec<_>>()
             .join("; ");
         if found > LISTED_LOAD_ERRORS {
-            message += &format!("; and {} more", found - LISTED_LOAD_ERRORS);
+            let at_least = if unsupported < LOAD_LIST_CAP {
+                ""
+            } else {
+                "at least "
+            };
+            message += &format!("; and {at_least}{} more", found - LISTED_LOAD_ERRORS);
         }
         let diagnostic = Self::new("load-error", message);
         match errors.into_iter().next() {
-            Some(LoadError::Invalid { code, path, .. }) => diagnostic.located(Some(code), path),
-            Some(LoadError::Unsupported { path, .. }) => {
-                diagnostic.located(Some("unsupported"), path)
+            Some(LoadError::Invalid { code, path, .. }) => {
+                diagnostic.located(Some(code), format!("#{path}"))
             }
-            Some(LoadError::Pending { path }) => diagnostic.pending(path),
+            Some(LoadError::Unsupported { path, .. }) => {
+                diagnostic.located(Some("unsupported"), format!("#{path}"))
+            }
+            Some(LoadError::Pending { path }) => diagnostic.pending(format!("#{path}")),
             _ => diagnostic,
         }
     }
@@ -198,12 +208,20 @@ impl Diagnostic {
             }
             Failure::Slot {
                 code, key, path, ..
-            } => diagnostic.slot(code, key, path),
+            } => Self {
+                status: "load-error",
+                ..diagnostic.slot(code, key, path)
+            },
             Failure::SlotCycle { key, .. } => diagnostic.slot("slotCycle", key, None),
-            Failure::SlotMember { code, path, .. } | Failure::Load { code, path } => {
-                diagnostic.located(Some(code), path)
+            Failure::SlotMember { code, path, .. } => diagnostic.located(Some(code), path),
+            // Load errors only the values in effect reveal (spec/error-codes.md, Resolution).
+            Failure::Load { code, path } => Self {
+                status: "load-error",
+                ..diagnostic
             }
-            Failure::Limit { code } | Failure::Charge { code, .. } => Self {
+            .located(Some(code), path),
+            Failure::Charge { code, key } => diagnostic.slot(code, key, None),
+            Failure::Limit { code } => Self {
                 code: Some(code),
                 ..diagnostic
             },
@@ -313,8 +331,9 @@ mod tests {
     #[test]
     fn a_watchdog_leaves_the_instance_pending() {
         let path = || "#/derived/total".to_string();
+        let pointer = "/derived/total".to_string();
         for diagnostic in [
-            Diagnostic::load(LoadError::Pending { path: path() }.into()),
+            Diagnostic::load(LoadError::Pending { path: pointer }.into()),
             Diagnostic::evaluation(Failure::Pending { path: path() }),
             Diagnostic::bake(BakeError::Pending { path: path() }),
         ] {
@@ -335,7 +354,7 @@ mod tests {
         assert!(json.get("path").is_none(), "{json}");
     }
 
-    /// An unresolved slot is located at the definition's default or at the given input.
+    /// An unresolved slot is a load error, at the definition's default or at the given input.
     #[test]
     fn a_slot_failure_reports_its_code_and_place() {
         let slot = |key: Option<&str>, path: Option<&str>| {
@@ -348,6 +367,7 @@ mod tests {
             }))
         };
         let default = slot(None, Some("/inputs/frame/default"));
+        assert_eq!(default["status"], "load-error", "{default}");
         assert_eq!(default["code"], "unresolved", "{default}");
         assert_eq!(default["path"], "#/inputs/frame/default", "{default}");
         let given = slot(Some("frame"), None);

@@ -87,3 +87,47 @@ pub fn assert_transport(vector: &Value) {
     // serde_json reads equal numbers identically: no clone or normalization.
     assert_eq!(actual, vector["expected"], "columnar transport case {}", vector["name"]);
 }
+
+/// #14306, #8042: check each resolved setting directly, even for an option whose
+/// value never changes an output row in the corpus. The Rust decoder also
+/// accepts null for the two collections the TS facade normally spreads.
+#[test]
+fn null_options_resolve_exactly_like_absent_options_8042() {
+    use ifc_lite_diff::{model::DiffScope, JsString};
+    use std::collections::HashMap;
+
+    let absent = options_from_json(&json!({}));
+    macro_rules! check {
+        ($name:literal, $probe:expr, $($field:ident).+) => {
+            check!($name, $probe, $($field).+ => $probe)
+        };
+        ($name:literal, $probe:expr, $($field:ident).+ => $expected:expr) => {{
+            let specified = options_from_json(&json!({ $name: $probe }));
+            let null = options_from_json(&json!({ $name: null }));
+            assert_eq!(specified.$($field).+, $expected, "{} decoded incorrectly", $name);
+            assert_eq!(null.$($field).+, absent.$($field).+, "{} null differs from absent", $name);
+        }};
+    }
+    check!("scope", "data", key.scope => DiffScope::Data);
+    check!("stripPlacementGeometry", true, key.strip_placement_geometry);
+    check!("excludeTypes", ["IfcWall"], key.exclude_types => vec![JsString::from("IfcWall")]);
+    check!("keyAliases", [["before", "after"]], key.key_aliases =>
+        Some(HashMap::from([(JsString::from("before"), JsString::from("after"))])));
+    check!("moveTolerance", 0.123, geometry.move_tolerance);
+    check!("reshapeTolerance", 0.123, geometry.reshape_tolerance);
+    check!("maxMoveDistance", 0.123, geometry.max_move_distance);
+    check!("matchUnpairedByContent", true, match_unpaired_by_content);
+    check!("detectSplitMerge", true, detect_split_merge);
+    check!("detectSuccessors", true, detect_successors);
+    check!("splitVolumeTolerance", 0.123, split.volume_tolerance);
+    check!("splitPaddingMin", 0.123, split.padding_min);
+    check!("splitPaddingRatio", 0.123, split.padding_ratio);
+    check!("maxSplitPieces", 7.0, split.max_pieces);
+    check!("successorOverlap", 0.123, successor.overlap);
+    check!("successorDistance", 0.123, successor.distance);
+    check!("classFamilies", [["IfcWall", "IfcSlab"]], class_families =>
+        Some(vec![vec![JsString::from("IfcWall"), JsString::from("IfcSlab")]]));
+    assert_eq!(absent.key.key_aliases, None);
+    let empty = options_from_json(&json!({ "keyAliases": [] }));
+    assert_eq!(empty.key.key_aliases, Some(HashMap::new()));
+}

@@ -78,9 +78,14 @@ pub enum GroupReject {
     /// only for a non-conforming arrangement that changed nothing, which is
     /// not proof the cutter misses the host (#5362).
     Nonconforming,
-    /// Every chunk's arrangement conformed, but no cutter reaches the host
-    /// solid: the kernel kept every host face and no cutter face. Group only:
-    /// the single cutter returns [`GroupCut::Retessellated`] instead.
+    /// No cutter reaches the host solid: the kernel kept every host face and
+    /// no cutter face, and either every chunk's arrangement conformed or its
+    /// lenient batch passed the kernel's volume oracle (the removed volume
+    /// matched `Σ |host ∩ cutterᵢ|`, measured by independent booleans against
+    /// the pristine host, within 1 %). The private void opt-in reports the
+    /// oracle-only miss as `Nonconforming` instead, so it keeps its sequential
+    /// fallback (#6516). Group only: the single cutter returns
+    /// [`GroupCut::Retessellated`] instead.
     Unchanged,
     /// A chunk's intermediate failed [`ClippingProcessor::validate_mesh`]
     /// (recorded as `KernelOutputInvalid`).
@@ -211,7 +216,7 @@ impl ClippingProcessor {
         }
         match cut {
             Some(result) => {
-                self.record_topology_tear(BoolOp::Difference, &result);
+                self.record_final_tear(&result);
                 GroupCut::Cut(result)
             }
             None => {
@@ -220,7 +225,7 @@ impl ClippingProcessor {
                     // Preserve that fallback/cleanup contract rather than
                     // newly mutating the host from a same-count group miss.
                     if result.triangle_count() != host_mesh.triangle_count() {
-                        self.record_topology_tear(BoolOp::Difference, &result);
+                        self.record_final_tear(&result);
                         return GroupCut::Retessellated(result);
                     }
                 }
@@ -236,6 +241,16 @@ impl ClippingProcessor {
                 GroupCut::Rejected(reason)
             },
         }
+    }
+
+    /// The informational tear diagnostic for the mesh a group returns. With
+    /// `csg_topology_gate` that mesh already passed `topology_gate_reject`,
+    /// the same closure predicate, as its last chunk's intermediate, so the
+    /// diagnostic could not fire: skip rebuilding its edge ledger.
+    #[cfg_attr(feature = "csg_topology_gate", allow(unused_variables))]
+    fn record_final_tear(&self, result: &Mesh) {
+        #[cfg(not(feature = "csg_topology_gate"))]
+        self.record_topology_tear(BoolOp::Difference, result);
     }
 }
 

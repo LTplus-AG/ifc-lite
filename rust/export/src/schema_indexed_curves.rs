@@ -31,6 +31,7 @@ use ifc_lite_core::slot::{IfcCartesianPointList2D, IfcCartesianPointList3D, IfcI
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use crate::schema_ifc2x3_records::num;
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::step_slot::without_comments;
@@ -85,7 +86,9 @@ enum Segments {
     Arc,
 }
 
-fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
+/// Whether `needle` occurs in `haystack`, ASCII case ignored: a prepass's
+/// cheap gate before it reads any record.
+pub(crate) fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|w| w.eq_ignore_ascii_case(needle))
@@ -102,15 +105,6 @@ fn index_list(token: &str) -> Option<Vec<usize>> {
                 .flatten()
         })
         .collect()
-}
-
-/// A coordinate's number, skipping a comment in it as the TypeScript twin does.
-fn coordinate(token: &str) -> Option<f64> {
-    if token.contains("/*") {
-        crate::schema_ifc2x3_records::num(&without_comments(token))
-    } else {
-        crate::schema_ifc2x3_records::num(token)
-    }
 }
 
 /// `IFCLINEINDEX((1,2))` or `IFCARCINDEX((1,2,3))`: the keyword and the index list's text.
@@ -203,7 +197,7 @@ impl IndexedCurves {
                 (!members.is_empty()
                     && members.iter().all(|m| {
                         list_items(m).is_some_and(|c| {
-                            c.len() == dim && c.iter().all(|x| coordinate(x).is_some())
+                            c.len() == dim && c.iter().all(|x| num(x).is_some())
                         })
                     }))
                 .then(|| members.into_iter().map(|text| (text, None)).collect::<Vec<_>>())

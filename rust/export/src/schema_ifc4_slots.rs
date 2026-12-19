@@ -99,12 +99,11 @@ impl Ifc4SlotCheck {
     /// or whose ARITY is not `target`'s is not counted: its position `i` need not
     /// be attribute `i` (the same guard `Ifc2x3SlotFill::fill_required` uses).
     pub(crate) fn count(&mut self, line: &str, target: SlotTarget) {
-        let Some(open) = line.find('(') else { return };
-        let Some(close) = line.rfind(')').filter(|&c| c > open) else { return };
-        let Some(eq) = line.find('=').filter(|&e| e < open) else { return };
-        let entity_type = line[eq + 1..open].trim().to_ascii_uppercase();
+        // A comment before the `=` may hold a `(` or `=` (#14048).
+        let Some(frame) = crate::step_record_frame::record_frame(line) else { return };
+        let entity_type = frame.head.type_name(line).to_ascii_uppercase();
         let Some((arity, slots)) = required_slots(target.table(), &entity_type) else { return };
-        let Some(values) = split_top_level_args(&line[open + 1..close]) else { return };
+        let Some(values) = split_top_level_args(frame.args(line)) else { return };
         if values.len() != usize::from(arity) {
             return;
         }
@@ -198,6 +197,16 @@ mod tests {
         }
         let want: std::collections::BTreeSet<String> = ["IFC2X3->IFC4", "IFC2X3->IFC4X3"].iter().flat_map(|p| THREE.iter().map(move |t| format!("{p} {t}"))).collect();
         assert_eq!(changed, want);
+    }
+
+    /// #14048: a comment before the `=` holding a `(` or `=` used to hide the
+    /// record's type, so a required `$` went uncounted.
+    #[test]
+    fn a_comment_in_the_head_does_not_hide_a_required_slot_14048() {
+        let mut check = super::Ifc4SlotCheck::default();
+        check.count("#12/* ( = */=IFCPROJECTEDCRS($,$,$,$,$,$,$);", super::SlotTarget::Ifc4);
+        check.count("#13 /* = */ = IFCPROJECTEDCRS(/* n */ $ ,$,$,$,$,$,$) /* ) */;", super::SlotTarget::Ifc4);
+        assert_eq!(check.required_slots_unfilled(), 2);
     }
 
     #[test]

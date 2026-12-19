@@ -13,6 +13,7 @@ import { useViewerStore } from '@/store';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { streamingCoordinates, streamingFrame } from './ingest/unboundedIfcLoad.js';
+import * as coordinator from '../lib/unbounded/unbounded-coordinator.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
 for (const [gate, size, message] of [
@@ -108,4 +109,16 @@ it('restores the IFC offset once when full bounds replace the streaming preview 
     max: { x: 1040, y: 3050, z: -1940 },
   });
   assert.deepEqual(indexed.wasmRtcOffset, preview.wasmRtcOffset);
+});
+
+it('frames tessellated preview geometry even when every placement is the origin (#13165 Manhattan)', () => {
+  const fit = coordinator.includePreviewBounds;
+  type Bounds = Parameters<typeof fit>[0];
+  const city: Bounds = { boundsMinYup: [-6000, -40, -12000], boundsMaxYup: [9000, 544, 12000] };
+  assert.deepEqual(fit({ boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0] }, city), city);
+  const index: Bounds = { boundsMinYup: [-1.5, -1.5, -1.5], boundsMaxYup: [1.5, 600, 1.5] };
+  assert.deepEqual(fit(index, city),
+    { boundsMinYup: city.boundsMinYup, boundsMaxYup: [9000, 600, 12000] });
+  assert.deepEqual(fit(index, { boundsMinYup: [-9000, 0, NaN], boundsMaxYup: [12, 1, 2] }), index);
+  assert.deepEqual(fit(index).boundsMinYup, [-1.5, -1.5, -1.5]);
 });

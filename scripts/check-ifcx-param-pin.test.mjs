@@ -19,7 +19,7 @@ function run(t, cargo, manifests) {
   writeFileSync(join(root, 'Cargo.toml'), `[workspace.dependencies]\n${cargo}\n`);
   for (const [path, manifest] of Object.entries(manifests)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), JSON.stringify(manifest));
+    writeFileSync(join(root, path), typeof manifest === 'string' ? manifest : JSON.stringify(manifest));
   }
   execFileSync('git', ['init', '-q'], { cwd: root });
   execFileSync('git', ['add', '.'], { cwd: root });
@@ -33,7 +33,7 @@ const dep = (spec, field = 'dependencies') => ({ [field]: { 'ifcx-param': spec }
 test('passes when every manifest pins the crate version exactly', (t) => {
   const r = run(t, PIN, { 'packages/mcp/package.json': dep('0.4.0'), 'apps/viewer/package.json': dep('0.4.0', 'devDependencies') });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /2 manifest entries/);
+  assert.match(r.stdout, /3 manifest entries/);
 });
 
 test('names the one package that drifts, wherever it is', (t) => {
@@ -67,4 +67,15 @@ test('fails closed without an exact crate pin, or with no manifest to check', (t
 
 test('reads the table form of the crate pin', (t) => {
   assert.equal(run(t, 'ifcx-param = { version = "=0.4.0", default-features = false }', { 'package.json': dep('0.4.0') }).status, 0);
+});
+
+test('checks the pin of a separate cargo workspace, and leaves a Git patch or an inherited one alone', (t) => {
+  const tool = (version) => `[dependencies]\nifcx-param = "${version}"\n[patch.crates-io]\nifcx-param = { git = "https://example.org/x.git", rev = "abc" }\n`;
+  const rest = { 'package.json': dep('0.4.0'), 'rust/kernel/Cargo.toml': '[dependencies]\nifcx-param = { workspace = true }\n' };
+  assert.equal(run(t, PIN, { ...rest, 'tools/product-edit/Cargo.toml': tool('=0.4.0') }).status, 0);
+  for (const version of ['=0.3.0', '0.4.0']) {
+    const r = run(t, PIN, { ...rest, 'tools/product-edit/Cargo.toml': tool(version) });
+    assert.equal(r.status, 1, version);
+    assert.ok(r.stderr.startsWith(`tools/product-edit/Cargo.toml: ifcx-param is "${version}"`), r.stderr);
+  }
 });

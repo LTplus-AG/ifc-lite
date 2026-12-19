@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { ParamWorker, type ParamModules } from './param-worker.js';
 
@@ -34,6 +34,8 @@ const modules: ParamModules = {
     export const createTools = (evaluator) => [
       { name: 'count', call: () => ({ ok: true, instance, calls: ++calls }) },
       { name: 'trap', call: () => evaluator.trap() },
+      { name: 'leave', call: () => { setTimeout(() => process.exit(3), 20); return { ok: true }; } },
+      { name: 'failLater', call: () => { setTimeout(() => { throw new Error('late'); }, 20); return { ok: true }; } },
       { name: 'spin', call: () => { for (;;); } },
     ];`),
   wasm: join(dir, 'trap.wasm'),
@@ -98,5 +100,57 @@ describe('ParamWorker', () => {
     controller.abort();
     expect((await outcomes).every((o) => o.status === 'rejected')).toBe(true);
     expect((await worker.call('count', {}, ctx())).result.ok).toBe(true);
+  });
+
+  it('frees the place of a cancelled waiting call at once, and never runs it', async () => {
+    const worker = new ParamWorker(() => modules);
+    const first = new AbortController();
+    const others = new AbortController();
+    const running = worker.call('spin', {}, ctx(first.signal));
+    const ended = expect(running).rejects.toMatchObject({ code: 'CANCELLED' });
+    const waiting = Array.from({ length: 15 }, () => worker.call('spin', {}, ctx(others.signal)));
+    others.abort();
+    // `running` still loops: these settle without it.
+    for (const call of waiting) await expect(call).rejects.toMatchObject({ code: 'CANCELLED' });
+    const order: string[] = [];
+    const next = ['a', 'b'].map((id) => worker.call('count', {}, ctx()).then((r) => { order.push(id); return r.result.calls; }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Neither overtook the running call through the gap the cancelled ones left.
+    expect(order).toEqual([]);
+    first.abort();
+    await ended;
+    expect(await Promise.all(next)).toEqual([1, 2]);
+    expect(order).toEqual(['a', 'b']);
+  });
+
+  it.each(['leave', 'failLater'])('starts a new thread when the idle one ended (%s)', async (how) => {
+    const logged: string[] = [];
+    const log = { log: (_level: string, message: string) => { logged.push(message); } };
+    let starts = 0;
+    // A short limit: a call given to the dead thread would time out.
+    const worker = new ParamWorker(() => { starts += 1; return modules; }, 10_000);
+    await worker.call(how, {}, { ...ctx(), log });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((await worker.call('count', {}, ctx())).result.calls).toBe(1);
+    expect(starts).toBe(2);
+    expect(logged).toEqual(how === 'failLater' ? ['ifcx-param evaluator thread failed'] : []);
+  }, 15_000);
+
+  it('reports progress every 10 s until the call ends', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const reports: Array<[number, string | undefined]> = [];
+      const progress = { report: (done: number, message?: string) => { reports.push([done, message]); } };
+      const controller = new AbortController();
+      const call = new ParamWorker(() => modules).call('spin', {}, { ...ctx(controller.signal), progress });
+      const ended = expect(call).rejects.toMatchObject({ code: 'CANCELLED' });
+      vi.advanceTimersByTime(20_000);
+      controller.abort();
+      await ended;
+      vi.advanceTimersByTime(20_000);
+      expect(reports).toEqual([[10, 'spin: 10 s'], [20, 'spin: 20 s']]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

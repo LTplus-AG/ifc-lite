@@ -517,7 +517,7 @@ The evaluator loads on the first call, in a worker thread. Calls run one at a
 time for the whole server process and do not hold up other tools. `param_check`,
 `param_cases` and `param_edit` may take up to 120 seconds. Raise your client's
 request timeout for large definitions; a call with a progress token reports
-progress every 10 seconds. Cancelling a call stops it. Past 180 seconds a call
+progress every 10 seconds. Cancelling a call stops it and frees its place at once. Past 180 seconds a call
 ends with `TIMEOUT`, and with 16 calls waiting or running a new one gets
 `RATE_LIMITED`.
 

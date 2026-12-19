@@ -51,11 +51,23 @@ function argsText(args: Record<string, unknown>): string {
   }
 }
 
+/** Resolves once the calls before this one ended; rejects at once when this one is cancelled first. */
+function turn(before: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(cancelled());
+    signal.addEventListener('abort', onAbort, { once: true });
+    void before.then(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
+}
+
 const cancelled = () => new ToolExecutionError({ code: ToolErrorCode.CANCELLED, message: 'Call cancelled by the client.' });
 
 export class ParamWorker {
   private worker: Worker | null = null;
-  private last: Promise<unknown> = Promise.resolve();
+  private last: Promise<void> = Promise.resolve();
   private calls = 0;
 
   constructor(private readonly modules: () => ParamModules = packageModules, private readonly limitMs = LIMIT_MS) {}
@@ -77,21 +89,24 @@ export class ParamWorker {
       ctx.progress.report(seconds, `${name}: ${seconds} s`);
     }, PROGRESS_MS);
     heartbeat.unref();
-    const run = this.last.then(() => this.run(name, text, ctx));
-    // The next call starts whatever this one's outcome; `run` itself still rejects to the caller.
-    this.last = run.then(() => undefined, () => undefined);
+    const before = this.last;
+    let done = () => {};
+    const ended = new Promise<void>((resolve) => { done = resolve; });
+    // Later calls wait for this one and for those before it: a cancelled call ends ahead of its turn.
+    this.last = before.then(() => ended);
     try {
-      return await run;
+      await turn(before, ctx.signal);
+      return await this.run(name, text, ctx);
     } finally {
       clearInterval(heartbeat);
       this.calls -= 1;
+      done();
     }
   }
 
   private async run(name: string, args: string, ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
-    // Cancelled while it waited: the worker is another call's or idle, so leave it alone.
     if (ctx.signal.aborted) throw cancelled();
-    const worker = this.worker ??= this.start();
+    const worker = this.worker ??= this.start(ctx.log);
     // Holds the process only while a call runs; an idle worker does not keep it alive.
     worker.ref();
     const { signal } = ctx;
@@ -120,8 +135,6 @@ export class ParamWorker {
     } catch (err) {
       // Whatever went wrong, the instance may be broken or still busy: the next call starts anew.
       this.worker = null;
-      // Once `settled` removes the listeners, a late 'error' must not become an uncaught exception.
-      worker.on('error', (late) => ctx.log.log('warning', `${name}: evaluator thread failed while stopping`, { error: describeThrown(late) }));
       await worker.terminate();
       if (err instanceof ToolExecutionError) throw err;
       ctx.log.log('error', `${name}: evaluator restarted after a failure`, { error: describeThrown(err) });
@@ -134,8 +147,13 @@ export class ParamWorker {
     }
   }
 
-  private start(): Worker {
+  private start(log: ToolContext['log']): Worker {
     // No host preloads (--require, --import) and no environment: the evaluator reads neither.
-    return new Worker(PARAM_WORKER_SOURCE, { eval: true, workerData: this.modules(), execArgv: [], env: {}, name: 'ifcx-param' });
+    const worker = new Worker(PARAM_WORKER_SOURCE, { eval: true, workerData: this.modules(), execArgv: [], env: {}, name: 'ifcx-param' });
+    // For the thread's whole life: an 'error' nobody listens to would end the server, and a
+    // thread that ends between calls must not be given the next one.
+    worker.on('error', (err) => log.log('warning', 'ifcx-param evaluator thread failed', { error: describeThrown(err) }));
+    worker.on('exit', () => { if (this.worker === worker) this.worker = null; });
+    return worker;
   }
 }

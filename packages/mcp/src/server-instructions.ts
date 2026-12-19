@@ -22,10 +22,6 @@ Start here
 - Script: script_run runs JavaScript against the bim SDK in a sandbox (read-only); script_run_mutate may edit (mutate scope).
 - 3D viewer: viewer_ask, then viewer_open; viewer_colorize, viewer_isolate, viewer_fly_to, viewer_get_selection.
 
-Parametric definitions (param_*)
-${PARAM_INSTRUCTIONS}
-This server has no bundle: a pinned definition, data package or mesh stays unresolved.
-
 Conventions
 - model_id: tools that act on one loaded model take an optional model_id. Omit it when one model is loaded; pass it when several are (MODEL_REQUIRED otherwise). BCF topics, draft layers and the two-model diffs (model_diff, quantity_diff) take no model_id.
 - Entities: pass global_id (GlobalId) or express_id.
@@ -38,4 +34,8 @@ Resources
 - ifc-lite://model/{model_id}/manifest, /spatial-tree, /materials, /property-sets.
 - Entity by GlobalId: template ifc-lite://model/{model_id}/entity/{global_id} (resources/templates/list).
 - ifc-lite://viewer/selection: subscribe to get every viewer pick.
+
+Parametric definitions (param_*)
+${PARAM_INSTRUCTIONS}
+This server has no bundle: a pinned definition, data package or mesh stays unresolved.
 `.trim();

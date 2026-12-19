@@ -102,11 +102,6 @@ updates:
       # Migrate to 9.3+ in one hand-made PR (#14156).
       - dependency-name: "rhino3dm"
         update-types: ["version-update:semver-major"]
-      # @a2ui/web_core 0.18 changed CatalogApi, MessageProcessor and its Zod
-      # types; packages/a2ui fails with 29 type errors (#14269). Remove this
-      # ignore in the migration PR (#14271).
-      - dependency-name: "@a2ui/web_core"
-        versions: [">=0.18.0"]
 
   - package-ecosystem: cargo
     directory: /

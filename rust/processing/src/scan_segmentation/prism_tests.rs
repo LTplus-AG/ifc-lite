@@ -139,3 +139,63 @@ fn issue_6893_an_end_face_running_on_as_a_wall_is_not_a_side() {
     let angles = octagon(&[0., 1., 2., 3.]);
     assert!(faceted(&tangent_faces(&angles, &[0.; 4], &[0., 0., 0., 1.])).is_none());
 }
+
+#[test]
+fn three_faces_of_a_square_are_not_a_faceted_column() {
+    // Ring links refuse a 90 degree turn, but rings about one centre join
+    // without that test, so build the joined ring by hand: faces tangent to
+    // the circle at 0, 90 and 180 degrees passed as a 4-sided "faceted"
+    // column although faceted columns have six or more sides.
+    let angles: Vec<f64> = (0..3).map(|i| 0.2 + i as f64 * std::f64::consts::FRAC_PI_2).collect();
+    let (voxels, regions, params, plan, _) = rings_of(&tangent_faces(&angles, &[0.; 3], &[0.; 3]));
+    let (.., octagon_rings) = rings_of(&tangent_faces(&octagon(&[0., 1., 2., 3.]), &[0.; 4], &[0.; 4]));
+    let faces = angles
+        .iter()
+        .enumerate()
+        .map(|(plane, &a)| {
+            let mut face = octagon_rings[0].faces[0].clone();
+            face.plane = plane;
+            face.normal = [a.cos(), a.sin()];
+            face.mid = [CENTRE[0] + APOTHEM * a.cos(), CENTRE[1] + APOTHEM * a.sin()];
+            face
+        })
+        .collect();
+    let square = Ring { faces, centre: CENTRE, apothem: APOTHEM };
+    assert!(prism(&square, &regions, &voxels, &params, &plan).is_none());
+}
+
+#[test]
+fn a_prism_and_a_tilted_round_fit_of_one_high_column_are_one_cylinder() {
+    use crate::scan_segmentation::cylinder_merge::suppress_duplicates;
+    use crate::scan_segmentation::report::{AxisOrientation, ScanCylinder};
+    use crate::scan_segmentation::ScanSegmentationStats;
+    // One r 0.5 m column 20..23 m up: a prism anchors its axis at plan height
+    // 0, RANSAC 1.5 m along a 2 degree tilted axis. Their axis lines meet up
+    // there, but 20 m below they are 0.7 m apart, so both were reported.
+    let found = |start: Vec3, axis: Vec3, point_at: f64, voxels: u32, faceted: bool| {
+        let at = |t: f64| -> Vec3 { std::array::from_fn(|k| start[k] + t * axis[k]) };
+        let out = ScanCylinder {
+            axis_start: at(0.),
+            axis_end: at(3.),
+            axis_direction: axis,
+            radius: 0.5,
+            length: 3.,
+            height_range: [at(0.)[2], at(3.)[2]],
+            arc_degrees: 360.,
+            inlier_points: u64::from(voxels) * 10,
+            inlier_voxels: voxels,
+            rms_metres: 0.003,
+            orientation: AxisOrientation::Vertical,
+            faceted: faceted.then_some(ScanFacets { faces: 8, face_normal: [1., 0., 0.], apothem: 0.46 }),
+        };
+        Found { out, cylinder: Cylinder { point: at(point_at), axis, radius: 0.5 }, inliers: vec![voxels] }
+    };
+    let tilt = 2_f64.to_radians();
+    let round = found([0., 0., 20.], [tilt.sin(), 0., tilt.cos()], 1.5, 100, false);
+    let prism = found([0., 0., 20.], [0., 0., 1.], -20., 80, true);
+    let mut stats = ScanSegmentationStats::default();
+    let kept = suppress_duplicates(vec![prism, round], 0.2, 0.03, [0., 0., 1.], &mut stats);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(stats.cylinders_rejected_as_duplicates, 1);
+    assert!(kept[0].out.faceted.is_none(), "the better supported round fit stays");
+}

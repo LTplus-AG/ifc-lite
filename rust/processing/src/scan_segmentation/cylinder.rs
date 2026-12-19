@@ -162,18 +162,27 @@ impl<'a> Search<'a> {
             if members.len() < MIN_GROUP_VOXELS {
                 break;
             }
+            // A seed that does not refit (a ring centre a strip's noise moved
+            // off the surface) leaves the group to RANSAC, not abandoned.
+            let seeded = seed.is_some();
             let Some(candidate) = seed.take().or_else(|| ransac(&members, voxels, self.normals, c, self.min_radius, tolerance).map(|(c, _)| c)) else {
                 stats.cylinder_candidates_below_share += 1;
                 break;
             };
             let Some((cylinder, inliers)) = refine(candidate, &members, &voxels.means, &normal_of, tolerance) else {
                 stats.cylinder_refits_failed += 1;
+                if seeded {
+                    continue;
+                }
                 break;
             };
             // The share is judged on the least-squares refit: the best raw
             // draw of a noisy pipe can sit a centimetre off and fit too few.
             if (inliers.len() as f64) < c.min_fraction * members.len() as f64 {
                 stats.cylinder_candidates_below_share += 1;
+                if seeded {
+                    continue;
+                }
                 break;
             }
             members.retain(|i| inliers.binary_search(i).is_err());

@@ -421,3 +421,184 @@ fn issue_7772_x4_unit_divides_by_the_length() {
     assert!(frame::unit([f64::NAN, 1.0, 0.0])[0].is_nan());
     assert_eq!(frame::unit([f64::INFINITY, 0.0, 0.0]), [f64::INFINITY, 0.0, 0.0]);
 }
+
+/// A floor 0.25 m up and a ceiling 0.05 m up are both within the default
+/// 0.3 m snap of a short column and wall standing on z 0 (as is any pair
+/// of levels closer than `levelSnapMetres`): snapping each end on its own
+/// put the floor above the ceiling and proposed negative heights (-0.2 m).
+#[test]
+fn snapping_never_inverts_a_column_or_wall() {
+    let room = report(
+        vec![
+            horizontal([0., 0.], [10., 10.], 0.25, true, true),
+            horizontal([0., 0.], [10., 10.], 0.05, false, true),
+            // 0.5 m outside the outline: too far to vote on the levels'
+            // roles (0.3 m), near enough to snap (0.3 m + 0.6 m thickness).
+            wall_face([10.5, 2.], [10.5, 8.], (0., 0.2), [1., 0.], true),
+        ],
+        vec![cylinder([5., 5., 0.], [5., 5., 0.2], 0.1)],
+    );
+    let r = run(&room, ScanProposalOptions { min_wall_height_metres: 0., ..Default::default() });
+    assert_eq!((r.stats.columns, r.stats.single_face_walls), (1, 1));
+    for p in &r.proposals {
+        let (base, height) = match p.geometry {
+            ProposalGeometry::Column { base, height_metres, .. } => (base[2], height_metres),
+            ProposalGeometry::Wall { start, height_metres, .. } => (start[2], height_metres),
+            _ => continue,
+        };
+        // The measured span stands instead.
+        assert!(close(base, 0., EPS) && close(height, 0.2, EPS), "{}: base {base} height {height}", p.id);
+    }
+}
+
+#[test]
+fn malformed_detections_are_refused_not_proposed_with_nan() {
+    let propose = |planes: Vec<ScanPlane>, cylinders: Vec<ScanCylinder>| propose_scan_elements(&report(planes, cylinders), &ScanProposalOptions::default());
+    let face = || wall_face([0., 0.], [0., 4.], (0., 2.5), [1., 0.], false);
+    let post = || cylinder([1., 1., 0.], [1., 1., 2.5], 0.2);
+    assert!(propose(vec![face()], vec![post()]).is_ok());
+    let planes: [fn(&mut ScanPlane); 5] = [
+        // A zero normal classified as vertical and divided 0 / 0 in `walls`.
+        |p| p.normal = [0.; 3],
+        |p| p.area_square_metres = f64::NAN,
+        |p| p.area_square_metres = -1.,
+        |p| p.centroid[0] = f64::INFINITY,
+        |p| p.rms_metres = f64::NAN,
+    ];
+    for (k, spoil) in planes.iter().enumerate() {
+        let mut bad = face();
+        spoil(&mut bad);
+        let err = propose(vec![bad], vec![]).expect_err(&format!("plane case {k}"));
+        assert!(err.contains("plane 0"), "{err}");
+    }
+    let cylinders: [fn(&mut ScanCylinder); 5] = [
+        // NaN.min(1.) is 1: a NaN arc scored full coverage.
+        |c| c.arc_degrees = f64::NAN,
+        |c| c.arc_degrees = 400.,
+        // A zero-length axis became a zero-length pipe.
+        |c| c.axis_end = c.axis_start,
+        |c| c.radius = 0.,
+        |c| c.axis_start[2] = f64::NAN,
+    ];
+    for (k, spoil) in cylinders.iter().enumerate() {
+        let mut bad = post();
+        spoil(&mut bad);
+        let err = propose(vec![], vec![bad]).expect_err(&format!("cylinder case {k}"));
+        assert!(err.contains("cylinder 0"), "{err}");
+    }
+}
+
+#[test]
+fn transform_scale_is_bounded_and_overflow_is_refused() {
+    let room = room(false);
+    // diag(1e102, 1e102, 1e102, 1) is a valid similarity whose s^2 areas
+    // overflow to infinity.
+    let mut huge = ScanProposalOptions::default();
+    for k in [0, 5, 10] {
+        huge.scan_to_model[k] = 1e102;
+    }
+    assert!(propose_scan_elements(&room, &huge).unwrap_err().contains("scale"));
+    // Within the bound, a detection far enough out still overflows.
+    let mut far = report(vec![wall_face([0., 0.], [0., 4.], (0., 2.5), [1., 0.], false)], vec![]);
+    far.planes[0].centroid[0] = 1e303;
+    let mut scaled = ScanProposalOptions::default();
+    for k in [0, 5, 10] {
+        scaled.scan_to_model[k] = 1e6;
+    }
+    assert!(propose_scan_elements(&far, &scaled).unwrap_err().contains("plane 0"));
+}
+
+fn model_face(corners: [[f64; 3]; 4], area: f64, centroid: [f64; 3]) -> Face {
+    Face {
+        index: 0,
+        normal: [0., 0., 1.],
+        centroid,
+        corners,
+        area,
+        rms: 0.,
+        inlier_points: 0,
+        inlier_voxels: 0,
+        scanner_facing: false,
+    }
+}
+
+#[test]
+fn an_outline_without_area_contains_only_points_near_its_edges() {
+    // Every edge of a point-sized outline was skipped as degenerate, so it
+    // contained the whole plane and captured snaps a kilometre away.
+    let point = model_face([[0., 0., 0.1]; 4], 0., [0., 0., 0.1]);
+    assert!(!levels::plan_contains(&point, [1000., 1000.], 0.3));
+    assert!(levels::plan_contains(&point, [0.1, 0.1], 0.3));
+    // A collinear outline was an infinite strip along its line.
+    let line = model_face([[0., 0., 0.], [1., 0., 0.], [2., 0., 0.], [3., 0., 0.]], 0., [1.5, 0., 0.]);
+    assert!(!levels::plan_contains(&line, [1000., 0.], 0.1));
+    assert!(levels::plan_contains(&line, [1.5, 0.05], 0.1));
+    // A true quad is unchanged, far from the origin too.
+    let quad = |o: f64| model_face([[o, o, 0.], [o + 2., o, 0.], [o + 2., o + 1., 0.], [o, o + 1., 0.]], 2., [o + 1., o + 0.5, 0.]);
+    for o in [0., 1e6] {
+        assert!(levels::plan_contains(&quad(o), [o + 1., o + 0.5], 0.));
+        assert!(levels::plan_contains(&quad(o), [o + 2.2, o + 0.5], 0.3));
+        assert!(!levels::plan_contains(&quad(o), [o + 2.4, o + 0.5], 0.3));
+    }
+}
+
+#[test]
+fn the_interior_point_survives_nan_or_overflowing_areas() {
+    let at = |area: f64| model_face([[0.; 3]; 4], area, [2., 3., 4.]);
+    for faces in [vec![at(f64::NAN), at(1.)], vec![at(f64::MAX), at(f64::MAX)], vec![at(0.)]] {
+        let c = area_weighted_centroid(&faces);
+        assert!(c.iter().all(|v| v.is_finite()), "{c:?}");
+    }
+    assert_eq!(area_weighted_centroid(&[at(1.), at(3.)]), [2., 3., 4.]);
+}
+
+#[test]
+fn nan_fit_statistics_score_zero_confidence_not_null() {
+    assert_eq!(score::confidence(ProposalBasis::Cylinder, f64::NAN, 1.), 0.);
+    assert_eq!(score::confidence(ProposalBasis::PairedFaces, 0.003, f64::NAN), 0.);
+    assert!(score::confidence(ProposalBasis::Cylinder, 0.003, 1.) > 0.);
+    let json = serde_json::to_string(&score::confidence(ProposalBasis::Cylinder, f64::NAN, 1.)).unwrap();
+    assert_eq!(json, "0.0");
+}
+
+#[test]
+fn pooled_inlier_points_saturate_instead_of_overflowing() {
+    let mut face = model_face([[0.; 3]; 4], 1., [0.; 3]);
+    face.inlier_points = u64::MAX;
+    let (_, fit) = score::face_fit(&[&face, &face]);
+    assert_eq!(fit.inlier_points, u64::MAX);
+}
+
+#[test]
+fn a_wall_pair_measures_the_same_whichever_face_comes_first() {
+    // One face 4 degrees off the other: each face's own normal gave a 0.20 m
+    // or a 0.48 m wall depending on the order of the planes.
+    let a = wall_face([0., -5.], [0., 5.], (0., 3.), [1., 0.], false);
+    let tilt = 4_f64.to_radians();
+    let along = [-tilt.sin(), tilt.cos()];
+    let b = wall_face(
+        [0.2 - 5. * along[0], 4. - 5. * along[1]],
+        [0.2 + 5. * along[0], 4. + 5. * along[1]],
+        (0., 3.),
+        [tilt.cos(), tilt.sin()],
+        false,
+    );
+    let walls = |planes: Vec<ScanPlane>| {
+        let r = run(&report(planes, vec![]), ScanProposalOptions::default());
+        assert_eq!(r.stats.paired_walls, 1);
+        let (start, end, thickness, height) = wall(&r.proposals[0]);
+        let mut ends = [start, end];
+        ends.sort_by(|p, q| p[1].total_cmp(&q[1]));
+        (ends, thickness, height)
+    };
+    let (ab, ba) = (walls(vec![a.clone(), b.clone()]), walls(vec![b, a]));
+    assert!(close(ab.1, ba.1, 1e-9), "thickness {} vs {}", ab.1, ba.1);
+    // Measured along the mean normal (2 degrees): 0.2 cos 2 + 4 sin 2.
+    let mean = 2_f64.to_radians();
+    assert!(close(ab.1, 0.2 * mean.cos() + 4. * mean.sin(), 1e-9), "{}", ab.1);
+    for k in 0..2 {
+        for a in 0..3 {
+            assert!(close(ab.0[k][a], ba.0[k][a], 1e-9), "{:?} vs {:?}", ab.0, ba.0);
+        }
+    }
+}

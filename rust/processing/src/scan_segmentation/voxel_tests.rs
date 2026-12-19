@@ -67,3 +67,47 @@ fn issue_6870_neighbours_visit_the_occupied_ring_in_fixed_order() {
     set.for_each_neighbor(centre, 2, |j| seen.push(set.keys[j as usize]));
     assert_eq!(seen.len(), 3);
 }
+
+#[test]
+fn a_box_with_nan_or_far_corners_visits_every_voxel() {
+    // 64 voxels, more than the 27 keys of a one-point box.
+    let mut g = grid(1., 1_000);
+    let points: Vec<f32> = (0..64).flat_map(|i| [i % 4, i / 4 % 4, i / 16].map(|k| k as f32 + 0.5)).collect();
+    g.add(&points).unwrap();
+    let set = g.finish();
+    assert_eq!(set.len(), 64);
+    let visits = |ends: [[f64; 3]; 2], margin: f64| {
+        let mut seen = 0;
+        set.for_each_in_box(ends, margin, |_| seen += 1);
+        seen
+    };
+    // A NaN box failed `cells > len` and probed key 0 along that axis...
+    assert_eq!(visits([[f64::NAN, 0., 0.], [f64::NAN, 1., 1.]], 0.1), 64);
+    assert_eq!(visits([[0., 0., 0.], [1., 1., 1.]], f64::NAN), 64);
+    // ...a box 1e12 m out saturated both ends of its i32 key range to
+    // i32::MAX and visited nothing...
+    assert_eq!(visits([[1e12, 0.5, 0.5], [1e12, 0.5, 0.5]], 0.), 64);
+    // ...and a negative margin shrank the box below the voxels it spans.
+    assert_eq!(visits([[0., 0., 0.], [6., 1., 1.]], -1.), 64);
+    // An ordinary box visits only its own keys.
+    assert_eq!(visits([[1.5, 1.5, 1.5], [1.5, 1.5, 1.5]], 0.), 27);
+}
+
+#[test]
+fn a_budget_error_part_way_through_a_chunk_keeps_the_point_counts_whole() {
+    // 909 m apart: no doubling of a 5 mm voxel (16 at most, 328 m) merges two.
+    let mut g = grid(0.005, 1_000);
+    let points: Vec<f32> = (0..1_100).flat_map(|i| [(-5e5 + i as f64 * 909.) as f32, 0., 0.]).collect();
+    assert!(g.add(&points).is_err());
+    assert!(g.accepted < 1_100);
+    assert_eq!(g.input, g.accepted + g.rejected + g.outside);
+}
+
+#[test]
+fn an_untrusted_normal_ring_count_is_refused_without_overflowing() {
+    // (2 * 813 + 1)^3 overflows u32: it was computed before the range check.
+    for rings in [3, 813, u32::MAX / 2] {
+        let options = ScanSegmentationOptions { normal_neighbor_rings: rings, ..Default::default() };
+        assert!(options.validate().unwrap_err().contains("normalNeighborRings"), "{rings}");
+    }
+}

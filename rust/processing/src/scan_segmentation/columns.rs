@@ -25,7 +25,7 @@
 //!    creases). So a surface is reported once.
 use super::cylinder::{self, describe, radial_rms, Found, MAX_JOIN_GAP};
 use super::cylinder_fit::{arc_degrees, Cylinder};
-use super::cylinder_merge::{coaxial, similar_radius, suppress_duplicates};
+use super::cylinder_merge::{anchored, coaxial, similar_radius, suppress_duplicates};
 use super::grow::Region;
 use super::normals::{dot, sub, Normals, Vec3};
 use super::options::Params;
@@ -193,6 +193,15 @@ fn pools(
 ) -> Vec<(Vec<u32>, Cylinder)> {
     let normal_of = |i: u32| normals.valid(i).then(|| normals.normal[i as usize]);
     partials.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.1[0].cmp(&b.1[0])));
+    // Compared where they were scanned (see `anchored`).
+    let near: Vec<Cylinder> = partials
+        .iter()
+        .map(|(cylinder, inliers)| {
+            let n = inliers.len() as f64;
+            let mean: Vec3 = inliers.iter().fold([0.; 3], |m, &i| std::array::from_fn(|k| m[k] + voxels.means[i as usize][k] / n));
+            anchored(cylinder, mean)
+        })
+        .collect();
     let reach: Vec<f64> = if partials.is_empty() { Vec::new() } else { regions.iter().map(|r| reach(r, voxels)).collect() };
     let mut used = vec![false; partials.len()];
     let mut out = Vec::new();
@@ -205,7 +214,7 @@ fn pools(
         let mut members = partials[i].1.clone();
         let before = members.len();
         for j in i + 1..partials.len() {
-            if !used[j] && coaxial(&seed, &partials[j].0) && similar_radius(&seed, &partials[j].0) {
+            if !used[j] && coaxial(&near[i], &near[j]) && similar_radius(&seed, &partials[j].0) {
                 used[j] = true;
                 members.extend_from_slice(&partials[j].1);
             }

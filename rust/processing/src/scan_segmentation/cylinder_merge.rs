@@ -29,10 +29,21 @@ enum Relation {
     Continuation,
 }
 
-/// Axes parallel within 5 degrees, axis lines within half the larger radius.
+/// Axes parallel within 5 degrees, axis lines within half the larger radius,
+/// measured at each line's anchor point: anchor both near their inliers
+/// (`anchored`), since two lines a few degrees apart diverge with distance
+/// along them.
 pub(crate) fn coaxial(x: &Cylinder, y: &Cylinder) -> bool {
     let parallel = dot(cross(x.axis, y.axis), cross(x.axis, y.axis)).sqrt() <= DUPLICATE_SIN;
     parallel && x.radial(y.point).0.max(y.radial(x.point).0) <= x.radius.max(y.radius) / 2.
+}
+
+/// `cylinder` with its axis point moved along the axis to the foot of
+/// `near`: ring seeds and prisms anchor at plan height 0, RANSAC at its
+/// samples, so a column high above 0 is compared where it was scanned.
+pub(crate) fn anchored(cylinder: &Cylinder, near: Vec3) -> Cylinder {
+    let t = dot(sub(near, cylinder.point), cylinder.axis);
+    Cylinder { point: std::array::from_fn(|k| cylinder.point[k] + t * cylinder.axis[k]), ..*cylinder }
 }
 
 /// Radii within 25 % of each other.
@@ -41,7 +52,8 @@ pub(crate) fn similar_radius(x: &Cylinder, y: &Cylinder) -> bool {
 }
 
 fn relation(a: &Found, b: &Found, max_gap: f64, radius_tolerance: f64) -> Relation {
-    let (x, y) = (&a.cylinder, &b.cylinder);
+    let middle = |f: &Found| -> Vec3 { std::array::from_fn(|k| (f.out.axis_start[k] + f.out.axis_end[k]) / 2.) };
+    let (x, y) = (&anchored(&a.cylinder, middle(a)), &anchored(&b.cylinder, middle(b)));
     if !coaxial(x, y) {
         return Relation::Unrelated;
     }

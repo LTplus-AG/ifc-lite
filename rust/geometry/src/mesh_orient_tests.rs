@@ -944,3 +944,27 @@ fn weld_scratch_is_sized_to_what_the_mesh_fills_14048() {
     assert!(keys.is_some_and(|c| c < 1_000), "vid_of capacity {keys:?}");
     ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch::default()));
 }
+
+#[test]
+fn representable_weld_keys_above_two_to_the_52_still_close_14122() {
+    for origin in [68_719_476_736.0, -68_719_476_736.0] {
+        let mut mesh = cube_at(origin, 16_384.0, &[]);
+        let verdict = orient_mesh_outward_verdict(&mut mesh);
+        assert!(verdict.is_single_closed_solid(), "{origin}: {verdict:?}");
+    }
+    // The same topology beyond the signed grid range cannot be certified.
+    let mut overflow = cube_at(2.0e14, 1.0e9, &[]);
+    let verdict = orient_mesh_outward_verdict(&mut overflow);
+    assert!(!verdict.all_closed && !verdict.all_orientable);
+}
+
+#[test]
+fn orienter_refuses_partial_triangles_before_flipping_14122() {
+    for tail in [&[0][..], &[0, 1]] {
+        let mut mesh = cube(&[]);
+        mesh.indices.extend_from_slice(tail);
+        let before = mesh.indices.clone();
+        assert_eq!(orient_mesh_outward_verdict(&mut mesh), OrientVerdict::INDETERMINATE);
+        assert_eq!(mesh.indices, before);
+    }
+}

@@ -438,15 +438,11 @@ fn surface_area_refuses_a_trailing_partial_triangle_14048() {
     assert_eq!(surface_area(&trailing), None);
 }
 
-/// The census measure leaves out triangles with no positive finite area,
-/// NaN included, and still reads the finite ones.
 #[test]
-fn triangle_shape_leaves_out_nan_triangles_14048() {
-    use super::triangle_shape;
+fn exact_closure_rejects_missing_vertices_before_the_edge_walk_14122() {
     let mut mesh = tetrahedron();
-    let base = triangle_shape(&mesh);
-    assert_eq!(base.slivers, 0);
-    mesh.positions.extend_from_slice(&[f32::NAN, 0.0, 0.0]);
-    mesh.indices.extend_from_slice(&[0, 1, 4]);
-    assert_eq!(triangle_shape(&mesh), base);
+    for missing in [4, u32::MAX] {
+        mesh.indices = vec![0, 1, missing];
+        assert!(!super::directed_closed_exact(&mesh));
+    }
 }

@@ -2,7 +2,7 @@
 
 Open the generated `silencers.ifcx` in the development viewer. Select either silencer. In Properties, try five splitters, two for a warning and ten for a refusal. Apply changes the session. Save committed IFCX downloads the last committed pair. Undo edit restores the preceding composition in this session. A saved snapshot opens without the development adapter.
 
-The fixture is synthetic. `original.json` comes from ifcx-param docs/examples/splitter-silencer.json at the revision below. The adapter derives a separate local definition with instance-scoped splitter count. The original is used to reject occurrence overrides. Shared dimensions and catalog data are on the type. Mass and article are derived readouts. They have no persisted IFC property mapping in this experiment.
+The fixture is synthetic. `original.json` comes from ifcx-param docs/examples/splitter-silencer.json at `ecbb2f3b5c5f7cbc4f889dd7ea3382d9ffa5c822`, before its ports gained a `height`. The adapter derives a separate local definition with instance-scoped splitter count. The original is used to reject occurrence overrides. Shared dimensions and catalog data are on the type. Mass and article are derived readouts. They have no persisted IFC property mapping in this experiment.
 
 ## Reproduce
 

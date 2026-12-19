@@ -119,8 +119,13 @@ impl Diagnostic {
     /// unsupported member does so only when nothing is invalid, since it is no error of the
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
     fn load(errors: LoadErrors) -> Self {
-        // The list stops at 1,000 errors; the total counts those past it too.
-        let found = errors.total().max(errors.len());
+        // The total counts the invalid members, past the 1,000 the list holds too. Unsupported
+        // ones are only known from the list, so past 1,000 of them this is a lower bound.
+        let unsupported = errors
+            .iter()
+            .filter(|e| !matches!(e, LoadError::Invalid { .. }))
+            .count();
+        let found = errors.total() + unsupported;
         let mut errors: Vec<_> = errors.into_iter().collect();
         let first = errors
             .iter()
@@ -158,6 +163,18 @@ impl Diagnostic {
         .located(None, path)
     }
 
+    /// A slot failure sits at the definition's own default when `default` names one, else at the
+    /// instance input `key` whose value holds the candidate. The message names the slot.
+    fn slot(self, code: &'static str, key: Option<String>, default: Option<String>) -> Self {
+        Self {
+            code: Some(code),
+            path: default
+                .map(|path| format!("#{path}"))
+                .or_else(|| key.map(|key| field_path("inputs", &key))),
+            ..self
+        }
+    }
+
     fn evaluation(error: Failure) -> Self {
         let mut diagnostic = Self::new("evaluation-error", error.to_string());
         match error {
@@ -176,6 +193,13 @@ impl Diagnostic {
                 None => diagnostic,
             },
             Failure::Check(id) => diagnostic.located(None, field_path("checks", &id)),
+            Failure::NestedCheck { site, id } => {
+                diagnostic.located(None, site + &field_path("checks", &id))
+            }
+            Failure::Slot {
+                code, key, path, ..
+            } => diagnostic.slot(code, key, path),
+            Failure::SlotCycle { key, .. } => diagnostic.slot("slotCycle", key, None),
             Failure::SlotMember { code, path, .. } | Failure::Load { code, path } => {
                 diagnostic.located(Some(code), path)
             }
@@ -309,5 +333,25 @@ mod tests {
         assert_eq!(json["status"], "evaluation-error");
         assert_eq!(json["code"], "limitListBytes");
         assert!(json.get("path").is_none(), "{json}");
+    }
+
+    /// An unresolved slot is located at the definition's default or at the given input.
+    #[test]
+    fn a_slot_failure_reports_its_code_and_place() {
+        let slot = |key: Option<&str>, path: Option<&str>| {
+            json(Diagnostic::evaluation(Failure::Slot {
+                code: "unresolved",
+                slot: "frame".into(),
+                key: key.map(Into::into),
+                pointer: None,
+                path: path.map(Into::into),
+            }))
+        };
+        let default = slot(None, Some("/inputs/frame/default"));
+        assert_eq!(default["code"], "unresolved", "{default}");
+        assert_eq!(default["path"], "#/inputs/frame/default", "{default}");
+        let given = slot(Some("frame"), None);
+        assert_eq!(given["code"], "unresolved", "{given}");
+        assert_eq!(given["path"], "#/inputs/frame", "{given}");
     }
 }

@@ -57,6 +57,13 @@ fn a_load_error_lists_the_errors_and_locates_the_first() {
         "{message}"
     );
     assert!(message.ends_with("; and 1 more"), "{message}");
+
+    // An unsupported member is no load error, but the message counts it too.
+    let with_unsupported = definition.replacen(r#""ops":[{"#, r#""ops":[{"emit":false,"#, 1);
+    assert_ne!(with_unsupported, definition);
+    let json = load_diagnostic(&with_unsupported);
+    let message = json["message"].as_str().unwrap();
+    assert!(message.ends_with("; and 2 more"), "{message}");
 }
 
 /// An unsupported member locates the diagnostic with code `unsupported` when nothing is invalid.

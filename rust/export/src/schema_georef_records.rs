@@ -55,7 +55,12 @@ pub(crate) fn unquoted(token: &str) -> Option<&str> {
 
 /// The metres one unit of the `IfcMeasureWithUnit` a conversion based unit gives as its ConversionFactor makes, or `None` when it is not a length in a (prefixed) SI metre.
 fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
-    let measure = rec.slots(slot_ref(token)?)?;
+    let measure_id = slot_ref(token)?;
+    // Another record with two slots is no conversion factor (#14048), as core's `ProjectUnits` reads it.
+    if !rec.type_of(measure_id)?.eq_ignore_ascii_case("IFCMEASUREWITHUNIT") {
+        return None;
+    }
+    let measure = rec.slots(measure_id)?;
     let unit_id = slot_ref(measure.get(IfcMeasureWithUnit::UNIT_COMPONENT.index())?)
         .filter(|_| measure.len() == 2)?;
     let unit = rec.slots(unit_id)?;
@@ -71,8 +76,10 @@ fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
     } else {
         ifc_lite_core::si_prefix(&enum_name(&unit[2])?)?.factor
     };
-    let (_, raw) = bare_measure(&measure[0], "IFCLENGTHMEASURE")
-        .or_else(|| bare_measure(&measure[0], "IFCPOSITIVELENGTHMEASURE"))?;
+    // Only the value is read here, so comments in the slot are read as trivia (#14048).
+    let value = crate::step_slot::without_comments(&measure[0]);
+    let (_, raw) = bare_measure(&value, "IFCLENGTHMEASURE")
+        .or_else(|| bare_measure(&value, "IFCPOSITIVELENGTHMEASURE"))?;
     let scale = raw * prefix;
     (scale.is_finite() && scale > 0.0).then_some(scale)
 }

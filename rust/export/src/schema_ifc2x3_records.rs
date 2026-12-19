@@ -9,9 +9,12 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use ifc_lite_core::parser::{skip_step_comment, skip_step_trivia};
+use ifc_lite_core::step_encoding::step_string_literal_end;
+
 use crate::step_log::format_step_real;
 use crate::step_record_frame::{record_frame, record_head};
-use crate::step_slot::{slot_is, slots_of};
+use crate::step_slot::{slot_is, slots_of, without_comments};
 
 pub(crate) const LOCAL: &str = "IFCLOCALPLACEMENT";
 pub(crate) const GRID_PLACEMENT: &str = "IFCGRIDPLACEMENT";
@@ -49,12 +52,22 @@ pub(crate) struct GridFrame {
     pub(crate) turn: Option<[f64; 2]>,
 }
 
+/// A reference slot's id, STEP whitespace and comments around it allowed
+/// (#14048), as the TypeScript `refId` reads it after `withoutComments`.
 pub(crate) fn ref_id(token: Option<&str>) -> Option<u32> {
-    token?.trim().strip_prefix('#')?.trim().parse().ok()
+    crate::schema_structural_links::slot_ref(token?)
 }
 
+/// A slot's number, each comment in it read as a space (#14048), as the
+/// TypeScript `num` reads it.
 pub(crate) fn num(token: &str) -> Option<f64> {
-    let t = token.trim();
+    let uncommented;
+    let t = if token.contains("/*") {
+        uncommented = without_comments(token);
+        uncommented.as_str()
+    } else {
+        token.trim()
+    };
     let b = t.as_bytes();
     let mut i = usize::from(matches!(b.first(), Some(b'-' | b'+')));
     let digits = |i: &mut usize| {
@@ -89,9 +102,34 @@ pub(crate) fn num(token: &str) -> Option<f64> {
     t.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// A list slot's items, STEP whitespace and comments around the list allowed
+/// (#14048), as the TypeScript `list` (`unwrapStepListSlot`) reads it.
 pub(crate) fn list(token: Option<&str>) -> Option<Vec<&str>> {
-    let inner = token?.trim().strip_prefix('(')?.strip_suffix(')')?;
-    slots_of(inner)
+    slots_of(list_body(token?)?)
+}
+
+/// The text between a list slot's outer parentheses, or `None` when the slot
+/// is not one list with only trivia around it.
+fn list_body(token: &str) -> Option<&str> {
+    let b = token.as_bytes();
+    let open = skip_step_trivia(b, 0)?;
+    if b.get(open) != Some(&b'(') {
+        return None;
+    }
+    let (mut depth, mut i) = (0usize, open);
+    while i < b.len() {
+        match b[i] {
+            b'\'' => i = step_string_literal_end(b, i)?,
+            b'/' if b.get(i + 1) == Some(&b'*') => i = skip_step_comment(b, i)?,
+            b'(' => (depth, i) = (depth + 1, i + 1),
+            b')' if depth == 1 => {
+                return (skip_step_trivia(b, i + 1)? == b.len()).then(|| &token[open + 1..i]);
+            }
+            b')' => (depth, i) = (depth - 1, i + 1),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 pub(crate) fn numbers(token: Option<&str>, min: usize, max: usize) -> Option<Vec<f64>> {
@@ -195,7 +233,7 @@ impl<'a> Records<'a> {
         if (d[0] * d[0] + d[1] * d[1]).sqrt() < EPS {
             return None;
         }
-        if axis.get(SAME_SENSE).is_some_and(|s| s.trim().eq_ignore_ascii_case(".F.")) {
+        if axis.get(SAME_SENSE).is_some_and(|s| without_comments(s).eq_ignore_ascii_case(".F.")) {
             d = [-d[0], -d[1]];
         }
         Some(([a[0], a[1]], d))

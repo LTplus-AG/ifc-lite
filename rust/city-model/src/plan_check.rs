@@ -22,34 +22,44 @@ const RING_AREA_TOLERANCE: f64 = 5e-2;
 /// Relative size of f64 noise in a source coordinate difference.
 const NOISE: f64 = 1e-12;
 
+/// Smallest movement to reckon with, as a share of the shape's extent. Far above
+/// f64 noise and far below any detail, also on an axis that rounding left alone.
+const LEAST_MOVEMENT: f64 = 1e-9;
+
 /// Candidate pairs to test for one shape, under a second of work.
-const MAX_TESTS: usize = 50_000_000;
+pub(crate) const MAX_TESTS: usize = 50_000_000;
 
 /// The shape needs more memory or work to check than the limits allow.
 #[derive(Debug)]
 pub(crate) struct TooLarge;
 
-fn cross(o: P2, a: P2, b: P2) -> f64 {
+pub(crate) fn cross(o: P2, a: P2, b: P2) -> f64 {
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 }
 
-fn bounds(points: impl IntoIterator<Item = P2>) -> [f64; 4] {
+pub(crate) fn bounds(points: impl IntoIterator<Item = P2>) -> [f64; 4] {
     let empty = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
     points.into_iter().fold(empty, |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 
+/// What to measure each axis of a shape in: how far rounding moved it there.
+pub(crate) fn units(points: impl IntoIterator<Item = P2>, moved: P2) -> P2 {
+    let all = bounds(points);
+    [0, 1].map(|k| moved[k].max((all[k + 2] - all[k]) * LEAST_MOVEMENT).max(f64::MIN_POSITIVE))
+}
+
 /// A uniform grid of bins over boxes, so that only neighbours are compared.
-struct Bins {
+pub(crate) struct Bins {
     min: P2,
     per_unit: P2,
-    size: usize,
+    pub(crate) size: usize,
     /// Where each bin starts in `items`, plus the end.
     start: Vec<u32>,
     items: Vec<u32>,
 }
 
 impl Bins {
-    fn new(count: usize, box_of: impl Fn(usize) -> [f64; 4], max_bytes: usize) -> Result<Self, TooLarge> {
+    pub(crate) fn new(count: usize, box_of: impl Fn(usize) -> [f64; 4], max_bytes: usize) -> Result<Self, TooLarge> {
         let all = (0..count).map(&box_of).fold(bounds([]), |a, b| {
             [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
         });
@@ -88,21 +98,21 @@ impl Bins {
         Ok(bins)
     }
 
-    fn cells(&self, b: [f64; 4]) -> impl Iterator<Item = usize> + use<> {
+    pub(crate) fn cells(&self, b: [f64; 4]) -> impl Iterator<Item = usize> + use<> {
         let index = |v: f64, k: usize| (((v - self.min[k]) * self.per_unit[k]).max(0.0) as usize).min(self.size - 1);
         let (x0, y0, x1, y1) = (index(b[0], 0), index(b[1], 1), index(b[2], 0), index(b[3], 1));
         let size = self.size;
         (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * size + x))
     }
 
-    fn at(&self, cell: usize) -> &[u32] {
+    pub(crate) fn at(&self, cell: usize) -> &[u32] {
         &self.items[self.start[cell] as usize..self.start[cell + 1] as usize]
     }
 }
 
 /// Whether two triangles share more than a strip `tolerance` wide. Triangles
 /// that meet along an edge or in a corner do not.
-fn overlap(a: &[P2; 3], b: &[P2; 3], tolerance: f64) -> bool {
+pub(crate) fn overlap(a: &[P2; 3], b: &[P2; 3], tolerance: f64) -> bool {
     // Two triangles are apart exactly when one edge has the whole other
     // triangle on its outer side.
     let separates = |t: &[P2; 3], other: &[P2; 3]| {
@@ -114,6 +124,12 @@ fn overlap(a: &[P2; 3], b: &[P2; 3], tolerance: f64) -> bool {
         })
     };
     !separates(a, b) && !separates(b, a)
+}
+
+/// Whether a triangle is no wider than `tolerance`.
+fn narrow(t: &[P2; 3], tolerance: f64) -> bool {
+    let edge = |i: usize| (t[(i + 1) % 3][0] - t[i][0]).hypot(t[(i + 1) % 3][1] - t[i][1]);
+    cross(t[0], t[1], t[2]).abs() <= tolerance * edge(0).max(edge(1)).max(edge(2))
 }
 
 /// The first two triangles that cover the same ground by more than a strip
@@ -136,14 +152,12 @@ pub(crate) fn first_overlap(
         }
         for (k, &i) in items.iter().enumerate() {
             let a = triangle(i as usize);
-            let edge = |i: usize| (a[(i + 1) % 3][0] - a[i][0]).hypot(a[(i + 1) % 3][1] - a[i][1]);
-            if cross(a[0], a[1], a[2]).abs() <= tolerance * edge(0).max(edge(1)).max(edge(2)) {
+            if narrow(&a, tolerance) {
                 continue;
             }
             if let Some(&j) = items[k + 1..].iter().find(|&&j| {
                 let b = triangle(j as usize);
-                // A sliver has no edge that another triangle is inside of.
-                overlap(&a, &b, tolerance)
+                !narrow(&b, tolerance) && overlap(&a, &b, tolerance)
             }) {
                 return Ok(Some((i as usize, j as usize)));
             }
@@ -192,7 +206,7 @@ pub(crate) fn rings_hold(source: &[Vec<P2>], rounded: &[Vec<P2>], moved: P2, max
         return Ok(true);
     }
     let all = bounds(source.iter().flatten().copied());
-    let unit = [0, 1].map(|k| moved[k].max((all[k + 2] - all[k]) * 1e-16).max(f64::MIN_POSITIVE));
+    let unit = units(source.iter().flatten().copied(), moved);
     let scaled = |rings: &[Vec<P2>]| -> Vec<Vec<P2>> {
         rings.iter().map(|r| r.iter().map(|p| [0, 1].map(|k| (p[k] - all[k]) / unit[k])).collect()).collect()
     };
@@ -294,6 +308,12 @@ mod tests {
         let pair = [[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], [[0.0, 0.001], [1.0, 0.001], [0.5, -1.0]]];
         assert!(first_overlap(2, |i| pair[i], 0.01, BYTES).unwrap().is_none());
         assert!(first_overlap(2, |i| pair[i], 0.0001, BYTES).unwrap().is_some());
+        // A sliver inside a triangle is one too, whichever of them comes first.
+        let sliver = [[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], [[0.1, 0.1], [0.4, 0.1], [0.1, 0.105]]];
+        for order in [[0, 1], [1, 0]] {
+            assert!(first_overlap(2, |i| sliver[order[i]], 0.01, BYTES).unwrap().is_none());
+            assert!(first_overlap(2, |i| sliver[order[i]], 0.0001, BYTES).unwrap().is_some());
+        }
     }
 
     #[test]
@@ -318,6 +338,10 @@ mod tests {
         assert!(held(&[outline(1e-2, 5.0)], 1e-5));
         assert!(!held(&[outline(1e-2, 5.0)], 1e-3));
         assert!(held(&[outline(1e-5, 1e-5)], 1e-5));
+        // Heights that round exactly do not hide a slit in the other axis.
+        let slit = [outline(1e-2, 5.0)];
+        assert!(!rings_hold(&slit, &slit, [1e-3, 0.0], BYTES).unwrap());
+        assert!(rings_hold(&slit, &slit, [0.0, 1e-3], BYTES).unwrap());
         let hole = |size: f64| vec![[2.0, 2.0], [2.0, 2.0 + size], [2.0 + size, 2.0]];
         assert!(held(&[outline(1e-5, 1e-5), hole(1.0)], 1e-5));
         assert!(!held(&[outline(1e-5, 1e-5), hole(1e-5)], 1e-5));

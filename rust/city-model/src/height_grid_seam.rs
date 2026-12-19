@@ -10,9 +10,10 @@
 
 use crate::height_grid::{covers_once, feature_origin, HeightGrid};
 use crate::limits::Budget;
-use crate::quantize::{emitted, localize, localize_upward, upward};
-use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Limits};
-use ifc_lite_geometry::math::v3::{dot, V3};
+use crate::height_grid_strip::{draw, Cell, Lattice};
+use crate::quantize::emitted;
+use crate::{CityError, CityModel, Limits};
+use ifc_lite_geometry::math::v3::V3;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -89,8 +90,9 @@ fn drawn(grid: &HeightGrid, origin: Option<V3>, i: usize) -> Result<V3, CityErro
 type Place<'a> = Box<dyn Fn(usize) -> (bool, usize) + 'a>;
 
 /// Whether the two grids with the seam between them cover no ground twice. They
-/// are read as one lattice, side by side.
-fn joined_once(input: &SeamBridgeInput, max_bytes: usize) -> Result<bool, CityError> {
+/// are read as one lattice, side by side, with the borders where each grid draws
+/// them and again where the seam does.
+fn joined_once(input: &SeamBridgeInput, snap: &Lattice, max_bytes: usize) -> Result<bool, CityError> {
     let (a, b) = (&input.grid_a, &input.grid_b);
     let (size, place): ([usize; 2], Place<'_>) = match input.side {
         SeamSide::EastWest => {
@@ -114,11 +116,16 @@ fn joined_once(input: &SeamBridgeInput, max_bytes: usize) -> Result<bool, CityEr
         // belongs to a grid that cannot be built either.
         drawn(grid, origin, k).unwrap_or(grid.positions[k])
     };
+    let on_border = |i: usize| match input.side {
+        SeamSide::EastWest => (a.width - 1..=a.width).contains(&(i % size[0])),
+        SeamSide::NorthSouth => (a.height - 1..=a.height).contains(&(i / size[0])),
+    };
     let valid = |i: usize| match place(i) {
         (true, k) => a.valid[k],
         (false, k) => b.valid[k],
     };
-    covers_once(size, at, valid, max_bytes)
+    Ok(covers_once(size, at, valid, max_bytes)?
+        && covers_once(size, |i| if on_border(i) { snap.place(at(i)) } else { at(i) }, valid, max_bytes)?)
 }
 
 /// The winding sign of each triangle that a continuous lattice would have along
@@ -145,69 +152,6 @@ fn same_step(a: [BorderSample; 2], b: [BorderSample; 2]) -> bool {
     let (a, b) = (step(a), step(b));
     let longest = a[0].hypot(a[1]).max(b[0].hypot(b[1]));
     (a[0] - b[0]).hypot(a[1] - b[1]) <= longest * 1e-2
-}
-
-/// Farthest the strip may draw a vertex from where its grid draws it, as a share
-/// of the sample spacing: 0.3 mm for a 30 m grid.
-const SEAM_GAP: f64 = 1e-5;
-
-/// A run of seam cells around one origin. A long border needs several, because
-/// f32 cannot meet both grids far away from its origin.
-struct Strip {
-    origin: V3,
-    positions: Vec<f32>,
-    normals: Vec<f32>,
-    indices: Vec<u32>,
-}
-
-impl Strip {
-    fn reaches(&self, corners: &[V3], step: f64) -> Result<bool, CityError> {
-        for &p in corners {
-            if localize(p, self.origin)?.1.largest() > step * SEAM_GAP {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn push(&mut self, corners: [V3; 3]) -> Result<(), CityError> {
-        let (order, normal, _) = upward(corners, "seam triangle")?;
-        let length = dot(normal, normal).sqrt();
-        let unit = normal.map(|v| (v / length) as f32);
-        for local in localize_upward(order.map(|k| corners[k]), self.origin, normal, "seam triangle")? {
-            self.indices.push((self.positions.len() / 3) as u32);
-            self.positions.extend_from_slice(&local);
-            self.normals.extend_from_slice(&unit);
-        }
-        Ok(())
-    }
-
-    fn feature(self, number: usize, attributes: Value) -> CityFeature {
-        CityFeature {
-            id: if number == 0 { "height-grid-seam".into() } else { format!("height-grid-seam-{}", number + 1) },
-            object_type: "TINRelief".into(),
-            parents: Vec::new(),
-            children: Vec::new(),
-            attributes,
-            origin: self.origin,
-            mesh: CityMesh {
-                parts: vec![CityMeshPart {
-                    name: "seam".into(),
-                    first_index: 0,
-                    index_count: self.indices.len(),
-                    geometry_index: 0,
-                    surface_index: 0,
-                    boundary_path: Vec::new(),
-                    lod: None,
-                    semantic: Some(json!({"type": "GroundSurface", "seam": true})),
-                }],
-                positions: self.positions,
-                normals: self.normals,
-                uvs: Vec::new(),
-                indices: self.indices,
-            },
-        }
-    }
 }
 
 fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<usize, CityError> {
@@ -249,36 +193,39 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
         return Ok(None);
     }
     let (a, b) = (&input.grid_a, &input.grid_b);
+    let (length, matching) = match input.side {
+        SeamSide::EastWest => (a.height, a.height == b.height),
+        SeamSide::NorthSouth => (a.width, a.width == b.width),
+    };
+    if !matching || [a.width, a.height, b.width, b.height].into_iter().any(|n| n < 2) {
+        return Ok(None);
+    }
+    // Both borders and the open cells, then six vertices with normals and indices
+    // for each cell. Counted before any of it is allocated.
+    let buffers = (2 * length)
+        .saturating_mul(size_of::<BorderSample>())
+        .saturating_add((length - 1).saturating_mul(size_of::<Cell>()))
+        .saturating_add((length - 1).saturating_mul(6 * (2 * size_of::<[f32; 3]>() + size_of::<u32>())));
+    let known = source_bytes.saturating_add(buffers);
+    crate::limits::check(known, limits.max_bytes, "height-grid seam aggregate buffer bytes")?;
     let (edge_a, edge_b) = match input.side {
         SeamSide::EastWest => {
-            if a.height != b.height || a.height < 2 || a.width < 2 || b.width < 2 {
-                return Ok(None);
-            }
             (
                 border(a, a.height, |r| (r * a.width..(r + 1) * a.width).rev())?,
                 border(b, b.height, |r| r * b.width..(r + 1) * b.width)?,
             )
         }
         SeamSide::NorthSouth => {
-            if a.width != b.width || a.width < 2 || a.height < 2 || b.height < 2 {
-                return Ok(None);
-            }
             (
                 border(a, a.width, |c| (0..a.height).rev().map(move |r| r * a.width + c))?,
                 border(b, b.width, |c| (0..b.height).map(move |r| r * b.width + c))?,
             )
         }
     };
-    // Borders, then six vertices with normals and indices for each cell.
-    let buffers = (edge_a.len() + edge_b.len())
-        .saturating_mul(size_of::<BorderSample>())
-        .saturating_add((edge_a.len() - 1).saturating_mul(6 * (2 * size_of::<[f32; 3]>() + size_of::<u32>())));
-    let known = source_bytes.saturating_add(buffers);
-    crate::limits::check(known, limits.max_bytes, "height-grid seam aggregate buffer bytes")?;
     // Every cell must wind the same way, or the strip folds back on itself.
     let mut winding: Option<bool> = None;
-    let mut strips = Vec::<Strip>::new();
-    let mut cells = 0usize;
+    let mut cells = Vec::<Cell>::with_capacity(length - 1);
+    let mut shortest = f64::INFINITY;
     let mut skipped_nodata = 0usize;
 
     for (cell_a, cell_b) in edge_a.windows(2).zip(edge_b.windows(2)) {
@@ -298,29 +245,19 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
         if !same_step(cell_a, cell_b) || !continues_lattice(cell_a, cell_b, up) {
             return Ok(None);
         }
-        cells += 1;
-        crate::limits::check(cells * 6, limits.max_vertices, "seam bridge vertices")?;
-        crate::limits::check(cells * 6, limits.max_output_vertices, "seam bridge output vertices")?;
-        crate::limits::check(cells * 6, u32::MAX as usize, "seam bridge u32 vertices")?;
-        crate::limits::check(cells * 6, limits.max_output_indices, "seam bridge output indices")?;
-        crate::limits::check(cells * 2, limits.max_surfaces, "seam bridge triangles")?;
-        let step = (pa1[0] - pa0[0]).hypot(pa1[1] - pa0[1]);
-        let reaches = match strips.last() {
-            Some(strip) => strip.reaches(&[pa0, pa1, pb0, pb1], step)?,
-            None => false,
-        };
-        if !reaches {
-            crate::limits::check(strips.len() + 1, limits.max_objects, "height-grid seam objects")?;
-            strips.push(Strip { origin: pa0, positions: Vec::new(), normals: Vec::new(), indices: Vec::new() });
-        }
-        if let Some(strip) = strips.last_mut() {
-            strip.push([pa0, pb0, pa1])?;
-            strip.push([pb0, pb1, pa1])?;
-        }
+        cells.push([pa0, pa1, pb0, pb1]);
+        crate::limits::check(cells.len() * 6, limits.max_vertices, "seam bridge vertices")?;
+        crate::limits::check(cells.len() * 6, limits.max_output_vertices, "seam bridge output vertices")?;
+        crate::limits::check(cells.len() * 6, u32::MAX as usize, "seam bridge u32 vertices")?;
+        crate::limits::check(cells.len() * 6, limits.max_output_indices, "seam bridge output indices")?;
+        crate::limits::check(cells.len() * 2, limits.max_surfaces, "seam bridge triangles")?;
+        shortest = shortest.min((pa1[0] - pa0[0]).hypot(pa1[1] - pa0[1]));
     }
-    if strips.is_empty() || !joined_once(input, limits.max_bytes - known)? {
+    let lattice = Lattice::new(shortest);
+    if cells.is_empty() || !joined_once(input, &lattice, limits.max_bytes - known)? {
         return Ok(None);
     }
+    let strips = draw(&cells, &lattice, limits)?;
     let metadata = Value::Object(serde_json::Map::from_iter([
             ("format".into(), json!("HeightGridSeam")),
             ("referenceSystem".into(), json!(input.key_a.crs)),

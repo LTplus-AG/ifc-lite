@@ -12,18 +12,20 @@
 //! Every pad must lie completely on the terrain. A pad over missing terrain is
 //! refused, because its unmeasured part would otherwise read as zero cut and fill.
 
-use crate::earthworks_batter::tie_pads_to_ground;
-use crate::earthworks_mesh::{build_graded_mesh, orient_ccw_xy, ParsedPad, Tri3};
+use crate::earthworks_batter::{batters, Batters};
+use crate::earthworks_ground::{Ground, Tri3};
+use crate::earthworks_mesh::{draw, grade, orient_ccw_xy, ParsedPad};
 use crate::geom2d::{
-    clip_tri_to_tri_xy, poly_area_2d_3d, signed_area_2d, tri_area_2d, triangulate_ccw, MAX_METRES,
+    bounds_2d, clip_half_plane, clip_tri_to_tri_xy, poly_area_2d_3d, signed_area_2d, tri_area_2d, triangulate_ccw, MAX_METRES,
 };
 use crate::landxml_tin::encode_landxml_tin;
-use crate::rounding::overlapping_faces;
+use crate::overlap::{outline_area, shared_ground};
 use serde::{Deserialize, Serialize};
 
 const MAX_TRIANGLES: usize = 500_000;
 const MAX_PADS: usize = 64;
 const MAX_PAD_VERTICES: usize = 4_096;
+const GROUND_TWICE: &str = "the terrain covers the same ground twice";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TerrainMeshInput {
@@ -165,22 +167,25 @@ fn integrate_triangle(a: [f64; 3], b: [f64; 3], c: [f64; 3], z_pad: f64, acc: &m
     }
 }
 
-fn validate_terrain(t: &TerrainMeshInput) -> Result<Vec<[f64; 3]>, String> {
+/// The terrain's vertices around its first one, and where `t.origin` lies from there.
+/// National coordinates leave f64 half a nanometre, which is too coarse to tell
+/// on which side of a short edge a point lies.
+fn validate_terrain(t: &TerrainMeshInput) -> Result<(Vec<[f64; 3]>, [f64; 3]), String> {
     if !t.origin.iter().all(|v| v.is_finite()) { return Err("nonfinite terrain origin".into()); }
     if t.positions.len() < 9 || !t.positions.len().is_multiple_of(3) { return Err("terrain positions must be finite XYZ triples".into()); }
     if t.indices.is_empty() || !t.indices.len().is_multiple_of(3) || t.indices.len() / 3 > MAX_TRIANGLES {
         return Err("terrain indices empty or exceed 500,000 triangles".into());
     }
     let vcount = t.positions.len() / 3;
-    let mut world = Vec::with_capacity(vcount);
+    let mut local = Vec::with_capacity(vcount);
     for c in t.positions.chunks_exact(3) {
         if !c.iter().all(|v| v.is_finite()) { return Err("nonfinite terrain coordinate".into()); }
         let point = [t.origin[0] + c[0], t.origin[1] + c[1], t.origin[2] + c[2]];
         if point.iter().any(|v| v.abs() > MAX_METRES) { return Err("terrain coordinate exceeds 1e9 metres".into()); }
-        world.push(point);
+        local.push([c[0] - t.positions[0], c[1] - t.positions[1], point[2]]);
     }
     if t.indices.iter().any(|&i| (i as usize) >= vcount) { return Err("terrain index out of bounds".into()); }
-    Ok(world)
+    Ok((local, [-t.positions[0], -t.positions[1], t.origin[2]]))
 }
 
 struct ValidatedPad<'a> {
@@ -194,7 +199,7 @@ struct ValidatedPad<'a> {
     max_y: f64,
 }
 
-fn validate_pad(pad: &GradingPadInput) -> Result<ValidatedPad<'_>, String> {
+fn validate_pad<'a>(pad: &'a GradingPadInput, terrain: &TerrainMeshInput) -> Result<ValidatedPad<'a>, String> {
     if pad.id.is_empty() || pad.id.len() > 128 || !pad.target_elevation_m.is_finite() {
         return Err("invalid grading pad id or target elevation".into());
     }
@@ -204,11 +209,13 @@ fn validate_pad(pad: &GradingPadInput) -> Result<ValidatedPad<'_>, String> {
     if pad.polygon_xy.iter().flatten().chain([&pad.target_elevation_m]).any(|v| !v.is_finite() || v.abs() > MAX_METRES) {
         return Err("grading pad contains a nonfinite coordinate or one beyond 1e9 metres".into());
     }
-    let area = signed_area_2d(&pad.polygon_xy);
+    let ring: Vec<[f64; 2]> =
+        pad.polygon_xy.iter().map(|p| [0, 1].map(|k| p[k] - terrain.origin[k] - terrain.positions[k])).collect();
+    let area = signed_area_2d(&ring);
     if area.abs() < 1e-6 {
         return Err("degenerate zero-area grading pad".into());
     }
-    let mut open = pad.polygon_xy[..pad.polygon_xy.len() - 1].to_vec();
+    let mut open = ring[..ring.len() - 1].to_vec();
     if area < 0.0 {
         open.reverse();
     }
@@ -219,14 +226,7 @@ fn validate_pad(pad: &GradingPadInput) -> Result<ValidatedPad<'_>, String> {
         .map(|e| (e[1][0] - e[0][0]).hypot(e[1][1] - e[0][1]))
         .sum::<f64>();
     let tris = decompose_pad_triangles(&open)?;
-    let (mut min_x, mut min_y, mut max_x, mut max_y) =
-        (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for p in &open {
-        min_x = min_x.min(p[0]);
-        min_y = min_y.min(p[1]);
-        max_x = max_x.max(p[0]);
-        max_y = max_y.max(p[1]);
-    }
+    let [min_x, min_y, max_x, max_y] = bounds_2d(open.iter().copied());
     Ok(ValidatedPad { input: pad, closed_ccw, perimeter_m, tris, min_x, min_y, max_x, max_y })
 }
 
@@ -238,6 +238,8 @@ fn pads_overlap_xy(a: &ValidatedPad<'_>, b: &ValidatedPad<'_>) -> bool {
     {
         return false;
     }
+    // Pads that touch may overlap by the precision of their national coordinates.
+    let allowance = a.perimeter_m.min(b.perimeter_m) * 1e-8;
     let mut overlap_area = 0.0f64;
     for t_a in &a.tris {
         let tri_a = [
@@ -249,7 +251,7 @@ fn pads_overlap_xy(a: &ValidatedPad<'_>, b: &ValidatedPad<'_>) -> bool {
             let poly = clip_tri_to_tri_xy(tri_a, *t_b);
             if poly.len() >= 3 {
                 overlap_area += poly_area_2d_3d(&poly);
-                if overlap_area > 1e-9 {
+                if overlap_area > allowance {
                     return true;
                 }
             }
@@ -260,21 +262,23 @@ fn pads_overlap_xy(a: &ValidatedPad<'_>, b: &ValidatedPad<'_>) -> bool {
 
 /// Compute exact analytical cut/fill volumes and optional graded TIN mesh + LandXML export.
 pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, String> {
-    let world = validate_terrain(&req.terrain)?;
+    let (local, origin) = validate_terrain(&req.terrain)?;
     let terrain: Vec<Tri3> = req
         .terrain
         .indices
         .chunks_exact(3)
-        .map(|t| orient_ccw_xy([world[t[0] as usize], world[t[1] as usize], world[t[2] as usize]]))
+        .map(|t| orient_ccw_xy([t[0], t[1], t[2]].map(|i| local[i as usize])))
         .collect();
     // Ground that is there twice would be dug out twice, and hides ground that is missing.
-    if overlapping_faces(terrain.len(), |t| terrain[t].map(|p| [p[0] - world[0][0], p[1] - world[0][1]]), 0.0)?.is_some() {
-        return Err("the terrain covers the same ground twice".into());
+    let doubled = shared_ground(terrain.len(), |t| terrain[t].map(|p| [p[0], p[1]]))?;
+    let ground_area = terrain.iter().map(|t| tri_area_2d(t[0], t[1], t[2])).sum::<f64>();
+    if doubled.iter().map(|piece| outline_area(piece)).sum::<f64>() > ground_area * 1e-6 {
+        return Err(GROUND_TWICE.into());
     }
     if req.pads.is_empty() || req.pads.len() > MAX_PADS {
         return Err("earthworks requires 1..64 grading pads".into());
     }
-    let validated = req.pads.iter().map(validate_pad).collect::<Result<Vec<_>, _>>()?;
+    let validated = req.pads.iter().map(|pad| validate_pad(pad, &req.terrain)).collect::<Result<Vec<_>, _>>()?;
     for (i, a) in validated.iter().enumerate() {
         for b in &validated[(i + 1)..] {
             if pads_overlap_xy(a, b) {
@@ -305,7 +309,14 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
         }
         // Rounding allowance: a millionth of the area plus a micrometre of outline.
         let pad_area = signed_area_2d(&vpad.closed_ccw);
-        if covered < pad_area - (pad_area + vpad.perimeter_m) * 1e-6 {
+        let allowance = (pad_area + vpad.perimeter_m) * 1e-6;
+        // What little is left of doubled ground may still matter on a small pad.
+        let twice = doubled.iter().flat_map(|piece| vpad.tris.iter().map(move |t| {
+            let piece: Vec<[f64; 3]> = piece.iter().map(|p| [p[0], p[1], 0.0]).collect();
+            poly_area_2d_3d(&(0..3).fold(piece, |piece, i| clip_half_plane(&piece, t[i], t[(i + 1) % 3])))
+        })).sum::<f64>();
+        if twice > allowance { return Err(GROUND_TWICE.into()); }
+        if covered < pad_area - allowance {
             return Err(format!("grading pad '{}' is not completely on the terrain ({covered:.3} of {pad_area:.3} m2)", pad.id));
         }
         let max_depth = acc.max_cut.max(acc.max_fill);
@@ -334,19 +345,28 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
             tris: vpad.tris,
             target_z: pad.target_elevation_m,
             batter_slope_ratio,
+            max_depth,
         });
     }
 
     let want_mesh = req.include_graded_mesh || req.include_landxml;
+    let sloped = parsed_pads.iter().any(|pad| pad.batter_slope_ratio.is_some());
     let mut graded = None;
-    if want_mesh || parsed_pads.iter().any(|pad| pad.batter_slope_ratio.is_some()) {
-        let tie = tie_pads_to_ground(&parsed_pads, &terrain);
-        for (summary, extent) in summaries.iter_mut().zip(&tie.extents) {
+    // Batters that cannot be built are refused, whether the caller wants the mesh or not.
+    if want_mesh || sloped {
+        let batters = if sloped {
+            batters(&parsed_pads, &Ground::new(&terrain)?)
+        } else {
+            Batters { faces: Vec::new(), extents: Vec::new() }
+        };
+        for (summary, extent) in summaries.iter_mut().zip(&batters.extents) {
             summary.batter_footprint_width_m = extent.width_m;
             summary.vertical_batter_length_m = extent.vertical_m;
         }
+        let surface = grade(&terrain, &parsed_pads, &batters)?;
         if want_mesh {
-            graded = Some(build_graded_mesh(&terrain, req.terrain.origin, &parsed_pads, &tie)?);
+            let drawn = draw(&surface, origin, &parsed_pads, &batters)?;
+            graded = Some(GradedTerrainMesh { origin: req.terrain.origin, ..drawn });
         }
     }
     let landxml = match &graded {
@@ -371,3 +391,6 @@ mod tests;
 #[cfg(test)]
 #[path = "earthworks_surface_tests.rs"]
 mod surface_tests;
+#[cfg(test)]
+#[path = "earthworks_closed_tests.rs"]
+mod closed_tests;

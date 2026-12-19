@@ -6,7 +6,8 @@
 //! Missing heights never become measured elevations: estimated massing is always
 //! opt-in and explicitly tagged on every emitted feature and GLB node extra.
 
-use crate::rounding::{movement, overlapping_faces, rings_survive, rounded, TOO_FAR};
+use crate::overlap::shared_area;
+use crate::rounding::{rings_survive, rounded, TOO_FAR};
 use crate::geom2d::{
     approx_eq_2d, cross_2d, in_cone_ccw, on_segment_2d, point_in_open_poly_xy, segments_intersect_closed,
     signed_area_2d, triangulate_ccw, MAX_METRES,
@@ -212,7 +213,12 @@ fn cap_triangles(
     let cap_poly = bridge_holes(exterior.to_vec(), holes)?;
     let drawn = |i: usize| rounded(cap_poly[i], origin);
     // Corners that are nearly straight round to nothing; the walls close over them.
-    let cap_tris: Vec<[usize; 3]> = triangulate_ccw(&cap_poly)?
+    let whole = triangulate_ccw(&cap_poly)?;
+    let covered = whole.iter().map(|t| cross_2d(cap_poly[t[0]], cap_poly[t[1]], cap_poly[t[2]]) / 2.0).sum::<f64>();
+    if shared_area(whole.len(), |t| whole[t].map(|i| cap_poly[i]))? > covered * 1e-6 {
+        return Err("footprint covers the same ground twice".into());
+    }
+    let cap_tris: Vec<[usize; 3]> = whole
         .into_iter()
         .filter(|t| cross_2d(drawn(t[0]), drawn(t[1]), drawn(t[2])) > 0.0)
         .collect();
@@ -221,10 +227,6 @@ fn cap_triangles(
     let drawn_height = rounded([0.0, 0.0, z1], origin)[2] - rounded([0.0, 0.0, z0], origin)[2];
     if cap_tris.is_empty() || (drawn_height - (z1 - z0)).abs() > (z1 - z0) * 5e-2 {
         return Err(TOO_FAR.into());
-    }
-    let moved = movement(cap_poly.iter().copied(), origin);
-    if overlapping_faces(cap_tris.len(), |t| cap_tris[t].map(drawn), moved)?.is_some() {
-        return Err("footprint covers the same ground twice".into());
     }
     Ok((cap_poly, cap_tris))
 }

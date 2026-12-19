@@ -38,9 +38,14 @@ degrees. A surface is refused if:
 A detail whose outline is shorter than 0.001 % of its ring along each axis, such
 as a 0.1 mm bevel on a building, is invisible and may be lost. Height grids and
 seams pass the same overlap check on their emitted vertices, and one failure
-rejects the whole grid or seam. A seam that needs more than one origin to keep
-its joints closed is returned as several features: `height-grid-seam`,
-`height-grid-seam-2` and so on.
+rejects the whole grid or seam.
+
+A long seam is returned as several features with their own origins:
+`height-grid-seam`, `height-grid-seam-2` and so on. Iterate over all `features`;
+the first one is only the first part of the seam. The parts draw their common
+vertices at exactly the same position. To make that possible, seam vertices lie on
+a lattice of powers of two, at most 0.0003 % of the sample spacing sideways and
+0.07 mm in height away from the borders that the two grids draw.
 
 A refused surface does not count towards the output or metadata limits. Copied
 ids, types, part names, LoDs and diagnostics count towards the metadata limit. Materials, textures, implicit geometry and streaming CityJSONSeq are unsupported.

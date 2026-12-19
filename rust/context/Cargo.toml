@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Bounded shared context metadata decoding without IFC geometry runtime"
+# It compiles `plan_check.rs` of `ifc-lite-city-model` by path, which a package would not contain.
+publish = false
 
 [lib]
 crate-type = ["rlib", "cdylib"]

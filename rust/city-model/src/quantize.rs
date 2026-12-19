@@ -6,7 +6,7 @@
 //! feature-local vertices, shared by surfaces, height grids and grid seams.
 //! Every check is made on the vertices as they are emitted.
 
-use crate::plan_check::{first_overlap, rings_hold, TooLarge, P2};
+use crate::plan_check::{first_overlap, rings_hold, units, TooLarge, P2};
 use crate::CityError;
 use ifc_lite_geometry::math::v3::{add, dot, sub, tri_normal, V3};
 
@@ -22,19 +22,16 @@ const VERTICAL_TOLERANCE: f64 = 1e-3;
 /// movement. Nearly straight corners turn over by less than this.
 const OVERLAP_TOLERANCE: f64 = 4.0;
 
-/// The largest sideways and vertical movement of a shape's vertices by rounding.
+/// The largest movement of a shape's vertices by rounding, along each axis. The
+/// axes stay apart: one of them may round exactly, or have another unit.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Movement {
-    sideways: f64,
-    vertical: f64,
-}
+pub(crate) struct Movement([f64; 3]);
 impl Movement {
     pub(crate) fn include(&mut self, other: Self) {
-        self.sideways = self.sideways.max(other.sideways);
-        self.vertical = self.vertical.max(other.vertical);
+        self.0 = std::array::from_fn(|k| self.0[k].max(other.0[k]));
     }
-    pub(crate) fn largest(self) -> f64 {
-        self.sideways.max(self.vertical)
+    pub(crate) fn between(from: V3, to: V3) -> Self {
+        Self(sub(to, from).map(f64::abs))
     }
 }
 
@@ -49,12 +46,7 @@ pub(crate) fn localize(point: V3, frame: V3) -> Result<([f32; 3], Movement), Cit
     if local.iter().any(|v| !v.is_finite()) {
         return Err(invalid("feature span exceeds f32 coordinates".into()));
     }
-    let moved = sub(local.map(f64::from), exact);
-    let movement = Movement {
-        sideways: moved[0].hypot(moved[1]),
-        vertical: moved[2].abs(),
-    };
-    Ok((local, movement))
+    Ok((local, Movement::between(exact, local.map(f64::from))))
 }
 
 /// Where `point` is once a feature with this `frame` has been emitted.
@@ -78,11 +70,11 @@ pub(crate) fn check_surface(
     max_bytes: usize,
 ) -> Result<(), CityError> {
     let distorted = || invalid("f32 coordinate quantization distorted tessellated surface".into());
-    if moved.vertical > VERTICAL_TOLERANCE {
+    if moved.0[2] > VERTICAL_TOLERANCE {
         return Err(distorted());
     }
     let flat = |p: V3| [p[axes[0]], p[axes[1]]];
-    let unit: P2 = axes.map(|k| if k == 2 { moved.vertical } else { moved.sideways });
+    let moved: P2 = axes.map(|k| moved.0[k]);
     let source: Vec<Vec<P2>> = rings.iter().map(|r| r.iter().map(|&p| flat(sub(p, rings[0][0]))).collect()).collect();
     let mut rest = rounded;
     let after: Vec<Vec<P2>> = rings
@@ -93,16 +85,16 @@ pub(crate) fn check_surface(
             ring.iter().map(|&p| flat(p)).collect()
         })
         .collect();
-    if triangles.is_empty() || !rings_hold(&source, &after, unit, max_bytes).map_err(too_large)? {
+    if triangles.is_empty() || !rings_hold(&source, &after, moved, max_bytes).map_err(too_large)? {
         return Err(distorted());
     }
     // In units of the movement, because the two axes may have different units.
-    let scale = unit.map(|u| if u > 0.0 { 1.0 / u } else { 1.0 });
+    let unit = units(source.iter().flatten().copied(), moved);
     let corner = |i: usize| {
         let p = flat(rounded[i]);
-        [p[0] * scale[0], p[1] * scale[1]]
+        [p[0] / unit[0], p[1] / unit[1]]
     };
-    let tolerance = if unit[0] > 0.0 && unit[1] > 0.0 { OVERLAP_TOLERANCE } else { 0.0 };
+    let tolerance = if moved != [0.0; 2] { OVERLAP_TOLERANCE } else { 0.0 };
     match first_overlap(triangles.len(), |t| triangles[t].map(corner), tolerance, max_bytes) {
         Ok(None) => Ok(()),
         Ok(Some(_)) => Err(invalid("surface lies on top of itself".into())),
@@ -133,26 +125,40 @@ pub(crate) fn localize_upward(
     what: &str,
 ) -> Result<[[f32; 3]; 3], CityError> {
     let mut local = [[0.0f32; 3]; 3];
-    let mut moved = Movement::default();
     for (slot, point) in local.iter_mut().zip(points) {
-        let (rounded, shift) = localize(point, frame)?;
-        *slot = rounded;
-        moved.include(shift);
+        *slot = localize(point, frame)?.0;
     }
-    let [a, b, c] = local.map(|p| p.map(f64::from));
-    let rounded = tri_normal(a, b, c);
+    check_upward(points.map(|p| sub(p, frame)), local.map(|p| p.map(f64::from)), normal, what)?;
+    Ok(local)
+}
+
+/// Refuse an upward terrain triangle that is not `drawn` as it was.
+pub(crate) fn check_upward(points: [V3; 3], drawn: [V3; 3], normal: V3, what: &str) -> Result<(), CityError> {
+    let rounded = tri_normal(drawn[0], drawn[1], drawn[2]);
     if rounded.iter().any(|v| !v.is_finite()) || rounded[2] <= 0.0 || dot(rounded, normal) <= 0.0 {
         return Err(invalid(format!(
             "f32 coordinate quantization collapsed or inverted {what}"
         )));
     }
-    // In plan only: a difference in height must not make up for a thin triangle.
-    let length = |p: V3, q: V3| (q[0] - p[0]).hypot(q[1] - p[1]);
-    let longest = length(points[0], points[1]).max(length(points[1], points[2])).max(length(points[2], points[0]));
-    if moved.vertical > VERTICAL_TOLERANCE || normal[2].abs() < longest * moved.sideways * MIN_HEIGHT {
+    let mut moved = Movement::default();
+    for (from, to) in points.into_iter().zip(drawn) {
+        moved.include(Movement::between(from, to));
+    }
+    let [x, y, z] = moved.0;
+    if z > VERTICAL_TOLERANCE || ([x, y] != [0.0; 2] && narrowest(points, [x, y]) < MIN_HEIGHT) {
         return Err(invalid(format!(
             "f32 coordinate quantization distorted {what}"
         )));
     }
-    Ok(local)
+    Ok(())
+}
+
+/// The smallest height of a triangle in plan, in units of the movement. In plan
+/// only: a difference in height must not make up for a thin triangle.
+fn narrowest(points: [V3; 3], moved: P2) -> f64 {
+    let unit = units(points.map(|p| [p[0], p[1]]), moved);
+    let edge = |i: usize| [0, 1].map(|k| (points[(i + 1) % 3][k] - points[i][k]) / unit[k]);
+    let (u, v, w) = (edge(0), edge(1), edge(2));
+    let longest = [u, v, w].iter().map(|e| e[0].hypot(e[1])).fold(0.0, f64::max);
+    (u[0] * v[1] - u[1] * v[0]).abs() / longest
 }

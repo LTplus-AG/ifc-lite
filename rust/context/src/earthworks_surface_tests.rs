@@ -8,7 +8,7 @@
 use super::*;
 
 /// Terrain strips along y: `columns` are (x, z).
-fn strips(columns: &[(f64, f64)], y0: f64, y1: f64) -> TerrainMeshInput {
+pub(super) fn strips(columns: &[(f64, f64)], y0: f64, y1: f64) -> TerrainMeshInput {
     TerrainMeshInput {
         origin: [0.0; 3],
         positions: columns.iter().flat_map(|&(x, z)| [x, y0, z, x, y1, z]).collect(),
@@ -18,31 +18,31 @@ fn strips(columns: &[(f64, f64)], y0: f64, y1: f64) -> TerrainMeshInput {
     }
 }
 
-fn pad(id: &str, ring: &[[f64; 2]], z: f64, ratio: Option<f64>) -> GradingPadInput {
+pub(super) fn pad(id: &str, ring: &[[f64; 2]], z: f64, ratio: Option<f64>) -> GradingPadInput {
     let mut polygon_xy = ring.to_vec();
     polygon_xy.push(ring[0]);
     GradingPadInput { id: id.into(), polygon_xy, target_elevation_m: z, batter_slope_ratio: ratio }
 }
 
-fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> [[f64; 2]; 4] {
+pub(super) fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> [[f64; 2]; 4] {
     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 }
 
-fn solve(terrain: TerrainMeshInput, pads: Vec<GradingPadInput>) -> Result<EarthworksResult, String> {
+pub(super) fn solve(terrain: TerrainMeshInput, pads: Vec<GradingPadInput>) -> Result<EarthworksResult, String> {
     compute_earthworks(&EarthworksRequest { terrain, pads, include_graded_mesh: true, include_landxml: true })
 }
 
-fn faces(mesh: &GradedTerrainMesh) -> Vec<[[f64; 3]; 3]> {
+pub(super) fn faces(mesh: &GradedTerrainMesh) -> Vec<[[f64; 3]; 3]> {
     let at = |i: u32| std::array::from_fn(|k| mesh.origin[k] + f64::from(mesh.positions[i as usize * 3 + k]));
     mesh.indices.chunks_exact(3).map(|t| [at(t[0]), at(t[1]), at(t[2])]).collect()
 }
 
-fn plan_area(mesh: &GradedTerrainMesh) -> f64 {
+pub(super) fn plan_area(mesh: &GradedTerrainMesh) -> f64 {
     faces(mesh).iter().map(|t| tri_area_2d(t[0], t[1], t[2])).sum()
 }
 
 /// Height of the surface at a point inside exactly one face.
-fn height(mesh: &GradedTerrainMesh, p: [f64; 2]) -> f64 {
+pub(super) fn height(mesh: &GradedTerrainMesh, p: [f64; 2]) -> f64 {
     let found: Vec<f64> = faces(mesh)
         .iter()
         .filter_map(|t| {
@@ -138,9 +138,14 @@ fn batters_stop_at_other_pads() {
         pad("south", &rect(30.0, 40.0, 40.0, 50.0), 8.0, Some(1.0)),
         pad("north-east", &rect(40.0, 50.0, 50.0, 60.0), 10.0, None),
     ];
-    // The batter around the shared corner would have to end at the other pad.
-    let err = solve(flat(), pads).err().unwrap();
-    assert!(err.contains("runs into a grading pad"), "{err}");
+    // The batter goes round every corner but the one that the other pad takes.
+    let result = solve(flat(), pads).unwrap();
+    assert_eq!(result.pads[0].vertical_batter_length_m, 0.0);
+    let mesh = result.graded_mesh.unwrap();
+    assert!((plan_area(&mesh) - 10_000.0).abs() < 1e-2);
+    assert!((height(&mesh, [41.01, 49.02]) - 9.01).abs() < 1e-3, "east of the pit");
+    assert!((height(&mesh, [39.02, 51.01]) - 9.01).abs() < 1e-3, "north of the pit");
+    assert!((height(&mesh, [41.01, 51.02]) - 10.0).abs() < 1e-3, "the other pad");
 }
 
 /// Half of the faces of a 0.3 mm excavation were left out without a word.

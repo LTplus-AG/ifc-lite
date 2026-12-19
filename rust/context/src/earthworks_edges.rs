@@ -2,30 +2,21 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What happens along one pad edge: the ground below it, the neighbours beside
-//! it, and where a batter from it reaches the ground.
+//! What happens along one pad edge: the ground below it and the neighbours beside it.
 
-use crate::earthworks_mesh::{ParsedPad, Tri3};
-use crate::geom2d::{cross_2d, point_in_poly_xy};
-
-pub(crate) fn eval_tri_z(t: &Tri3, p: [f64; 2]) -> Option<f64> {
-    let (a, b, c) = ([t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]]);
-    let denom = cross_2d(a, b, c);
-    if denom.abs() < 1e-12 { return None; }
-    let w0 = cross_2d(b, c, p) / denom;
-    let w1 = cross_2d(c, a, p) / denom;
-    Some(w0 * t[0][2] + w1 * t[1][2] + (1.0 - w0 - w1) * t[2][2])
-}
+use crate::earthworks_ground::{eval_tri_z, Ground};
+use crate::earthworks_mesh::ParsedPad;
+use crate::geom2d::{bounds_2d, cross_2d, point_in_poly_xy};
 
 /// Clip segment `p0 -> p1` against CCW terrain triangles, returning sorted non-overlapping
 /// sub-segments `(t0, t1, z0, z1)` split at any exact `z == target_z` zero crossing.
-pub(crate) fn clip_edge_to_terrain(p0: [f64; 2], p1: [f64; 2], target_z: f64, terrain: &[Tri3]) -> Vec<(f64, f64, f64, f64)> {
+pub(crate) fn clip_edge_to_terrain(p0: [f64; 2], p1: [f64; 2], target_z: f64, ground: &Ground<'_>) -> Vec<(f64, f64, f64, f64)> {
     let d = [p1[0] - p0[0], p1[1] - p0[1]];
     let (seg_min_x, seg_max_x) = (p0[0].min(p1[0]), p0[0].max(p1[0]));
     let (seg_min_y, seg_max_y) = (p0[1].min(p1[1]), p0[1].max(p1[1]));
     let mut raw = Vec::<(f64, f64, f64, f64)>::new();
 
-    for t in terrain {
+    for t in ground.near(bounds_2d([p0, p1])) {
         if t[0][0].max(t[1][0]).max(t[2][0]) < seg_min_x - 1e-7
             || t[0][0].min(t[1][0]).min(t[2][0]) > seg_max_x + 1e-7
             || t[0][1].max(t[1][1]).max(t[2][1]) < seg_min_y - 1e-7
@@ -84,7 +75,7 @@ pub(crate) fn clip_edge_to_terrain(p0: [f64; 2], p1: [f64; 2], target_z: f64, te
 
 /// Whether segment `a -> b` runs through the inside of a closed ring. Running
 /// along its outline does not count.
-fn enters_poly_xy(a: [f64; 2], b: [f64; 2], ring: &[[f64; 2]]) -> bool {
+pub(crate) fn enters_poly_xy(a: [f64; 2], b: [f64; 2], ring: &[[f64; 2]]) -> bool {
     let d = [b[0] - a[0], b[1] - a[1]];
     let length = d[0].hypot(d[1]);
     if length < 1e-6 { return false; }
@@ -111,64 +102,18 @@ fn enters_poly_xy(a: [f64; 2], b: [f64; 2], ring: &[[f64; 2]]) -> bool {
     })
 }
 
-/// Where the batter from edge point `s` first meets the ground, at `1V : ratio H`
-/// along `out_n`, and how far out that is. `None` where that slope never meets the
-/// terrain, or only beyond another pad. The batter lies beside the line from `s`,
-/// towards `along` and, if `both_sides`, also the other way.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn batter_toe(
-    s: [f64; 2], z_at_s: f64, out_n: [f64; 2], ratio: f64, target_z: f64, pads: &[ParsedPad], terrain: &[Tri3],
-    along: [f64; 2], both_sides: bool,
-) -> Option<([f64; 3], f64)> {
-    // Positive below the ground for a cut, and above it for a fill.
-    let side = (z_at_s - target_z).signum();
-    let depth = |z: f64| side * (z - target_z);
-    if depth(z_at_s) * ratio < 1e-6 { return None; }
-    // The deepest ground limits how far out the batter can still be buried.
-    let reach = ratio * terrain.iter().flatten().map(|p| depth(p[2])).fold(0.0, f64::max) + 1.0;
-    let end = [s[0] + out_n[0] * reach, s[1] + out_n[1] * reach];
-    let mut reached = 0.0;
-    for (t0, t1, z0, z1) in clip_edge_to_terrain(s, end, target_z, terrain) {
-        // The batter would leave the terrain before it meets the ground.
-        if (t0 - reached) * reach > 1e-6 { return None; }
-        reached = t1;
-        // How far the batter still runs below the ground, linear on one triangle.
-        let (h0, h1) = (ratio * depth(z0) - t0 * reach, ratio * depth(z1) - t1 * reach);
-        if h1 > 0.0 { continue; }
-        let t = if h0 > 0.0 { t0 + (t1 - t0) * h0 / (h0 - h1) } else { t0 };
-        let width = t * reach;
-        let toe = [s[0] + out_n[0] * width, s[1] + out_n[1] * width];
-        // Beside the line, because a pad that starts right at it is in the way too.
-        let blocked = |side: f64| {
-            let aside = |p: [f64; 2]| [p[0] + along[0] * side * 1e-5, p[1] + along[1] * side * 1e-5];
-            pads.iter().any(|pad| enters_poly_xy(aside(s), aside(toe), &pad.closed_ccw))
-        };
-        if blocked(1.0) || (both_sides && blocked(-1.0)) { return None; }
-        return Some(([toe[0], toe[1], target_z + side * width / ratio], width));
-    }
-    None
-}
-
-pub(crate) struct EdgePartition {
-    pub exterior: Vec<(f64, f64)>,
-    pub shared: Vec<(f64, f64, f64)>,
-}
-
-/// Partition pad edge `p_a -> p_b` into exterior terrain-meeting sub-intervals and shared intervals
-/// abutting opposite edges of adjacent pads `(u0, u1, neighbor_target_z)`.
+/// The parts of pad edge `p_a -> p_b` that no neighbouring pad touches.
 pub(crate) fn partition_pad_edge(
     pad_idx: usize,
     p_a: [f64; 2],
     p_b: [f64; 2],
     pads: &[ParsedPad],
-) -> EdgePartition {
+) -> Vec<(f64, f64)> {
     let (dx, dy) = (p_b[0] - p_a[0], p_b[1] - p_a[1]);
     let len = dx.hypot(dy);
-    if len <= 1e-12 {
-        return EdgePartition { exterior: Vec::new(), shared: Vec::new() };
-    }
+    if len <= 1e-12 { return Vec::new(); }
     let (ux, uy) = (dx / len, dy / len);
-    let mut shared = Vec::<(f64, f64, f64)>::new();
+    let mut shared = Vec::<(f64, f64)>::new();
     for (j, other) in pads.iter().enumerate() {
         if j == pad_idx { continue; }
         for edge in other.closed_ccw.windows(2) {
@@ -182,16 +127,16 @@ pub(crate) fn partition_pad_edge(
             let tc = ((c[0] - p_a[0]) * ux + (c[1] - p_a[1]) * uy) / len;
             let td = ((d[0] - p_a[0]) * ux + (d[1] - p_a[1]) * uy) / len;
             let (u0, u1) = (tc.min(td).max(0.0), tc.max(td).min(1.0));
-            if u1 - u0 > 1e-9 { shared.push((u0, u1, other.target_z)); }
+            if u1 - u0 > 1e-9 { shared.push((u0, u1)); }
         }
     }
     shared.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
     let mut exterior = Vec::<(f64, f64)>::new();
     let mut cursor = 0.0f64;
-    for &(u0, u1, _) in &shared {
+    for (u0, u1) in shared {
         if u0 > cursor + 1e-9 { exterior.push((cursor, u0)); }
         cursor = cursor.max(u1);
     }
     if 1.0 > cursor + 1e-9 { exterior.push((cursor, 1.0)); }
-    EdgePartition { exterior, shared }
+    exterior
 }

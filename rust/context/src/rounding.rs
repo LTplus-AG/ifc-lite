@@ -5,14 +5,11 @@
 //! What massing and earthworks may lose when they are emitted as f32. All
 //! lengths here are metres.
 
-use crate::plan_check::{first_overlap, rings_hold};
+use crate::plan_check::rings_hold;
 
 /// Thinnest triangle whose loss to f32 rounding matters. Clipping and ear
 /// cutting leave thinner slivers, whose loss opens no visible gap.
 const MIN_TRIANGLE_HEIGHT: f64 = 1e-3;
-
-/// How far two faces may reach over each other: clipping noise, not a second surface.
-const MAX_FACE_OVERLAP: f64 = 1e-3;
 
 /// Scratch memory for one check.
 const MAX_CHECK_BYTES: usize = 256 * 1024 * 1024;
@@ -24,11 +21,11 @@ pub(crate) fn rounded<const N: usize>(p: [f64; N], origin: [f64; 3]) -> [f64; N]
     std::array::from_fn(|k| f64::from((p[k] - origin[k]) as f32))
 }
 
-/// Largest distance along one axis that rounding moves any of the points.
-pub(crate) fn movement<const N: usize>(points: impl IntoIterator<Item = [f64; N]>, origin: [f64; 3]) -> f64 {
-    points.into_iter().fold(0.0, |most, p| {
+/// The largest distance along each axis that rounding moves any of the points.
+pub(crate) fn movement<const N: usize>(points: impl IntoIterator<Item = [f64; N]>, origin: [f64; 3]) -> [f64; N] {
+    points.into_iter().fold([0.0; N], |most, p| {
         let drawn = rounded(p, origin);
-        (0..N).fold(most, |most, k| most.max((drawn[k] - (p[k] - origin[k])).abs()))
+        std::array::from_fn(|k| most[k].max((drawn[k] - (p[k] - origin[k])).abs()))
     })
 }
 
@@ -57,19 +54,9 @@ pub(crate) fn rings_survive(rings: &[&[[f64; 2]]], origin: [f64; 3]) -> Result<(
     let local: Vec<Vec<[f64; 2]>> =
         rings.iter().map(|r| r.iter().map(|p| [p[0] - origin[0], p[1] - origin[1]]).collect()).collect();
     let drawn: Vec<Vec<[f64; 2]>> = rings.iter().map(|r| r.iter().map(|&p| rounded(p, origin)).collect()).collect();
-    match rings_hold(&local, &drawn, [moved; 2], MAX_CHECK_BYTES) {
+    match rings_hold(&local, &drawn, moved, MAX_CHECK_BYTES) {
         Ok(true) => Ok(()),
         Ok(false) => Err(TOO_FAR.into()),
         Err(_) => Err("polygon is too complex to check".into()),
     }
-}
-
-/// The first two faces that cover the same ground, given how far rounding moved them.
-pub(crate) fn overlapping_faces(
-    count: usize,
-    face: impl Fn(usize) -> [[f64; 2]; 3],
-    moved: f64,
-) -> Result<Option<(usize, usize)>, String> {
-    first_overlap(count, face, MAX_FACE_OVERLAP + 4.0 * moved, MAX_CHECK_BYTES)
-        .map_err(|_| "surface is too complex to check for overlapping faces".into())
 }

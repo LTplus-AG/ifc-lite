@@ -13,9 +13,13 @@ pub mod terrain_clip;
 mod footprint;
 mod earthworks_batter;
 mod earthworks_edges;
+mod earthworks_ground;
 mod earthworks_mesh;
+mod earthworks_toe;
+mod earthworks_walls;
 pub(crate) mod geom2d;
 mod landxml_tin;
+mod overlap;
 // Shared as source: depending on the crate would pull in the IFC geometry runtime.
 #[allow(dead_code)]
 #[path = "../../city-model/src/plan_check.rs"]

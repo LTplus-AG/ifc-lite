@@ -8,15 +8,18 @@ use crate::earthworks::GradedTerrainMesh;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-/// Decimals to weld vertices at, from a clean millimetre to all that f32 holds.
-/// The next one is used only if the last would flatten a face.
-const WELD_DECIMALS: [usize; 4] = [3, 4, 5, 6];
+/// Decimals to weld vertices at, from a clean millimetre to all that f64 holds at
+/// national coordinates. The next one is used only if the last would change a face.
+const WELD_DECIMALS: [usize; 6] = [3, 4, 5, 6, 7, 8];
+
+/// Share of a face, seen from the front and from above, that writing may change.
+const MAX_CHANGE: f64 = 5e-2;
 
 /// Points, and the corners of each face as indices into them.
 type Welded = (Vec<[f64; 3]>, Vec<[usize; 3]>);
 
 /// The distinct vertices of a mesh at one welding distance, with the face corners
-/// that use them. `None` if a face would collapse or turn over.
+/// that use them. `None` if a face would not be written as it is.
 fn weld(mesh: &GradedTerrainMesh, decimals: usize) -> Option<Welded> {
     let scale = 10f64.powi(decimals as i32);
     let local: Vec<[f64; 3]> =
@@ -45,7 +48,10 @@ fn weld(mesh: &GradedTerrainMesh, decimals: usize) -> Option<Welded> {
         let corners = [f[0], f[1], f[2]].map(|i| i as usize);
         let face = corners.map(|i| remap[i]);
         let (was, is) = (normal(corners.map(|i| local[i])), normal(face.map(|i| written(points[i]))));
-        if was[0] * is[0] + was[1] * is[1] + was[2] * is[2] <= 0.0 {
+        let length = |n: [f64; 3]| n[0].hypot(n[1]).hypot(n[2]);
+        let changed = length(std::array::from_fn(|k| is[k] - was[k]));
+        // Also from above: a steep face has to keep the little ground it covers.
+        if changed > MAX_CHANGE * length(was) || (is[2] - was[2]).abs() > MAX_CHANGE * was[2].abs() || length(was) == 0.0 {
             return None;
         }
         faces.push(face);
@@ -59,7 +65,7 @@ pub(crate) fn encode_landxml_tin(mesh: &GradedTerrainMesh) -> Result<String, Str
     let (decimals, (points, faces)) = WELD_DECIMALS
         .iter()
         .find_map(|&d| weld(mesh, d).map(|welded| (d + 1, welded)))
-        .ok_or("LandXML cannot hold every face of the graded terrain: some are thinner than a micrometre")?;
+        .ok_or("LandXML cannot hold every face of the graded terrain: some are too thin to write down")?;
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\">\n\

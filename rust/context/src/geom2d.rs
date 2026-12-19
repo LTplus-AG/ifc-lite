@@ -245,6 +245,16 @@ pub(crate) fn split_half_plane_xy(
 /// Subtract one convex CCW polygon `clip` from a collection of 3D convex polygons in XY,
 /// returning only the non-overlapping outside remainder pieces with exact interpolated Z.
 pub(crate) fn subtract_convex_xy(polys: Vec<Vec<[f64; 3]>>, clip: &[[f64; 2]]) -> Vec<Vec<[f64; 3]>> {
+    // Corners on top of each other have no edge to cut along. Leaving that edge out
+    // would open the outline of a needle, and it would cut far beyond its end.
+    let mut outline: Vec<[f64; 2]> = Vec::with_capacity(clip.len());
+    let apart = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]) >= 1e-9;
+    for &p in clip {
+        if outline.last().is_none_or(|&last| apart(last, p)) { outline.push(p); }
+    }
+    while outline.len() > 1 && !apart(outline[outline.len() - 1], outline[0]) { outline.pop(); }
+    if outline.len() < 3 { return polys; }
+    let clip = &outline;
     let [min_x, min_y, max_x, max_y] = bounds_2d(clip.iter().copied());
     let mut next = Vec::with_capacity(polys.len());
     for poly in polys {
@@ -263,7 +273,6 @@ pub(crate) fn subtract_convex_xy(polys: Vec<Vec<[f64; 3]>>, clip: &[[f64; 2]]) -
         for edge in 0..clip.len() {
             let (a, b) = (clip[edge], clip[(edge + 1) % clip.len()]);
             // A repeated corner has no direction, so everything would lie on both sides of it.
-            if (b[0] - a[0]).hypot(b[1] - a[1]) < 1e-9 { continue; }
             let (in_part, out_part) = split_half_plane_xy(&inside, a, b);
             if out_part.len() >= 3 && poly_area_2d_3d(&out_part) > 1e-10 {
                 next.push(out_part);

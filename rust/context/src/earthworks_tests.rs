@@ -458,13 +458,15 @@ fn batter_toes_meet_the_ground_at_the_requested_slope() {
 #[test]
 fn one_resolved_toe_leaves_no_hole() {
     let pad = [[2.0, 0.0], [6.0, 2.0], [2.0, 6.0]];
-    let mesh = one_pad(strips(&[(0.0, 0.0), (10.0, 0.0)], 0.0, 10.0), &pad, 1.0, Some(1.0)).unwrap().graded_mesh.unwrap();
-    let closing = mesh.indices.chunks_exact(3).any(|t| {
-        let p: Vec<_> = t.iter().map(|&i| world_pt(&mesh, i)).collect();
-        let near = |q: [f64; 3]| p.iter().any(|p| p.iter().zip(q).all(|(a, b)| (a - b).abs() < 1e-3));
-        near([2.0, 0.0, 1.0]) && near([2.0, 0.0, 0.0]) && near([6.0 + 1.0 / 5f64.sqrt(), 2.0 - 2.0 / 5f64.sqrt(), 0.0])
-    });
-    assert!(closing);
+    let result = one_pad(strips(&[(0.0, 0.0), (10.0, 0.0)], 0.0, 10.0), &pad, 1.0, Some(1.0)).unwrap();
+    // From (2, 0) the slope would end 2 / sqrt(5) beyond the terrain. It does fit
+    // from the point that lies this far up, sqrt(5) times as far along the edge.
+    assert!((result.pads[0].vertical_batter_length_m - 2.0).abs() < 1e-6);
+    let mesh = result.graded_mesh.unwrap();
+    let area: f64 = mesh.indices.chunks_exact(3).map(|t| tri_area_2d(world_pt(&mesh, t[0]), world_pt(&mesh, t[1]), world_pt(&mesh, t[2]))).sum();
+    assert!((area - 100.0).abs() < 1e-3, "{area}");
+    let s = 2.0 / 5f64.sqrt();
+    assert!(has_vertex(&mesh, [2.0 + 2.0 * s, s, 1.0]) && has_vertex(&mesh, [2.0 + 2.5 * s, 0.0, 0.0]));
 }
 
 /// #14197: a 0.1 m pad 5 200 km from the origin lost its width in f32.

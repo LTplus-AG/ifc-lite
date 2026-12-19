@@ -180,6 +180,64 @@ fn the_seam_counts_its_own_buffers() {
         let limits = Limits { max_bytes, ..Limits::default() };
         seam(SeamSide::EastWest, lattice(&[0.0, 10.0], &[10.0, 0.0]), lattice(&[20.0, 30.0], &[10.0, 0.0]), &limits)
     };
+    // The message shows that the check comes before the borders are copied.
+    assert!(matches!(run(8 * 25), Err(CityError::Limit(message)) if message.contains("aggregate buffer")));
     assert!(matches!(run(8 * 25 + 100), Err(CityError::Limit(_))));
     assert!(run(10_000).unwrap().is_some());
+}
+
+/// Exact heights made the 100 mm slit in this wall count as touching.
+#[test]
+fn a_wall_keeps_its_slit_although_heights_are_exact() {
+    let wall = |x: f64| {
+        let outline = [[0.0, 0.0], [100.0, 0.0], [100.0, 10.0], [50.1, 10.0], [50.1, 2.0], [50.0, 2.0], [50.0, 10.0], [0.0, 10.0]];
+        // The first surface puts the origin at zero.
+        let mut vertices = vec![json!([0.0, 0.0, 0.0]), json!([1.0, 0.0, 0.0]), json!([0.0, 1.0, 0.0])];
+        vertices.extend(outline.map(|[along, z]| json!([x + along, 0.0, z])));
+        let source = json!({
+            "type": "CityJSON", "version": "2.0",
+            "transform": {"scale": [1.0, 1.0, 1.0], "translate": [0.0, 0.0, 0.0]},
+            "vertices": vertices,
+            "CityObjects": {"building": {"type": "Building", "geometry": [{"type": "MultiSurface", "lod": "2",
+                "boundaries": [[[0, 1, 2]], [[3, 4, 5, 6, 7, 8, 9, 10]]]}]}}
+        });
+        parse_cityjson(&serde_json::to_vec(&source).unwrap(), &ParseOptions::default()).unwrap()
+    };
+    assert!(wall(0.0).complete);
+    let far = wall(2_600_000.0);
+    assert!(!far.complete);
+    assert!(far.diagnostics.iter().any(|d| d.message.contains("quantization")), "{:?}", far.diagnostics);
+}
+
+/// Only its length rounds, by 30 mm in 1000 km. Its width is exact.
+#[test]
+fn rounding_along_a_rectangle_does_not_refuse_its_width() {
+    let x = 1_000_000.03;
+    let model = surface(json!([[0.0, 0.0, 0.0], [x, 0.0, 0.0], [x, 1.0, 0.0], [0.0, 1.0, 0.0]]), json!([[0, 1, 2, 3]]));
+    assert!(model.complete, "{:?}", model.diagnostics);
+    assert!(build_height_grid(&lattice(&[0.0, x], &[1.0, 0.0]), &Limits::default()).is_ok());
+}
+
+/// Two strips of one seam drew their common vertices 6 mm apart, and crossed.
+#[test]
+fn strips_of_one_seam_meet_exactly() {
+    let side = |first: f64| {
+        let positions = (0..530).flat_map(|r| {
+            let r = f64::from(r);
+            [first, first + 1.0].map(|j| [500_000.0 + 1000.0 * j, 5_000_000.0 + 1000.0 * r + 0.1 * j, 20.0])
+        });
+        grid(2, positions.collect())
+    };
+    let key = GridLatticeKey { crs: "a".into(), vertical_crs: "b".into(), source_kind: "c".into(), sampling: "d".into() };
+    let input = SeamBridgeInput {
+        side: SeamSide::EastWest, key_a: key.clone(), key_b: key, max_spacing_m: 1500.0, grid_a: side(0.0), grid_b: side(2.0),
+    };
+    let model = build_height_grid_seam(&input, &Limits::default()).unwrap().unwrap();
+    assert!(model.features.len() > 1);
+    // Every edge across the seam but the first and the last is drawn twice, and
+    // both ends are the same to the last bit.
+    let vertices: Vec<[u64; 3]> = drawn(&model).into_iter().map(|p| p.map(f64::to_bits)).collect();
+    let distinct: std::collections::HashSet<_> = vertices.iter().collect();
+    assert_eq!(vertices.len(), 529 * 6);
+    assert_eq!(distinct.len(), 2 * 530);
 }

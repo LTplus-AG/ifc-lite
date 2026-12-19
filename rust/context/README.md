@@ -44,18 +44,24 @@ returns cut and fill volumes, the graded surface and LandXML.
 
 - The graded surface covers the terrain exactly once. Terrain that covers the
   same ground twice, pads that leave it, and batters that run into another pad
-  are refused.
-- A batter ends where it first meets the ground along its slope. Where it never
-  does, the edge stands vertical and `vertical_batter_length_m` reports how much
-  of the outline that is. `batter_footprint_width_m` is the farthest real reach.
+  are refused. This also holds for requests that only ask for the volumes.
+- A batter ends where it first meets the ground along its slope. Its toe turns at
+  every terrain edge that it crosses. Where the slope never meets the ground, the
+  pad's edge stands vertical and `vertical_batter_length_m` reports how much of
+  the outline that is. `batter_footprint_width_m` is the farthest real reach.
 - Where two cuts meet, the lower batter wins; where two fills meet, the higher
   one. A cut batter that meets a fill batter is refused.
-- Positions are f32 relative to the request's origin. An origin too far away for
-  the geometry's detail is refused. Corners that are straight to within rounding
-  may be lost.
-- LandXML holds every face of the graded surface.
+- A vertical face closes every step between two neighbouring parts: around pads
+  without a batter, between terraces, and beside a batter that ends next to
+  another pad or where the toe jumps past a hump in the ground.
+- Positions are f32 relative to the request's origin. A request is refused if f32
+  would move a vertex by more than 5 mm sideways or 1 mm up or down, or change the
+  depth of a pad or the ground under its batters by more than 5 %.
+- Parts of the surface thinner than 0.01 mm are left out of both outputs.
+- LandXML holds every face of the graded mesh, with as many decimals (4 to 9) as
+  that needs.
 
-`src/plan_check.rs` of `ifc-lite-city-model` provides the ring and overlap checks.
+`src/plan_check.rs` of `ifc-lite-city-model` provides the ring checks and the spatial index.
 This crate compiles the same file, so that it stays free of the geometry crate.
 
 ## Finite corridor planning (P5, qualification still open)

@@ -9,6 +9,7 @@ mod citygml_geometry;
 mod citygml_lookup;
 mod height_grid;
 mod height_grid_seam;
+mod height_grid_strip;
 mod limits;
 mod parse;
 mod plan_check;

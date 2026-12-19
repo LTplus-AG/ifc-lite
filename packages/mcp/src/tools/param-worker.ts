@@ -69,6 +69,8 @@ export class ParamWorker {
   private worker: Worker | null = null;
   private last: Promise<void> = Promise.resolve();
   private calls = 0;
+  /** A call is using the thread, so a failure of the thread is that call's to report. */
+  private busy = false;
 
   constructor(private readonly modules: () => ParamModules = packageModules, private readonly limitMs = LIMIT_MS) {}
 
@@ -106,11 +108,12 @@ export class ParamWorker {
 
   private async run(name: string, args: string, ctx: Pick<ToolContext, 'signal' | 'log'>): Promise<ParamAnswer> {
     if (ctx.signal.aborted) throw cancelled();
-    const worker = this.worker ??= this.start(ctx.log);
+    const worker = this.worker ??= this.start();
     // Holds the process only while a call runs; an idle worker does not keep it alive.
     worker.ref();
     const { signal } = ctx;
     let settled: (() => void) | undefined;
+    this.busy = true;
     try {
       const reply = await new Promise<Reply>((resolve, reject) => {
         const onAbort = () => reject(cancelled());
@@ -130,11 +133,13 @@ export class ParamWorker {
         worker.postMessage({ name, args });
       });
       if ('error' in reply) throw new Error(reply.error);
+      this.busy = false;
       worker.unref();
       return reply;
     } catch (err) {
       // Whatever went wrong, the instance may be broken or still busy: the next call starts anew.
       this.worker = null;
+      this.busy = false;
       await worker.terminate();
       if (err instanceof ToolExecutionError) throw err;
       ctx.log.log('error', `${name}: evaluator restarted after a failure`, { error: describeThrown(err) });
@@ -147,12 +152,15 @@ export class ParamWorker {
     }
   }
 
-  private start(log: ToolContext['log']): Worker {
+  private start(): Worker {
     // No host preloads (--require, --import) and no environment: the evaluator reads neither.
     const worker = new Worker(PARAM_WORKER_SOURCE, { eval: true, workerData: this.modules(), execArgv: [], env: {}, name: 'ifcx-param' });
     // For the thread's whole life: an 'error' nobody listens to would end the server, and a
-    // thread that ends between calls must not be given the next one.
-    worker.on('error', (err) => log.log('warning', 'ifcx-param evaluator thread failed', { error: describeThrown(err) }));
+    // thread that ends between calls must not be given the next one. Every session shares the
+    // thread, so this goes to the process log (stderr), never to a session's client.
+    worker.on('error', (err) => {
+      if (!this.busy) console.warn(`[ifc-lite-mcp] ifcx-param evaluator thread failed between calls: ${describeThrown(err)}`);
+    });
     worker.on('exit', () => { if (this.worker === worker) this.worker = null; });
     return worker;
   }

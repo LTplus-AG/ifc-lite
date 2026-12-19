@@ -29,6 +29,7 @@ file('trap.wasm', TRAP);
 const modules: ParamModules = {
   evaluator: file('evaluator.mjs', 'export let trap; export const initSync = (b) => { trap = new WebAssembly.Instance(new WebAssembly.Module(b)).exports.trap; };'),
   tools: file('tools.mjs', `
+    import { parentPort } from 'node:worker_threads';
     const instance = Math.random();
     let calls = 0;
     export const createTools = (evaluator) => [
@@ -36,6 +37,7 @@ const modules: ParamModules = {
       { name: 'trap', call: () => evaluator.trap() },
       { name: 'leave', call: () => { setTimeout(() => process.exit(3), 20); return { ok: true }; } },
       { name: 'failLater', call: () => { setTimeout(() => { throw new Error('late'); }, 20); return { ok: true }; } },
+      { name: 'failDuring', call: () => { parentPort.postMessage = () => {}; setTimeout(() => { throw new Error('secret of B'); }, 0); } },
       { name: 'spin', call: () => { for (;;); } },
     ];`),
   wasm: join(dir, 'trap.wasm'),
@@ -124,16 +126,40 @@ describe('ParamWorker', () => {
   });
 
   it.each(['leave', 'failLater'])('starts a new thread when the idle one ended (%s)', async (how) => {
-    const logged: string[] = [];
-    const log = { log: (_level: string, message: string) => { logged.push(message); } };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     let starts = 0;
     // A short limit: a call given to the dead thread would time out.
     const worker = new ParamWorker(() => { starts += 1; return modules; }, 10_000);
-    await worker.call(how, {}, { ...ctx(), log });
+    await worker.call(how, {}, ctx());
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect((await worker.call('count', {}, ctx())).result.calls).toBe(1);
     expect(starts).toBe(2);
-    expect(logged).toEqual(how === 'failLater' ? ['ifcx-param evaluator thread failed'] : []);
+    expect(warn).toHaveBeenCalledTimes(how === 'failLater' ? 1 : 0);
+    warn.mockRestore();
+  }, 15_000);
+
+  it('logs a failure to the session whose call it was, or to the process between calls', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const session = () => {
+      const lines: string[] = [];
+      return { lines, ctx: { ...ctx(), log: { log: (_level: string, message: string, data?: Record<string, unknown>) => { lines.push(`${message} ${JSON.stringify(data)}`); } } } };
+    };
+    const [a, b] = [session(), session()];
+    const worker = new ParamWorker(() => modules);
+    // A starts the thread; B's call then breaks it.
+    await worker.call('count', {}, a.ctx);
+    await expect(worker.call('failDuring', {}, b.ctx)).rejects.toMatchObject({ code: 'INTERNAL_ERROR' });
+    expect(a.lines).toEqual([]);
+    expect(b.lines).toHaveLength(1);
+    expect(b.lines[0]).toContain('secret of B');
+    expect(warn).not.toHaveBeenCalled();
+    // A starts the next thread, which fails after B's call was answered.
+    await worker.call('count', {}, a.ctx);
+    await worker.call('failLater', {}, b.ctx);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1), 5_000);
+    expect(warn.mock.calls[0][0]).toContain('late');
+    expect([a.lines.length, b.lines.length]).toEqual([0, 1]);
+    warn.mockRestore();
   }, 15_000);
 
   it('reports progress every 10 s until the call ends', async () => {

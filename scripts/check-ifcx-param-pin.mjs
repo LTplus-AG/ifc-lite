@@ -14,8 +14,10 @@
  * a range, a tag or another version would let the MCP server, the viewer and
  * the Rust slice evaluate one definition differently.
  *
- * Fails closed: no exact crate pin, or no manifest naming the package, is an
- * error rather than a pass.
+ * Fails closed: no exact crate pin, no manifest naming the package, or a
+ * Cargo.toml that names the crate in a form this does not read, is an error
+ * rather than a pass. No TOML parser is a direct dependency here, so the forms
+ * read are the ones in `crateRequirements`.
  *
  * `--root <dir>` points the reads at another git tree, for the test.
  */
@@ -29,9 +31,67 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 const NAME = 'ifcx-param';
 const FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'overrides', 'resolutions'];
 
-/** The version requirements a Cargo.toml gives the crate; none for `workspace = true` or a Git source. */
-export function crateRequirements(cargoToml) {
-  return [...cargoToml.matchAll(/^ifcx-param\s*=\s*(?:"([^"]*)"|\{[^}\n]*?\bversion\s*=\s*"([^"]*)")/gm)].map((m) => m[1] ?? m[2]);
+/** Tables that cannot hold a dependency: the crate's name there is prose, a feature or a target. */
+const INERT = /^(package|workspace\.package|features|lib|bin|example|test|bench)$/;
+const DEPENDENCIES = /(^|\.)(dependencies|dev-dependencies|build-dependencies)$|^patch\./;
+const MENTION = /(?<![\w-])ifcx-param(?![\w-])/;
+
+/** `line` without its comment, or with everything kept when a quote does not close. */
+function uncommented(line) {
+  return /^((?:[^#"']|"(?:[^"\\]|\\.)*"|'[^']*')*)#/.exec(line)?.[1] ?? line;
+}
+
+/**
+ * The version requirements a Cargo.toml gives the crate; none for
+ * `workspace = true` or a Git source. Reads `ifcx-param = "..."`, a one-line
+ * `ifcx-param = { ... }`, `ifcx-param.version = "..."` and a table
+ * `[<dependencies>.ifcx-param]`, in normal, dev, build, target, workspace and
+ * patch tables. Throws on any other mention outside INERT tables, such as a
+ * renamed dependency or an inline table over several lines.
+ */
+export function crateRequirements(cargoToml, file = 'Cargo.toml') {
+  const found = [];
+  let table = '';
+  let own = false;
+  cargoToml.split(/\r?\n/).forEach((raw, i) => {
+    const line = uncommented(raw).trim();
+    const unread = () => new Error(`${file}:${i + 1}: cannot read how this names ${NAME}: ${line}`);
+    const header = /^\[\[?(.*?)\]?\]$/.exec(line);
+    // An array's last line, `["a"]`, is not a header; nor is one that names the crate in a string list.
+    if (header && !/^["']|,/.test(header[1].trim())) {
+      table = header[1].replace(/\s*\.\s*/g, '.').trim();
+      const parent = /^(.*)\.["']?ifcx-param["']?$/.exec(table)?.[1];
+      own = parent !== undefined && DEPENDENCIES.test(parent);
+      if (!own && MENTION.test(table)) throw unread();
+      return;
+    }
+    if (own) {
+      const version = /^["']?version["']?\s*=\s*(.*)$/.exec(line);
+      const value = version && /^(["'])([^"'\\]*)\1$/.exec(version[1]);
+      if (version && !value) throw unread();
+      if (value) found.push(value[2]);
+      // `package` here would make the table another crate under this name.
+      else if (/^["']?package["']?\s*=/.test(line)) throw unread();
+      return;
+    }
+    if (INERT.test(table) || !MENTION.test(line)) return;
+    const entry = DEPENDENCIES.test(table) && /^["']?ifcx-param["']?\s*(?:\.\s*["']?(\w+)["']?\s*)?=\s*(.*)$/.exec(line);
+    if (!entry) throw unread();
+    const [, key, value] = entry;
+    const text = /^(["'])([^"'\\]*)\1$/.exec(value)?.[2];
+    if (key) {
+      if (key === 'package' || (key === 'version' && text === undefined)) throw unread();
+      if (key === 'version') found.push(text);
+    } else if (text !== undefined) {
+      found.push(text);
+    } else {
+      if (!/^\{[^{}]*\}$/.test(value) || /[{,]\s*["']?package["']?\s*=/.test(value)) throw unread();
+      const version = /[{,]\s*["']?version["']?\s*=\s*(?:(["'])([^"'\\]*)\1)?/.exec(value);
+      if (version && version[2] === undefined) throw unread();
+      if (version) found.push(version[2]);
+    }
+  });
+  return found;
 }
 
 /** The exact version the root crate pin names. Throws when there is none. */
@@ -57,7 +117,7 @@ const tracked = (root, name) => execFileSync('git', ['ls-files', '-z', '--', nam
 export function check(root) {
   const read = (file) => readFileSync(join(root, file), 'utf8');
   const want = cratePin(read('Cargo.toml'));
-  const crates = tracked(root, 'Cargo.toml').flatMap((file) => crateRequirements(read(file)).map((spec) => ({ file, at: NAME, spec, expect: `=${want}` })));
+  const crates = tracked(root, 'Cargo.toml').flatMap((file) => crateRequirements(read(file), file).map((spec) => ({ file, at: NAME, spec, expect: `=${want}` })));
   const npm = tracked(root, 'package.json').flatMap((file) => specifiers(JSON.parse(read(file)))
     .map(({ field, key, spec }) => ({ file, at: `${field}["${key}"]`, spec, expect: want })));
   if (!npm.length) throw new Error(`no package.json names ${NAME}: remove this check with the last dependency`);

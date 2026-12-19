@@ -79,3 +79,47 @@ test('checks the pin of a separate cargo workspace, and leaves a Git patch or an
     assert.ok(r.stderr.startsWith(`tools/product-edit/Cargo.toml: ifcx-param is "${version}"`), r.stderr);
   }
 });
+
+const others = { 'package.json': dep('0.4.0') };
+
+test('reads every usual way to write the dependency', (t) => {
+  const forms = [
+    (v) => `[dependencies]\n  ifcx-param = "${v}" # why\n`,
+    (v) => `[dependencies.ifcx-param]\nversion = "${v}"\noptional = true\n`,
+    (v) => `  [ dev-dependencies . "ifcx-param" ]\n  version = '${v}'\n`,
+    (v) => `[target.'cfg(unix)'.dependencies.ifcx-param]\nfeatures = []\nversion = "${v}"\n`,
+    (v) => `[target.'cfg(target_arch = "wasm32")'.build-dependencies]\n"ifcx-param" = { features = ["x"], version = "${v}" }\n`,
+    (v) => `[dependencies]\nifcx-param.version = "${v}"\n`,
+  ];
+  for (const form of forms) {
+    const good = run(t, PIN, { ...others, 'a/Cargo.toml': form('=0.4.0') });
+    assert.equal(good.status, 0, form('') + good.stderr);
+    assert.match(good.stdout, /3 manifest entries/, form(''));
+    const bad = run(t, PIN, { ...others, 'a/Cargo.toml': form('=0.3.0') });
+    assert.equal(bad.status, 1, form(''));
+    assert.match(bad.stderr, /^a\/Cargo\.toml: ifcx-param is "=0\.3\.0"/, form(''));
+  }
+});
+
+test('fails on a mention it cannot read, and names the line', (t) => {
+  const forms = [
+    '[dependencies]\nevaluator = { package = "ifcx-param", version = "=0.3.0" }\n',
+    '[dependencies.evaluator]\npackage = "ifcx-param"\nversion = "=0.3.0"\n',
+    '[dependencies]\nifcx-param = {\n  version = "=0.3.0" }\n',
+    'dependencies.ifcx-param = "=0.3.0"\n',
+    '[workspace]\ndependencies = { ifcx-param = "=0.3.0" }\n',
+    '[dependencies.ifcx-param]\nversion = """=0.3.0"""\n',
+  ];
+  for (const form of forms) {
+    const r = run(t, PIN, { ...others, 'a/Cargo.toml': form });
+    assert.equal(r.status, 1, form);
+    assert.match(r.stderr, /a\/Cargo\.toml:\d+: cannot read how this names ifcx-param/, form);
+  }
+});
+
+test('ignores the name in a comment, a description, a feature or a longer name', (t) => {
+  const inert = '# ifcx-param\n[package]\ndescription = "ifcx-param kernel"\n[features]\nslice = [\n  "dep:ifcx-param",\n]\n[[bin]]\nname = "ifcx-param-slice"\n[dependencies]\nother = "1" # for ifcx-param\nifcx-param-kernel = "1"\nifcx-param.workspace = true\n';
+  const r = run(t, PIN, { ...others, 'a/Cargo.toml': inert });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /2 manifest entries/);
+});

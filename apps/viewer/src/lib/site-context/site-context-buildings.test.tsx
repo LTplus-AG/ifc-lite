@@ -107,14 +107,16 @@ test('the hidden subject is listed on the card and can be shown and hidden again
 test('worldwide context can hide a duplicate building without restoring other hidden buildings (#14163)', (t) => {
   const layer = buildingsLayer(1);
   const { geometryResult, dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0);
-  const anchor = fixtureModel('project', {
+  // Hiding clears the entity selection and renders model metadata.
+  const file = { loadedAt: Date.UTC(2026, 0, 1), fileSize: 0 };
+  const anchor = { ...file, ...fixtureModel('project', {
     idOffset: federationRegistry.registerModel('project', 1),
     entities: [{ expressId: 1, type: 'IfcBuilding' }],
-  });
+  }) };
   const maxExpressId = Math.max(...dataStore.entities.expressId);
   const buildings = {
     ...fixtureModel('context', { idOffset: federationRegistry.registerModel('context', maxExpressId) }),
-    geometryResult, ifcDataStore: dataStore, maxExpressId,
+    ...file, geometryResult, ifcDataStore: dataStore, maxExpressId,
   };
   t.after(() => {
     federationRegistry.unregisterModel(buildings.id);

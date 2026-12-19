@@ -101,6 +101,7 @@ pub(super) fn place_on_one_sheet(sampler: &Sampler, mut rings: Vec<Vec<UvPoint>>
         let mut anchor = match wound[..] {
             [] => None,
             [a, b] if turns[a].abs() == 1 && turns[b].abs() == 1 => {
+                start_clear_of_holes(&mut rings, a, b, turns[a], along_u, span)?;
                 let band = join_band(&rings[a], turns[a], &rings[b], turns[b], along_u, span)?;
                 let start = band[0].get(along_u);
                 rings.remove(b);
@@ -152,6 +153,37 @@ fn unwrap(ring: &mut [UvPoint], along_u: bool, span: f64) -> Option<i64> {
         return None;
     }
     Some(turns as i64)
+}
+
+/// Rotate the band's first ring `rings[a]` so the band starts (at the point
+/// [`join_band`] starts from) where no other ring spans the closed axis'
+/// parameter. The band's seam edges run the band's full height there, so a
+/// hole across them was placed half outside the band and the even-odd fill
+/// left it uncut (#14048). `None` when every point of the ring lies within
+/// some hole's span.
+fn start_clear_of_holes(rings: &mut [Vec<UvPoint>], a: usize, b: usize, turn_a: i64, along_u: bool, span: f64) -> Option<()> {
+    let holes: Vec<(f64, f64)> = (0..rings.len())
+        .filter(|&k| k != a && k != b)
+        .map(|k| {
+            let free = rings[k].iter().filter(|p| p.pole.is_none()).map(|p| p.get(along_u));
+            free.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)))
+        })
+        .collect();
+    // A start on a hole's edge only touches it, unless the hole spans a whole
+    // period, when the seam a period on runs through it.
+    let clear = |t: f64| holes.iter().all(|&(lo, hi)| {
+        let x = (t - lo).rem_euclid(span);
+        hi - lo < span && (x <= 0.0 || x >= hi - lo)
+    });
+    let ring = &mut rings[a];
+    let first = if turn_a < 0 { ring.len() - 1 } else { 0 };
+    if clear(ring[first].get(along_u)) {
+        return Some(());
+    }
+    let k = (0..ring.len()).find(|&k| clear(ring[k].get(along_u)))?;
+    let mid = if turn_a < 0 { (k + 1) % ring.len() } else { k };
+    ring.rotate_left(mid);
+    unwrap(ring, along_u, span).map(|_| ())
 }
 
 /// The band between two rings each wound once round the closed axis, as one

@@ -148,9 +148,9 @@ const hostile = (n: number): string => `-${'9'.repeat(n)}X`;
  *
  * Budget, rungs and retry policy come from @ifc-lite/timing-ladder. A twin
  * suite in @ifc-lite/encoding used to carry a line-for-line copy of them
- * (#3224); that suite was deleted in #12921. It refuses -- loudly -- any
- * decision that ACCEPTS the hostile fixture, so the early-ACCEPT path -- the
- * one that would make a reading meaningless -- cannot pass silently.
+ * (#3224); that suite was deleted in #12921. The ladder refuses -- loudly --
+ * any decision that ACCEPTS the hostile fixture, so the early-ACCEPT path --
+ * the one that would make a reading meaningless -- cannot pass silently.
  */
 const firstBlownRung = (decide: (v: string) => boolean): number | null =>
   ladderFirstBlownRung(decide, { hostile });
@@ -200,10 +200,11 @@ describe('deciding it is linear, not backtracking (#3113)', () => {
    * PRs.
    *
    * The ladder itself -- budget, rungs, retry policy and the CPU-clock reading
-   * -- lives in @ifc-lite/timing-ladder. A twin suite in @ifc-lite/encoding
-   * used to carry a line-for-line copy of it (#3224) until #12921 deleted it.
-   * Its own tests pin that it still blows a rung on a quadratic decision, still
-   * refuses a decision that accepts the fixture, and still reads the CPU clock.
+   * -- lives in @ifc-lite/timing-ladder, which replaced a line-for-line copy in
+   * a twin @ifc-lite/encoding suite (#3224); that suite was deleted in #12921.
+   * The ladder's own tests pin that it still blows a rung on a quadratic
+   * decision, still refuses a decision that accepts the fixture, and still
+   * reads the CPU clock.
    *
    * The bound the old test used is not carried over and not raised; the
    * quantity it bounded is simply not measured any more.

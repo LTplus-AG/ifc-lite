@@ -79,6 +79,7 @@ import { startBlankModel } from '@/hooks/startBlankModel';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 import { type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveGeoreference, hasDeclaredCrs, offersCesium } from '@/lib/geo/effective-georef';
+import { placementDraftConversion } from '@/lib/geo/placement-rotation';
 import { usePlacementProjectionKind } from '@/lib/geo/use-placement-projection-kind';
 import { markLoadIntent } from '@/lib/load-intent';
 import { isFeatureEnabled } from '@/lib/features';
@@ -202,8 +203,7 @@ function ViewportContainerLive() {
     return collected;
   }, [storeModels, geometryResult, modelIdToIndex, typeVisibility, structuralViewMode, retypedClasses]);
 
-  // Keep the placement panel context available regardless of map/solar toggles.
-  // The Cesium overlay and solar study also consume this effective georeference.
+  // Placement, Cesium and solar share the effective georeference regardless of toggles.
   const sourceGeoref = useMemo(() => {
     // Check federated models, preferring the user-pinned anchor when present.
     // Matches findReferenceGeorefModel() in useIfcFederation so the Cesium bridge
@@ -288,7 +288,7 @@ function ViewportContainerLive() {
     const preview = projectionKind === 'projected'
       && cesiumPlacementDraftModelId === sourceGeoref.sourceModelId ? cesiumPlacementDraft : null;
     return { ...sourceGeoref, baseMapConversion: sourceGeoref.mapConversion,
-      mapConversion: preview ? { ...sourceGeoref.mapConversion, ...preview } : sourceGeoref.mapConversion };
+      mapConversion: preview ? placementDraftConversion(sourceGeoref.mapConversion, preview) : sourceGeoref.mapConversion };
   }, [sourceGeoref, projectionKind, cesiumPlacementDraft, cesiumPlacementDraftModelId]);
 
   // Solar study environment + sweep run inside SolarStudyHost once solarEnabled turns on.
@@ -648,6 +648,8 @@ function ViewportContainerLive() {
           coordinateInfo={georef.coordinateInfo}
           lengthUnitScale={georef.lengthUnitScale}
           storeyElevations={georef.storeyElevations}
+          typeHidden={typeHidden}
+          computedIsolatedIds={computedIsolatedIds}
         />
       )}
       {(!showEmptyState || (prewarmViewport && !prewarmFailed && !activeRendererFailed)) && (

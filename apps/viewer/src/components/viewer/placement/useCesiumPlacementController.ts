@@ -24,7 +24,9 @@ import { getMapUnitScale, metersToMapUnits } from '@/lib/geo/cesium-placement';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { useViewerStore, type CesiumPlacementDraft } from '@/store';
 import { canMutate } from '@/store/mutation-permission';
-import { axisAngleDegrees, axisFromAngleDegrees, normalizeDegrees, round2 } from './cesium-placement-math';
+import type { Vec3 } from '@ifc-lite/geometry';
+import { placementDraftConversion, placementPivotWorld, rotatePlacementAboutPivot } from '@/lib/geo/placement-rotation';
+import { axisAngleDegrees, normalizeDegrees, round2 } from './cesium-placement-math';
 
 export interface CesiumPlacementControllerProps {
   modelId: string;
@@ -96,7 +98,7 @@ export function useCesiumPlacementController({
   // preview and the drag math must evaluate the map-absolute guard (#2526)
   // against the SAME anchor, `{ session baseline, ...current draft }`.
   const guardConversion: MapConversion = useMemo(
-    () => ({ ...baseMapConversion, ...activeDraft }),
+    () => placementDraftConversion(baseMapConversion, activeDraft),
     [baseMapConversion, activeDraft],
   );
 
@@ -106,8 +108,9 @@ export function useCesiumPlacementController({
   );
 
   const updateDraft = useCallback((values: Partial<CesiumPlacementDraft>) => {
-    if (canEdit) updateStoredDraft(values);
-  }, [canEdit, updateStoredDraft]);
+    const current = useViewerStore.getState();
+    if (canEdit && current.cesiumPlacementEditMode && current.cesiumPlacementDraftModelId === modelId) updateStoredDraft(values);
+  }, [canEdit, modelId, updateStoredDraft]);
 
   const handleReset = useCallback(() => {
     if (canEdit) beginDraft(modelId, baseMapConversion);
@@ -140,9 +143,18 @@ export function useCesiumPlacementController({
     updateDraft({ orthogonalHeight: round2(activeDraft.orthogonalHeight + heightDelta) });
   }, [activeDraft.orthogonalHeight, updateDraft]);
 
-  const nudgeRotation = useCallback((angleDelta: number) => {
-    updateDraft(axisFromAngleDegrees(activeAngle + angleDelta));
-  }, [activeAngle, updateDraft]);
+  const rotationPivotWorld = useMemo(
+    () => placementPivotWorld(activeDraft.rotationPivot, coordinateInfo),
+    [activeDraft.rotationPivot, coordinateInfo],
+  );
+  const setRotationAngle = useCallback((angle: number, start: MapConversion = guardConversion, pivot: Vec3 = rotationPivotWorld) => {
+    const changes = rotatePlacementAboutPivot(start, angle, pivot, projectedCRS, lengthUnitScale, coordinateInfo);
+    if (!changes) return false;
+    updateDraft(changes);
+    return true;
+  }, [coordinateInfo, guardConversion, lengthUnitScale, projectedCRS, rotationPivotWorld, updateDraft]);
+
+  const nudgeRotation = (angleDelta: number) => setRotationAngle(activeAngle + angleDelta);
 
   const handleClose = useCallback(() => {
     setEditMode(false);
@@ -159,7 +171,7 @@ export function useCesiumPlacementController({
     mapUnitScale, mapUnitSuffix, activeAngle, deltaE, deltaN, deltaH, deltaAngle,
     dirty, nudgeStep, guardConversion, mapAbsoluteActive,
     handleReset, handleApply, handleClose, beginEditing,
-    nudge, nudgeHeight, nudgeRotation,
+    nudge, nudgeHeight, nudgeRotation, setRotationAngle, rotationPivotWorld,
   };
 }
 

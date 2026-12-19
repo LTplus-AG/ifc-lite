@@ -34,6 +34,13 @@ use wasm_bindgen::prelude::*;
 /// coarser, length-proportional step instead of emitting millions of points.
 const SAMPLE_STEP_FILE_UNITS: f64 = 1.0;
 const MAX_SAMPLES: usize = 5_000;
+/// Segment budget shared by every alignment in one file (#14048). The
+/// per-alignment cap alone let a file multiply it: alignments that reference
+/// one long axis curve cost one short line each but emitted `MAX_SAMPLES`
+/// segments apiece. Each alignment gets an equal share, at most `MAX_SAMPLES`
+/// and at least one segment, so files under 200 full-length alignments sample
+/// exactly as before and larger ones are drawn coarser instead of dropped.
+const MAX_TOTAL_SEGMENTS: usize = 1_000_000;
 
 #[wasm_bindgen]
 impl IfcAPI {
@@ -90,7 +97,7 @@ pub(crate) fn extract_alignment_line_vertices(
         .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
         .rtc_offset();
 
-    let mut out: Vec<f32> = Vec::new();
+    let mut alignments = Vec::new();
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
         if !ifc_lite_core::keyword_eq(type_name, "IFCALIGNMENT") {
@@ -112,7 +119,13 @@ pub(crate) fn extract_alignment_line_vertices(
         let Ok(placement) = router.resolve_scaled_placement(&entity, &mut decoder) else {
             continue;
         };
-        append_alignment_segments(&alignment, unit_scale, &placement, rtc, &mut out);
+        alignments.push((alignment, placement));
+    }
+
+    let max_segments = (MAX_TOTAL_SEGMENTS / alignments.len().max(1)).clamp(1, MAX_SAMPLES);
+    let mut out: Vec<f32> = Vec::new();
+    for (alignment, placement) in &alignments {
+        append_alignment_segments(alignment, unit_scale, placement, rtc, max_segments, &mut out);
     }
     out
 }
@@ -124,6 +137,7 @@ fn append_alignment_segments(
     unit_scale: f64,
     placement: &[f64; 16],
     rtc: (f64, f64, f64),
+    max_segments: usize,
     out: &mut Vec<f32>,
 ) {
     let length = alignment.horizontal_length();
@@ -132,8 +146,8 @@ fn append_alignment_segments(
     }
 
     let raw_count = ((length / SAMPLE_STEP_FILE_UNITS).ceil() as usize).max(1);
-    let (step, count) = if raw_count > MAX_SAMPLES {
-        (length / MAX_SAMPLES as f64, MAX_SAMPLES + 1)
+    let (step, count) = if raw_count > max_segments {
+        (length / max_segments as f64, max_segments + 1)
     } else {
         (SAMPLE_STEP_FILE_UNITS, raw_count + 1)
     };
@@ -155,9 +169,13 @@ fn append_alignment_segments(
         pts.push([mx as f32, mz as f32, -my as f32 + 0.0]);
     }
 
-    // Emit as a line-list: each adjacent pair is one segment.
+    // Emit as a line-list: each adjacent pair is one segment. A sample outside
+    // f32 range drops the segments it would end rather than the point alone,
+    // so its neighbours are never joined across the gap (#14048).
     for w in pts.windows(2) {
-        out.extend_from_slice(&w[0]);
-        out.extend_from_slice(&w[1]);
+        if w.iter().flatten().all(|c| c.is_finite()) {
+            out.extend_from_slice(&w[0]);
+            out.extend_from_slice(&w[1]);
+        }
     }
 }

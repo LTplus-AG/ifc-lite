@@ -159,8 +159,8 @@ fn unwrap(ring: &mut [UvPoint], along_u: bool, span: f64) -> Option<i64> {
 /// [`join_band`] starts from) where no other ring spans the closed axis'
 /// parameter. The band's seam edges run the band's full height there, so a
 /// hole across them was placed half outside the band and the even-odd fill
-/// left it uncut (#14048). `None` when every point of the ring lies within
-/// or on the edge of some hole's span.
+/// left it uncut (#14048). If every vertex is blocked, split an edge in a
+/// clear interval. A fully covered period still has no legal seam (#14284).
 fn start_clear_of_holes(rings: &mut [Vec<UvPoint>], a: usize, b: usize, turn_a: i64, along_u: bool, span: f64) -> Option<()> {
     let holes: Vec<(f64, f64)> = (0..rings.len())
         .filter(|&k| k != a && k != b)
@@ -182,10 +182,75 @@ fn start_clear_of_holes(rings: &mut [Vec<UvPoint>], a: usize, b: usize, turn_a: 
     if clear(ring[first].get(along_u)) {
         return Some(());
     }
-    let k = (0..ring.len()).find(|&k| clear(ring[k].get(along_u)))?;
+    let k = match ring.iter().position(|p| clear(p.get(along_u))) {
+        Some(k) => k,
+        None => {
+            let s = widest_gap(&holes, span)?;
+            let (i, cross) = crossing(ring, turn_a, along_u, span, s)?;
+            if !clear(cross.get(along_u)) {
+                return None;
+            }
+            ring.insert(i + 1, cross);
+            i + 1
+        }
+    };
     let mid = if turn_a < 0 { (k + 1) % ring.len() } else { k };
     ring.rotate_left(mid);
     unwrap(ring, along_u, span).map(|_| ())
+}
+
+/// Sort the closed spans on one turn. The last interval of the preceding
+/// turn can cover the origin. Starting at its furthest end also measures
+/// a gap across the origin as a single interval.
+fn widest_gap(holes: &[(f64, f64)], span: f64) -> Option<f64> {
+    let mut intervals = Vec::with_capacity(holes.len());
+    for &(lo, hi) in holes {
+        let width = hi - lo;
+        if !(0.0..span).contains(&width) {
+            return None;
+        }
+        let start = lo.rem_euclid(span);
+        intervals.push((start, start + width));
+    }
+    intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut end = intervals.iter().map(|p| p.1).reduce(f64::max)? - span;
+    let mut widest = 0.;
+    let mut seam = None;
+    for (lo, hi) in intervals {
+        if lo - end > widest {
+            widest = lo - end;
+            seam = Some(end.midpoint(lo));
+        }
+        end = end.max(hi);
+    }
+    seam
+}
+
+/// Include the closing edge by repeating the first point one turn on.
+fn point_at(ring: &[UvPoint], turn: i64, along_u: bool, span: f64, k: usize) -> UvPoint {
+    let mut p = ring[k % ring.len()];
+    p.set(along_u, p.get(along_u) + (k / ring.len()) as f64 * turn as f64 * span);
+    p
+}
+
+/// Interpolate on the authored polyline, including its 3D chord.
+fn crossing(ring: &[UvPoint], turn: i64, along_u: bool, span: f64, s: f64) -> Option<(usize, UvPoint)> {
+    let m = ring.len();
+    let at = |k| point_at(ring, turn, along_u, span, k);
+    let (i, c) = (0..m).find_map(|i| {
+        let (t0, t1) = (at(i).get(along_u), at(i + 1).get(along_u));
+        let n = ((t0.min(t1) - s) / span).ceil();
+        let c = s + n * span;
+        (c <= t0.max(t1)).then_some((i, c))
+    })?;
+    let (p0, p1) = (at(i), at(i + 1));
+    let (t0, t1) = (p0.get(along_u), p1.get(along_u));
+    let lambda = if t1 != t0 { (c - t0) / (t1 - t0) } else { 0.0 };
+    let mut cross = p0;
+    cross.set(along_u, c);
+    cross.set(!along_u, p0.get(!along_u) + (p1.get(!along_u) - p0.get(!along_u)) * lambda);
+    cross.xyz = p0.xyz + (p1.xyz - p0.xyz) * lambda;
+    Some((i, cross))
 }
 
 /// The band between two rings each wound once round the closed axis, as one
@@ -203,27 +268,10 @@ fn join_band(a: &[UvPoint], turn_a: i64, b: &[UvPoint], turn_b: i64, along_u: bo
     seam_end.set(along_u, s + span);
     seam_end.seam = true;
     a.push(seam_end);
-    // `b` closed by its first point a period on, and the edge that crosses
-    // the parameter `s` (modulo the period).
+    let (i, cross) = crossing(b, turn_b, along_u, span, s)?;
+    let c = cross.get(along_u);
     let m = b.len();
-    let at = |k: usize| {
-        let mut p = b[k % m];
-        p.set(along_u, p.get(along_u) + (k / m) as f64 * turn_b as f64 * span);
-        p
-    };
-    let (i, c) = (0..m).find_map(|i| {
-        let (t0, t1) = (at(i).get(along_u), at(i + 1).get(along_u));
-        let n = ((t0.min(t1) - s) / span).ceil();
-        let c = s + n * span;
-        (c <= t0.max(t1)).then_some((i, c))
-    })?;
-    let (p0, p1) = (at(i), at(i + 1));
-    let (t0, t1) = (p0.get(along_u), p1.get(along_u));
-    let lambda = if t1 != t0 { (c - t0) / (t1 - t0) } else { 0.0 };
-    let mut cross = p0;
-    cross.set(along_u, c);
-    cross.set(!along_u, p0.get(!along_u) + (p1.get(!along_u) - p0.get(!along_u)) * lambda);
-    cross.xyz = p0.xyz + (p1.xyz - p0.xyz) * lambda;
+    let at = |k| point_at(b, turn_b, along_u, span, k);
     // From the crossing round `b` and back to it, then moved so it starts at
     // `s` and runs from `s + span` down to `s`.
     let mut back: Vec<UvPoint> = std::iter::once(cross).chain((i + 1..=i + m).map(at)).collect();

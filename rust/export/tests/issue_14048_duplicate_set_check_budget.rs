@@ -81,6 +81,7 @@ fn issue_14048_a_set_list_on_many_patched_objects_is_checked_within_a_work_budge
     // 1001 walls × 1001 sets is past the 1,000,000-pair budget: one finding
     // on the relationship instead of a million pairs and findings.
     let past = duplicate_set_findings(1001, 1001);
+    assert!(past.len() <= 1, "{} findings, the first {:?}", past.len(), past.first());
     assert_eq!(
         past,
         [(

@@ -29,17 +29,19 @@ impl<'a> SetKinds<'a> {
     /// whose head does not read in that prefix (a long comment, say), stays in
     /// and is visited, and charged, like a quantity set.
     pub(super) fn may_be_quantity_set(&mut self, id: u32) -> bool {
+        if let Some(&known) = self.known.get(&id) {
+            return known;
+        }
         // A missing record is not cached: the index answers it as cheaply.
         let Some(&(start, end)) = self.index.get(&id) else { return true };
-        let content = self.content;
-        *self.known.entry(id).or_insert_with(|| {
-            #[cfg(test)]
-            super::tests::KEYWORD_PEEKS.with(|peeks| peeks.set(peeks.get() + 1));
-            content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
-                .and_then(ifc_lite_core::parser::StepRecord::parse)
-                .and_then(|record| record.keyword())
-                .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"))
-        })
+        #[cfg(test)]
+        super::tests::KEYWORD_PEEKS.with(|peeks| peeks.set(peeks.get() + 1));
+        let may_be = self.content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
+            .and_then(ifc_lite_core::parser::StepRecord::parse)
+            .and_then(|record| record.keyword())
+            .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"));
+        self.known.insert(id, may_be);
+        may_be
     }
 }
 

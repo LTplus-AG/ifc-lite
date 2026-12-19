@@ -45,7 +45,9 @@ function candidateFace(face: Surface, spend: Spend) {
         for (let x = Math.max(0, Math.floor(box.left / dx)); x < Math.min(face.nx, Math.ceil(box.right / dx)); x++) {
           spend();
           const overlapX = Math.min(box.right, (x + 1) * dx) - Math.max(box.left, x * dx);
-          if (overlapX <= 0 || overlapY <= 0) continue;
+          // A panel edge computed by addition can round past a cell boundary.
+          if (overlapX <= 8 * Number.EPSILON * Math.abs(box.right)
+            || overlapY <= 8 * Number.EPSILON * Math.abs(box.top)) continue;
           const value = ac[y * face.nx + x];
           if (!Number.isFinite(value) || value < 0) return undefined;
           // The footprint is wholly inside the face, including in clipped boundary cells.

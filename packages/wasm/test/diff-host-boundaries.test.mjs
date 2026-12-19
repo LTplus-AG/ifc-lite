@@ -70,6 +70,14 @@ test('normalization and transport can enumerate inside one another (#14315)', as
   assert.throws(() => wasm.diffNormalizeValue(outer), error => error === sentinel);
   assert.equal(wasm.diffNormalizeValue(outer), '{"b":1,"y":[2]}');
   assert.equal(calls, 2);
+
+  const reads = [];
+  const obj = {};
+  for (const k of ['\ue000', '\udc00', '\u{10000}', '\ud800', 'a']) {
+    Object.defineProperty(obj, k, { enumerable: true, get() { reads.push(k); return 1; } });
+  }
+  assert.equal(wasm.diffNormalizeValue(obj), '{"a":1,"\\ud800":1,"\u{10000}":1,"\\udc00":1,"\ue000":1}');
+  assert.deepEqual(reads, ['a', '\ud800', '\u{10000}', '\udc00', '\ue000']);
 });
 
 test('lineage conflicts visit every base before any head and report each repeated key once (#14315)', async context => {

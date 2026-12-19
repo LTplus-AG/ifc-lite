@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Rust canonicalization with the original live host observations/exceptions.
-use crate::diff_transport::{host_string, is_array, object_keys, string};
+#[path = "diff_normalize_keys.rs"]
+mod keys;
+use crate::diff_transport::{host_string, is_array, string};
 use ifc_lite_diff::JsString;
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
@@ -55,13 +57,7 @@ fn append(result: &mut Vec<u16>, value: JsValue) -> Result<(), JsValue> {
 fn enter_node(value: JsValue) -> Result<JsValue, JsValue> {
     if value.is_null() || !value.is_object() { return atom_json(&value); }
     if is_array(&value)? { return Ok(JsValue::NULL); }
-    let mut keys: Vec<_> = object_keys(&value)?.iter().map(|key| {
-        string(&key).map(|units| (units, key))
-    }).collect::<Result<_, _>>()?;
-    keys.sort_by(|a, b| a.0.units().cmp(b.0.units()));
-    let sorted = Array::new();
-    for (_, key) in keys { sorted.push(&key); }
-    Ok(sorted.into())
+    Ok(keys::sorted_host_keys(&value)?.into())
 }
 fn finish_array(body: JsValue) -> Result<JsValue, JsValue> {
     Ok(host_string(&JsString::surround("[", &string(&body)?, "]")))

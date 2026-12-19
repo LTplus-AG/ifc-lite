@@ -1330,6 +1330,12 @@ jobs:
             pnpm test:diff-decode-leaks
           fi
 
+      # The same contracts run in `pnpm test:wasm-contract`, but the fast PR
+      # lane skips the shard that runs it, so a kernel or ifcx-param change
+      # reached the merge queue before a stale contract failed (#14214).
+      - name: Parametric slice contracts (actual WASM, no skips)
+        run: node scripts/test-ifcx-param-slice-contract.mjs
+
       - name: Verify Rust fingerprint vectors against TypeScript
         run: |
           node scripts/diff-parity-vectors.mjs --check
@@ -3913,6 +3919,15 @@ jobs:
         run: |
           cargo test -p ifc-lite-wasm --lib --features retained-browser retained_browser
           cargo clippy -p ifc-lite-wasm --features retained-browser --all-targets -- -D warnings
+
+      # `ifcx-param-slice` is off by default too: only scripts/build-wasm.sh
+      # compiles it, for the separate pkg-ifcx-param payload. The integration
+      # test includes the source file, so its unit tests run here as well; the
+      # name makes a rename or removal fail the step (#14214).
+      - name: Rust tests and Clippy (ifc-lite-wasm ifcx-param-slice feature)
+        run: |
+          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice
+          cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings
 
       # rust/python is excluded from the workspace (its own lockfile), so
       # `cargo test --workspace` never runs its unit tests (finite_json, rebar

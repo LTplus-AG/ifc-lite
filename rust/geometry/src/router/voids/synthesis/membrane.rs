@@ -8,6 +8,7 @@
 
 use super::super::{GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;
+use geom::{edge_probes, lateral_inset, project, samples, tri_geometry, CapTri};
 use crate::union_find::UnionFind;
 use crate::{Mesh, Vector3};
 use rustc_hash::FxHashMap;
@@ -32,19 +33,21 @@ impl GeometryRouter {
     /// openings (no interior back-to-back cap plane exists).
     ///
     /// A cap triangle goes only when it is COVERED: it repeats an
-    /// opposite-facing triangle (to [`KEY_CELLS`]), or every sample across it (corners
-    /// included, inset by [`lateral_inset`]) lies on an opposite-facing cap
-    /// triangle of the same plane, and no opposite cap reaches past its edges
-    /// where its own facing does not. Covering links caps into regions, and a
-    /// region goes only when all of it is covered and both facings give up the
-    /// same area (see [`membrane_tris`]). Comparing lateral footprints is not enough.
+    /// opposite-facing triangle (to `KEY_CELLS`), or every sample across it
+    /// (corners included, inset by `lateral_inset`) lies on an opposite-facing
+    /// cap triangle of the same plane. Covering links caps into regions, and a
+    /// region goes only when all of it is covered, both facings give up the
+    /// same area, and its two facings have the same outline: where their
+    /// outline edges differ, no opposite cap may reach past one where its own
+    /// facing does not (see [`membrane_tris`]). Comparing lateral footprints is not enough.
     /// Centroid boxes made differently triangulated disks (a centre fan against
     /// two diagonals) disagree and left half a membrane. Vertex boxes plus equal
     /// area matched a sheared single solid's TRUE end caps (complementary halves
     /// on different planes), two stacked prisms on complementary halves of a
     /// square, congruent caps shifted against each other, two mirrored steps
-    /// whose imbalances cancelled across one bucket, and two squares notched on
-    /// opposite edges, whose interior samples all landed on the other side.
+    /// whose imbalances cancelled across one bucket, two squares notched on
+    /// opposite edges, whose interior samples all landed on the other side,
+    /// and notches whose opposite corners the two caps fill.
     ///
     /// `pub(in super::super)` (= `voids`), not `pub(super)`: called from
     /// `prism_cut.rs`, a sibling of `synthesis` under `voids`, not just from
@@ -150,27 +153,11 @@ impl GeometryRouter {
                 caps.push(None);
                 continue;
             };
-            let (corners, n, nl) = tri_geometry(opening_mesh, tri);
-            let unit = n.map(|x| x / nl);
-            let quantum = cell / KEY_CELLS;
-            let mut key = corners.map(|q| q.map(|x| (x / quantum).round() as i64));
-            key.sort_unstable();
             sides.entry(bk).or_default()[facing].push(t);
-            let lateral = corners.map(|q| project(&uv, q));
-            caps.push(Some(CapTri {
-                bucket: bk,
-                facing,
-                area: 0.5 * nl,
-                normal: unit,
-                offset: unit[0] * corners[0][0] + unit[1] * corners[0][1] + unit[2] * corners[0][2],
-                corners,
-                inv_area: 1.0 / signed_area(&lateral),
-                lateral,
-                key,
-            }));
+            caps.push(Some(CapTri::new(bk, facing, tri_geometry(opening_mesh, tri), &uv, cell)));
         }
         // Same plane means within one bucket cell of it.
-        let remove = membrane_tris(&caps, &sides, &uv, cell, lateral_inset(opening_mesh, cell));
+        let remove = membrane_tris(&caps, &sides, &uv, cell);
         if !remove.contains(&true) {
             return opening_mesh.clone();
         }
@@ -183,91 +170,29 @@ impl GeometryRouter {
     }
 }
 
-/// A triangle's corners, its (unnormalised) normal and that normal's length.
-/// The caller has checked every index against the positions.
-fn tri_geometry(m: &Mesh, tri: &[u32]) -> ([[f64; 3]; 3], [f64; 3], f64) {
-    let p = |i: u32| -> [f64; 3] { std::array::from_fn(|k| m.positions[i as usize * 3 + k] as f64) };
-    let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
-    let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    let n = [
-        e1[1] * e2[2] - e1[2] * e2[1],
-        e1[2] * e2[0] - e1[0] * e2[2],
-        e1[0] * e2[1] - e1[1] * e2[0],
-    ];
-    ([a, b, c], n, (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt())
-}
-
-/// A cap triangle: plane bucket, facing (1 along the axis, 0 against it),
-/// area, unit normal and plane offset, its corners in 3D and laterally, and
-/// its corners on a grid of `cell / KEY_CELLS`, sorted (equal for a repeated
-/// triangle, also when the two solids' placements round its corners apart).
-struct CapTri {
-    bucket: i64,
-    facing: usize,
-    area: f64,
-    normal: [f64; 3],
-    offset: f64,
-    corners: [[f64; 3]; 3],
-    lateral: [[f64; 2]; 3],
-    inv_area: f64,
-    key: [[i64; 3]; 3],
-}
-
-/// A repeated triangle is found by its corners on a grid this many times
-/// finer than a bucket cell (0.5 µm at the smallest cell). One straddling a
-/// grid line is not found, and is sampled instead.
-const KEY_CELLS: f64 = 1024.0;
-
-/// `q` in the lateral basis `uv`.
-fn project(uv: &[[f64; 3]; 2], q: [f64; 3]) -> [f64; 2] {
-    [q[0] * uv[0][0] + q[1] * uv[0][1] + q[2] * uv[0][2], q[0] * uv[1][0] + q[1] * uv[1][1] + q[2] * uv[1][2]]
-}
-
-/// Slack on a normalised barycentric weight: a point this far outside a
-/// triangle's edge still lies on it, so a point on an edge two triangles
-/// share belongs to both. Unit: dimensionless.
-const BARYCENTRIC_SLACK: f64 = 1.0e-9;
+#[path = "membrane_geom.rs"]
+mod geom;
 
 /// Two sides of a membrane region give up the same area when they differ by
 /// at most this fraction of the larger. Unit: dimensionless.
 const MEMBRANE_AREA_REL: f64 = 1.0e-4;
 
 /// Past this many opposite-facing pairs, summed over the buckets that need
-/// sampling, triangles that do not repeat an opposite one (to [`KEY_CELLS`])
+/// sampling, triangles that do not repeat an opposite one (to `KEY_CELLS`)
 /// are not sampled (they stay, a closed double layer). Identical glued caps of
-/// any size are matched without it.
+/// any size are matched without it. What sampling leaves of it bounds the
+/// outline probes; a region whose probes would pass it stays.
 const PAIR_BUDGET: usize = 1 << 20;
 
-/// Upper bound on [`lateral_inset`] where f32 spacing allows it, so the
-/// coverage test does not widen with the cutter's depth. Unit: model units (m).
-const LATERAL_INSET_MAX: f64 = 1.0e-3;
-
-/// How far in a triangle's corners are sampled; edges are probed twice as far
-/// out. At most a bucket cell and [`LATERAL_INSET_MAX`], but never under
-/// eight f32 steps at the mesh's largest coordinate, so rounding apart the
-/// two solids' positions is not read as an overhang.
-fn lateral_inset(m: &Mesh, cell: f64) -> f64 {
-    let far = m.positions.iter().fold(0.0_f64, |a, &x| a.max((x as f64).abs()));
-    cell.min(LATERAL_INSET_MAX.max(far * f32::EPSILON as f64 * 8.0))
-}
-
 /// Which cap triangles are membrane. A triangle is COVERED when it repeats an
-/// opposite-facing triangle of its bucket (to [`KEY_CELLS`]), or when every sample across
+/// opposite-facing triangle of its bucket (to `KEY_CELLS`), or when every sample across
 /// it lies on an opposite-facing triangle of its bucket in the same plane
 /// (within `tol`). Covering links triangles into regions, and a region goes
 /// only when every triangle in it is covered, both facings give up the same
-/// area, and no opposite cap reaches past its edges where its own facing
-/// does not (the two outlines differ there). A
-/// stepped cutter's step face stays, and two mirrored steps sharing a bucket
-/// cannot cancel each other's imbalance.
-fn membrane_tris(
-    caps: &[Option<CapTri>],
-    sides: &FxHashMap<i64, [Vec<usize>; 2]>,
-    uv: &[[f64; 3]; 2],
-    tol: f64,
-    inset: f64,
-) -> Vec<bool> {
+/// area, and the two facings have the same outline. A stepped cutter's step
+/// face stays, and two mirrored steps sharing a bucket cannot cancel each
+/// other's imbalance.
+fn membrane_tris(caps: &[Option<CapTri>], sides: &FxHashMap<i64, [Vec<usize>; 2]>, uv: &[[f64; 3]; 2], tol: f64) -> Vec<bool> {
     let mut exact: FxHashMap<(i64, usize, [[i64; 3]; 3]), usize> = FxHashMap::default();
     for (t, c) in caps.iter().enumerate().filter_map(|(t, c)| c.as_ref().map(|c| (t, c))) {
         exact.entry((c.bucket, c.facing, c.key)).or_insert(t);
@@ -289,7 +214,7 @@ fn membrane_tris(
     }
     let pairs = sides.iter().filter(|(b, _)| mixed.contains_key(b));
     let pairs = pairs.fold(0_usize, |n, (_, s)| n.saturating_add(s[0].len().saturating_mul(s[1].len())));
-    let lies_on = |o: usize, s: [f64; 3]| caps[o].as_ref().is_some_and(|o| on_cap(o, s, project(uv, s), tol));
+    let lies_on = |o: usize, s: [f64; 3], at: [f64; 2]| caps[o].as_ref().is_some_and(|o| o.holds(s, at, tol));
     for (t, cap) in caps.iter().enumerate() {
         let Some(c) = cap.as_ref().filter(|_| pairs <= PAIR_BUDGET && !matched[t]) else { continue };
         let Some(side) = sides.get(&c.bucket) else { continue };
@@ -297,11 +222,12 @@ fn membrane_tris(
         // still joins the region of the caps it overlaps. Neighbouring
         // samples usually land on the same partner: try it first.
         let (mut all, mut last) = (true, usize::MAX);
-        for s in samples(&c.corners, inset) {
-            if last != usize::MAX && lies_on(last, s) {
+        for s in samples(&c.corners, lateral_inset(&c.corners, tol)) {
+            let at = project(uv, s);
+            if last != usize::MAX && lies_on(last, s, at) {
                 continue;
             }
-            match side[1 - c.facing].iter().copied().find(|&o| lies_on(o, s)) {
+            match side[1 - c.facing].iter().copied().find(|&o| lies_on(o, s, at)) {
                 Some(o) => {
                     regions.union(o as u32, t as u32);
                     last = o;
@@ -321,78 +247,50 @@ fn membrane_tris(
         entry.1 &= covered[t];
         entry.2 |= !matched[t];
     }
-    // Written to fail on NaN, which keeps the region.
+    // Written to fail on NaN, which keeps the region. Repeated pairs alone
+    // have the same outline on both facings.
     let goes = |&([neg, pos], all, _): &([f64; 2], bool, bool)| all && (neg - pos).abs() <= MEMBRANE_AREA_REL * neg.max(pos);
-    // A sampled region about to go is probed at every edge: an opposite cap
-    // past it, where no cap of its own facing is, means the outlines differ,
-    // and both regions stay. Repeated pairs alone have equal outlines.
-    let mut keep = vec![false; caps.len()];
+    let outlined = |v: &([f64; 2], bool, bool)| v.2 && goes(v);
+    // A sampled region about to go: each facing's outline is its edges used
+    // once (corner keys to `KEY_CELLS`). An outline edge the other facing
+    // does not also use once is probed just outside: an opposite cap there,
+    // where no cap of its own facing is, means the outlines differ, and both
+    // regions stay. Equal outlines need no probe.
+    let mut edges: FxHashMap<(u32, usize, [[i64; 3]; 2]), u32> = FxHashMap::default();
     for (t, cap) in caps.iter().enumerate() {
         let Some(c) = cap else { continue };
-        let root = regions.find(t as u32) as usize;
-        let Some(side) = sides.get(&c.bucket).filter(|_| verdict[root].2 && goes(&verdict[root])) else { continue };
-        for s in edge_probes(&c.corners, 2.0 * inset) {
-            if side[c.facing].iter().any(|&o| lies_on(o, s)) { continue; }
-            if let Some(o) = side[1 - c.facing].iter().copied().find(|&o| lies_on(o, s)) {
-                keep[root] = true;
-                keep[regions.find(o as u32) as usize] = true;
+        let root = regions.find(t as u32);
+        if !outlined(&verdict[root as usize]) {
+            continue;
+        }
+        for e in 0..3 {
+            *edges.entry((root, c.facing, c.edge(e))).or_default() += 1;
+        }
+    }
+    let (mut keep, mut budget) = (vec![false; caps.len()], PAIR_BUDGET.saturating_sub(pairs));
+    for (t, cap) in caps.iter().enumerate() {
+        let Some(c) = cap else { continue };
+        let root = regions.find(t as u32);
+        let Some(side) = sides.get(&c.bucket).filter(|_| !keep[root as usize] && outlined(&verdict[root as usize])) else { continue };
+        let once = |facing: usize, e: usize| edges.get(&(root, facing, c.edge(e))) == Some(&1);
+        for e in (0..3).filter(|&e| once(c.facing, e) && !once(1 - c.facing, e)) {
+            let Some(left) = budget.checked_sub(3 * (side[0].len() + side[1].len())) else {
+                keep[root as usize] = true;
+                break;
+            };
+            budget = left;
+            for s in edge_probes(&c.corners, e, 2.0 * lateral_inset(&c.corners, tol)) {
+                let at = project(uv, s);
+                if side[c.facing].iter().any(|&o| lies_on(o, s, at)) {
+                    continue;
+                }
+                if let Some(o) = side[1 - c.facing].iter().copied().find(|&o| lies_on(o, s, at)) {
+                    keep[root as usize] = true;
+                    keep[regions.find(o as u32) as usize] = true;
+                }
             }
         }
     }
     let mut root = |t: usize| regions.find(t as u32) as usize;
     (0..caps.len()).map(|t| caps[t].is_some() && goes(&verdict[root(t)]) && !keep[root(t)]).collect()
-}
-
-/// Whether `s` (lateral `at`) is within `tol` of cap `o`'s plane and inside it.
-fn on_cap(o: &CapTri, s: [f64; 3], at: [f64; 2], tol: f64) -> bool {
-    let off = o.normal[0] * s[0] + o.normal[1] * s[1] + o.normal[2] * s[2];
-    (off - o.offset).abs() <= tol && inside(o, at)
-}
-
-/// Each edge's midpoint pushed `reach` outward, in the triangle's plane. A
-/// needle edge gives a NaN point, which lies on no cap.
-fn edge_probes(q: &[[f64; 3]; 3], reach: f64) -> [[f64; 3]; 3] {
-    std::array::from_fn(|e| {
-        let (p, r, w) = (q[e], q[(e + 1) % 3], q[(e + 2) % 3]);
-        let edge: [f64; 3] = std::array::from_fn(|k| r[k] - p[k]);
-        let to_w: [f64; 3] = std::array::from_fn(|k| w[k] - p[k]);
-        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let along = dot(to_w, edge) / dot(edge, edge);
-        let inward: [f64; 3] = std::array::from_fn(|k| to_w[k] - edge[k] * along);
-        let scale = reach / dot(inward, inward).sqrt();
-        std::array::from_fn(|k| (p[k] + r[k]) * 0.5 - inward[k] * scale)
-    })
-}
-
-/// Points spread across a triangle: its corners pulled `inset` toward the
-/// centroid (at most halfway), the centroid, and the points halfway from the
-/// centroid to each corner and to each edge midpoint. The corners catch a cap
-/// that overhangs its partner by more than the inset at a corner.
-fn samples(q: &[[f64; 3]; 3], inset: f64) -> [[f64; 3]; 10] {
-    let lerp = |a: [f64; 3], b: [f64; 3], t: f64| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
-    let mid = |a: [f64; 3], b: [f64; 3]| lerp(a, b, 0.5);
-    let g: [f64; 3] = std::array::from_fn(|k| (q[0][k] + q[1][k] + q[2][k]) / 3.0);
-    let corner = |a: [f64; 3]| {
-        let len = ((g[0] - a[0]).powi(2) + (g[1] - a[1]).powi(2) + (g[2] - a[2]).powi(2)).sqrt();
-        lerp(a, g, (inset / len).min(0.5))
-    };
-    [corner(q[0]), corner(q[1]), corner(q[2]), g, mid(g, q[0]), mid(g, q[1]), mid(g, q[2]),
-        mid(g, mid(q[0], q[1])), mid(g, mid(q[1], q[2])), mid(g, mid(q[2], q[0]))]
-}
-
-/// Twice the signed area of a lateral triangle.
-fn signed_area(t: &[[f64; 2]; 3]) -> f64 {
-    (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])
-}
-
-/// Whether `p` lies in the cap's lateral triangle, edges included (a sample on
-/// an edge two triangles share belongs to both). A zero-area triangle has an
-/// infinite or NaN `inv_area` and holds nothing.
-fn inside(c: &CapTri, p: [f64; 2]) -> bool {
-    let t = &c.lateral;
-    let cross = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    c.inv_area.is_finite()
-        && [cross(t[0], t[1]), cross(t[1], t[2]), cross(t[2], t[0])]
-            .iter()
-            .all(|x| x * c.inv_area >= -BARYCENTRIC_SLACK)
 }

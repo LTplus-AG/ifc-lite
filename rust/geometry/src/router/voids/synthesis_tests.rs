@@ -557,33 +557,36 @@ fn remove_internal_membrane_removes_identical_caps_past_the_pair_budget() {
     assert_eq!(out.triangle_count(), cutter.triangle_count() - 2 * 1498);
 }
 
-/// A closed prism `z0..z1` over a unit square notched `d x d` in the middle of
-/// its left edge (`mirror`: its right edge), with a fixed cap triangulation.
+/// A closed prism `z0..z1` over `outline` (counter-clockwise seen from +z
+/// unless `flip`), its caps triangulated by `tris`.
+fn outline_prism(outline: &[(f64, f64)], tris: &[[u32; 3]], z0: f64, z1: f64, flip: bool) -> Mesh {
+    let (mut m, n, k) = (Mesh::new(), Vector3::new(0.0, 0.0, 1.0), outline.len() as u32);
+    for z in [z0, z1] {
+        for &(x, y) in outline {
+            m.add_vertex(Point3::new(x, y, z), n);
+        }
+    }
+    let ccw = |a: u32, b: u32, c: u32| if flip { [a, c, b] } else { [a, b, c] };
+    let mut add = |[a, b, c]: [u32; 3]| m.add_triangle(a, b, c);
+    for i in 0..k {
+        let j = (i + 1) % k;
+        add(ccw(i, j, k + j));
+        add(ccw(i, k + j, k + i));
+    }
+    for &[a, b, c] in tris {
+        add(ccw(a, c, b));
+        add(ccw(k + a, k + b, k + c));
+    }
+    m
+}
+
+/// A unit square notched `d x d` in the middle of its left edge (`mirror`:
+/// its right edge), as a prism `z0..z1`.
 fn notched_prism(d: f64, mirror: bool, z0: f64, z1: f64) -> Mesh {
     let (lo, hi) = (0.5 - d / 2.0, 0.5 + d / 2.0);
     let outline = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, hi), (d, hi), (d, lo), (0.0, lo)];
-    let x = |x: f64| if mirror { 1.0 - x } else { x };
-    let (mut m, n, k) = (Mesh::new(), Vector3::new(0.0, 0.0, 1.0), 8);
-    for z in [z0, z1] {
-        for &(px, py) in &outline {
-            m.add_vertex(Point3::new(x(px), py, z), n);
-        }
-    }
-    // Wound counter-clockwise seen from +z before mirroring; mirroring flips it.
-    let ccw = |a: u32, b: u32, c: u32| if mirror { [a, c, b] } else { [a, b, c] };
-    for i in 0..k {
-        let j = (i + 1) % k;
-        let ([a, b, c], [e, f, g]) = (ccw(i, j, k + j), ccw(i, k + j, k + i));
-        m.add_triangle(a, b, c);
-        m.add_triangle(e, f, g);
-    }
-    for [a, b, c] in [[0, 1, 6], [6, 1, 5], [5, 1, 2], [5, 2, 3], [5, 3, 4], [0, 6, 7]] {
-        let [p, q, r] = ccw(a, c, b);
-        m.add_triangle(p, q, r);
-        let [p, q, r] = ccw(k + a, k + b, k + c);
-        m.add_triangle(p, q, r);
-    }
-    m
+    let outline: Vec<(f64, f64)> = outline.iter().map(|&(x, y)| (if mirror { 1.0 - x } else { x }, y)).collect();
+    outline_prism(&outline, &[[0, 1, 6], [6, 1, 5], [5, 1, 2], [5, 2, 3], [5, 3, 4], [0, 6, 7]], z0, z1, mirror)
 }
 
 /// Two prisms glued at z = 0: a unit square notched on its left edge below,
@@ -602,6 +605,43 @@ fn remove_internal_membrane_keeps_caps_notched_on_opposite_edges() {
         let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
         assert_eq!(out.indices, cutter.indices, "caps with different outlines are not a membrane (d = {d})");
     }
+}
+
+/// Two unit squares notched `d x d` on the left edge, glued at z = 0. The
+/// lower cap fills the notch's lower inner corner with a right triangle of
+/// leg `c`, the upper cap (mirrored in y) its upper inner corner. Equal
+/// areas, every sample covered, and the midpoint of every edge probed lands
+/// outside both, so the seam was welded with two `c`-leg holes. The edges
+/// whose outlines differ are now probed near their ends too.
+#[test]
+fn remove_internal_membrane_keeps_caps_whose_notch_corners_are_filled_apart() {
+    for (d, c) in [(0.3, 0.08), (0.3, 0.05), (0.2, 0.05), (0.1, 0.03), (0.3, 0.2)] {
+        let (lo, hi) = (0.5 - d / 2.0, 0.5 + d / 2.0);
+        let outline = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, hi), (d, hi), (d, lo + c), (d - c, lo), (0.0, lo)];
+        let tris = [[0, 1, 7], [0, 7, 8], [7, 1, 6], [6, 1, 2], [6, 2, 5], [5, 2, 3], [5, 3, 4]];
+        let mirrored: Vec<(f64, f64)> = outline.iter().map(|&(x, y)| (x, 1.0 - y)).collect();
+        let mut cutter = outline_prism(&outline, &tris, -1.0, 0.0, false);
+        cutter.merge(&outline_prism(&mirrored, &tris, 0.0, 1.0, true));
+        assert_eq!(caps_at(&cutter, 0.0), 14, "premise: seven cap triangles per prism at z = 0 (d = {d}, c = {c})");
+        let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(out.indices, cutter.indices, "caps with different outlines are not a membrane (d = {d}, c = {c})");
+    }
+}
+
+/// A true membrane (a centre fan against two diagonals) with an unrelated
+/// down-facing cap beside it on the same plane. The membrane has the same
+/// outline on both sides and goes whole; the neighbour covers nothing and
+/// stays. Probing every edge read the neighbour, just past the membrane's
+/// shared edge, as an overhang and kept part of the membrane.
+#[test]
+fn remove_internal_membrane_removes_a_membrane_beside_an_unrelated_cap() {
+    let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, true]);
+    cutter.merge(&prism(&SQUARE, 0.0, 1.0, [false, false]));
+    let beside: Vec<(f64, f64)> = SQUARE.iter().map(|&(x, y)| (x + 1.0, y)).collect();
+    cutter.merge(&prism(&beside, 0.0, 1.0, [false, false]));
+    assert_eq!(caps_at(&cutter, 0.0), 8, "premise: a 4-triangle fan, 2 diagonals and the neighbour's 2");
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 2, "only the neighbour's cap is left");
 }
 
 /// The same notched square on both sides of the seam, triangulated the same

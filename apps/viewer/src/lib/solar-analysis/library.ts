@@ -53,7 +53,7 @@ function validStoredStudy(study: unknown): study is Study {
   // Empty fingerprints explicitly mark archive-only studies from dirty models.
   const binding = parseBinding(study.fingerprint);
   if (study.fingerprint !== '' && !binding) return false;
-  return study.faces.every(face => face.guid.trim() !== '' && (!binding || binding.entries.has(face.model)));
+  return study.faces.every(face => face.guid.trim() !== '' && (!binding || binding.participants.has(face.model)));
 }
 
 export async function saveStudy(study: Study): Promise<void> {
@@ -62,9 +62,9 @@ export async function saveStudy(study: Study): Promise<void> {
   }
   // Check ownership against the original workspace only. A stale snapshot
   // may still be archived after the user edits or closes its models.
-  const bindingIds = [...(parseBinding(study.fingerprint)?.entries.keys() ?? [])];
-  if (study.fingerprint && bindingIds.length && study.fingerprint === modelFingerprint(bindingIds)) {
-    const rebound = rebindStudy(study, bindingIds);
+  const binding = parseBinding(study.fingerprint);
+  if (binding && study.fingerprint === modelFingerprint([...binding.participants])) {
+    const rebound = rebindStudy(study);
     if (!rebound || rebound.faces.some((face, i) =>
       face.id !== study.faces[i].id || face.model !== study.faces[i].model)) {
       throw new Error('Invalid solar study receiver identity.');

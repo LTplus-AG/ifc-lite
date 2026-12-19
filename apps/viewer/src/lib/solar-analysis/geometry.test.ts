@@ -253,12 +253,13 @@ END-ISO-10303-21;`);
     modelPlacement: emptyPlacementState(), pendingMeshTranslations: new Map(),
   });
   const previousKeyRange = Object.getOwnPropertyDescriptor(globalThis, 'IDBKeyRange');
-  Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true, value: IDBKeyRange });
-  const tap = await startGeometryBacking(useViewerStore, {
-    chunkBytes: 64, queueBytes: 4096,
-    database: { name: `solar-opfs-release-${process.pid}`, factory: new IDBFactory(), locks: null },
-  });
+  let tap: Awaited<ReturnType<typeof startGeometryBacking>> | undefined;
   try {
+    Object.defineProperty(globalThis, 'IDBKeyRange', { configurable: true, value: IDBKeyRange });
+    tap = await startGeometryBacking(useViewerStore, {
+      chunkBytes: 64, queueBytes: 4096,
+      database: { name: `solar-opfs-release-${process.pid}`, factory: new IDBFactory(), locks: null },
+    });
     await tap.seal();
     releaseCpuMeshBuffers([editedRoof]);
     assert.equal(meshIsResident(editedRoof), false);
@@ -272,7 +273,7 @@ END-ISO-10303-21;`);
       11, 2, 3, 10, 2, 4, 11, 2, 4,
     ]);
   } finally {
-    await stopGeometryBacking(tap);
+    if (tap) await stopGeometryBacking(tap);
     if (previousKeyRange) Object.defineProperty(globalThis, 'IDBKeyRange', previousKeyRange);
     else Reflect.deleteProperty(globalThis, 'IDBKeyRange');
   }

@@ -244,19 +244,36 @@ test('#13855 fails closed when a storeless shading model is loaded alongside a s
   assert.equal(rebindStudy(saved), null);
 });
 
-test('#14186 fingerprints only participating models and still validates receiver identity', async () => {
+test('#14186 fingerprints participating models while preserving full workspace rebinding', async () => {
   useViewerStore.setState(fixtureModels(roof('roof-original'), blocker('blocker-original')));
   const all = modelFingerprint();
   const roofOnly = modelFingerprint(['roof-original']);
   assert.ok(all && roofOnly && all !== roofOnly);
+  assert.equal(modelFingerprint(['roof-original', 'blocker-original']), all);
+  assert.equal(modelFingerprint([]), '');
 
   const filtered = { ...study(), fingerprint: roofOnly, models: ['Roof.ifc'] };
-  assert.equal(rebindStudy(filtered, ['roof-original'])?.faces[0].id, 7);
+  assert.deepEqual(rebindStudy(filtered), filtered);
   await saveStudy(filtered);
   assert.deepEqual(await loadStudy(filtered.name), filtered);
 
   const tampered = { ...filtered, faces: [{ ...filtered.faces[0], id: 8 }] };
   await assert.rejects(saveStudy(tampered), /receiver identity/);
+
+  const nonParticipant = { ...filtered, faces: [{ ...filtered.faces[0], model: 'blocker-original' }] };
+  await assert.rejects(saveStudy(nonParticipant), /Invalid solar study/);
+
+  const parsed = JSON.parse(roofOnly) as [string, unknown, string[]];
+  for (const badParticipants of [[], ['missing'], ['roof-original', 'roof-original']]) {
+    const bad = { ...filtered, fingerprint: JSON.stringify([parsed[0], parsed[1], badParticipants]) };
+    await assert.rejects(saveStudy(bad), /Invalid solar study/);
+  }
+
+  useViewerStore.setState(fixtureModels(blocker('blocker-reload'), roof('roof-reload', 1000)));
+  const restored = rebindStudy(filtered);
+  assert.deepEqual(restored?.faces, [{ ...filtered.faces[0], id: 1007, model: 'roof-reload' }]);
+  assert.equal(restored?.fingerprint, modelFingerprint(['roof-reload']));
+  assert.deepEqual(rebindStudy(restored!), restored);
 });
 
 test('#14186 rejects studies with no roof faces while allowing empty active on nonempty studies', async () => {

@@ -211,9 +211,10 @@ function inputWarning(first: Study, second: Study): string | null {
   const a = parseBinding(first.fingerprint);
   const b = first.fingerprint === second.fingerprint ? a : parseBinding(second.fingerprint);
   if (!a || !b) return 'Input fingerprints cannot be verified.';
-  const signatures = new Set(a.entries.values());
-  const sameBindings = a.frame === b.frame && a.entries.size === b.entries.size &&
-    [...b.entries.values()].every(signature => signatures.has(signature));
+  const sigsA = [...a.participants].map(id => a.entries.get(id)!).sort();
+  const sigsB = [...b.participants].map(id => b.entries.get(id)!).sort();
+  const sameBindings = a.frame === b.frame && sigsA.length === sigsB.length &&
+    sigsA.every((signature, i) => signature === sigsB[i]);
   const modelsA = [...first.models].sort();
   const modelsB = [...second.models].sort();
   const sameModels = modelsA.length === modelsB.length && modelsA.every((name, i) => name === modelsB[i]);

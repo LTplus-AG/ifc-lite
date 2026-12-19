@@ -20,13 +20,10 @@ function xyz(point: Readonly<{ x: number; y: number; z: number }> | null | undef
   return point ? [point.x, point.y, point.z] : undefined;
 }
 
-function workspaceIdentity(state: ViewerState, modelIds?: readonly string[]) {
+function workspaceIdentity(state: ViewerState) {
   if (state.modelPlacement.preview || state.pendingMeshTranslations?.size || state.models.size > MAX_MODELS) return null;
-  const wanted = modelIds ? new Set(modelIds) : null;
-  if (wanted && !wanted.size) return null;
   const models: ModelIdentity[] = [];
   for (const [id, model] of state.models) {
-    if (wanted && !wanted.has(id)) continue;
     // Storeless models still enter collectSources as shading geometry and lack source attestation, so fail closed.
     if (!model.ifcDataStore) return null;
     const hash = model.sourceContentHash;
@@ -43,16 +40,30 @@ function workspaceIdentity(state: ViewerState, modelIds?: readonly string[]) {
     ]);
     models.push({ id, name: model.name, signature });
   }
-  if (!models.length || (wanted && models.length !== wanted.size)) return null;
+  if (!models.length) return null;
   models.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const frame = placementFrameKey(state);
   const fingerprint = JSON.stringify([frame, models.map(({ id, signature }) => [id, signature])]);
   return fingerprint.length <= MAX_FINGERPRINT ? { frame, models, fingerprint } : null;
 }
 
+function formatFingerprint(
+  identity: NonNullable<ReturnType<typeof workspaceIdentity>>,
+  participantIds?: readonly string[],
+): string {
+  if (!participantIds) return identity.fingerprint;
+  const known = new Set(identity.models.map(model => model.id));
+  const wanted = [...new Set(participantIds)].sort();
+  if (!wanted.length || wanted.some(id => !known.has(id))) return '';
+  if (wanted.length === identity.models.length) return identity.fingerprint;
+  const scoped = JSON.stringify([identity.frame, identity.models.map(({ id, signature }) => [id, signature]), wanted]);
+  return scoped.length <= MAX_FINGERPRINT ? scoped : '';
+}
+
 /** Includes the original runtime bindings so the saved face owners can be mapped on reload. */
 export function modelFingerprint(modelIds?: readonly string[]): string {
-  return workspaceIdentity(useViewerStore.getState(), modelIds)?.fingerprint ?? '';
+  const identity = workspaceIdentity(useViewerStore.getState());
+  return identity ? formatFingerprint(identity, modelIds) : '';
 }
 
 export function parseBinding(fingerprint: string) {
@@ -63,7 +74,8 @@ export function parseBinding(fingerprint: string) {
     // swallow-ok: a malformed binding cannot be restored.
     return null;
   }
-  if (!Array.isArray(saved) || saved.length !== 2 || typeof saved[0] !== 'string' || !Array.isArray(saved[1])) return null;
+  if (!Array.isArray(saved) || (saved.length !== 2 && saved.length !== 3) ||
+      typeof saved[0] !== 'string' || !Array.isArray(saved[1])) return null;
   const entries = new Map<string, string>();
   const signatures = new Set<string>();
   for (const entry of saved[1]) {
@@ -74,12 +86,26 @@ export function parseBinding(fingerprint: string) {
     entries.set(id, signature);
     signatures.add(signature);
   }
-  return entries.size ? { frame: saved[0], entries } : null;
+  if (!entries.size) return null;
+  let participants: Set<string>;
+  if (saved.length === 3) {
+    if (!Array.isArray(saved[2]) || !saved[2].length || saved[2].length > entries.size) return null;
+    participants = new Set<string>();
+    for (const id of saved[2]) {
+      if (typeof id !== 'string' || !entries.has(id) || participants.has(id)) return null;
+      participants.add(id);
+    }
+  } else {
+    participants = new Set(entries.keys());
+  }
+  return { frame: saved[0], entries, participants };
 }
 
-function matchModels(fingerprint: string, identity: NonNullable<ReturnType<typeof workspaceIdentity>>) {
-  const saved = parseBinding(fingerprint);
-  if (!saved || saved.frame !== identity.frame || saved.entries.size !== identity.models.length) return null;
+function matchModels(
+  saved: NonNullable<ReturnType<typeof parseBinding>>,
+  identity: NonNullable<ReturnType<typeof workspaceIdentity>>,
+) {
+  if (saved.frame !== identity.frame || saved.entries.size !== identity.models.length) return null;
   const available = new Map(identity.models.map(model => [model.signature, model]));
   if (available.size !== identity.models.length) return null;
   const bindings = new Map<string, ModelIdentity>();
@@ -92,18 +118,21 @@ function matchModels(fingerprint: string, identity: NonNullable<ReturnType<typeo
   return bindings;
 }
 
-export function rebindStudy(study: Study, modelIds?: readonly string[]): Study | null {
+export function rebindStudy(study: Study): Study | null {
   if (!validStudy(study) || !study.fingerprint) return null;
+  const saved = parseBinding(study.fingerprint);
+  if (!saved) return null;
   const state = useViewerStore.getState();
-  const identity = workspaceIdentity(state, modelIds);
+  const identity = workspaceIdentity(state);
   if (!identity) return null;
-  const bindings = matchModels(study.fingerprint, identity);
+  const bindings = matchModels(saved, identity);
   if (!bindings) return null;
-  const names = new Set(identity.models.map(model => model.name));
-  if (study.models.some(name => !names.has(name))) return null;
+  const participatingNames = new Set([...saved.participants].map(id => bindings.get(id)!.name));
+  if (study.models.some(name => !participatingNames.has(name))) return null;
 
   const receivers = new Map<string, Map<string, number>>();
   for (const face of study.faces) {
+    if (!saved.participants.has(face.model)) return null;
     const model = bindings.get(face.model);
     if (!model || !face.guid) return null;
     const ids = receivers.get(model.id) ?? new Map<string, number>();
@@ -140,5 +169,8 @@ export function rebindStudy(study: Study, modelIds?: readonly string[]): Study |
     if (!model || !id) return null;
     faces.push({ ...face, model: model.id, id });
   }
-  return { ...study, faces, fingerprint: identity.fingerprint };
+  const reboundParticipants = [...saved.participants].map(id => bindings.get(id)!.id);
+  const fingerprint = formatFingerprint(identity, reboundParticipants);
+  if (!fingerprint) return null;
+  return { ...study, faces, fingerprint };
 }

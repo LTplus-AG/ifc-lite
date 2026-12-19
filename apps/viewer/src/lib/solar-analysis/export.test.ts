@@ -493,13 +493,24 @@ test('#14186 CSV preserves signed text values with apostrophe guard', async () =
 });
 
 test('#14186 redacted comparisons flag changed participating models without leaking names', async () => {
-  const binding = (entries: string[][]) => JSON.stringify(['site', entries]);
+  const binding = (entries: string[][], participants?: string[]) =>
+    JSON.stringify(participants ? ['site', entries, participants] : ['site', entries]);
   const both: Study = { ...fixture, fingerprint: binding([['a', 'roof'], ['b', 'blocker']]), models: ['Roof.ifc', 'Blocker.ifc'] };
   const roofOnly: Study = { ...fixture, fingerprint: binding([['a', 'roof']]), models: ['Roof.ifc'] };
+  const scopedRoof: Study = { ...fixture, fingerprint: binding([['a', 'roof'], ['b', 'blocker']], ['a']), models: ['Roof.ifc'] };
   const sameBindingDifferentModels: Study = { ...both, models: ['Roof.ifc'] };
-  for (const comparison of [roofOnly, sameBindingDifferentModels]) {
+  for (const comparison of [roofOnly, scopedRoof, sameBindingDifferentModels]) {
     const html = await (await capture('html', false, comparison, both)).blob.text();
     assert.match(html, /Input fingerprints differ\./);
     assert.doesNotMatch(html, /Roof\.ifc|Blocker\.ifc/);
   }
+  const sameNameA: Study = { ...fixture, fingerprint: binding([['a', 'sig-a'], ['b', 'sig-b']], ['a']), models: ['Model.ifc'] };
+  const sameNameB: Study = { ...fixture, fingerprint: binding([['a', 'sig-a'], ['b', 'sig-b']], ['b']), models: ['Model.ifc'] };
+  const sameNameHtml = await (await capture('html', false, sameNameB, sameNameA)).blob.text();
+  assert.match(sameNameHtml, /Input fingerprints differ\./);
+  assert.doesNotMatch(sameNameHtml, /Model\.ifc/);
+
+  const reloadedScoped: Study = { ...fixture, fingerprint: binding([['x', 'roof'], ['y', 'blocker']], ['x']), models: ['Roof.ifc'] };
+  const reloadedHtml = await (await capture('html', false, reloadedScoped, scopedRoof)).blob.text();
+  assert.doesNotMatch(reloadedHtml, /Input fingerprints differ\.|Input fingerprints cannot be verified\./);
 });

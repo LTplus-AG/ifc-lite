@@ -61,6 +61,8 @@ export const pack19En = {
   'gaussianCapture.error.rendererUnavailable': 'The viewer renderer cannot accept Gaussian captures right now; the capture was not decoded.',
   'gaussianCapture.error.loadFailed': 'Gaussian capture could not be loaded: {reason}',
   'gaussianCapture.error.webgpu': 'Gaussian captures need the WebGPU 3D view, which is not available here. The capture was not decoded.',
+  'pointCloudLoad.error.rendererUnavailable': 'The WebGPU 3D view could not start, so this point cloud could not be loaded.',
+  'pointCloudLoad.error.webgpu': 'Point clouds need the WebGPU 3D view, which is not available in this browser.',
   'gaussianCapture.export.notice': { one: '{formatted} Gaussian capture is loaded. Capture data is not included in this export. Use Download positioned file for Gaussian PLY. BCF snapshots can show visible captures.', other: '{formatted} Gaussian captures are loaded. Capture data is not included in this export. Use Download positioned file for Gaussian PLY. BCF snapshots can show visible captures.' },
   'gaussianCapture.row.summary': { one: '{formatted} splat · uncalibrated', other: '{formatted} splats · uncalibrated' },
   'gaussianCapture.row.inspect': 'Show capture details',

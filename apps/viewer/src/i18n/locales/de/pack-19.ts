@@ -173,6 +173,8 @@ export const pack19De = {
   "gaussianCapture.error.rendererUnavailable": "Der Viewer-Renderer kann derzeit keine Gaussian-Aufnahmen akzeptieren; die Aufnahme wurde nicht dekodiert.",
   "gaussianCapture.error.loadFailed": "Gaussian-Aufnahme konnte nicht geladen werden: {reason}",
   "gaussianCapture.error.webgpu": "Für Gaussian-Aufnahmen ist die 3D-Ansicht WebGPU erforderlich, die hier nicht verfügbar ist. Die Aufnahme wurde nicht dekodiert.",
+  "pointCloudLoad.error.rendererUnavailable": "Die WebGPU-3D-Ansicht konnte nicht gestartet werden, daher konnte diese Punktwolke nicht geladen werden.",
+  "pointCloudLoad.error.webgpu": "Punktwolken benötigen die WebGPU-3D-Ansicht, die in diesem Browser nicht verfügbar ist.",
   "gaussianCapture.export.notice": {"one": "{formatted} Gaussian-Aufnahme ist geladen. Aufnahmedaten sind in diesem Export nicht enthalten. Für Gaussian PLY „Positionierte Datei herunterladen“ verwenden. BCF-Momentaufnahmen können sichtbare Aufnahmen zeigen.", "other": "{formatted} Gaussian-Aufnahmen sind geladen. Aufnahmedaten sind in diesem Export nicht enthalten. Für Gaussian PLY „Positionierte Datei herunterladen“ verwenden. BCF-Momentaufnahmen können sichtbare Aufnahmen zeigen."},
   "gaussianCapture.row.summary": {"one": "{formatted} Splat · unkalibriert", "other": "{formatted} Splats · unkalibriert"},
   "gaussianCapture.row.inspect": "Aufnahmedetails anzeigen",

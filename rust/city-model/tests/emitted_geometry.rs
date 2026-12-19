@@ -209,6 +209,60 @@ fn a_wall_keeps_its_slit_although_heights_are_exact() {
     assert!(far.diagnostics.iter().any(|d| d.message.contains("quantization")), "{:?}", far.diagnostics);
 }
 
+/// One more surface in a feature whose first surface puts the origin at zero.
+fn far_from_the_origin(outline: &[[f64; 3]]) -> CityModel {
+    let mut vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    vertices.extend(outline);
+    let ring: Vec<usize> = (3..vertices.len()).collect();
+    let source = json!({
+        "type": "CityJSON", "version": "2.0",
+        "transform": {"scale": [1.0, 1.0, 1.0], "translate": [0.0, 0.0, 0.0]},
+        "vertices": vertices,
+        "CityObjects": {"building": {"type": "Building", "geometry": [{"type": "MultiSurface", "lod": "2",
+            "boundaries": [[[0, 1, 2]], [ring]]}]}}
+    });
+    parse_cityjson(&serde_json::to_vec(&source).unwrap(), &ParseOptions::default()).unwrap()
+}
+
+fn distorted(model: &CityModel) -> bool {
+    !model.complete && model.diagnostics.iter().any(|d| d.message.contains("quantization"))
+}
+
+/// f32 steps by 0.25 m at x = 2,600,000. The views along x showed none of this.
+#[test]
+fn a_slanted_surface_is_judged_along_both_horizontal_axes() {
+    const X: f64 = 2_600_000.0;
+    // The wall became 0.125 m long instead of 0.16 m.
+    let wall = [[X, 0.0, 0.0], [X + 0.1, 0.125, 0.0], [X + 0.1, 0.125, 8.0], [X, 0.0, 8.0]];
+    assert!(distorted(&far_from_the_origin(&wall)));
+    // The steep roof became vertical and lost a fifth of its area.
+    let roof = [[X, 0.0, 0.0], [X + 0.1, 0.0, 0.13], [X + 0.1, 100.0, 0.13], [X, 100.0, 0.0]];
+    assert!(distorted(&far_from_the_origin(&roof)));
+    // The corners of this one moved apart, so that it was no longer flat.
+    let bent = [
+        [2_640_991.274_081_170_6, 0.0, 389.897_672_226_652_5],
+        [2_640_989.941_612_448, 15.261_991_733_416_915, 389.897_672_226_652_5],
+        [2_640_989.815_584_183, 15.250_988_666_196_22, 390.058_957_791_157_75],
+        [2_640_991.148_052_905_7, -0.011_003_067_220_697_04, 390.058_957_791_157_75],
+    ];
+    assert!(distorted(&far_from_the_origin(&bent)));
+    // This long wall keeps its area, but its slit is skewed out of its plane.
+    let along = |d: f64, z: f64| [X + 0.4 * d, d, z];
+    let slit = [(0.0, 0.0), (100.0, 0.0), (100.0, 10.0), (50.25, 10.0), (50.25, 2.0), (50.0, 2.0), (50.0, 10.0), (0.0, 10.0)];
+    assert!(distorted(&far_from_the_origin(&slit.map(|(d, z)| along(d, z)))));
+}
+
+/// A wall along y moves as a whole, and a long slanted one keeps its shape.
+#[test]
+fn a_common_shift_does_not_refuse_a_wall() {
+    const X: f64 = 2_600_000.1;
+    let outline = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (5.25, 8.0), (5.25, 2.0), (5.0, 2.0), (5.0, 8.0), (0.0, 8.0)];
+    let model = far_from_the_origin(&outline.map(|(y, z)| [X, y, z]));
+    assert!(model.complete, "{:?}", model.diagnostics);
+    let model = far_from_the_origin(&[[X, 0.0, 0.0], [X + 10.0, 40.0, 0.0], [X + 10.0, 40.0, 8.0], [X, 0.0, 8.0]]);
+    assert!(model.complete, "{:?}", model.diagnostics);
+}
+
 /// Only its length rounds, by 30 mm in 1000 km. Its width is exact.
 #[test]
 fn rounding_along_a_rectangle_does_not_refuse_its_width() {

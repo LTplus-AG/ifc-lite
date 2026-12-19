@@ -187,6 +187,15 @@ fn issue_13091_height_grid_source_output_work_and_metadata_budgets_reject() {
         "known source+output+scratch buffer budget"
     );
 }
+/// #14197: only the caller's own metadata counted, not what the mesher adds to it.
+#[test]
+fn generated_attributes_count_towards_the_metadata_limit() {
+    let mut source = grid(2, 2, [0.0; 3], [1.0, 1.0]);
+    source.metadata = json!({});
+    let build = |max_output_metadata_bytes| build_height_grid(&source, &Limits { max_output_metadata_bytes, ..Limits::default() });
+    assert!(matches!(build(2), Err(CityError::Limit(_))));
+    assert!(build(1000).is_ok());
+}
 #[test]
 fn issue_13091_height_grid_dimension_overflow_nonfinite_degenerate_and_span_refuse() {
     let mut source = grid(2, 2, [0.0; 3], [1.0, 1.0]);

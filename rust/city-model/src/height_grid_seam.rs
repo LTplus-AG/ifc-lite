@@ -272,10 +272,10 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
     });
     let mut features = Vec::with_capacity(strips.len());
     for (i, strip) in strips.into_iter().enumerate() {
-        if i > 0 {
-            budget.metadata(&attributes)?;
-        }
-        features.push(strip.feature(i, attributes.clone()));
+        budget.metadata(&attributes)?;
+        let feature = strip.feature(i, attributes.clone());
+        budget.text(feature.id.len())?;
+        features.push(feature);
     }
     Ok(Some(CityModel {
         version: "1.0".into(),

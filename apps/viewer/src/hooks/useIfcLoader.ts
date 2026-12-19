@@ -720,7 +720,7 @@ export function useIfcLoader() {
           const { loadUnboundedIfc } = await import('./ingest/unboundedIfcLoad.js');
           if (isStale()) return;
           await loadUnboundedIfc({
-            file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError,
+            file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError, settle: () => settleLoadUi(),
             begin: () => initializeModel('unbounded'),
             publish: () => {
               activity.published = true; trace.finish({ loadPath: 'wasm' });

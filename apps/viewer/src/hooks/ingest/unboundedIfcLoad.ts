@@ -5,9 +5,12 @@
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
-import { getGlobalRenderer } from '../../lib/renderer-ref.js';
+import { resolve } from '../../i18n/registry.js';
 import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
+import { waitRendererReady } from '../sceneSnapshotLoad.js';
+import { getWebGPUStatus } from '../useWebGPU.js';
+import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
 
 interface StreamingLoad {
@@ -17,7 +20,17 @@ interface StreamingLoad {
   isCurrent: () => boolean;
   begin: () => void;
   publish: () => void;
-  onError: (message: string, code: string) => void;
+  onError: LoadFailureReporter;
+  /** Ends the loading UI for a load refused before the session starts. */
+  settle: () => void;
+}
+
+/** A cold viewport loads its chunk and starts WebGPU before the renderer exists (#14146). */
+const RENDERER_START_MS = 30_000;
+
+function webgpuUnavailable(): boolean {
+  const status = getWebGPUStatus();
+  return !navigator.gpu || (!status.checking && !status.supported);
 }
 
 type Point = readonly [number, number, number];
@@ -49,10 +62,16 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
  * model owns the session, including cold indexing and warm revalidation. */
 export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
   const { file, modelId, signal, isCurrent } = args;
-  const renderer = getGlobalRenderer();
-  if (!renderer) throw new Error('A WebGPU renderer is required to stream this model');
-  await renderer.whenReady();
+  // The load mounts the viewport, so the renderer may still be starting here.
+  const renderer = await waitRendererReady(() => !isCurrent() || signal.aborted, RENDERER_START_MS);
   if (!isCurrent() || signal.aborted) return;
+  if (!renderer) {
+    // Without WebGPU a retry fails the same way, so it gets no Retry.
+    if (webgpuUnavailable()) args.onError(resolve('unboundedStreaming.error.webgpu'), 'unbounded_webgpu_unavailable', null);
+    else args.onError(resolve('unboundedStreaming.error.rendererUnavailable'), 'unbounded_renderer_unavailable');
+    args.settle();
+    return;
+  }
   const session = new UnboundedSessionCoordinator(file, renderer);
   let unsubscribe: (() => void) | undefined;
   let published = false;

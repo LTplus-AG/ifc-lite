@@ -26,6 +26,7 @@ for (const [gate, size, message] of [
     const previousRenderer = getGlobalRenderer();
     const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
     const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    const gpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
     let terminations = 0;
     const url = new URL(size ? 'https://example.test/' : 'https://example.test/?perf.unbounded=1');
     const requests: string[] = [];
@@ -46,7 +47,8 @@ for (const [gate, size, message] of [
     }
     try {
       if (gate !== 'WebGPU') {
-        setGlobalRendererRef({ current: { whenReady: async () => {} } as Renderer });
+        Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+        setGlobalRendererRef({ current: { getGPUDevice: () => ({}), getPipeline: () => ({}) } as unknown as Renderer });
         Object.defineProperty(navigator, 'storage', { configurable: true, value: gate === 'OPFS' ? undefined : {
           getDirectory: async () => { throw new Error('worker only'); },
           estimate: async () => {
@@ -87,6 +89,8 @@ for (const [gate, size, message] of [
       else Reflect.deleteProperty(globalThis, 'Worker');
       if (storage) Object.defineProperty(navigator, 'storage', storage);
       else Reflect.deleteProperty(navigator, 'storage');
+      if (gpu) Object.defineProperty(navigator, 'gpu', gpu);
+      else Reflect.deleteProperty(navigator, 'gpu');
       useViewerStore.getState().clearAllModels();
       if (location) Object.defineProperty(globalThis, 'location', location);
       else Reflect.deleteProperty(globalThis, 'location');

@@ -10,6 +10,7 @@
  * parcel boundary edges against a vertical section plane.
  */
 
+import { chainTerrainSegments, sampleElevationAt } from './site-section-profile.js';
 import type { Bounds2D, Point2D } from './types.js';
 import { escapeXml, svgNum } from './xml-escape.js';
 
@@ -226,56 +227,6 @@ function buildNeighborSilhouette(building: SiteSectionBuildingInput, basis: Plan
     { start: tr, end: br, layer: 'SITE-NEIGHBORS-SILHOUETTE', entityId: building.id, depthMetres },
     { start: br, end: bl, layer: 'SITE-NEIGHBORS-SILHOUETTE', entityId: building.id, depthMetres },
   ];
-}
-
-function chainTerrainSegments(segments: readonly SiteSectionSegment[]): Point2D[][] {
-  const tol = 0.05;
-  const active = segments
-    .filter((s) => Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) >= 1e-6)
-    .sort((a, b) => a.start.x - b.start.x || a.start.y - b.start.y || a.end.x - b.end.x);
-  const used = new Uint8Array(active.length);
-  const chains: Point2D[][] = [];
-  const takeClosest = (anchor: Point2D): Point2D | null => {
-    let [bestIdx, bestDist] = [-1, tol];
-    let bestNext: Point2D | null = null;
-    for (let j = 0; j < active.length; j += 1) {
-      if (used[j]) continue;
-      const s = active[j]!;
-      const dStart = Math.hypot(anchor.x - s.start.x, anchor.y - s.start.y);
-      if (dStart <= bestDist) { bestDist = dStart; bestIdx = j; bestNext = s.end; }
-      const dEnd = Math.hypot(anchor.x - s.end.x, anchor.y - s.end.y);
-      if (dEnd <= bestDist) { bestDist = dEnd; bestIdx = j; bestNext = s.start; }
-    }
-    if (bestIdx < 0) return null;
-    used[bestIdx] = 1;
-    return bestNext;
-  };
-  for (let i = 0; i < active.length; i += 1) {
-    if (used[i]) continue;
-    used[i] = 1;
-    const chain: Point2D[] = [active[i]!.start, active[i]!.end];
-    for (let next = takeClosest(chain[chain.length - 1]!); next; next = takeClosest(chain[chain.length - 1]!)) chain.push(next);
-    for (let prev = takeClosest(chain[0]!); prev; prev = takeClosest(chain[0]!)) chain.unshift(prev);
-    if (chain[0]!.x > chain[chain.length - 1]!.x) chain.reverse();
-    chains.push(chain);
-  }
-  return chains.sort((a, b) => a[0]!.x - b[0]!.x || a[0]!.y - b[0]!.y);
-}
-
-function sampleElevationAt(chains: readonly Point2D[][], x: number): number | undefined {
-  for (const chain of chains) {
-    for (let i = 0; i + 1 < chain.length; i += 1) {
-      const a = chain[i]!;
-      const b = chain[i + 1]!;
-      const lo = Math.min(a.x, b.x) - 1e-6;
-      const hi = Math.max(a.x, b.x) + 1e-6;
-      if (x >= lo && x <= hi && Math.abs(b.x - a.x) > 1e-9) {
-        const t = Math.max(0, Math.min(1, (x - a.x) / (b.x - a.x)));
-        return a.y + (b.y - a.y) * t;
-      }
-    }
-  }
-  return undefined;
 }
 
 /** Generate a 2D context-aware site section from terrain, graded pads, neighbor buildings, and parcels. */

@@ -303,21 +303,22 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
     let id = "height-grid";
     let attributes = json!({"width":grid.width,"height":grid.height,"noDataSamples":missing,"heightOperation":"none; original source heights"});
     budget.metadata(&grid.metadata)?;
-    budget.metadata(&attributes)?;
-    budget.text(id.len() + diagnostics.iter().map(|d| d.code.len() + id.len() + d.message.len()).sum::<usize>())?;
+    budget.text(diagnostics.iter().map(|d| d.code.len() + id.len() + d.message.len()).sum::<usize>())?;
+    let feature = CityFeature {
+        id: id.into(),
+        object_type: "TINRelief".into(),
+        parents: Vec::new(),
+        children: Vec::new(),
+        attributes,
+        origin,
+        mesh,
+    };
+    budget.feature(&feature)?;
     Ok(CityModel {
         version: "1.0".into(),
         metadata: grid.metadata.clone(),
         complete: missing == 0,
         diagnostics,
-        features: vec![CityFeature {
-            id: id.into(),
-            object_type: "TINRelief".into(),
-            parents: Vec::new(),
-            children: Vec::new(),
-            attributes,
-            origin,
-            mesh,
-        }],
+        features: vec![feature],
     })
 }

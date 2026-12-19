@@ -5,6 +5,7 @@
 //! Finite planar corridor requests. Distances are physical metres, never station labels.
 //! A host must qualify the frame and source intervals before admission. No implicit
 //! projection, source discovery, southern/polar or antimeridian policy is inferred.
+use crate::geom2d::cross_2d;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 mod polyline;
@@ -255,8 +256,7 @@ impl CorridorFilter {
     }
 }
 fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    fn cross(a: [f64;2], b: [f64;2], c: [f64;2]) -> f64 { (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]) }
-    let x = cross(a,b,c); let y = cross(a,b,d); let z = cross(c,d,a); let w = cross(c,d,b);
+    let x = cross_2d(a,b,c); let y = cross_2d(a,b,d); let z = cross_2d(c,d,a); let w = cross_2d(c,d,b);
     ((x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0)) && ((z > 0.0 && w < 0.0) || (z < 0.0 && w > 0.0))
 }
 

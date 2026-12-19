@@ -397,3 +397,21 @@ fn a_polygon_keeps_its_lod_in_either_order() {
         }
     }
 }
+
+/// #14197: the shared labels are in the metadata twice, and were charged once.
+#[test]
+fn shared_coordinate_labels_count_each_time_they_are_copied() {
+    for label in ["srsName", "axisLabels", "uomLabels"] {
+        let source = format!(
+            r#"<c:CityModel xmlns:c="http://www.opengis.net/citygml/2.0" xmlns:g="http://www.opengis.net/gml"><g:boundedBy><g:Envelope {label}="urn:{}"/></g:boundedBy></c:CityModel>"#,
+            "a".repeat(1020)
+        );
+        let parse = |max_output_metadata_bytes| {
+            let mut options = ParseOptions::default();
+            options.limits.max_output_metadata_bytes = max_output_metadata_bytes;
+            parse_citygml(source.as_bytes(), &options)
+        };
+        assert!(matches!(parse(1200), Err(CityError::Limit(_))), "{label}");
+        assert!(parse(3000).unwrap().complete, "{label}");
+    }
+}

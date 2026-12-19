@@ -95,7 +95,7 @@ fn quantize_and_validate_triangles(
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
-    (n, axes): (Point, [usize; 2]),
+    n: Point,
     base: u32,
     max_bytes: usize,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
@@ -121,7 +121,7 @@ fn quantize_and_validate_triangles(
             kept.push(ordered);
         }
     }
-    check_surface(rings, &rounded, &kept, axes, moved, max_bytes)?;
+    check_surface(rings, &rounded, &kept, n, frame, moved, max_bytes)?;
     let mut indices = Vec::with_capacity(kept.len() * 3);
     for i in kept.into_iter().flatten() {
         indices.push(
@@ -207,7 +207,7 @@ pub(crate) fn append_surface(
         &points,
         &triangles.indices,
         frame,
-        (n, axes),
+        n,
         base,
         budget.limits.max_bytes,
     )?;

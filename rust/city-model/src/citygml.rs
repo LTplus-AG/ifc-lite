@@ -91,9 +91,11 @@ fn coordinates(tree: &Tree, budget: &mut Budget<'_>) -> Result<Value, CityError>
             "mixed CityGML CRS/axis/unit declarations cannot share one coordinate frame",
         ));
     }
-    Ok(
-        json!({"format":"CityGML","referenceSystem":crs.first(),"axisLabels":axes.first(),"uomLabels":units.first(),"coordinateDeclarations":declarations}),
-    )
+    // The shared labels are copied once more, beside the declarations charged above.
+    let mut metadata = json!({"format":"CityGML","referenceSystem":crs.first(),"axisLabels":axes.first(),"uomLabels":units.first(),"coordinateDeclarations":[]});
+    budget.metadata(&metadata)?;
+    metadata["coordinateDeclarations"] = Value::Array(declarations);
+    Ok(metadata)
 }
 fn attrs(tree: &Tree, root: usize) -> Value {
     let mut attributes = Map::new();

@@ -193,6 +193,24 @@ describe('generateSiteContextSection', () => {
     expect(upper![upper!.length - 1]).toEqual({ x: 8, y: 10 });
   });
 
+  it('leaves a gap between terrain pieces open, however narrow (#14197)', () => {
+    const section = (start: number, parcelAt: number) => generateSiteContextSection({
+      plane: { origin: [0, 0], direction: [1, 0] },
+      existingTerrain: {
+        positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, start, 0, 0, 2, 0, 1, 2, 1, 1]),
+        indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      },
+      parcels: [{ ring: [[parcelAt, -1], [parcelAt, 1]] }],
+    });
+    for (const start of [1.04, 1.001, 1.00001]) {
+      const { existingGroundProfile, parcelMarkers } = section(start, (1 + start) / 2);
+      expect(existingGroundProfile).toEqual([[{ x: 0, y: 0 }, { x: 1, y: 0 }], [{ x: start, y: 0 }, { x: 2, y: 1 }]]);
+      expect(parcelMarkers[0]!.groundElevation).toBeUndefined();
+    }
+    expect(section(1.04, 1.04).parcelMarkers[0]!.groundElevation).toBe(0);
+    expect(section(1, 1).existingGroundProfile).toEqual([[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 1 }]]);
+  });
+
   it('scales parcel vertical tick markers proportionally to the section vertical span', () => {
     const tall = generateSiteContextSection({
       plane: { origin: [0, 0], direction: [1, 0], depthMetres: 30, verticalAxis: 'z' },

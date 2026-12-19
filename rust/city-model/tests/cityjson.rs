@@ -449,3 +449,15 @@ fn part_names_and_lods_count_towards_the_metadata_limit() {
         Err(ifc_lite_city_model::CityError::Limit(_))
     ));
 }
+
+/// #14197: one null may stand for all surfaces of a shell or solid.
+#[test]
+fn a_null_stands_for_every_surface_below_it() {
+    let mut v = source(json!([[[[0, 1, 2, 3]], [[0, 1, 2, 3]]]]), "Solid");
+    for values in [json!(null), json!([null]), json!([[null, null]])] {
+        v["CityObjects"]["building"]["geometry"][0]["semantics"] = json!({"values": values, "surfaces": []});
+        let model = parse(&v);
+        assert!(model.features[0].mesh.parts.iter().all(|p| p.semantic.is_none()));
+        assert_eq!(model.features[0].mesh.parts.len(), 2);
+    }
+}

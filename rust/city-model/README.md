@@ -26,14 +26,19 @@ GeometryInstance/templates, extensions, and appearance have explicit diagnostics
 Nonplanar surfaces outside a relative tolerance of 1e-6 are refused.
 
 Output vertices are f32 relative to the feature origin, and the emitted geometry
-is checked against the source. Distances are measured in units of the rounding
-movement, separately along each axis, so the rule also holds for coordinates in
-degrees. A surface is refused if:
+is checked against the source. Each surface is judged in its own plane, so a gap
+counts with its width in space, and distances are measured in units of how far
+rounding moved the vertices. A surface is refused if:
 
 - a hole, a slit or any other gap in its rings is narrower than 50 movements,
-- a ring's area changes by more than 5 %,
+- its area or that of one of its rings changes by more than 5 %, heights included,
+- rounding moves a ring out of its plane by more than 5 % of its area sideways,
 - two of its triangles cover each other, or one of them turns over,
 - rounding moves a vertex up or down by more than 0.001.
+
+The slope of a surface depends on the unit of the horizontal axes, which a source
+need not state. A surface within 0.01 units, whose coordinates fit degrees, has to
+pass both in metres and in degrees (as about 111 km each).
 
 A detail whose outline is shorter than 0.001 % of its ring along each axis, such
 as a 0.1 mm bevel on a building, is invisible and may be lost. Height grids and
@@ -48,7 +53,8 @@ a lattice of powers of two, at most 0.0003 % of the sample spacing sideways and
 0.07 mm in height away from the borders that the two grids draw.
 
 A refused surface does not count towards the output or metadata limits. Copied
-ids, types, part names, LoDs and diagnostics count towards the metadata limit. Materials, textures, implicit geometry and streaming CityJSONSeq are unsupported.
+ids, types, part names, semantics, LoDs and diagnostics count towards the metadata
+limit each time they are copied, also in height grids and seams. Materials, textures, implicit geometry and streaming CityJSONSeq are unsupported.
 
 Native inspection:
 

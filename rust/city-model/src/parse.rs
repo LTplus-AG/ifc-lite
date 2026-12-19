@@ -306,6 +306,10 @@ fn semantic<'a>(geometry: &'a Value, path: &[usize]) -> Result<Option<&'a Value>
     };
     let mut value = &semantics["values"];
     for &i in path {
+        // One null stands for every surface below it.
+        if value.is_null() {
+            return Ok(None);
+        }
         value = value
             .as_array()
             .and_then(|a| a.get(i))

@@ -8,7 +8,7 @@
 
 use crate::plan_check::{first_overlap, rings_hold, units, TooLarge, P2};
 use crate::CityError;
-use ifc_lite_geometry::math::v3::{add, dot, sub, tri_normal, V3};
+use ifc_lite_geometry::math::v3::{add, cross, dot, norm, normalize, sub, tri_normal, V3};
 
 /// Narrowest grid triangle that rounding leaves true, in units of the movement.
 const MIN_HEIGHT: f64 = 50.0;
@@ -22,7 +22,7 @@ const VERTICAL_TOLERANCE: f64 = 1e-3;
 /// movement. Nearly straight corners turn over by less than this.
 const OVERLAP_TOLERANCE: f64 = 4.0;
 
-/// How much of its area a ring may gain, lose or turn out of its plane.
+/// How much of its area a surface may gain, lose or turn out of its plane.
 const AREA_TOLERANCE: f64 = 5e-2;
 
 /// The largest movement of a shape's vertices by rounding, along each axis. The
@@ -61,102 +61,133 @@ pub(crate) fn too_large(_: TooLarge) -> CityError {
     CityError::Limit("shape is too large to check for overlaps".into())
 }
 
-/// Refuse a planar surface that rounding changed visibly. `axes` is the projection
-/// that shows most of it; `rings` and `rounded` are open rings in the same order,
-/// and `triangles` are the emitted ones.
+/// Metres in one degree along a meridian. Only the order of magnitude matters:
+/// it separates what is steep from what is flat.
+const METRES_PER_DEGREE: f64 = 111_320.0;
+
+/// A surface that extends less far along x and y could be one in degrees, where
+/// this is a kilometre. In metres it is a splinter of a centimetre.
+const SMALL_IN_DEGREES: f64 = 1e-2;
+
+/// Refuse a planar surface that rounding changed visibly. `rings` are open source
+/// rings, `rounded` their emitted vertices around `frame` in the same order,
+/// `triangles` the emitted ones and `normal` the source normal.
+///
+/// What a slanted surface shows depends on the unit of its horizontal axes. The
+/// source may not say which it is, so a surface that could be in degrees has to
+/// hold both in metres and in degrees.
 pub(crate) fn check_surface(
     rings: &[Vec<V3>],
-    rounded: &[[f64; 3]],
+    rounded: &[V3],
     triangles: &[[usize; 3]],
-    axes: [usize; 2],
+    normal: V3,
+    frame: V3,
     moved: Movement,
     max_bytes: usize,
 ) -> Result<(), CityError> {
     let distorted = || invalid("f32 coordinate quantization distorted tessellated surface".into());
-    if moved.0[2] > VERTICAL_TOLERANCE {
+    if moved.0[2] > VERTICAL_TOLERANCE || triangles.is_empty() {
         return Err(distorted());
     }
-    let flat = |p: V3| [p[axes[0]], p[axes[1]]];
-    let moved: P2 = axes.map(|k| moved.0[k]);
-    let source: Vec<Vec<P2>> = rings.iter().map(|r| r.iter().map(|&p| flat(sub(p, rings[0][0]))).collect()).collect();
-    let mut rest = rounded;
-    let after: Vec<Vec<P2>> = rings
-        .iter()
-        .map(|r| {
-            let (ring, tail) = rest.split_at(r.len());
+    let anchor = rings[0][0];
+    let degrees = rings.iter().flatten().all(|p| (0..2).all(|k| p[k].abs() <= 360.0 && (p[k] - anchor[k]).abs() < SMALL_IN_DEGREES));
+    for scale in [Some(1.0), degrees.then_some(METRES_PER_DEGREE)].into_iter().flatten() {
+        let metres = |p: V3| [p[0] * scale, p[1] * scale, p[2]];
+        let source: Vec<Vec<V3>> = rings.iter().map(|r| r.iter().map(|&p| metres(sub(p, anchor))).collect()).collect();
+        let drawn: Vec<V3> = rounded.iter().map(|&p| metres(p)).collect();
+        if !areas_hold(&source, &drawn, triangles) {
+            return Err(distorted());
+        }
+        let plane = Plane::new([normal[0], normal[1], normal[2] * scale]).ok_or_else(distorted)?;
+        let shift = |p: V3, r: V3| plane.shift(metres(sub(r, sub(p, frame))));
+        let mut rest = rounded;
+        let mut moved: P2 = [0.0; 2];
+        let mut off = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut after = Vec::with_capacity(rings.len());
+        for (ring, flat) in rings.iter().zip(&source) {
+            let (drawn, tail) = rest.split_at(ring.len());
             rest = tail;
-            ring.iter().map(|&p| flat(p)).collect()
-        })
-        .collect();
-    let visible = sideways(rings, rounded, axes, moved);
-    if triangles.is_empty()
-        || !areas_hold(rings, rounded, triangles)
-        || !rings_hold(&source, &after, visible, max_bytes).map_err(too_large)?
-    {
-        return Err(distorted());
+            let mut seen = Vec::with_capacity(ring.len());
+            for ((&p, &r), &at) in ring.iter().zip(drawn).zip(flat) {
+                let (at, (by, out)) = (plane.flat(at), shift(p, r));
+                off = [off[0].min(out), off[1].max(out)];
+                moved = [0, 1].map(|k| moved[k].max(by[k].abs()));
+                seen.push([at[0] + by[0], at[1] + by[1]]);
+            }
+            after.push(seen);
+        }
+        // Vertices that left the plane together are still flat. Apart, they bend it.
+        moved = moved.map(|k| k.max(off[1] - off[0]));
+        let before: Vec<Vec<P2>> = source.iter().map(|r| r.iter().map(|&p| plane.flat(p)).collect()).collect();
+        if !rings_hold(&before, &after, moved, max_bytes).map_err(too_large)? {
+            return Err(distorted());
+        }
+        // In units of the movement, which may differ much between the two axes.
+        let unit = units(before.iter().flatten().copied(), moved);
+        let after: Vec<P2> = after.into_iter().flatten().map(|p| [p[0] / unit[0], p[1] / unit[1]]).collect();
+        if first_overlap(triangles.len(), |t| triangles[t].map(|i| after[i]), OVERLAP_TOLERANCE, max_bytes)
+            .map_err(too_large)?
+            .is_some()
+        {
+            return Err(invalid("surface lies on top of itself".into()));
+        }
     }
-    // In units of the movement, because the two axes may have different units.
-    let unit = units(source.iter().flatten().copied(), moved);
-    let corner = |i: usize| {
-        let p = flat(rounded[i]);
-        [p[0] / unit[0], p[1] / unit[1]]
-    };
-    let tolerance = if moved != [0.0; 2] { OVERLAP_TOLERANCE } else { 0.0 };
-    match first_overlap(triangles.len(), |t| triangles[t].map(corner), tolerance, max_bytes) {
-        Ok(None) => Ok(()),
-        Ok(Some(_)) => Err(invalid("surface lies on top of itself".into())),
-        Err(error) => Err(too_large(error)),
+    Ok(())
+}
+
+/// The plane of a surface, seen straight on. Only here is a gap as wide as it is
+/// in space, whichever axis moves its edges.
+struct Plane {
+    normal: V3,
+    /// Level if the surface is steep, along x if it is flat; then up the slope.
+    axes: [V3; 2],
+    /// Closer to level than to upright. Its heights are limited on their own.
+    level: bool,
+}
+
+impl Plane {
+    fn new(normal: V3) -> Option<Self> {
+        let n = normalize(normal, f64::MIN_POSITIVE)?;
+        let level = n[2].abs() >= n[0].abs().max(n[1].abs());
+        let first = if level { sub([1.0, 0.0, 0.0], n.map(|v| v * n[0])) } else { [-n[1], n[0], 0.0] };
+        let first = normalize(first, f64::MIN_POSITIVE)?;
+        Some(Self { normal: n, axes: [first, cross(n, first)], level })
+    }
+
+    fn flat(&self, p: V3) -> P2 {
+        self.axes.map(|axis| dot(p, axis))
+    }
+
+    /// How far a vertex that rounding moved by `by` went within the plane and out of it.
+    fn shift(&self, by: V3) -> (P2, f64) {
+        let by = [by[0], by[1], if self.level { 0.0 } else { by[2] }];
+        (self.flat(by), dot(by, self.normal))
     }
 }
 
-/// `moved` in the projection `axes`, where a wall also counts how far its vertices
-/// moved apart along the horizontal axis that the projection hides. A common shift
-/// of all of them distorts nothing.
-fn sideways(rings: &[Vec<V3>], rounded: &[V3], axes: [usize; 2], moved: P2) -> P2 {
-    let hidden = 3 - axes[0] - axes[1];
-    if hidden == 2 {
-        return moved;
-    }
-    let anchor = rings[0][0];
-    let (least, most) = rings
-        .iter()
-        .flatten()
-        .zip(rounded)
-        .map(|(p, r)| (r[hidden] - rounded[0][hidden]) - (p[hidden] - anchor[hidden]))
-        .fold((0.0f64, 0.0f64), |(least, most), shift| (least.min(shift), most.max(shift)));
-    [0, 1].map(|k| if axes[k] == 2 { moved[k] } else { moved[k].max(most - least) })
-}
-
-/// Whether every ring keeps its size and direction in space, and the triangles
-/// their total area, which also grows where the surface is no longer flat. Only sideways
-/// movement counts: heights are limited on their own, and with them left exact
-/// the result does not depend on the unit of the horizontal axes.
+/// Whether the triangles and every ring keep their size as emitted, heights
+/// included. No ring may be turned by sideways movement either; turning by a
+/// height is limited by `VERTICAL_TOLERANCE` alone.
 fn areas_hold(rings: &[Vec<V3>], rounded: &[V3], triangles: &[[usize; 3]]) -> bool {
-    let area = |points: &[V3]| {
-        points.windows(2).fold([0.0; 3], |sum, pair| add(sum, tri_normal(points[0], pair[0], pair[1])))
-    };
-    let anchor = rings[0][0];
-    let source: Vec<V3> = rings.iter().flatten().map(|&p| sub(p, anchor)).collect();
-    let total = |at: &dyn Fn(usize) -> V3| {
-        triangles.iter().map(|t| tri_normal(at(t[0]), at(t[1]), at(t[2]))).map(|n| dot(n, n).sqrt()).sum::<f64>()
-    };
-    let was = total(&|i| source[i]);
-    let is = total(&|i| [rounded[i][0] - rounded[0][0], rounded[i][1] - rounded[0][1], source[i][2]]);
-    if (is - was).abs() > AREA_TOLERANCE * was {
+    let same = |was: f64, is: f64| (is - was).abs() <= AREA_TOLERANCE * was;
+    let source: Vec<V3> = rings.iter().flatten().copied().collect();
+    let total = |p: &[V3]| triangles.iter().map(|t| norm(tri_normal(p[t[0]], p[t[1]], p[t[2]]))).sum();
+    if !same(total(&source), total(rounded)) {
         return false;
     }
+    let area = |count: usize, at: &dyn Fn(usize) -> V3| {
+        (2..count).fold([0.0; 3], |sum, i| add(sum, tri_normal(at(0), at(i - 1), at(i))))
+    };
     let mut rest = rounded;
     rings.iter().all(|ring| {
         let (after, tail) = rest.split_at(ring.len());
         rest = tail;
-        let source: Vec<V3> = ring.iter().map(|&p| sub(p, ring[0])).collect();
-        let drawn: Vec<V3> =
-            source.iter().zip(after).map(|(p, r)| [r[0] - after[0][0], r[1] - after[0][1], p[2]]).collect();
-        let (was, is) = (area(&source), area(&drawn));
-        let change = sub(is, was);
+        let was = area(ring.len(), &|i| ring[i]);
+        let emitted = area(ring.len(), &|i| after[i]);
+        let turned = sub(area(ring.len(), &|i| [after[i][0], after[i][1], ring[i][2]]), was);
         // A hole without an area has none to lose; `rings_hold` checks its gaps.
-        let reach = source.iter().map(|&p| dot(p, p)).fold(0.0, f64::max);
-        dot(was, was).sqrt() <= reach * 1e-12 || dot(change, change) <= AREA_TOLERANCE.powi(2) * dot(was, was)
+        let reach = ring.iter().map(|&p| sub(p, ring[0])).map(|p| dot(p, p)).fold(0.0, f64::max);
+        norm(was) <= reach * 1e-12 || (same(norm(was), norm(emitted)) && norm(turned) <= AREA_TOLERANCE * norm(was))
     })
 }
 

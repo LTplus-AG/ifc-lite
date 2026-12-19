@@ -11,6 +11,7 @@
 use crate::height_grid::{covers_once, feature_origin, HeightGrid};
 use crate::limits::Budget;
 use crate::height_grid_strip::{draw, Cell, Lattice};
+use crate::plan_check::cross;
 use crate::quantize::emitted;
 use crate::{CityError, CityModel, Limits};
 use ifc_lite_geometry::math::v3::V3;
@@ -142,7 +143,7 @@ fn continues_lattice(a: [BorderSample; 2], b: [BorderSample; 2], up: bool) -> bo
 
 /// Planar cross product of `pq` and `pr`: positive when `p, q, r` turn left.
 fn turn(p: V3, q: V3, r: V3) -> f64 {
-    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    cross([p[0], p[1]], [q[0], q[1]], [r[0], r[1]])
 }
 
 /// Both borders step along the seam by the same vector, within 1 %. Grids of
@@ -272,9 +273,8 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
     });
     let mut features = Vec::with_capacity(strips.len());
     for (i, strip) in strips.into_iter().enumerate() {
-        budget.metadata(&attributes)?;
         let feature = strip.feature(i, attributes.clone());
-        budget.text(feature.id.len())?;
+        budget.feature(&feature)?;
         features.push(feature);
     }
     Ok(Some(CityModel {

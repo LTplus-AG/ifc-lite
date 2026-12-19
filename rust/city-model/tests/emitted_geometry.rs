@@ -295,3 +295,89 @@ fn strips_of_one_seam_meet_exactly() {
     assert_eq!(vertices.len(), 529 * 6);
     assert_eq!(distinct.len(), 2 * 530);
 }
+
+/// #14197: the slot runs along the contour of a steep roof. Both views along an
+/// axis hid the sideways movement that nearly doubled or halved its width.
+#[test]
+fn a_steep_roof_keeps_its_slot() {
+    let roof = |x: f64, z: f64| {
+        let q = |y: f64, z: f64| [x + 0.9 * z, y, z];
+        far_from_the_origin(&[
+            q(0.0, 0.0), q(100.0, 0.0), q(100.0, z), q(20.0, z),
+            q(20.0, z + 0.12), q(100.0, z + 0.12), q(100.0, 10.0), q(0.0, 10.0),
+        ])
+    };
+    for z in [5.0, 5.07] {
+        assert!(roof(100.0, z).complete, "{:?}", roof(100.0, z).diagnostics);
+        assert!(distorted(&roof(2_600_000.0, z)), "slot at {z}");
+    }
+}
+
+/// #14197: in degrees the plan area is a tiny number next to the heights, so a
+/// roof could become a wall.
+#[test]
+fn a_roof_in_degrees_keeps_its_slope() {
+    let roof = |x: f64, run: f64, rise: f64| {
+        [[x, 35.68, 10.0], [x + run, 35.68, 10.0 + rise], [x + run, 35.6808, 10.0 + rise], [x, 35.6808, 10.0]]
+    };
+    for (x, run, rise) in [(139.750_01, 7e-6, 1.0), (139.750_003_1, 7e-6, 1.0), (139.750_003_1, 2e-5, 1.2)] {
+        assert!(distorted(&far_from_the_origin(&roof(x, run, rise))), "{x} {run}");
+        // On its own the same roof has its origin next to it.
+        let model = surface(json!(roof(x, run, rise)), json!([[0, 1, 2, 3]]));
+        assert!(model.complete, "{:?}", model.diagnostics);
+    }
+}
+
+/// #14197: the area was measured with the source heights, not the emitted ones.
+#[test]
+fn a_height_that_rounds_away_counts_as_lost_area() {
+    let sliver = |rise: i32| {
+        let z = 409_600_000;
+        let source = json!({
+            "type": "CityJSON", "version": "2.0",
+            "transform": {"scale": [0.00001, 0.00001, 0.00001], "translate": [0.0, 0.0, 0.0]},
+            "vertices": [[0, 0, 0], [100_000, 0, 0], [0, 100_000, 0],
+                [0, 0, z], [50, 0, z + rise], [50, 800_000, z + rise], [0, 800_000, z]],
+            "CityObjects": {"building": {"type": "Building", "geometry": [{"type": "MultiSurface", "lod": "2",
+                "boundaries": [[[0, 1, 2]], [[3, 4, 5, 6]]]}]}}
+        });
+        parse_cityjson(&serde_json::to_vec(&source).unwrap(), &ParseOptions::default()).unwrap()
+    };
+    assert!(sliver(16).complete, "4.8 %: {:?}", sliver(16).diagnostics);
+    assert!(distorted(&sliver(17)), "5.3 %");
+    assert!(distorted(&sliver(24)), "9.9 %");
+}
+
+/// #14197: every strip repeats its type, part name and meaning.
+#[test]
+fn every_strip_of_a_seam_counts_towards_the_metadata_limit() {
+    let side = |first: f64| {
+        let positions = (0..530).flat_map(|r| {
+            let r = f64::from(r);
+            [first, first + 1.0].map(|j| [500_000.0 + 10.0 * j, 5_000_000.0 + 10.0 * r + 0.1 * j, 20.0])
+        });
+        grid(2, positions.collect())
+    };
+    let build = |max_output_metadata_bytes| {
+        seam(SeamSide::EastWest, side(0.0), side(2.0), &Limits { max_output_metadata_bytes, ..Limits::default() })
+    };
+    assert_eq!(build(10_000).unwrap().unwrap().features.len(), 7);
+    assert!(matches!(build(1_318), Err(CityError::Limit(_))));
+    assert!(matches!(build(1_405), Err(CityError::Limit(_))));
+}
+
+/// #14197: seen straight on almost nothing moves. But f32 steps by 0.5 m here, and
+/// the wall crosses from one step to the next at its slot.
+#[test]
+fn a_wall_that_bends_out_of_its_plane_at_its_slot_is_refused() {
+    let wall = |x: f64, lean: f64| {
+        let at = |y: f64, z: f64| [x + lean * (10.0 - y), y, z];
+        [
+            at(0.0, 0.0), at(0.0, 5.5), at(9.6, 5.5), at(9.6, 1.1),
+            at(10.3, 1.1), at(10.3, 5.5), at(20.0, 5.5), at(20.0, 0.0),
+        ]
+    };
+    let x = 4_952_050.25;
+    assert!(far_from_the_origin(&wall(x, 0.0)).complete);
+    assert!(distorted(&far_from_the_origin(&wall(x, 1e-3))));
+}

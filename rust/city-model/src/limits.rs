@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::{CityError, CityModel, Diagnostic};
+use crate::{CityError, CityFeature, CityModel, Diagnostic};
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -155,6 +155,19 @@ impl<'a> Budget<'a> {
         }
         Ok(())
     }
+    /// Charge everything that a finished feature says about itself and its parts.
+    pub fn feature(&mut self, feature: &CityFeature) -> Result<(), CityError> {
+        let links = feature.parents.iter().chain(&feature.children).map(String::len).sum::<usize>();
+        self.text(feature.id.len() + feature.object_type.len() + links)?;
+        self.metadata(&feature.attributes)?;
+        for part in &feature.mesh.parts {
+            self.text(part.name.len() + part.lod.as_ref().map_or(0, String::len))?;
+            if let Some(semantic) = &part.semantic {
+                self.metadata(semantic)?;
+            }
+        }
+        Ok(())
+    }
     /// Charge text copied into the result: metadata, repeated ids, diagnostics.
     pub fn text(&mut self, bytes: usize) -> Result<(), CityError> {
         self.metadata_bytes = self.metadata_bytes.saturating_add(bytes);
@@ -196,5 +209,47 @@ impl<'a> Budget<'a> {
             self.limits.max_output_indices,
             "output indices",
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CityMesh, CityMeshPart};
+    use serde_json::json;
+
+    /// #14197: grids and seams left out the type, the part name and its meaning.
+    #[test]
+    fn every_text_of_a_feature_is_charged() {
+        let fits = |long: usize| {
+            let text = |field: usize| if field == long { "x".repeat(1000) } else { "x".into() };
+            let feature = CityFeature {
+                id: text(0),
+                object_type: text(1),
+                parents: vec![text(2)],
+                children: vec![text(3)],
+                attributes: json!({"a": text(4)}),
+                origin: [0.0; 3],
+                mesh: CityMesh {
+                    parts: vec![CityMeshPart {
+                        name: text(5),
+                        first_index: 0,
+                        index_count: 0,
+                        geometry_index: 0,
+                        surface_index: 0,
+                        boundary_path: Vec::new(),
+                        lod: Some(text(6)),
+                        semantic: Some(json!({"type": text(7)})),
+                    }],
+                    ..CityMesh::default()
+                },
+            };
+            let limits = Limits { max_output_metadata_bytes: 999, ..Limits::default() };
+            Budget::new(&limits).feature(&feature).is_ok()
+        };
+        for field in 0..8 {
+            assert!(!fits(field), "field {field}");
+        }
+        assert!(fits(8));
     }
 }

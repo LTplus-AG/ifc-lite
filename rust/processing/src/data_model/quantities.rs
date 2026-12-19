@@ -16,8 +16,14 @@ pub(super) fn extract_quantities(
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
 ) -> Vec<QuantitySet> {
-    // First, collect all IfcElementQuantity entities
-    // PERF: Use eq_ignore_ascii_case to avoid string allocation per comparison
+    // A set id is read once, at its LAST record: the one core's entity index
+    // resolves the id to (keep-last, #7682), exactly as `extract_properties`
+    // reads property sets. An earlier record with the id is not a set, so it
+    // does not add a second row under the same `qset_id`.
+    let qset_jobs: Vec<_> = qset_jobs
+        .iter()
+        .filter(|job| entity_index.get(&job.id).is_some_and(|&(start, _)| start == job.start))
+        .collect();
     tracing::debug!(count = qset_jobs.len(), "Extracting quantity sets");
 
     qset_jobs
@@ -29,7 +35,10 @@ pub(super) fn extract_quantities(
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;
 
                 // IfcElementQuantity: [0]=GlobalId, [1]=OwnerHistory, [2]=Name, [3]=Description, [4]=MethodOfMeasurement, [5]=Quantities
-                let qset_name = entity.get_string(slot::IfcElementQuantity::NAME.index())?.to_string();
+                // `Name` is OPTIONAL (inherited from `IfcRoot`): an unnamed set
+                // keeps its quantities under `''`, as `quantity.rs` and the
+                // browser's `readQuantitySetRecord` do, rather than vanishing.
+                let qset_name = entity.get_string(slot::IfcElementQuantity::NAME.index()).unwrap_or_default().to_string();
                 let method_of_measurement = entity.get_string(slot::IfcElementQuantity::METHOD_OF_MEASUREMENT.index()).map(|s| s.to_string());
                 let has_quantities = entity.get_list(slot::IfcElementQuantity::QUANTITIES.index())?;
 
@@ -76,7 +85,12 @@ fn extract_quantity_value(entity: &DecodedEntity) -> Option<Quantity> {
 
     // All IFC quantity types have:
     // [0]=Name, [1]=Description, [2]=Unit, [3]=*Value, [4]=Formula (optional, IFC4)
-    let quantity_name = entity.get_string(slot::IfcPhysicalQuantity::NAME.index())?.to_string();
+    // An unnamed quantity is skipped, as `quantity.rs` and the browser's
+    // `if (!qtyName) continue` (`quantity-collect.ts`) skip it.
+    let quantity_name = entity
+        .get_string(slot::IfcPhysicalQuantity::NAME.index())
+        .filter(|name| !name.is_empty())?
+        .to_string();
 
     // Value is at index 3 for all quantity types
     let quantity_value = entity.get_float(super::quantity::QUANTITY_VALUE)?;

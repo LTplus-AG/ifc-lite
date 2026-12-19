@@ -474,3 +474,142 @@ fn issue_9582_optional_tables_drop_only_themselves() {
         serde_json::to_value(&full.spatial_hierarchy).unwrap()
     );
 }
+
+// B212: association targets. These read the classification and document
+// tables `extract_data_model` builds; they sit here, beside the rooted
+// fixture that already carries both tables.
+
+fn association_model(schema: &str, data: &str) -> DataModel {
+    extract_data_model(&format!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n\
+         #1=IFCWALL('Wall00000000000000B2121',$,'Target wall',$,$,$,$,$,$);\n\
+         #2=IFCWALL('Wall00000000000000B2122',$,'Wrong target',$,$,$,$,$,$);\n\
+         {data}\nENDSEC;\nEND-ISO-10303-21;\n"
+    ))
+}
+
+type Fields = (Option<String>, Option<String>, Option<String>, Option<String>);
+
+fn classification_fields(dm: &DataModel) -> Vec<Fields> {
+    dm.classifications
+        .iter()
+        .map(|c| (c.system_name.clone(), c.identification.clone(), c.name.clone(), c.location.clone()))
+        .collect()
+}
+
+fn s(text: &str) -> Option<String> {
+    Some(text.to_string())
+}
+
+/// A non-`IfcClassificationSelect` target is a broken association: it no
+/// longer reads the target's GlobalId as `location` and its Name as `name`.
+#[test]
+fn b212_a_classification_aimed_at_a_wall_reads_no_reference_fields() {
+    let dm = association_model("IFC4", "#10=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21201',$,$,$,(#1),#2);");
+    assert_eq!(dm.classifications.len(), 1, "the association itself is kept");
+    assert_eq!(classification_fields(&dm), [(None, None, None, None)]);
+}
+
+/// A direct `IfcClassification` carries its `Name` as both system and name,
+/// and its IFC4 `Location`, as the browser's `decodeClassificationInfo` does.
+#[test]
+fn b212_a_direct_classification_keeps_its_name_and_location() {
+    let dm = association_model(
+        "IFC4",
+        "#5=IFCCLASSIFICATION('bSI','2015',$,'Uniclass 2015','d','https://uniclass.example',$);\n\
+         #10=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21201',$,$,$,(#1),#5);",
+    );
+    assert_eq!(
+        classification_fields(&dm),
+        [(s("Uniclass 2015"), None, s("Uniclass 2015"), s("https://uniclass.example"))]
+    );
+}
+
+/// The `ReferencedSource` walk has no fixed hop limit (it had 8, and silently
+/// lost the system past it); a cycle or a non-reference link still ends it
+/// with no system.
+#[test]
+fn b212_a_long_reference_chain_reaches_its_system_and_a_cycle_ends() {
+    let mut data = String::from("#5=IFCCLASSIFICATION($,$,$,'Deep System',$,$,$);\n");
+    // #100 -> #101 -> ... -> #111 -> #5: twelve reference hops.
+    for id in 100..112u32 {
+        let next = if id == 111 { 5 } else { id + 1 };
+        data.push_str(&format!("#{id}=IFCCLASSIFICATIONREFERENCE($,'C{id}',$,#{next},$,$);\n"));
+    }
+    data.push_str(
+        "#200=IFCCLASSIFICATIONREFERENCE($,'Loop',$,#201,$,$);\n\
+         #201=IFCCLASSIFICATIONREFERENCE($,'Back',$,#200,$,$);\n\
+         #300=IFCCLASSIFICATIONREFERENCE($,'Odd',$,#2,$,$);\n\
+         #10=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21201',$,$,$,(#1),#100);\n\
+         #11=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21202',$,$,$,(#1),#105);\n\
+         #12=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21203',$,$,$,(#1),#200);\n\
+         #13=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21204',$,$,$,(#1),#300);",
+    );
+    let dm = association_model("IFC4", &data);
+    let mut systems: Vec<_> =
+        dm.classifications.iter().map(|c| (c.identification.clone(), c.system_name.clone())).collect();
+    systems.sort();
+    assert_eq!(
+        systems,
+        [
+            (s("C100"), s("Deep System")),
+            (s("C105"), s("Deep System")),
+            (s("Loop"), None),
+            (s("Odd"), None),
+        ]
+    );
+}
+
+fn document_fields(dm: &DataModel) -> Vec<Fields> {
+    dm.documents
+        .iter()
+        .map(|d| (d.identification.clone(), d.name.clone(), d.location.clone(), d.description.clone()))
+        .collect()
+}
+
+/// A non-document target no longer reads as an `IfcDocumentReference`.
+#[test]
+fn b212_a_document_aimed_at_a_wall_reads_no_reference_fields() {
+    let dm = association_model("IFC4", "#10=IFCRELASSOCIATESDOCUMENT('Doc00000000000000B21201',$,$,$,(#1),#2);");
+    assert_eq!(dm.documents.len(), 1, "the association itself is kept");
+    assert_eq!(document_fields(&dm), [(None, None, None, None)]);
+}
+
+/// IFC2X3's `IfcDocumentReference` has three attributes. Slots 3-4 (IFC4's
+/// `Description` / `ReferencedDocument`) are not read there even when a
+/// writer emits them; IFC4 still reads and follows them.
+#[test]
+fn b212_an_ifc2x3_document_reference_reads_three_attributes() {
+    let data = "#6=IFCDOCUMENTINFORMATION('INFO-1','Info name','Info description',$,$,$,$,$,$,$,$,$,$,$,$,$,$);\n\
+                #5=IFCDOCUMENTREFERENCE('https://docs.example/a','DOC-1',$,'Extra description',#6);\n\
+                #10=IFCRELASSOCIATESDOCUMENT('Doc00000000000000B21201',$,$,$,(#1),#5);";
+    assert_eq!(
+        document_fields(&association_model("IFC2X3", data)),
+        [(s("DOC-1"), None, s("https://docs.example/a"), None)]
+    );
+    assert_eq!(
+        document_fields(&association_model("IFC4", data)),
+        [(s("DOC-1"), s("Info name"), s("https://docs.example/a"), s("Extra description"))]
+    );
+}
+
+/// A long distinct `ReferencedSource` chain resolves in one walk whose cost is
+/// linear in its length: 50,000 hops, every one a fresh id, from two
+/// associations (the second starts mid-chain and must hit the memo).
+#[test]
+fn b212_a_fifty_thousand_hop_chain_resolves() {
+    const HOPS: u32 = 50_000;
+    let mut data = String::from("#5=IFCCLASSIFICATION($,$,$,'Far System',$,$,$);\n");
+    for id in 1_000..1_000 + HOPS {
+        let next = if id == 1_000 + HOPS - 1 { 5 } else { id + 1 };
+        data.push_str(&format!("#{id}=IFCCLASSIFICATIONREFERENCE($,'C{id}',$,#{next},$,$);\n"));
+    }
+    data.push_str(&format!(
+        "#10=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21201',$,$,$,(#1),#1000);\n\
+         #11=IFCRELASSOCIATESCLASSIFICATION('Cls00000000000000B21202',$,$,$,(#1),#{});",
+        1_000 + HOPS / 2
+    ));
+    let dm = association_model("IFC4", &data);
+    assert_eq!(dm.classifications.len(), 2);
+    assert!(dm.classifications.iter().all(|c| c.system_name.as_deref() == Some("Far System")));
+}

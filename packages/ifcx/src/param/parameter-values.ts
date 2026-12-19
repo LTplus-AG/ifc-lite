@@ -13,11 +13,13 @@
  */
 
 import { PropertyValueType } from '@ifc-lite/data';
-import { ATTR, type ComposedNode } from '../types.js';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { ATTR, V5A_ATTR_PREFIX, type ComposedNode } from '../types.js';
 import { definitionKeyOf, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 
 export const PARAM_PREFIX = 'ifcxparam::';
 
+const STATED_VALUES = `${V5A_ATTR_PREFIX}${PARAMETER_VALUES_SET}::`;
 const DEFINITION = `${PARAM_PREFIX}definition`;
 const INPUT_KEY = /^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/;
 /** `<definition id>@<version>`, as the ifcx-param common schema spells a pin. */
@@ -43,6 +45,17 @@ export interface ParameterValue {
   propType: PropertyValueType;
   value: string | number | boolean;
   dataType?: string;
+}
+
+/**
+ * The attributes properties and quantities are read from. On a node with stored
+ * inputs, what a layer states under the name of their set is left out, whatever
+ * its shape: the stored inputs are what the object is evaluated from.
+ */
+export function withoutStatedValues(attributes: Map<string, unknown>): Map<string, unknown> {
+  const keys = [...attributes.keys()];
+  if (!keys.some((key) => key.startsWith(STATED_VALUES)) || !keys.some((key) => INPUT_KEY.test(key))) return attributes;
+  return new Map([...attributes].filter(([key]) => !key.startsWith(STATED_VALUES)));
 }
 
 type Inputs = Record<string, unknown>;

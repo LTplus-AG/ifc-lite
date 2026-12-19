@@ -156,15 +156,27 @@ describe('parameter values as properties (ifcx-param#34)', () => {
     }
   });
 
-  it('shows the stored value alone when a layer also states the set as ordinary properties', async () => {
-    const r = await parseFederatedIfcx([
-      { name: 'base', buffer: buffer(file(scene({ [value('length')]: 2 }), 'base')) },
-      { name: 'edit', buffer: buffer(file([{ path: 'valve', attributes: {
-        [`bsi::ifc::v5a::${SET}::length`]: { type: 'IfcReal', value: 7 }, [`bsi::ifc::v5a::${SET}::extra`]: { type: 'IfcReal', value: 8 },
-      } }], 'edit')) },
-    ]);
-    const shown = sets(r, 'valve').filter((s) => s.name === SET);
-    assert.deepEqual(shown.map((s) => s.properties.map((p) => [p.name, p.value])), [[['length', 2]]]);
+  it('shows the stored value alone, whatever shape a layer states under the set name', async () => {
+    const stated: unknown[] = [{ type: 'IfcReal', value: 7 }, 7, 'seven', true, [7, 8], { nested: 7 }, null];
+    for (const shape of stated) {
+      const r = await parseFederatedIfcx([
+        { name: 'base', buffer: buffer(file(scene({ [value('length')]: 2 }), 'base')) },
+        { name: 'typed', buffer: buffer(file([{ path: 'valve', attributes: { [`bsi::ifc::v5a::${SET}::length`]: { type: 'IfcReal', value: 6 } } }], 'typed')) },
+        { name: 'edit', buffer: buffer(file([{ path: 'valve', attributes: {
+          [`bsi::ifc::v5a::${SET}::length`]: shape, [`bsi::ifc::v5a::${SET}::extra`]: shape, 'bsi::ifc::prop::Length': 7,
+        } }], 'edit')) },
+      ]);
+      const label = JSON.stringify(shape);
+      assert.deepEqual(sets(r, 'valve').filter((s) => s.name === SET).map((s) => s.properties.map((p) => [p.name, p.value])), [[['length', 2]]], label);
+      const quantities = r.quantities.getForEntity(r.pathToId.get('valve')!);
+      assert.deepEqual(quantities.map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]), [['Qto_ValveBaseQuantities', [['Length', 7]]]], label);
+    }
+  });
+
+  it('keeps a flat property a hidden entry of the set would mirror', async () => {
+    const r = await parseIfcx(buffer(file(scene({ [value('length')]: 2 }, { [`bsi::ifc::v5a::${SET}::Length`]: 7, 'bsi::ifc::prop::Length': 7 }))));
+    assert.deepEqual(r.quantities.getForEntity(r.pathToId.get('valve')!).map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),
+      [['Qto_ValveBaseQuantities', [['Length', 7]]]]);
   });
 
   it('reads a federated stack alike: a later layer changes the type value every occurrence shows', async () => {

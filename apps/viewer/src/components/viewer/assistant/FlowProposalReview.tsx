@@ -8,6 +8,7 @@ import { GitBranch } from 'lucide-react';
 import { create } from 'zustand';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useAssistant } from '@/lib/assistant/conversation';
 import { EvidenceView } from '../analysis/EvidenceView';
@@ -69,8 +70,8 @@ function FlowPatchReview() {
         <FlowCodeParams code={review.proposal.code} />
         {review.proposal.tracking.length > 0 && <>
           <FlowTrackingImpacts impacts={review.proposal.tracking} />
-          <label className="flex items-start gap-2"><input type="checkbox" checked={review.trackingAcknowledged}
-            disabled={!isFlowProposalCurrent(review.proposal)} onChange={event => useFlowReview.setState({ trackingAcknowledged: event.target.checked })} />{t('flowAssistant.trackingAcknowledge')}</label>
+          <label className="flex items-start gap-2"><Checkbox checked={review.trackingAcknowledged}
+            disabled={!isFlowProposalCurrent(review.proposal)} onCheckedChange={checked => useFlowReview.setState({ trackingAcknowledged: checked })} />{t('flowAssistant.trackingAcknowledge')}</label>
         </>}
         {!isFlowProposalCurrent(review.proposal) && <p role="alert" className="rounded border border-warn-border bg-warn-surface p-2">{t('assistant.flowProposalStale')}</p>}
         <details><summary className="cursor-pointer py-1">{t('assistant.flowBefore')}</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs">{review.proposal.beforeJson}</pre></details>
@@ -81,8 +82,8 @@ function FlowPatchReview() {
             <p className="font-mono text-2xs text-muted-foreground break-all">{review.proposal.digest}</p>
           </div>
         </details>
-        <label className="flex min-h-6 items-center gap-2"><input type="checkbox" className="h-4 w-4 shrink-0" checked={review.approved}
-          disabled={!isFlowProposalCurrent(review.proposal)} onChange={event => useFlowReview.setState({ approved: event.target.checked })} />{t('assistant.flowApproved')}</label>
+        <label className="flex min-h-6 items-center gap-2"><Checkbox checked={review.approved}
+          disabled={!isFlowProposalCurrent(review.proposal)} onCheckedChange={checked => useFlowReview.setState({ approved: checked })} />{t('assistant.flowApproved')}</label>
         <Button size="sm" className="h-7" disabled={!review.approved || !isFlowProposalCurrent(review.proposal)
           || (review.proposal.tracking.length > 0 && !review.trackingAcknowledged)} onClick={() => run(() => {
           const receipt = applyFlowProposal(review.proposal!, review.proposal!.digest, { trackingAcknowledged: review.trackingAcknowledged });

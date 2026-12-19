@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -98,7 +99,7 @@ export function RoomCommandReview({ proposal, origin, onAttach }: { proposal: Ro
       </ul>
       {planned.skipped.length > 0 && <p>{t('roomReview.skipped', { count: planned.skipped.length })}</p>}
       {!coverageUnavailable && (c.action === 'edit' || c.action === 'autoAll') && !planned.created.length && !planned.updated.length && !planned.deleted.length && <p>{t(c.action==='autoAll'?'roomReview.noChanges':'roomReview.sessionOnly')}</p>}
-      {!applied && <label className="flex items-center gap-2"><input type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />{t('roomReview.approveAction')}</label>}
+      {!applied && <label className="flex items-center gap-2"><Checkbox checked={approved} onCheckedChange={setApproved} />{t('roomReview.approveAction')}</label>}
       {!applied && <Button size="sm" disabled={!approved || stale || !!review.snapshot.storeys?.some(row=>row.status==='unavailable')} onClick={apply}>{t('roomReview.apply')}</Button>}
       {onAttach && !applied && !stale && <Button size="sm" variant="outline" onClick={() => {
         try { review.validate(); onAttach(review); }

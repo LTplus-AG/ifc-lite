@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useState, type ReactNode } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { loadStructuralWrites } from '@/sdk/adapters/store-adapter-structural';
@@ -53,7 +54,7 @@ export function StructuralReviewControls<R extends { validate(): void }>({ flow,
 }) {
   const { t } = useTranslation();
   const { acknowledgeEach, acknowledged, setAcknowledged, review, problem, stale, receipt, receiptProblem, writes, loadWrites } = flow;
-  const acknowledge = !receipt && <label className="flex items-center gap-2"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{acknowledgement}</label>;
+  const acknowledge = !receipt && <label className="flex items-center gap-2"><Checkbox checked={acknowledged} onCheckedChange={setAcknowledged} />{acknowledgement}</label>;
   return <>
     {!acknowledgeEach && acknowledge}
     {!receipt && <Button size="sm" variant="outline" disabled={!build || writes === 'loading'} onClick={() => writes === 'ready' ? build && flow.prepare(build) : loadWrites()}>{prepareLabel}</Button>}

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Spinner } from '@/components/ui/spinner';
 
 import type { ComponentType } from 'react';
@@ -38,13 +40,13 @@ export function SourceEntityList<T extends { id: string; name: string }>({
     <ul className="divide-y">
       {items.map((item) => (
         <li key={item.id}>
-          <button
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent"
+          <PlainButton row
+            className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent"
             onClick={() => onSelect(item)}
           >
             <Icon className="h-4 w-4 text-muted-foreground" />
             <span className="truncate">{item.name}</span>
-          </button>
+          </PlainButton>
         </li>
       ))}
       {items.length === 0 && (
@@ -68,15 +70,17 @@ export function LoadMoreRow({ hasMore, loading, onLoadMore, label }: LoadMoreRow
   if (!hasMore) return null;
   return (
     <div className="px-3 py-2">
-      <button
+      <Button
         type="button"
-        className="flex w-full items-center justify-center gap-2 rounded border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+        variant="outline"
+        size="sm"
+        className="w-full text-muted-foreground"
         disabled={loading}
         onClick={onLoadMore}
       >
         {loading && <Spinner size="sm" />}
         {loading ? t('common.loading') : label}
-      </button>
+      </Button>
     </div>
   );
 }

@@ -4,6 +4,8 @@
 
 import { useState } from 'react';
 import { FileText, PenLine } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { usePanelControls } from '@/hooks/usePanelControls';
@@ -74,7 +76,7 @@ export function ReportDraftReview() {
       </div>
       <label className="sr-only" htmlFor="assistant-report-name">{t('assistant.reportName')}</label>
       <div className="flex flex-wrap items-center gap-1">
-        <input id="assistant-report-name" className="min-w-32 flex-1 h-7 border border-input rounded bg-background px-2" value={name}
+        <Input id="assistant-report-name" className="h-7 min-w-32 flex-1 px-2 text-xs" value={name}
           maxLength={200} disabled={busy} placeholder={t('assistant.reportName')} onChange={event => { setName(event.target.value); setApproved(false); }} />
         <Button variant="outline" size="sm" className="h-7 shrink-0" disabled={!eligible || busy} onClick={() => {
           try { setDraft(prepareReportDraft(name, language)); setApproved(false); setSaved(false); setError(null); }
@@ -95,8 +97,8 @@ export function ReportDraftReview() {
         </details>
         <details><summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">{t('assistant.reportContents')}</summary><pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs">{draft.documentJson}</pre></details>
         {!current && !saved && <p role="alert" className="rounded border border-warn-border bg-warn-surface p-2">{t('assistant.reportStale')}</p>}
-        <label className="flex min-h-6 items-center gap-2"><input type="checkbox" className="h-4 w-4 shrink-0" checked={approved} disabled={!current || busy || saved}
-          onChange={event => setApproved(event.target.checked)} />{t('assistant.reportApproved')}</label>
+        <label className="flex min-h-6 items-center gap-2"><Checkbox checked={approved} disabled={!current || busy || saved}
+          onCheckedChange={setApproved} />{t('assistant.reportApproved')}</label>
         <div className="flex flex-wrap gap-1">
           <Button size="sm" className="h-7" disabled={!approved || !current || busy || saved || blocked} onClick={() => void save()}>{t('assistant.saveReport')}</Button>
           <Button variant="outline" size="sm" className="h-7" disabled={!approved || busy || blocked} onClick={() => exportDocument(draft.document)}>{t('assistant.exportReport')}</Button>

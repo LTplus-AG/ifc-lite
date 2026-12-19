@@ -8,6 +8,7 @@ import '@/i18n/catalogues/semantic-assist.register';
 import { History, Key, ListChecks, RefreshCw, Send, SlidersHorizontal, Square, MessageSquare } from 'lucide-react';
 import { ConversationLibrary } from './ConversationLibrary';
 import { SourcePicker } from './SourcePicker';
+import { Textarea } from '@/components/ui/textarea';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -200,10 +201,10 @@ export function AssistantPanel() {
       <ComposerAttachments model={model} value={attachments} onChange={setAttachments} disabled={!canAsk} sent={sent} />
       <label className="sr-only" htmlFor="assistant-prompt">{t('assistant.prompt')}</label>
       {/* A draft stays editable during provider setup and while an answer streams. */}
-      <textarea id="assistant-prompt" ref={promptRef} rows={2} maxLength={8000} disabled={!state.snapshot || stale} value={prompt}
+      <Textarea id="assistant-prompt" ref={promptRef} rows={2} maxLength={8000} disabled={!state.snapshot || stale} value={prompt}
         aria-describedby={needsModel || needsKey ? 'assistant-model-setup' : undefined}
         placeholder={t('assistant.placeholder')}
-        className="w-full resize-none rounded border border-input bg-background p-2 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60"
+        className="min-h-0 resize-none p-2 text-xs"
         onChange={event => setAssistantDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;

@@ -6,6 +6,9 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { EntityResult, RequirementResult, SetResult, FailureReasonCode } from '@ifc-lite/ids';
 import type { RequirementGroup } from '@/hooks/ids/idsRequirementGrouping';
+import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
+import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
@@ -50,9 +53,8 @@ export function EntityResultRow({ entity, onClick, detailsOpen, onToggleDetails 
   return (
     <div className="hover:bg-muted/50 focus-within:bg-muted/50 focus-within:ring-2 focus-within:ring-primary focus-within:ring-inset rounded-md">
       <div className="flex items-center">
-        <button
-          type="button"
-          className="flex-1 min-w-0 p-2 text-left flex items-center gap-2 focus:outline-none"
+        <PlainButton
+          className="flex-1 min-w-0 p-2 text-left flex items-center gap-2 focus-visible:ring-0"
           onClick={onClick}
           aria-label={t(entity.passed ? 'idsPanel.entityAriaLabelPassed' : 'idsPanel.entityAriaLabelFailed', {
             name: entity.entityName || '#' + entity.expressId,
@@ -69,16 +71,15 @@ export function EntityResultRow({ entity, onClick, detailsOpen, onToggleDetails 
               {entity.globalId && ` · ${entity.globalId}`}
             </div>
           </div>
-        </button>
-        <button
-          type="button"
-          className="shrink-0 p-3 rounded hover:bg-accent focus:outline-none"
+        </PlainButton>
+        <PlainButton
+          className="shrink-0 p-3 rounded hover:bg-accent"
           onClick={onToggleDetails}
           aria-expanded={detailsOpen}
           aria-label={t(detailsOpen ? 'idsPanel.hideDetails' : 'idsPanel.showDetails')}
         >
           {detailsOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-        </button>
+        </PlainButton>
       </div>
       {detailsOpen && (
         <div className="pl-8 pr-2 pb-2 space-y-1">
@@ -133,9 +134,8 @@ export function RequirementGroupRow({ group, onEntityClick }: RequirementGroupRo
 
   return (
     <div className="rounded-md border border-border/60">
-      <button
-        type="button"
-        className="w-full p-2 text-left flex items-start gap-2 hover:bg-muted/50 rounded-md disabled:hover:bg-transparent"
+      <PlainButton row
+        className="p-2 flex items-start gap-2 hover:bg-muted/50 rounded-md disabled:cursor-default disabled:hover:bg-transparent"
         onClick={() => hasFailures && setShowFailures((v) => !v)}
         disabled={!hasFailures}
         aria-expanded={hasFailures ? showFailures : undefined}
@@ -170,14 +170,13 @@ export function RequirementGroupRow({ group, onEntityClick }: RequirementGroupRo
         {hasFailures && (
           showFailures ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />
         )}
-      </button>
+      </PlainButton>
       {showFailures && hasFailures && (
         <div className="pl-6 pr-2 pb-2 space-y-1">
           {group.failingEntities.map((entity) => (
-            <button
+            <PlainButton row
               key={`${entity.modelId}:${entity.expressId}`}
-              type="button"
-              className="w-full text-left text-xs p-1.5 rounded hover:bg-muted/50 flex flex-col gap-0.5"
+              className="text-xs p-1.5 rounded hover:bg-muted/50 flex flex-col gap-0.5"
               onClick={() => onEntityClick(entity.modelId, entity.expressId)}
             >
               <span className="truncate">
@@ -188,7 +187,7 @@ export function RequirementGroupRow({ group, onEntityClick }: RequirementGroupRo
               {entity.failureReason && (
                 <span className="text-danger">{reasonLabel(entity.failureReason)}</span>
               )}
-            </button>
+            </PlainButton>
           ))}
         </div>
       )}
@@ -218,8 +217,7 @@ export function SetResultRow({ result, onIsolate }: SetResultRowProps) {
   return (
     <div className="rounded-md border border-border/60">
       <div className="flex items-start gap-2 p-2">
-        <button
-          type="button"
+        <PlainButton
           className="flex-1 min-w-0 flex items-start gap-2 text-left hover:bg-muted/50 rounded-md -m-1 p-1"
           onClick={() => setShowMembers((v) => !v)}
           aria-expanded={showMembers}
@@ -246,15 +244,14 @@ export function SetResultRow({ result, onIsolate }: SetResultRowProps) {
             </div>
           </div>
           {showMembers ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
-        </button>
+        </PlainButton>
         {result.members.length > 0 && (
-          <button
-            type="button"
-            className="shrink-0 text-xs text-primary hover:underline px-1 py-1"
+          <PlainButton
+            className={cn(TEXT_LINK_CLASS, 'shrink-0 p-1 text-xs')}
             onClick={() => onIsolate(result.members)}
           >
             {t('common.isolate')}
-          </button>
+          </PlainButton>
         )}
       </div>
       {showMembers && (

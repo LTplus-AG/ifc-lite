@@ -175,15 +175,74 @@ fn an_inset_never_turns_a_narrow_room_inside_out_14048() {
     assert!((signed_area(&plate.gap_boundary(f, -1.0)) - 3.8 * 2.8).abs() < 1e-9);
 }
 
+fn room<const N: usize>(pts: [Pt; N], half: [f64; N], snap: f64) -> SpacePlate {
+    let segs: Vec<InputSegment> = (0..N)
+        .map(|i| InputSegment::new(pts[i], pts[(i + 1) % N], Some(i as u32)).with_half_thickness(half[i]))
+        .collect();
+    SpacePlate::build(&segs, opts(snap, 0.5))
+}
+
+#[test]
+fn a_gap_inset_falls_back_when_a_narrow_arm_folds_over_14048() {
+    let plate = room(
+        [[0.0, 0.0], [8.0, 0.0], [8.0, 0.4], [4.0, 0.4], [4.0, 4.0], [0.0, 4.0]],
+        [0.25; 6],
+        0.01,
+    );
+    let f = only_room(&plate);
+    assert_same_ring(&plate.gap_boundary(f, -1.0), &plate.face_outline(f), "folded arm");
+}
+
+#[test]
+fn a_gap_inset_falls_back_when_a_chamfer_crosses_its_neighbours_14048() {
+    let plate = room(
+        [[0.0, 0.0], [9.9, 0.0], [10.0, 0.1], [10.0, 5.0], [0.0, 5.0]],
+        [0.25; 5],
+        0.01,
+    );
+    let f = only_room(&plate);
+    assert_same_ring(&plate.gap_boundary(f, -1.0), &plate.face_outline(f), "crossed chamfer");
+}
+
+#[test]
+fn an_inset_falls_back_when_a_simple_jog_leaves_the_room_14048() {
+    // The miter at x = 0.08 - 0.52 lies outside even though the ring is simple.
+    let plate = room(
+        [[0.0, 0.0], [0.08, 0.0], [0.08, 0.06], [1.17, 0.06], [1.17, 3.7], [0.0, 3.7]],
+        [0.43, 0.52, 0.05, 0.05, 0.79, 0.39],
+        0.01,
+    );
+    let f = only_room(&plate);
+    let centre = plate.face_outline(f);
+    assert_same_ring(&plate.net_outline(f, true), &centre, "outside net corner");
+    assert_same_ring(&plate.gap_boundary(f, -1.0), &centre, "outside gap corner");
+}
+
+#[test]
+fn an_inset_can_stay_on_zero_or_infinite_thickness_walls_14048() {
+    // East and north stay on the boundary. South and west must still inset.
+    for half in [0.0, f64::INFINITY, f64::NEG_INFINITY] {
+        let plate = room(
+            [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]],
+            [0.25, half, half, 0.5],
+            0.1,
+        );
+        let f = only_room(&plate);
+        for ring in [plate.net_outline(f, true), plate.gap_boundary(f, -1.0)] {
+            assert!((signed_area(&ring) - 3.5 * 2.75).abs() < 1e-9, "{half}: {ring:?}");
+            assert!(ring.contains(&[4.0, 3.0]));
+        }
+    }
+}
+
 /// A 10 x 5 room whose south wall is 0.5 m thick for x < 5 and 0.1 m beyond,
 /// with a `jog` m step in its axis between the two.
 fn stepped_room(jog: f64) -> SpacePlate {
-    let pts = [[0.0, 0.0], [5.0, 0.0], [5.0, jog], [10.0, jog], [10.0, 5.0], [0.0, 5.0]];
-    let half = [0.25, 0.05, 0.05, 0.05, 0.05, 0.05];
-    let segs: Vec<InputSegment> = (0..6)
-        .map(|i| InputSegment::new(pts[i], pts[(i + 1) % 6], Some(i as u32)).with_half_thickness(half[i]))
-        .collect();
-    SpacePlate::build(&segs, opts(0.1, 0.5))
+    room(
+        [[0.0, 0.0], [5.0, 0.0], [5.0, jog], [10.0, jog], [10.0, 5.0], [0.0, 5.0]],
+        [0.25, 0.05, 0.05, 0.05, 0.05, 0.05],
+        0.1,
+    )
 }
 
 #[test]
@@ -209,7 +268,9 @@ fn a_wall_rect_plate_recovers_a_stepped_net_room_14048() {
     // south wall is a 0.5 m wall standing 0.05 m proud of a 0.1 m one. The
     // lifted axis ring's jog sits at x = 4.75 and insets by its 0.25 m wall
     // to x = 4.5, so the net ring's jog runs back against its axis edge:
-    // 10 x 5 less a 4.5 x 0.05 strip, not the 52.23 m² axis fallback.
+    // 10 x 5 less a 4.5 x 0.05 strip. This pins the existing 49.775 m²
+    // approximation against the 52.23 m² axis fallback. The actual wall
+    // faces step at x = 5.0, enclosing 49.75 m².
     let r = |x0: f64, y0: f64, x1: f64, y1: f64| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     let rects = [
         r(-0.1, -0.5, 0.0, 5.1),

@@ -8,20 +8,35 @@
  * the `EntityRef` set drives the property panel, `selectedEntityIds` and
  * `selectedEntityId` drive the renderer highlight. Toggling only the
  * `EntityRef` set left a removed result highlighted and an added one dark.
+ *
+ * Like the row-click `commit`, a result contributes its renderable parts
+ * (`cameraCallbacks.resolveHighlightIds`) as well as its own id, so a
+ * geometry-less assembly lights up. Removing a result drops its parts too,
+ * except those another still-selected result also contributes.
  */
 
-import { useViewerStore, toGlobalIdForRef, type EntityRef } from '@/store';
+import { useViewerStore, toGlobalIdForRef, stringToEntityRef, type EntityRef } from '@/store';
 
 export function toggleSearchResultSelection(ref: EntityRef): void {
   useViewerStore.getState().toggleEntitySelection(ref);
   const state = useViewerStore.getState();
-  const globalId = toGlobalIdForRef(state.models, ref);
-  const nowSelected = state.isEntitySelected(ref);
-  if (nowSelected && !state.selectedEntityIds.has(globalId)) {
-    state.addToSelection(globalId);
-  } else if (!nowSelected && state.selectedEntityIds.has(globalId)) {
-    state.removeFromSelection(globalId);
+  const highlightIdsFor = (r: EntityRef): number[] => {
+    const globalId = toGlobalIdForRef(state.models, r);
+    return [...(state.cameraCallbacks.resolveHighlightIds?.([globalId]) ?? []), globalId];
+  };
+  const next = new Set(state.selectedEntityIds);
+  if (state.isEntitySelected(ref)) {
+    for (const id of highlightIdsFor(ref)) next.add(id);
+  } else {
+    const stillNeeded = new Set<number>();
+    for (const key of state.selectedEntitiesSet) {
+      for (const id of highlightIdsFor(stringToEntityRef(key))) stillNeeded.add(id);
+    }
+    for (const id of highlightIdsFor(ref)) {
+      if (!stillNeeded.has(id)) next.delete(id);
+    }
   }
+  state.setSelectedEntityIds([...next]);
   const primary = state.selectedEntity;
   state.setSelectedEntityId(primary ? toGlobalIdForRef(state.models, primary) : null);
 }

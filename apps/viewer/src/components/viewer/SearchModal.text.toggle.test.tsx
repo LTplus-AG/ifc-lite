@@ -103,4 +103,30 @@ describe('SearchModalText additive toggle', () => {
     assert.strictEqual(state.selectedEntityIds.size, 0);
     assert.strictEqual(state.selectedEntityId, null);
   });
+
+  it('highlights an assembly with its renderable parts and keeps parts another selected result still needs', () => {
+    seed();
+    // Wall Alpha stands in for a geometry-less assembly with parts 2001 and 2002;
+    // Wall Gamma also resolves to the shared part 2002.
+    const parts: Record<number, number[]> = { 1010: [2001, 2002], 1011: [2002] };
+    useViewerStore.setState({
+      cameraCallbacks: { resolveHighlightIds: (ids: number[]) => ids.flatMap((id) => parts[id] ?? []) },
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 0);
+    assert.deepStrictEqual([...useViewerStore.getState().selectedEntityIds].sort(), [1010, 2001, 2002]);
+    shiftToggle(container, 1);
+    assert.deepStrictEqual([...useViewerStore.getState().selectedEntityIds].sort(), [1010, 1011, 2001, 2002]);
+
+    shiftToggle(container, 0);
+    let state = useViewerStore.getState();
+    assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1011, 2002]);
+    assert.strictEqual(state.selectedEntityId, 1011);
+
+    shiftToggle(container, 1);
+    state = useViewerStore.getState();
+    assert.strictEqual(state.selectedEntityIds.size, 0);
+    assert.strictEqual(state.selectedEntityId, null);
+  });
 });

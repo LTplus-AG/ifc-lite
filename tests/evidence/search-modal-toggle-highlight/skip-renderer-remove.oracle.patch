@@ -1,11 +1,11 @@
 --- a/apps/viewer/src/components/viewer/search-toggle-selection.ts
 +++ b/apps/viewer/src/components/viewer/search-toggle-selection.ts
-@@ -19,7 +19,7 @@
-   const nowSelected = state.isEntitySelected(ref);
-   if (nowSelected && !state.selectedEntityIds.has(globalId)) {
-     state.addToSelection(globalId);
--  } else if (false) {
-+  } else if (!nowSelected && state.selectedEntityIds.has(globalId)) {
-     state.removeFromSelection(globalId);
+@@ -33,7 +33,7 @@ export function toggleSearchResultSelection(ref: EntityRef): void {
+       for (const id of highlightIdsFor(stringToEntityRef(key))) stillNeeded.add(id);
+     }
+     for (const id of highlightIdsFor(ref)) {
+-      if (false) next.delete(id);
++      if (!stillNeeded.has(id)) next.delete(id);
+     }
    }
-   const primary = state.selectedEntity;
+   state.setSelectedEntityIds([...next]);

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
-import { getAggregatedChildren, yieldForPaint } from '@ifc-lite/data';
+import { expandTypeNamesToDescendants, getAggregatedChildren, yieldForPaint } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
@@ -28,10 +28,12 @@ function roofReceivers(
   model: string,
   models: ReturnType<typeof useViewerStore.getState>['models'],
 ): Set<number> {
+  const types = expandTypeNamesToDescendants(
+    ['IfcRoof', 'IfcSlab', 'IfcCovering', 'IfcElementAssembly'],
+    store.schemaVersion,
+  );
   const pending: number[] = [];
-  for (const { expressId: id, type } of iterateEffectiveEntityIds(
-    store, edits, ['IFCROOF', 'IFCSLAB', 'IFCCOVERING', 'IFCELEMENTASSEMBLY'],
-  )) {
+  for (const { expressId: id, type } of iterateEffectiveEntityIds(store, edits, types)) {
     if (type === 'IFCROOF') {
       pending.push(id);
       continue;

@@ -186,6 +186,37 @@ END-ISO-10303-21;`);
   assert.deepEqual([...new Set(placed.triangles.filter((_, i) => i % 3 === 0))].sort(), [0, 1]);
 });
 
+it('detects standalone IfcSlabStandardCase roof slabs as receivers', async () => {
+  const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCSLABSTANDARDCASE('0000000000000000000001',$,'Roof slab std',$,$,$,$,$,.ROOF.);
+#2=IFCSLABSTANDARDCASE('0000000000000000000002',$,'Floor slab std',$,$,$,$,$,.FLOOR.);
+ENDSEC;
+END-ISO-10303-21;`);
+  const ifcDataStore = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 0, z: 1 } };
+  const base = fixtureModel('std');
+  const models = new Map([['std', base]]);
+  const geometryResult: GeometryResult = {
+    meshes: [1, 2].map(expressId => ({
+      expressId: toGlobalIdFromModels(models, 'std', expressId),
+      origin: [0, 0, 0], positions: new Float32Array([0, 0, 0, 0, 0, 1, 1, 0, 0]),
+      normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
+    })),
+    totalTriangles: 2, totalVertices: 6,
+    coordinateInfo: { originShift: bounds.min, shiftedBounds: bounds, originalBounds: bounds, hasLargeCoordinates: false },
+  };
+  useViewerStore.setState({
+    ...fixtureModels({ ...base, maxExpressId: 2, ifcDataStore, geometryResult }),
+    modelPlacement: emptyPlacementState(), pendingMeshTranslations: new Map(),
+  });
+  const sources = await collectSources([], new AbortController().signal);
+  assert.deepEqual(sources.map(s => [s.id, s.receiver]), [[1, true], [2, false]]);
+});
+
 it('rejects an aborted collection', async () => {
   await assert.rejects(collectSources([], AbortSignal.abort()), { name: 'AbortError' });
 });

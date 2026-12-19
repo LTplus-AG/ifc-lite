@@ -86,10 +86,14 @@ impl Interpreter {
             .fills()
             .then(|| self.state_block(self.frame.taint.fill_pattern))
             .flatten();
-        let stroke_block = paint
-            .strokes()
-            .then(|| self.stroke_block(commands, paint.closes()))
-            .flatten();
+        // Excluded paint never reaches the planner. Preserve its state
+        // diagnostics without spending the selected paths' seam allowance.
+        let selected = visible || !self.conversion_clip;
+        let stroke_block = if paint.strokes() {
+            self.stroke_block(commands, paint.closes(), selected)?
+        } else {
+            None
+        };
         let kept = match (paint.fills(), paint.strokes(), &fill_block, &stroke_block) {
             (true, true, None, None) | (true, false, None, _) | (false, true, _, None) => Some(paint),
             (true, true, None, Some(_)) => Some(paint.fill_only()),
@@ -115,7 +119,7 @@ impl Interpreter {
                 self.report.record(kind, ordinal, path_bbox, visible, true);
             }
         }
-        if visible || !self.conversion_clip {
+        if selected {
             if let Some(paint) = kept {
                 if self.paths.len() == MAX_PATHS {
                     return Err("PDF page exceeds 20000 painted paths".into());

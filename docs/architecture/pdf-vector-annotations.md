@@ -332,10 +332,13 @@ An absent, malformed or unsupported version therefore makes a closed dashed
 paint a `dashVersion` omission instead of guessing. A PDF 1.x dash covering the
 entire closed perimeter is a `dashTopology` omission until its coincident caps
 can be decomposed under the existing self-contact qualifier. Preparation also
-runs the planner's own dash expansion on each closed subpath and reports
-`dashTopology` for any run whose capped ends meet to within rounding, such as a PDF 2.0
-dash ending exactly on the seam, and for a degenerate closed subpath that round
-caps would paint as a dot. Explicit close-path
+expands closed dashes on selected paths using the planner's rules. A capped
+run that wraps the full perimeter and ends where it started within coordinate
+rounding reports `dashTopology`. The unused part of the dash pattern cannot
+widen this comparison. A degenerate closed subpath that round caps would paint
+as a dot also reports `dashTopology`. Paths outside the conversion clip spend
+no seam work. If selected paths exhaust the preparation allowance before all
+checks finish, preparation refuses the page. Explicit close-path
 commands and close-and-stroke paints share this rule, including in a path that
 also contains open subpaths. Curved dashed paths and patterns containing a zero
 remain reported omissions;

@@ -140,15 +140,9 @@ pub(super) fn has_capped_loop(
     found
 }
 
-/// Whether a closed dashed subpath leaves caps the planner cannot draw
-/// (#14048). PDF 1.x keeps [`has_capped_loop`]. Under either closure the
-/// expansion itself then decides: an open run that goes all the way round the
-/// ring and whose capped ends meet to within rounding of the coordinates and
-/// cycle is reported,
-/// whatever phase, magnitude or snapping produced it. Expansion's own refusals
-/// (a zero-length segment, an unresolved boundary, the budget) stay the
-/// planner's accurate error. `remaining` is shared by every check on a page,
-/// so preparation never expands more than one plan may.
+/// Check the expanded coordinates, after the planner's own boundary snaps.
+/// A geometry error belongs to the planner. Running out of preparation work
+/// must refuse the page here: the planner starts with a fresh allowance.
 pub(super) fn has_coincident_caps(
     commands: &[f64],
     close_last: bool,
@@ -157,14 +151,13 @@ pub(super) fn has_coincident_caps(
     join_seam: bool,
     round_cap: bool,
     remaining: &mut u64,
-) -> bool {
+) -> Result<bool, String> {
     if !join_seam && has_capped_loop(commands, close_last, pattern, phase) {
-        return true;
+        return Ok(true);
     }
     let effective = even(pattern);
-    let cycle: f64 = effective.iter().sum();
     let mut found = false;
-    let _ = walk(commands, close_last, |points, closed| {
+    walk(commands, close_last, |points, closed| {
         let Some(first) = points.first().filter(|_| closed && !found) else {
             return Ok(());
         };
@@ -177,9 +170,11 @@ pub(super) fn has_coincident_caps(
             let n = points.len() as f64;
             let ring = perimeter(points);
             let magnitude = points.iter().flatten().fold(0_f64, |m, c| m.max(c.abs()));
-            // Twice expansion's progress envelope, plus rounding of the
-            // vertices at their coordinate magnitude.
-            let tolerance = f64::EPSILON * n * (64. * cycle.max(ring) + 4. * magnitude);
+            // Interpolation rounds coordinates. Only the length sum accumulates
+            // error across edges. Neither comparison depends on the unused
+            // part of the pattern, which can be much larger than the page.
+            let endpoint_error = 4. * f64::EPSILON * magnitude;
+            let length_error = n * (endpoint_error + 4. * f64::EPSILON * ring);
             // A run that folds back at a hairpin vertex can also end where it
             // started; only one that wraps the whole ring has coincident caps.
             let meets = |run: &DashRun| match run.points.as_slice() {
@@ -189,16 +184,24 @@ pub(super) fn has_coincident_caps(
                         .windows(2)
                         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
                         .sum();
-                    (b[0] - a[0]).hypot(b[1] - a[1]) <= tolerance && ring - length <= tolerance
+                    (b[0] - a[0]).hypot(b[1] - a[1]) <= endpoint_error && ring - length <= length_error
                 }
                 _ => false,
             };
-            subpath(points, true, join_seam, &effective, phase, remaining)
-                .is_ok_and(|runs| runs.iter().any(meets))
+            match subpath(points, true, join_seam, &effective, phase, remaining) {
+                Ok(runs) => runs.iter().any(meets),
+                Err(DashError::Geometry(_)) => false,
+                Err(DashError::Budget(_)) => return Err("PDF dash seam checks exceed shared work budget".into()),
+            }
         };
         Ok(())
-    });
-    found
+    })?;
+    Ok(found)
+}
+
+enum DashError {
+    Budget(String),
+    Geometry(&'static str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -212,10 +215,10 @@ fn point_at(a: Point, b: Point, distance: f64, length: f64) -> Point {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-fn finish(run: &mut Vec<Point>, runs: &mut Vec<Vec<Point>>) -> Result<(), String> {
+fn finish(run: &mut Vec<Point>, runs: &mut Vec<Vec<Point>>) -> Result<(), DashError> {
     if run.len() > 1 {
         if runs.len() == MAX_DASH_RUNS {
-            return Err("PDF dashed stroke exceeds 1024 visible run pieces".into());
+            return Err(DashError::Geometry("PDF dashed stroke exceeds 1024 visible run pieces"));
         }
         runs.push(std::mem::take(run));
     }
@@ -229,7 +232,7 @@ fn finish(run: &mut Vec<Point>, runs: &mut Vec<Vec<Point>>) -> Result<(), String
 fn subpath(
     points: &[Point], closed: bool, join_seam: bool, pattern: &[f64], phase: f64,
     remaining: &mut u64,
-) -> Result<Vec<DashRun>, String> {
+) -> Result<Vec<DashRun>, DashError> {
     let points = if closed && points.len() > 1 && points.first() == points.last() {
         &points[..points.len() - 1]
     } else {
@@ -240,7 +243,7 @@ fn subpath(
     }
     let cycle: f64 = pattern.iter().sum();
     if !cycle.is_finite() || cycle <= 0. {
-        return Err("PDF dash cycle exceeds numeric range".into());
+        return Err(DashError::Geometry("PDF dash cycle exceeds numeric range"));
     }
     let (mut pattern_index, mut dash_left) = start(pattern, phase);
     let starts_on = pattern_index % 2 == 0;
@@ -252,14 +255,14 @@ fn subpath(
         let [a, b] = [points[i], points[(i + 1) % points.len()]];
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
         if !length.is_finite() || length == 0. {
-            return Err("PDF dashed stroke has a zero-length segment".into());
+            return Err(DashError::Geometry("PDF dashed stroke has a zero-length segment"));
         }
         let mut travelled = 0.;
         while travelled < length {
             // Charge before each output decision. Tiny patterns over long
             // segments terminate on the shared page budget without allocating
             // an attacker-controlled number of runs.
-            charge(remaining, 8)?;
+            charge(remaining, 8).map_err(DashError::Budget)?;
             decisions = decisions.saturating_add(1);
             let segment_left = length - travelled;
             // `dash_left` and `segment_left` arrive through independent chains
@@ -280,7 +283,7 @@ fn subpath(
             if coincident_boundary
                 && progress_error * 4. >= dash_left.abs().min(segment_left.abs())
             {
-                return Err("PDF dash boundary is unresolved at numeric precision".into());
+                return Err(DashError::Geometry("PDF dash boundary is unresolved at numeric precision"));
             }
             let step = if coincident_boundary {
                 segment_left
@@ -288,7 +291,7 @@ fn subpath(
                 dash_left.min(segment_left)
             };
             if step <= 0. || travelled + step == travelled {
-                return Err("PDF dash cannot advance at numeric precision".into());
+                return Err(DashError::Geometry("PDF dash cannot advance at numeric precision"));
             }
             let start = point_at(a, b, travelled, length);
             travelled += step;
@@ -343,10 +346,12 @@ pub(super) fn expand(
     let effective = even(pattern);
     let mut runs = Vec::new();
     walk(commands, close_last, |points, closed| {
-        append_subpath(
-            &mut runs,
-            subpath(points, closed, join_seam, &effective, phase, remaining)?,
-        )
+        let next = subpath(points, closed, join_seam, &effective, phase, remaining)
+            .map_err(|error| match error {
+                DashError::Budget(message) => message,
+                DashError::Geometry(message) => message.into(),
+            })?;
+        append_subpath(&mut runs, next)
     })?;
     Ok(runs)
 }

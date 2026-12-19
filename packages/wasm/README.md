@@ -346,9 +346,10 @@ The closing edge participates in the pattern. PDF 1.0–1.7 retain caps where th
 first and last on-dash pieces meet at the closure seam; PDF 2.0 joins them.
 PDF.js's effective format version is bound into the page DTO; an unknown version
 reports `dashVersion`, and a PDF 1.x dash covering the complete closed perimeter
-reports `dashTopology`, as does any closed dash whose expanded run starts and
-ends on the same point (for example a PDF 2.0 dash ending exactly on the seam)
-and a degenerate closed subpath under round caps. Explicit close-path and
+reports `dashTopology`. A capped run that wraps the perimeter and returns to
+its start within coordinate rounding or a degenerate closed subpath under round
+caps also reports `dashTopology`. Preparation only spends seam work on selected
+paths and fails if the checks exceed the page budget. Explicit close-path and
 close-and-stroke operators share the versioned behavior.
 Combined fill and dashed-stroke paints can still refuse atomically when
 multiple run boundaries produce crossings outside the current fill-region

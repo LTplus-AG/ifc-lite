@@ -66,7 +66,7 @@ struct Interpreter {
     report: ReportBuilder,
     dash_closure: Option<PdfDashClosure>,
     /// Work shared by every dash seam check on the page (#14048).
-    seam_budget: std::cell::Cell<u64>,
+    seam_budget: u64,
 }
 
 fn dash_closure(version: Option<&str>) -> Option<PdfDashClosure> {
@@ -113,7 +113,7 @@ pub(super) fn run(
         paths: Vec::new(),
         report: ReportBuilder::default(),
         dash_closure: dash_closure(page.pdf_format_version.as_deref()),
-        seam_budget: std::cell::Cell::new(super::limits::PAGE_WORK_BUDGET),
+        seam_budget: super::limits::PAGE_WORK_BUDGET,
     };
     let mut previous = None;
     for entry in &page.operations {
@@ -244,44 +244,37 @@ impl Interpreter {
             taint.unsupported.as_ref().map(|op| format!("unsupported:{op}"))
         }
     }
-    fn stroke_block(&self, commands: &[f64], close_last: bool) -> Option<String> {
+    fn stroke_block(
+        &mut self, commands: &[f64], close_last: bool, qualify_seam: bool,
+    ) -> Result<Option<String>, String> {
         if let Some(block) = self.state_block(self.frame.taint.stroke_pattern) {
-            return Some(block);
+            return Ok(Some(block));
         }
         let s = &self.frame.state;
         if s.line_width == 0. {
-            Some("hairline".into())
-        } else if !s.dash_lengths.is_empty()
-            && !super::dashes::supported(commands, close_last, &s.dash_lengths)
-        {
-            Some("dash".into())
-        } else if !s.dash_lengths.is_empty()
-            && (close_last || extent::opcodes(commands).any(|op| op == 4))
-            && self.dash_closure.is_none()
-        {
-            Some("dashVersion".into())
-        } else if !s.dash_lengths.is_empty()
-            && self.dash_closure.is_some_and(|closure| {
-                let mut budget = self.seam_budget.get();
-                let caps = super::dashes::has_coincident_caps(
-                    commands,
-                    close_last,
-                    &s.dash_lengths,
-                    s.dash_phase,
-                    closure == PdfDashClosure::Joined,
-                    s.line_cap == 1,
-                    &mut budget,
-                );
-                self.seam_budget.set(budget);
-                caps
-            })
-        {
-            Some("dashTopology".into())
-        } else if extent::opcodes(commands).any(|op| op == 2 || op == 3) {
-            Some("curvedStroke".into())
-        } else {
-            None
+            return Ok(Some("hairline".into()));
         }
+        if s.dash_lengths.is_empty() {
+            let curved = extent::opcodes(commands).any(|op| op == 2 || op == 3);
+            return Ok(curved.then(|| "curvedStroke".into()));
+        }
+        if !super::dashes::supported(commands, close_last, &s.dash_lengths) {
+            return Ok(Some("dash".into()));
+        }
+        let Some(closure) = self.dash_closure else {
+            let closed = close_last || extent::opcodes(commands).any(|op| op == 4);
+            return Ok(closed.then(|| "dashVersion".into()));
+        };
+        let caps = qualify_seam && super::dashes::has_coincident_caps(
+            commands,
+            close_last,
+            &s.dash_lengths,
+            s.dash_phase,
+            closure == PdfDashClosure::Joined,
+            s.line_cap == 1,
+            &mut self.seam_budget,
+        )?;
+        Ok(caps.then(|| "dashTopology".into()))
     }
     fn set_dash(&mut self, lengths: &[f64], phase: f64) -> Result<(), String> {
         if lengths.len() > 128 {

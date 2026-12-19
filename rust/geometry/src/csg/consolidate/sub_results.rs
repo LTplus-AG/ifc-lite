@@ -32,8 +32,10 @@ pub(super) struct SharedGeometry {
 
 struct SharedState {
     geometry: Rc<SharedGeometry>,
-    /// Per-bucket baseline `PlanBucket` snapshot captured after `emit_plans(..., false)`
-    /// (with `region.cached` CDT populated) and before `conform_plans` mutates it.
+    /// Per-bucket baseline `PlanBucket` snapshot, recorded right before a
+    /// recursive pass (after `candidates::emit`, with `region.cached` CDT
+    /// populated). [`clone_plan`] copies only the immutable baseline rings and
+    /// that cache, so conform mutations made earlier never reach the snapshot.
     baseline_plans: Vec<Option<PlanBucket>>,
     scale_bits: u64,
     usage: ConsolidationUse,
@@ -69,12 +71,16 @@ pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
     }
 }
 
-/// Results keyed by `(preserve_supported, preserve_folds, preserve_connected)`.
-/// At most eight per input, so a scan beats a map. Also shares bucketed geometry
-/// and baseline CDT plans across recursive passes on the same input mesh.
+/// What one kept result depends on besides the mesh: the unit scale (as bits),
+/// the use, and `(preserve_supported, preserve_folds, preserve_connected)`.
+type ResultKey = (u64, ConsolidationUse, (bool, bool, bool));
+
+/// Results keyed by [`ResultKey`]. At most eight per input in production, so a
+/// scan beats a map. Also shares bucketed geometry and baseline CDT plans
+/// across recursive passes on the same input mesh.
 #[derive(Default)]
 pub(super) struct SubResults {
-    results: Vec<((bool, bool, bool), Mesh)>,
+    results: Vec<(ResultKey, Mesh)>,
     shared: Option<SharedState>,
 }
 
@@ -143,7 +149,11 @@ impl SubResults {
         usage: ConsolidationUse,
         preserve_connected: bool,
     ) -> Mesh {
-        let key = (preserve_supported, preserve_folds, preserve_connected);
+        // The scale and use belong in the key: `shared_geometry` rebuilds its
+        // state when either changes, and a result made under the old pair must
+        // not answer for the new one.
+        let switches = (preserve_supported, preserve_folds, preserve_connected);
+        let key = (length_unit_scale.to_bits(), usage, switches);
         if let Some((_, known)) = self.results.iter().find(|(seen, _)| *seen == key) {
             return known.clone();
         }
@@ -178,6 +188,26 @@ mod tests {
                 assert_eq!(kept.indices, direct.indices, "round {round} switches {bits:03b}");
             }
             assert_eq!(subs.results.len(), 8, "round {round}");
+        }
+    }
+
+    /// A result kept under one unit scale and use does not answer a request
+    /// under another: each pair is computed, and matches its direct call.
+    #[test]
+    fn a_kept_result_does_not_answer_another_scale_or_use() {
+        let cube = tris_to_mesh(&box_mesh([0.0; 3], [1.0; 3]));
+        let mut subs = SubResults::default();
+        let contexts = [
+            (1.0, ConsolidationUse::ClosedOutput),
+            (0.001, ConsolidationUse::ClosedOutput),
+            (0.001, ConsolidationUse::BooleanOperand),
+        ];
+        for (n, &(scale, usage)) in contexts.iter().enumerate() {
+            let direct = ClippingProcessor::consolidate_with_use(cube.clone(), scale, true, true, usage, true);
+            let kept = subs.run(&cube, scale, true, true, usage, true);
+            assert_eq!(kept.positions, direct.positions, "context {n}");
+            assert_eq!(kept.indices, direct.indices, "context {n}");
+            assert_eq!(subs.results.len(), n + 1, "context {n} is computed, not reused");
         }
     }
 }

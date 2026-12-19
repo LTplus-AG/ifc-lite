@@ -52,6 +52,7 @@ export function useHasNoModel(): boolean {
 const TAKEOVER_LINES: Partial<Record<WorkspacePanelId, TranslationKey>> = {
   lens: 'panelNoModel.line.lens',
   charts: 'panelNoModel.line.charts',
+  solarAnalysis: 'panelNoModel.line.environment',
   environment: 'panelNoModel.line.environment',
   presentation: 'panelNoModel.line.presentation',
   drawing: 'panelNoModel.line.drawing',

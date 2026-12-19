@@ -7,12 +7,16 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
 import { cleanup, render, renderCommits, waitFor } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { useAnalysisHost } from '@/lib/solar-analysis/host';
 import { useViewerStore } from '@/store';
 import { useSolarEnvironment, type SolarEnvironmentGeoref } from './useSolarEnvironment';
 import { siteTimeZone } from './useSolarLocation';
 
 afterEach(() => {
   cleanup();
+  useAnalysisHost.setState(useAnalysisHost.getInitialState(), true);
   useViewerStore.setState(useViewerStore.getInitialState(), true);
 });
 
@@ -84,7 +88,7 @@ test('keeps the IFC-only sun study updating while World is on without a ready Ce
     cesiumEnabled: true,
     cesiumGlobePlacementStatus: null,
   });
-  const { rerender } = renderCommits(<Study georef={{ projectedCRS }} />, () => null);
+  const { rerender } = renderCommits(<Study georef={{ sourceModelId: 'model-1', projectedCRS }} />, () => null);
   const state = useViewerStore.getState;
   await waitFor(() => state().solarSunInfo !== null, 'site readout published without bridge');
   const firstDir = state().solarSunDirection;
@@ -104,7 +108,7 @@ test('keeps the IFC-only sun study updating while World is on without a ready Ce
 
   // Once a live bridge publishes for a projected georeference, readout ownership yields to Cesium.
   const sentinelInfo = { ...firstInfo, azimuth: 123.45 };
-  rerender(<Study georef={{ projectedCRS, mapConversion }} />);
+  rerender(<Study georef={{ sourceModelId: 'model-1', projectedCRS, mapConversion }} />);
   act(() => {
     state().setSolarManualSite(site);
     state().setCesiumGlobePlacementStatus({ mode: 'anchor', anchorErrorMetres: 0, prescribed: null });
@@ -112,4 +116,43 @@ test('keeps the IFC-only sun study updating while World is on without a ready Ce
   });
   await waitFor(() => state().solarSunDirection !== null, 'projected sun direction published');
   assert.equal(state().solarSunInfo?.azimuth, 123.45);
+});
+
+test('#13857 projected directions follow the georeferenced model placement', async () => {
+  const georef = {
+    sourceModelId: 'mapped',
+    mapConversion: { id: 73, sourceCRS: 41, targetCRS: 71, eastings: 311988.181,
+      northings: 5996148.565, orthogonalHeight: 0, xAxisAbscissa: 0, xAxisOrdinate: 1 },
+    projectedCRS: { id: 71, name: 'EPSG:25833', mapUnitScale: 1 },
+  };
+  function ProjectedStudy() {
+    useSolarEnvironment(georef);
+    return null;
+  }
+  useViewerStore.setState({ ...fixtureModels(fixtureModel('local'), fixtureModel('mapped')),
+    solarEnabled: true, solarDateMs: Date.UTC(2026, 5, 21, 9) });
+  useAnalysisHost.setState({ requested: true });
+  render(<ProjectedStudy />);
+  await waitFor(() => !!useAnalysisHost.getState().site?.projected, 'projected site resolved');
+  const frame = () => {
+    const site = useAnalysisHost.getState().site!;
+    return [site.east, site.north, useViewerStore.getState().solarSunDirection!];
+  };
+  const before = frame();
+  act(() => useViewerStore.setState({
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([['mapped', {
+      translation: [10, 20, 30], locked: false, rotation: { angle: Math.PI / 2, pivot: [4, 5, 6] },
+    }]])),
+  }));
+  frame().forEach(([x, y, z], i) => {
+    const [vx, vy, vz] = before[i];
+    assert.ok(Math.abs(x - vz) < 1e-9 && Math.abs(y - vy) < 1e-9 && Math.abs(z + vx) < 1e-9);
+  });
+
+  // Simulate an incomplete runtime georeference while the conversion stays cached.
+  // The anchor cannot supply the missing model's orientation.
+  Reflect.deleteProperty(georef, 'sourceModelId');
+  act(() => useViewerStore.setState({ solarDateMs: useViewerStore.getState().solarDateMs + 60_000 }));
+  assert.equal(useAnalysisHost.getState().site, null);
+  assert.equal(useViewerStore.getState().solarSunDirection, null);
 });

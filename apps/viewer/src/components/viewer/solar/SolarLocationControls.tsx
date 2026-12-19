@@ -12,15 +12,17 @@ import { LocationMap } from '../properties/location-map-gate';
 
 const geographic = { id: 2, name: 'EPSG:4326' };
 
-export function SolarLocationControls() {
+import type { ResolvedSite } from '@/lib/solar-analysis/host';
+
+export function SolarLocationControls({ resolved }: { resolved?: ResolvedSite | null } = {}) {
   const { t } = useTranslation();
-  const latitude = useViewerStore(s => s.solarSunInfo?.latitude);
-  const longitude = useViewerStore(s => s.solarSunInfo?.longitude);
-  const north = useViewerStore(s => s.solarSunInfo?.siteNorth);
-  const assumed = useViewerStore(s => s.solarSunInfo?.northAssumed);
+  const latitude = useViewerStore(s => resolved === undefined ? s.solarSunInfo?.latitude : resolved?.latitude);
+  const longitude = useViewerStore(s => resolved === undefined ? s.solarSunInfo?.longitude : resolved?.longitude);
+  const north = useViewerStore(s => resolved === undefined ? s.solarSunInfo?.siteNorth : resolved && !resolved.projected ? (Math.atan2(resolved.north[0], -resolved.north[2])*180/Math.PI+360)%360 : undefined);
+  const assumed = useViewerStore(s => resolved === undefined ? s.solarSunInfo?.northAssumed : resolved?.assumed);
   const manual = useViewerStore(s => s.solarManualSite);
   const setSite = useViewerStore(s => s.setSolarManualSite);
-  const world = useViewerStore(s => s.cesiumEnabled && s.cesiumAvailable);
+  const world = useViewerStore(s => resolved === undefined ? s.cesiumEnabled && s.cesiumAvailable : resolved?.projected);
   const rotation = useViewerStore(s => placementFor(s.modelPlacement,
     s.anchorModelIdOverride ?? s.models.keys().next().value ?? '__legacy__').rotation.angle);
   // The form edits model-relative north, while the resolved site is in workspace coordinates.

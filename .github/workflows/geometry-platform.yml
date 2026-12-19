@@ -615,7 +615,7 @@ jobs:
       - name: Committed declarations match generated WASM bindings
         id: generated-types
         continue-on-error: true
-        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts
+        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts packages/wasm/pkg-render-optics/ifc-lite-render-optics.d.ts packages/wasm/pkg-solar/ifc-lite-solar.d.ts
       - name: Opt-in package boundary (default engine, loader, retained engine)
         id: package-boundary
         continue-on-error: true
@@ -704,7 +704,8 @@ jobs:
             packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js \
             packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js packages/wasm/pkg-semantic/ifc-lite-semantic.js \
             packages/wasm/pkg-ifcx-param/ifc-lite-ifcx-param.js \
-            packages/wasm/pkg-render-optics/ifc-lite-render-optics.js; do
+            packages/wasm/pkg-render-optics/ifc-lite-render-optics.js \
+            packages/wasm/pkg-solar/ifc-lite-solar.js packages/wasm/pkg-solar/ifc-lite-solar_bg.wasm; do
             test -s "$f"
           done
       - name: Resolve Playwright version

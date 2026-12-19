@@ -10,6 +10,7 @@
  */
 import type { ElementType } from 'react';
 import {
+  SunStudy,
   Compare,
   Layer,
   Clash,
@@ -86,6 +87,7 @@ export function AnalyzeTab() {
     { id: 'bcf', commandId: 'panel:bcf', icon: Issue, emphasis: 'small' },
     // Quantify
     { id: 'lists', commandId: 'panel:lists', icon: List, tooltipKey: 'ribbon.analyze.listsTooltip', emphasis: 'large' },
+    { id: 'solarAnalysis', commandId: 'panel:solarAnalysis', icon: SunStudy, emphasis: 'small' },
     { id: 'cost', commandId: 'panel:cost', icon: Cost, tooltipKey: 'ribbon.analyze.costTooltip', emphasis: 'large' },
     { id: 'gantt', commandId: 'panel:gantt', icon: Schedule, tooltipKey: 'ribbon.analyze.scheduleTooltip', emphasis: 'small' },
     { id: 'charts', commandId: 'panel:charts', icon: Chart, tooltipKey: 'ribbon.analyze.chartsTooltip', emphasis: 'small' },

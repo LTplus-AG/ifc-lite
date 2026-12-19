@@ -94,20 +94,7 @@ fn collects_a_single_bare_relating_property_definition() {
 
 #[test]
 fn direct_assignment_applies_every_grouped_property_set() {
-    let mut jobs = vec![EntityJob {
-        id: 50,
-        ifc_type: IfcType::IfcSpace,
-        start: 0,
-        end: 0,
-        product_definition_shape_id: None,
-        element_color: [0.0; 4],
-        element_style: crate::element::StyleSource::Unstyled,
-        global_id: None,
-        name: None,
-        presentation_layer: None,
-        space_zone_properties: None,
-        representation_map_id: None,
-    }];
+    let mut jobs = [EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
     let property_values_by_id = FxHashMap::from_iter([
         (30, ("PropA".to_string(), "value-a".to_string())),
         (31, ("PropB".to_string(), "value-b".to_string())),
@@ -135,6 +122,7 @@ fn direct_assignment_applies_every_grouped_property_set() {
 
     assign_space_zone_properties(
         &mut jobs,
+        &FxHashSet::from_iter([50]),
         &property_values_by_id,
         &property_sets_by_id,
         &links,
@@ -256,4 +244,35 @@ fn ignore_misplaced_property_fields_13374() {
         ("Pset_A.Side".to_owned(), "East".to_owned()),
     ]);
     assert_eq!(jobs[0].space_zone_properties.as_ref(), Some(&expected));
+}
+
+/// #14048: one link relating a space and a wall gives the space its
+/// properties and leaves the wall without any. A malformed file that reuses
+/// the space's express id for a wall yields two jobs with id 50; only the
+/// space job may take the map, not the wall that shares its id.
+#[test]
+fn only_space_zone_jobs_take_properties_from_a_mixed_link_14048() {
+    let content = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+        #1=IFCPROPERTYSINGLEVALUE('Side',$,IFCLABEL('East'),$);\n\
+        #20=IFCPROPERTYSET('gid1',$,'Pset_A',$,(#1));\n\
+        #40=IFCRELDEFINESBYPROPERTIES('gid2',$,$,$,(#50,#51),#20);\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let index = build_entity_index(content);
+    let spans = [index[&40]];
+    let mut decoder = EntityDecoder::with_index(content, index);
+    let mut jobs = [
+        EntityJob::new(50, IfcType::IfcSpace, 0, 0),
+        EntityJob::new(51, IfcType::IfcWall, 0, 0),
+        EntityJob::new(50, IfcType::IfcWall, 0, 0),
+    ];
+
+    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
+
+    let expected = BTreeMap::from([
+        ("Side".to_owned(), "East".to_owned()),
+        ("Pset_A.Side".to_owned(), "East".to_owned()),
+    ]);
+    assert_eq!(jobs[0].space_zone_properties.as_ref(), Some(&expected));
+    assert_eq!(jobs[1].space_zone_properties, None, "a wall on a mixed link");
+    assert_eq!(jobs[2].space_zone_properties, None, "a wall reusing the space's id");
 }

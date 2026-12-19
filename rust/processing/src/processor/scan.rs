@@ -119,12 +119,28 @@ struct Scan<'a, 'd> {
 
 /// Walk `content` once, installing the inline index before type-map admission
 /// resolves references. A decoder with an existing index needs no builder.
+/// Reports the whole-file scan's diagnostics: refused ids (#3395) and a
+/// malformed stop (#3695).
 pub(super) fn scan_entities(
     content: &[u8],
     req: &ProcessingRequest,
     decoder: &mut EntityDecoder,
     inline_index: Option<IndexBuilder>,
 ) -> (ScanOutput, Option<ProcessingIndex>) {
+    let (out, index, (refused, malformed)) = scan_entities_unreported(content, req, decoder, inline_index);
+    ifc_lite_core::report_scan_diagnostics(refused, malformed);
+    (out, index)
+}
+
+/// [`scan_entities`] for a caller whose source already reported this file's
+/// scan diagnostics (a `SourceBundle` reports when it is built), returning the
+/// refused-id count and the malformed-stop flag instead of reporting them.
+pub(super) fn scan_entities_unreported(
+    content: &[u8],
+    req: &ProcessingRequest,
+    decoder: &mut EntityDecoder,
+    inline_index: Option<IndexBuilder>,
+) -> (ScanOutput, Option<ProcessingIndex>, (usize, bool)) {
     #[cfg(not(target_arch = "wasm32"))]
     if parallel::eligible(content, req.features.quick_metadata_bootstrap) {
         if let Some(batch) = parallel::scan_shards(
@@ -141,7 +157,8 @@ pub(super) fn scan_entities(
                 scan.out.total_entities += 1;
                 scan.visit_non_boring(id, type_name, start, end);
             }
-            return finish_scan(scan, batch.index);
+            let (out, index) = finish_scan(scan, batch.index);
+            return (out, index, (batch.refused, batch.malformed));
         }
     }
 
@@ -153,13 +170,10 @@ pub(super) fn scan_entities(
         };
         scan.visit(id, type_name, start, end);
     }
-    // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
-    ifc_lite_core::report_scan_diagnostics(
-        scanner.skipped_oversized_ids(),
-        scanner.malformed_record_start().is_some(),
-    );
+    let diagnostics = (scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
     let index = scan.inline_index.take().map(IndexBuilder::finish);
-    finish_scan(scan, index)
+    let (out, index) = finish_scan(scan, index);
+    (out, index, diagnostics)
 }
 
 #[inline(always)]

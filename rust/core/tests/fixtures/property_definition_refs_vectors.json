@@ -40,6 +40,8 @@
     { "name": "empty set", "attr5": "()", "refs": null },
     { "name": "typed non-aggregate holds no reference", "attr5": "IFCLABEL('x')", "refs": null },
     { "name": "only the property set definition set is unwrapped", "attr5": "IFCOTHERSET((#20))", "refs": null },
+    { "name": "another typed wrapper of one reference names none (#14169)", "attr5": "IFCOTHERSET(#20)", "refs": null },
+    { "name": "a typed simple value round a reference names none (#14169)", "attr5": "IFCLABEL(#20)", "refs": null },
     { "name": "a wrapper must carry exactly one set argument", "attr5": "IFCPROPERTYSETDEFINITIONSET((#20),(#22))", "decodedReader": false, "refs": null },
     { "name": "empty typed set", "attr5": "IFCPROPERTYSETDEFINITIONSET(())", "refs": null },
     { "name": "a set in a set is not unwrapped", "attr5": "((#20))", "refs": null },

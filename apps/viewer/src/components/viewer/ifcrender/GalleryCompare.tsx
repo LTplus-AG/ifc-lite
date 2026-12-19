@@ -82,7 +82,7 @@ export function GalleryCompare({ record }: { record: RenderRecord }) {
       </div>
       {mode === 'wipe' && <div style={{ left: `${split}%` }} className="absolute inset-y-0 z-10 border-l-2 border-background shadow" />}
     </div>
-    {mode === 'wipe' && <RangeInput aria-label={wipe} value={split}
+    {mode === 'wipe' && <RangeInput className="h-9" aria-label={wipe} value={split}
       onChange={event => setSplit(event.currentTarget.valueAsNumber)} />}
     {mismatch && <output>{t('ifcrender.aspectRatiosDifferUseSide')}</output>}
     {mode === 'wipe' && <p>{t('ifcrender.sourceOnTheLeftCheck')}</p>}

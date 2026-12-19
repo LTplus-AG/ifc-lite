@@ -42,7 +42,7 @@ export function DrawingProjectionSettings({ available }: { available: boolean })
         <span>{t('section2d.projection.distance', { unit: unit.symbol })}</span>
         <Input type="number" min="0" step="any" value={text} aria-invalid={invalid}
           aria-label={t('section2d.projection.distance', { unit: unit.symbol })}
-          className="bg-background aria-[invalid=true]:border-destructive"
+          className="bg-background text-xs shadow-none aria-[invalid=true]:border-destructive"
           onChange={e => {
             const value = e.target.value;
             setText(value);

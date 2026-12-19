@@ -152,7 +152,7 @@ export const SliderImpl = createComponentImplementation(SliderApi, ({ props }) =
         <Label htmlFor={id} className="text-xs">{String(props.label ?? '')}</Label>
         <output htmlFor={id} className="tabular-nums text-muted-foreground">{value.toLocaleString()}</output>
       </div>
-      <RangeInput id={id} min={min} max={max} step={step} value={value} onChange={(e) => props.setValue(Number(e.target.value))} />
+      <RangeInput className="h-5" id={id} min={min} max={max} step={step} value={value} onChange={(e) => props.setValue(Number(e.target.value))} />
       <ValidationErrors errors={props.validationErrors} />
     </div>
   );

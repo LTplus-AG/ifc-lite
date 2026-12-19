@@ -233,11 +233,11 @@ export function BCFTopicDetail({
                             <Camera className="h-6 w-6 text-muted-foreground" />
                           </PlainButton>
                         )}
-                        {/* Delete button - hover only */}
+                        {/* Delete button - on hover or keyboard focus */}
                         <IconButton
                           label={t('bcf.topicDetail.deleteViewpointAria')}
                           variant="destructive"
-                          className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                          className="absolute top-1 right-1 h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteViewpoint(vp.guid);

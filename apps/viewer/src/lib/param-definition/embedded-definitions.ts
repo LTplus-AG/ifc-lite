@@ -9,7 +9,7 @@
  */
 
 import { DEFINITION_BYTE_LIMIT, exceedsDefinitionLimit } from './check.js';
-import { MAX_DEPTH } from './json-scan.js';
+import { MAX_DEPTH, scanJson } from './json-scan.js';
 
 export interface EmbeddedDefinition {
   /** `id version`, or the node's path when the text has none. */
@@ -87,7 +87,11 @@ function indented(text: string): string | undefined {
   return `${out}\n`;
 }
 
-/** The other definitions of the file, for the copy's pins. The evaluator refuses the whole call on broken JSON. */
+/**
+ * The other definitions of the file, for the copy's pins. The evaluator refuses
+ * the whole call on JSON it cannot load, including text `JSON.parse` accepts:
+ * a repeated member, nesting past 600, an unpaired surrogate.
+ */
 export function pinnedDocuments(all: readonly EmbeddedDefinition[], copied: EmbeddedDefinition): string[] {
-  return all.filter((other) => other !== copied && parsed(other.canonical) !== undefined).map((other) => other.canonical);
+  return all.filter((other) => other !== copied && scanJson(other.canonical).ok).map((other) => other.canonical);
 }

@@ -50,6 +50,17 @@ describe('definitions embedded in an IFCX file (LTplus-AG/ifcx-param#34)', () =>
     assert.deepEqual(pinnedDocuments(all, good), []);
   });
 
+  it('does not offer JSON the evaluator cannot load as a document for pins', () => {
+    // JSON.parse accepts a repeated member; ifcx-param load() throws, and one
+    // such document would make every check of a copied definition throw.
+    const duplicate = '{"id":"other","id":"dup"}';
+    assert.doesNotThrow(() => JSON.parse(duplicate));
+    const all = embeddedDefinitions([layer('a', duplicate), layer('b', '{"id":"x"}')]);
+    const good = all.find((d) => d.label === 'x');
+    assert.ok(good);
+    assert.deepEqual(pinnedDocuments(all, good), []);
+  });
+
   const copyOf = (canonical: string) => editableCopy({ label: 'x', canonical });
 
   it('indents a copy and keeps every token as written', () => {

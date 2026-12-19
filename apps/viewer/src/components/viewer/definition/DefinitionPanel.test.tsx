@@ -2,18 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import '@/test/setup-dom.js';
+import { downloadedNames } from '@/test/download-capture.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { registerEnglish } from '@/i18n/registry';
-import { cleanup, click, render, waitFor } from '@/test/render';
+import { useViewerStore } from '@/store';
+import { advance, cleanup, click, press, render, waitFor } from '@/test/render';
 import { requiredModule } from '@/i18n/__tests__/required-module';
 
 // Loaded per test, so a production revert fails an assertion, not the file load (#8890).
 let paramDefinitionEn: typeof import('@/i18n/catalogues/param-definition.en').paramDefinitionEn;
 let DEFINITION_BYTE_LIMIT: typeof import('@/lib/param-definition/check').DEFINITION_BYTE_LIMIT;
+let embeddedDefinitions: typeof import('@/lib/param-definition/embedded-definitions').embeddedDefinitions;
 let openDefinition: typeof import('@/lib/param-definition/session').openDefinition;
 let recordDefinitionCheck: typeof import('@/lib/param-definition/session').recordDefinitionCheck;
 let setDefinitionText: typeof import('@/lib/param-definition/session').setDefinitionText;
@@ -23,11 +27,38 @@ beforeEach(async () => {
   ({ paramDefinitionEn } = await requiredModule(() => import('@/i18n/catalogues/param-definition.en'), '@/i18n/catalogues/param-definition.en exists'));
   ({ DEFINITION_BYTE_LIMIT } = await requiredModule(() => import('@/lib/param-definition/check'), '@/lib/param-definition/check exists'));
   ({ openDefinition, recordDefinitionCheck, setDefinitionText, useDefinitionSession } = await requiredModule(() => import('@/lib/param-definition/session'), '@/lib/param-definition/session exists'));
+  ({ embeddedDefinitions } = await requiredModule(() => import('@/lib/param-definition/embedded-definitions'), '@/lib/param-definition/embedded-definitions exists'));
   ({ DefinitionPanel } = await requiredModule(() => import('./DefinitionPanel'), './DefinitionPanel exists'));
   registerEnglish(paramDefinitionEn);
 });
 
 afterEach(() => { cleanup(); useDefinitionSession?.setState(useDefinitionSession.getInitialState(), true); });
+
+/** Stands in for both workers: answers a check with one error, and a model read with its definitions. */
+class FakeWorker {
+  static checks: { text: string; documents: readonly string[] }[] = [];
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  postMessage(message: Uint8Array[] | { id: number; text: string; documents: readonly string[] }): void {
+    if (Array.isArray(message)) {
+      const definitions = embeddedDefinitions(message);
+      queueMicrotask(() => this.onmessage?.({ data: { definitions } }));
+      return;
+    }
+    FakeWorker.checks.push(message);
+    const error = { severity: 'error', from: 0, to: 1, line: 1, column: 1, message: 'bad start' };
+    queueMicrotask(() => this.onmessage?.({ data: { id: message.id, check: { messages: [error] } } }));
+  }
+  terminate(): void {}
+}
+const platformWorker = globalThis.Worker;
+beforeEach(() => { FakeWorker.checks = []; Object.assign(globalThis, { Worker: FakeWorker }); });
+afterEach(() => { Object.assign(globalThis, { Worker: platformWorker }); });
+
+const editorView = (ui: HTMLElement) => {
+  const view = EditorView.findFromDOM(ui.querySelector<HTMLElement>('.cm-editor')!);
+  assert.ok(view);
+  return view;
+};
 
 const mount = () => render(<><DefinitionPanel /><ConfirmDialogHost /></>);
 const button = (root: ParentNode, text: string) => {
@@ -80,9 +111,7 @@ describe('definition panel (LTplus-AG/ifcx-param#34)', () => {
     assert.match(ui.querySelector('output')?.textContent ?? '', /1 error · 1 note/);
     assert.match(button(ui, 'sweep').textContent ?? '', /Note.*Not supported by this evaluator yet: sweep.*Line 1, column 2/);
     click(button(ui, '#/form: missing'));
-    const editor = ui.querySelector<HTMLElement>('.cm-editor');
-    assert.ok(editor);
-    const { from, to } = EditorView.findFromDOM(editor)!.state.selection.main;
+    const { from, to } = editorView(ui).state.selection.main;
     assert.deepEqual([from, to], [6, 9]);
   });
 
@@ -104,5 +133,75 @@ describe('definition panel (LTplus-AG/ifcx-param#34)', () => {
     assert.equal(useDefinitionSession.getState().text, '{ }');
     click(button(document, 'Discard and open'));
     await waitFor(() => useDefinitionSession.getState().name === 'b.json', 'the second file');
+  });
+
+  it('checks the text in the editor and marks what comes back', async () => {
+    openDefinition('a.json', '{"id":"a"}');
+    const ui = mount();
+    await waitFor(() => ui.querySelector('.cm-lintRange-error') !== null, 'the mark');
+    assert.equal(ui.querySelector('.cm-lintRange-error')?.textContent, '{');
+    assert.ok(button(ui, 'bad start'));
+  });
+
+  it('says an edit is being checked at once, not after the typing delay', async () => {
+    openDefinition('a.json', '{}');
+    const ui = mount();
+    await waitFor(() => /1 error/.test(ui.querySelector('output')?.textContent ?? ''), 'the first result');
+    act(() => editorView(ui).dispatch({ changes: { from: 1, insert: ' ' } }));
+    assert.equal(ui.querySelector('output')?.textContent, 'Checking…');
+  });
+
+  it('checks a copy from the model with the other definitions there, so its pins resolve', async () => {
+    const entry = (id: string) => ({ path: id, attributes: { 'ifcxparam::definition': JSON.stringify({ id, version: '1' }) } });
+    const buffer = new TextEncoder().encode(JSON.stringify({ data: [entry('first'), entry('second')] })).buffer;
+    const before = useViewerStore.getState().ifcDataStore;
+    useViewerStore.setState({ ifcDataStore: { schemaVersion: 'IFC5', _federatedBuffers: [{ buffer, name: 'a.ifcx' }] } as never });
+    try {
+      const ui = mount();
+      const trigger = button(ui, 'Copy from model');
+      act(() => { trigger.focus(); });
+      press(trigger, 'Enter');
+      await waitFor(() => document.querySelectorAll('[role="menuitem"]').length === 2, 'both definitions');
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === 'first 1');
+      assert.ok(item);
+      click(item);
+      await waitFor(() => FakeWorker.checks.length > 0, 'the check');
+      const { text, documents } = FakeWorker.checks[0];
+      assert.equal(JSON.parse(text).id, 'first');
+      assert.deepEqual(documents.map((document) => JSON.parse(document).id), ['second']);
+    } finally {
+      act(() => useViewerStore.setState({ ifcDataStore: before }));
+    }
+  });
+
+  it('no longer calls the text unsaved once it is saved', () => {
+    openDefinition('a.json', '{}');
+    const ui = mount();
+    act(() => setDefinitionText('{ }'));
+    assert.match(ui.textContent ?? '', /unsaved changes/);
+    click(button(ui, 'Save as file'));
+    assert.deepEqual(downloadedNames(), ['a.json']);
+    assert.doesNotMatch(ui.textContent ?? '', /unsaved changes/);
+  });
+
+  it('keeps the file chosen last when an earlier one is read after it', async () => {
+    const ui = mount();
+    let finish: (bytes: ArrayBuffer) => void = () => assert.fail('not read');
+    const slow = new File(['"slow"'], 'slow.json');
+    Object.defineProperty(slow, 'arrayBuffer', { value: () => new Promise((resolve) => { finish = resolve; }) });
+    choose(ui, slow);
+    choose(ui, new File(['"fast"'], 'fast.json'));
+    await waitFor(() => useDefinitionSession.getState().name === 'fast.json', 'the second file');
+    finish(new TextEncoder().encode('"slow"').buffer as ArrayBuffer);
+    await advance(20);
+    assert.equal(useDefinitionSession.getState().name, 'fast.json');
+  });
+
+  it('starts a new undo history with each document', () => {
+    openDefinition('a.json', '"first"');
+    const ui = mount();
+    act(() => openDefinition('b.json', '"second"'));
+    act(() => { undo(editorView(ui)); });
+    assert.equal(useDefinitionSession.getState().text, '"second"');
   });
 });

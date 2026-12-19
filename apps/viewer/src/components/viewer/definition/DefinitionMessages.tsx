@@ -9,7 +9,6 @@
 
 import { Info, OctagonX } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { useTranslation } from '@/i18n';
 import type { DefinitionMessage } from '@/lib/param-definition/check';
 import { useDefinitionSession, type DefinitionSession } from '@/lib/param-definition/session';
@@ -48,26 +47,24 @@ export function DefinitionMessages({ onSelect }: { onSelect: (message: Definitio
   const session = useDefinitionSession();
   const messages = session.check?.messages ?? [];
   return (
-    <section aria-label={t('paramDefinition.messages')} className="shrink-0 border-t">
-      <output className="block px-2 py-1 text-xs text-muted-foreground">{summary(t, session)}</output>
+    <section aria-label={t('paramDefinition.messages')} className="flex max-h-2/5 shrink-0 flex-col border-t">
+      <output className="block shrink-0 px-2 py-1 text-xs text-muted-foreground">{summary(t, session)}</output>
       {messages.length > 0 && (
-        <ScrollArea className="h-28 border-t">
-          <ul>
-            {messages.map((message, index) => {
-              const Icon = message.severity === 'error' ? OctagonX : Info;
-              return (
-                <li key={index}>
-                  <PlainButton row className="flex items-start gap-2 px-2 py-1 text-xs hover:bg-muted/50" onClick={() => onSelect(message)}>
-                    <Icon aria-hidden className={message.severity === 'error' ? 'mt-0.5 h-3.5 w-3.5 shrink-0' : 'mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground'} />
-                    <span className="sr-only">{message.severity === 'error' ? t('common.error') : t('paramDefinition.severity.info')}</span>
-                    <span className="min-w-0 flex-1 break-words">{messageText(t, message)}</span>
-                    <span className="shrink-0 text-2xs text-muted-foreground">{t('paramDefinition.position', { line: message.line, column: message.column })}</span>
-                  </PlainButton>
-                </li>
-              );
-            })}
-          </ul>
-        </ScrollArea>
+        <ul className="min-h-0 overflow-y-auto border-t">
+          {messages.map((message, index) => {
+            const Icon = message.severity === 'error' ? OctagonX : Info;
+            return (
+              <li key={index}>
+                <PlainButton row className="flex items-start gap-2 px-2 py-1 text-xs hover:bg-muted/50" onClick={() => onSelect(message)}>
+                  <Icon aria-hidden className={message.severity === 'error' ? 'mt-0.5 h-3.5 w-3.5 shrink-0' : 'mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground'} />
+                  <span className="sr-only">{message.severity === 'error' ? t('common.error') : t('paramDefinition.severity.info')}</span>
+                  <span className="min-w-0 flex-1 break-words">{messageText(t, message)}</span>
+                  <span className="shrink-0 text-2xs text-muted-foreground">{t('paramDefinition.position', { line: message.line, column: message.column })}</span>
+                </PlainButton>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </section>
   );

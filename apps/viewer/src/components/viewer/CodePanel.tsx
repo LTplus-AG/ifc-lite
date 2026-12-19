@@ -4,7 +4,9 @@
 
 /**
  * The body of the Script panel: the script editor, or the parametric
- * definition editor, which loads when it is first chosen.
+ * definition editor, which loads when it is first chosen. Both stay mounted,
+ * the other one hidden: each keeps its undo history, and a script run or a
+ * chat reply goes on while the definition editor shows.
  */
 
 import { Suspense, useState } from 'react';
@@ -25,12 +27,18 @@ const DefinitionPanel = lazyChunk(() => import('./definition/DefinitionPanel').t
 export function CodePanel() {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'script' | 'definition'>('script');
-  // Only the script editor writes the script while it shows, so a change made
-  // elsewhere (the assistant, a tour, a script opened from a list) wants to be seen.
+  const [definitionOpened, setDefinitionOpened] = useState(false);
+  // Nothing in the definition editor touches these, so a change comes from
+  // elsewhere (the assistant, a tour, the command palette) and wants to be seen:
+  // the script, the start of a run, a request for the panel, a chat prompt.
   const script = useViewerStore((s) => s.scriptEditorContent);
   const scriptId = useViewerStore((s) => s.activeScriptId);
-  const runs = useViewerStore((s) => s.scriptRunSeq);
-  if (useChanged([script, scriptId, runs]) && mode !== 'script') setMode('script');
+  const runs = useViewerStore((s) => s.scriptRunEpoch);
+  const requests = useViewerStore((s) => s.scriptViewRequests);
+  const prompt = useViewerStore((s) => s.chatPendingPrompt);
+  const repair = useViewerStore((s) => s.chatPendingRepairRequest);
+  if (useChanged([script, scriptId, runs, requests, prompt, repair]) && mode !== 'script') setMode('script');
+  if (mode === 'definition' && !definitionOpened) setDefinitionOpened(true);
 
   return (
     <div className="flex h-full flex-col bg-background">
@@ -47,9 +55,12 @@ export function CodePanel() {
         />
       </div>
       <div className="min-h-0 flex-1">
-        {mode === 'script'
-          ? <ScriptPanel />
-          : <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><DefinitionPanel /></Suspense></ChunkErrorBoundary>}
+        <div className="h-full" hidden={mode !== 'script'}><ScriptPanel /></div>
+        {definitionOpened && (
+          <div className="h-full" hidden={mode !== 'definition'}>
+            <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><DefinitionPanel /></Suspense></ChunkErrorBoundary>
+          </div>
+        )}
       </div>
     </div>
   );

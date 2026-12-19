@@ -39,7 +39,10 @@ export function openDefinition(name: string, text: string, documents: readonly s
   useDefinitionSession.setState(({ openId }) => ({ ...EMPTY, openId: openId + 1, name, text: normal, savedText: normal, documents }));
 }
 
-export const setDefinitionText = (text: string): void => useDefinitionSession.setState({ text });
+/** An edit. The last check no longer describes the text, so the status says so before the next one starts. */
+export function setDefinitionText(text: string): void {
+  useDefinitionSession.setState((state) => (state.text === text ? state : { text, status: 'checking' }));
+}
 export const markDefinitionSaved = (): void => useDefinitionSession.setState(({ text }) => ({ savedText: text }));
 export const isDefinitionDirty = ({ text, savedText }: DefinitionSession): boolean => text !== savedText;
 

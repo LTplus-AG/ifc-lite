@@ -23,7 +23,9 @@ test('a Vite hash containing SmlIb still gets the complete byte scan (#14324)', 
     await mkdir(assets, { recursive: true });
     const chunk = join(assets, 'CkaSmlIb.js');
     await writeFile(chunk, 'export const value = 1;');
-    assert.equal(await checkRetainedFree(dir), 2);
+    await assert.doesNotReject(async () => {
+      assert.equal(await checkRetainedFree(dir), 2);
+    });
     for (const code of ['api.RetainedModelSession', '"/smlib/worker.mjs"', '"/smlib/client.mjs"']) {
       await writeFile(chunk, code);
       await assert.rejects(checkRetainedFree(dir), /Default dist contains .*CkaSmlIb\.js/);
@@ -47,8 +49,8 @@ test('named engine files and folders remain forbidden even with harmless bytes (
     await assert.rejects(checkRetainedFree(dir), /Retained asset in default dist/);
     await rm(folder, { recursive: true });
   }
-  await symlink(join(dir, 'index.html'), join(dir, 'assets', 'CkaSmlIb.js'));
-  await assert.rejects(checkRetainedFree(dir), /Non-regular viewer asset|Retained asset/);
+  await symlink(join(dir, 'index.html'), join(dir, 'assets', 'ordinary.js'));
+  await assert.rejects(checkRetainedFree(dir), /Non-regular viewer asset/);
 });
 
 test('lazy build still rejects a retained static dependency of a hashed chunk (#14324)', async t => {

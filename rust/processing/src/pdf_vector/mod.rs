@@ -44,10 +44,10 @@ pub fn prepare_pdf_vector_page_with_clip(
     let interpreted = interpret::run(page, conversion_clip_pdf)?;
     let mut hash = Sha256Writer::new();
     hash.bytes(ALGORITHM.as_bytes());
-    hash.bytes(serde_json::to_vec(page).map_err(|e| format!("Cannot bind PDF request: {e}"))?);
+    serde_json::to_writer(&mut hash, page).map_err(|e| format!("Cannot bind PDF request: {e}"))?;
     if let Some(clip) = conversion_clip_pdf {
         hash.bytes(b"conversion-clip-pdf\0");
-        hash.bytes(serde_json::to_vec(&clip).map_err(|e| format!("Cannot bind PDF clip: {e}"))?);
+        serde_json::to_writer(&mut hash, &clip).map_err(|e| format!("Cannot bind PDF clip: {e}"))?;
     }
     let request_sha256 = hash.finish_hex();
     let fidelity = interpreted.report.finish(&request_sha256, interpreted.paths.len());

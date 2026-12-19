@@ -33,6 +33,11 @@ fn finish(
             }
             qualify_hulls(controls, remaining)?;
         }
+        // A path that returns to its start before closing repeats that vertex.
+        // The ring closes implicitly, so the copy is only a zero-length edge.
+        if ring.len() > 3 && ring.first() == ring.last() {
+            ring.pop();
+        }
         result.rings.push(std::mem::take(ring));
         result.curved.push(*curved);
     } else if *curved {
@@ -151,7 +156,13 @@ pub(super) fn qualify(
         return Err("PDF curved boundary separation is below model-coordinate precision".into());
     }
     let total: usize = rings.iter().map(|(r, _)| r.len()).sum();
-    charge(remaining, (total as u64).pow(2) * 4)?;
+    charge(
+        remaining,
+        (total as u64)
+            .checked_mul(total as u64)
+            .and_then(|work| work.checked_mul(4))
+            .ok_or("PDF curved fill separation budget overflow")?,
+    )?;
     for i in 0..rings.len() {
         for j in i + 1..rings.len() {
             let (a, ac) = rings[i];

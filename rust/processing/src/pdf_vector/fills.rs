@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Bounded opaque straight and qualified curved fills. Unsupported paint refuses the whole page.
-use super::{PdfVectorPaint, PreparedPdfVectorPage};
+use super::PreparedPdfVectorPage;
 use super::fill_paths::{point, rings, qualify};
 use ifc_lite_geometry::{BooleanOp2D, ContourFillRule, FixedGridComposition, Ring2D};
 
@@ -63,7 +63,7 @@ pub(crate) fn compose(
     if prepared.paths.len() > 128 {
         return Err("PDF fill-page creation requires 1..128 convertible painted paths".into());
     }
-    let paint_count: usize = prepared.paths.iter().map(|p| usize::from(!matches!(p.paint, PdfVectorPaint::Stroke | PdfVectorPaint::CloseStroke)) + usize::from(p.paint.strokes())).sum();
+    let paint_count: usize = prepared.paths.iter().map(|p| usize::from(p.paint.fills()) + usize::from(p.paint.strokes())).sum();
     let grid = prepared.tolerance_metres / ((paint_count * 4 + 4) as f64 * 16.);
     let mut budget = Budget {
         remaining: 4_000_000,
@@ -86,17 +86,13 @@ pub(crate) fn compose(
     for path in &prepared.paths {
         budget.charge(path.commands.len() as u64)?;
         if path.commands.len() > 4096 { return Err("PDF fill path exceeds command budget".into()); }
-        if !matches!(path.paint, PdfVectorPaint::Stroke | PdfVectorPaint::CloseStroke) {
+        if path.paint.fills() {
             paths.push(rings(&path.commands, path.state.model_metres_from_path,
                 flatten_error, &mut budget.remaining)?);
-            let even_odd = matches!(path.paint, PdfVectorPaint::EvenOddFill |
-                PdfVectorPaint::EvenOddFillStroke | PdfVectorPaint::CloseEvenOddFillStroke);
-            paints.push((path.operator_ordinal, path.state.fill_rgb, even_odd));
+            paints.push((path.operator_ordinal, path.state.fill_rgb, path.paint.even_odd()));
         }
         if path.paint.strokes() {
-            let close = matches!(path.paint, PdfVectorPaint::CloseStroke |
-                PdfVectorPaint::CloseFillStroke | PdfVectorPaint::CloseEvenOddFillStroke);
-            paths.push(super::strokes::rings(&path.commands, close, path.dash_closure, &path.state,
+            paths.push(super::strokes::rings(&path.commands, path.paint.closes(), path.dash_closure, &path.state,
                 &mut budget.remaining, stroke_arc_error).map_err(|e| format!("PDF operator {}: {e}", path.operator_ordinal))?);
             // A combined operator fills first, then strokes. Expansion retains
             // its original operator identity and distinct fill/stroke colours.
@@ -146,11 +142,15 @@ pub(crate) fn compose(
                 return Err("PDF page exceeds 256 visible fill regions".into());
             }
         }
-        occluded = budget.overlay(
-            &mut context, occluded, clipped,
-            BooleanOp2D::Union,
-            ContourFillRule::NonZero,
-        )?;
+        // The bottom paint (input 0) is the last one composed: nothing below
+        // it reads the occlusion, so its union would be charged for nothing.
+        if input > 0 {
+            occluded = budget.overlay(
+                &mut context, occluded, clipped,
+                BooleanOp2D::Union,
+                ContourFillRule::NonZero,
+            )?;
+        }
     }
     if shapes.is_empty() {
         return Err(

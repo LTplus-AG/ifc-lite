@@ -35,12 +35,20 @@ updates:
       a2ui:
         patterns:
           - "@a2ui/*"
+      # 3DconnexionJS is 0.x, so a minor bump may break its API. The viewer
+      # types it by hand (apps/viewer/src/lib/spacemouse-driver/sdk.d.ts) and
+      # CI cannot run it without the 3DxWare driver. A bump is checked on a
+      # SpaceMouse in its own PR, not passed through inside the minor group.
+      spacemouse:
+        patterns:
+          - "@3dconnexion/*"
       npm-minor-and-patch:
         update-types:
           - minor
           - patch
         exclude-patterns:
           - "@a2ui/*"
+          - "@3dconnexion/*"
     # NOTE: `ignore` blocks BOTH version-update PRs and Dependabot
     # security-update PRs for the matched scope. Only ignore here when
     # the CVE-coverage cost is worth the noise reduction.

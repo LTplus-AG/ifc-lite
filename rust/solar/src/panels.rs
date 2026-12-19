@@ -6,6 +6,7 @@ mod footprint;
 mod contact;
 mod optimisation;
 mod pair;
+mod search;
 #[cfg(test)]
 mod tests;
 

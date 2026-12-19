@@ -5,6 +5,7 @@
 import type { IfcAPI } from '@ifc-lite/wasm';
 import type { EntityBlockIndex, EntityBlockSpan } from './entity-block-index.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
+import { SparseBlockRanges } from './sparse-block-ranges.js';
 import { packVoidArgs } from './unbounded-mesher-pack.js';
 
 const MAX_INSTALL = 4 * 1024 * 1024;
@@ -54,18 +55,31 @@ function orderedIds(ids: Uint32Array): Uint32Array {
   return ids;
 }
 
+interface SparseRead extends EntityBlockSpan {
+  learn?: EntityBlockSpan[];
+}
+
 /** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
-export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
-  const unique = new Map<number, EntityBlockSpan>();
-  for (const block of index.findSpansForSortedIds(orderedIds(ids), budget.probes)) {
+export function sparseReads(
+  index: EntityBlockIndex, ids: Uint32Array, budget: Budget, ranges?: SparseBlockRanges,
+): SparseRead[] {
+  const sorted = orderedIds(ids);
+  const seen = new Set<number>();
+  const selected: EntityBlockSpan[] = [];
+  const learn = new Set<EntityBlockSpan>();
+  for (const block of index.findSpansForSortedIds(sorted, budget.probes)) {
     if (block.byteLength > MAX_INSTALL) throw new RangeError('IFC record span exceeds 4 MiB');
-    if (unique.has(block.start)) continue;
-    budget.bytes -= block.byteLength;
-    if (budget.bytes < 0) throw new RangeError('IFC tile read budget exceeded');
-    unique.set(block.start, block);
+    if (seen.has(block.start)) continue;
+    seen.add(block.start);
+    if (ranges?.canLearn(block)) learn.add(block);
+    for (const part of ranges?.select(block, sorted, budget.probes) ?? [block]) {
+      budget.bytes -= part.byteLength;
+      if (budget.bytes < 0) throw new RangeError('IFC tile read budget exceeded');
+      selected.push(part);
+    }
   }
-  const reads: EntityBlockSpan[] = [];
-  for (const block of [...unique.values()].sort((a, b) => a.start - b.start)) {
+  const reads: SparseRead[] = [];
+  for (const block of selected.sort((a, b) => a.start - b.start)) {
     const prev = reads.at(-1);
     const gap = prev && block.start - (prev.start + prev.byteLength);
     if (prev && gap !== undefined && gap >= 0 && gap <= Math.min(65536, budget.bytes)
@@ -73,8 +87,10 @@ export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: B
       prev.byteLength += gap + block.byteLength;
       budget.bytes -= gap;
     } else {
-      reads.push(block);
+      // Coalescing must not enlarge a cached range or a block to be learned.
+      reads.push({ start: block.start, byteLength: block.byteLength });
     }
+    if (learn.has(block)) (reads.at(-1)!.learn ??= []).push(block);
   }
   return reads;
 }
@@ -84,7 +100,10 @@ export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: B
  * inverse edges of *newly reached* items, including nested materials.
  * Fetch associations last so their other RelatedObjects never join the tile.
  */
-export async function installTileClosure(api: IfcAPI, source: TileSource, products: Uint32Array) {
+export async function installTileClosure(
+  api: Pick<IfcAPI, 'sparseExpand' | 'sparseInstallFiltered' | 'sparseMarkAbsent' | 'scanEntityIndexShard'>,
+  source: TileSource, products: Uint32Array, ranges = new SparseBlockRanges(),
+) {
   const budget = { bytes: MAX_READ, probes: { remaining: 262_144 } };
   const seen = new Set<number>();
   const associations = new Set<number>();
@@ -103,12 +122,17 @@ export async function installTileClosure(api: IfcAPI, source: TileSource, produc
 
   async function install(ids: Uint32Array): Promise<void> {
     const wanted = api.sparseExpand(ids, 0);
-    for (const { start, byteLength } of sparseReads(source.index, wanted, budget)) {
+    for (const { start, byteLength, learn } of sparseReads(source.index, wanted, budget, ranges)) {
       const end = start + byteLength;
       if (!Number.isSafeInteger(end) || end > source.file.size) throw new RangeError('IFC span outside source');
       const bytes = new Uint8Array(await source.file.slice(start, end).arrayBuffer());
       if (bytes.length !== byteLength) throw new Error('Short IFC tile read');
       api.sparseInstallFiltered(bytes, wanted, start >>> 0, Math.floor(start / U32));
+      // Only validated, complete original blocks can refine later frontiers.
+      for (const block of learn ?? []) {
+        const offset = block.start - start;
+        ranges.learn(api, block.start, bytes.subarray(offset, offset + block.byteLength));
+      }
     }
     const dangling = api.sparseExpand(wanted, 0);
     if (dangling.length) {

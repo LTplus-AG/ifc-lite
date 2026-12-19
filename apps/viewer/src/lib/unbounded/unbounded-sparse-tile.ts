@@ -4,6 +4,7 @@
 
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { IfcAPI } from '@ifc-lite/wasm';
+import { SparseBlockRanges } from './sparse-block-ranges.js';
 import { installTileClosure, type TileSource } from './sparse-tile-closure.js';
 import type { UnboundedPrototypePayload, UnboundedTilePagePayload, UnboundedTilePayload } from './tile-codec.js';
 import type { ScanFrame } from './unbounded-scan-protocol.js';
@@ -94,6 +95,7 @@ export async function meshSparseTile(source: TileSource, frame: TileFrame, task:
     instanceCount += out.instanceCount;
   }
 
+  const ranges = new SparseBlockRanges();
   const api = new IfcAPI();
   try {
     api.sparseBegin(frame.preamble, 4 * 1024 * 1024);
@@ -101,7 +103,7 @@ export async function meshSparseTile(source: TileSource, frame: TileFrame, task:
       for (let start = 0; start < productIds.length; start += BATCH_SIZE) {
         const batch = productIds.subarray(start, start + BATCH_SIZE);
         try {
-          const { voids, missingCount } = await installTileClosure(api, source, batch);
+          const { voids, missingCount } = await installTileClosure(api, source, batch, ranges);
           missingDependencies += missingCount;
           collect(api.meshUnboundedTileSparse(
             batch, frame.lengthScale, ...frame.rtcZup, frame.needsShift, ...originYup,

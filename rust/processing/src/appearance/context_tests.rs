@@ -153,3 +153,36 @@ fn authored_entities_expire_the_cached_snapshot_before_the_next_product() {
     assert_eq!(before[0].uvs, after[0].uvs);
     assert_eq!(before[0].color, after[0].color);
 }
+
+/// #14048: a single-colour IfcIndexedColourMap never splits a body, so its RGB
+/// and Opacity reach a mesh only through the merged style index. Appearance
+/// passes must see the colour the load pipeline renders, not the default.
+#[test]
+fn issue_14048_single_colour_indexed_map_reaches_the_canonical_appearance_mesh() {
+    let fixture = CONTROLLED_IFC.replace("ENDSEC;\nEND-ISO-10303-21;", "#40=IFCBUILDINGELEMENTPROXY('1ProxyIndexedColour01',$,'Indexed',$,$,#41,#42,$,$);\n\
+        #41=IFCLOCALPLACEMENT($,#5);\n#42=IFCPRODUCTDEFINITIONSHAPE($,$,(#43));\n\
+        #43=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#44));\n\
+        #44=IFCTRIANGULATEDFACESET(#45,$,.T.,((1,2,3),(1,2,4),(1,4,3),(2,3,4)),$);\n\
+        #45=IFCCARTESIANPOINTLIST3D(((0.,0.,9.),(1.,0.,9.),(0.,1.,9.),(0.,0.,10.)));\n\
+        #46=IFCCOLOURRGBLIST(((0.9,0.1,0.2)));\n#47=IFCINDEXEDCOLOURMAP(#44,0.75,#46,(1,1,1,1));\n\
+        ENDSEC;\nEND-ISO-10303-21;");
+    let bytes = fixture.as_bytes();
+    let loaded = crate::process_geometry(bytes);
+    let native = loaded.meshes.iter().find(|m| m.express_id == 40).unwrap().color;
+    assert!((native[0] - 0.9).abs() < 1e-6 && (native[1] - 0.1).abs() < 1e-6, "premise: load applies the map, {native:?}");
+    let mut source = Source::new(bytes).unwrap();
+    let styles = page_source::appearance(bytes, &mut source);
+    let textures = source.texture_index(bytes);
+    let meshes = produce(&mut source, 40, &textures, Some(&styles)).unwrap();
+    assert_eq!(meshes.len(), 1);
+    assert_eq!(meshes[0].color, native);
+    // A styled item still wins over the indexed colour (#913).
+    let styled = fixture.replace("#46=IFCCOLOURRGBLIST", "#48=IFCSTYLEDITEM(#44,(#24),$);\n#46=IFCCOLOURRGBLIST");
+    let mut source = Source::new(styled.as_bytes()).unwrap();
+    let styles = page_source::appearance(styled.as_bytes(), &mut source);
+    let textures = source.texture_index(styled.as_bytes());
+    let meshes = produce(&mut source, 40, &textures, Some(&styles)).unwrap();
+    let native = crate::process_geometry(styled.as_bytes()).meshes.into_iter().find(|m| m.express_id == 40).unwrap().color;
+    assert_eq!(meshes[0].color, native);
+    assert!((native[0] - 0.5).abs() < 1e-6, "styled colour, {native:?}");
+}

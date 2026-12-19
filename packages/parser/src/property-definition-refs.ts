@@ -37,6 +37,7 @@
  *    of the record.
  */
 
+import { isDecodedTyped } from './decoded-step-kind.js';
 import { readRefId, skipCommas } from './columnar-parser-attributes.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 import { isKeywordByte, isSpaceByte, opensComment, skipGap as skipTrivia, skipStringLiteral } from './step-lexing.js';
@@ -47,12 +48,6 @@ import type { EntityRef } from './types.js';
 const MAX_NESTING_DEPTH = 256;
 
 const KEYWORD = 'IFCPROPERTYSETDEFINITIONSET';
-/**
- * A decoded typed value's name: an IFC defined-type name. Narrower than
- * `EntityExtractor`'s typed-value pattern on purpose, so a plain set whose first
- * member is a string (`('bad',#32)`, decoded `['bad', 32]`) stays a set.
- */
-const TYPE_NAME = /^IFC[A-Z0-9_]+$/i;
 /** A member that is not an entity reference: a string, number, enum, `*`. */
 const OTHER = -1;
 /** An empty `$` member: no reference, and no decoder reads one as a reference. */
@@ -200,11 +195,6 @@ export function readPropertyDefinitionValue(
     return { ids, plain, next };
 }
 
-/** `[NAME, value]` with an IFC type name: how `EntityExtractor` decodes `NAME(value)`. */
-function isDecodedTyped(value: unknown): value is [string, unknown] {
-    return Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && TYPE_NAME.test(value[0]);
-}
-
 function numericRef(value: unknown): number | null {
     return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
@@ -227,11 +217,12 @@ function numericRef(value: unknown): number | null {
  * `readRef` cannot tell `#1500` from a stray `1500` (`(#20,1.5E3,#22)` reads
  * as `[20,1500,22]`; the byte reader and Rust give `[20,22]`). A caller whose
  * values may hold such scalars passes a `readRef` that also checks the number
- * names an entity, as `current-type-quantities.ts` does. Likewise a decoded
- * typed value is `[NAME, value]`, so only a two-item list whose first item is
- * a string spelled like an IFC type name (`('IFCX',#20)`) is taken for the
- * typed value `IFCX(#20)`; a plain set such as `('bad',#20)` is read as a set,
- * as Rust and the byte reader read it.
+ * names an entity, as `current-type-quantities.ts` does.
+ *
+ * EntityExtractor preserves the STEP kind of ambiguous pairs (#14169).
+ * Caller-built or copied arrays without that provenance retain the IFC name
+ * convention, so only the original decoded arrays distinguish every wrapper
+ * from a list starting with the same text.
  */
 export function propertyDefinitionRefsOfValue(
     value: unknown,

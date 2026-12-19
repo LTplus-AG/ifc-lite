@@ -934,3 +934,24 @@ fn a_cap_on_a_mesh_without_normals_adds_none_a068() {
     assert!(cap_half_space_clip(&mut mesh, plane, Vector3::z()));
     assert!(mesh.normals.is_empty(), "{} normals for {} positions", mesh.normals.len(), mesh.positions.len());
 }
+
+#[test]
+fn translated_open_boundary_above_the_cut_stays_open_14118() {
+    let z = 1000.001;
+    let mut mesh = cone(&[[0., 0., z], [1., 0., z], [0., 1., z]], [0., 0., 1001.]);
+    let before = mesh.clone();
+    assert!(!cap_half_space_clip(&mut mesh, Point3::new(0., 0., 1000.), Vector3::z()));
+    assert_eq!(mesh.positions, before.positions);
+    assert_eq!(mesh.indices, before.indices);
+    assert_eq!(mesh.normals, before.normals);
+}
+
+#[test]
+fn a_three_point_collinear_section_cannot_count_as_a_cap_14118() {
+    let mut mesh = cone(&[[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]], [1., 1., 1.]);
+    let before = mesh.clone();
+    assert!(!cap_half_space_clip(&mut mesh, Point3::origin(), Vector3::z()));
+    assert_eq!(mesh.positions, before.positions);
+    assert_eq!(mesh.indices, before.indices);
+    assert_eq!(mesh.normals, before.normals);
+}

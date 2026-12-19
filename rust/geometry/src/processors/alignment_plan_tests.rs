@@ -171,3 +171,33 @@ fn an_alignment_that_evaluates_to_non_finite_points_is_refused_a068() {
     let error = IfcAlignmentProcessor::new().lower(&entity, &mut decoder).unwrap_err();
     assert!(error.to_string().contains("non-finite"), "{error}");
 }
+
+#[test]
+fn huge_finite_alignment_uses_a_finite_anchor_14118() {
+    use crate::router::GeometryProcessor;
+    let source = GEOREFERENCED.replace(",0.));", ",1.E308));");
+    let mut decoder = EntityDecoder::new(&source);
+    let entity = decoder.decode_by_id(15).unwrap();
+    let mesh = IfcAlignmentProcessor::new()
+        .process(&entity, &mut decoder, &ifc_lite_core::IfcSchema::new(), crate::TessellationQuality::Medium)
+        .unwrap();
+    assert_eq!(mesh.origin[2], 1.0e308);
+    assert!(mesh.positions.iter().all(|x| x.is_finite()));
+    assert_eq!(widths(&mesh), [0.5; 5]);
+}
+
+#[test]
+fn unrepresentable_alignment_offsets_are_refused_14118() {
+    use crate::router::GeometryProcessor;
+    let source = GEOREFERENCED.replace(",0.));", ",1.E308));");
+    let mut decoder = EntityDecoder::new(&source);
+    let entity = decoder.decode_by_id(15).unwrap();
+    for z in [0., -1.0e308] {
+        // The first residual overflows only on narrowing, the second in f64.
+        let result = IfcAlignmentProcessor::new()
+            .lower_owned(&entity, &mut decoder, crate::TessellationQuality::Medium, Some((0., 0., z)))
+            .unwrap()
+            .and_then(|plan| plan.evaluate());
+        assert!(result.is_err(), "RTC z = {z}");
+    }
+}

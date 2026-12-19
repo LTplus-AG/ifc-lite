@@ -335,3 +335,12 @@ fn a_cylinder_whose_position_does_not_resolve_refuses_its_face_counted_a068() {
     assert!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#999,2.);").is_err());
     assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace]);
 }
+
+#[test]
+fn missing_cylinder_placement_is_a_counted_refusal_14118() {
+    for position in ["$", "42."] {
+        let surface = format!("#10=IFCCYLINDRICALSURFACE({position},2.);");
+        assert!(lower_cylinder(&surface).is_err(), "{surface}");
+        assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace]);
+    }
+}

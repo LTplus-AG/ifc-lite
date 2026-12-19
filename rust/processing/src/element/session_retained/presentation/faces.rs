@@ -134,6 +134,18 @@ pub(super) fn apply(product: &mut ShapeOnlyProduct, context: &Context<'_>) -> Re
     Ok(vec![Requirement::PersistentFaces])
 }
 
+/// Live bytes of candidate matches accumulated before they are charged.
+const MATCH_CHARGE_CHUNK: usize = 64 * 1024;
+/// Corner normal for a sliver of a planeless authored row: kept unit, never a source plane.
+const NO_PLANE_STAND_IN: [f64; 3] = [0., 0., 1.];
+
+fn hold(held: &mut Storage, resources: &OwnedResourceContext, pending: &mut usize) -> Result<(), RetainedExecutionError> {
+    if *pending == 0 { return Ok(()); }
+    held.charge(resources, resource::Cost { live_bytes: *pending as u64, ..Default::default() })?;
+    *pending = 0;
+    Ok(())
+}
+
 /// Keys one part's triangles and returns its planar fallbacks. Only the published table
 /// and triangle keys are charged to the product's `storage`; the working lists live on
 /// a local scratch that refunds them when the part is done (#14048).
@@ -164,11 +176,12 @@ fn attribute(part: &mut ShapePart, operands: &[Operand], chord: f64, storage: &m
             if id as usize >= faces.len() { return Err(refuse(Unproven::Unattributed { entity: Some(*item) })); }
             (0, id as usize)
         } else {
-            charge(face.len(), 0)?;
             // Held only while this kernel face resolves; dropping it refunds every list.
+            // Reserving the lists charges one work unit per triangle as well.
             let mut held = Storage::default();
             let mut lists = Vec::new();
             held.reserve(resources, &mut lists, face.len())?;
+            let mut pending = 0;
             for &t in face {
                 charge(work, 0)?;
                 let corner = |i: u32| -> Option<[f64; 3]> {
@@ -178,21 +191,32 @@ fn attribute(part: &mut ShapePart, operands: &[Operand], chord: f64, storage: &m
                 let (Some(a), Some(b), Some(c)) = (corner(part.indices[3 * t]), corner(part.indices[3 * t + 1]),
                     corner(part.indices[3 * t + 2])) else { return Err(refuse(Unproven::Unattributed { entity: None })) };
                 let found: Candidates = candidates(operands, &[a, b, c], chord).map_err(halt)?;
-                let bytes = found.matches.capacity() * std::mem::size_of::<(Choice, bool)>();
-                held.charge(resources, resource::Cost { live_bytes: bytes as u64, ..Default::default() })?;
+                // Each triangle's matches are charged as they accumulate, a chunk at a time.
+                pending += found.matches.capacity() * std::mem::size_of::<(Choice, bool)>();
                 lists.push(found);
+                if pending >= MATCH_CHARGE_CHUNK { hold(&mut held, resources, &mut pending)?; }
             }
+            hold(&mut held, resources, &mut pending)?;
             resolve(operands, &lists, chord).map_err(refuse)?
         };
-        if let Support::Plane { origin, normal } = operands[key.0].faces[key.1].support {
-            let fell_back = super::normals::apply_plane(
-                part,&operands[key.0].from_part,origin,normal,face,resources)?;
-            fallbacks += usize::from(fell_back);
-            // An authored row has no kernel face to smooth over: a warped row keeps its
-            // facets, and a sliver with no facet of its own takes the row's plane.
-            if fell_back && operands[key.0].rows_identify_faces {
-                super::normals::apply_row_facets(part,normal,face,resources)?;
+        match operands[key.0].faces[key.1].support {
+            Support::Plane { origin, normal } => {
+                let fell_back = super::normals::apply_plane(
+                    part,&operands[key.0].from_part,origin,normal,face,resources)?;
+                fallbacks += usize::from(fell_back);
+                // An authored row has no kernel face to smooth over: a warped row keeps its
+                // facets, and a sliver with no facet of its own takes the row's plane.
+                if fell_back && operands[key.0].rows_identify_faces {
+                    super::normals::apply_row_facets(part,normal,face,resources)?;
+                }
             }
+            // A planeless row that still publishes slivers has no direction to give them: they
+            // keep any facet of their own, else the stand-in, and count as a fallback (#14048).
+            Support::NoPlane if operands[key.0].rows_identify_faces => {
+                super::normals::apply_row_facets(part,NO_PLANE_STAND_IN,face,resources)?;
+                fallbacks += 1;
+            }
+            _ => {}
         }
         for &t in face { choices[t] = key; }
     }

@@ -61,3 +61,36 @@ fn issue_14048_attribution_lists_are_refunded_with_the_part() {
         assert_eq!(account.usage().live_bytes - before, roles, "no working list stays charged");
     });
 }
+
+#[test]
+fn issue_14048_an_uncut_planeless_sliver_row_still_gets_unit_normals() {
+    use ifc_lite_geometry::document::{GeometryDocument, RetainedFaceSet};
+    // Row 0 keeps two slivers whose facets cancel exactly: no Newell normal, so no plane,
+    // and lowering's plane gate exempts slivers. Row 1 is a real triangle at z = 1.
+    let positions = vec![0., 0., 0., 1., 0., 0., 2., 1e-13, 0., 0., 0., 1., 1., 0., 1., 0., 1., 1.];
+    let triangles = vec![0, 1, 2, 0, 2, 1, 3, 4, 5];
+    let mut document = GeometryDocument::new();
+    let handle = document.add_retained_face_set(RetainedFaceSet { source_id: 7, positions: positions.clone(),
+        triangles: triangles.clone(), rows: vec![0, 0, 1], row_count: 2, source_corners: Vec::new(),
+        source_slots: Vec::new(), length_unit_scale: 1. }).unwrap();
+    let (faces, region) = face_surfaces::faces(document.retained_recipe(handle).unwrap(),
+        document.retained_payload(handle).unwrap()).unwrap();
+    assert!(!matches!(faces[0].support, Support::Plane { .. }), "row 0 has no plane");
+    let operands = [Operand { item: 7, via: 0, from_part: IDENTITY, sign: 1., stretch: 1., faces, region,
+        rows_identify_faces: true, request: None, subtracted: false }];
+    // The uncut set publishes its authored triangles; each kernel face index is its row.
+    let mut part = ShapePart { layer: None, capped_volume_m3: None, normals: Some(vec![0.; triangles.len() * 3]),
+        positions, indices: triangles, revision_local_faces: vec![0, 0, 1], world_from_object: IDENTITY,
+        curved: false, halfspace_clipped: false, appearance: None, faces: None, instance_key: None,
+        source_exact: true, surface: None };
+    let resources = OwnedResourceContext::capture_current();
+    let fallbacks = attribute(&mut part, &operands, 0.001, &mut Storage::default(), &resources).unwrap();
+    assert_eq!(fallbacks, 1, "the planeless row is a counted fallback; row 1 takes its plane");
+    // The normals stage keeps every non-zero corner and refuses a zero one as a contract
+    // breach (`corner_normals`), so every corner must leave attribution unit length.
+    for (corner, n) in part.normals.as_ref().unwrap().chunks_exact(3).enumerate() {
+        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        assert!((length - 1.).abs() < 1e-12, "corner {corner} left attribution as {n:?}");
+    }
+    assert_eq!(part.faces.as_ref().unwrap().table.iter().map(|k| k.role.as_str()).collect::<Vec<_>>(), ["row(0)", "row(1)"]);
+}

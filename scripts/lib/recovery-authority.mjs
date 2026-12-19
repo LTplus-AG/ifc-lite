@@ -75,7 +75,7 @@ export function dispatch(env, inputs) {
 // its way out of the guard. Retirement requires a reviewed workflow change.
 export function pushRoute(version, pending, containsTrain) {
   assert.match(version, /^\d+\.\d+\.\d+$/);
-  if (!containsTrain && version !== train.root) return 'ordinary';
+  if (!containsTrain && version !== train.root) return pending.length ? 'refresh' : 'ordinary';
   assert.equal(version, train.root, 'retire the recovery fence before another version');
   return pending.length ? 'refresh' : 'inert';
 }

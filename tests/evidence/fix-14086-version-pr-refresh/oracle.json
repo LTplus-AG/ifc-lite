@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Always refreshing after a clean squash would replace the queued version PR head after a test-only merge (#14086).",
+  "key": "scripts/check-version-pr-refresh-needed.mjs",
+  "mutation": "tests/evidence/fix-14086-version-pr-refresh/refresh.oracle.patch",
+  "test": "scripts/check-version-pr-refresh-needed.test.mjs"
+}

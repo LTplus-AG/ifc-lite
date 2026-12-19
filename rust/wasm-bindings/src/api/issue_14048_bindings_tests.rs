@@ -58,11 +58,11 @@ mod appearance {
 
     #[test]
     fn issue_14048_annotation_plane_requests_name_their_own_operation() {
-        let invalid = decode_request::<AnnotationPlaneRequest>("{").err().expect("truncated JSON is refused");
+        let Err(invalid) = decode_request::<AnnotationPlaneRequest>("{") else { panic!("truncated JSON is refused") };
         assert!(invalid.starts_with("Invalid annotation plane request: "), "{invalid}");
-        let oversized = decode_request::<AnnotationPlaneRequest>(&" ".repeat(256 * 1024 + 1))
-            .err()
-            .expect("an oversized request is refused");
+        let Err(oversized) = decode_request::<AnnotationPlaneRequest>(&" ".repeat(256 * 1024 + 1)) else {
+            panic!("an oversized request is refused")
+        };
         assert!(oversized.starts_with("Annotation plane request exceeds"), "{oversized}");
     }
 
@@ -70,9 +70,9 @@ mod appearance {
     /// decoder: a request past the 256 KiB appearance budget is parsed, not refused.
     #[test]
     fn issue_14048_captured_mesh_requests_keep_their_ceiling_and_name() {
-        let parsed = decode_request::<CapturedMeshRequest>(&" ".repeat(256 * 1024 + 1))
-            .err()
-            .expect("whitespace is not a request");
+        let Err(parsed) = decode_request::<CapturedMeshRequest>(&" ".repeat(256 * 1024 + 1)) else {
+            panic!("whitespace is not a request")
+        };
         assert!(parsed.starts_with("Invalid captured mesh request: "), "{parsed}");
     }
 }

@@ -956,7 +956,7 @@ fn a_three_point_collinear_section_cannot_count_as_a_cap_14118() {
 #[test]
 fn a_real_rounded_section_survives_but_a_wide_off_plane_ring_does_not_14118() {
     // At 1000, rounding z to f32 loses more than the absolute tolerance.
-    let plane = Point3::new(0., 0., 1000.000_02);
+    let plane = Point3::new(0., 0., 1_000.000_02);
     let mut host = unit_box();
     for p in host.positions.chunks_exact_mut(3) {
         p[2] += 999.5;

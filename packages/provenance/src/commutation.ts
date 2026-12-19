@@ -9,8 +9,8 @@
  * Given a base state and two concurrent op sets A and B (one per client),
  * {@link createCommutationCertificate}:
  *
- * 1. computes every op's footprint against the base (merge-model.ts /
- *    footprint.ts) and runs `conflictPredicate` over every cross pair
+ * 1. computes every op's footprint against the base (merge-model-footprint.ts
+ *    / footprint.ts) and runs `conflictPredicate` over every cross pair
  *    (one op from A, one from B) -- any conflict means NO certificate, the
  *    pair goes to conflict resolution instead;
  * 2. replays BOTH orders (base + A + B and base + B + A) through the

@@ -201,7 +201,7 @@ fn write_patch(
         let result = if out.moved.contains(&object_id) {
             Err("object is already moved by another patch in this plan; the first placement wins".to_string())
         } else {
-            placement::resolve_placement(index, schema, object_id, placement_patch, ids, (out.removed, &mut out.so_far.released))
+            placement::resolve_placement_in(index, schema, object_id, placement_patch, ids, (out.removed, &mut out.so_far.released))
         };
         match result {
             Ok(placement::PlacementWrite { new_records, repoint, orphaned }) => {

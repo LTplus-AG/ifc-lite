@@ -48,7 +48,23 @@ pub(crate) struct PlacementWrite {
     pub(crate) orphaned: HashSet<u32>,
 }
 
+/// [`resolve_placement_in`] for a patch alone in its plan: nothing removed
+/// yet, nothing released.
+#[cfg(test)]
 pub(crate) fn resolve_placement(
+    index: &FileIndex,
+    file_schema: &str,
+    object_id: u32,
+    patch: &PlacementPatch,
+    ids: &mut IdAllocator,
+) -> Result<PlacementWrite, String> {
+    resolve_placement_in(index, file_schema, object_id, patch, ids, (&HashSet::new(), &mut Released::default()))
+}
+
+/// Rewrite `object_id`'s local placement to `patch`, sweeping what the
+/// redirect leaves unreferenced, given the records the plan has already
+/// removed and what earlier patches released (see [`Released`]).
+pub(crate) fn resolve_placement_in(
     index: &FileIndex,
     file_schema: &str,
     object_id: u32,

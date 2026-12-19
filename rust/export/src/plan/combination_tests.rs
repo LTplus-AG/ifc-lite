@@ -649,3 +649,66 @@ fn moving_two_walls_removes_the_axis_placement_they_shared() {
         assert!(!after.contains_key(&21) && !after.contains_key(&22), "{schema}: the shared axis placement and its point go");
     }
 }
+
+/// A write displaced by a later one to the same record shares its fate: when
+/// the later write is refused, so is the earlier, and the patch that made it
+/// is not counted (#14048).
+#[test]
+fn a_displaced_write_is_refused_with_its_displacer() {
+    let enumerated = |schema: &str| {
+        let content = String::from_utf8(wall_with_own_pset(schema))
+            .unwrap()
+            .replace("#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('1HR'),$);", "#30=IFCPROPERTYENUMERATEDVALUE('FireRating',$,(IFCLABEL('1HR')),$);");
+        assert!(content.contains("IFCPROPERTYENUMERATEDVALUE"), "{schema}: fixture");
+        content.into_bytes()
+    };
+    let typed = |literal: &str| PropWrite { scope: PropScope::Type, ..prop("Pset_WallCommon", "FireRating", "IFCLABEL", literal) };
+    for schema in SCHEMAS {
+        let (a, b) = (prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'2HR'"), prop("Pset_WallCommon", "FireRating", "IFCLABEL", "'3HR'"));
+        let (ta, tb) = (typed("'2HR'"), typed("'3HR'"));
+        let cases = [
+            // An enumerated value no write replaces.
+            (enumerated(schema), vec![patch(10, vec![a.clone(), b.clone()])]),
+            (enumerated(schema), vec![patch(10, vec![a.clone()]), patch(10, vec![b.clone()])]),
+            // A type-scoped write on a wall with no type.
+            (wall_with_own_pset(schema), vec![patch(10, vec![ta.clone(), tb.clone()])]),
+            (wall_with_own_pset(schema), vec![patch(10, vec![ta.clone()]), patch(10, vec![tb.clone()])]),
+        ];
+        for (content, dispositions) in cases {
+            let (report, after) = run(&content, dispositions);
+            assert_eq!(report.patched, 0, "{schema}: {:?}", report.refusals);
+            assert_eq!(report.refusals.len(), 2, "{schema}: {:?}", report.refusals);
+            assert_eq!(after, entity_lines(&content), "{schema}: nothing changes");
+        }
+    }
+}
+
+/// A later write refused for the kind of record it would replace (a length
+/// written as an area) does not displace an earlier valid one, in a shared
+/// set or one the wall owns, in either order (#14048).
+#[test]
+fn a_write_of_another_kind_does_not_displace_a_valid_one() {
+    use super::test_fixtures::two_walls_sharing_a_quantity_set;
+    let qty = |measure: &str, literal: &str| PropWrite { kind: PsetKind::Quantity, ..prop("Qto_WallBaseQuantities", "Length", measure, literal) };
+    for schema in SCHEMAS {
+        let shared = two_walls_sharing_a_quantity_set(schema);
+        let own = String::from_utf8(shared.clone()).unwrap().replace("(#10,#11),#31);", "(#10),#31);");
+        assert!(own.contains("(#10),#31);"), "{schema}: fixture");
+        let (good, bad) = (qty("IFCLENGTHMEASURE", "7."), qty("IFCAREAMEASURE", "9."));
+        for content in [shared, own.into_bytes()] {
+            for order in [vec![good.clone(), bad.clone()], vec![bad.clone(), good.clone()]] {
+                let batched = vec![patch(10, order.clone())];
+                let apart = order.iter().map(|w| patch(10, vec![w.clone()])).collect();
+                for dispositions in [batched, apart] {
+                    let (report, after) = run(&content, dispositions);
+                    assert_eq!(report.refusals.len(), 1, "{schema}: {:?}", report.refusals);
+                    assert!(report.refusals[0].reason.contains("IFCQUANTITYAREA"), "{schema}: {:?}", report.refusals);
+                    assert_eq!(report.patched, 1, "{schema}: the valid write is counted once");
+                    let lengths: Vec<&String> = after.values().filter(|l| l.contains("IFCQUANTITYLENGTH(")).collect();
+                    assert!(lengths.iter().any(|l| l.contains(",7.")), "{schema}: the valid write lands: {lengths:?}");
+                    assert!(!after.values().any(|l| l.contains("IFCQUANTITYAREA(")), "{schema}: the refused write does not");
+                }
+            }
+        }
+    }
+}

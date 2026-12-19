@@ -1,0 +1,73 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { afterEach, it } from 'node:test';
+import type { Renderer } from '@ifc-lite/renderer';
+import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
+import { loadUnboundedIfc } from './unboundedIfcLoad.js';
+
+const previousRenderer = getGlobalRenderer();
+const gpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+
+afterEach(() => {
+  setGlobalRendererRef({ current: previousRenderer });
+  for (const [key, descriptor] of [['gpu', gpu], ['storage', storage]] as const) {
+    if (descriptor) Object.defineProperty(navigator, key, descriptor);
+    else Reflect.deleteProperty(navigator, key);
+  }
+});
+
+function harness(signal = new AbortController().signal) {
+  const errors: { message: string; code: string; retry: unknown }[] = [];
+  let settled = 0, begun = 0;
+  const load = loadUnboundedIfc({
+    file: new File(['ISO-10303-21;'], 'large.ifc'), modelId: 'large', signal, isCurrent: () => !signal.aborted,
+    begin: () => { begun++; }, publish: () => {}, settle: () => { settled++; },
+    onError: (message, code, retry) => { errors.push({ message, code, retry }); },
+  });
+  return { load, errors, settled: () => settled, begun: () => begun };
+}
+
+const withWebGPU = () => Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+const readyRenderer = { getGPUDevice: () => ({}), getPipeline: () => ({}) } as unknown as Renderer;
+
+it('refuses with its own code and no Retry when the browser has no WebGPU (#14146)', async () => {
+  Reflect.deleteProperty(navigator, 'gpu');
+  setGlobalRendererRef(null);
+  const run = harness();
+  await run.load;
+  assert.deepEqual(run.errors.map(({ code, retry }) => ({ code, retry })), [{ code: 'unbounded_webgpu_unavailable', retry: null }]);
+  assert.match(run.errors[0]!.message, /WebGPU 3D view/);
+  assert.equal(run.settled(), 1);
+  assert.equal(run.begun(), 0);
+});
+
+it('waits for a viewport that mounts after the load starts (#14146)', async () => {
+  withWebGPU();
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: undefined });
+  setGlobalRendererRef(null);
+  const run = harness();
+  setTimeout(() => setGlobalRendererRef({ current: readyRenderer }), 20);
+  // Past the wait, the session's own OPFS preflight is the next refusal.
+  await assert.rejects(run.load, (error: Error) => !/renderer is required/.test(error.message));
+  assert.deepEqual(run.errors, []);
+  assert.equal(run.settled(), 0);
+});
+
+it('stops waiting without an error when the load is cancelled (#14146)', async () => {
+  withWebGPU();
+  setGlobalRendererRef(null);
+  const abort = new AbortController();
+  const run = harness(abort.signal);
+  const started = performance.now();
+  setTimeout(() => abort.abort(), 20);
+  await run.load;
+  assert.ok(performance.now() - started < 1000, 'the wait ends with the load, not at its time limit');
+  assert.deepEqual(run.errors, []);
+  assert.equal(run.settled(), 0);
+  assert.equal(run.begun(), 0);
+});

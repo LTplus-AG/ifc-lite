@@ -11439,6 +11439,62 @@
     "exportedAt": 0
    },
    "error": "Current native HasPropertySets references are unreadable"
+  },
+  {
+   "name": "rename-away-before-predefined-edit",
+   "why": "#14048: A session-only member cannot own an edit once its ordinary set no longer shares the lining name.",
+   "source": "door-lining",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "propName": "X",
+      "newValue": "first",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 32,
+      "oldValue": null,
+      "attributeName": "Name",
+      "newValue": "Moved"
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 34,
+      "oldValue": null,
+      "attributeName": "Name",
+      "newValue": "Pset_DoorCommon"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "propName": "X",
+      "newValue": "second",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Cannot edit \"Pset_DoorCommon\": it is a predefined property set"
   }
  ]
 }

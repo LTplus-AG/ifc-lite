@@ -10,7 +10,8 @@ use crate::step_text::quoted;
 
 use super::attribution::Histories;
 use super::index::FileIndex;
-use super::types::{DroppedRepresentation, ObjectRef, Patch, Refusal};
+use super::removal::RemovalReason;
+use super::types::{Disposition, DroppedRepresentation, ObjectRef, Patch, PropWrite, Refusal};
 use super::{attrs, geometry, placement, props, props_target};
 
 pub(super) struct PatchOutput<'a, 'h> {
@@ -36,6 +37,61 @@ pub(super) struct PatchOutput<'a, 'h> {
     pub(super) geometry_cuts: &'a mut Vec<(u32, u32)>,
     pub(super) body_context: &'a mut geometry::BodyContext,
     pub(super) dropped_representations: &'a mut Vec<DroppedRepresentation>,
+    /// The property writes of objects more than one patch writes to.
+    pub(super) batches: &'a mut PsetBatches,
+    /// Why the plan's deletes remove each record they do, before any patch.
+    pub(super) deleted: &'a HashMap<u32, RemovalReason>,
+}
+
+/// The property writes of every object that more than one patch writes
+/// properties to, in plan order. The first of those patches to run resolves
+/// them all as one batch, so they meet on each set as one patch's writes do
+/// (one new set, one clone, one member per property) and a later write wins.
+/// Resolved patch by patch instead, each would read the file as if the
+/// others had not run: two new sets of one name, two clones of one shared
+/// set, one property folded in twice.
+pub(super) struct PsetBatches {
+    by_object: HashMap<u32, Batch>,
+}
+
+enum Batch {
+    /// Every write, not resolved yet.
+    Pending(Vec<PropWrite>),
+    /// Resolved by an earlier patch: whether it wrote anything.
+    Resolved(bool),
+}
+
+impl PsetBatches {
+    pub(super) fn new(resolved: &[(u32, &Disposition)]) -> Self {
+        let mut writes: HashMap<u32, (usize, Vec<PropWrite>)> = HashMap::new();
+        for &(id, disposition) in resolved {
+            if let Disposition::Patch(patch) = disposition {
+                if !patch.psets.is_empty() {
+                    let (patches, all) = writes.entry(id).or_default();
+                    *patches += 1;
+                    all.extend(patch.psets.iter().cloned());
+                }
+            }
+        }
+        let by_object = writes.into_iter().filter(|(_, (patches, _))| *patches > 1).map(|(id, (_, all))| (id, Batch::Pending(all))).collect();
+        Self { by_object }
+    }
+
+    /// `object`'s batch: `None` when it has none, its writes when no patch
+    /// has resolved them yet (the caller records the outcome), else whether
+    /// the patch that did wrote anything.
+    fn take(&mut self, object: u32) -> Option<Result<Vec<PropWrite>, bool>> {
+        let batch = self.by_object.get_mut(&object)?;
+        Some(match batch {
+            Batch::Pending(writes) => Ok(std::mem::take(writes)),
+            Batch::Resolved(wrote) => Err(*wrote),
+        })
+    }
+
+    /// Whether an earlier patch already resolved `object`'s writes.
+    fn resolved(&self, object: u32) -> bool {
+        matches!(self.by_object.get(&object), Some(Batch::Resolved(_)))
+    }
 }
 
 impl PatchOutput<'_, '_> {
@@ -66,8 +122,10 @@ pub(super) fn apply_patch(
     out: &mut PatchOutput<'_, '_>,
 ) -> bool {
     let refused_before = out.refusals.len();
+    // Writes an earlier patch's batch already wrote or refused were heard.
+    let heard = !patch.psets.is_empty() && out.batches.resolved(object_id);
     let wrote = write_patch(index, schema, object_id, patch, ids, out);
-    if !wrote && out.refusals.len() == refused_before {
+    if !wrote && !heard && out.refusals.len() == refused_before {
         out.refusals.push(Refusal { object: ObjectRef::Id(object_id), reason: "patch changes nothing".into() });
     }
     wrote
@@ -96,45 +154,23 @@ fn write_patch(
         }
     }
 
-    // Writes to one set are resolved together, in the order the set is
-    // first named. A write is grouped by the set it lands on, so two sets of
-    // one name stay apart and a targeted and an untargeted write to one set
-    // meet; writes that land on no set yet group by the set they will start.
     if !patch.psets.is_empty() {
-        let target = props_target::WriteTarget::read(index, schema, object_id);
-        let mut groups: Vec<Vec<props_target::ResolvedWrite<'_>>> = Vec::new();
-        for w in &patch.psets {
-            let resolved = match props_target::resolve_write(&target, w) {
-                Ok(resolved) => resolved,
-                Err(reason) => {
-                    out.refusals.push(Refusal { object: ObjectRef::Id(object_id), reason: format!("{}.{}: {reason}", w.pset, w.prop) });
-                    continue;
-                }
-            };
-            let same_set = |g: &&mut Vec<props_target::ResolvedWrite<'_>>| {
-                g.first().is_some_and(|f| match (f.set, resolved.set) {
-                    // One set can be both the object's and its type's: an
-                    // occurrence and a type-scoped write to it stay apart.
-                    (Some(a), Some(b)) => a == b && f.write.scope == w.scope,
-                    (None, None) => f.write.pset == w.pset && f.write.kind == w.kind && f.write.scope == w.scope,
-                    _ => false,
-                })
-            };
-            match groups.iter_mut().find(same_set) {
-                Some(group) => group.push(resolved),
-                None => groups.push(vec![resolved]),
+        wrote |= match out.batches.take(object_id) {
+            None => write_psets(index, schema, object_id, &patch.psets, ids, out),
+            Some(Ok(writes)) => {
+                let wrote = write_psets(index, schema, object_id, &writes, ids, out);
+                out.batches.by_object.insert(object_id, Batch::Resolved(wrote));
+                wrote
             }
-        }
-        for group in &groups {
-            wrote |= apply_set_writes(&target, group, ids, out);
-        }
+            Some(Err(wrote)) => wrote,
+        };
     }
 
     if let Some(placement_patch) = &patch.placement {
         let result = if out.moved.contains(&object_id) {
             Err("object is already moved by another patch in this plan; the first placement wins".to_string())
         } else {
-            placement::resolve_placement(index, schema, object_id, placement_patch, ids)
+            placement::resolve_placement(index, schema, object_id, placement_patch, ids, out.removed)
         };
         match result {
             Ok(placement::PlacementWrite { new_records, repoint, orphaned }) => {
@@ -167,6 +203,43 @@ fn write_patch(
             }
             Err(reason) => out.refusals.push(Refusal { object: ObjectRef::Id(object_id), reason: format!("geometry: {reason}") }),
         }
+    }
+    wrote
+}
+
+/// `writes` to `object_id`'s sets, recorded on `out`; whether any landed.
+/// Writes to one set are resolved together, in the order the set is first
+/// named. A write is grouped by the set it lands on, so two sets of one name
+/// stay apart and a targeted and an untargeted write to one set meet; writes
+/// that land on no set yet group by the set they will start.
+fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[PropWrite], ids: &mut IdAllocator, out: &mut PatchOutput<'_, '_>) -> bool {
+    let target = props_target::WriteTarget::read(index, schema, object_id).with_deletes(out.deleted);
+    let mut groups: Vec<Vec<props_target::ResolvedWrite<'_>>> = Vec::new();
+    for w in writes {
+        let resolved = match props_target::resolve_write(&target, w) {
+            Ok(resolved) => resolved,
+            Err(reason) => {
+                out.refusals.push(Refusal { object: ObjectRef::Id(object_id), reason: format!("{}.{}: {reason}", w.pset, w.prop) });
+                continue;
+            }
+        };
+        let same_set = |g: &&mut Vec<props_target::ResolvedWrite<'_>>| {
+            g.first().is_some_and(|f| match (f.set, resolved.set) {
+                // One set can be both the object's and its type's: an
+                // occurrence and a type-scoped write to it stay apart.
+                (Some(a), Some(b)) => a == b && f.write.scope == w.scope,
+                (None, None) => f.write.pset == w.pset && f.write.kind == w.kind && f.write.scope == w.scope,
+                _ => false,
+            })
+        };
+        match groups.iter_mut().find(same_set) {
+            Some(group) => group.push(resolved),
+            None => groups.push(vec![resolved]),
+        }
+    }
+    let mut wrote = false;
+    for group in &groups {
+        wrote |= apply_set_writes(&target, group, ids, out);
     }
     wrote
 }

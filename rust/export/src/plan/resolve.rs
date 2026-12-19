@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::step_ids::IdAllocator;
 use super::index::FileIndex;
 use super::add_types::AddItem;
-use super::patch::{apply_patch, PatchOutput};
+use super::patch::{apply_patch, PatchOutput, PsetBatches};
 use super::removal::RemovalReason;
 use super::types::{Disposition, DroppedRepresentation, ExportPlan, ObjectRef, Refusal, ValidationFinding};
 use super::add::AddState;
@@ -82,20 +82,18 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
     // than one detach (or by both a detach and the top-level delete cascade)
     // gets one combined rewrite instead of two competing ones.
     let mut detach_requests: Vec<(u32, usize, u32)> = Vec::new();
-    // Every change a write makes to an existing set's member list: a leaf
-    // copy-on-write's repoint and a folded new member. Collected like
-    // `detach_requests` and rendered once below, together with whatever the
-    // delete pass strips from the same list.
+    // Every change a write makes to an existing set's member list (a leaf
+    // copy's repoint, a folded member), rendered once below with whatever
+    // the delete pass strips from the same list.
     let mut list_edits: HashMap<(u32, usize), attrs::ListEdit> = HashMap::new();
-    // Every geometry patch's cut `(product, old shape)`, swept together once
-    // every patch has resolved.
+    // Every geometry patch's cut `(product, old shape)`, swept once all ran.
     let mut geometry_cuts: Vec<(u32, u32)> = Vec::new();
     let mut body_context = geometry::BodyContext::default();
     let mut dropped_representations = Vec::new();
-
     let mut moved: HashSet<u32> = HashSet::new();
     let mut edited: HashSet<(u32, u32)> = HashSet::new();
     let mut reshaped: HashSet<u32> = HashSet::new();
+    let mut batches = PsetBatches::new(&resolved);
     for &(id, disposition) in &resolved {
         match disposition {
             Disposition::Preserve | Disposition::Delete | Disposition::Add(_) | Disposition::AddType(_) => {}
@@ -123,6 +121,8 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
                     geometry_cuts: &mut geometry_cuts,
                     body_context: &mut body_context,
                     dropped_representations: &mut dropped_representations,
+                    batches: &mut batches,
+                    deleted: &gating.reasons,
                 };
                 // Only a patch that wrote something patched its object.
                 if apply_patch(index, schema, id, patch, &mut ids, &mut out) {

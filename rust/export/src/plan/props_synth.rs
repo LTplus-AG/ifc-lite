@@ -123,7 +123,8 @@ fn check_caller_text(write: &PropWrite) -> Result<(), String> {
 /// `member_ids` (verbatim — the caller decides which are new and which are
 /// reused), plus the `IfcRelDefinesByProperties` naming only `object_id`.
 /// `seed` distinguishes the deterministic GlobalIds of an append from a
-/// copy-on-write clone that otherwise share every other input.
+/// copy-on-write clone, and one clone from another clone of a same-named set
+/// on the same object, that otherwise share every other input.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn build_set_and_rel(
     schema: &str,
@@ -292,7 +293,10 @@ pub(crate) fn copy_on_write_occurrence_set(
         }
     }
 
-    let (pset, rel) = build_set_and_rel(schema, container_type, member_attr, object_id, writes[0], ids, owner_history, &new_members, "cow")?;
+    // Two shared sets of one name on one object clone separately: the
+    // relationship each hangs from tells them apart.
+    let seed = format!("cow#{owning_rel}");
+    let (pset, rel) = build_set_and_rel(schema, container_type, member_attr, object_id, writes[0], ids, owner_history, &new_members, &seed)?;
     new_records.extend([pset, rel]);
 
     let related_idx = attribute_index(schema, "IFCRELDEFINESBYPROPERTIES", "RelatedObjects")

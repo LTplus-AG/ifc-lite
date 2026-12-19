@@ -4,29 +4,47 @@
 //! Reads the file only; [`super::props`] decides what to write.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use ifc_lite_core::SchemaFamily;
 
 use super::attrs::attribute_index;
 use super::index::FileIndex;
-use super::props_lookup::{container_names, decoded_name, find_member, find_set, occurrence_rels, occurrence_set_of, type_rel, type_sets};
+use super::removal::RemovalReason;
+use super::props_lookup::{container_names, decoded_name, find_member, find_set, related_by, type_rel, type_sets};
 use super::props_synth;
 use super::types::{PropScope, PropWrite, PsetKind};
 
 /// What one object's property writes resolve against, read once per patch:
 /// the file, its schema (and that schema's family, `None` when unknown), the
-/// object, and the sets the writes can land on.
+/// object, the sets the writes can land on, and what the plan's deletes take.
 pub(crate) struct WriteTarget<'a> {
     pub(crate) index: &'a FileIndex<'a>,
     pub(crate) schema: &'a str,
     pub(crate) family: Option<SchemaFamily>,
     pub(crate) object_id: u32,
     pub(crate) sets: ObjectSets,
+    /// Why the plan's deletes remove each record they do, if they remove any.
+    deleted: Option<&'a HashMap<u32, RemovalReason>>,
 }
 
 impl<'a> WriteTarget<'a> {
     pub(crate) fn read(index: &'a FileIndex<'a>, schema: &'a str, object_id: u32) -> Self {
-        WriteTarget { index, schema, family: SchemaFamily::of_file_schema(schema), object_id, sets: ObjectSets::read(index, schema, object_id) }
+        let sets = ObjectSets::read(index, schema, object_id);
+        WriteTarget { index, schema, family: SchemaFamily::of_file_schema(schema), object_id, sets, deleted: None }
+    }
+
+    /// The same target, with the plan's deletes and why each record went.
+    pub(crate) fn with_deletes(self, deleted: &'a HashMap<u32, RemovalReason>) -> Self {
+        WriteTarget { deleted: Some(deleted), ..self }
+    }
+
+    /// Whether the plan's deletes take `id` even when a new record names it.
+    /// A record they only release (its last referrer went) comes back when a
+    /// written record names it; one they delete, or remove for naming a
+    /// deleted record, does not, so a new record must not name it.
+    pub(crate) fn lost(&self, id: u32) -> bool {
+        self.deleted.and_then(|deleted| deleted.get(&id)).is_some_and(|&reason| reason != RemovalReason::Released)
     }
 }
 
@@ -43,10 +61,7 @@ pub(crate) struct ObjectSets {
 
 impl ObjectSets {
     fn read(index: &FileIndex, schema: &str, object_id: u32) -> Self {
-        let own = occurrence_rels(index, schema, object_id)
-            .into_iter()
-            .filter_map(|rel| Some((rel, occurrence_set_of(index, schema, rel)?)))
-            .collect();
+        let own = related_by(index, schema, object_id, "IFCRELDEFINESBYPROPERTIES", "RelatingPropertyDefinition");
         let type_id = type_rel(index, schema, object_id).map(|(_, type_id)| type_id);
         let typed = type_id.map(|type_id| type_sets(index, schema, type_id)).unwrap_or_default();
         ObjectSets { own, typed, type_id }
@@ -89,7 +104,7 @@ impl<'w> ResolvedWrite<'w> {
         let literal = crate::step_log::canonical_literal(target.family, &self.write.measure_type, &self.write.literal);
         let unit = match self.write.unit {
             Some(_) => None,
-            None => self.record.or(self.overrides).and_then(|old| unit_of(target.index, target.schema, self.write, old)),
+            None => self.record.or(self.overrides).and_then(|old| unit_of(target, self.write, old)),
         };
         if literal == self.write.literal && unit.is_none() {
             return Cow::Borrowed(self.write);
@@ -103,9 +118,10 @@ impl<'w> ResolvedWrite<'w> {
 
 /// `old`'s unit, as `write` would carry it: only from a value of the same
 /// measure (the same quantity entity, or a property of the same measure
-/// type), so a length never takes an area's unit; otherwise, or when `old`
-/// has no unit, none.
-fn unit_of(index: &FileIndex, schema: &str, write: &PropWrite, old: u32) -> Option<String> {
+/// type), so a length never takes an area's unit; otherwise, when `old` has
+/// no unit, or when the plan deletes that unit, none.
+fn unit_of(target: &WriteTarget<'_>, write: &PropWrite, old: u32) -> Option<String> {
+    let (index, schema) = (target.index, target.schema);
     let entity = index.type_of(old)?;
     (props_synth::value_entity(write).ok()? == entity).then_some(())?;
     if write.kind == PsetKind::Property {
@@ -120,7 +136,8 @@ fn unit_of(index: &FileIndex, schema: &str, write: &PropWrite, old: u32) -> Opti
         (bytes.get(start) == Some(&b'$') || name.eq_ignore_ascii_case(&write.measure_type)).then_some(())?;
     }
     let idx = attribute_index(schema, &entity, "Unit")?;
-    index.attrs(old)?.into_iter().nth(idx)?.scalar.map(|unit| format!("#{unit}"))
+    let unit = index.attrs(old)?.into_iter().nth(idx)?.scalar?;
+    (!target.lost(unit)).then(|| format!("#{unit}"))
 }
 
 /// `write` resolved against `object_id`. A target is checked here: it must
@@ -163,13 +180,13 @@ pub(crate) fn resolve_write<'w>(target: &WriteTarget<'_>, write: &'w PropWrite) 
         find_set(index, schema, typed.iter(), write.kind, &write.pset, None)
     };
     let set = found.as_ref().map(|&(set, ..)| set);
-    let record = found.and_then(|(_, _, members)| find_member(index, schema, &members, &write.prop, None));
+    let record = found.and_then(|(_, _, members)| find_member(index, schema, &members, &write.prop));
     if record.is_some() {
         return Ok(ResolvedWrite { write, set, record, overrides: None });
     }
     if occurrence && overrides.is_none() {
         overrides = find_set(index, schema, typed.iter(), write.kind, &write.pset, None)
-            .and_then(|(_, _, members)| find_member(index, schema, &members, &write.prop, None));
+            .and_then(|(_, _, members)| find_member(index, schema, &members, &write.prop));
     }
     Ok(ResolvedWrite { write, set, record: None, overrides })
 }

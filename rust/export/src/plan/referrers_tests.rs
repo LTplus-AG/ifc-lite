@@ -89,6 +89,19 @@ fn referrers_are_listed_once_per_mention_and_counted_once_per_record() {
     assert_eq!(index.referrer_count(51), Some(1));
 }
 
+/// A collected count, like a list's, counts a record once however often it
+/// names the target, wherever in it the mentions are (#14048).
+#[test]
+fn a_collected_count_counts_each_record_once() {
+    let content = crate::plan::test_fixtures::wall_with_own_pset("IFC4");
+    let text = String::from_utf8(content).unwrap().replace("#50=IFCUNITASSIGNMENT((#51));", "#50=IFCUNITASSIGNMENT((#51,#22,#51,#22,#51));");
+    let mut index = FileIndex::scan(text.as_bytes(), &FxHashSet::default());
+    assert_eq!((index.referrer_count(51), index.referrer_count(22)), (None, None));
+    assert!(index.collect_missing_referrers());
+    assert_eq!(index.referrer_count(51), Some(1));
+    assert_eq!(index.referrer_count(22), Some(2), "#21 and #50");
+}
+
 #[test]
 fn an_uncollected_id_is_answered_conservatively_and_recorded() {
     let content = crate::plan::test_fixtures::wall_with_own_pset("IFC4");

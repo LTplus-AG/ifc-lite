@@ -255,34 +255,7 @@ pub(crate) fn resolve_set_writes<'w>(
                 refuse_all(&mut result, "shared occurrence set has no owning IfcRelDefinesByProperties to detach from");
                 return result;
             };
-            let replaced: Vec<Option<u32>> = group.iter().map(|w| w.record).collect();
-            // A copy replaces a member only with one of its own kind, as an
-            // in-place edit would refuse to rewrite an enumerated, list or
-            // bounded value.
-            let mismatch = group.iter().find_map(|w| other_kind(index, w.write, w.record?).err());
-            if let Some(reason) = mismatch {
-                refuse_all(&mut result, &reason);
-                return result;
-            }
-            let writes: Vec<_> = group.iter().map(|w| w.for_new_record(target)).collect();
-            let writes: Vec<&PropWrite> = writes.iter().map(|w| &**w).collect();
-            let taken = history(ids);
-            let written = props_synth::copy_on_write_occurrence_set(
-                schema,
-                container_type,
-                member_attr,
-                object_id,
-                &writes,
-                ids,
-                taken.as_ref().map(|t| t.settles.id),
-                &members,
-                &replaced,
-                owning_rel,
-            );
-            match written {
-                Ok(outcome) => result.push_with_history(outcome, taken),
-                Err(reason) => refuse_all(&mut result, &reason),
-            }
+            clone_shared_set(target, &group, (owning_rel, &members), ids, history, &mut result);
         }
         // 2. A set the related type lists: only for PropScope::Type writes.
         // An occurrence write NEVER edits the type; it appends an
@@ -321,6 +294,54 @@ pub(crate) fn resolve_set_writes<'w>(
     result
 }
 
+/// Every write of `group` into a shared occurrence set (`members`, attached
+/// through `owning_rel`), written as one clone for this object alone. A copy
+/// replaces a member only with one of its own kind, as an in-place edit
+/// would refuse to rewrite an enumerated, list or bounded value: such a
+/// write is refused, and the others still land. The clone leaves out a
+/// member the plan deletes (unless a write replaces it), as the deletes
+/// strip it from the set the clone copies.
+fn clone_shared_set<'w>(
+    target: &WriteTarget<'_>,
+    group: &[ResolvedWrite<'w>],
+    (owning_rel, members): (u32, &[Option<u32>]),
+    ids: &mut IdAllocator,
+    history: &dyn Fn(&mut IdAllocator) -> Option<Taken>,
+    result: &mut SetWrites<'w>,
+) {
+    let mut cloned: Vec<ResolvedWrite<'w>> = Vec::with_capacity(group.len());
+    for w in group {
+        match w.record.map_or(Ok(()), |old| other_kind(target.index, w.write, old)) {
+            Ok(()) => cloned.push(*w),
+            Err(reason) => result.refused.push((w.write, reason)),
+        }
+    }
+    let Some(first) = cloned.first() else { return };
+    let replaced: Vec<Option<u32>> = cloned.iter().map(|w| w.record).collect();
+    let members: Vec<Option<u32>> = members.iter().map(|m| m.filter(|&m| !target.lost(m) || replaced.contains(&Some(m)))).collect();
+    let (container_type, member_attr) = container_names(first.write.kind);
+    let writes: Vec<_> = cloned.iter().map(|w| w.for_new_record(target)).collect();
+    let writes: Vec<&PropWrite> = writes.iter().map(|w| &**w).collect();
+    let taken = history(ids);
+    let owner_history = taken.as_ref().map(|t| t.settles.id);
+    let written = props_synth::copy_on_write_occurrence_set(
+        target.schema,
+        container_type,
+        member_attr,
+        target.object_id,
+        &writes,
+        ids,
+        owner_history,
+        &members,
+        &replaced,
+        owning_rel,
+    );
+    match written {
+        Ok(outcome) => result.push_with_history(outcome, taken),
+        Err(reason) => result.refused.extend(cloned.iter().map(|w| (w.write, reason.clone()))),
+    }
+}
+
 /// Every write of `group` into an existing set nothing else shares: an
 /// existing value is edited in place (or, when another set also names that
 /// value record, replaced by a fresh one), and a missing one is folded in.
@@ -334,9 +355,8 @@ fn write_unshared_set<'w>(
     let (index, schema) = (target.index, target.schema);
     for resolved in group {
         let write = resolved.write;
-        let (container_type, _) = container_names(write.kind);
         let outcome = match resolved.record {
-            Some(member_id) if leaf_is_shared(index, container_type, member_idx, member_id, pset_id) => {
+            Some(member_id) if leaf_is_shared(index, schema, member_id, pset_id) => {
                 let write = resolved.for_new_record(target);
                 other_kind(index, &write, member_id).and_then(|()| props_synth::leaf_copy_on_write(schema, &write, ids, pset_id, member_idx, member_id))
             }

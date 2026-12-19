@@ -42,7 +42,7 @@ describe('first workflow approval before queue observation (#14273)', () => {
     expect(needsWorkflowApproval(world.prs[0], world.policy)).toBe(false);
     expect(step(world).actions.flatMap(a => a.kind === 'comment' && a.inReplyTo === 3 ? [a.body] : []))
       .toEqual([expect.stringMatching(/^Workflow changes in #5 approved at/)]);
-    expect(heads['5']).toMatchObject({ at: now, workflowApproval: { commentId: 3, atHeadSha: pr.headRefOid } });
+    expect(heads?.['5']).toMatchObject({ at: now, workflowApproval: { commentId: 3, atHeadSha: pr.headRefOid } });
     const next = await read({ ...cursor, heads, seen: [3] });
     expect(next.world.commands).toHaveLength(0);
     expect(needsWorkflowApproval(next.world.prs[0], next.world.policy)).toBe(false);

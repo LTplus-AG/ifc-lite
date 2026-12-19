@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omitting scene.setInstancedVisible in useViewportLighting leaves instanced visibility unsynced when typeViewMode changes (#13380).",
+  "key": "apps/viewer/src/components/viewer/viewport/useViewportLighting.ts",
+  "mutation": "tests/evidence/viewer-viewport-lighting/sync-instanced-visible.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/Viewport.part2.test.tsx"
+}

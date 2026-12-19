@@ -35,6 +35,13 @@ use crate::math::{tol, v2};
 use crate::{Point3, Result};
 use nalgebra::Point2;
 
+/// Most ring points the trim keeps once loop edges are split at grid lines:
+/// twice the loop points it admits. A loop's edges each cross at most a row
+/// and a column of the grid, so splitting could otherwise multiply the
+/// admitted points by the grid's size before the triangulator's own budget
+/// is consulted (#14048).
+const MAX_SPLIT_RING_POINTS: usize = 2 * tol::FACE_MAX_LOOP_POINTS;
+
 /// A curved B-spline face and its loops (rebased like the control net),
 /// trimmed when the plan is evaluated.
 #[derive(Debug, Clone)]
@@ -78,14 +85,12 @@ fn bounds_whole_domain(sampler: &Sampler, rings: &[Vec<UvPoint>]) -> bool {
     let [ring] = rings else { return false };
     let (u0, u1) = sampler.u_range;
     let (v0, v1) = sampler.v_range;
-    let unit: Vec<Point2<f64>> = ring.iter().map(|p| Point2::new((p.u - u0) / (u1 - u0), (p.v - v0) / (v1 - v0))).collect();
+    let unit = |p: &UvPoint| [(p.u - u0) / (u1 - u0), (p.v - v0) / (v1 - v0)];
     let edge = tol::BSPLINE_TRIM_DOMAIN_EDGE;
-    let on_edge = unit.iter().all(|p| {
-        (-edge..=1.0 + edge).contains(&p.x)
-            && (-edge..=1.0 + edge).contains(&p.y)
-            && p.x.min(1.0 - p.x).abs().min(p.y.min(1.0 - p.y).abs()) <= edge
+    let on_edge = ring.iter().map(unit).all(|[x, y]| {
+        (-edge..=1.0 + edge).contains(&x) && (-edge..=1.0 + edge).contains(&y) && x.min(1.0 - x).abs().min(y.min(1.0 - y).abs()) <= edge
     });
-    on_edge && v2::signed_area_by(unit.len(), |i| [unit[i].x, unit[i].y]).abs() >= 1.0 - tol::BSPLINE_TRIM_DOMAIN_AREA_SLACK - 4.0 * edge
+    on_edge && v2::signed_area_by(ring.len(), |i| unit(&ring[i])).abs() >= 1.0 - tol::BSPLINE_TRIM_DOMAIN_AREA_SLACK - 4.0 * edge
 }
 
 /// The trimmed region's mesh over the surface's sample grid laid on the
@@ -131,7 +136,7 @@ fn triangulate(sampler: &Sampler, rings: &[Vec<UvPoint>], whole: bool) -> Option
         if corners.len() < 3 || v2::signed_area_by(corners.len(), |i| [corners[i].x, corners[i].y]).abs() <= tol::BSPLINE_TRIM_RING_AREA_EPS {
             continue;
         }
-        let flat = split_at_grid_lines(&flat, sampler, to_uv);
+        let flat = split_at_grid_lines(&flat, sampler, to_uv, MAX_SPLIT_RING_POINTS.saturating_sub(points.len()))?;
         let ring2: Vec<Point2<f64>> = flat.iter().map(|(g, _)| *g).collect();
         let base = points.len();
         constraints.extend((0..ring2.len()).map(|k| (base + k, base + (k + 1) % ring2.len())));
@@ -146,9 +151,14 @@ fn triangulate(sampler: &Sampler, rings: &[Vec<UvPoint>], whole: bool) -> Option
     // per row and column.
     let keep = interior_points(&flat_rings, (nx, ny), tol::BSPLINE_TRIM_EDGE_CLEARANCE);
     let full = full_cells(&flat_rings, (nx, ny), &keep);
-    let us: Vec<f64> = (1..nx).map(|i| u_lo + du * (i as f64 / nx as f64)).collect();
-    let vs: Vec<f64> = (1..ny).map(|j| v_lo + dv * (j as f64 / ny as f64)).collect();
-    let surface = sampler.grid(&us, &vs);
+    // No grid point inside the loops needs no surface points.
+    let surface = if keep.contains(&true) {
+        let us: Vec<f64> = (1..nx).map(|i| u_lo + du * (i as f64 / nx as f64)).collect();
+        let vs: Vec<f64> = (1..ny).map(|j| v_lo + dv * (j as f64 / ny as f64)).collect();
+        sampler.grid(&us, &vs)
+    } else {
+        Vec::new()
+    };
     // Vertex of each kept interior point, by (i - 1) * (ny - 1) + (j - 1).
     let mut vertex = vec![usize::MAX; keep.len()];
     for (k, _) in keep.iter().enumerate().filter(|(_, &kept)| kept) {
@@ -180,8 +190,9 @@ type RingPoint = (Point2<f64>, Point3<f64>, bool);
 /// grid line, so a band triangle spans one cell of it, not the whole edge.
 /// A loop edge's new points lie on its chord, the edge the neighbour sharing
 /// it draws, so they are T-junctions there, not gaps; a seam edge runs
-/// inside the face, so its new points are on the surface.
-fn split_at_grid_lines(ring: &[RingPoint], sampler: &Sampler, to_uv: impl Fn(Point2<f64>) -> (f64, f64)) -> Vec<(Point2<f64>, Point3<f64>)> {
+/// inside the face, so its new points are on the surface. `None` past `room`
+/// points.
+fn split_at_grid_lines(ring: &[RingPoint], sampler: &Sampler, to_uv: impl Fn(Point2<f64>) -> (f64, f64), room: usize) -> Option<Vec<(Point2<f64>, Point3<f64>)>> {
     let n = ring.len();
     let mut out = Vec::with_capacity(n);
     let mut cuts: Vec<f64> = Vec::new();
@@ -219,9 +230,12 @@ fn split_at_grid_lines(ring: &[RingPoint], sampler: &Sampler, to_uv: impl Fn(Poi
                 from + (to - from) * t
             };
             out.push((g, xyz));
+            if out.len() > room {
+                return None;
+            }
         }
     }
-    out
+    (out.len() <= room).then_some(out)
 }
 
 /// The trim grid's full cells ([`full_cells`]) and the vertex of each kept

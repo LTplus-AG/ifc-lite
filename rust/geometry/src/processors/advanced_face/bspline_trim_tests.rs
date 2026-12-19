@@ -666,3 +666,52 @@ fn ragged_net_keeps_the_untrimmed_grid() {
     let source = polyloop_face(&surface, &[vec![[0.25, 0.25, 0.25], [0.75, 0.25, 0.75], [0.75, 0.75, 0.5], [0.25, 0.75, 0.2]]]);
     assert_eq!(mesh(&source, None), untrimmed(&source));
 }
+
+/// #14048: a band between two circles with a hole across the parameter the
+/// band would start at (the lower circle's first point). The band's seam
+/// edges ran through the hole and the band was drawn whole, the hole uncut;
+/// the band now starts at a point of its first ring clear of every hole.
+#[test]
+fn band_with_a_hole_across_its_seam_is_cut_out_14048() {
+    use std::f64::consts::{FRAC_PI_8, PI, TAU};
+    let mut lower = circle_points(0.0, TAU, 32, 0.25);
+    lower.pop();
+    let mut upper = circle_points(TAU, 0.0, 32, 0.75);
+    upper.pop();
+    let mut hole = circle_points(-FRAC_PI_8, FRAC_PI_8, 4, 0.6);
+    hole.extend(circle_points(FRAC_PI_8, -FRAC_PI_8, 4, 0.4));
+    let holed = mesh(&polyloop_face(&cylinder(), &[lower, upper, hole]), None);
+    // Both are polygons of chords a sixteenth of pi wide: 32 round the band
+    // (0.5 high) and 4 across the hole (0.2 high).
+    let chord = 2.0 * (PI / 32.0).sin();
+    let expected = 32.0 * chord * 0.5 - 4.0 * chord * 0.2;
+    let got = area(&holed);
+    assert!((got - expected).abs() < 0.002, "holed band area {got}, expected {expected}");
+    for p in holed.0.chunks_exact(3) {
+        let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64);
+        assert!((0.25 - 1e-6..=0.75 + 1e-6).contains(&z), "vertex {p:?} off the band");
+        let inside = y.atan2(x).abs() < FRAC_PI_8 * 0.9 && z > 0.41 && z < 0.59;
+        assert!(!inside, "vertex {p:?} in the hole");
+    }
+}
+
+/// #14048: a comb whose thousands of teeth each run across the trim grid.
+/// Splitting every long edge at each grid line it crosses multiplied the
+/// admitted loop points by the grid's width before the triangulator's
+/// budget was consulted; past twice the admitted points the face keeps the
+/// untrimmed grid.
+#[test]
+fn loop_whose_edges_split_past_the_point_cap_keeps_the_untrimmed_grid_14048() {
+    let teeth = 2500;
+    let (spine, tip, (y0, y1)) = (0.02, 1.98, (0.02, 1.98));
+    let pitch = (y1 - y0) / teeth as f64;
+    let mut ring = Vec::with_capacity(4 * teeth + 2);
+    for k in 0..teeth {
+        let (low, high) = (y0 + pitch * k as f64, y0 + pitch * (k as f64 + 0.5));
+        ring.extend([arch_point(spine, low), arch_point(tip, low), arch_point(tip, high), arch_point(spine, high)]);
+    }
+    ring.extend([arch_point(0.01, y0 + pitch * (teeth as f64 - 0.5)), arch_point(0.01, y0)]);
+    assert!(ring.len() <= crate::math::tol::FACE_MAX_LOOP_POINTS, "the loop itself is admitted");
+    let source = polyloop_face(ARCH, &[ring]);
+    assert_eq!(mesh(&source, None), untrimmed(&source));
+}

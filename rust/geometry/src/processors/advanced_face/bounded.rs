@@ -85,11 +85,7 @@ fn lower_plane(
     let mut rings = plane_rings(&curves, decoder, quality)?.into_iter();
     let outer = rings.next().unwrap_or_default();
     let holes: Vec<_> = rings.collect();
-    if holes
-        .iter()
-        .flatten()
-        .any(|p| !point_in_polygon(*p, &outer) && !on_ring(*p, &outer))
-    {
+    if holes.iter().any(|hole| leaves(hole, &outer)) {
         return Err(Error::geometry(
             "CurveBoundedPlane inner boundary lies outside its outer boundary",
         ));
@@ -136,7 +132,8 @@ fn plane_rings(
         for curve in curves {
             let mut points = sampler.get_curve_points(curve, decoder, quality)?;
             close_ring(&mut points)?;
-            if points.iter().any(|p| p.z.abs() > SURFACE_BOUNDARY_JOIN_EPS) {
+            // Written so a NaN coordinate fails the test rather than passing it.
+            if points.iter().any(|p| !(p.z.abs() <= SURFACE_BOUNDARY_JOIN_EPS)) {
                 return Err(Error::geometry(
                     "CurveBoundedPlane boundary leaves the basis plane",
                 ));
@@ -171,15 +168,34 @@ fn thin(mut rings: Vec<Vec<[f64; 2]>>, total: usize) -> Result<Vec<Vec<[f64; 2]>
     Ok(rings)
 }
 
+fn edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+    ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
+}
+
 fn on_ring(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
-    ring.iter()
-        .zip(ring.iter().cycle().skip(1))
-        .any(|(a, b)| point_segment_distance(p, *a, *b) <= SURFACE_BOUNDARY_JOIN_EPS)
+    edges(ring).any(|(a, b)| point_segment_distance(p, a, b) <= SURFACE_BOUNDARY_JOIN_EPS)
+}
+
+/// Whether `hole` leaves `outer`: a vertex or an edge midpoint of it outside, or an edge of it crossing an edge of
+/// `outer` by more than the join tolerance. A concave outer boundary can hold every vertex of a hole whose edge
+/// spans one of its notches.
+fn leaves(hole: &[[f64; 2]], outer: &[[f64; 2]]) -> bool {
+    let inside = |p: [f64; 2]| point_in_polygon(p, outer) || on_ring(p, outer);
+    // Which side of the line `c-d` `p` lies on, `0` within the tolerance of it.
+    let side = |c: [f64; 2], d: [f64; 2], p: [f64; 2]| {
+        let offset = ((d[0] - c[0]) * (p[1] - c[1]) - (d[1] - c[1]) * (p[0] - c[0])) / (d[0] - c[0]).hypot(d[1] - c[1]);
+        (offset > SURFACE_BOUNDARY_JOIN_EPS) as i8 - (offset < -SURFACE_BOUNDARY_JOIN_EPS) as i8
+    };
+    edges(hole).any(|(a, b)| {
+        !inside(a)
+            || !inside([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0])
+            || edges(outer).any(|(c, d)| side(c, d, a) * side(c, d, b) < 0 && side(a, b, c) * side(a, b, d) < 0)
+    })
 }
 
 pub(super) fn close_ring(points: &mut Vec<Point3<f64>>) -> Result<()> {
-    if points.len() < 4 || (points[0] - points[points.len() - 1]).norm() > SURFACE_BOUNDARY_JOIN_EPS
-    {
+    // Written so a NaN gap fails the test rather than passing it.
+    if points.len() < 4 || !((points[0] - points[points.len() - 1]).norm() <= SURFACE_BOUNDARY_JOIN_EPS) {
         return Err(Error::geometry("Bounded surface requires a closed curve"));
     }
     points.pop();

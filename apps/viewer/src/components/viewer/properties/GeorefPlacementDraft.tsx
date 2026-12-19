@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getEpsgAreaOfUse, lookupEpsgByCode } from '@ifc-lite/data';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { mergeMapConversion, mergeProjectedCRS } from '@/lib/geo/effective-georef';
@@ -120,10 +121,9 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
             <div className="space-y-1 px-3">
               <p>{t('properties.locationMap.elevation')} · {cityHeight} {preview.crs.mapUnit}</p>
               {estimate != null ? (
-                <label className="flex items-center gap-2 text-muted-foreground">
-                  <input type="checkbox" checked={useEstimate} onChange={event => setUseEstimate(event.currentTarget.checked)} />
-                  {t('properties.georef.estimateOrigin')}
-                </label>
+                <Checkbox checked={useEstimate} onCheckedChange={setUseEstimate}
+                  label={<span className="text-xs text-muted-foreground">{t('properties.georef.estimateOrigin')}</span>}
+                />
               ) : (
                 <output className="text-muted-foreground">{t(estimate === undefined
                   ? 'properties.georef.loadingHeight' : 'properties.georef.noHeight')}</output>

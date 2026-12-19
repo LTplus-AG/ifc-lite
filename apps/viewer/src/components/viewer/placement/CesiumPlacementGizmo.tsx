@@ -36,6 +36,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
@@ -353,29 +354,29 @@ export function CesiumPlacementGizmo({
         </g>
       </svg>
 
-      <button
+      <Button variant="ghost" size="icon"
         type="button"
         aria-label={t('cesiumGeo.placement.dragPlaneAriaLabel')}
-        className="absolute z-[21] cursor-grab bg-transparent active:cursor-grabbing"
+        className="absolute z-21 cursor-grab rounded-none bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"
         style={{
           left: minPlaneX - hitPadding, top: minPlaneY - hitPadding,
           width: Math.max(56, maxPlaneX - minPlaneX + hitPadding * 2), height: Math.max(56, maxPlaneY - minPlaneY + hitPadding * 2),
         }}
         onPointerDown={handlePlanePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
       />
-      <button
+      <Button variant="ghost" size="icon"
         type="button"
         aria-label={t('cesiumGeo.placement.dragHeightAriaLabel')}
-        className="absolute z-[22] cursor-grab rounded-full bg-transparent active:cursor-grabbing"
+        className="absolute z-22 cursor-grab rounded-full bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"
         style={{ left: heightTip.x - 18, top: heightTip.y - 18, width: 36, height: 36 }}
         onPointerDown={handleHeightPointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
       />
       {rotationTip && (
-        <button
+        <Button variant="ghost" size="icon"
           type="button"
           aria-label={t('cesiumGeo.placement.dragRotationAriaLabel')}
           title={t('cesiumGeo.placement.dragRotationAriaLabel')}
-          className="absolute z-[23] cursor-grab rounded-full bg-transparent active:cursor-grabbing"
+          className="absolute z-23 cursor-grab rounded-full bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"
           style={{ left: rotationTip.x - 16, top: rotationTip.y - 16, width: 32, height: 32 }}
           onPointerDown={handleRotationPointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
         />

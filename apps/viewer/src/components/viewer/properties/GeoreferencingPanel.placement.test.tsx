@@ -58,6 +58,11 @@ it('#14151 previews Paris in View, then saves a complete projected position in o
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
   assert.equal(useViewerStore.getState().workspaceMode, 'view');
   await waitFor(() => ui.textContent?.includes('36.25 METRE') === true, 'estimated ground height');
+  const estimate = [...ui.querySelectorAll('label')].find(label => label.textContent?.includes('Use estimated ground height'))?.querySelector('input');
+  assert.ok(estimate?.checked);
+  click(estimate);
+  assert.doesNotMatch(ui.textContent ?? '', /36\.25 METRE/);
+  click(estimate);
   await choose('Place at Paris');
   await settle();
   const state = useViewerStore.getState();

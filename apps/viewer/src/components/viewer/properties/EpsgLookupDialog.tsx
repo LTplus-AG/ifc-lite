@@ -164,7 +164,7 @@ export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialo
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="group max-w-md max-h-[85dvh] gap-0 p-0 overflow-y-auto">
+      <DialogContent className="group max-w-md gap-0 p-0">
         <DialogHeader className="px-4 pt-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-sm">
             <Globe className="h-4 w-4 text-muted-foreground" />

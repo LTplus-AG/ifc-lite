@@ -30,9 +30,7 @@ import type {
   PresenceState,
   ProviderKind,
   UserIdentity,
-  WebSocketStatus,
 } from '@ifc-lite/collab';
-import type { PropertyValueType } from '@ifc-lite/data';
 import type { ViewerState } from '../index.js';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { collabServerUrl } from '@/lib/collab/config';
@@ -40,13 +38,9 @@ import {
   applyIdentityPatch,
   loadOrCreateIdentity,
   persistIdentity,
-  type EphemeralIdentity,
 } from '@/lib/collab/identity';
-import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
+import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MeshData } from '@ifc-lite/geometry';
-import type { CollabSeedInput } from '@/lib/collab/owner-seed';
-import type { CollabSeedPhase, CollabSeedProgress } from '@/lib/collab/seed-phase';
 import {
   roomEntityTargetForPath,
   roomMeshesFor,
@@ -62,275 +56,31 @@ import {
   type CollabAttemptApis,
 } from '@/lib/collab/session-attempt';
 import type { PlacementSweepApi } from '@/lib/collab/placement-sweep';
-import type { Annotation } from '@/store/slices/annotationsSlice';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
+import type { CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
+import {
+  applyCollabRotateEntity,
+  applyCollabTranslateEntity,
+  applyMirroredPlacementEdit,
+  readRoomEntityPlacement,
+  roleCanComment,
+  roleCanEdit,
+  runMirrorEntityCreate,
+  runMirrorEntityGeometry,
+} from './collabSlice.mirrors.js';
 
-type CollabSessionRuntime = typeof import('@/lib/collab/collab-session-runtime');
+export type {
+  CollabRole,
+  CollabSeedInput,
+  CollabSeedModel,
+  CollabSlice,
+  CollabStatus,
+  StartCollabOptions,
+} from './collabSlice.types.js';
+export { roleCanEdit } from './collabSlice.mirrors.js';
+
 let collabSessionRuntime: CollabSessionRuntime | null = null;
-
-/**
- * Access roles, mirrored from `@ifc-lite/collab-server`'s `Role`. Kept as a
- * local type so the viewer doesn't depend on the server package. The role is
- * authoritative on the server (token-derived); the client value only gates
- * UI affordances.
- */
-export type CollabRole = 'viewer' | 'commenter' | 'editor' | 'admin';
-
-/**
- * The single role -> edit rule. `canCollabEdit()` below is its store-bound
- * form. The shared mutation permission selector calls that store-bound form,
- * so Bulk, CSV, Properties, and script authoring share the same role rule.
- * `null` = not in a shared room, so the local single-user editing rules apply
- * (handled by the UI's existing `editEnabled` gate) and this returns true.
- */
-export function roleCanEdit(role: CollabRole | null): boolean {
-  if (role === null) return true;
-  return role === 'editor' || role === 'admin';
-}
-
-export type CollabStatus = 'disconnected' | WebSocketStatus | 'memory' | 'indexeddb';
-
-export interface StartCollabOptions {
-  /** Room to join. Owner-minted random id, or the `?room=` deep-link value. */
-  roomId: string;
-  /** Role this client believes it has (server re-checks via the token). */
-  role: CollabRole;
-  /** Bearer room token forwarded to the collab-server (plan §3.1). */
-  token?: string;
-  /**
-   * Owner-only: the models to seed (plan §4.6 seed-into-room), one room slot
-   * each, in this order. Applied only to slots the room does not hold yet, so
-   * a recipient joining a populated room hydrates from the doc instead of
-   * re-seeding. Recipients (deep-link join) omit this. The room's slots are
-   * recorded from this list synchronously, before any await — which is why
-   * it is a value, not a thunk.
-   */
-  seed?: CollabSeedInput;
-}
-
-export type { CollabSeedInput, CollabSeedModel } from '@/lib/collab/owner-seed';
-
-export interface CollabSlice {
-  // ── State ────────────────────────────────────────────────────────────────
-  /** The live session, or `null` when not in a shared room. */
-  collabSession: CollabSession | null;
-  /** Connection/persistence status surfaced for the toolbar indicator. */
-  collabStatus: CollabStatus;
-  /** Current room id, or `null`. */
-  collabRoomId: string | null;
-  /**
-   * The models this room's edits belong to — viewer model id → room slot —
-   * fixed for the session: the models the owner seeded (the share scope), or
-   * the recipient's reconstructed `room:<roomId>:<slotId>` models, one per
-   * slot (#4444). Empty off a session (and for an owner who pressed Share
-   * with nothing to seed).
-   *
-   * Both edit directions used to resolve the room's model as "whatever is
-   * active", which is wrong the moment the user loads a second file:
-   * `upsertModel` does not switch focus (modelSlice.ts). See
-   * `@/lib/collab/room-model-target`, which is the only thing allowed to
-   * answer this question, so the two directions cannot disagree again.
-   *
-   * KNOWN GAP — this goes stale if a room model is removed mid-session.
-   * `removeModel` (modelSlice.ts) purges every other dangling reference to a
-   * removed model (mutation views, undo stacks, source tags, clash focus, IDS
-   * report, selection, activeStorey) but not this one. The session then fails
-   * CLOSED and silently for that model: `roomStoreFor` finds no model for the
-   * id, so its inbound peer events are all dropped and every outbound mirror
-   * is dead, while RoomPanel still shows the room as live. Unrecoverable
-   * without a rejoin.
-   *
-   * Do NOT "fix" this by dropping the entry on removal. `isRoomModel` falls
-   * back to `activeModelId` only OFF a session — that fallback exists for the
-   * no-session case — so a live session with an emptied map fails closed,
-   * which is strictly better than retargeting to whatever the user has
-   * selected, the corruption this whole module exists to prevent. A real fix
-   * has to decide what removing a shared model MEANS (end the session? refuse
-   * the removal?), which is a product question, so it is recorded here rather
-   * than guessed at.
-   */
-  collabRoomModels: ReadonlyMap<string, ModelSlotRef>;
-  /** This client's resolved role (UI gating only). */
-  collabRole: CollabRole | null;
-  /** Local ephemeral identity (handle + color). */
-  collabIdentity: EphemeralIdentity;
-  /** Remote peers currently present (excludes self). */
-  collabPeers: PresenceState[];
-  /**
-   * Full-doc fork point for session-draft publishing (#1717): captured
-   * once the session is synced/seeded, re-captured after each publish so
-   * the next layer carries only new edits.
-   */
-  collabDraftBaseline: Uint8Array | null;
-  /**
-   * True when peers were present at ANY point since the draft baseline —
-   * a peer who edited and left must still stamp the published layer
-   * `author.kind: hybrid`; sampling live presence at publish time would
-   * misattribute their edits.
-   */
-  collabPeersSinceBaseline: boolean;
-  /** True while a session is being established. */
-  collabConnecting: boolean;
-  /** The room token this client joined with (admin for the owner). For minting + revoking links. */
-  collabSelfToken: string | null;
-  /** The most recently minted share link's token, so an admin can revoke it. */
-  collabLastShareToken: string | null;
-  /** Room workspace-panel visibility (single-tenant sidebar slot, see registry). */
-  collabPanelVisible: boolean;
-  /**
-   * Why this room's geometry seed did not fully land, or null when it did (or
-   * when the model legitimately had no geometry to seed). Sticky for the life
-   * of the session so the Share dialog cannot hand out a link to a room it
-   * knows is missing its geometry and still call that success.
-   */
-  collabSeedFailure: string | null;
-  /**
-   * Where the owner's initial seed-into-room stands (#4446). A connected
-   * websocket is NOT a seeded room: `collabStatus` reads 'connected' while
-   * structure and geometry are still uploading, and `collabRoomId` is set
-   * before either begins. The Share dialog holds the invite back until this
-   * settles; RoomPanel says "uploading" rather than "live". `'none'` off a
-   * session and for recipients, who never seed. Reset by `stopCollab`.
-   */
-  collabSeedPhase: CollabSeedPhase;
-  /** Geometry blob uploads so far while `collabSeedPhase === 'geometry'`, else `null`. */
-  collabSeedProgress: CollabSeedProgress | null;
-  /**
-   * One-shot message for the toast channel: a joined room that hydrated with
-   * entities but no meshes, or a local edit whose mesh never reached the room.
-   * Consumed (and cleared) by the layout, so the store stays free of UI
-   * imports (slices set state, components toast).
-   */
-  collabGeometryNotice: string | null;
-
-  // ── Actions ──────────────────────────────────────────────────────────────
-  setCollabPanelVisible: (visible: boolean) => void;
-  /** Rename / recolor the local identity and persist it. */
-  setCollabIdentity: (patch: Partial<Pick<EphemeralIdentity, 'name' | 'color'>>) => void;
-  /** Join (or create) a collaborative room. Idempotent: stops any prior session. */
-  startCollab: (opts: StartCollabOptions) => Promise<void>;
-  /** Leave the current room and tear everything down. */
-  stopCollab: () => void;
-  /** Re-capture the session-draft fork point (after a publish). */
-  resetCollabDraftBaseline: () => void;
-  /** Record the latest minted share link token (for later revocation). */
-  setCollabLastShareToken: (token: string | null) => void;
-  /** Take the pending geometry notice, clearing it (one delivery per message). */
-  consumeCollabGeometryNotice: () => string | null;
-  /** Admin: invalidate the most recently minted share link. Returns success. */
-  revokeCollabLink: () => Promise<boolean>;
-  /** Admin: force-disconnect a peer by awareness clientId. Returns success. */
-  kickPeer: (clientId: number) => Promise<boolean>;
-  /** Whether this client may write the model (editor/admin). */
-  canCollabEdit: () => boolean;
-  /** Whether this client may write comments (commenter/editor/admin). */
-  canCollabComment: () => boolean;
-
-  // ── Mutation mirror (plan §7.5) — called by mutationSlice after a local
-  //    edit. No-ops without an active session. ───────────────────────────────
-  //
-  //    EVERY action below takes the edited `modelId` as its first argument and
-  //    gates itself on `roomStoreFor(get(), modelId)`, which returns the room's
-  //    store only when that model IS the room's. The gate lives in the callee,
-  //    never at the call site: a caller that resolves the room's store for an
-  //    edit on another model writes a real path of the SHARED model — see
-  //    `roomStoreFor`'s doc comment and `room-model-gate.test.ts`. Taking the
-  //    `modelId` is what makes forgetting impossible; a new action that omits
-  //    it is rejected by `scripts/check-collab-room-model-target.mjs`.
-  mirrorPropertyEdit: (
-    modelId: string,
-    entityId: number,
-    psetName: string,
-    propName: string,
-    value: unknown,
-    valueType: PropertyValueType,
-    dataType?: string,
-  ) => void;
-  mirrorPropertyDelete: (
-    modelId: string,
-    entityId: number,
-    psetName: string,
-    propName: string,
-  ) => void;
-  mirrorAttributeEdit: (modelId: string, entityId: number, attrName: string, value: unknown) => void;
-  /**
-   * Mirror a geometry move/rotate to the CRDT after a local STEP edit. Composes
-   * the IFC-frame translation `deltaIfc` and yaw `deltaYaw` (radians, about Z)
-   * onto the entity's current `usd::xformop` (= baseline ∘ cumulative), and
-   * records the resulting baked offset so a later *remote* edit computes the
-   * right incremental translation rather than re-applying our move (the local
-   * mesh was already moved by the STEP edit path).
-   */
-  mirrorPlacementEdit: (
-    modelId: string,
-    entityId: number,
-    deltaIfc: [number, number, number],
-    deltaYaw?: number,
-  ) => void;
-  /**
-   * Read an entity's current local placement from the CRDT (`usd::xformop`),
-   * for stores with no STEP placement chain (a recipient's reconstructed IFCX
-   * model). Returns null outside a session or when the entity has no placement.
-   *
-   * Also the gizmo's "is this entity movable?" gate, via `readEntityPosition` —
-   * so `modelId` is load-bearing twice over: without it the gizmo appears on a
-   * PRIVATE model's entities (the room's dense `idToPath` resolves any id), and
-   * dragging it runs the corruption.
-   */
-  readCollabPlacement: (modelId: string, entityId: number) => LocalPlacement | null;
-  /**
-   * Collab-native MOVE for a store with no STEP chain (recipient): composes
-   * `deltaIfc` onto the entity's current placement, writes `usd::xformop`,
-   * mirrors to peers, and moves the local mesh. Returns true when applied.
-   */
-  collabTranslateEntity: (
-    modelId: string,
-    entityId: number,
-    deltaIfc: [number, number, number],
-  ) => boolean;
-  /**
-   * Collab-native ROTATE (yaw about Z) for a store with no STEP chain. Composes
-   * the yaw onto `usd::xformop`, mirrors to peers, and live-rotates the local
-   * mesh about its bbox centre. Returns true when applied.
-   */
-  collabRotateEntity: (modelId: string, entityId: number, deltaYaw: number) => boolean;
-  /**
-   * Mirror an entity deletion (tombstone) to the CRDT so peers remove it.
-   * Called by mutationSlice after a local removeEntity. No-op without a session
-   * or edit rights.
-   */
-  mirrorEntityRemove: (modelId: string, entityId: number) => void;
-  /**
-   * Mirror a local element creation (addElement) to the room: creates the
-   * entity node + records an identity placement baseline (the mesh blob is
-   * baked at the element's world position), and pushes the new mesh as a room
-   * blob so peers hydrate + render it. `ifcType` is the builder's STEP-upper
-   * type (e.g. 'IFCWALL'); `guid` is the new entity's IFC GlobalId (used to key
-   * its room path, since overlay entities aren't in the store's GUID maps);
-   * `mesh` is the renderer-frame mesh (or null). No-op without a session/rights.
-   */
-  mirrorEntityCreate: (
-    modelId: string,
-    entityId: number,
-    ifcType: string,
-    guid: string | null,
-    mesh: MeshData | null, initialAttributes?: Record<string, unknown>, sourceExpressId?: number,
-  ) => void;
-  /**
-   * Mirror a geometry change by replacing the entity's room geometry with its
-   * freshly-tessellated meshes (a re-meshed element can have several, one per
-   * material layer, #6232), baked at the entity's current world position so
-   * they carry the new shape + placement. Resets the entity's placement
-   * baseline to identity for the new blob. No-op without a session, edit
-   * rights or meshes.
-   */
-  mirrorEntityGeometry: (modelId: string, entityId: number, meshes: readonly MeshData[]) => void;
-  // ── Annotation mirror (collab markup) — called by annotationsSlice after a
-  //    local create/edit/delete. No-ops without a session or comment permission.
-  mirrorAnnotationUpsert: (annotation: Annotation) => void;
-  mirrorAnnotationDelete: (id: string) => void;
-}
 
 function pickProvider(): ProviderKind {
   // With a server configured we run both local persistence and live sync;
@@ -347,36 +97,6 @@ function remotePeers(peers: Record<number, PresenceState>, selfClientId: number)
     out.push({ ...state, clientId: Number(clientId) } as PresenceState);
   }
   return out;
-}
-
-/** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
-function normalizeIfcClass(stepType: string): string {
-  if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
-  const rest = stepType.slice(3);
-  return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
-}
-
-/**
- * Compose a placement edit — IFC translation `deltaIfc` + yaw `deltaYaw`
- * (radians about Z) — onto a base placement. Translation accumulates; yaw
- * rotates the refDirection (local +X) in the XY plane.
- */
-function composePlacement(
-  prev: LocalPlacement,
-  deltaIfc: [number, number, number],
-  deltaYaw: number,
-): LocalPlacement {
-  const location: [number, number, number] = [
-    prev.location[0] + deltaIfc[0],
-    prev.location[1] + deltaIfc[1],
-    prev.location[2] + deltaIfc[2],
-  ];
-  let refDirection = prev.refDirection ?? [1, 0, 0];
-  if (deltaYaw !== 0) {
-    const yaw = Math.atan2(refDirection[1], refDirection[0]) + deltaYaw;
-    refDirection = [Math.cos(yaw), Math.sin(yaw), refDirection[2] ?? 0];
-  }
-  return { location, axis: prev.axis, refDirection };
 }
 
 /**
@@ -916,19 +636,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
 
   canCollabEdit: () => roleCanEdit(get().collabRole),
 
-  canCollabComment: () => {
-    const role = get().collabRole;
-    if (role === null) return true;
-    return role === 'commenter' || role === 'editor' || role === 'admin';
-  },
+  canCollabComment: () => roleCanComment(get().collabRole),
 
-  // `roomStoreFor` is the room gate and the store lookup in one call: it hands
-  // back the ROOM's store, and only when `modelId` IS the room's model. Doing
-  // the lookup without the gate is the dangerous half — the room's `idToPath`
-  // is dense over its own ids, so a PRIVATE model's expressId resolves to a
-  // real path of the SHARED model and the mirror writes it onto an unrelated
-  // peer's entity. Gating in the callee (not at the call site) means a new
-  // caller cannot forget.
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
@@ -957,220 +666,87 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   mirrorPlacementEdit: (modelId, entityId, deltaIfc, deltaYaw = 0) => {
-    // Only the ROOM's model syncs: an edit on any other loaded model is the
-    // user's private work, and mirroring it broadcast their file into the
-    // shared room, where the id resolved to some unrelated entity of the
-    // owner's model. `roomStoreFor` is that gate and the store lookup in one
-    // call — see its doc comment for why the lookup alone is the dangerous
-    // half — and it is inside every modelId-taking action rather than at their
-    // call sites, so a new call site cannot forget.
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
     const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !apis || !rt) return;
-    const { doc: docApi, placement: placementApi } = apis;
-    if (!get().canCollabEdit()) return;
-    const path = pathForEntity(store, entityId);
-    if (!path) return;
-    const baseline = placementApi.getPlacementBaseline(session.doc, path);
-    const prev =
-      placementApi.getEntityPlacement(session.doc, path) ?? baseline ?? { location: [0, 0, 0] };
-    const next = composePlacement(prev, deltaIfc, deltaYaw);
-    rt.mirrorPlacement(docApi, session, store, entityId, next);
-    // The local mesh was already moved/rotated by the edit path; record the
-    // resulting baked offset + yaw so we don't double-apply on a later remote
-    // edit (and so a remote edit computes the correct incremental). Keyed by
-    // global id like the reconciler (see `placementAppliedLoc`).
-    const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
-    attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
-    attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
+    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return;
+    applyMirroredPlacementEdit({ session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc, deltaYaw });
   },
 
   readCollabPlacement: (modelId, entityId) => {
     const session = get().collabSession;
-    // Room model only — see `mirrorPlacementEdit`. This is a read, but not a
-    // harmless one: `readEntityPosition` uses it as the gizmo's "is this entity
-    // movable?" gate, so an ungated version puts the move gizmo on a PRIVATE
-    // model's entities (the room's dense `idToPath` resolves any id to some
-    // real room path), and dragging it runs the write below.
     const store = roomStoreFor(get(), modelId);
     const apis = liveCollabAttempt()?.apis;
     if (!session || !store || !apis) return null;
-    const { doc: docApi, placement: placementApi } = apis;
-    const path = pathForEntity(store, entityId);
-    if (!path || !docApi.hasEntity(session.doc, path)) return null;
-    // Any entity that exists in the room is movable: prefer its live placement,
-    // then its baked baseline, then identity. Returning identity (not null) for
-    // an un-edited / un-stamped entity is what lets the gizmo render on a
-    // recipient — the gizmo's origin comes from the mesh bbox, and a later edit
-    // establishes the baseline lazily (see `reconcilePlacementMesh`).
-    return (
-      placementApi.getEntityPlacement(session.doc, path) ??
-      placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] }
-    );
+    return readRoomEntityPlacement(session, store, apis, entityId);
   },
 
   collabTranslateEntity: (modelId, entityId, deltaIfc) => {
     const session = get().collabSession;
-    // Room model only — see `mirrorPlacementEdit`.
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
     const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !apis || !rt) return false;
-    const { doc: docApi, placement: placementApi } = apis;
-    if (!get().canCollabEdit()) return false;
-    const path = pathForEntity(store, entityId);
-    if (!path) return false;
-    const prev =
-      placementApi.getEntityPlacement(session.doc, path) ??
-      placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
-    const next: LocalPlacement = {
-      location: [
-        prev.location[0] + deltaIfc[0],
-        prev.location[1] + deltaIfc[1],
-        prev.location[2] + deltaIfc[2],
-      ],
-      axis: prev.axis,
-      refDirection: prev.refDirection,
-    };
-    rt.mirrorPlacement(docApi, session, store, entityId, next);
-    // No STEP chain on this store — move our own mesh via the shared reconciler.
-    reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, next);
-    return true;
+    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
+    return applyCollabTranslateEntity({
+      session, store, apis, rt, entityId, deltaIfc,
+      reconcile: (next) => reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, next),
+    });
   },
 
   collabRotateEntity: (modelId, entityId, deltaYaw) => {
     const session = get().collabSession;
-    // Room model only — see `mirrorPlacementEdit`.
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
     const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !apis || !rt) return false;
-    const { doc: docApi, placement: placementApi } = apis;
-    if (!get().canCollabEdit()) return false;
-    const path = pathForEntity(store, entityId);
-    if (!path) return false;
-    const prev =
-      placementApi.getEntityPlacement(session.doc, path) ??
-      placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
-    const next = composePlacement(prev, [0, 0, 0], deltaYaw);
-    rt.mirrorPlacement(docApi, session, store, entityId, next);
-    // Live-rotate our own mesh via the shared reconciler (rotation branch).
-    reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, next);
-    return true;
+    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
+    return applyCollabRotateEntity({
+      session, store, apis, rt, entityId, deltaYaw,
+      reconcile: (next) => reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, next),
+    });
   },
 
   mirrorEntityRemove: (modelId, entityId) => {
-    // Room model only — see `mirrorPlacementEdit`.
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const docApi = attempt?.apis?.doc;
     const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !docApi || !rt) return;
-    if (!get().canCollabEdit()) return;
+    if (!session || !store || !attempt || !docApi || !rt || !get().canCollabEdit()) return;
     rt.mirrorEntityDelete(docApi, session, store, entityId);
-    // Drop any placement tracking for the removed entity.
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
     attempt.placementAppliedLoc.delete(globalId);
     attempt.placementAppliedYaw.delete(globalId);
   },
+
   mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
-    if (!session || !store || !attempt || !apis) return;
-    if (!get().canCollabEdit()) return;
-    // Register the overlay identity before publication; roll it back if create fails.
-    const existingPath = pathForEntity(store, entityId);
-    const path = existingPath ?? (guid ? pathForGuid(store, guid) : null);
-    if (!path) return;
-    const generatedPath = !existingPath;
-    const ifcClass = normalizeIfcClass(ifcType);
-    const api = apis.doc;
-    if (generatedPath) registerEntityPath(store, entityId, path);
-    try {
-      session.transact(() => api.createEntity(session.doc, path, {
-        ifcClass,
-        attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
-        ...(sourceExpressId === undefined ? {} : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
-      }));
-    } catch (error) {
-      if (generatedPath) unregisterEntityPath(store, entityId);
-      throw error;
-    }
-    // The mesh blob is baked at the element's world position → identity baseline
-    // (so a later move composes correctly; see reconcilePlacementMesh).
-    apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
-    // Push the new mesh as a room blob so peers hydrate + render it. Async,
-    // fire-and-forget — the local element already rendered.
-    if (mesh && attempt.hasBlobStore()) {
-      const geom = apis.geom;
-      void (async () => {
-        try {
-          const blobStore = await attempt.blobStore();
-          // A Leave or rejoin during the upload: this room is not the user's
-          // any more, so neither its result nor its failure is theirs to see.
-          const rt = collabSessionRuntime;
-          if (!attempt.live || !rt) return;
-          const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
-          if (!attempt.live) return;
-          if (report.seeded === 0) {
-            console.error('[collab] mirror create geometry failed:', report);
-            set({ collabGeometryNotice: 'The new element could not be shared with the room.' });
-          }
-        } catch (err) {
-          // Retiring the attempt disposes its session and blob store, which is
-          // usually what threw here; that is the user leaving, not a failure.
-          if (!attempt.live) return;
-          console.error('[collab] mirror create geometry failed:', err);
-          set({ collabGeometryNotice: 'The new element could not be shared with the room.' });
-        }
-      })();
-    }
+    if (!session || !store || !attempt || !apis || !get().canCollabEdit()) return;
+    runMirrorEntityCreate({
+      session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
+      setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
+      entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,
+    });
   },
 
   mirrorEntityGeometry: (modelId, entityId, meshes) => {
-    // Room model only — see `mirrorPlacementEdit`.
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const geom = attempt?.apis?.geom;
     if (!session || !store || !attempt || !geom || !attempt.hasBlobStore() || meshes.length === 0) return;
     if (!get().canCollabEdit()) return;
-    const path = pathForEntity(store, entityId);
-    if (!path) return;
-    // The new mesh is baked at the entity's current world position (identity
-    // baseline, set at create/seed). Reset applied tracking so the fresh blob
-    // is treated as the new zero (resize-after-move on a peer is an accepted v1
-    // limitation — the peer's stale applied delta isn't reset remotely).
-    const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
-    attempt.placementAppliedLoc.delete(globalId);
-    attempt.placementAppliedYaw.delete(globalId);
-    void (async () => {
-      try {
-        const blobStore = await attempt.blobStore();
-        const rt = collabSessionRuntime;
-        if (!attempt.live || !rt) return; // see mirrorEntityCreate
-        const report = await rt.seedGeometryToRoom(geom, session, blobStore, meshes, () => path, {
-          replace: true,
-        });
-        if (!attempt.live) return;
-        if (report.seeded === 0) {
-          console.error('[collab] mirror resize geometry failed:', report);
-          set({ collabGeometryNotice: 'The updated geometry could not be shared with the room.' });
-        }
-      } catch (err) {
-        if (!attempt.live) return; // see mirrorEntityCreate
-        console.error('[collab] mirror resize geometry failed:', err);
-        set({ collabGeometryNotice: 'The updated geometry could not be shared with the room.' });
-      }
-    })();
+    runMirrorEntityGeometry({
+      session, store, attempt, geom, getRuntime: () => collabSessionRuntime,
+      setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
+      models: get().models, modelId, entityId, meshes,
+    });
   },
 
   mirrorAnnotationUpsert: (annotation) => {

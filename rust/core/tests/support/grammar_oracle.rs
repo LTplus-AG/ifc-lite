@@ -191,17 +191,24 @@ pub fn fast_vs_decoded(record: &[u8]) {
     let attr0 = entity.get(0);
     let ctx = lossy(record);
 
-    // A point: two or three finite numbers.
+    // A point: two or three finite numbers, each flagged when the decode
+    // holds it as an INTEGER (the only place `point_key` folds zero's sign).
     let decoded_point = attr0.and_then(AttributeValue::as_list).and_then(|items| {
         let at = |i: usize| items.get(i).and_then(number).filter(|v| v.is_finite());
+        let int = |i: usize| matches!(items.get(i), Some(AttributeValue::Integer(_)));
         match items.len() {
-            2 => Some((at(0)?, at(1)?, 0.0)),
-            3 => Some((at(0)?, at(1)?, at(2)?)),
+            2 => Some(((at(0)?, at(1)?, 0.0), [int(0), int(1), false])),
+            3 => Some(((at(0)?, at(1)?, at(2)?), [int(0), int(1), int(2)])),
             _ => None,
         }
     });
+    let integer = decoded_point.map_or([false; 3], |(_, integer)| integer);
     let fast_point = decoder.get_cartesian_point_fast(id);
-    assert_eq!(fast_point.map(point_key), decoded_point.map(point_key), "{ctx}: point");
+    assert_eq!(
+        fast_point.map(|p| point_key(p, integer)),
+        decoded_point.map(|(p, _)| point_key(p, integer)),
+        "{ctx}: point"
+    );
 
     // A list of references: every item one.
     let decoded_refs = attr0.and_then(AttributeValue::as_list).and_then(|items| {
@@ -220,13 +227,16 @@ fn number(v: &AttributeValue) -> Option<f64> {
     }
 }
 
-/// A point's coordinates as bits, with the sign of zero folded: `-0` is
-/// INTEGER zero, which the decoder holds as `Integer(0)` (`+0.0`) while the
-/// fast reader reads the same text as `-0.0`. Both are the same length, so
-/// the two readers agree there; any other bit difference is a disagreement.
-pub fn point_key(p: (f64, f64, f64)) -> [u64; 3] {
-    let bits = |v: f64| if v == 0.0 { 0 } else { v.to_bits() };
-    [bits(p.0), bits(p.1), bits(p.2)]
+/// A point's coordinates as bits, with the sign of zero folded only where
+/// `integer` flags the coordinate as an INTEGER (#14048): `-0` is INTEGER
+/// zero, which the decoder holds as `Integer(0)` (`+0.0`) while the fast
+/// reader reads the same text as `-0.0`, the same coordinate value. A REAL
+/// keeps every bit, its sign included: `-0.` is `-0.0` by contract
+/// (`StepNumber::Real`), so a REAL zero read with the wrong sign is a
+/// disagreement.
+pub fn point_key(p: (f64, f64, f64), integer: [bool; 3]) -> [u64; 3] {
+    let bits = |v: f64, integer: bool| if integer && v == 0.0 { 0 } else { v.to_bits() };
+    [bits(p.0, integer[0]), bits(p.1, integer[1]), bits(p.2, integer[2])]
 }
 
 fn lossy(bytes: &[u8]) -> String {

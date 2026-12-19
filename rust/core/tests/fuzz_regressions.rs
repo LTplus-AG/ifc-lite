@@ -128,14 +128,15 @@ fn decode_string_corpus_is_total() {
 }
 
 /// The weekly `grammar_differential` falsifier `-0,1.` (found once the
-/// oracle's `((` head was balanced) and its variants. `-0` as a coordinate is
-/// INTEGER zero: the decoded point holds `+0.0`, the fast point reader `-0.0`.
-/// That is the same coordinate, so the oracle compares points with the sign of
-/// zero folded (`point_key`); these pin it on stable `cargo test`.
+/// oracle's `((` head was balanced) and its variants (#14048). `-0` as a
+/// coordinate is INTEGER zero: the decoded point holds `+0.0`, the fast point
+/// reader `-0.0`, the same coordinate value, so the oracle folds zero's sign
+/// for INTEGER coordinates (`point_key`). The REAL `-0.` keeps its sign in
+/// both readers: `-0.,1.` and `0,-0.` fail if the fast reader drops it.
 #[test]
 fn signed_zero_coordinates_hold_the_oracle() {
-    for input in [
-        &b"-0,1."[..],
+    let inputs: [&[u8]; 11] = [
+        b"-0,1.",
         b"1.,-0",
         b"-0,-0",
         b"-0,1.,2.",
@@ -146,23 +147,36 @@ fn signed_zero_coordinates_hold_the_oracle() {
         b"-0.,1.",
         b"0,-0.",
         b"(-0,1.)",
-    ] {
-        oracle::check_all(input);
-    }
+    ];
+    let failed: Vec<String> = inputs
+        .into_iter()
+        .filter(|input| std::panic::catch_unwind(|| oracle::check_all(input)).is_err())
+        .map(|input| String::from_utf8_lossy(input).into_owned())
+        .collect();
+    assert!(failed.is_empty(), "the oracle failed on {failed:?}");
 }
 
-/// Folding the sign of zero is the only slack `point_key` gives: the smallest
-/// subnormal, a one-ulp step and a sign flip of a non-zero value still differ.
+/// Folding the sign of an INTEGER zero is the only slack `point_key` gives
+/// (#14048): a REAL zero keeps its sign, and the smallest subnormal, a
+/// one-ulp step and a sign flip of a non-zero value differ either way.
 #[test]
-fn point_key_folds_only_the_sign_of_zero() {
-    let key = |x: f64| oracle::point_key((x, 1.0, 2.0));
-    assert_eq!(key(-0.0), key(0.0));
-    for (a, b) in [
-        (0.0, f64::from_bits(1)),
-        (-0.0, -f64::from_bits(1)),
-        (1.0, f64::from_bits(1.0f64.to_bits() + 1)),
-        (1.0, -1.0),
-    ] {
-        assert_ne!(key(a), key(b), "{a:e} vs {b:e}");
+fn point_key_folds_only_the_sign_of_an_integer_zero() {
+    let key = |x: f64, integer: bool| oracle::point_key((x, 1.0, 2.0), [integer, false, false]);
+    assert_eq!(key(-0.0, true), key(0.0, true));
+    assert_ne!(key(-0.0, false), key(0.0, false), "a REAL zero keeps its sign");
+    for integer in [true, false] {
+        for (a, b) in [
+            (0.0, f64::from_bits(1)),
+            (-0.0, -f64::from_bits(1)),
+            (1.0, f64::from_bits(1.0f64.to_bits() + 1)),
+            (1.0, -1.0),
+        ] {
+            assert_ne!(key(a, integer), key(b, integer), "{a:e} vs {b:e}, integer {integer}");
+        }
     }
+    // Only the flagged coordinate is folded.
+    assert_ne!(
+        oracle::point_key((-0.0, -0.0, 0.0), [true, false, false]),
+        oracle::point_key((0.0, 0.0, 0.0), [true, false, false])
+    );
 }

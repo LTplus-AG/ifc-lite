@@ -169,6 +169,7 @@ export const pack19De = {
   "gaussianCapture.error.shDegree": "Diese Aufnahme verwendet den Grad der sphärischen Harmonischen {degree}. Der Grad {limit} oder niedriger wird unterstützt.",
   "gaussianCapture.error.sceneSplats": "Diese Aufnahme würde die Szene auf {total} Splats vergrößern und damit das Limit von {limit} überschreiten. Eine Aufnahme entfernen und erneut versuchen.",
   "gaussianCapture.error.deviceLost": "Das Grafikgerät ging verloren; Seite neu laden und die Aufnahme erneut öffnen.",
+  "gaussianCapture.error.rendererNotStarted": "Die WebGPU-3D-Ansicht konnte nicht gestartet werden, daher konnte diese Gaussian-Aufnahme nicht geladen werden.",
   "gaussianCapture.error.rendererUnavailable": "Der Viewer-Renderer kann derzeit keine Gaussian-Aufnahmen akzeptieren; die Aufnahme wurde nicht dekodiert.",
   "gaussianCapture.error.loadFailed": "Gaussian-Aufnahme konnte nicht geladen werden: {reason}",
   "gaussianCapture.error.webgpu": "Für Gaussian-Aufnahmen ist die 3D-Ansicht WebGPU erforderlich, die hier nicht verfügbar ist. Die Aufnahme wurde nicht dekodiert.",

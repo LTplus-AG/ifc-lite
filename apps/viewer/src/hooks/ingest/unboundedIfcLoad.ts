@@ -8,8 +8,8 @@ import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
 import { UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
-import { RENDERER_START_MS, waitRendererReady } from '../sceneSnapshotLoad.js';
-import { webGPUUnavailable } from '../useWebGPU.js';
+import { waitRendererReady } from '../sceneSnapshotLoad.js';
+import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
 

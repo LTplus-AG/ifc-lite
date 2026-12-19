@@ -57,6 +57,7 @@ export const pack19En = {
   'gaussianCapture.error.shDegree': 'This capture uses spherical harmonics degree {degree}. Degree {limit} or lower is supported.',
   'gaussianCapture.error.sceneSplats': 'Opening this capture would bring the scene to {total} splats, over the {limit} limit. Remove a capture, then try again.',
   'gaussianCapture.error.deviceLost': 'The graphics device was lost; reload the page and open the capture again.',
+  'gaussianCapture.error.rendererNotStarted': 'The WebGPU 3D view could not start, so this Gaussian capture could not be loaded.',
   'gaussianCapture.error.rendererUnavailable': 'The viewer renderer cannot accept Gaussian captures right now; the capture was not decoded.',
   'gaussianCapture.error.loadFailed': 'Gaussian capture could not be loaded: {reason}',
   'gaussianCapture.error.webgpu': 'Gaussian captures need the WebGPU 3D view, which is not available here. The capture was not decoded.',

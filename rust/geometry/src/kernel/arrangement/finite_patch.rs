@@ -85,7 +85,9 @@ pub(super) fn near_shared_patch(
     }
     if !coincident_planes(n_own,n) || budget::tripped()
         || !local_band_or_parallel(c,own,exact,t,n) { return None; }
-    if dot3(n_own,n) == 0.0 { return None; }
+    // A lone face cannot supply a neighbor. Avoid building the edge index
+    // after the same single-face and budget checks as the paired path.
+    if others.len() == 1 || dot3(n_own,n) == 0.0 { return None; }
     let axis = drop_axis_of(n);
     let adjacent = adjacency.get_or_init(|| AdjacentFaces::new(others));
     for k in 0..3 {

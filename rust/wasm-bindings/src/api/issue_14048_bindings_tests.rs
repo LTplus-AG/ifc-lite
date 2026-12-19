@@ -27,18 +27,18 @@ mod alignment {
     }
 
     /// Alignments that share one long axis are one short line each in the file
-    /// but sampled `MAX_SAMPLES` times apiece. 400 of them on a 100 km axis
-    /// must stay inside the file-wide budget of 1,000,000 segments (two
-    /// vertices each) while every alignment is still drawn end to end.
+    /// but sampled `MAX_SAMPLES` times apiece. They share a file-wide budget of
+    /// 1,000,000 segments: 200 alignments on a 100 km axis keep the full 5,000
+    /// segments each, and the 201st splits the budget instead of adding to it,
+    /// with every alignment still drawn end to end.
     #[test]
     fn issue_14048_alignment_samples_share_one_file_budget() {
-        let verts = extract_alignment_line_vertices(&alignments_on_one_axis("100000.", 400), Some(MeshFrame::RawIfc));
-        let vertices = verts.len() / 3;
-        assert!(vertices > 0, "the alignments must still draw");
-        assert!(vertices <= 2 * 1_000_000, "{vertices} vertices exceed the file-wide segment budget");
-        assert_eq!(vertices % 400, 0, "every alignment is sampled with the same share");
-        let last_x = verts[verts.len() - 3];
-        assert!((last_x - 100_000.0).abs() < 1.0, "the last alignment must reach the axis end, got {last_x}");
+        for (count, segments) in [(200, 5_000), (201, 1_000_000 / 201)] {
+            let verts = extract_alignment_line_vertices(&alignments_on_one_axis("100000.", count), Some(MeshFrame::RawIfc));
+            assert_eq!(verts.len() / 3, count * segments * 2, "{count} alignments");
+            let last_x = verts[verts.len() - 3];
+            assert!((last_x - 100_000.0).abs() < 1.0, "the last of {count} alignments must reach the axis end, got {last_x}");
+        }
     }
 
     /// A sample beyond f32 range must not reach the overlay buffer as `inf`.

@@ -37,9 +37,11 @@ const MAX_SAMPLES: usize = 5_000;
 /// Segment budget shared by every alignment in one file (#14048). The
 /// per-alignment cap alone let a file multiply it: alignments that reference
 /// one long axis curve cost one short line each but emitted `MAX_SAMPLES`
-/// segments apiece. Each alignment gets an equal share, at most `MAX_SAMPLES`
-/// and at least one segment, so files under 200 full-length alignments sample
-/// exactly as before and larger ones are drawn coarser instead of dropped.
+/// segments apiece. Each `IfcAlignment` gets an equal share, at most
+/// `MAX_SAMPLES` and at least one segment, so files with up to 200 alignments
+/// sample exactly as before and larger ones are drawn coarser, never dropped.
+/// The share is not work-conserving: budget a short alignment leaves unused is
+/// not handed to longer ones.
 const MAX_TOTAL_SEGMENTS: usize = 1_000_000;
 
 #[wasm_bindgen]
@@ -97,12 +99,20 @@ pub(crate) fn extract_alignment_line_vertices(
         .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
         .rtc_offset();
 
-    let mut alignments = Vec::new();
+    // Pass 1 keeps only the alignment spans to size each one's share; pass 2
+    // parses, samples and drops one curve at a time, so peak memory stays one
+    // parsed curve plus the output buffer (#14048).
+    let mut spans = Vec::new();
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        if !ifc_lite_core::keyword_eq(type_name, "IFCALIGNMENT") {
-            continue;
+        if ifc_lite_core::keyword_eq(type_name, "IFCALIGNMENT") {
+            spans.push((id, start, end));
         }
+    }
+    let max_segments = (MAX_TOTAL_SEGMENTS / spans.len().max(1)).clamp(1, MAX_SAMPLES);
+
+    let mut out: Vec<f32> = Vec::new();
+    for (id, start, end) in spans {
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
@@ -119,13 +129,7 @@ pub(crate) fn extract_alignment_line_vertices(
         let Ok(placement) = router.resolve_scaled_placement(&entity, &mut decoder) else {
             continue;
         };
-        alignments.push((alignment, placement));
-    }
-
-    let max_segments = (MAX_TOTAL_SEGMENTS / alignments.len().max(1)).clamp(1, MAX_SAMPLES);
-    let mut out: Vec<f32> = Vec::new();
-    for (alignment, placement) in &alignments {
-        append_alignment_segments(alignment, unit_scale, placement, rtc, max_segments, &mut out);
+        append_alignment_segments(&alignment, unit_scale, &placement, rtc, max_segments, &mut out);
     }
     out
 }

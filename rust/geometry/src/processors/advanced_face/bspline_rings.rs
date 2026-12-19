@@ -169,10 +169,11 @@ fn start_clear_of_holes(rings: &mut [Vec<UvPoint>], a: usize, b: usize, turn_a: 
             free.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)))
         })
         .collect();
-    // A start on a hole's edge only touches it.
+    // A start on a hole's edge only touches it, unless the hole spans a whole
+    // period, when the seam a period on runs through it.
     let clear = |t: f64| holes.iter().all(|&(lo, hi)| {
         let x = (t - lo).rem_euclid(span);
-        x <= 0.0 || x >= hi - lo
+        hi - lo < span && (x <= 0.0 || x >= hi - lo)
     });
     let ring = &mut rings[a];
     let first = if turn_a < 0 { ring.len() - 1 } else { 0 };

@@ -176,21 +176,28 @@ fn on_ring(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
     edges(ring).any(|(a, b)| point_segment_distance(p, a, b) <= SURFACE_BOUNDARY_JOIN_EPS)
 }
 
-/// Whether `hole` leaves `outer`: a vertex or an edge midpoint of it outside, or an edge of it crossing an edge of
-/// `outer` by more than the join tolerance. A concave outer boundary can hold every vertex of a hole whose edge
-/// spans one of its notches.
+/// Whether `hole` leaves `outer`: a vertex or an edge midpoint of it outside, an edge of it crossing an edge of
+/// `outer` by more than the join tolerance, or a vertex or edge midpoint of `outer` strictly inside it. A concave
+/// outer boundary can hold every vertex of a hole whose edge spans one of its notches, or runs through two of its
+/// vertices with the notch between them, as `bounds::outer_clear_of` reads face regions (#9945).
 fn leaves(hole: &[[f64; 2]], outer: &[[f64; 2]]) -> bool {
     let inside = |p: [f64; 2]| point_in_polygon(p, outer) || on_ring(p, outer);
-    // Which side of the line `c-d` `p` lies on, `0` within the tolerance of it.
-    let side = |c: [f64; 2], d: [f64; 2], p: [f64; 2]| {
-        let offset = ((d[0] - c[0]) * (p[1] - c[1]) - (d[1] - c[1]) * (p[0] - c[0])) / (d[0] - c[0]).hypot(d[1] - c[1]);
+    let within_hole = |p: [f64; 2]| point_in_polygon(p, hole) && !on_ring(p, hole);
+    let mid = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    // Which side of the line `c-d` (of length `length`) `p` lies on, `0` within the tolerance of it.
+    let side = |c: [f64; 2], d: [f64; 2], length: f64, p: [f64; 2]| {
+        let offset = ((d[0] - c[0]) * (p[1] - c[1]) - (d[1] - c[1]) * (p[0] - c[0])) / length;
         (offset > SURFACE_BOUNDARY_JOIN_EPS) as i8 - (offset < -SURFACE_BOUNDARY_JOIN_EPS) as i8
     };
+    let outer_edges: Vec<_> = edges(outer).map(|(c, d)| (c, d, (d[0] - c[0]).hypot(d[1] - c[1]))).collect();
     edges(hole).any(|(a, b)| {
+        let ab = (b[0] - a[0]).hypot(b[1] - a[1]);
         !inside(a)
-            || !inside([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0])
-            || edges(outer).any(|(c, d)| side(c, d, a) * side(c, d, b) < 0 && side(a, b, c) * side(a, b, d) < 0)
-    })
+            || !inside(mid(a, b))
+            || outer_edges.iter().any(|&(c, d, cd)| {
+                side(c, d, cd, a) * side(c, d, cd, b) < 0 && side(a, b, ab, c) * side(a, b, ab, d) < 0
+            })
+    }) || outer_edges.iter().any(|&(v, w, _)| within_hole(v) || within_hole(mid(v, w)))
 }
 
 pub(super) fn close_ring(points: &mut Vec<Point3<f64>>) -> Result<()> {

@@ -715,3 +715,31 @@ fn loop_whose_edges_split_past_the_point_cap_keeps_the_untrimmed_grid_14048() {
     let source = polyloop_face(ARCH, &[ring]);
     assert_eq!(mesh(&source, None), untrimmed(&source));
 }
+
+/// #14048: a thin helical hole running a turn and a quarter round the
+/// cylinder and back (no net winding) whose first point is where the band
+/// would start. That start only touched the hole's end, but the seam a
+/// period on runs through the hole, so no start is clear of it and the loops
+/// are not placed on one sheet (the face keeps its counted untrimmed grid).
+#[test]
+fn band_start_on_the_end_of_a_hole_longer_than_a_period_is_not_clear_14048() {
+    use super::{invert_rings, place_on_one_sheet, Sampler};
+    use nalgebra::Point3;
+    use std::f64::consts::TAU;
+    let points = |ring: Vec<[f64; 3]>| ring.into_iter().map(|[x, y, z]| Point3::new(x, y, z)).collect::<Vec<_>>();
+    let mut lower = circle_points(0.0, TAU, 32, 0.25);
+    lower.pop();
+    let mut upper = circle_points(TAU, 0.0, 32, 0.75);
+    upper.pop();
+    let mut hole = circle_points(0.0, 1.25 * TAU, 40, 0.45);
+    hole.extend(circle_points(1.25 * TAU, 0.0, 40, 0.55));
+    hole.pop();
+    let source = cylinder();
+    let mut decoder = EntityDecoder::new(&source);
+    let surface = decoder.decode_by_id(10).unwrap();
+    let weights = Some(super::super::parse_rational_weights(&surface).unwrap());
+    let plan = lower_bspline(&surface, &mut decoder, weights, MEDIUM, (0.0, 0.0, 0.0)).unwrap();
+    let sampler = Sampler::new(&plan).unwrap();
+    let rings = invert_rings(&sampler, &[points(lower), points(upper), points(hole)]).expect("every loop point inverts");
+    assert!(place_on_one_sheet(&sampler, rings).is_none(), "no band start is clear of a hole longer than a period");
+}

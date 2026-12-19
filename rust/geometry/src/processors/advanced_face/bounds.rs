@@ -246,7 +246,8 @@ fn interior_point_2d(ring: &[Point2<f64>]) -> Point2<f64> {
             j = i;
         }
         xs.sort_by(f64::total_cmp);
-        // Width judged against the ring's own extent below unit size, so a tiny ring finds its interior as a large one does.
+        // Width judged against the ring's own x extent below one unit, so a tiny ring finds its interior as a large one
+        // does; a ring at least a unit wide along the projected x axis keeps the absolute floor.
         if xs.len() >= 2 && xs[1] - xs[0] > 1e-12 * width.min(1.0) {
             return Point2::new((xs[0] + xs[1]) / 2.0, y);
         }

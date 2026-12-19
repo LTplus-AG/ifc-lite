@@ -73,6 +73,53 @@ fn curve_bounded_plane_refuses_a_hole_spanning_a_notch_of_its_outer_boundary_140
     assert!((area(&mesh) - expected).abs() < 1e-5, "area {} expected {expected}", area(&mesh));
 }
 
+/// A 10 x 10 square with a slot cut down from the top to `(3, 2)`-`(3.2, 2)`
+/// that ends in a V-dip to `(3.1, 1)` (area 98.3), as `bounds_tests.rs` reads
+/// it for face regions (#9945).
+const V_DIP: [[f64; 2]; 9] = [[0., 0.], [10., 0.], [10., 10.], [3.2, 10.], [3.2, 2.], [3.1, 1.], [3., 2.], [3., 10.], [0., 10.]];
+/// A 10 x 10 square with a thin slit down from the top to `(3.1, 2)` (area 99.1).
+const SLIT: [[f64; 2]; 9] = [[0., 0.], [10., 0.], [10., 10.], [3.2, 10.], [3.2, 9.], [3.1, 2.], [3., 9.], [3., 10.], [0., 10.]];
+
+/// A hole edge that runs through two outer vertices with the notch between
+/// them crosses no outer edge properly, and its vertices and edge midpoints
+/// all lie in the outer boundary; part of the outer boundary lies strictly
+/// inside the hole instead. Both meshed to more than their outer area
+/// (99.2 against 98.3, 106.6 against 99.1).
+#[test]
+fn curve_bounded_plane_refuses_a_hole_holding_part_of_its_outer_boundary_14048() {
+    let dip = bounded_plane(&V_DIP, &[[1., 0.5], [9., 0.5], [9., 2.], [1., 2.]]);
+    assert!(product_mesh(&dip, 92).is_none(), "the V-dip's apex lies inside the hole");
+    let slit = bounded_plane(&SLIT, &[[1., 2.], [9., 2.], [9., 9.], [1., 9.]]);
+    assert!(product_mesh(&slit, 92).is_none(), "the slit lies inside the hole");
+    // Controls: holes clear of the slot are cut out, to the outer area less the hole's.
+    for (outer, outer_area) in [(&V_DIP, 98.3), (&SLIT, 99.1)] {
+        let source = bounded_plane(outer, &[[5., 3.], [9., 3.], [9., 8.], [5., 8.]]);
+        let mesh = product_mesh(&source, 92).expect("a hole clear of the slot meshes");
+        let expected = outer_area - 20.0;
+        assert!((area(&mesh) - expected).abs() < 1e-4, "area {} expected {expected}", area(&mesh));
+    }
+}
+
+/// The probe's plane bounded by a composite curve whose middle arc has an
+/// overflowing radius: the arc's samples have a NaN height, while the curve
+/// still closes on finite points. The off-plane check let NaN through.
+#[test]
+fn curve_bounded_plane_refuses_a_boundary_with_a_nan_height_14048() {
+    let records = |radius: &str| {
+        format!(
+            "#86=IFCCURVEBOUNDEDPLANE(#79,#400,());\n\
+             #401=IFCCARTESIANPOINT((0.,0.,0.));#402=IFCCARTESIANPOINT((1.,0.,0.));#403=IFCCARTESIANPOINT((0.,1.,0.));\n\
+             #404=IFCPOLYLINE((#401,#402));#405=IFCPOLYLINE((#403,#401));\n\
+             #406=IFCAXIS2PLACEMENT3D(#401,$,$);#407=IFCCIRCLE(#406,{radius});\n\
+             #408=IFCTRIMMEDCURVE(#407,(#402),(#403),.T.,.CARTESIAN.);\n\
+             #409=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#404);#410=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#408);\n\
+             #411=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#405);#400=IFCCOMPOSITECURVE((#409,#410,#411),.F.);\n"
+        )
+    };
+    assert!(product_mesh(&PROBES.replace(PLANE, &records("1.")), 92).is_some(), "control: the quarter disc meshes");
+    assert!(product_mesh(&PROBES.replace(PLANE, &records("1.E400")), 92).is_none(), "a NaN height is off the plane");
+}
+
 fn wrap(data: &str) -> String {
     format!(
         "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\

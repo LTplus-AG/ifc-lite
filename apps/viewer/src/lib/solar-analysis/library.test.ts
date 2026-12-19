@@ -9,7 +9,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { initSync } from '@ifc-lite/wasm/solar';
 import { IDBFactory } from 'fake-indexeddb';
 import { useViewerStore } from '@/store';
-import { installSolarWorker } from '@/test/solar-worker-fixture';
+import { emptySurroundings, installSolarWorker } from '@/test/solar-worker-fixture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { deleteStudy, listStudies, loadStudy, modelFingerprint, rebindStudy, saveStudy } from './library';
 import { normaliseOsm } from './surroundings';
@@ -393,26 +393,57 @@ test('#14186 rejects studies with no roof faces while allowing empty active on n
   await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
 });
 
-test('#14190 a study worker that cannot start fails the save and stores nothing', async () => {
+/** A worker that never answers by itself, but fails the way the test says. */
+function failingWorker(fail: (worker: { onerror: ((event: object) => void) | null; onmessageerror: (() => void) | null }) => void) {
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
-    onerror: ((event: { message: string }) => void) | null = null;
-    postMessage() { queueMicrotask(() => this.onerror?.({ message: 'worker crashed' })); }
-    terminate() { /* nothing to stop */ }
+    onerror = null; onmessageerror = null;
+    postMessage() { queueMicrotask(() => fail(this)); }
+    terminate() { terminated++; }
   } });
+}
+let terminated = 0;
+
+test('#14190 a study worker that fails or hangs fails the save with a message and stores nothing', async t => {
   const draft = study();
-  await saveStudy(draft); // without surroundings there is nothing to ask
+  failingWorker(() => assert.fail('a study without surroundings needs no worker'));
+  await saveStudy(draft);
   draft.name = 'With surroundings';
-  draft.context = {
-    snapshot: {
-      latitude: 47, longitude: 8, acquired: draft.created, osm: '{"elements":[]}', hash: 'f'.repeat(64),
-      settings: { radius: 100, terrainRadius: 5000, horizonRadius: 80_000, origin: [1, 2, 3], excluded: [], overrides: {} },
-      terrain: {
-        near: { size: 3, step: 10, heights: Array<number>(9).fill(0) },
-        far: { size: 3, step: 100, heights: Array<number>(9).fill(-1) }, elevation: 420, attribution: 'Terrain credits',
-      },
-    },
-    count: 0, estimated: 0, duplicates: 0, observerHeight: 10, horizon: Array<number>(720).fill(0),
-  };
-  await assert.rejects(saveStudy(draft), /worker crashed/);
+  draft.context = emptySurroundings(draft.options.site);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [fail, message] of [
+    [worker => worker.onerror?.({ message: 'worker crashed' }), /worker crashed/],
+    // A script that cannot be loaded reports an event without a message.
+    [worker => worker.onerror?.({}), /could not be started/],
+    [worker => worker.onmessageerror?.(), /unreadable message/],
+    [() => t.mock.timers.tick(120_000), /stopped responding/],
+  ] satisfies [Parameters<typeof failingWorker>[0], RegExp][]) {
+    terminated = 0;
+    failingWorker(fail);
+    await assert.rejects(saveStudy(draft), message);
+    assert.equal(terminated, 1);
+  }
+  t.mock.timers.reset();
   assert.deepEqual(await listStudies(), ['Annual']);
+  restoreWorker();
+  restoreWorker = installSolarWorker();
+  await saveStudy(draft); // a failed save does not hold up the next one
+  assert.deepEqual(await loadStudy(draft.name), draft);
+});
+
+test('#14190 saves and deletes take effect in the order they were asked for', async () => {
+  const slowFirst = () => {
+    restoreWorker();
+    restoreWorker = installSolarWorker({ hold: worker => worker === 0 ? new Promise(resolve => setTimeout(resolve, 50)) : undefined });
+  };
+  const older = study();
+  older.context = emptySurroundings(older.options.site);
+  const newer = { ...older, metric: 'shadow' as const };
+  slowFirst();
+  const saves = [saveStudy(older), saveStudy(newer)];
+  assert.equal((await loadStudy(older.name)).metric, 'shadow', 'opening waits for the pending saves');
+  await Promise.all(saves);
+  assert.equal((await loadStudy(older.name)).metric, 'shadow');
+  slowFirst();
+  await Promise.all([saveStudy(older), deleteStudy(older.name)]);
+  assert.deepEqual(await listStudies(), []);
 });

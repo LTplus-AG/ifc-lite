@@ -14,7 +14,7 @@ import { resetFeaturesForTest } from '@/lib/features';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useAnalysisHost, type ResolvedSite } from '@/lib/solar-analysis/host';
-import { installSolarWorker } from '@/test/solar-worker-fixture';
+import { emptySurroundings, installSolarWorker } from '@/test/solar-worker-fixture';
 import { clearStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Study } from '@/lib/solar-analysis/types';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
@@ -603,26 +603,17 @@ test('#14190 Clear wins over an open or comparison that is still loading', async
 });
 
 test('#14190 Clear wins at every step after the solver has checked the surroundings', async () => {
+  initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
   const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
   let replied = () => {};
-  const restoreWorker = installSolarWorker(() => replied());
+  const restoreWorker = installSolarWorker({ onReply: () => replied() });
   try {
     const study = roofStudy();
     study.faces[0].guid = 'roof-guid';
     const { latitude, longitude } = study.options.site;
     study.weather = { station: 'S', latitude, longitude, offset: 1, distanceKm: 0, hash: 'f'.repeat(64) };
-    study.context = {
-      snapshot: {
-        latitude, longitude, acquired: study.created, osm: '{"elements":[]}', hash: 'f'.repeat(64),
-        settings: { radius: 100, terrainRadius: 5000, horizonRadius: 80_000, origin: [0, 0, 0], excluded: [], overrides: {} },
-        terrain: {
-          near: { size: 3, step: 10, heights: Array<number>(9).fill(0) },
-          far: { size: 3, step: 100, heights: Array<number>(9).fill(0) }, elevation: 420, attribution: 'Terrain credits',
-        },
-      },
-      count: 0, estimated: 0, duplicates: 0, observerHeight: 10, horizon: Array<number>(720).fill(0),
-    };
+    study.context = emptySurroundings(study.options.site);
     await saveStudy(study);
     useAnalysis.setState({ study: null });
     const root = render(<Library stale={false} />);
@@ -645,6 +636,53 @@ test('#14190 Clear wins at every step after the solver has checked the surroundi
       assert.equal(useAnalysis.getState().error, '');
     }
     assert.ok(opened, 'the last open finished before its Clear');
+  } finally {
+    restoreWorker();
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 a slow open or comparison does not replace what was asked for after it', async () => {
+  initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  const mount = async () => {
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    return (name: string, label: string) => {
+      const row = [...root.querySelectorAll<HTMLElement>('div')].find(div => div.querySelector(':scope > p')?.textContent === name);
+      click(button(row!, label)!);
+    };
+  };
+  let restoreWorker = installSolarWorker();
+  try {
+    const slow = roofStudy(), other = roofStudy();
+    slow.faces[0].guid = other.faces[0].guid = 'roof-guid';
+    slow.context = emptySurroundings(slow.options.site);
+    other.name = 'Other';
+    await saveStudy(slow);
+    await saveStudy(other);
+    for (const label of ['Open', 'Compare']) {
+      restoreWorker();
+      let release = () => {};
+      restoreWorker = installSolarWorker({ hold: () => new Promise(resolve => { release = resolve; }) });
+      act(() => useAnalysis.setState({ study: other, compare: null }));
+      (await mount())(slow.name, label);
+      await wait();
+      cleanup(); // the panel closes and opens again, which forgets that a study is loading
+      (await mount())(other.name, label);
+      await wait();
+      release();
+      await wait();
+      const { study, compare, error } = useAnalysis.getState();
+      assert.equal((label === 'Open' ? study : compare)?.name, 'Other', label);
+      assert.equal(error, '');
+      cleanup();
+    }
   } finally {
     restoreWorker();
     if (original) Object.defineProperty(globalThis, 'indexedDB', original);

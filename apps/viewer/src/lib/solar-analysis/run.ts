@@ -17,3 +17,7 @@ export type Job = Start | { keys: string[] } | { settings: ContextSettings } | C
 export type Update = { preview: Preview[]; view: ContextView } | { progress: number } | { error: string } | { results: Surface[] }
   /** Why the surroundings cannot be built, or null if they can. */
   | { refused: string | null };
+
+/** A worker script that fails to load reports no message, and an empty error would show nothing. */
+export const workerCrash = (event: { message?: string }) => new Error(event.message || 'The solar study worker could not be started.');
+export const workerMessageError = () => new Error('The solar study worker sent an unreadable message.');

@@ -24,7 +24,7 @@ export interface SceneInstancedLifecycleBridge {
   setInstancedGhostTransparent(scene: Scene, value: boolean): void;
   onGeometryChanged(scene: Scene): void;
   bumpInstancedEntityRevision(scene: Scene): void;
-  trackCodecDevice(scene: Scene, device: GPUDevice): void;
+  setCodecDevice(scene: Scene, device: GPUDevice): void;
 }
 
 /**
@@ -157,7 +157,7 @@ export function addInstancedShardIn(
     && scene.modelTranslations.get(modelIndex).every((v) => v === 0) && !scene.modelTranslations.getYaw(modelIndex);
   const routed = scene.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
   const previousSize = scene.instancedEntityMap.size;
-  bridge.trackCodecDevice(scene, device);
+  bridge.setCodecDevice(scene, device);
   const batch = scene.instancePool.enabled
     ? undefined
     : getGpuCodecFor(device)?.inst(device, createStaticGpuBuffer, createInstancedRteDeltaStream);

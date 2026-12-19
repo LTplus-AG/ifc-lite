@@ -618,3 +618,46 @@ fn issue_4441_image_appearance_refuses_structural_image_uri_tokens() {
             .contains("Image URI is a reserved appearance wire token"));
     }
 }
+
+/// #14048: a REAL texture index (`3.`) is refused by the canonical texture
+/// parser, so the renderer never shows that map; planning must not reuse it.
+#[test]
+fn issue_14048_existing_uv_refuses_real_texture_indices_the_renderer_ignores() {
+    let integer = plan_appearance(CONTROLLED_IFC.as_bytes(), &request(vec![30])).unwrap();
+    assert!(integer.exclusions.is_empty(), "{:?}", integer.exclusions);
+    assert_eq!(integer.items.len(), 1);
+    let real = CONTROLLED_IFC.replace("((3,2,1))", "((3.,2.,1.))");
+    assert_ne!(real, CONTROLLED_IFC);
+    let mut source = super::source::Source::new(real.as_bytes()).unwrap();
+    assert!(source.texture_index(real.as_bytes()).get(&34).is_none(), "the canonical index drops the map");
+    let plan = plan_appearance(real.as_bytes(), &request(vec![30])).unwrap();
+    assert!(plan.items.is_empty(), "a map the renderer ignores was reused");
+    assert_eq!(plan.exclusions.len(), 1);
+    assert!(plan.exclusions[0].reason.contains("Invalid face/texture index"), "{:?}", plan.exclusions);
+}
+
+/// #14048: the shared unit/placement conversion refuses coordinates the
+/// unit scale overflows; its transfer-target caller has no later check.
+#[test]
+fn issue_14048_frame_positions_refuse_unit_overflow_to_infinity() {
+    let km = CONTROLLED_IFC.replace("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)", "IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.)");
+    let mut source = super::source::Source::new(km.as_bytes()).unwrap();
+    assert_eq!(source.decoder.length_unit_scale(), 1000.);
+    let mut finite = [[1., 2., 3.]];
+    mapping::positions_in_frame(&mut source, 10, &mut finite, MappingFrame::Item).unwrap();
+    assert_eq!(finite, [[1000., 2000., 3000.]]);
+    let mut overflow = [[1e306, 0., 0.]];
+    let error = mapping::positions_in_frame(&mut source, 10, &mut overflow, MappingFrame::Item).unwrap_err();
+    assert!(error.contains("finite coordinate range"), "{error}");
+}
+
+/// #14048: the Preserve plan echoes `sourceRevision` and now bounds it like
+/// the evaluated, authored and catalog planners do.
+#[test]
+fn issue_14048_preserve_bounds_the_echoed_source_revision() {
+    let mut request = request(vec![10]);
+    request.source_revision = "r".repeat(4096);
+    assert_eq!(plan_appearance(CONTROLLED_IFC.as_bytes(), &request).unwrap().source_revision.len(), 4096);
+    request.source_revision.push('r');
+    assert!(plan_appearance(CONTROLLED_IFC.as_bytes(), &request).unwrap_err().contains("source revision exceeds 4096"));
+}

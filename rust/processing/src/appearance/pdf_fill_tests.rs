@@ -497,3 +497,26 @@ fn issue_4406_raster_only_pages_and_duplicate_provenance_guids_refuse() {
     existing.property_set_global_id = "0$ScRe4drECQ4DMSqUjd6d".into();
     assert!(plan_pdf_fill_annotation(source.as_bytes(), &existing).unwrap_err().contains("already exists"));
 }
+
+/// #14048: the conversion clip selects which page content converts, so a
+/// clipped plan's request digest binds it; an unclipped plan keeps its digest.
+#[test]
+fn issue_14048_fill_plan_request_digest_binds_the_conversion_clip() {
+    let (source, mut request) = fixture();
+    // The stroke page of the clip test, unclipped and clipped through empty space.
+    request.page.operations = vec![
+        PdfVectorOperation { ordinal: 0, operation: PdfVectorOperator::LineWidth { width: 1. } },
+        PdfVectorOperation { ordinal: 1, operation: PdfVectorOperator::Path {
+            paint: PdfVectorPaint::Stroke, commands: vec![0., 3., 4., 1., 5., 4.],
+        }},
+    ];
+    let full = plan_pdf_fill_annotation(source.as_bytes(), &request).unwrap();
+    assert_eq!(plan_pdf_fill_annotation_with_clip(source.as_bytes(), &request, None).unwrap().request_sha256, full.request_sha256);
+    let clipped = plan_pdf_fill_annotation_with_clip(source.as_bytes(), &request, Some([2., 2., 6., 6.])).unwrap();
+    // Same geometry here, but the authored provenance records a different
+    // ConversionClipPdf: two different plans must not share one request digest.
+    assert_ne!(serde_json::to_value(&clipped.plan.created).unwrap(), serde_json::to_value(&full.plan.created).unwrap(), "premise: the clip changed the plan");
+    assert_ne!(clipped.request_sha256, full.request_sha256);
+    let again = plan_pdf_fill_annotation_with_clip(source.as_bytes(), &request, Some([2., 2., 6., 6.])).unwrap();
+    assert_eq!(again.request_sha256, clipped.request_sha256);
+}

@@ -390,3 +390,32 @@ fn issue_7677_derived_context_on_shared_body_is_excluded_not_a_panic() {
     assert!(refused.exclusions[0].reason.contains("ContextOfItems"), "{:?}", refused.exclusions);
     assert!(refused.conversions.is_empty() && refused.created.is_empty() && refused.edits.is_empty());
 }
+
+/// #14048: cloned layer labels use the shared wire-token rule. JS
+/// `String.trim` strips U+FEFF, so `\u{feff}#123` would become a reference in
+/// the host writer, while `#abc` and `.x` are ordinary labels.
+#[test]
+fn issue_14048_shared_body_layer_labels_use_the_wire_token_rule() {
+    let fixture = |label: &str| crate::appearance::tests::CONTROLLED_IFC.replace("ENDSEC;\nEND-ISO-10303-21;", &format!(
+        "#40=IFCBUILDINGELEMENTPROXY('1ProxySharedBody000001',$,'Shared',$,$,#41,#42,$,$);\n\
+         #41=IFCLOCALPLACEMENT($,#5);\n#42=IFCPRODUCTDEFINITIONSHAPE($,$,(#43));\n\
+         #43=IFCSHAPEREPRESENTATION(#2,'Body','CSG',(#44));\n#44=IFCBLOCK(#5,1.,1.,1.);\n\
+         #45=IFCSTYLEDITEM(#44,(#46),$);\n#46=IFCSURFACESTYLE('Grey',.BOTH.,(#47));\n\
+         #47=IFCSURFACESTYLERENDERING(#48,0.,$,$,$,$,$,$,.NOTDEFINED.);\n#48=IFCCOLOURRGB($,0.5,0.5,0.5);\n\
+         #49=IFCREPRESENTATIONMAP(#5,#43);\n#50=IFCPRESENTATIONLAYERASSIGNMENT('{label}',$,(#43),$);\nENDSEC;\nEND-ISO-10303-21;"));
+    let mut request = request();
+    request.product_ids = vec![40];
+    request.next_express_id = 100;
+    for label in ["\u{feff}#123", "\u{feff}.T.", " $ "] {
+        let refused = plan_appearance(fixture(label).as_bytes(), &request).unwrap();
+        assert_eq!(refused.exclusions.len(), 1, "{label:?}: {:?}", refused.exclusions);
+        assert!(refused.exclusions[0].reason.contains("Layer label"), "{:?}", refused.exclusions);
+        assert!(refused.conversions.is_empty() && refused.created.is_empty());
+    }
+    for label in ["#abc", ".x", "Layer 1"] {
+        let accepted = plan_appearance(fixture(label).as_bytes(), &request).unwrap();
+        assert!(accepted.exclusions.is_empty(), "{label:?}: {:?}", accepted.exclusions);
+        assert!(accepted.created.iter().any(|row| row.r#type == "IfcPresentationLayerAssignment"
+            && row.attributes[0] == serde_json::json!(label)), "{label:?} layer was not cloned");
+    }
+}

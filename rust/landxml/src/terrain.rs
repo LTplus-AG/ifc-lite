@@ -159,6 +159,9 @@ fn collect_generated_faces(
 }
 
 /// Add generated faces only when every source rule can be proven as a PSLG.
+/// The surface changes only on success, when the generated points, their ids,
+/// the faces and the canonical vertices are committed together. A refusal
+/// (`Ok(Some(_))`) or an error leaves it exactly as it was.
 pub(super) fn adapt_faceless_tin(
     surface: &mut super::parser::state::SurfaceBuilder,
     limits: &LandXmlLimits,
@@ -170,7 +173,7 @@ pub(super) fn adapt_faceless_tin(
     if surface.kind != LandXmlSurfaceKind::Tin || !surface.faces.is_empty() {
         return Ok(None);
     }
-    let constraints = match collect_constraints(surface, cancelled)? {
+    let constraints = match collect_constraints(&*surface, cancelled)? {
         Ok(constraints) => constraints,
         Err(diag) => return Ok(Some(diag)),
     };
@@ -222,6 +225,10 @@ pub(super) fn adapt_faceless_tin(
         .face_visibility
         .extend(std::iter::repeat_n(true, generated_faces.len()));
     surface.faces.extend(generated_faces);
+    surface
+        .ids
+        .extend(constraints.vertices.iter().map(|vertex| vertex.id.clone()));
+    surface.points.extend(constraints.added_points);
     surface.canonical_vertices = canonical_vertices(constraints.vertices);
     Ok(None)
 }

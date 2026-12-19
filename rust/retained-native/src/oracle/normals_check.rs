@@ -51,9 +51,9 @@ impl Surface {
         self
     }
 }
-fn norm(v: [f64; 3]) -> f64 { dot(v,v).sqrt() }
-fn scale(v: [f64; 3], s: f64) -> [f64; 3] { v.map(|x| x*s) }
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { std::array::from_fn(|i| a[i]+b[i]) }
+pub(super) fn norm(v: [f64; 3]) -> f64 { dot(v,v).sqrt() }
+pub(super) fn scale(v: [f64; 3], s: f64) -> [f64; 3] { v.map(|x| x*s) }
+pub(super) fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { std::array::from_fn(|i| a[i]+b[i]) }
 pub fn angle(a: [f64; 3], b: [f64; 3]) -> f64 { norm(cross(a,b)).atan2(dot(a,b)) }
 
 #[derive(Default, serde::Serialize)]
@@ -84,8 +84,11 @@ fn facet(local: [[f64;3];3], frame: &[f64;16]) -> Option<[f64;3]> {
     unit(cross(vector(frame,sub(local[1],local[0])), vector(frame,sub(local[2],local[0]))))
 }
 /// A triangle thinner than f64 noise in a published position has no direction of its own.
-fn is_sliver(points: [[f64;3];3]) -> bool {
-    let edges = [sub(points[1],points[0]),sub(points[2],points[1]),sub(points[0],points[2])];
+/// Its edges come from the local positions, like [`facet`]: rounding absolute georeferenced
+/// world points would give a true sliver a nanometre width and a direction of noise.
+fn is_sliver(local: [[f64;3];3], frame: &[f64;16]) -> bool {
+    let edge = |a: usize, b: usize| vector(frame,sub(local[b],local[a]));
+    let edges = [edge(0,1),edge(1,2),edge(2,0)];
     let longest = edges.iter().map(|&e| norm(e)).fold(0.,f64::max);
     norm(cross(edges[0],edges[2])) <= 1e-12*longest
 }
@@ -107,7 +110,7 @@ pub fn check_mesh(positions: &[f64], indices: &[u32], frame: &[f64;16], normals:
         }
         let points = local.map(|p| transform(frame,p));
         let facet = facet(local,frame).ok_or("degenerate triangle")?;
-        let sliver = is_sliver(points);
+        let sliver = is_sliver(local,frame);
         let centroid = add(points[0],scale(add(sub(points[1],points[0]),sub(points[2],points[0])),1./3.));
         let surface_index = source.iter().position(|s| {
             let incidence = if s.curved() {0.001001} else {1e-6};
@@ -117,19 +120,22 @@ pub fn check_mesh(positions: &[f64], indices: &[u32], frame: &[f64;16], normals:
         });
         result.surface_indices.push(surface_index);
         let surface = surface_index.map(|i| &source[i]);
-        if surface.is_none() && !source.is_empty() { result.unattributed += 3; }
+        let unattributed = surface.is_none() && !source.is_empty();
+        // A sliver's own direction is noise, so the plane chosen by it proves nothing: on an
+        // edge it may be incident to several planes, and any of them is a true answer.
+        let candidates: Vec<&Surface> = if sliver && !surface.is_some_and(Surface::curved) {
+            source.iter().filter(|s| points.iter().all(|&p| s.sample(p).is_some_and(|(_,d)| d.is_finite() && d <= 1e-6))).collect()
+        } else { Vec::new() };
         for (c,&point) in points.iter().enumerate() {
             let offset = (t*3+c)*3;
             let normal = [normals[offset],normals[offset+1],normals[offset+2]];
             if normal.iter().any(|v| !v.is_finite()) { return Err("nonfinite normal".into()); }
             result.unit_error = result.unit_error.max((norm(normal)-1.).abs());
             result.corners += 1;
+            // No source surface is incident: the corner is unattributed, not a planar pass.
+            if unattributed { result.unattributed += 1; continue; }
             let expected = surface.and_then(|s| s.sample(point)).map_or(facet,|(n,_)| n);
-            // A sliver's own direction is noise, so the plane chosen by it proves nothing: on an
-            // edge it may be incident to several planes, and any of them is a true answer.
-            let error = source.iter().filter(|_| sliver && !surface.is_some_and(Surface::curved))
-                .filter(|s| points.iter().all(|&p| s.sample(p).is_some_and(|(_,d)| d.is_finite() && d <= 1e-6)))
-                .filter_map(|s| s.sample(point).map(|(n,_)| angle(n,normal)))
+            let error = candidates.iter().filter_map(|s| s.sample(point).map(|(n,_)| angle(n,normal)))
                 .fold(angle(expected,normal),f64::min);
             if surface.is_some_and(Surface::curved) {
                 result.smoothed_curved += usize::from(angle(facet,normal) > 1e-9);

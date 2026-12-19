@@ -188,6 +188,9 @@ impl GeoReference {
     /// A direction with no usable length (both components authored `0.`, or
     /// two finite components whose `hypot` overflows) is reset to
     /// the identity `(1, 0)`, the angle the TS twin's `atan2(0, 0)` gives.
+    /// Any positive length is a direction, however short: an `f64::EPSILON`
+    /// cut-off dropped the rotation of `(1.E-17, 1.E-17)`, which the TS
+    /// twin's `atan2` reads as 45°.
     /// Passed through, `(0, 0)` collapsed every map coordinate to
     /// `(Eastings, Northings)` and an infinite length divided into NaN. An
     /// `IfcMapConversion` or ePSet with a non-finite placement component never
@@ -199,7 +202,7 @@ impl GeoReference {
     /// `scale || 1.0`).
     fn sanitize_transform(&mut self) {
         let len = self.x_axis_abscissa.hypot(self.x_axis_ordinate);
-        if !(len.is_finite() && len > f64::EPSILON) {
+        if !(len.is_finite() && len > 0.0) {
             self.x_axis_abscissa = 1.0;
             self.x_axis_ordinate = 0.0;
         } else if (len - 1.0).abs() > f64::EPSILON {
@@ -251,8 +254,15 @@ impl GeoReference {
     pub fn map_to_local(&self, e: f64, n: f64, h: f64) -> (f64, f64, f64) {
         let cos_r = self.x_axis_abscissa;
         let sin_r = self.x_axis_ordinate;
-        // Guard against division by zero, per axis.
-        let inv = |s: f64| if s.abs() < f64::EPSILON { 1.0 } else { 1.0 / s };
+        // The exact inverse of `local_to_map`'s per-axis scale, falling back
+        // to 1.0 only where that scale has none (zero, or a product that
+        // overflowed or underflowed). An `f64::EPSILON` cut-off left a small
+        // but valid scale (`1.E-9 * 1.E-9`) unapplied, so a round trip
+        // missed by that factor; the TS twin divides by it.
+        let inv = |s: f64| {
+            let r = s.recip();
+            if r.is_finite() && r != 0.0 { r } else { 1.0 }
+        };
         let (sx, sy, sz) = self.axis_scales();
 
         let dx = e - self.eastings;

@@ -537,3 +537,30 @@ fn the_decoder_caches_the_first_project_in_file_order() {
     assert_eq!(decoder.project_id(), Some(9));
     assert_eq!(crate::EntityDecoder::new("DATA;\n").project_id(), None);
 }
+
+/// The length scale cache was mode-blind: a lossless read cached `+inf` for an
+/// overflowing declared factor, and a decoder switched to strict afterwards
+/// (the wasm mesh pre-pass does so in place) kept serving that `+inf` instead
+/// of the strict answer, 1.0 with the refusal counted. A seeded scale is a
+/// caller input and survives the switch (#14048).
+#[test]
+fn length_unit_scale_cached_losslessly_is_re_resolved_after_switching_to_strict() {
+    let content = "DATA;\n#1=IFCPROJECT('guid',$,'Test',$,$,$,$,$,#3);\n#3=IFCUNITASSIGNMENT((#5));\n\
+         #5=IFCCONVERSIONBASEDUNIT(#7,.LENGTHUNIT.,'SURVEY_LINK',#8);\n\
+         #7=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+         #8=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),#9);\n#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\nENDSEC;\n";
+    let mut decoder = EntityDecoder::new(content);
+    assert_eq!(decoder.length_unit_scale(), f64::INFINITY);
+    assert_eq!(decoder.plane_angle_to_radians(), 1.0);
+    assert_eq!(decoder.cached_unit_scales(), Some((f64::INFINITY, 1.0)));
+    decoder.enable_strict_reals();
+    assert_eq!(decoder.cached_unit_scales(), None, "a lossless scale does not answer for a strict decoder");
+    assert_eq!(decoder.length_unit_scale(), 1.0);
+    assert_eq!(decoder.refused_records(), 1);
+
+    let mut seeded = EntityDecoder::new(content);
+    seeded.seed_unit_scales(0.001, 1.0);
+    seeded.enable_strict_reals();
+    assert_eq!(seeded.length_unit_scale(), 0.001);
+    assert_eq!(seeded.refused_records(), 0);
+}

@@ -170,7 +170,7 @@ impl DocumentValue {
     pub fn as_array(&self) -> Option<&Vec<Self>> { if let Self::Array(a) = self { Some(a) } else { None } }
     pub fn get(&self, key: &str) -> Option<&Self> {
         if let Self::Object(entries) = self {
-            entries.iter().find(|(name, _)| name.as_str() == Some(key)).map(|(_, value)| value)
+            entries.iter().find(|(name, _)| name == key).map(|(_, value)| value)
         } else { None }
     }
 }

@@ -63,6 +63,9 @@ pub(crate) fn displaced<'a, R>(wholes: &[&'a EntityFingerprint<R>], pieces: &[&'
     }
     let mut sorted: Vec<_> = wholes.iter().filter_map(|&w| usable_volume(w.volume).map(|v| (w, v))).collect();
     sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+    // Per-whole geometry is cluster-independent: derive it once, not per cluster.
+    let shapes: Vec<_> = sorted.iter().map(|&(whole, _)| (sorted_extents(bbox(whole)),
+        containment_padding(bbox(whole), settings.padding_min, settings.padding_ratio))).collect();
     let mut matches_per_cluster = vec![];
     let mut clusters_per_whole = vec![0usize; sorted.len()];
     for cluster in &clusters {
@@ -72,10 +75,9 @@ pub(crate) fn displaced<'a, R>(wholes: &[&'a EntityFingerprint<R>], pieces: &[&'
         let start = sorted.partition_point(|(_, v)| *v < lo);
         for (i, &(whole, volume)) in sorted.iter().enumerate().skip(start) {
             if volume > hi { break; }
-            let extents = sorted_extents(bbox(whole));
+            let (extents, pad) = shapes[i];
             let congruent = (0..3).all(|a| (cluster.extents[a] - extents[a]).abs() <= settings.padding_min.max(settings.volume_tolerance * cluster.extents[a].max(extents[a])));
             if !congruent { continue; }
-            let pad = containment_padding(bbox(whole), settings.padding_min, settings.padding_ratio);
             if box_within(&cluster.bbox, bbox(whole), pad) { continue; }
             matches.push(i);
             clusters_per_whole[i] += 1;

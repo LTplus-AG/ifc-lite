@@ -142,7 +142,10 @@ pub(crate) fn plane_basis(n: Vec3) -> (Vec3, Vec3) {
 /// the Frobenius norm of the least-squares map from in-plane position to the
 /// in-plane tilt of the normal. A plane gives ~0 (noise only); a cylinder of
 /// radius r gives 1/r across its axis. Positions are regularised by a voxel's
-/// own variance, so a strip one voxel wide cannot divide by zero.
+/// own variance, so a strip one voxel wide cannot divide by zero; on a long
+/// strip far across, where that variance is below the rounding of the
+/// spread, by a share of the spread instead. A singular spread is refused
+/// as bent (infinite), never NaN (which would pass `max_bend`).
 pub(crate) fn bend(region: &Region, voxels: &VoxelSet, normals: &Normals) -> f64 {
     let (u, v) = plane_basis(region.normal);
     let mut samples = Vec::with_capacity(region.voxels.len());
@@ -179,10 +182,13 @@ pub(crate) fn bend(region: &Region, voxels: &VoxelSet, normals: &Normals) -> f64
             }
         }
     }
-    let regulariser = voxels.size * voxels.size / 12.;
+    let regulariser = (voxels.size * voxels.size / 12.).max(SPREAD_REGULARISER_SHARE * (cpp[0][0] + cpp[1][1]));
     cpp[0][0] += regulariser;
     cpp[1][1] += regulariser;
     let det = cpp[0][0] * cpp[1][1] - cpp[0][1] * cpp[1][0];
+    if !(det > 0.) {
+        return f64::INFINITY;
+    }
     let inverse = [[cpp[1][1] / det, -cpp[0][1] / det], [-cpp[1][0] / det, cpp[0][0] / det]];
     // Frobenius norm of ctp x inverse(cpp).
     let mut norm2 = 0.;
@@ -192,8 +198,12 @@ pub(crate) fn bend(region: &Region, voxels: &VoxelSet, normals: &Normals) -> f64
             norm2 += value * value;
         }
     }
-    norm2.sqrt()
+    if norm2.is_finite() { norm2.sqrt() } else { f64::INFINITY }
 }
+
+/// Far above f64 rounding (2.2e-16), far below any spread a voxel's
+/// variance does not already dominate.
+const SPREAD_REGULARISER_SHARE: f64 = 1e-9;
 
 #[cfg(test)]
 #[path = "refit_tests.rs"]

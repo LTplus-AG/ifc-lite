@@ -27,6 +27,18 @@ impl GeometryRouter {
         // members. A refusal leaves the product to the normal mesh walk.
         const MAX_BOUNDS_ENTRIES: usize = 64;
         const MAX_PROFILE_MEMBERS: usize = 128;
+        // Certify only what the mesh walk would build from the same items:
+        // a refused length unit meshes nothing (#7678), a registered or
+        // configured extrusion processor is not the built-in plan below, an
+        // alignment meshes its `Axis` before its body, and an open cut frame
+        // resolves placements relative to its root.
+        if self.length_unit_refused()
+            || self.processor_origin(&IfcType::IfcExtrudedAreaSolid) != Some(super::ProcessorOrigin::Builtin)
+            || product.ifc_type == IfcType::IfcAlignment
+            || self.in_cut_frame()
+        {
+            return None;
+        }
         let shape = decoder.decode_by_id(product_shape_id(product)?).ok()?;
         if shape.ifc_type != IfcType::IfcProductDefinitionShape {
             return None;

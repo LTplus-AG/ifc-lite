@@ -13,10 +13,12 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Renderer } from '@ifc-lite/renderer';
+import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { gaussianPly, gaussianTestRenderer, installInThreadGaussianWorker, setGaussianBuild } from '@/test/gaussian-loader-harness';
+import { ended, hungRenderer, movableClock } from '@/test/hung-renderer';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { retryWebGPU } from './useWebGPU.js';
@@ -49,18 +51,18 @@ afterEach(() => {
 });
 
 /** The capture loader on its own, recording every call that reaches the load UI. */
-function start(signal = new AbortController().signal) {
-  const codes: string[] = [];
+function start(signal = new AbortController().signal, onBegin = () => {}) {
+  const codes: string[] = [], messages: string[] = [];
   const calls = { settled: 0, begun: 0 };
   const started = performance.now();
-  const outcome = loadGaussianCapture({
+  const outcome = ended(loadGaussianCapture({
     file: capture(), admission: { kind: 'capture', format: 'gaussian-ply', count: 2, shDegree: 0 },
     target: { kind: 'primary' }, modelId: 'cold', signal, isCurrent: () => !signal.aborted,
-    begin: () => { calls.begun++; }, settleLoadUi: () => { calls.settled++; },
-    showLoadError: (_message, code) => { codes.push(code); },
+    begin: () => { calls.begun++; onBegin(); }, settleLoadUi: () => { calls.settled++; },
+    showLoadError: (message, code) => { codes.push(code); messages.push(message); },
     finalize: async () => { assert.fail('no capture may be published'); },
-  });
-  return { outcome, codes, calls, elapsed: () => performance.now() - started };
+  }));
+  return { outcome, codes, messages, calls, elapsed: () => performance.now() - started };
 }
 
 it('loads a capture whose renderer registers after the load starts', async () => {
@@ -128,4 +130,51 @@ it('ends a cancelled wait without a refusal', async () => {
   assert.ok(run.elapsed() < 5000, 'the wait ends with the load, not at its time limit');
   assert.deepEqual(run.codes, []);
   assert.deepEqual(run.calls, { settled: 0, begun: 0 });
+});
+
+it('refuses when a registered renderer never finishes starting', { timeout: 20_000 }, async (t) => {
+  const clock = movableClock(t);
+  setGlobalRendererRef({ current: hungRenderer(t) });
+  const run = start();
+  setTimeout(() => clock.advance(31_000), 50);
+  assert.equal(await run.outcome, 'failed');
+  assert.deepEqual(run.messages, [resolve('gaussianCapture.error.rendererNotStarted')]);
+  assert.deepEqual(run.codes, ['gaussian_renderer_initializing']);
+  assert.deepEqual(run.calls, { settled: 1, begun: 0 });
+});
+
+it('gives the mount and the start one shared time limit', { timeout: 20_000 }, async (t) => {
+  const clock = movableClock(t);
+  const renderer = hungRenderer(t);
+  const run = start();
+  const startedAt = clock.real();
+  // The viewport mounts with one second of the 30 s left.
+  setTimeout(() => { clock.advance(29_000); setGlobalRendererRef({ current: renderer }); }, 50);
+  assert.equal(await run.outcome, 'failed');
+  assert.ok(clock.real() - startedAt < 10_000, 'the start gets what is left, not a fresh limit');
+  assert.deepEqual(run.codes, ['gaussian_renderer_initializing']);
+});
+
+it('ends on cancel while a registered renderer is still starting', { timeout: 20_000 }, async (t) => {
+  setGlobalRendererRef({ current: hungRenderer(t) });
+  const abort = new AbortController();
+  const run = start(abort.signal);
+  setTimeout(() => abort.abort(), 50);
+  assert.equal(await run.outcome, 'cancelled');
+  assert.deepEqual(run.codes, []);
+  assert.deepEqual(run.calls, { settled: 0, begun: 0 });
+});
+
+it('goes on as soon as a starting renderer is ready', { timeout: 20_000 }, async () => {
+  setGpu({});
+  const { renderer } = gaussianTestRenderer();
+  let ready = false;
+  renderer.isReady = () => ready;
+  renderer.whenReady = () => new Promise(resolve => setTimeout(() => { ready = true; resolve(); }, 50));
+  setGlobalRendererRef({ current: renderer as Renderer });
+  const abort = new AbortController();
+  const run = start(abort.signal, () => abort.abort()); // passing every refusal is enough here
+  assert.equal(await run.outcome, 'cancelled');
+  assert.deepEqual(run.calls, { settled: 0, begun: 1 });
+  assert.deepEqual(run.codes, []);
 });

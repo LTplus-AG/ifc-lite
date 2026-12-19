@@ -51,7 +51,10 @@ impl PrismSegment {
 impl RetainedPrism {
     pub fn lower(&self) -> Result<SweepPayload, RetainedRefusal> {
         super::retained_frames::rigid(self.frame).map_err(RetainedRefusal::InvalidSource)?;
-        let d = nalgebra::Vector3::from(self.direction);
+        // Rescaled first: `[1e200, 0, 1e200]` is a valid 45° direction whose
+        // squared length overflows (`norm()` was `inf`, so it was refused).
+        let unit_scaled = crate::math::v3::unoverflowed(self.direction);
+        let d = nalgebra::Vector3::from(unit_scaled);
         let length = d.norm();
         if !length.is_finite() || length <= 0. || d.z <= 0. || !self.depth.is_finite()
             || self.depth <= 0. || self.depth > MAX_LOCAL_M
@@ -83,7 +86,7 @@ impl RetainedPrism {
             curves.push(items);
         }
         if !net_area.is_finite() || net_area <= tol::RETAINED_TWICE_AREA_EPS_M2 { return invalid("nonpositive prism region"); }
-        let direction = self.direction.map(|v| v / length);
+        let direction = unit_scaled.map(|v| v / length);
         let evaluation_bounds = EvaluationBounds::region(curves.iter().flatten().map(|c| (c.kind, c.values)), direction, self.depth);
         if evaluation_bounds.is_none() { return invalid("nonfinite prism bounds"); }
         let mut bytes = Vec::with_capacity(48 + curves.len() * 8 + count * 104);

@@ -12,6 +12,7 @@ import { ATTR, SPATIAL_TYPES } from './types.js';
 import { nodeName } from './names.js';
 import { collectIncomingEdgeNames, collectSiblingEdgeNames } from './traversal.js';
 import { localZ } from './placement.js';
+import { typeDefinitions } from './definitions.js';
 import { IfcTypeEnum, IfcTypeEnumFromString, findStoreyByElevation } from '@ifc-lite/data';
 import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
 
@@ -36,7 +37,9 @@ export function buildHierarchy(
   // Build spatial tree
   const incomingEdgeNames = collectIncomingEdgeNames(composed);
   const siblingEdgeNames = collectSiblingEdgeNames(composed);
-  const projectSpatial = buildSpatialNode(projectNode, pathToId, incomingEdgeNames, siblingEdgeNames);
+  // A type sits in no spatial container, even when the file lists its node under one.
+  const types = typeDefinitions(composed);
+  const projectSpatial = buildSpatialNode(projectNode, pathToId, incomingEdgeNames, siblingEdgeNames, types);
 
   // Build lookup maps
   const byStorey = new Map<number, number[]>();
@@ -143,6 +146,7 @@ function buildSpatialNode(
   pathToId: Map<string, number>,
   incomingEdgeNames: ReadonlyMap<string, string[]>,
   siblingEdgeNames: ReadonlyMap<string, ReadonlySet<string>>,
+  types: ReadonlyMap<string, string>,
 ): SpatialNode {
   const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
   const expressId = pathToId.get(node.path) ?? 0;
@@ -184,18 +188,19 @@ function buildSpatialNode(
 
   // Process children
   for (const [, child] of node.children) {
+    if (types.has(child.path)) continue;
     const childClass = child.attributes.get(ATTR.CLASS) as IfcClass | undefined;
 
     if (childClass && SPATIAL_TYPES.has(childClass.code)) {
       // Spatial child - recurse
-      spatialNode.children.push(buildSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames));
+      spatialNode.children.push(buildSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames, types));
     } else {
       if (ifcClass?.code === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childClass?.code)) {
         collectSpaceBoundaryElementIds(child, pathToId, elementIds);
         continue;
       }
 
-      collectElementIds(child, pathToId, elementIds, new Set());
+      collectElementIds(child, pathToId, elementIds, new Set(), types);
       if (ifcClass?.code === 'IfcSpace') {
         collectSpaceBoundaryElementIds(child, pathToId, elementIds);
       }
@@ -313,9 +318,10 @@ function collectElementIds(
   node: ComposedNode,
   pathToId: Map<string, number>,
   elementIds: Set<number>,
-  visited: Set<string>
+  visited: Set<string>,
+  types: ReadonlyMap<string, string>,
 ): void {
-  if (visited.has(node.path)) return;
+  if (visited.has(node.path) || types.has(node.path)) return;
   visited.add(node.path);
 
   const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
@@ -328,7 +334,7 @@ function collectElementIds(
   }
 
   for (const child of node.children.values()) {
-    collectElementIds(child, pathToId, elementIds, visited);
+    collectElementIds(child, pathToId, elementIds, visited, types);
   }
 }
 

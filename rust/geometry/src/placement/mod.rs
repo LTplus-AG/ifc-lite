@@ -237,6 +237,11 @@ fn sampled<T>(result: crate::Result<T>) -> PlacementResult<Option<T>> {
     }
 }
 
+/// [`crate::math::v3::unoverflowed`] for an nalgebra vector.
+fn unoverflowed(v: Vector3<f64>) -> Vector3<f64> {
+    Vector3::from(crate::math::v3::unoverflowed([v.x, v.y, v.z]))
+}
+
 /// Orthonormalize a placement's raw axes + location into a column-major 4×4
 /// transform (columns = world-space local X, Y, Z, then translation).
 ///
@@ -256,10 +261,13 @@ pub(crate) fn build_axis2_matrix(
     // normalize() emit NaN (0/0) and poison the whole placement matrix. A zero
     // Axis falls back to +Z; a zero RefDirection routes into the
     // parallel-axis fallback below.
-    let z_axis_final = z_axis
+    // Finite ratios from about 1e154 up overflow `|v|`, and `v / inf` is the
+    // zero vector that passes the length check: rescale those first (ordinary
+    // directions pass through bit for bit).
+    let z_axis_final = unoverflowed(z_axis)
         .try_normalize(tol::AXIS_MIN_LEN)
         .unwrap_or_else(|| Vector3::new(0.0, 0.0, 1.0));
-    let x_axis_normalized = x_axis
+    let x_axis_normalized = unoverflowed(x_axis)
         .try_normalize(tol::AXIS_MIN_LEN)
         .unwrap_or_else(|| Vector3::new(1.0, 0.0, 0.0));
 

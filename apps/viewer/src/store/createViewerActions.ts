@@ -208,6 +208,7 @@ export const createViewerActions: StateCreator<ViewerState, [], [], ViewerAction
     // region instead of flipping side-panel flags it doesn't own (#1208).
     if (isBottomPanel(panel)) {
       set({ ...bottomPanelFlags(panel), rightPanelCollapsed: false });
+      if (panel === 'script') get().requestScriptView();
       if (!alreadyDocked) trackPanelOpened(panel, surface);
       return;
     }

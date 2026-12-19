@@ -5,6 +5,7 @@ import { retainedCatalogueShape } from './retained-catalogue-shape';
 import { agentBridgeMessageParameters } from './agent-bridge-catalogue-shape';
 import { a2uiMessageParameters } from './a2ui-catalogue-shape';
 import { renderPanelMessageParameters } from './render-panel-catalogue-shape';
+import { paramDefinitionMessageParameters } from './param-definition-catalogue-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
@@ -353,6 +354,9 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
   }
   if (Object.hasOwn(registryCatalogueShape, key)) {
     return registryCatalogueShape[key as keyof typeof registryCatalogueShape];
+  }
+  if (key.startsWith('paramDefinition.')) {
+    return paramDefinitionMessageParameters(key.slice('paramDefinition.'.length));
   }
   if (key.startsWith('flowReview.')) {
     const tail = key.slice('flowReview.'.length);

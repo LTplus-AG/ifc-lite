@@ -537,3 +537,57 @@ fn the_decoder_caches_the_first_project_in_file_order() {
     assert_eq!(decoder.project_id(), Some(9));
     assert_eq!(crate::EntityDecoder::new("DATA;\n").project_id(), None);
 }
+
+/// The length scale cache was mode-blind: a lossless read cached `+inf` for an
+/// overflowing declared factor, and a decoder switched to strict afterwards
+/// (the wasm mesh pre-pass does so in place) kept serving that `+inf` instead
+/// of the strict answer, 1.0 with the refusal counted. A seeded scale is a
+/// caller input and survives the switch (#14048).
+#[test]
+fn length_unit_scale_cached_losslessly_is_re_resolved_after_switching_to_strict() {
+    let content = "DATA;\n#1=IFCPROJECT('guid',$,'Test',$,$,$,$,$,#3);\n#3=IFCUNITASSIGNMENT((#5));\n\
+         #5=IFCCONVERSIONBASEDUNIT(#7,.LENGTHUNIT.,'SURVEY_LINK',#8);\n\
+         #7=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+         #8=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),#9);\n#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\nENDSEC;\n";
+    let mut decoder = EntityDecoder::new(content);
+    assert_eq!(decoder.length_unit_scale(), f64::INFINITY);
+    assert_eq!(decoder.plane_angle_to_radians(), 1.0);
+    assert_eq!(decoder.cached_unit_scales(), Some((f64::INFINITY, 1.0)));
+    decoder.enable_strict_reals();
+    assert_eq!(decoder.cached_unit_scales(), None, "a lossless scale does not answer for a strict decoder");
+    assert_eq!(decoder.length_unit_scale(), 1.0);
+    assert_eq!(decoder.refused_records(), 1);
+
+    let mut seeded = EntityDecoder::new(content);
+    seeded.seed_unit_scales(0.001, 1.0);
+    seeded.enable_strict_reals();
+    assert_eq!(seeded.length_unit_scale(), 0.001);
+    assert_eq!(seeded.refused_records(), 0);
+}
+
+/// The plane-angle half of the cached unit pair was mode-blind too (#14048):
+/// a lossless read resolved a conversion-based angle unit whose record holds
+/// an unrepresentable REAL (`Name = 1.E400`) to its degree factor, and a
+/// decoder switched to strict kept serving it, where a strict read refuses
+/// the record and answers the radian default.
+#[test]
+fn plane_angle_cached_losslessly_is_re_resolved_after_switching_to_strict() {
+    let content = "DATA;\n#1=IFCPROJECT('guid',$,'Test',$,$,$,$,$,#3);\n#3=IFCUNITASSIGNMENT((#5));\n\
+         #5=IFCCONVERSIONBASEDUNIT(#7,.PLANEANGLEUNIT.,1.E400,#8);\n\
+         #7=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n\
+         #8=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#9);\n\
+         #9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\nENDSEC;\n";
+    let mut decoder = EntityDecoder::new(content);
+    assert_eq!(decoder.length_unit_scale(), 1.0);
+    let lossless = decoder.plane_angle_to_radians();
+    assert!((lossless - 0.017_453_292_519_943_3).abs() < 1e-12, "lossless reads the degree factor: {lossless}");
+    assert_eq!(decoder.cached_unit_scales(), Some((1.0, lossless)));
+    decoder.enable_strict_reals();
+    assert_eq!(decoder.cached_unit_scales(), None, "a lossless angle does not answer for a strict decoder");
+    assert_eq!(decoder.plane_angle_to_radians(), 1.0);
+    assert_eq!(decoder.length_unit_scale(), 1.0);
+    assert_eq!(decoder.cached_unit_scales(), Some((1.0, 1.0)));
+    // A fresh strict decoder agrees.
+    let mut strict = EntityDecoder::new(content).with_strict_reals();
+    assert_eq!((strict.length_unit_scale(), strict.plane_angle_to_radians()), (1.0, 1.0));
+}

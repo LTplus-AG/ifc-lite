@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { clearStudy, current, display, patch, prepare, studyParticipants } from './session.js';
+import { clearStudy, current, display, fail, patch, prepare, studyParticipants } from './session.js';
 
 test('#13856 unfiltered studies record every participating model name', () => {
   const { models } = fixtureModels(
@@ -30,6 +30,7 @@ for (const input of ['weather', 'snapshot', 'study']) test(`#13856 changing ${in
   }, [], [], '', 'No receivers');
   assert.ok(current().busy);
   if (input === 'study') {
+    patch({ error: 'A save failed.' }); // #14190: news about something else
     display({
       version: 1, name: 'Saved', created: '2026-01-01T00:00:00.000Z', fingerprint: 'saved',
       options: { year: 2025, month: 6, minutes: 10, step: 1,
@@ -40,7 +41,7 @@ for (const input of ['weather', 'snapshot', 'study']) test(`#13856 changing ${in
     assert.equal(current().busy, false);
     await pending;
     assert.equal(current().study?.name, 'Saved');
-    assert.equal(current().error, '');
+    assert.equal(current().error, 'A save failed.');
     return;
   }
   if (input === 'snapshot') patch({ snapshot: { ...current().snapshot!, hash: 'new' } });
@@ -52,4 +53,13 @@ for (const input of ['weather', 'snapshot', 'study']) test(`#13856 changing ${in
   await pending;
   assert.ok(current().error);
   assert.notEqual(current().error, 'No receivers');
+});
+
+test('#14190 a failure without a reason is still shown', t => {
+  t.after(clearStudy);
+  for (const reason of [new Error(''), '']) {
+    patch({ error: '' });
+    fail(reason);
+    assert.notEqual(current().error, '');
+  }
 });

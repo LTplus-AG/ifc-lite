@@ -45,7 +45,7 @@ pub(super) fn intersect(l0: Line, l1: Line, near: [f64; 2]) -> [f64; 2] {
     [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
 }
 
-fn project(p: [f64; 2], l: Line) -> [f64; 2] {
+pub(super) fn project(p: [f64; 2], l: Line) -> [f64; 2] {
     let t = (p[0] - l.point[0]) * l.dir[0] + (p[1] - l.point[1]) * l.dir[1];
     [l.point[0] + t * l.dir[0], l.point[1] + t * l.dir[1]]
 }
@@ -202,7 +202,7 @@ fn tls_fit(pts: &[[f64; 2]], min_points: usize) -> Option<Fit> {
     rms.is_finite().then_some(Fit { line, rms })
 }
 
-fn line_distance(p: [f64; 2], l: Line) -> f64 {
+pub(super) fn line_distance(p: [f64; 2], l: Line) -> f64 {
     ((p[0] - l.point[0]) * l.dir[1] - (p[1] - l.point[1]) * l.dir[0]).abs()
 }
 

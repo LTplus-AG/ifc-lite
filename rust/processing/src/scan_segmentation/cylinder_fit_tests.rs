@@ -72,3 +72,92 @@ fn issue_6870_arc_coverage_measures_the_widest_gap() {
     let split = arc_degrees(&cylinder, ring(0., 30.).chain(ring(180., 210.)));
     assert!((200. ..=220.).contains(&split), "{split}");
 }
+
+/// Voxels of a whole vertical r 0.3 m, 2 m surface about the z axis, with
+/// radial normals, and the default parameters.
+fn column() -> (VoxelSet, Normals, crate::scan_segmentation::options::Params) {
+    use crate::scan_segmentation::voxel::VoxelGrid;
+    let params = crate::scan_segmentation::ScanSegmentationOptions::default().validate().unwrap();
+    let mut grid = VoxelGrid::new(&params);
+    let points: Vec<f32> = (0..189)
+        .flat_map(|i| {
+            let a = i as f64 / 189. * std::f64::consts::TAU;
+            (0..200).flat_map(move |k| [0.3 * a.cos(), 0.3 * a.sin(), k as f64 * 0.01].map(|v| v as f32))
+        })
+        .collect();
+    grid.add(&points).unwrap();
+    let voxels = grid.finish();
+    let normal = voxels.means.iter().map(|m| unit([m[0], m[1], 0.]).unwrap()).collect();
+    let curvature = vec![0.; voxels.len()];
+    (voxels, Normals { normal, curvature }, params)
+}
+
+#[test]
+fn issue_14048_ransac_judges_voxels_without_a_normal_on_distance_alone() {
+    // Plane borders without a normal (zero vector, infinite curvature) reach
+    // ring groups and pools; RANSAC scored every one a miss, as if it pointed
+    // 90 degrees off radial, while `refine` counts it.
+    let (voxels, mut normals, params) = column();
+    for k in (0..voxels.len()).step_by(2) {
+        normals.normal[k] = [0.; 3];
+        normals.curvature[k] = f64::INFINITY;
+    }
+    let members: Vec<u32> = (0..voxels.len() as u32).collect();
+    let c = params.cylinders.as_ref().unwrap();
+    let (cylinder, share) = ransac(&members, &voxels, &normals, c, 2. * voxels.size, params.distance).expect("candidate");
+    assert!((cylinder.radius - 0.3).abs() < 0.02, "{}", cylinder.radius);
+    assert!(share > 0.9, "share {share}");
+}
+
+#[test]
+fn issue_14048_a_seed_that_does_not_refit_leaves_the_group_to_ransac() {
+    use crate::scan_segmentation::cylinder::detect_seeded;
+    use crate::scan_segmentation::ScanSegmentationStats;
+    // A ring centre 5 m off the surface: the seed fits no voxel. The search
+    // stopped there, never drawing a candidate from the group itself.
+    let (voxels, normals, params) = column();
+    let members: Vec<u32> = (0..voxels.len() as u32).collect();
+    let seed = Cylinder { point: [5., 0., 0.], axis: [0., 0., 1.], radius: 0.3 };
+    let planar = vec![false; voxels.len()];
+    let mut stats = ScanSegmentationStats::default();
+    let found = detect_seeded(&voxels, &normals, &planar, &params, vec![(members, seed)], &mut stats);
+    assert_eq!(found.len(), 1, "{stats:?}");
+    assert!((found[0].out.radius - 0.3).abs() < 0.02, "{}", found[0].out.radius);
+    assert!(stats.cylinder_refits_failed >= 1, "the seed's refit failure is still counted");
+}
+
+#[test]
+fn issue_14048_a_seed_under_the_inlier_share_leaves_the_group_to_ransac() {
+    use crate::scan_segmentation::cylinder::detect_seeded;
+    use crate::scan_segmentation::voxel::VoxelGrid;
+    use crate::scan_segmentation::ScanSegmentationStats;
+    // A group holding a short r 0.3 m column at x = 0 and a tall one at
+    // x = 3, seeded with the short one's axis. The seed refits, but to under
+    // `min_fraction` of the group, and the search stopped there instead of
+    // drawing a candidate from the group itself.
+    let params = crate::scan_segmentation::ScanSegmentationOptions::default().validate().unwrap();
+    let mut grid = VoxelGrid::new(&params);
+    let ring = |cx: f64, layers: usize| {
+        (0..189).flat_map(move |i| {
+            let a = i as f64 / 189. * std::f64::consts::TAU;
+            (0..layers).flat_map(move |k| [cx + 0.3 * a.cos(), 0.3 * a.sin(), k as f64 * 0.01].map(|v| v as f32))
+        })
+    };
+    let points: Vec<f32> = ring(0., 50).chain(ring(3., 200)).collect();
+    grid.add(&points).unwrap();
+    let voxels = grid.finish();
+    let centre = |m: &[f64; 3]| if m[0] > 1.5 { 3. } else { 0. };
+    let normal = voxels.means.iter().map(|m| unit([m[0] - centre(m), m[1], 0.]).unwrap()).collect();
+    let normals = Normals { normal, curvature: vec![0.; voxels.len()] };
+    let members: Vec<u32> = (0..voxels.len() as u32).collect();
+    let short = members.iter().filter(|&&i| voxels.means[i as usize][0] < 1.5).count();
+    let c = params.cylinders.as_ref().unwrap();
+    assert!((short as f64) < c.min_fraction * members.len() as f64, "premise: the seed's column is under the share");
+    let seed = Cylinder { point: [0., 0., 0.], axis: [0., 0., 1.], radius: 0.3 };
+    let planar = vec![false; voxels.len()];
+    let mut stats = ScanSegmentationStats::default();
+    let found = detect_seeded(&voxels, &normals, &planar, &params, vec![(members, seed)], &mut stats);
+    assert!(stats.cylinder_candidates_below_share >= 1, "the seed's share failure is still counted: {stats:?}");
+    let tall = found.iter().find(|f| (f.out.axis_start[0] - 3.).abs() < 0.05);
+    assert!(tall.is_some_and(|f| (f.out.radius - 0.3).abs() < 0.02), "RANSAC finds the tall column: {stats:?}");
+}

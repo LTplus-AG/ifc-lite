@@ -8925,3 +8925,7 @@ one wall range per building, and both index the same vertex array. Context admis
 and conservative upload allowances, not worker RSS or derived renderer caches.
 End-to-end base/branch IFC worker-pool measurement and fixed-device context limits
 remain release gates; native decode timing is not a substitute.
+
+## EXPRESS string width counting (#14268)
+
+The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.

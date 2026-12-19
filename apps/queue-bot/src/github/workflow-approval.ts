@@ -5,7 +5,7 @@
 import { commandVerb, extractGrokRun } from '../core/commands.js';
 import { matchesAny } from '../core/glob.js';
 import { approvalMatters, WORKFLOW_PATHS } from '../core/readiness.js';
-import type { Millis, PrState, QueuePolicy } from '../core/world.js';
+import type { Command, Millis, PrState, QueuePolicy } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { hasIdInRanges, type IdRange } from './comment-cursor.js';
 import type { CommentWindow, WriteAccess } from './comment-read.js';
@@ -217,6 +217,53 @@ export async function resolveWorkflowApproval(
   }
   bind(winner);
   return false;
+}
+
+interface RefActivity {
+  ref: string;
+  after: string;
+  activity_type: string;
+  timestamp: string;
+}
+
+/**
+ * A PR can first enter the queue after its approval (#14273). A check suite alone
+ * can't date a branch update. Ask GitHub for the latest movement of this exact
+ * ref, including force pushes and deletion. Never backdate the cursor for other
+ * commands or re-evaluate an already consumed comment.
+ */
+export async function bindFirstWorkflowApprovals(
+  client: GitHubClient, api: string, policy: QueuePolicy, raws: readonly RawPr[],
+  prs: readonly PrState[], commands: readonly Command[], prior: Readonly<Record<string, unknown>> | undefined,
+): Promise<void> {
+  let remaining = MAX_WORKFLOW_COMPARES_PER_TICK;
+  for (const [i, pr] of prs.entries()) {
+    const approval = pr.workflowApproval;
+    if (!approval || approval.atHeadSha || pr.approvalUnread || pr.readIncomplete || prior?.[pr.number] ||
+        pr.headRepoIsFork || !pr.headRef || !approvalMatters(pr, policy)) continue;
+    const cmd = commands.find(c => c.target === pr.number && c.commentId === approval.commentId);
+    if (!cmd?.authorCanWrite || cmd.grokRun !== null || commandVerb(cmd.body) !== 'approve-workflows' ||
+        !headAtComment(raws[i], cmd.createdAt, 0)) continue;
+    if (!remaining || client.remainingBudget <= QUEUE_ACTION_REQUEST_RESERVE) return;
+    remaining--;
+    const ref = `refs/heads/${pr.headRef}`;
+    try {
+      const { data } = await client.get<RefActivity[]>(`${api}/activity`, {
+        query: { ref, direction: 'desc', per_page: 1 }, cache: false, retry: false,
+      });
+      const latest = Array.isArray(data) && data.length === 1 ? data[0] : null;
+      if (latest?.ref !== ref || latest.after !== pr.headSha ||
+          !['push', 'force_push', 'branch_creation'].includes(latest.activity_type) ||
+          typeof latest.timestamp !== 'string') continue;
+      // Timestamps are second-granularity. A tie cannot prove ordering.
+      const moved = Date.parse(latest.timestamp);
+      if (!Number.isFinite(moved) || Math.floor(moved / 1000) >= Math.floor(cmd.createdAt / 1000)) continue;
+      cmd.prHeadSha = pr.headSha;
+      approval.atHeadSha = pr.headSha;
+    } catch (error) {
+      console.warn(`queue-bot: could not verify branch activity for #${pr.number}: ${String(error)}`);
+    }
+  }
 }
 
 /** Keep the original approved SHA while the same maintainer comment is visible. */

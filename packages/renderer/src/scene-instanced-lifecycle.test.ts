@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
-import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAG_SELECTED, INSTANCE_FLAGS_OFFSET } from './instanced-render.js';
+import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAG_SELECTED, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { Scene } from './scene.js';
 import type { TexturedMesh } from './textured-drawable.js';
 import type { Mesh } from './types.js';
@@ -196,7 +196,7 @@ describe('Scene instanced lifecycle and flat clear helpers', () => {
     scene.setInstancedSelection(new Set([101]));
     scene.setInstancedColorOverrides(new Map([[101, [1, 0, 0, 0.5]]]));
     const writesBeforeLateShard = fake.writes;
-    scene.addInstancedShard(fake.device, makeShard([{ entityId: 101, x: 4 }]), 0);
+    scene.addInstancedShard(fake.device, makeShard([{ entityId: 102, x: 2 }, { entityId: 101, x: 4 }]), 0);
 
     assert.ok(fake.writes > writesBeforeLateShard);
     const templates101 = scene.getInstancedTemplatesOf(101, 0);
@@ -204,20 +204,19 @@ describe('Scene instanced lifecycle and flat clear helpers', () => {
     assert.equal(scene.getInstancedTemplatesOf(101, 1).length, 0);
 
     const instanceView = new DataView((templates101[0].instanceBuffer as unknown as FakeBuffer).getMappedRange());
-    assert.equal(instanceView.getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_SELECTED, INSTANCE_FLAG_SELECTED);
-    assert.deepEqual([
-      instanceView.getFloat32(INSTANCE_COLOR_OFFSET, true),
-      instanceView.getFloat32(INSTANCE_COLOR_OFFSET + 4, true),
-      instanceView.getFloat32(INSTANCE_COLOR_OFFSET + 8, true),
-      instanceView.getFloat32(INSTANCE_COLOR_OFFSET + 12, true),
-    ], [1, 0, 0, 0.5]);
+    const colorAt = (offset: number) => [0, 4, 8, 12].map((lane) =>
+      instanceView.getFloat32(offset + INSTANCE_COLOR_OFFSET + lane, true));
+    assert.equal(instanceView.getUint32(INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_SELECTED, 0);
+    assert.deepEqual(colorAt(0), [0.5, 0.5, 0.5, 1]);
+    assert.equal(instanceView.getUint32(INSTANCE_STRIDE_BYTES + INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_SELECTED, INSTANCE_FLAG_SELECTED);
+    assert.deepEqual(colorAt(INSTANCE_STRIDE_BYTES), [1, 0, 0, 0.5]);
 
     const pieces = scene.getInstancedMeshDataPieces(101);
     assert.equal(pieces?.length, 1);
     assert.equal(scene.getInstancedMeshDataPieces(101, new Set([0])), undefined);
 
     const snapsVisible = Array.from(scene.snapOccurrences()).filter(Boolean);
-    assert.equal(snapsVisible.length, 2);
+    assert.equal(snapsVisible.length, 3);
     assert.ok(snapsVisible.some((s) => s?.expressId === 101));
 
     scene.setInstancedVisible(false);
@@ -328,13 +327,14 @@ describe('Scene instanced lifecycle and flat clear helpers', () => {
     scene.clearFlatGeometry();
     assert.notEqual(scene.meshDataBucket, oldBucketMap);
     assert.equal(scene.meshDataBucket.size, 0);
-    scene.removeInstancedTemplatesForModel(0);
-
-    assert.ok(scene.calls.includes('bumpPickGeometryRevision'));
-    assert.ok(scene.calls.includes('refreshLiveInstancedTemplates'));
     assert.ok(scene.calls.includes('writeInstanceFlags:301'));
     assert.ok(scene.calls.includes('releaseTexturedMeshTexture'));
     assert.ok(scene.calls.includes('dropAllPartialCaches'));
+
+    scene.calls.length = 0;
+    scene.removeInstancedTemplatesForModel(0);
+    assert.ok(scene.calls.includes('bumpPickGeometryRevision'));
+    assert.ok(scene.calls.includes('refreshLiveInstancedTemplates'));
   });
 
   it('invokes requestRenderAfterInstanceRecovery with the Scene instance as this when deferred pool engagement settles', async () => {

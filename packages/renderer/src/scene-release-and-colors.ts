@@ -16,7 +16,6 @@ export interface SceneReleaseAndColorsBridge {
   setStreamingFragmentIndexBudget(scene: Scene, value: number): void;
   freeCodec(scene: Scene): void;
   setCodecDevice(scene: Scene, device: GPUDevice): void;
-  resolveActiveBucket(scene: Scene, baseColorKey: string, meshData: MeshData): string;
   markBucketDirty(scene: Scene, key: string): void;
   sharedFrame(scene: Scene, modelIndex: number, meshes: readonly MeshData[]): [number, number, number] | undefined;
 }
@@ -192,7 +191,7 @@ export function updateMeshColorsInScene(
 
       if (oldBaseKey !== newBaseKey) {
         // Route into the correct (possibly new) bucket for the target color
-        const newBucketKey = bridge.resolveActiveBucket(scene, newBaseKey, meshData);
+        const newBucketKey = scene.resolveActiveBucket(newBaseKey, meshData);
 
         affectedOldKeys.add(oldBucketKey);
         affectedNewKeys.add(newBucketKey);

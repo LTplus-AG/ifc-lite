@@ -17,6 +17,8 @@
 use ifc_lite_processing::process_geometry;
 
 const FIXTURE: &str = "tests/fixtures/issue_3641_voiding_trap.ifc";
+/// The `IfcSlab` the three `IfcVoidingFeature`s cut.
+const HOST: u32 = 72209;
 
 fn fixture_path() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE)
@@ -39,7 +41,33 @@ fn three_void_sequential_chain_does_not_panic_or_corrupt_native() {
         result.stats.total_csg_failures
     );
 
+    // The bounds check below is vacuous over zero meshes or zero indices: a
+    // pipeline that dropped the voided host would pass it. The host (#72209,
+    // the slab all three voids cut) must come back as indexed triangles.
+    let host_triangles: usize = result
+        .meshes
+        .iter()
+        .filter(|m| m.express_id == HOST)
+        .map(|m| m.indices.len() / 3)
+        .sum();
+    assert!(
+        host_triangles > 0,
+        "the voided host #{HOST} must mesh to indexed triangles, got {} meshes: {:?}",
+        result.meshes.len(),
+        result
+            .meshes
+            .iter()
+            .map(|m| (m.express_id, m.indices.len()))
+            .collect::<Vec<_>>()
+    );
+
     for m in &result.meshes {
+        assert_eq!(
+            m.indices.len() % 3,
+            0,
+            "mesh #{}: index count is not whole triangles",
+            m.express_id
+        );
         let vertex_count = m.positions.len() / 3;
         for (i, &idx) in m.indices.iter().enumerate() {
             assert!(

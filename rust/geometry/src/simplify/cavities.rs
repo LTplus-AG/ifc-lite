@@ -137,14 +137,21 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
 
 /// A small component inside the outer bounds still needs a parity vote at
 /// its centre and at each distinct surface extreme.
+/// Non-finite measurements keep the component: an all-NaN shell has an
+/// inverted `[+inf, -inf]` box that passes any containment comparison, and a
+/// NaN area fails every `>` test.
 fn enclosure_samples(comp: &Shell, outer_comp: &Shell, aabb_pad: f64) -> Option<Vec<[f64; 3]>> {
     let inside_aabb = (0..3).all(|k| {
-        comp.min[k] >= outer_comp.min[k] - aabb_pad && comp.max[k] <= outer_comp.max[k] + aabb_pad
+        comp.min[k].is_finite()
+            && comp.max[k].is_finite()
+            && comp.min[k] <= comp.max[k]
+            && comp.min[k] >= outer_comp.min[k] - aabb_pad
+            && comp.max[k] <= outer_comp.max[k] + aabb_pad
     });
     if !inside_aabb {
         return None;
     }
-    if comp.area > AREA_RATIO_MAX * outer_comp.area {
+    if !(comp.area.is_finite() && comp.area <= AREA_RATIO_MAX * outer_comp.area) {
         return None;
     }
     let center = [
@@ -194,5 +201,23 @@ mod tests {
         assert_eq!(stats.triangles_dropped, 24);
         assert_eq!(mesh.indices, expected);
         assert_eq!(mesh.positions, positions);
+    }
+
+    fn shell(min: [f64; 3], max: [f64; 3], area: f64) -> Shell {
+        Shell { area, min, max, extremes: [[0.0; 3]; 6] }
+    }
+
+    /// An all-NaN component leaves its shell at the `Shell::new` box
+    /// `[+inf, -inf]` with NaN area; a partly NaN one keeps a finite box but
+    /// a NaN area. Neither may become a drop candidate.
+    #[test]
+    fn non_finite_shells_are_never_enclosure_candidates() {
+        let outer = shell([-5.0; 3], [5.0; 3], 600.0);
+        let finite = shell([1.0; 3], [2.0; 3], 6.0);
+        assert!(enclosure_samples(&finite, &outer, 0.0).is_some(), "control: a small inner box is a candidate");
+        let all_nan = shell([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], f64::NAN);
+        assert!(enclosure_samples(&all_nan, &outer, 0.0).is_none());
+        let nan_area = shell([1.0; 3], [2.0; 3], f64::NAN);
+        assert!(enclosure_samples(&nan_area, &outer, 0.0).is_none());
     }
 }

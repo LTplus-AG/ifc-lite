@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/viewport/useViewportLighting.ts
++++ b/apps/viewer/src/components/viewer/viewport/useViewportLighting.ts
+@@ -126,7 +126,7 @@ export function useViewportLighting({
+     if (!isInitialized) return;
+     const scene = rendererRef.current?.getScene();
+     if (!scene) return;
+-    void instancedPassDrawn({ hasTypeGeometry, typeViewMode });
++    scene.setInstancedVisible(instancedPassDrawn({ hasTypeGeometry, typeViewMode }));
+     rendererRef.current?.requestRender();
+     // Depend on isInitialized so the instanced-visibility state is applied once
+     // the renderer is ready, even if the view-mode inputs never change after the

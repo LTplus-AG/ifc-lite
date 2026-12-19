@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/void_index/aggregates.rs b/rust/geometry/src/void_index/aggregates.rs
+--- a/rust/geometry/src/void_index/aggregates.rs
++++ b/rust/geometry/src/void_index/aggregates.rs
+@@ -150,5 +150,5 @@
+         // for presence without resolving a potentially malformed reference.
+         let represented = e
+-            .attr(slot::IfcProduct::OBJECT_PLACEMENT.index())
++            .attr(slot::IfcProduct::REPRESENTATION.index())
+             .is_some_and(|attr| !attr.is_null());
+         Some((e.ifc_type.clone(), represented))

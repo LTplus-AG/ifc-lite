@@ -59,6 +59,10 @@ fn publish_object_frame_bounds(
     mesh.local_bounds = Some(bounds);
 }
 
+fn is_finite3(point: (f64, f64, f64)) -> bool {
+    point.0.is_finite() && point.1.is_finite() && point.2.is_finite()
+}
+
 /// The f64 rebase a raw-coordinate item is meshed in, chosen by
 /// [`GeometryRouter::raw_item_rebase`].
 #[derive(Clone, Copy, Debug)]
@@ -121,21 +125,33 @@ impl GeometryRouter {
         if !self.has_rtc_offset() {
             return None;
         }
+        // A non-finite offset or probe has no rebase: subtracting it would
+        // write NaN or infinity into every vertex. `f64::max` drops a NaN, so
+        // the magnitude test below cannot be relied on to refuse one.
+        if !is_finite3(offset_meters) {
+            return None;
+        }
         let scale = self.unit_scale();
         let local_frame = self.local_frame_enabled();
-        let referenced_centre = if local_frame && is_raw_face_set(&item.ifc_type) {
+        // The own-anchor rule probes the referenced centre wherever it may
+        // apply, so a mapped source decides alike with the local frame on or
+        // off: an unreferenced first vertex says nothing about the mesh.
+        let anchored_rule = local_frame || own_anchor;
+        let referenced_centre = if anchored_rule && is_raw_face_set(&item.ifc_type) {
             Some(self.representation_item_anchor_meters(item, decoder)?)
         } else {
             None
         };
         let point = referenced_centre
-            .or_else(|| self.representation_item_first_vertex_meters(item, decoder))?;
+            .or_else(|| self.representation_item_first_vertex_meters(item, decoder))
+            .filter(|point| is_finite3(*point))?;
         let shifted = (point.0 - offset_meters.0, point.1 - offset_meters.1, point.2 - offset_meters.2);
         let rtc_benefits = rtc_rebase_benefits(point, shifted);
         // An item the model RTC already brings near keeps that rebase.
-        if (local_frame || own_anchor) && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
+        if anchored_rule && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
             if let Some(anchor) = referenced_centre
                 .or_else(|| self.representation_item_anchor_meters(item, decoder))
+                .filter(|anchor| is_finite3(*anchor))
             {
                 let anchor = (anchor.0.round(), anchor.1.round(), anchor.2.round());
                 return Some(RawRebase {

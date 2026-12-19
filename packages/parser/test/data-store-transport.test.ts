@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { parseIfcx } from '@ifc-lite/ifcx';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { IfcTypeEnum, spatialLookups, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
-import { IfcParser } from '../src/index.js';
+import { buildIfcxDataStore, IfcParser } from '../src/index.js';
 import {
   collectTransferables,
   fromTransport,
@@ -74,6 +76,33 @@ describe('parseColumnar on SharedArrayBuffer source', () => {
 });
 
 describe('data-store-transport', () => {
+  it('moves the measure types of property rows with the other columns (ifcx-param#34)', async () => {
+    const definition = JSON.stringify({ id: 'example.org/air/valve', version: '1.0.0', inputs: { length: { type: 'length' } } });
+    const digest = `sha256-${createHash('sha256').update(definition).digest('hex')}`;
+    const cls = (code: string) => ({ 'bsi::ifc::class': { code, uri: 'https://example.org' } });
+    const bytes = new TextEncoder().encode(JSON.stringify({
+      header: { id: 't', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '2026-12-19T00:00:00Z' },
+      imports: [], schemas: {}, data: [
+        { path: 'project', attributes: cls('IfcProject'), children: { Valve: 'valve' } },
+        { path: 'doc', attributes: { 'ifcxparam::definition': definition } },
+        { path: 'valve', attributes: { ...cls('IfcValve'), 'ifcxparam::ref': { definition: 'example.org/air/valve@1.0.0', digest },
+          'ifcxparam::value::org.example::air.valve::length': 2 } },
+      ],
+    })).buffer as ArrayBuffer;
+    const parsed = await parseIfcx(bytes);
+    const { properties } = buildIfcxDataStore(parsed, bytes);
+    const source = await new IfcParser().parseColumnar(new TextEncoder().encode(
+      "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0xScRe4drECQ4DMSqUjd6d',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n",
+    ).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const { payload } = toTransport({ ...source, properties, strings: parsed.strings });
+    expect(payload.properties.dataType).toBeInstanceOf(Uint32Array);
+    expect(collectTransferables(payload)).toContain(payload.properties.dataType!.buffer);
+    const sets = fromTransport(payload, source.source).properties.getForEntity(parsed.pathToId.get('valve')!);
+    expect(sets.flatMap((set) => set.properties.map((p) => [set.name, p.name, p.value, p.dataType]))).toEqual([
+      ['IfcxParam_Values', 'length', 2, 'IFCLENGTHMEASURE'],
+    ]);
+  });
+
   it('toTransport / fromTransport round-trips a small fixture losslessly', async () => {
     const buffer = readFixture('IfcOpenHouse_IFC4.ifc') ?? readFixture('duplex.ifc');
     if (!buffer) {

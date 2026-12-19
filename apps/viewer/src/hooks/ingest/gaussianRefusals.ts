@@ -30,7 +30,8 @@ export function captureRefusal(reason: CaptureRefusalReason): CaptureRefusal {
     case 'disabled': return { message: resolve('gaussianCapture.error.disabled'), code: 'gaussian_disabled' };
     case 'webgpu': return { message: resolve('gaussianCapture.error.webgpu'), code: 'gaussian_webgpu_unavailable' };
     case 'renderer': return {
-      message: resolve(reason.state === 'lost' ? 'gaussianCapture.error.deviceLost' : 'gaussianCapture.error.rendererUnavailable'),
+      message: resolve(reason.state === 'lost' ? 'gaussianCapture.error.deviceLost'
+        : reason.state === 'initializing' ? 'gaussianCapture.error.rendererNotStarted' : 'gaussianCapture.error.rendererUnavailable'),
       code: `gaussian_renderer_${reason.state}`,
     };
     case 'scene': return {

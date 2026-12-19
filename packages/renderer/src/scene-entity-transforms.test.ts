@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import { BATCH_CONSTANTS } from './constants.js';
 import { INSTANCE_FLAGS_OFFSET, INSTANCE_FLAG_HIDDEN, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { RenderPipeline } from './pipeline.js';
 import { Scene } from './scene.js';
@@ -69,7 +70,7 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     const storedShared = scene.meshDataMap.get(12)![0]!;
     const bucket = scene.meshDataBucket.get(storedDedicated)!;
     const bytesBefore = bucket.vertexBytes;
-    const expectedDrop = storedDedicated.positions.byteLength + storedDedicated.normals.byteLength;
+    const expectedDrop = 3 * BATCH_CONSTANTS.BYTES_PER_VERTEX;
 
     const destroyed: string[] = [];
     const tagBuf = (tag: string) => ({ destroy() { destroyed.push(tag); } }) as unknown as GPUBuffer;
@@ -98,6 +99,22 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     assert.equal(bucket.meshData.includes(storedShared), true);
     assert.equal(scene.removeMeshesForEntities([11, 999]), 1);
     assert.equal(scene.meshDataMap.has(11), false);
+  });
+
+  it('reuses a full bucket after replacing one triangle at the split threshold (#14141)', () => {
+    const { device, pipeline } = makeMockDevice();
+    const scene = new Scene();
+    scene.cachedMaxBufferSize = 6 * BATCH_CONSTANTS.BYTES_PER_VERTEX;
+    const triangle = (id: number) => makeMesh(id, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    scene.appendToBatches([triangle(1), triangle(2)], device, pipeline);
+    const bucket = scene.meshDataBucket.get(scene.meshDataMap.get(1)![0]!)!;
+    assert.equal(bucket.vertexBytes, scene.cachedMaxBufferSize);
+
+    assert.equal(scene.removeMeshesForEntity(1), true);
+    scene.appendToBatches([triangle(3)], device, pipeline);
+    assert.equal(scene.buckets.size, 1);
+    assert.equal(scene.meshDataBucket.get(scene.meshDataMap.get(3)![0]!), bucket);
+    assert.equal(bucket.vertexBytes, scene.cachedMaxBufferSize);
   });
 
   it('tombstones GPU-instanced entities on removeMeshesForEntity, records tombstonedTemplates, and releases selectedCount', () => {
@@ -156,6 +173,8 @@ describe('Scene entity removal and transform extraction (#13378)', () => {
     const beforeBounds = scene.getEntityBoundingBox(41)!;
     assert.equal(scene.translateMeshesForEntity(41, [5, -2, 3]), true);
     assert.deepEqual([gpuView.getFloat32(48, true), gpuView.getFloat32(52, true), gpuView.getFloat32(56, true)], [tx0 + 5, ty0 - 2, tz0 + 3]);
+    const cpuView = new DataView(scene.instancedTemplateCpu[0]!.instanceData);
+    assert.deepEqual([cpuView.getFloat32(48, true), cpuView.getFloat32(52, true), cpuView.getFloat32(56, true)], [tx0 + 5, ty0 - 2, tz0 + 3]);
     const afterBounds = scene.getEntityBoundingBox(41)!;
     assert.deepEqual([afterBounds.min.x, afterBounds.min.y, afterBounds.max.z], [beforeBounds.min.x + 5, beforeBounds.min.y - 2, beforeBounds.max.z + 3]);
     assert.equal(gpuView.getFloat32(INSTANCE_STRIDE_BYTES + 48, true), 10);

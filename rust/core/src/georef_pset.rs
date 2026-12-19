@@ -167,8 +167,6 @@ impl GeoRefExtractor {
                     ("Eastings", &mut georef.eastings),
                     ("Northings", &mut georef.northings),
                     ("OrthogonalHeight", &mut georef.orthogonal_height),
-                    ("XAxisAbscissa", &mut georef.x_axis_abscissa),
-                    ("XAxisOrdinate", &mut georef.x_axis_ordinate),
                     ("Scale", &mut georef.scale),
                     ("FactorX", &mut georef.factor_x),
                     ("FactorY", &mut georef.factor_y),
@@ -177,6 +175,13 @@ impl GeoRefExtractor {
                     if let Some(v) = real(name) {
                         *field = v;
                     }
+                }
+                // A direction only as a pair, as on the IfcMapConversion path
+                // and in the TS twin (`computeTransformMatrix`): one component
+                // alone is no rotation, never a turn against a defaulted other
+                // (#14048).
+                if let (Some(xa), Some(xo)) = (real("XAxisAbscissa"), real("XAxisOrdinate")) {
+                    (georef.x_axis_abscissa, georef.x_axis_ordinate) = (xa, xo);
                 }
                 true
             };

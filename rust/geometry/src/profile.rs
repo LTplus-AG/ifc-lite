@@ -19,6 +19,19 @@ pub struct Profile2D {
     pub holes: Vec<Vec<Point2<f64>>>,
 }
 
+/// `(a + b) / 2`, bit for bit, unless that sum overflows; then the halves are
+/// added instead, so a profile at extreme finite coordinates centres on its
+/// real midpoint rather than on infinity.
+#[inline]
+fn midpoint(a: f64, b: f64) -> f64 {
+    let mid = (a + b) / 2.0;
+    if mid.is_finite() {
+        mid
+    } else {
+        a * 0.5 + b * 0.5
+    }
+}
+
 impl Profile2D {
     /// Create a new profile
     pub fn new(outer: Vec<Point2<f64>>) -> Self {
@@ -48,8 +61,8 @@ impl Profile2D {
             return;
         }
         let [min_x, min_y, max_x, max_y] = crate::math::v2::bbox(self.outer.iter().map(|p| [p.x, p.y]));
-        let cx = (min_x + max_x) / 2.0;
-        let cy = (min_y + max_y) / 2.0;
+        let cx = midpoint(min_x, max_x);
+        let cy = midpoint(min_y, max_y);
         if cx == 0.0 && cy == 0.0 {
             return;
         }

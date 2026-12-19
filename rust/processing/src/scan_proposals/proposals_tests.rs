@@ -427,7 +427,7 @@ fn issue_7772_x4_unit_divides_by_the_length() {
 /// of levels closer than `levelSnapMetres`): snapping each end on its own
 /// put the floor above the ceiling and proposed negative heights (-0.2 m).
 #[test]
-fn snapping_never_inverts_a_column_or_wall() {
+fn issue_14048_snapping_never_inverts_a_column_or_wall() {
     let room = report(
         vec![
             horizontal([0., 0.], [10., 10.], 0.25, true, true),
@@ -452,18 +452,19 @@ fn snapping_never_inverts_a_column_or_wall() {
 }
 
 #[test]
-fn malformed_detections_are_refused_not_proposed_with_nan() {
+fn issue_14048_malformed_detections_are_refused_not_proposed_with_nan() {
     let propose = |planes: Vec<ScanPlane>, cylinders: Vec<ScanCylinder>| propose_scan_elements(&report(planes, cylinders), &ScanProposalOptions::default());
     let face = || wall_face([0., 0.], [0., 4.], (0., 2.5), [1., 0.], false);
     let post = || cylinder([1., 1., 0.], [1., 1., 2.5], 0.2);
     assert!(propose(vec![face()], vec![post()]).is_ok());
-    let planes: [fn(&mut ScanPlane); 5] = [
+    let planes: [fn(&mut ScanPlane); 6] = [
         // A zero normal classified as vertical and divided 0 / 0 in `walls`.
         |p| p.normal = [0.; 3],
         |p| p.area_square_metres = f64::NAN,
         |p| p.area_square_metres = -1.,
         |p| p.centroid[0] = f64::INFINITY,
         |p| p.rms_metres = f64::NAN,
+        |p| p.rms_metres = -0.001,
     ];
     for (k, spoil) in planes.iter().enumerate() {
         let mut bad = face();
@@ -471,10 +472,12 @@ fn malformed_detections_are_refused_not_proposed_with_nan() {
         let err = propose(vec![bad], vec![]).expect_err(&format!("plane case {k}"));
         assert!(err.contains("plane 0"), "{err}");
     }
-    let cylinders: [fn(&mut ScanCylinder); 5] = [
+    let cylinders: [fn(&mut ScanCylinder); 7] = [
         // NaN.min(1.) is 1: a NaN arc scored full coverage.
         |c| c.arc_degrees = f64::NAN,
         |c| c.arc_degrees = 400.,
+        |c| c.arc_degrees = -1.,
+        |c| c.rms_metres = -0.001,
         // A zero-length axis became a zero-length pipe.
         |c| c.axis_end = c.axis_start,
         |c| c.radius = 0.,
@@ -489,7 +492,7 @@ fn malformed_detections_are_refused_not_proposed_with_nan() {
 }
 
 #[test]
-fn transform_scale_is_bounded_and_overflow_is_refused() {
+fn issue_14048_transform_scale_is_bounded_and_overflow_is_refused() {
     let room = room(false);
     // diag(1e102, 1e102, 1e102, 1) is a valid similarity whose s^2 areas
     // overflow to infinity.
@@ -523,7 +526,7 @@ fn model_face(corners: [[f64; 3]; 4], area: f64, centroid: [f64; 3]) -> Face {
 }
 
 #[test]
-fn an_outline_without_area_contains_only_points_near_its_edges() {
+fn issue_14048_an_outline_without_area_contains_only_points_near_its_edges() {
     // Every edge of a point-sized outline was skipped as degenerate, so it
     // contained the whole plane and captured snaps a kilometre away.
     let point = model_face([[0., 0., 0.1]; 4], 0., [0., 0., 0.1]);
@@ -543,7 +546,7 @@ fn an_outline_without_area_contains_only_points_near_its_edges() {
 }
 
 #[test]
-fn the_interior_point_survives_nan_or_overflowing_areas() {
+fn issue_14048_the_interior_point_survives_nan_or_overflowing_areas() {
     let at = |area: f64| model_face([[0.; 3]; 4], area, [2., 3., 4.]);
     for faces in [vec![at(f64::NAN), at(1.)], vec![at(f64::MAX), at(f64::MAX)], vec![at(0.)]] {
         let c = area_weighted_centroid(&faces);
@@ -553,7 +556,7 @@ fn the_interior_point_survives_nan_or_overflowing_areas() {
 }
 
 #[test]
-fn nan_fit_statistics_score_zero_confidence_not_null() {
+fn issue_14048_nan_fit_statistics_score_zero_confidence_not_null() {
     assert_eq!(score::confidence(ProposalBasis::Cylinder, f64::NAN, 1.), 0.);
     assert_eq!(score::confidence(ProposalBasis::PairedFaces, 0.003, f64::NAN), 0.);
     assert!(score::confidence(ProposalBasis::Cylinder, 0.003, 1.) > 0.);
@@ -562,7 +565,7 @@ fn nan_fit_statistics_score_zero_confidence_not_null() {
 }
 
 #[test]
-fn pooled_inlier_points_saturate_instead_of_overflowing() {
+fn issue_14048_pooled_inlier_points_saturate_instead_of_overflowing() {
     let mut face = model_face([[0.; 3]; 4], 1., [0.; 3]);
     face.inlier_points = u64::MAX;
     let (_, fit) = score::face_fit(&[&face, &face]);
@@ -570,7 +573,7 @@ fn pooled_inlier_points_saturate_instead_of_overflowing() {
 }
 
 #[test]
-fn a_wall_pair_measures_the_same_whichever_face_comes_first() {
+fn issue_14048_a_wall_pair_measures_the_same_whichever_face_comes_first() {
     // One face 4 degrees off the other: each face's own normal gave a 0.20 m
     // or a 0.48 m wall depending on the order of the planes.
     let a = wall_face([0., -5.], [0., 5.], (0., 3.), [1., 0.], false);

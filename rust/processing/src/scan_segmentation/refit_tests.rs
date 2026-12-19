@@ -62,7 +62,7 @@ fn issue_6870_bend_separates_a_column_strip_from_a_plane() {
 }
 
 #[test]
-fn bend_of_a_long_strip_far_across_is_finite_not_nan() {
+fn issue_14048_bend_of_a_long_strip_far_across_is_finite_not_nan() {
     // Three 5 mm voxels on a diagonal 1.4 km long: the position spread
     // (1.7e11 m^2) rounds a voxel's variance (2e-6) away, the spread matrix
     // is singular and `bend` was NaN, which `NaN > max_bend` accepted.

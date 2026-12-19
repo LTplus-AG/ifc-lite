@@ -52,8 +52,15 @@ pub(crate) fn similar_radius(x: &Cylinder, y: &Cylinder) -> bool {
 }
 
 fn relation(a: &Found, b: &Found, max_gap: f64, radius_tolerance: f64) -> Relation {
-    let middle = |f: &Found| -> Vec3 { std::array::from_fn(|k| (f.out.axis_start[k] + f.out.axis_end[k]) / 2.) };
-    let (x, y) = (&anchored(&a.cylinder, middle(a)), &anchored(&b.cylinder, middle(b)));
+    // Each axis line anchored at the middle of its extent (see `anchored`),
+    // read wholly from the report: `out` is shifted by `origin` and
+    // `cylinder` is not, so mixing the two put lines metres apart (#14048).
+    let line = |f: &Found| Cylinder {
+        point: std::array::from_fn(|k| (f.out.axis_start[k] + f.out.axis_end[k]) / 2.),
+        axis: f.out.axis_direction,
+        radius: f.cylinder.radius,
+    };
+    let (x, y) = (&line(a), &line(b));
     if !coaxial(x, y) {
         return Relation::Unrelated;
     }

@@ -69,7 +69,7 @@ fn issue_6870_neighbours_visit_the_occupied_ring_in_fixed_order() {
 }
 
 #[test]
-fn a_box_with_nan_or_far_corners_visits_every_voxel() {
+fn issue_14048_a_box_with_nan_or_far_corners_visits_every_voxel() {
     // 64 voxels, more than the 27 keys of a one-point box.
     let mut g = grid(1., 1_000);
     let points: Vec<f32> = (0..64).flat_map(|i| [i % 4, i / 4 % 4, i / 16].map(|k| k as f32 + 0.5)).collect();
@@ -94,7 +94,7 @@ fn a_box_with_nan_or_far_corners_visits_every_voxel() {
 }
 
 #[test]
-fn a_budget_error_part_way_through_a_chunk_keeps_the_point_counts_whole() {
+fn issue_14048_a_budget_error_part_way_through_a_chunk_keeps_the_point_counts_whole() {
     // 909 m apart: no doubling of a 5 mm voxel (16 at most, 328 m) merges two.
     let mut g = grid(0.005, 1_000);
     let points: Vec<f32> = (0..1_100).flat_map(|i| [(-5e5 + i as f64 * 909.) as f32, 0., 0.]).collect();
@@ -104,7 +104,7 @@ fn a_budget_error_part_way_through_a_chunk_keeps_the_point_counts_whole() {
 }
 
 #[test]
-fn an_untrusted_normal_ring_count_is_refused_without_overflowing() {
+fn issue_14048_an_untrusted_normal_ring_count_is_refused_without_overflowing() {
     // (2 * 813 + 1)^3 overflows u32: it was computed before the range check.
     for rings in [3, 813, u32::MAX / 2] {
         let options = ScanSegmentationOptions { normal_neighbor_rings: rings, ..Default::default() };

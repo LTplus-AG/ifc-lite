@@ -242,3 +242,7 @@ fn reach(region: &Region, voxels: &VoxelSet) -> f64 {
     });
     farthest.fold(0_f64, f64::max).sqrt() + voxels.size
 }
+
+#[cfg(test)]
+#[path = "columns_tests.rs"]
+mod tests;

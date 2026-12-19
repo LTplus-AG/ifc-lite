@@ -61,51 +61,19 @@ pub(super) fn unmodelled_reason(product:u32,decoder:&mut EntityDecoder)->Option<
     let mut reason="unsupported node, malformed source, cycle or chain work cap".to_string();
     chain_with_reason(product,decoder,&mut reason).is_none().then_some(reason)
 }
-fn body_items(product:u32,decoder:&mut EntityDecoder)->Option<Vec<u32>> {
-    let product=decoder.decode_by_id(product).ok()?;
-    let shape=decoder.decode_by_id(product.get_ref(slot::IfcProduct::REPRESENTATION.index())?).ok()?;
-    let mut items=Vec::new();
-    for reference in shape.get(slot::IfcProductRepresentation::REPRESENTATIONS.index())?.as_list()? {
-        let representation=decoder.decode_by_id(reference.as_entity_ref()?).ok()?;
-        if representation.get_string(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER.index()).is_some_and(|s|s.eq_ignore_ascii_case("Body")) {
-            for item in representation.get(slot::IfcRepresentation::ITEMS.index())?.as_list()? {items.push(item.as_entity_ref()?);}
-        }
-    }
-    Some(items)
-}
-/// The items detection walks: every `Body` representation's, or, without one, every shape
-/// representation's, as production admits an unnamed or legacy body when no `Body` exists.
-/// Only a product with no representation at all has nothing to walk; an unreadable product,
-/// shape or representation is an error, never an empty body.
-fn detection_items(product:u32,decoder:&mut EntityDecoder)->Result<Vec<u32>,String> {
-    let unreadable=|what:&str|format!("product #{product}: {what} unavailable");
-    let entity=decoder.decode_by_id(product).map_err(|_|unreadable("product"))?;
-    // A type's slot 6 is its RepresentationMaps, not a product shape: its maps are the type
-    // oracle's (`type_maps`), and this body walk has nothing of its own to detect there.
+/// The product's body items, as production selects them: context-aware (a 2D `Body` is no
+/// body), with unnamed or legacy shapes admitted only beside no primary `Body`, and the
+/// auxiliary `Clearance`/`Box`/`Reference` shapes never. `$` or `*` is no body; any other
+/// malformed slot, shape or representation is an error, never an empty body. A type's slot 6
+/// is its RepresentationMaps: those are the type oracle's (`type_maps`), not this walk's.
+fn body_items(product:u32,decoder:&mut EntityDecoder)->Result<Vec<u32>,String> {
+    let entity=decoder.decode_by_id(product).map_err(|_|format!("product #{product}: product unavailable"))?;
     if entity.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {return Ok(Vec::new());}
-    if !entity.ifc_type.is_subtype_of(IfcType::IfcProduct) {return Err(unreadable("product"));}
-    // Only `$` or `*` is an absent representation; any other non-reference is malformed.
-    let shape=match entity.get(slot::IfcProduct::REPRESENTATION.index()) {
-        Some(ifc_lite_core::AttributeValue::Null|ifc_lite_core::AttributeValue::Derived)=>return Ok(Vec::new()),
-        Some(ifc_lite_core::AttributeValue::EntityRef(id))=>*id,
-        _=>return Err(unreadable("product representation")),
-    };
-    let shape=decoder.decode_by_id(shape).map_err(|_|unreadable("product shape"))?;
-    let list=shape.get(slot::IfcProductRepresentation::REPRESENTATIONS.index()).and_then(|v|v.as_list()).ok_or_else(||unreadable("representation list"))?;
-    let (mut body,mut other,mut has_body)=(Vec::new(),Vec::new(),false);
-    for reference in list {
-        let id=reference.as_entity_ref().ok_or_else(||unreadable("representation reference"))?;
-        let representation=decoder.decode_by_id(id).map_err(|_|unreadable("representation"))?;
-        let items=representation.get(slot::IfcRepresentation::ITEMS.index()).and_then(|v|v.as_list()).ok_or_else(||unreadable("representation items"))?;
-        let items=items.iter().map(|item|item.as_entity_ref().ok_or_else(||unreadable("representation item"))).collect::<Result<Vec<_>,_>>()?;
-        let is_body=representation.get_string(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER.index()).is_some_and(|s|s.trim().eq_ignore_ascii_case("Body"));
-        has_body|=is_body;
-        if is_body {body.extend(items);} else {other.extend(items);}
-    }
-    Ok(if has_body {body} else {other})
+    if !entity.ifc_type.is_subtype_of(IfcType::IfcProduct) {return Err(format!("product #{product}: not a product"));}
+    super::affine_classify::selected_items(decoder,product)
 }
 fn chain_with_reason(product:u32,decoder:&mut EntityDecoder,reason:&mut String)->Option<Chain> {
-    let items=body_items(product,decoder)?;
+    let items=match body_items(product,decoder) {Ok(items)=>items,Err(error)=>{*reason=error;return None;}};
     if items.len()!=1{*reason=format!("multi-item body: {} items",items.len());return None;}
     let mut frame=IDENTITY;
     let mut cursor=items[0];let mut visited=HashSet::new();let mut clips=Vec::new();let mut solids=Vec::new();
@@ -259,7 +227,7 @@ fn m6_7955_reflected_boundary_pullback_and_partition_sides() {
 /// Detection is independent of the single-host Difference-chain oracle.
 /// Unknown/malformed paths and exhausted map depth fail closed as well.
 pub(super) fn contains_bounded(product:u32,decoder:&mut EntityDecoder)->Result<bool,String> {
-    let items=detection_items(product,decoder)?;
+    let items=body_items(product,decoder)?;
     let mut pending=items.into_iter().map(|id|(id,0u32)).collect::<Vec<_>>();
     let mut visited=HashSet::new();
     while let Some((id,depth))=pending.pop() {

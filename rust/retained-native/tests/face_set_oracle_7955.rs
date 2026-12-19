@@ -311,3 +311,124 @@ fn issue_7955_a_duplicated_sliver_is_not_a_dropped_triangle() {
     let (positions, indices, _) = fanned(&sliver, &[(0, 3)]);
     assert_eq!(dropped_triangle_edges(&sliver, &positions, &indices), Some(3));
 }
+
+/// A closed polygonal face set from 1-based rows of corners.
+fn polygonal(points: &[[f64; 3]], rows: &[&[usize]]) -> face_sets::AuthoredFaceSet {
+    let points: Vec<String> = points.iter().map(|p| format!("({:?},{:?},{:?})", p[0], p[1], p[2])).collect();
+    let faces: Vec<String> = rows.iter().enumerate().map(|(i, row)| {
+        format!("#{}=IFCINDEXEDPOLYGONALFACE(({}));", 40 + i, row.iter().map(usize::to_string).collect::<Vec<_>>().join(","))
+    }).collect();
+    let refs: Vec<String> = (0..rows.len()).map(|i| format!("#{}", 40 + i)).collect();
+    let text = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X3'));ENDSEC;DATA;\n#30=IFCCARTESIANPOINTLIST3D(({}));\n{}\n\
+#33=IFCPOLYGONALFACESET(#30,.T.,({}),$);\nENDSEC;END-ISO-10303-21;", points.join(","), faces.join("\n"), refs.join(","));
+    let mut decoder = EntityDecoder::new(text.as_bytes());
+    let item = decoder.decode_by_id(33).unwrap();
+    face_sets::authored(&item, &mut decoder, 1.).unwrap()
+}
+/// Appends one triangle through the given authored corners.
+fn push_triangle(positions: &mut Vec<f64>, indices: &mut Vec<u32>, corners: [[f64; 3]; 3]) {
+    for p in corners { indices.push((positions.len() / 3) as u32); positions.extend_from_slice(&p); }
+}
+
+/// A sliver over a row's internal diagonals, published on top of a full triangulation, uses
+/// those diagonals three times: more than any triangulation of the row allows, so it is no
+/// dropped triangle, although its three edges are open, even-degree and on one row.
+#[test]
+fn issue_7955_an_extra_internal_sliver_is_not_a_dropped_triangle() {
+    // A pyramid on a 7-corner base whose corners 1..5 are collinear to 1e-9 m.
+    let d = 1e-9;
+    let points = [[0., 0., 0.], [1., -d, 0.], [2., -d, 0.], [3., -d, 0.], [4., 0., 0.], [4., 2., 0.], [0., 2., 0.], [2., 1., 1.]];
+    let pyramid = polygonal(&points, &[&[1, 7, 6, 5, 4, 3, 2], &[1, 2, 8], &[2, 3, 8], &[3, 4, 8], &[4, 5, 8], &[5, 6, 8], &[6, 7, 8], &[7, 1, 8]]);
+    assert_eq!(pyramid.open_edges, 0, "the authored rows close");
+    let (positions, indices, _) = fanned(&pyramid, &[]);
+    assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), None, "the full fan closes");
+    // The base fan's last triangle, 1-3-2, dropped: a sliver, named edge by edge.
+    let (positions, indices, _) = fanned(&pyramid, &[(0, 5)]);
+    assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), Some(3));
+    // The internal sliver 1-3-5 published on top of the full fan, either way round.
+    let [p1, p3, p5] = [points[0], points[2], points[4]];
+    for corners in [[p1, p3, p5], [p1, p5, p3]] {
+        let (mut positions, mut indices, _) = fanned(&pyramid, &[]);
+        push_triangle(&mut positions, &mut indices, corners);
+        assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), None, "{corners:?}");
+    }
+    // A triangle with one corner three times: an edge from a corner to itself is no row's.
+    let tetrahedron = unit_tetrahedron(&[[1, 3, 2], [1, 2, 4], [2, 3, 4], [3, 1, 4]]);
+    let (positions, mut indices, _) = published_without(&tetrahedron, &[]);
+    indices.extend([0, 0, 0]);
+    assert_eq!(dropped_triangle_edges(&tetrahedron, &positions, &indices), None);
+}
+
+fn unit_tetrahedron(rows: &[[usize; 3]]) -> face_sets::AuthoredFaceSet {
+    let text = set(&[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]], rows, ".T.");
+    let mut decoder = EntityDecoder::new(text.as_bytes());
+    let item = decoder.decode_by_id(33).unwrap();
+    face_sets::authored(&item, &mut decoder, 1.).unwrap()
+}
+
+/// A missing partner and an extra one are different defects: the collinear tetrahedron with its
+/// first two sides merged into one polygon, its zero-area row dropped and two copies of that
+/// row's triangle published under row 0, uses each exposed edge three times. Nothing a dropped
+/// row leaves explains that.
+#[test]
+fn issue_7955_zero_area_rows_do_not_explain_extra_triangles() {
+    let points = [[0., 0., 0.], [1., 0., 0.], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.]];
+    let merged = polygonal(&points, &[&[1, 2, 3, 5], &[1, 5, 4], &[3, 4, 5], &[1, 4, 3], &[1, 3, 2]]);
+    assert_eq!(merged.open_edges, 0, "the authored rows close");
+    assert_eq!(merged.rows[4].area_m2, Some(0.));
+    // The fan of the merged row covers 1-2-3 once; the zero-area row 1-3-2 is dropped.
+    let (positions, indices, keys) = fanned(&merged, &[(4, 1)]);
+    assert_eq!(explained_open_edges(&merged, &positions, &indices, &keys), Some(3));
+    // Two more copies of 1-2-3, keyed to the merged row.
+    let (mut positions, mut indices, mut keys) = fanned(&merged, &[(4, 1)]);
+    for _ in 0..2 {
+        push_triangle(&mut positions, &mut indices, [points[0], points[1], points[2]]);
+        keys.push(Some(0));
+    }
+    assert_eq!(explained_open_edges(&merged, &positions, &indices, &keys), None);
+}
+
+/// Closure is directed: a row wound against its neighbours leaves every one of its edges run
+/// twice one way, and an empty triangle stream is no closed shell.
+#[test]
+fn issue_7955_open_edges_are_directed_and_need_triangles() {
+    use ifc_lite_retained_native::oracle::face_set_zero_rows::mesh_open_edges;
+    let tetrahedron = unit_tetrahedron(&[[1, 3, 2], [1, 2, 4], [2, 3, 4], [3, 1, 4]]);
+    let (positions, indices, keys) = published_without(&tetrahedron, &[]);
+    assert_eq!(mesh_open_edges(&positions, &indices).map(|open| open.len()), Some(0));
+    // The base published the other way round: its three edges are open.
+    let mut reversed = indices.clone();
+    reversed.swap(1, 2);
+    assert_eq!(mesh_open_edges(&positions, &reversed).map(|open| open.len()), Some(3));
+    assert_eq!(explained_open_edges(&tetrahedron, &positions, &reversed, &keys), None);
+    assert_eq!(dropped_triangle_edges(&tetrahedron, &positions, &reversed), None, "a reversed row is not a dropped one");
+    // A source authored with its base reversed is not explained by its own rows either.
+    let inconsistent = unit_tetrahedron(&[[1, 2, 3], [1, 2, 4], [2, 3, 4], [3, 1, 4]]);
+    let (positions, indices, keys) = published_without(&inconsistent, &[]);
+    assert_eq!(mesh_open_edges(&positions, &indices).map(|open| open.len()), Some(3));
+    assert_eq!(explained_open_edges(&inconsistent, &positions, &indices, &keys), None);
+    // No triangles at all.
+    assert_eq!(mesh_open_edges(&[], &[]), None);
+    assert_eq!(mesh_open_edges(&positions, &[]), None);
+    assert_eq!(explained_open_edges(&tetrahedron, &positions, &[], &[]), None);
+}
+
+/// A closed mesh is held to its row keys too: a key past the rows, or a missing one, is refused
+/// before the open-edge count can answer.
+#[test]
+fn issue_7955_a_closed_mesh_still_needs_row_keys_it_can_place() {
+    let set = collinear_row_tetrahedron();
+    let (positions, indices, mut keys) = published_without(&set, &[]);
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), Some(0));
+    keys[0] = Some(9999);
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), None);
+    keys[0] = None;
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), None);
+    keys.pop();
+    keys[0] = Some(0);
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), None);
+    // An open mesh with one key replaced (not added) past the rows.
+    let (positions, indices, mut keys) = published_without(&set, &[5]);
+    keys[1] = Some(9999);
+    assert_eq!(explained_open_edges(&set, &positions, &indices, &keys), None);
+}

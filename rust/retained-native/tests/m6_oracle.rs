@@ -118,17 +118,41 @@ fn m6_detection_fails_closed_on_unreadable_or_unnamed_bodies() {
     assert!(base.contains(product) && base.contains(body),"fixture lost #171/#173");
     let dangling=base.replace(product,&product.replace("#9,#172,","#9,#9172,"));
     assert!(bounded::applies(dangling.as_bytes(),173),"an unreadable shape must not read as a plain body");
-    assert!(bounded::unmodelled_reason(dangling.as_bytes(),173).is_some_and(|r|r.contains("shape unavailable")));
+    assert!(bounded::unmodelled_reason(dangling.as_bytes(),173).is_some_and(|r|r.contains("shape of #173 unavailable")));
     let unnamed=base.replace(body,&body.replace("'Body'","$"));
     assert!(bounded::applies(unnamed.as_bytes(),173),"an unnamed body still carries its bounded halfspace");
     // A representation slot holding a non-reference is malformed, not absent.
     let untyped=base.replace(product,&product.replace("#9,#172,","#9,9172,"));
     assert!(bounded::applies(untyped.as_bytes(),173),"an integer in the representation slot is not `$`");
-    assert!(bounded::unmodelled_reason(untyped.as_bytes(),173).is_some_and(|r|r.contains("product representation unavailable")));
+    assert!(bounded::unmodelled_reason(untyped.as_bytes(),173).is_some_and(|r|r.contains("shape of #173 unavailable")));
     // A type's slot 6 holds its RepresentationMaps list: that is no malformed product shape.
     let types=include_bytes!("../../../tests/fixtures/synthetic-retained/f-m11a-appearance.ifc");
     assert!(!bounded::applies(types,236),"#236 is an IfcBuildingElementProxyType");
     // A product with no representation at all has nothing to check.
     let bare=base.replace(product,&product.replace("#9,#172,","#9,$,"));
     assert!(!bounded::applies(bare.as_bytes(),173));
+}
+
+/// Detection and the chain read the body production selects, context-aware: a `Clearance`
+/// shape is never the body, and a `Body` in a 2D context does not hide the 3D unnamed one.
+#[test]
+fn m6_bounded_body_follows_the_context_aware_selection() {
+    let base=include_str!("../../../tests/fixtures/synthetic-retained/f-e-mapped-booleans.ifc");
+    let body="#171=IFCSHAPEREPRESENTATION(#4,'Body','MappedRepresentation',(#170));";
+    let shape="#172=IFCPRODUCTDEFINITIONSHAPE($,$,(#171));";
+    let end="ENDSEC;\nEND-ISO";
+    assert!(base.contains(body) && base.contains(shape) && base.contains(end),"fixture lost #171/#172");
+    // The clipped map is a Clearance shape; production meshes the unnamed plain extrusion.
+    let clearance=base.replace(body,&body.replace("'Body'","'Clearance'"))
+        .replace(shape,"#172=IFCPRODUCTDEFINITIONSHAPE($,$,(#171,#9171));")
+        .replace(end,"#9171=IFCSHAPEREPRESENTATION(#4,$,'SweptSolid',(#21));\nENDSEC;\nEND-ISO");
+    assert!(!bounded::applies(clearance.as_bytes(),173),"a Clearance shape is no body");
+    // The clipped map is unnamed; the only `Body` lies in a 2D plan context, which is no body.
+    let plan=base.replace(body,&body.replace("'Body'","$"))
+        .replace(shape,"#172=IFCPRODUCTDEFINITIONSHAPE($,$,(#171,#9173));")
+        .replace(end,"#9172=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-7,#2,$);\n#9173=IFCSHAPEREPRESENTATION(#9172,'Body','SweptSolid',(#21));\nENDSEC;\nEND-ISO");
+    assert!(bounded::applies(plan.as_bytes(),173),"the 3D unnamed shape is the body");
+    let sources=ifc_lite_processing::extract_analytic_quantity_sources(plan.as_bytes(),None);
+    let e=bounded::expected(plan.as_bytes(),&sources,173).expect("the chain reads the selected body");
+    assert!((e.section_volume.unwrap()-3.).abs()<1e-12,"{:?}",e.section_volume);
 }

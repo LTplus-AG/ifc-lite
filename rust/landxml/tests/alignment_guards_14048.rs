@@ -316,7 +316,7 @@ fn issue_14048_staback_at_the_tolerance_edge_uses_lookup_arithmetic() {
     assert_eq!(
         alignment
             .station_at_distance(0.001042511726318196)
-            .expect_err("staBack the inverse lookup cannot find")
+            .expect_err("reject a staBack outside the inverse lookup tolerance")
             .code,
         "LXMLA227"
     );

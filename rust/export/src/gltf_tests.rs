@@ -3286,3 +3286,170 @@ fn origins_beyond_f32_range_are_refused() {
     // The same spread at f32-representable magnitude still exports.
     triangles_glb(&colors, &[-1.0e30, 0., 0., 1.0e30, 0., 0.]).expect("in range");
 }
+
+// ── Finite documents and the 4 GiB buffer limit on every path (#14048, after #14098) ──
+
+/// Two triangle elements, the second placed `dx` metres along X. `shared`
+/// gives both one `IfcProductDefinitionShape` (an instanced occurrence pair);
+/// otherwise each has its own, non-identical, shape. The triangles lie in the
+/// YZ plane: at a 1e39 spread an f64 X coordinate keeps nothing below about
+/// 1e23, so an X extent would collapse and the triangle be dropped as degenerate.
+fn far_apart_fixture(dx: &str, shared: bool) -> String {
+    let second_shape = if shared { "#60" } else { "#70" };
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\n\
+FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0project00000000000001',$,'P',$,$,$,$,(#20),#30);\n\
+#30=IFCUNITASSIGNMENT((#31));\n\
+#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);\n\
+#21=IFCAXIS2PLACEMENT3D(#22,$,$);\n\
+#22=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#40=IFCLOCALPLACEMENT($,#21);\n\
+#43=IFCLOCALPLACEMENT($,#44);\n\
+#44=IFCAXIS2PLACEMENT3D(#45,$,$);\n\
+#45=IFCCARTESIANPOINT(({dx},0.,0.));\n\
+#50=IFCBUILDINGELEMENTPROXY('0elem00000000000000001',$,'A',$,$,#40,#60,$,$);\n\
+#51=IFCBUILDINGELEMENTPROXY('0elem00000000000000002',$,'B',$,$,#43,{second_shape},$,$);\n\
+#60=IFCPRODUCTDEFINITIONSHAPE($,$,(#61));\n\
+#61=IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#62));\n\
+#62=IFCTRIANGULATEDFACESET(#63,$,$,((1,2,3)),$);\n\
+#63=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,1.,0.),(0.,0.,1.)));\n\
+#70=IFCPRODUCTDEFINITIONSHAPE($,$,(#71));\n\
+#71=IFCSHAPEREPRESENTATION(#20,'Body','Tessellation',(#72));\n\
+#72=IFCTRIANGULATEDFACESET(#73,$,$,((1,2,3)),$);\n\
+#73=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,2.,0.),(0.,0.,3.)));\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+/// The `null` paths in a GLB's JSON (none means the document is finite).
+fn glb_nulls(glb: &[u8]) -> Vec<String> {
+    let (json, _) = parse_glb(glb);
+    let mut nulls = Vec::new();
+    json_nulls(&json, "$", &mut nulls);
+    nulls
+}
+
+/// The refusal a non-finite document gets on every from-bytes path, naming
+/// the part that overflowed.
+fn assert_non_finite_refusal(result: Result<impl std::fmt::Debug, ExportError>, part: &str, path: &str) {
+    let err = result.expect_err(&format!("{path}: a non-finite glTF number cannot be exported"));
+    assert_eq!(err.code(), "SERIALIZATION_FAILED", "{path}: {err}");
+    assert!(err.to_string().contains(part), "{path}: expected `{part}` in: {err}");
+}
+
+/// From bytes, in memory (#14048; #14098 guarded only from-meshes): two
+/// non-identical elements 1e39 m apart bake (f64 -> f32) to infinite
+/// positions, and the POSITION `min`/`max` were written as `null` in a GLB
+/// reported as success. The multi-buffer glTF bakes the same way.
+#[test]
+fn far_apart_elements_are_refused_from_bytes() {
+    let far = far_apart_fixture("1.E39", false);
+    let index = || Arc::new(crate::build_entity_index(far.as_bytes()));
+    let opts = GltfOptions::default();
+    assert_non_finite_refusal(
+        try_export_glb_with_stats_with_index(far.as_bytes(), &opts, index()),
+        "accessor bounds",
+        "in-memory GLB",
+    );
+    assert_non_finite_refusal(
+        export_gltf_streaming(far.as_bytes(), &opts, usize::MAX, |_| {}),
+        "accessor bounds",
+        "multi-buffer glTF",
+    );
+    // The same layout at an f32-representable spread exports, finite.
+    let near = far_apart_fixture("1.E30", false);
+    let (glb, stats) = try_export_glb_with_stats_with_index(
+        near.as_bytes(),
+        &opts,
+        Arc::new(crate::build_entity_index(near.as_bytes())),
+    )
+    .expect("in range");
+    assert_eq!(stats.meshes, 2);
+    assert_eq!(glb_nulls(&glb), Vec::<String>::new());
+}
+
+/// The bounded single-GLB assembler (#14048): a non-identical pair 1e39 m
+/// apart gave `null` accessor bounds, and a pair sharing one shape is
+/// instanced, so its occurrence matrices overflowed to `null` in
+/// `nodes[].matrix`, the path #14098 left unguarded. Both are refused after
+/// pass 1.
+#[test]
+fn far_apart_elements_are_refused_on_the_bounded_path() {
+    let opts = GltfOptions::default();
+    let distinct = far_apart_fixture("1.E39", false);
+    assert_non_finite_refusal(
+        try_export_glb_streaming_bounded(distinct.as_bytes(), &opts),
+        "accessor bounds",
+        "bounded, distinct shapes",
+    );
+    let shared = far_apart_fixture("1.E39", true);
+    assert_non_finite_refusal(
+        try_export_glb_streaming_bounded(shared.as_bytes(), &opts),
+        "node transforms",
+        "bounded, shared shape",
+    );
+    // In range, the shared pair is one mesh placed twice by finite matrices.
+    let near = far_apart_fixture("1.E30", true);
+    let (glb, _) = try_export_glb_streaming_bounded(near.as_bytes(), &opts).expect("in range");
+    let (json, _) = parse_glb(&glb);
+    assert_eq!(json["meshes"].as_array().map(Vec::len), Some(1), "the shared shape instances");
+    assert_eq!(glb_nulls(&glb), Vec::<String>::new());
+}
+
+/// Lowers the chunker's buffer limit for this thread, restoring it on drop.
+struct BufferLimit;
+
+impl BufferLimit {
+    fn lower_to(bytes: u64) -> Self {
+        chunker::BUFFER_LIMIT.with(|l| l.set(bytes));
+        BufferLimit
+    }
+}
+
+impl Drop for BufferLimit {
+    fn drop(&mut self) {
+        chunker::BUFFER_LIMIT.with(|l| l.set(u32::MAX as u64));
+    }
+}
+
+/// `Chunker::flush` asserted a BIN past 4 GiB, and the in-memory callers
+/// flush before `pack_glb` checks, so a native in-memory export that large
+/// panicked instead of returning `TooLarge` (#14048; #14098 checked only
+/// `pack_glb`). The limit is lowered to 16 bytes so a two-triangle model
+/// passes it without allocating 4 GiB.
+#[test]
+fn bin_past_the_buffer_limit_is_too_large_not_a_panic() {
+    let _limit = BufferLimit::lower_to(16);
+    let near = far_apart_fixture("10.", false);
+    let opts = GltfOptions::default();
+    let too_large = |r: Result<(Vec<u8>, GltfStats), ExportError>, path: &str| {
+        let err = r.expect_err(&format!("{path}: over the limit"));
+        assert!(matches!(err, ExportError::TooLarge { bytes } if bytes > 16), "{path}: {err:?}");
+    };
+    too_large(
+        try_export_glb_with_stats_with_index(
+            near.as_bytes(),
+            &opts,
+            Arc::new(crate::build_entity_index(near.as_bytes())),
+        ),
+        "in-memory from bytes",
+    );
+    too_large(triangles_glb(&[[0.5, 0.5, 0.5, 1.0]], &[0., 0., 0.]), "from meshes");
+    let streamed = export_gltf_streaming(near.as_bytes(), &opts, usize::MAX, |_| {});
+    assert!(matches!(streamed, Err(ExportError::TooLarge { .. })), "multi-buffer: {streamed:?}");
+}
+
+/// An embedded image that carries the single buffer past the limit is
+/// recorded the same way, not asserted.
+#[test]
+fn embedded_image_past_the_buffer_limit_is_recorded_not_a_panic() {
+    let _limit = BufferLimit::lower_to(16);
+    let mut ch = Chunker::new(12, usize::MAX, None);
+    ch.flush();
+    ch.embed_image(&[0u8; 8]);
+    assert_eq!(ch.refuse_oversize(), Ok(()), "8 bytes fit");
+    ch.embed_image(&[0u8; 9]);
+    assert_eq!(ch.refuse_oversize(), Err(ExportError::TooLarge { bytes: 17 }));
+}

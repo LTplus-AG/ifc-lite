@@ -290,12 +290,13 @@ pub(crate) fn export_glb_from_meshes_in_frame(
         false,
         &mut ch,
     );
+    ch.refuse_oversize()?;
     // The scrub above makes every INPUT finite; their SUM need not be. Two meshes
     // whose origins sit ~1e39 apart bake (f64 -> f32) to an infinite position,
     // and the accessor bound for it would serialize as `null`.
-    if !super::schema::accessor_bounds_finite(&gltf.accessors) {
+    if let Some(part) = super::schema::non_finite_part(&gltf) {
         return Err(ExportError::MalformedMeshInput {
-            detail: "`origins` place a vertex outside the f32 range of a glTF position".into(),
+            detail: format!("`origins` put the {part} outside the f32 range of glTF"),
         });
     }
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");

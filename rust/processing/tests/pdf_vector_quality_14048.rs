@@ -15,8 +15,8 @@ use ifc_lite_processing::appearance::{
     plan_pdf_fill_annotation, AnnotationPlaneFrame, PdfFillAnnotationRequest,
 };
 use ifc_lite_processing::pdf_vector::{
-    prepare_pdf_vector_page, PdfVectorOperation, PdfVectorOperator as Op, PdfVectorPage,
-    PdfVectorPaint, PreparedPdfVectorPage,
+    prepare_pdf_vector_page, prepare_pdf_vector_page_with_clip, PdfVectorOperation,
+    PdfVectorOperator as Op, PdfVectorPage, PdfVectorPaint, PreparedPdfVectorPage,
 };
 
 const IFC: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('pdf.ifc','2026-12-19T00:00:00',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
@@ -188,6 +188,61 @@ fn issue_14048_pdf_2_dash_just_past_the_seam_stays_exact_and_plans() {
         let plan = plan_pdf_fill_annotation(IFC.as_bytes(), &request(past)).unwrap();
         assert_eq!(plan.regions.len(), 1, "{lengths:?}");
     }
+}
+
+#[test]
+fn issue_14202_unused_gap_cannot_close_a_visible_dash() {
+    // The planner stops 0.00005 short of the seam. The unused off interval
+    // must not turn this into a topology omission after expansion.
+    for gap in [4., 1e9] {
+        let input = page(Some("2.0"), vec![
+            Op::LineWidth { width: 0.00002 },
+            Op::LineCap { cap: 0 },
+            Op::Dash { lengths: vec![15.99995, gap], phase: 0. },
+            Op::Path { paint: PdfVectorPaint::Stroke, commands: square() },
+        ]);
+        let prepared = prepare_pdf_vector_page(&input).unwrap();
+        assert!(prepared.fidelity.exact, "gap {gap}: {:?}", prepared.fidelity.summary);
+        let plan = plan_pdf_fill_annotation(IFC.as_bytes(), &request(input)).unwrap();
+        assert_eq!(plan.regions.len(), 1, "gap {gap}");
+    }
+}
+
+fn page_at_seam_budget() -> PdfVectorPage {
+    let mut ops = vec![
+        Op::LineWidth { width: 0.1 },
+        Op::Dash { lengths: vec![16., 4.], phase: 0. },
+    ];
+    // 250 squares × 4 sides × 250 cycles × 2 decisions × 8 = 4M charges.
+    for _ in 0..250 {
+        ops.push(Op::Path {
+            paint: PdfVectorPaint::Stroke,
+            commands: vec![0., 20., 20., 1., 5020., 20., 1., 5020., 5020., 1., 20., 5020., 4.],
+        });
+    }
+    ops.push(Op::Path { paint: PdfVectorPaint::Stroke, commands: square() });
+    let mut input = page(Some("2.0"), ops);
+    input.view_box = [0., 0., 6000., 6000.];
+    input
+}
+
+#[test]
+fn issue_14202_off_clip_dashes_cannot_hide_a_visible_seam() {
+    let prepared = prepare_pdf_vector_page_with_clip(
+        &page_at_seam_budget(), Some([0., 0., 8., 8.]),
+    ).unwrap();
+    assert_eq!(visible_kinds(&prepared), ["dashTopology"]);
+    assert!(prepared.paths.is_empty());
+}
+
+#[test]
+fn issue_14202_seam_budget_exhaustion_refuses_instead_of_certifying_the_page() {
+    let mut input = page_at_seam_budget();
+    let result = prepare_pdf_vector_page(&input);
+    assert!(matches!(result, Err(ref error) if error.contains("dash seam") && error.contains("budget")));
+    // Exhausting the allowance exactly is fine if no other check needs it.
+    input.operations.pop();
+    assert!(prepare_pdf_vector_page(&input).unwrap().fidelity.exact);
 }
 
 /// A regular `sides`-gon fill centred on the page.

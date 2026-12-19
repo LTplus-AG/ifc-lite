@@ -378,7 +378,11 @@ impl Execution {
             0.0, 0.0, 0.0, 1.0,
         );
 
-        let mut prisms: Vec<Mesh> = Vec::new();
+        // More than one slab: the prisms share coplanar boundary planes, so the
+        // subtract must FUSE them first (see `subtract_prisms`). A single slab
+        // yields footprint-disjoint prisms the N-ary subtract handles directly.
+        let multi_slab = coalesced.len() > 2;
+        let (mut prisms, mut prism_tris): (Vec<Mesh>, usize) = (Vec::new(), 0);
         // Which members (by fps/`members` position) contributed to ≥ 1 emitted slab.
         let mut contributed = vec![false; fps.len()];
         for w in coalesced.windows(2) {
@@ -418,17 +422,12 @@ impl Execution {
                 if !mesh_is_closed_exact(&prism) {
                     return None;
                 }
+                prism_tris += prism.triangle_count();
                 prisms.push(prism);
+                if multi_slab && union3d::too_large_to_fuse(prisms.len(), prism_tris) { return None; } // #14136
             }
         }
-        if prisms.is_empty() {
-            return None;
-        }
-        // `multi_slab` when the depth axis was cut into more than one slab: those
-        // prisms share coplanar boundary planes, so the subtract must FUSE them
-        // first (see `subtract_prisms`). A single slab yields footprint-disjoint
-        // prisms that the N-ary subtract handles directly.
-        let multi_slab = coalesced.len() > 2;
+        if prisms.is_empty() { return None; }
         let contributors: Vec<usize> = (0..fps.len()).filter(|&i| contributed[i]).collect();
         // The reconstructed union cannot remove more than the sum of its
         // prepared cutters' volumes; retain the existing 2% f32 slack. Use the

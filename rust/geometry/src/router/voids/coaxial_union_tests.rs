@@ -793,3 +793,36 @@ fn issue_14136_one_tripped_boolean_does_not_end_the_union_pass() {
     let (consumed, _) = prepass_after(1_000);
     assert_eq!(consumed, vec![true; 2], "the element still had budget");
 }
+
+/// `n` through openings in a row, 1.5 mm apart so they cluster but never merge,
+/// every other one recessed so that the cluster needs two depth slabs.
+fn row_of_openings(n: usize) -> Vec<UnionCand> {
+    (0..n)
+        .map(|i| {
+            let x = i as f64 * 0.0515;
+            let back = if i % 2 == 0 { 0.3 } else { 0.1 };
+            let mesh = box_mesh([x, -0.2, 0.5], [x + 0.05, back, 0.55]);
+            let (lo, hi) = ([x, -0.2, 0.5], [x + 0.05, back, 0.55]);
+            UnionCand { idx: i, mesh, dir: Vector3::y(), lo, hi }
+        })
+        .collect()
+}
+
+#[test]
+fn issue_14136_a_cluster_too_large_to_align_is_left_to_the_exact_path() {
+    let host = box_mesh([-1.0, 0.0, 0.0], [12.0, 0.2, 1.0]);
+    let router = GeometryRouter::new();
+    let prisms = |n: usize| {
+        let members: Vec<usize> = (0..n).collect();
+        router.build_coaxial_prisms(&host, &row_of_openings(n), &members, &Vector3::y())
+    };
+    let (kept, multi_slab, ..) = prisms(8).expect("a small cluster is still fused");
+    assert!(multi_slab && kept.len() == 12, "8 front and 4 back prisms, got {}", kept.len());
+    assert!(prisms(160).is_none(), "240 prisms are not built for a fuse");
+
+    // The 3D union starts no boolean at all for such a cluster.
+    let (cands, members) = (row_of_openings(160), (0..160).collect::<Vec<_>>());
+    let (mut result, before) = (host.clone(), budget::op_sequence());
+    assert!(!union3d::subtract(&mut result, &cands, &members, &ClippingProcessor::new()));
+    assert_eq!(budget::op_sequence(), before);
+}

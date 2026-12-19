@@ -1,0 +1,253 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Knots a B-spline edge's uniform sample grid must not step over, and how
+//! deep each resulting span may be refined.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use crate::math::tol;
+use crate::Point3;
+
+/// `grid` (increasing, both ends of the sampled span) plus the knots strictly
+/// inside it that the grid would otherwise step over:
+///
+/// - every knot where the curve may turn a corner (multiplicity >= degree,
+///   so the curve is at most C0 there and a chord across it cuts the corner);
+/// - both ends of a knot span that holds no sample, which the grid would
+///   chord whole, and its middle too when that bends.
+///
+/// Each is kept only where the curve `bends` off the chord between the
+/// samples around it (`bends(t, a, b)`, the refinement's own test): a knot
+/// on a straight run, or a hair from a sample, adds nothing. Each kept knot
+/// takes the place of its nearest interior grid parameter when that one is
+/// still the grid's, instead of joining beside it. A knot span that loses
+/// its grid parameter that way gets its ends too, where they bend. A curve
+/// with no bending corner and no bending knot span missing a grid parameter
+/// keeps its grid unchanged, so its samples stay bit-identical. More than
+/// `cap` spans fall back to the corners (with the spans they rob), and past
+/// that to the grid alone: the per-edge work bound holds.
+pub(super) fn with_knot_breaks(
+    grid: &[f64],
+    knots: &[f64],
+    degree: usize,
+    cap: usize,
+    bends: impl Fn(f64, f64, f64) -> bool,
+) -> Vec<f64> {
+    let (lo, hi) = (grid[0], grid[grid.len() - 1]);
+    // An overflowing knot range (a NaN or infinite grid end) has no order
+    // to break the grid in.
+    if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+        return grid.to_vec();
+    }
+    let distinct = distinct_knots(knots);
+    let corners: Vec<f64> = distinct
+        .iter()
+        .filter(|&&(knot, multiplicity)| multiplicity >= degree && bends_within(knot, grid, &bends))
+        .map(|&(knot, _)| knot)
+        .collect();
+    let mut breaks = skipped_span_ends(&distinct, grid, cap, &bends);
+    breaks.extend(&corners);
+    if breaks.is_empty() {
+        return grid.to_vec();
+    }
+    settle(grid, breaks, &distinct, cap, &bends)
+        // Over the cap: the corners, which a chord cuts worst, plus the ends
+        // of any span a corner empties.
+        .or_else(|| settle(grid, corners, &distinct, cap, &bends))
+        .unwrap_or_else(|| grid.to_vec())
+}
+
+/// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends
+/// of any knot span that held a grid parameter and lost it to them (taking
+/// a slot robs at most one span). `None` past `cap` spans.
+fn settle(
+    grid: &[f64],
+    breaks: Vec<f64>,
+    distinct: &[(f64, usize)],
+    cap: usize,
+    bends: &impl Fn(f64, f64, f64) -> bool,
+) -> Option<Vec<f64>> {
+    let mut merged = take_grid_slots(grid, breaks, cap)?;
+    let (lo, hi) = (grid[0], grid[grid.len() - 1]);
+    let mut robbed = Vec::new();
+    for pair in distinct.windows(2) {
+        let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
+        if holds(grid, a, b) && !holds(&merged, a, b) {
+            robbed.extend([a, b].into_iter().filter(|&t| bends_within(t, &merged, bends)));
+        }
+    }
+    merged.extend(robbed);
+    merged.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    merged.dedup();
+    (merged.len() - 1 <= cap).then_some(merged)
+}
+
+/// Whether the curve at `t`, strictly between two of the increasing
+/// `samples` (never on one), `bends` off the chord between those two.
+fn bends_within(t: f64, samples: &[f64], bends: &impl Fn(f64, f64, f64) -> bool) -> bool {
+    let i = samples.partition_point(|&s| s < t);
+    0 < i && i < samples.len() && samples[i] != t && bends(t, samples[i - 1], samples[i])
+}
+
+/// Whether increasing `samples` hold a parameter strictly between `a` and `b`.
+fn holds(samples: &[f64], a: f64, b: f64) -> bool {
+    samples.get(samples.partition_point(|&t| t <= a)).is_some_and(|&t| t < b)
+}
+
+/// `grid` with `breaks` (strictly inside it) joined, increasing: each takes
+/// the place of its nearest interior grid parameter while that one is still
+/// the grid's, else joins beside it. `None` past `cap` spans.
+fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec<f64>> {
+    breaks.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    breaks.dedup();
+    // Every break is a sample besides both ends.
+    if breaks.len() + 1 > cap {
+        return None;
+    }
+    let (lo, hi) = (grid[0], grid[grid.len() - 1]);
+    // A grid of only its two ends (one seed at `Lowest`) has no slot.
+    let (mut merged, last) = (grid.to_vec(), grid.len() - 2);
+    // `near` never decreases over the sorted breaks, so only the slot the
+    // previous break took can be taken already (0 is never a slot).
+    let mut taken = 0;
+    let step = (hi - lo) / (grid.len() - 1) as f64;
+    for knot in breaks {
+        let near = (((knot - lo) / step).round() as usize).clamp(1, last.max(1));
+        if near <= last && near != taken && (grid[near] - knot).abs() <= step / 2.0 {
+            merged[near] = knot;
+            taken = near;
+        } else {
+            merged.push(knot);
+        }
+    }
+    merged.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    merged.dedup();
+    Some(merged)
+}
+
+/// [`with_knot_breaks`]'s `bends` for a curve: whether its point `at` one
+/// parameter lies `off_chord` between its points at two others. Each
+/// parameter is evaluated once, however many tests share it.
+pub(super) fn bend_test(
+    at: impl Fn(f64) -> Point3<f64>,
+    off_chord: impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool,
+) -> impl Fn(f64, f64, f64) -> bool {
+    let known = RefCell::new(HashMap::new());
+    move |t, a, b| {
+        let point = |s: f64| *known.borrow_mut().entry(s.to_bits()).or_insert_with(|| at(s));
+        off_chord(&point(t), &point(a), &point(b))
+    }
+}
+
+/// Distinct knot values with their multiplicities. Knots closer than the
+/// evaluator's zero denominator ([`tol::BASIS_EPS`]) are one knot, valued at
+/// the last of them: the evaluator gives every basis 0 inside such a sliver
+/// of a span, so a sample at its start would land on the origin.
+fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
+    let mut distinct: Vec<(f64, usize)> = Vec::new();
+    for &knot in knots {
+        match distinct.last_mut() {
+            Some((value, multiplicity)) if (knot - *value).abs() < tol::BASIS_EPS => {
+                *value = knot;
+                *multiplicity += 1;
+            }
+            _ => distinct.push((knot, 1)),
+        }
+    }
+    distinct
+}
+
+/// Both ends, strictly inside the sampled span, of every knot span that
+/// holds no parameter of `samples` (increasing, both span ends) and is not
+/// bounded by two of them, kept where the curve `bends` off the chord
+/// between the samples around the span at either end or its middle, and
+/// that middle too when it bends. Each test costs curve evaluations, so
+/// more than `cap` such spans give none: the grid stands there, as past
+/// the cap.
+fn skipped_span_ends(
+    distinct: &[(f64, usize)],
+    samples: &[f64],
+    cap: usize,
+    bends: &impl Fn(f64, f64, f64) -> bool,
+) -> Vec<f64> {
+    let (lo, hi) = (samples[0], samples[samples.len() - 1]);
+    let mut spans = Vec::new();
+    for pair in distinct.windows(2) {
+        let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
+        if b <= a {
+            continue;
+        }
+        // The first sample past `a`; `lo <= a < b <= hi` keeps both in range.
+        let i = samples.partition_point(|&t| t <= a);
+        let (before, after) = (samples[i - 1], samples[i]);
+        if after >= b && (before, after) != (a, b) {
+            spans.push((a, b, before, after));
+        }
+    }
+    if spans.len() > cap {
+        return Vec::new();
+    }
+    let mut ends = Vec::new();
+    for (a, b, before, after) in spans {
+        let mid = 0.5 * (a + b);
+        let bent_mid = bends(mid, before, after);
+        if bent_mid || bends(a, before, after) || bends(b, before, after) {
+            let picked = [a, b].into_iter().chain(bent_mid.then_some(mid));
+            ends.extend(picked.filter(|&t| t > lo && t < hi));
+        }
+    }
+    ends
+}
+
+/// How many times each span between consecutive `breaks` may be halved so
+/// the whole curve stays within `cap` segments. The plain grid of `seeds`
+/// equal spans gives every span the same depth, as it always has. Once knots
+/// break the grid, each span gets about the share of `cap` its length is of
+/// the range (to the nearest power of two), so short spans between knots do
+/// not lower the depth of the long ones. While that overruns `cap`, the
+/// deepest span, shortest first, gives up a level. `breaks` holds at most
+/// `cap + 1` values ([`with_knot_breaks`]), so the cap is always reachable.
+pub(super) fn span_depths(breaks: &[f64], cap: usize, seeds: usize, knotted: bool) -> Vec<u32> {
+    let spans = breaks.len() - 1;
+    if !knotted {
+        return vec![(cap / seeds).max(1).ilog2(); spans];
+    }
+    let range = breaks[spans] - breaks[0];
+    let lengths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let mut depths: Vec<u32> = lengths
+        .iter()
+        .map(|&length| nearest_log2(cap as f64 * length / range))
+        .collect();
+    let mut total: usize = depths.iter().map(|&depth| 1usize << depth).sum();
+    while total > cap {
+        let Some(deepest) = (0..spans).filter(|&i| depths[i] > 0).max_by(|&a, &b| {
+            depths[a]
+                .cmp(&depths[b])
+                .then(crate::cmp_f64_nan_last(lengths[b], lengths[a]))
+        }) else {
+            break;
+        };
+        depths[deepest] -= 1;
+        total -= 1 << depths[deepest];
+    }
+    depths
+}
+
+/// The nearest whole `log2(share)`, at least 0, from exact comparisons:
+/// `log2` itself may round differently across platforms (native libm and
+/// wasm), which would make the sampling platform-dependent. `log2(share)`
+/// reaches `depth + 0.5` exactly when `share^2 >= 2^(2 depth + 1)`.
+fn nearest_log2(share: f64) -> u32 {
+    let mut depth = 0;
+    while depth < 31 && share * share >= (1u64 << (2 * depth + 1)) as f64 {
+        depth += 1;
+    }
+    depth
+}
+
+#[cfg(test)]
+#[path = "curve_breaks_tests.rs"]
+mod tests;

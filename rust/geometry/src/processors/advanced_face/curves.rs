@@ -12,6 +12,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::expand_knots;
+use super::curve_breaks::{bend_test, span_depths, with_knot_breaks};
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
@@ -306,12 +307,14 @@ fn sample_between(
     };
 
     let samples = chord_samples(parsed, t_lo, t_hi, quality, tolerance);
-    // Interior samples in curve order, skipping one too close to the
-    // previous kept sample; the clamp keeps the evaluator off the closing knot.
+    // Interior samples in curve order, skipping one too close to the previous
+    // kept sample; the clamp keeps the evaluator off the closing knot, by a
+    // margin that shrinks with a span under 1 (else it covers a tiny span).
+    let margin = tol::PARAM_END_MARGIN * (t_hi - t_lo).min(1.0);
     let mut interior: Vec<Point3<f64>> = Vec::with_capacity(samples.len());
     let mut prev = samples[0].1;
     for &(t, p) in &samples[1..samples.len() - 1] {
-        let clamped = t.min(t_hi - tol::PARAM_END_MARGIN).max(t_lo);
+        let clamped = t.min(t_hi - margin).max(t_lo);
         let pt = if clamped == t { p } else { parsed.at(clamped) };
         if (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
             interior.push(pt);
@@ -331,17 +334,18 @@ fn sample_between(
 /// included.
 ///
 /// The span starts as the historical uniform grid (twice the control-point
-/// count, 4..16 segments, scaled by `quality`), so a curve whose chords
-/// already meet `tolerance` samples exactly as before. Each grid span is then
-/// halved while the curve's midpoint lies further than `tolerance` (model
+/// count, 4..16 segments, scaled by `quality`), plus the knots that grid
+/// would step over ([`with_knot_breaks`]); without such knots a curve whose
+/// chords meet `tolerance` samples exactly as before. Each span between them
+/// is halved while the curve's midpoint lies further than `tolerance` (model
 /// units) from the chord AND the span turns by more than a circle edge's
 /// segment ([`tol::EDGE_SEGMENT_ANGLE`], read off the sagitta-to-chord ratio),
-/// so long gentle edges keep their grid. Refinement stops at a depth that
-/// keeps the whole curve within [`MAX_BSPLINE_EDGE_SEGMENTS`] (scaled by the
-/// density factor). Every span is refined on its own, so the result depends
-/// only on the curve, the span and the quality, never on which face or
-/// direction asks. A span whose midpoint happens to sit on its chord (an S
-/// over one grid span) keeps its grid chord, as every span did before.
+/// so long gentle edges keep their grid, each to its own depth within
+/// [`MAX_BSPLINE_EDGE_SEGMENTS`] for the whole curve ([`span_depths`]).
+/// Every span is refined on its own, so the result depends only on the
+/// curve, the span and the quality, never on which face or direction asks.
+/// A span whose midpoint happens to sit on its chord (an S over one grid
+/// span) keeps its chord, as every span did before.
 fn chord_samples(
     parsed: &BSplineCurve,
     t_lo: f64,
@@ -351,22 +355,27 @@ fn chord_samples(
 ) -> Vec<(f64, Point3<f64>)> {
     let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
     let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
-    let max_depth = if tolerance.is_finite() && tolerance > 0.0 { (cap / seeds).max(1).ilog2() } else { 0 };
+    let grid: Vec<f64> = (0..=seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)).collect();
+    let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
     let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
-    let grid = |i: usize| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64);
+    let off_chord = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
+        let sagitta = chord_distance(p, a, b);
+        sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
+    };
+    let bends = bend_test(|t| parsed.at(t), &off_chord);
+    let breaks = with_knot_breaks(&grid, &parsed.knots, parsed.degree, cap, |t, a, b| refine && bends(t, a, b));
+    let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
     let mut samples = vec![(t_lo, parsed.at(t_lo))];
-    for i in 1..=seeds {
+    for (&hi, &max_depth) in breaks[1..].iter().zip(&depths) {
         let (lo, p_lo) = samples[samples.len() - 1];
-        let hi = grid(i);
         let mut pending = vec![(lo, p_lo, hi, parsed.at(hi), 0u32)];
         while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
             if depth < max_depth {
                 let mid = 0.5 * (lo + hi);
                 let p_mid = parsed.at(mid);
-                let sagitta = chord_distance(&p_mid, &p_lo, &p_hi);
-                if sagitta > tolerance && sagitta > turn_ratio * (p_hi - p_lo).norm() {
+                if off_chord(&p_mid, &p_lo, &p_hi) {
                     pending.push((mid, p_mid, hi, p_hi, depth + 1));
                     pending.push((lo, p_lo, mid, p_mid, depth + 1));
                     continue;

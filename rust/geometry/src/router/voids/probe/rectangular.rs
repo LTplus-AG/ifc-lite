@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Rectangular profile admission and its exact oriented box.
 use super::{unwrap_solid, GeometryRouter, RectParam, RectProbe, UnwrapPolicy};
-use crate::math::tol::RECT_PROFILE_EDGE_SLACK;
 use crate::placement::Axis2Placement;
 use crate::{Point3, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Matrix3, Matrix4};
+
+/// Absolute slack added to the 1 % relative edge-length tests on a four-point
+/// rectangle profile, so a zero-length edge does not demand an exact match.
+/// Unit: model units. Local because `math/tol.rs` is at its line budget.
+const RECT_PROFILE_EDGE_SLACK: f64 = 1e-6;
 
 /// The in-plane frame `(off_x, off_y, cos, sin)` of a parameterized profile's
 /// optional Position (attribute 2, an `IfcAxis2Placement2D`), read through the

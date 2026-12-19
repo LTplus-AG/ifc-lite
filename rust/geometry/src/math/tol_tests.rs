@@ -136,7 +136,10 @@ fn count_epsilon_literals(src: &str) -> usize {
 /// 455 since F2b (#7955): the catalogue `math/tol.rs` is no longer counted
 /// (its 24 definitions were inside the 479 measured then), so naming a new
 /// tolerance there no longer raises the count. Inline literals are unchanged.
-const MAX_INLINE_EPSILON_LITERALS: usize = 455;
+///
+/// 451 since #14125: the rectangle probe's three edge slacks share one named
+/// constant, and the membrane's degenerate-area test no longer needs a literal.
+const MAX_INLINE_EPSILON_LITERALS: usize = 451;
 
 #[test]
 fn inline_epsilon_literals_only_go_down() {

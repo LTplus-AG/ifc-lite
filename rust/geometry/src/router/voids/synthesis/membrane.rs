@@ -12,10 +12,9 @@
 
 use super::super::{GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;
-use crate::math::tol::{BARYCENTRIC_SLACK, MEMBRANE_AREA_REL};
 use crate::union_find::UnionFind;
 use crate::{Mesh, Vector3};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 impl GeometryRouter {
     /// Remove the INTERNAL MEMBRANE left when an opening is authored as two (or
@@ -37,7 +36,7 @@ impl GeometryRouter {
     /// openings (no interior back-to-back cap plane exists).
     ///
     /// A cap triangle goes only when it is COVERED: it repeats an
-    /// opposite-facing triangle exactly, or every sample across it (corners
+    /// opposite-facing triangle (to [`KEY_CELLS`]), or every sample across it (corners
     /// included, inset by a bucket cell) lies on an opposite-facing cap triangle
     /// of the same plane. Covering links caps into regions, and a region goes
     /// only when all of it is covered and both facings give up the same area
@@ -108,7 +107,7 @@ impl GeometryRouter {
         // facing (0 against the axis, 1 along it). A single solid has no
         // interior bucket carrying both facings and stops here.
         let mut class: Vec<Option<(i64, usize)>> = Vec::with_capacity(tri_count);
-        let mut facings: HashMap<i64, [bool; 2]> = HashMap::new();
+        let mut facings: FxHashMap<i64, [bool; 2]> = FxHashMap::default();
         for tri in opening_mesh.indices.chunks_exact(3) {
             let ([a, b, c], n, nl) = tri_geometry(opening_mesh, tri);
             let align = (n[0] * d.x + n[1] * d.y + n[2] * d.z) / nl;
@@ -138,9 +137,7 @@ impl GeometryRouter {
         };
         let u = d.cross(&helper).normalize();
         let v = d.cross(&u);
-        let lateral = |q: [f64; 3]| {
-            [q[0] * u.x + q[1] * u.y + q[2] * u.z, q[0] * v.x + q[1] * v.y + q[2] * v.z]
-        };
+        let uv = [[u.x, u.y, u.z], [v.x, v.y, v.z]];
 
         // Two solids glued cap-to-cap leave an outward cap of one and an inward
         // cap of the other on the same plane, covering the same footprint (the
@@ -151,7 +148,7 @@ impl GeometryRouter {
         // disjoint neighbour sharing the offset is kept, and a genuine two-hole
         // opening is not merged into one. Only the buckets carrying both
         // facings are described in full.
-        let mut sides: HashMap<i64, [Vec<usize>; 2]> = HashMap::new();
+        let mut sides: FxHashMap<i64, [Vec<usize>; 2]> = FxHashMap::default();
         let mut caps: Vec<Option<CapTri>> = Vec::with_capacity(tri_count);
         for (t, tri) in opening_mesh.indices.chunks_exact(3).enumerate() {
             let Some((bk, facing)) = class[t].filter(|(bk, _)| facings.get(bk).is_some_and(|f| f[0] && f[1]))
@@ -161,11 +158,11 @@ impl GeometryRouter {
             };
             let (corners, n, nl) = tri_geometry(opening_mesh, tri);
             let unit = n.map(|x| x / nl);
-            let mut key = [tri[0], tri[1], tri[2]].map(|i| {
-                std::array::from_fn(|k| opening_mesh.positions[i as usize * 3 + k].to_bits())
-            });
+            let quantum = cell / KEY_CELLS;
+            let mut key = corners.map(|q| q.map(|x| (x / quantum).round() as i64));
             key.sort_unstable();
             sides.entry(bk).or_default()[facing].push(t);
+            let lateral = corners.map(|q| project(&uv, q));
             caps.push(Some(CapTri {
                 bucket: bk,
                 facing,
@@ -173,13 +170,14 @@ impl GeometryRouter {
                 normal: unit,
                 offset: unit[0] * corners[0][0] + unit[1] * corners[0][1] + unit[2] * corners[0][2],
                 corners,
-                lateral: corners.map(lateral),
+                inv_area: 1.0 / signed_area(&lateral),
+                lateral,
                 key,
             }));
         }
         // Same plane means within one bucket cell of it, and corners are
         // sampled one cell in.
-        let remove = membrane_tris(&caps, &sides, &lateral, cell);
+        let remove = membrane_tris(&caps, &sides, &uv, cell);
         if !remove.contains(&true) {
             return opening_mesh.clone();
         }
@@ -209,7 +207,8 @@ fn tri_geometry(m: &Mesh, tri: &[u32]) -> ([[f64; 3]; 3], [f64; 3], f64) {
 
 /// A cap triangle: plane bucket, facing (1 along the axis, 0 against it),
 /// area, unit normal and plane offset, its corners in 3D and laterally, and
-/// its corner positions as sorted bit patterns (equal for a repeated triangle).
+/// its corners on a grid of `cell / KEY_CELLS`, sorted (equal for a repeated
+/// triangle, also when the two solids' placements round its corners apart).
 struct CapTri {
     bucket: i64,
     facing: usize,
@@ -218,16 +217,36 @@ struct CapTri {
     offset: f64,
     corners: [[f64; 3]; 3],
     lateral: [[f64; 2]; 3],
-    key: [[u32; 3]; 3],
+    inv_area: f64,
+    key: [[i64; 3]; 3],
 }
 
+/// A repeated triangle is found by its corners on a grid this many times
+/// finer than a bucket cell (0.5 µm at the smallest cell). One straddling a
+/// grid line is not found, and is sampled instead.
+const KEY_CELLS: f64 = 1024.0;
+
+/// `q` in the lateral basis `uv`.
+fn project(uv: &[[f64; 3]; 2], q: [f64; 3]) -> [f64; 2] {
+    [q[0] * uv[0][0] + q[1] * uv[0][1] + q[2] * uv[0][2], q[0] * uv[1][0] + q[1] * uv[1][1] + q[2] * uv[1][2]]
+}
+
+/// Slack on a normalised barycentric weight: a point this far outside a
+/// triangle's edge still lies on it, so a point on an edge two triangles
+/// share belongs to both. Unit: dimensionless.
+const BARYCENTRIC_SLACK: f64 = 1.0e-9;
+
+/// Two sides of a membrane region give up the same area when they differ by
+/// at most this fraction of the larger. Unit: dimensionless.
+const MEMBRANE_AREA_REL: f64 = 1.0e-4;
+
 /// Past this many opposite-facing pairs in one bucket, triangles that do not
-/// repeat an opposite one exactly are not sampled (they stay). Identical
+/// repeat an opposite one (to [`KEY_CELLS`]) are not sampled (they stay). Identical
 /// glued caps of any size are matched without it.
 const PAIR_BUDGET: usize = 1 << 20;
 
 /// Which cap triangles are membrane. A triangle is COVERED when it repeats an
-/// opposite-facing triangle of its bucket exactly, or when every sample across
+/// opposite-facing triangle of its bucket (to [`KEY_CELLS`]), or when every sample across
 /// it lies on an opposite-facing triangle of its bucket in the same plane
 /// (within `tol`). Covering links triangles into regions, and a region goes
 /// only when every triangle in it is covered and both facings give up the same
@@ -237,11 +256,11 @@ const PAIR_BUDGET: usize = 1 << 20;
 /// cancel each other's imbalance.
 fn membrane_tris(
     caps: &[Option<CapTri>],
-    sides: &HashMap<i64, [Vec<usize>; 2]>,
-    lateral: &dyn Fn([f64; 3]) -> [f64; 2],
+    sides: &FxHashMap<i64, [Vec<usize>; 2]>,
+    uv: &[[f64; 3]; 2],
     tol: f64,
 ) -> Vec<bool> {
-    let mut exact: HashMap<(i64, usize, [[u32; 3]; 3]), usize> = HashMap::new();
+    let mut exact: FxHashMap<(i64, usize, [[i64; 3]; 3]), usize> = FxHashMap::default();
     for (t, c) in caps.iter().enumerate() {
         if let Some(c) = c {
             exact.entry((c.bucket, c.facing, c.key)).or_insert(t);
@@ -262,18 +281,23 @@ fn membrane_tris(
         }
         // Every sample is tried, so a triangle that is only partly covered
         // still joins the region of the caps it overlaps.
-        let mut all = true;
+        // Neighbouring samples usually land on the same partner: try it first.
+        let (mut all, mut last) = (true, usize::MAX);
         for s in samples(&c.corners, tol) {
-            let at = lateral(s);
-            let hit = side[1 - c.facing].iter().copied().find(|&o| {
+            let at = project(uv, s);
+            let covers = |o: usize| {
                 caps[o].as_ref().is_some_and(|o| {
                     let off = o.normal[0] * s[0] + o.normal[1] * s[1] + o.normal[2] * s[2];
-                    (off - o.offset).abs() <= tol && inside(&o.lateral, at)
+                    (off - o.offset).abs() <= tol && inside(o, at)
                 })
-            });
-            match hit {
+            };
+            if last != usize::MAX && covers(last) {
+                continue;
+            }
+            match side[1 - c.facing].iter().copied().find(|&o| covers(o)) {
                 Some(o) => {
                     regions.union(o as u32, t as u32);
+                    last = o;
                 }
                 None => all = false,
             }
@@ -281,17 +305,17 @@ fn membrane_tris(
         covered[t] = all;
     }
     // Summed in triangle order, so the totals do not depend on map order.
-    let mut verdict: HashMap<u32, ([f64; 2], bool)> = HashMap::new();
+    let mut verdict = vec![([0.0; 2], true); caps.len()];
     for (t, cap) in caps.iter().enumerate() {
         let Some(c) = cap else { continue };
-        let entry = verdict.entry(regions.find(t as u32)).or_insert(([0.0; 2], true));
+        let entry = &mut verdict[regions.find(t as u32) as usize];
         entry.0[c.facing] += c.area;
         entry.1 &= covered[t];
     }
     (0..caps.len())
         .map(|t| {
             caps[t].is_some() && {
-                let ([neg, pos], all) = verdict[&regions.find(t as u32)];
+                let ([neg, pos], all) = verdict[regions.find(t as u32) as usize];
                 // Written to fail on NaN, which keeps the region.
                 all && (neg - pos).abs() <= MEMBRANE_AREA_REL * neg.max(pos)
             }
@@ -315,17 +339,19 @@ fn samples(q: &[[f64; 3]; 3], inset: f64) -> [[f64; 3]; 10] {
         mid(g, mid(q[0], q[1])), mid(g, mid(q[1], q[2])), mid(g, mid(q[2], q[0]))]
 }
 
-/// Whether `p` lies in the lateral triangle `t`, edges included (a sample on
-/// an edge two triangles share belongs to both).
-fn inside(t: &[[f64; 2]; 3], p: [f64; 2]) -> bool {
-    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let area = cross(t[0], t[1], t[2]);
-    // Written to fail on NaN; a zero-area triangle holds nothing.
-    if !(area.abs() > 0.0) {
-        return false;
-    }
-    let w = [cross(t[0], t[1], p), cross(t[1], t[2], p), cross(t[2], t[0], p)];
-    w.iter().all(|x| x / area >= -BARYCENTRIC_SLACK)
+/// Twice the signed area of a lateral triangle.
+fn signed_area(t: &[[f64; 2]; 3]) -> f64 {
+    (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])
+}
+
+/// Whether `p` lies in the cap's lateral triangle, edges included (a sample on
+/// an edge two triangles share belongs to both). A zero-area triangle has an
+/// infinite or NaN `inv_area` and holds nothing.
+fn inside(c: &CapTri, p: [f64; 2]) -> bool {
+    let t = &c.lateral;
+    let cross = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    c.inv_area.is_finite()
+        && [cross(t[0], t[1]), cross(t[1], t[2]), cross(t[2], t[0])]
+            .iter()
+            .all(|x| x * c.inv_area >= -BARYCENTRIC_SLACK)
 }

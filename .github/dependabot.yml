@@ -42,6 +42,13 @@ updates:
       spacemouse:
         patterns:
           - "@3dconnexion/*"
+      # @luma.gl packages share internals and must resolve to one version:
+      # bumped one at a time inside the minor group, core moved ahead of
+      # webgpu/splats and the build saw two @luma.gl/core copies (#14270).
+      # Semver-majors stay ignored below (#14155).
+      luma-gl:
+        patterns:
+          - "@luma.gl/*"
       npm-minor-and-patch:
         update-types:
           - minor
@@ -49,6 +56,7 @@ updates:
         exclude-patterns:
           - "@a2ui/*"
           - "@3dconnexion/*"
+          - "@luma.gl/*"
     # NOTE: `ignore` blocks BOTH version-update PRs and Dependabot
     # security-update PRs for the matched scope. Only ignore here when
     # the CVE-coverage cost is worth the noise reduction.
@@ -94,6 +102,11 @@ updates:
       # Migrate to 9.3+ in one hand-made PR (#14156).
       - dependency-name: "rhino3dm"
         update-types: ["version-update:semver-major"]
+      # @a2ui/web_core 0.18 changed CatalogApi, MessageProcessor and its Zod
+      # types; packages/a2ui fails with 29 type errors (#14269). Remove this
+      # ignore in the migration PR (#14271).
+      - dependency-name: "@a2ui/web_core"
+        versions: [">=0.18.0"]
 
   - package-ecosystem: cargo
     directory: /

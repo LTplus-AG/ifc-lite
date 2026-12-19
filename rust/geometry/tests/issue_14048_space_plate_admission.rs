@@ -175,6 +175,54 @@ fn an_inset_never_turns_a_narrow_room_inside_out_14048() {
     assert!((signed_area(&plate.gap_boundary(f, -1.0)) - 3.8 * 2.8).abs() < 1e-9);
 }
 
+/// A 10 x 5 room whose south wall is 0.5 m thick for x < 5 and 0.1 m beyond,
+/// with a `jog` m step in its axis between the two.
+fn stepped_room(jog: f64) -> SpacePlate {
+    let pts = [[0.0, 0.0], [5.0, 0.0], [5.0, jog], [10.0, jog], [10.0, 5.0], [0.0, 5.0]];
+    let half = [0.25, 0.05, 0.05, 0.05, 0.05, 0.05];
+    let segs: Vec<InputSegment> = (0..6)
+        .map(|i| InputSegment::new(pts[i], pts[(i + 1) % 6], Some(i as u32)).with_half_thickness(half[i]))
+        .collect();
+    SpacePlate::build(&segs, opts(0.1, 0.5))
+}
+
+#[test]
+fn an_inset_keeps_the_jog_between_walls_of_different_thickness_14048() {
+    // The thick wall's face lands at y = 0.25 and the thin one's at y = 0.20,
+    // so the short jog edge of the net ring runs back against its axis edge.
+    // The ring is simple and keeps its winding: it is the net outline, not an
+    // inverted one, and must not fall back to the centreline (49.25 m²).
+    let plate = stepped_room(0.15);
+    let f = only_room(&plate);
+    let net = 9.9 * 4.75 - 4.9 * 0.05;
+    assert!((signed_area(&plate.net_outline(f, true)) - net).abs() < 1e-9, "net outline");
+    assert!((signed_area(&plate.gap_boundary(f, -1.0)) - net).abs() < 1e-9, "gap boundary");
+    // Faces exactly flush: the jog edge has zero length, still no inversion.
+    let plate = stepped_room(0.20);
+    let f = only_room(&plate);
+    assert!((signed_area(&plate.net_outline(f, true)) - 9.9 * 4.7).abs() < 1e-9, "flush net outline");
+}
+
+#[test]
+fn a_wall_rect_plate_recovers_a_stepped_net_room_14048() {
+    // The viewer path: `fromWallRects` then `netOutline(face, true)`. The
+    // south wall is a 0.5 m wall standing 0.05 m proud of a 0.1 m one, so the
+    // gap room (the net area, 10 x 5 less a 5 x 0.05 strip) has a jog that
+    // the inset of the lifted axis ring has to run back along.
+    let r = |x0: f64, y0: f64, x1: f64, y1: f64| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let rects = [
+        r(-0.1, -0.5, 0.0, 5.1),
+        r(10.0, -0.1, 10.1, 5.1),
+        r(-0.1, 5.0, 10.1, 5.1),
+        r(-0.1, -0.45, 5.0, 0.05),
+        r(5.0, -0.1, 10.1, 0.0),
+    ];
+    let plate = SpacePlate::build_from_wall_rects(&rects, opts(0.01, 0.5));
+    let f = only_room(&plate);
+    let net = signed_area(&plate.net_outline(f, true));
+    assert!((net - (50.0 - 5.0 * 0.05)).abs() < 1e-6, "net outline {net} m²");
+}
+
 #[test]
 fn find_vertex_near_finds_nothing_within_a_negative_tolerance_14048() {
     // Squaring the tolerance turned -1 into a 1 m search radius.

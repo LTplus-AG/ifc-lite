@@ -186,14 +186,17 @@ impl Arrangement {
 ///
 /// A NaN or negative tolerance means no snapping (#14048): left as is, NaN
 /// fails every distance test (so even coincident corners stay apart) and a
-/// negative one inverts the corner-snap bboxes. Likewise a NaN or negative
-/// half-thickness is centreline-only, the value the wasm boundary clamps to.
+/// negative one inverts the corner-snap bboxes. Likewise a half-thickness
+/// that is not a finite, non-negative number is centreline-only: the wasm
+/// boundary clamps NaN and negatives the same way, and an infinite one has
+/// no face to offset to.
 fn admit(segments: &[InputSegment], snap: f64) -> (Vec<InputSegment>, f64) {
     let admitted = segments
         .iter()
         .filter(|s| s.a.iter().chain(&s.b).all(|c| c.is_finite()))
         .map(|s| {
-            let half_thickness = if s.half_thickness >= 0.0 { s.half_thickness } else { 0.0 };
+            let ht = s.half_thickness;
+            let half_thickness = if ht.is_finite() && ht >= 0.0 { ht } else { 0.0 };
             InputSegment { half_thickness, ..*s }
         })
         .collect();

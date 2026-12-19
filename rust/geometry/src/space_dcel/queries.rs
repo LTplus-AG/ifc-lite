@@ -136,7 +136,9 @@ impl SpacePlate {
         }
         // An inset deeper than the room's half-width turns it inside out
         // (#14048): mirrored on one axis it winds the other way, on both it
-        // keeps its winding but every edge runs backwards.
+        // keeps its winding but every edge runs backwards. A single reversed
+        // edge is no inversion: a jog between walls of different thickness
+        // legitimately runs back between the two faces.
         let (got, want) = (polygon_area(&verts), polygon_area(&centre));
         if got.abs() <= EPS || got * want < 0.0 {
             return centre;
@@ -144,7 +146,7 @@ impl SpacePlate {
         if inset && got.abs() > want.abs() + 1e-6 {
             return centre;
         }
-        if inset && verts.len() == n && any_edge_reversed(&verts, &lines) {
+        if inset && verts.len() == n && all_edges_reversed(&verts, &lines) {
             return centre;
         }
         if !is_simple_polygon(&verts) {
@@ -215,7 +217,7 @@ impl SpacePlate {
             || off_area.abs() <= EPS
             || off_area * net_area < 0.0
             || off_area.abs() > 4.0 * net_area.abs() + 25.0
-            || (factor < 0.0 && any_edge_reversed(&verts, &lines))
+            || (factor < 0.0 && all_edges_reversed(&verts, &lines))
         {
             return None;
         }
@@ -299,13 +301,15 @@ fn shifted_line(a: [f64; 2], b: [f64; 2], left: f64) -> Option<Line> {
     Some(([a[0] - uy * left, a[1] + ux * left], [ux, uy]))
 }
 
-/// Whether some edge `verts[i]`→`verts[i + 1]` runs against `lines[i]`, the
-/// line it was offset along: the sign of a ring inset past its half-width.
-fn any_edge_reversed(verts: &[[f64; 2]], lines: &[Line]) -> bool {
+/// Whether every edge `verts[i]`→`verts[i + 1]` runs against `lines[i]`, the
+/// line it was offset along: a ring inset past its half-width in both
+/// directions, point-mirrored with its winding intact. A zero-length edge
+/// (two faces exactly flush) does not count as reversed.
+fn all_edges_reversed(verts: &[[f64; 2]], lines: &[Line]) -> bool {
     let n = verts.len();
-    (0..n).any(|i| {
+    (0..n).all(|i| {
         let (p, q, d) = (verts[i], verts[(i + 1) % n], lines[i].1);
-        (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] <= 0.0
+        (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] < 0.0
     })
 }
 

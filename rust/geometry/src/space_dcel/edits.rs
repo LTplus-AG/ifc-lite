@@ -124,14 +124,14 @@ impl SpacePlate {
     /// The boundary half-edge of `face` leaving `v` that a cut towards `toward`
     /// starts from. The boundary visits a bridge end twice, once per side of
     /// the bridge, so `v` can have several; take the visit whose interior
-    /// wedge holds `toward` (#14048), else the first.
+    /// wedge holds `toward` (#14048), else the last, as before.
     fn cut_exit(&self, face: FaceId, v: VertexId, toward: VertexId) -> Option<HalfEdgeId> {
         let angle = |to: VertexId| {
             let (p, q) = (self.vertices[v.0 as usize].pos, self.vertices[to.0 as usize].pos);
             (q[1] - p[1]).atan2(q[0] - p[0])
         };
         let ccw = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
-        let mut first = None;
+        let mut last = None;
         for h in self.face_half_edges(face) {
             let he = &self.half_edges[h.0 as usize];
             if he.origin != v {
@@ -146,9 +146,9 @@ impl SpacePlate {
             if off > 0.0 && off < span {
                 return Some(h);
             }
-            first.get_or_insert(h);
+            last = Some(h);
         }
-        first
+        last
     }
 
     /// Insert a new vertex at `(x, y)` on the undirected edge `edge` (and its

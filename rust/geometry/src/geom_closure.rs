@@ -239,6 +239,10 @@ impl GeometryHasher {
         // magnitude is sound either way; taking it keeps that pre-existing
         // orientation defect (a normals/lighting bug, out of scope here) from
         // turning into a negative volume.
-        Some((self.volume6 / 6.0).abs())
+        //
+        // A closed verdict says nothing about the coordinates: a non-finite
+        // position (or a sum that overflowed) leaves no volume to report.
+        let volume = (self.volume6 / 6.0).abs();
+        volume.is_finite().then_some(volume)
     }
 }

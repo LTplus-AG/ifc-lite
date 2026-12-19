@@ -133,11 +133,14 @@ export function withSymbolicHandle<T extends SymbolicHandle, R>(handle: T, read:
     completed = true;
     return result;
   } finally {
-    try {
+    if (completed) {
       handle.free();
-    } catch (error) {
-      if (completed) throw error;
-      console.debug('[annotations] WASM cleanup failed after a symbolic read error', error);
+    } else {
+      try {
+        handle.free();
+      } catch (error) {
+        console.debug('[annotations] WASM cleanup failed after a symbolic read error', error);
+      }
     }
   }
 }

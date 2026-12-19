@@ -28,6 +28,7 @@ import { idsAuthoringModelTools } from './ids-authoring-model.js';
 import { presentationTools } from './presentation.js';
 import { surfaceAction, viewerSelect } from './surface-action.js';
 import { idsSchemaTools } from './ids-schema.js';
+import { paramTools } from './param.js';
 import { scriptTools } from './script-run.js';
 import { transformTools } from './transform.js';
 
@@ -65,6 +66,7 @@ export function buildDefaultToolRegistry(): ToolRegistry {
   registry.registerAll(idsAuthoringTools);
   registry.registerAll(idsAuthoringModelTools);
   registry.registerAll(idsSchemaTools);
+  registry.registerAll(paramTools);
   registry.registerAll(layerTools);
   registry.registerAll(presentationTools);
   registry.registerAll(scriptTools);

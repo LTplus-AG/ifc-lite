@@ -24,7 +24,7 @@ import { buildDefaultToolRegistry } from './index.js';
 import { transformTools } from './transform.js';
 import { ToolRegistry } from './types.js';
 
-/** Full-scope catalog budget before the separately budgeted health and scripting tools. */
+/** Full-scope catalog budget before the separately budgeted health, scripting and parametric tools. */
 const TOOLS_LIST_BUDGET = 149_000;
 
 /**
@@ -119,7 +119,9 @@ describe('tool catalog', () => {
     expect(healthBytes).toBeLessThanOrEqual(2_500);
     const topologyBytes = wireBytes(['model_door_topology']);
     expect(topologyBytes).toBeLessThanOrEqual(1_500);
-    const addedBytes = scriptingBytes + healthBytes + topologyBytes;
+    const paramBytes = wireBytes(listed.map((tool) => tool.name).filter((name) => name.startsWith('param_')));
+    expect(paramBytes).toBeLessThanOrEqual(7_800);
+    const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes;
     expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
     expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
   });

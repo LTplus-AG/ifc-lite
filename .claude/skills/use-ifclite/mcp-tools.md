@@ -78,6 +78,10 @@ rule set), `review_findings`, `cost_evaluate`.
 `ids_read`, `ids_apply_ops`, `ids_write`, `ids_lint`, `ids_audit`, `ids_diff`,
 `ids_preview`, `ids_test`, `ids_coverage`, `ids_infer`.
 
+**Parametric definitions** (ifcx-param; no model needed, nothing saved) —
+`param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`,
+`param_preview`, `param_explain`, `param_print`, `param_pin`.
+
 **Clash** — `clash_check`, `clash_matrix`.
 
 **bSDD** — `bsdd_search`, `bsdd_class`, `bsdd_match`, `bsdd_property_sets`.

@@ -68,7 +68,7 @@ export function clearViewAndTypeOverrides(get: Get, modelId: string): void {
  */
 function reportUnreplayable(
   direction: 'undo' | 'redo',
-  type: 'CREATE_PROPERTY_SET' | 'DELETE_PROPERTY_SET' | 'DELETE_QUANTITY' | 'DELETE_QUANTITY_SET',
+  type: 'DETACH_PROPERTY_SET' | 'DETACH_QUANTITY_SET' | 'CREATE_PROPERTY_SET' | 'DELETE_PROPERTY_SET' | 'DELETE_QUANTITY' | 'DELETE_QUANTITY_SET',
   entityId: number,
 ): void {
   console.warn(`${direction}: ${type} on #${entityId} carries no set snapshot; the view was left unchanged`);

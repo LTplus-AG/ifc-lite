@@ -5,9 +5,10 @@
 //! then treats the result as that model's source. Unit-aware federation,
 //! GlobalId reconciliation and id offsetting are therefore unchanged.
 //!
-//! The TypeScript bake passes no georeferencing edits to `StepExporter`, so a
-//! log's `georefMutations` are not applied to a merged export either; the
-//! merge says so in its warnings instead of dropping them silently.
+//! The TypeScript bake (`merged-bake.ts`) now also writes a model's
+//! georeferencing edits; this writer does not yet, so a log's
+//! `georefMutations` are left out of a merged export and the merge says so in
+//! its warnings instead of dropping them silently.
 
 use std::io;
 
@@ -63,7 +64,7 @@ pub fn export_merged_models_with_logs(
     }
     if georef_dropped > 0 {
         stats.warnings.push(format!(
-            "{georef_dropped} model log(s) carried georeferencing edits, which a merged export does not apply (as MergedExporter does not); export the model on its own to write them."
+            "{georef_dropped} model log(s) carried georeferencing edits, which a native merged export does not apply yet; export the model on its own to write them."
         ));
     }
     Ok((out, stats))

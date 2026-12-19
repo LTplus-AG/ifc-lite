@@ -27,10 +27,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   IfcParser,
+  extractPredefinedPropertySetNames,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
-  extractTypeEntityOwnProperties,
-  getInheritanceChainAcrossSchemas,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
@@ -82,16 +81,15 @@ async function parse(text: string): Promise<IfcDataStore> {
 }
 
 /**
- * The viewer's wiring: a type object's base is its own sets. A type object is
- * any `IfcTypeObject` subtype (`IfcDoorStyle` and `IfcWindowStyle` included),
- * as the viewer's reader (`current-property-sets.ts`) decides it.
+ * The viewer's wiring (`configureMutationView`): the property base is read
+ * through the view itself, so a set or member the session renamed, re-listed
+ * or deleted reads as it now stands (#14048), and the predefined sets
+ * (`IfcDoorLiningProperties` and kin) are named for the read-only guard.
+ * Quantities stay read from the source, as both writers export them.
  */
 function configure(view: MutablePropertyView, store: IfcDataStore): void {
-  view.setOnDemandExtractor((id: number) => {
-    const typeName = store.entities?.getTypeName(id) ?? '';
-    if (getInheritanceChainAcrossSchemas(typeName).includes('IfcTypeObject')) return extractTypeEntityOwnProperties(store, id);
-    return extractPropertiesOnDemand(store, id);
-  });
+  view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+  view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetNames(store, id, current, occurrenceId));
   view.setQuantityExtractor((id: number) => extractQuantitiesOnDemand(store, id));
 }
 
@@ -189,9 +187,12 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       const view = new MutablePropertyView(null, 'model');
       configure(view, store);
       for (const entity of c.log.newEntities ?? []) view.restoreNewEntity(entity);
-      view.importMutations(JSON.stringify(c.log));
       const georefMutations = (c.log as { georefMutations?: StepExportOptions['georefMutations'] }).georefMutations;
-      expect(() => new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp, ...(georefMutations ? { georefMutations } : {}) })).toThrow(c.error);
+      // The replay itself may refuse (a predefined set is read-only), or the export.
+      expect(() => {
+        view.importMutations(JSON.stringify(c.log));
+        new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp, ...(georefMutations ? { georefMutations } : {}) });
+      }).toThrow(c.error);
     });
   }
 

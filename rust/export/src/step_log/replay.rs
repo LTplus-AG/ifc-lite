@@ -176,17 +176,17 @@ pub(crate) fn replay(
                     let ty = m.value_type.map_or(pvt::STRING, |t| t as u8);
                     // `applyMutationsBatch` hands `mutation.unit` to `setProperty`.
                     let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: m.unit.clone(), data_type: m.data_type.clone() };
-                    o.set_property(base, e, set, prop);
+                    o.set_property(base, e, set, prop).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteProperty => {
                 if let (Some(set), Some(name)) = (set, name) {
-                    o.delete_property(base, e, set, name);
+                    o.delete_property(base, e, set, name).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeletePropertySet => {
                 if let Some(set) = set {
-                    o.delete_property_set(base, e, set);
+                    o.delete_property_set(base, e, set).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteQuantitySet => {
@@ -216,7 +216,7 @@ pub(crate) fn replay(
             }
             MutationKind::CreatePropertySet => {
                 if let (Some(set), Some(Value::Array(members))) = (set, m.new_value.as_ref()) {
-                    o.create_property_set(e, set, members);
+                    o.create_property_set(base, e, set, members).map_err(Unsupported)?;
                 }
             }
             MutationKind::UpdatePositionalAttribute => {

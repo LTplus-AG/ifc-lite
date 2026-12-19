@@ -90,6 +90,9 @@ pub(crate) struct Overlay {
     pub(crate) retype_order: Vec<u32>,
     /// Highest id the overlay allocated or restored (`nextAllocatedId`).
     pub(crate) next_allocated: u32,
+    /// Bumped by every edit to a record itself (created, deleted, retyped,
+    /// named or positional edit): what the live base reads through.
+    pub(crate) entity_revision: u64,
 }
 
 impl Overlay {
@@ -177,35 +180,56 @@ impl Overlay {
 
     /// Whether `set` is in `e`'s base and not masked by a `deletePropertySet`.
     fn base_has_set(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
-        !self.deleted_psets.contains(&(e, set.to_string())) && base.psets(e).iter().any(|p| p.name == set)
+        !self.deleted_psets.contains(&(e, set.to_string())) && base.psets(self, e).iter().any(|p| p.name == set)
     }
 
-    /// `readPropertyValue`: `None` when the property is absent; a present
-    /// property may hold an explicit `null` (`$`, `.U.`).
-    fn property_value(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> Option<Value> {
+    /// Whether `set` in `e`'s unmasked base has member `name`.
+    fn base_has_property(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
+        !self.deleted_psets.contains(&(e, set.to_string()))
+            && base.psets(self, e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name))
+    }
+
+    /// `readPropertyValue(…) !== undefined`: whether the property is present
+    /// (it may hold an explicit `null`: `$`, `.U.`).
+    fn has_property(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
         if let Some(m) = self.props.get(&(e, set.to_string(), name.to_string())) {
-            return (m.op != Op::Delete).then(|| m.value.clone());
+            return m.op != Op::Delete;
         }
-        if let Some(p) = self
-            .new_psets
-            .get(&e)
-            .and_then(|s| s.iter().find(|p| p.name == set))
-            .and_then(|p| p.properties.iter().find(|pr| pr.name == name))
-        {
-            return Some(p.value.clone());
+        let in_new = self.new_psets.get(&e).and_then(|s| s.iter().find(|p| p.name == set));
+        in_new.is_some_and(|p| p.properties.iter().any(|pr| pr.name == name)) || self.base_has_property(base, e, set, name)
+    }
+
+    /// `refusePredefinedSet`: an edit that would land in a predefined set
+    /// (`IfcDoorLiningProperties` and kin) is refused, as `predefinedSetRefusal`
+    /// words it. Without `prop` any predefined namesake refuses; with it, the
+    /// set `editableOwner` claims does: an ordinary namesake holding `prop`,
+    /// else one holding it, else the first ordinary namesake, else the
+    /// predefined one.
+    fn refuse_predefined(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, action: &str, prop: Option<&str>) -> Result<(), String> {
+        let predefined: Vec<_> = base.predefined(self, e).into_iter().filter(|p| p.name == set).collect();
+        if predefined.is_empty() {
+            return Ok(());
         }
-        if self.deleted_psets.contains(&(e, set.to_string())) {
-            return None;
+        let refused = match prop {
+            None => true,
+            Some(name) => {
+                let ordinary = self.new_psets.get(&e).is_some_and(|s| s.iter().any(|p| p.name == set)) || self.base_has_set(base, e, set);
+                // The unmasked base set keeps its base members for the claim.
+                let held = self.has_property(base, e, set, name) || self.base_has_property(base, e, set, name);
+                !held && (!ordinary || predefined.iter().any(|p| p.properties.iter().any(|pr| pr == name)))
+            }
+        };
+        if refused {
+            return Err(format!(
+                "Cannot {action} \"{set}\": it is a predefined property set (its values are attributes of the IFC record), which is read-only."
+            ));
         }
-        base.psets(e)
-            .into_iter()
-            .filter(|pset| pset.name == set)
-            .find_map(|pset| pset.properties.into_iter().find(|p| p.name == name))
-            .map(|p| p.value)
+        Ok(())
     }
 
     /// `setProperty(entity, set, name, value, valueType, …, dataType)` as the replay calls it.
-    pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, prop: Prop) {
+    pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, prop: Prop) -> Result<(), String> {
+        self.refuse_predefined(base, e, set, "edit", Some(&prop.name))?;
         // A set masked by `deletePropertySet` is re-created, not edited in place.
         let in_base = self.base_has_set(base, e, set);
         let in_new = self.new_pset(e, set).is_some();
@@ -225,19 +249,16 @@ impl Overlay {
             PropMut { op: Op::Set, value: prop.value, value_type: Some(prop.ty), unit: prop.unit, data_type: prop.data_type },
         );
         self.touch(e, set, false);
+        Ok(())
     }
 
     /// `deleteProperty`.
-    pub(crate) fn delete_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) {
-        let old = self.property_value(base, e, set, name);
-        let in_new =
-            self.new_pset(e, set).is_some_and(|p| p.properties.iter().any(|pr| pr.name == name));
-        if old.is_none() && !in_new {
-            return;
+    pub(crate) fn delete_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> Result<(), String> {
+        self.refuse_predefined(base, e, set, "delete from", Some(name))?;
+        if !self.has_property(base, e, set, name) {
+            return Ok(());
         }
-        let in_base = !self.deleted_psets.contains(&(e, set.to_string()))
-            && base.psets(e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name));
-        if in_base {
+        if self.base_has_property(base, e, set, name) {
             self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
         } else {
             self.drop_prop(e, set, name);
@@ -253,10 +274,12 @@ impl Overlay {
             self.remove_new_pset(e, set);
         }
         self.touch(e, set, false);
+        Ok(())
     }
 
     /// `createPropertySet`.
-    pub(crate) fn create_property_set(&mut self, e: u32, set: &str, members: &[Value]) {
+    pub(crate) fn create_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
+        self.refuse_predefined(base, e, set, "replace", None)?;
         let mut properties = Vec::new();
         for m in members {
             let name = m.get("name").map(json_to_js_string).unwrap_or_else(|| "undefined".to_string());
@@ -271,16 +294,18 @@ impl Overlay {
             self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });
         }
         self.touch(e, set, false);
+        Ok(())
     }
 
     /// `deletePropertySet`.
-    pub(crate) fn delete_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) {
+    pub(crate) fn delete_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> Result<(), String> {
+        self.refuse_predefined(base, e, set, "delete", None)?;
         if let Some(removed) = self.remove_new_pset(e, set) {
             for p in removed.properties {
                 self.drop_prop(e, set, &p.name);
             }
         }
-        for pset in base.psets(e) {
+        for pset in base.psets(self, e) {
             if pset.name != set {
                 continue;
             }
@@ -290,9 +315,11 @@ impl Overlay {
             }
         }
         self.touch(e, set, false);
+        Ok(())
     }
 
     pub(crate) fn set_attribute(&mut self, e: u32, name: &str, value: String) {
+        self.entity_revision += 1;
         let attrs = self.attributes.entry(e).or_default();
         if attrs.is_empty() && !self.attribute_order.contains(&e) {
             self.attribute_order.push(e);

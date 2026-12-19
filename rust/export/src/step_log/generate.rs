@@ -144,7 +144,7 @@ fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
     let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass.src, &|id| pass.is_deleted(id))
+    find_length_unit_reference(&preferred, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 

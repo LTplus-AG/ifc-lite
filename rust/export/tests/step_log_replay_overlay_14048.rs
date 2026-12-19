@@ -3,7 +3,7 @@
 //! #14048: replaying a mutation log into the overlay must leave what
 //! `importMutations` leaves in a view wired like the viewer's
 //! (`applyMutationsBatch`, `property-overlay-ops.ts`,
-//! `current-property-sets.ts`), and a merged export may only warn about
+//! `current-property-sets.ts`, `predefinedSetRefusal`), and a merged export may only warn about
 //! georeferencing edits a log actually requests (`hasGeorefEdits`).
 
 use ifc_lite_export::{
@@ -115,6 +115,79 @@ fn a_style_type_objects_own_set_takes_a_member_delete() {
         let member = records.iter().find(|l| l.starts_with(&format!("{member}="))).expect("the member");
         assert!(member.contains("'Keep'"), "{output}");
     }
+}
+
+/// The viewer reads a set through the session's edits (`effectiveMetadataRecord`):
+/// once `Pset_A` is renamed `Next`, an edit addressed to `Pset_A` finds no set,
+/// so the renamed set keeps both members, the `$` one included.
+#[test]
+fn an_edit_after_a_set_rename_addresses_the_renamed_set() {
+    let rename = r#"{"type":"UPDATE_ATTRIBUTE","entityId":22,"attributeName":"Name","newValue":"Next"}"#;
+    for member in ["Empty", "Keep"] {
+        let delete = format!(r#"{{"type":"DELETE_PROPERTY","entityId":1,"psetName":"Pset_A","propName":"{member}"}}"#);
+        let output = export(IFC4, &format!("{rename},{delete}"));
+        assert!(
+            data(&output).contains(&"#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Next',$,(#20,#21));"),
+            "{member}: {output}"
+        );
+        assert!(output.contains("#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);"), "{member}: {output}");
+        assert!(output.contains("#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);"), "{member}: {output}");
+    }
+}
+
+/// `findSourceProjectLengthUnit` reads the project as the view does: once it is
+/// deleted there is no length unit, whichever order the two records come in.
+#[test]
+fn a_deleted_project_leaves_a_created_property_without_a_unit() {
+    let delete = r#"{"type":"DELETE_ENTITY","entityId":2}"#;
+    let create = r#"{"type":"CREATE_PROPERTY","entityId":1,"psetName":"Pset_New","propName":"Height","newValue":3.0,"valueType":1,"unit":"METRE"}"#;
+    for log in [format!("{delete},{create}"), format!("{create},{delete}")] {
+        let output = export(IFC4, &log);
+        assert!(!output.contains("IFCPROJECT("), "{log}: {output}");
+        assert!(output.contains("IFCPROPERTYSINGLEVALUE('Height',$,IFCREAL(3.),$);"), "{log}: {output}");
+    }
+}
+
+/// A type object's own set is read through the session's edits too: a member
+/// renamed `Next` is deleted by that name and leaves the file.
+#[test]
+fn a_style_type_objects_renamed_member_is_deleted_by_its_new_name() {
+    let output = export(
+        IFC2X3_STYLES,
+        r#"{"type":"UPDATE_ATTRIBUTE","entityId":30,"attributeName":"Name","newValue":"Next"},
+           {"type":"DELETE_PROPERTY","entityId":33,"psetName":"Pset_DoorCommon","propName":"Next"}"#,
+    );
+    let records = data(&output);
+    assert!(!records.iter().any(|l| l.starts_with("#30=")), "{output}");
+    let set = records.iter().find(|l| l.contains("'Pset_DoorCommon'")).expect("the regenerated set");
+    assert!(set.contains("'0DoorSetGlobalId000032'") && set.ends_with(",(#31));"), "{output}");
+}
+
+/// `predefinedSetRefusal`: a door lining set's values are its record's own
+/// attributes, so an edit of one is refused as read-only, not written as a
+/// second `Lining` set.
+#[test]
+fn an_edit_of_a_predefined_set_is_refused() {
+    let lining = IFC2X3_STYLES.replace(",(#32),$,$,.SINGLE", ",(#32,#34),$,$,.SINGLE").replace(
+        "ENDSEC;\nEND",
+        "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);\nENDSEC;\nEND",
+    );
+    let edit = |set: &str, name: &str| {
+        let log = format!(
+            r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":33,"psetName":"{set}","propName":"{name}","newValue":4,"valueType":1}}]}}"#
+        );
+        export_step_with_log(lining.as_bytes(), &StepOptions::default(), &MutationLog::from_json(&log).expect("log"))
+    };
+    let err = edit("Lining", "LiningDepth").expect_err("a predefined set is read-only");
+    assert!(
+        err.to_string().contains(
+            "Cannot edit \"Lining\": it is a predefined property set (its values are attributes of the IFC record), which is read-only."
+        ),
+        "{err}"
+    );
+    // Control: the ordinary set beside it stays editable.
+    let (output, _) = edit("Pset_DoorCommon", "Keep").expect("an ordinary set is editable");
+    assert!(output.contains("IFCPROPERTYSINGLEVALUE('Keep',$,IFCREAL(4.),$);"), "{output}");
 }
 
 fn merged_warnings(log: &str) -> Vec<String> {

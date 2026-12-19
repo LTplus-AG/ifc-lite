@@ -1113,6 +1113,26 @@
    "#30=IFCSTYLEDITEM(#22,(#29),$);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "door-lining": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC2X3'));",
+   "ENDSEC;",
+   "DATA;",
+   "#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+   "#31=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+   "#32=IFCPROPERTYSET('0DoorSetGlobalId000032',$,'Pset_DoorCommon',$,(#30,#31));",
+   "#33=IFCDOORSTYLE('0DoorStyleGlobalId0033',$,'Door style',$,$,(#32,#34),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
+   "#40=IFCPROPERTYSINGLEVALUE('Glazing',$,IFCLABEL('double'),$);",
+   "#41=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+   "#42=IFCPROPERTYSET('0WindowSetGlobalId0042',$,'Pset_WindowCommon',$,(#40,#41));",
+   "#43=IFCWINDOWSTYLE('0WindowStyleGlobalId43',$,'Window style',$,$,(#42),$,$,.NOTDEFINED.,.SINGLE_PANEL.,.F.,.F.);",
+   "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -9639,6 +9659,211 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "edit-after-set-rename-addresses-the-new-name",
+   "why": "#14048: the viewer reads a property set through the session's edits, so once Pset_A is renamed Next a delete addressed to Pset_A finds nothing and the set keeps both members under its new name.",
+   "source": "replay-overlay",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "attributeName": "Name",
+      "newValue": "Next",
+      "oldValue": "Pset_A"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_A",
+      "propName": "Empty",
+      "oldValue": null,
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 1 modification'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Next',$,(#20,#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#22);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "deleted-project-drops-created-property-unit",
+   "why": "#14048: with the project deleted there is no source project length unit, so a created length property is written without a unit, whichever order the two records come in.",
+   "source": "replay-overlay",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 2
+     },
+     {
+      "id": "m2",
+      "type": "CREATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_New",
+      "propName": "Height",
+      "oldValue": null,
+      "newValue": 3,
+      "valueType": 1,
+      "unit": "METRE"
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#22);",
+    "#24=IFCPROPERTYSINGLEVALUE('Height',$,IFCREAL(3.),$);",
+    "#25=IFCPROPERTYSET('<GUID>',$,'Pset_New',$,(#24));",
+    "#26=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#25);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "created-property-unit-then-project-deleted",
+   "why": "#14048: the unit resolves when the file is written, so deleting the project after creating the property also leaves the unit out.",
+   "source": "replay-overlay",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "CREATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "psetName": "Pset_New",
+      "propName": "Height",
+      "oldValue": null,
+      "newValue": 3,
+      "valueType": 1,
+      "unit": "METRE"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 2
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21));",
+    "#23=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#22);",
+    "#24=IFCPROPERTYSINGLEVALUE('Height',$,IFCREAL(3.),$);",
+    "#25=IFCPROPERTYSET('<GUID>',$,'Pset_New',$,(#24));",
+    "#26=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#25);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "style-type-object-renamed-member-delete",
+   "why": "#14048: the viewer reads a type object's own set through the session's edits, so a member renamed Next is deleted by that name and its record leaves the file.",
+   "source": "style-type-objects",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 30,
+      "attributeName": "Name",
+      "newValue": "Next",
+      "oldValue": "FireRating"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Next",
+      "oldValue": "EI30",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#31=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#40=IFCPROPERTYSINGLEVALUE('Glazing',$,IFCLABEL('double'),$);",
+    "#41=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#42=IFCPROPERTYSET('0WindowSetGlobalId0042',$,'Pset_WindowCommon',$,(#40,#41));",
+    "#43=IFCWINDOWSTYLE('0WindowStyleGlobalId43',$,'Window style',$,$,(#42),$,$,.NOTDEFINED.,.SINGLE_PANEL.,.F.,.F.);",
+    "#44=IFCPROPERTYSET('0DoorSetGlobalId000032',$,'Pset_DoorCommon',$,(#31));",
+    "#33=IFCDOORSTYLE('0DoorStyleGlobalId0033',$,'Door style',$,$,(#44),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [
@@ -10703,6 +10928,30 @@
     "exportedAt": 0
    },
    "error": "Cannot write \"IFC;BAD\" as a STEP type name"
+  },
+  {
+   "name": "predefined-set-edit",
+   "why": "#14048: a door lining set's values are attributes of its record, so the viewer refuses an edit of one as read-only; writing it would add a second Lining set beside the record.",
+   "source": "door-lining",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "psetName": "Lining",
+      "propName": "LiningDepth",
+      "oldValue": 0.1,
+      "newValue": 4,
+      "valueType": 1
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Cannot edit \"Lining\": it is a predefined property set"
   }
  ]
 }

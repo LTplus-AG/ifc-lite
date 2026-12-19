@@ -178,7 +178,7 @@ export function interruptedSeedMarker(at: string): GeometrySeedMarker {
  */
 export function readGeometrySeedMarker(doc: SeedMetaDoc): GeometrySeedMarker | null {
   const raw = metaMapOf(doc).get(GEOMETRY_SEED_META_KEY);
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;

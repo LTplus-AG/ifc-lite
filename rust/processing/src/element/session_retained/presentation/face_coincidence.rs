@@ -23,11 +23,12 @@ fn lift(region: &Region, q: [f64; 2], s: f64) -> V {
     let g = region.generator;
     [q[0] + s * g[0], q[1] + s * g[1], s * g[2]]
 }
-/// A boundary curve's ends and middle.
+/// A boundary curve's ends, and an arc's quarter points. Ends and middle alone are two
+/// antipodal points on a full circle: a line, which fixes no cap plane (#14048).
 fn marks(segment: &Segment) -> Vec<[f64; 2]> {
     match *segment {
         Segment::Line { a, b } => vec![a, b],
-        Segment::Arc { center, radius, x, nz, start, sweep } => [0., 0.5, 1.].iter()
+        Segment::Arc { center, radius, x, nz, start, sweep } => [0., 0.25, 0.5, 0.75, 1.].iter()
             .map(|f| { let (sin, cos) = (start + f * sweep).sin_cos();
                 [center[0] + radius * (x[0] * cos - nz * x[1] * sin), center[1] + radius * (x[1] * cos + nz * x[0] * sin)] })
             .collect(),

@@ -13,6 +13,8 @@ import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from '
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Diamond, FileText, Plus, Search } from 'lucide-react';
 import { describeFacet, type LintSeverity, type StudioDocument } from '@ifc-lite/ids-authoring';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { outlineKey, outlineRows, type OutlineRow } from '@/lib/ids-studio/outline';
@@ -113,15 +115,15 @@ export function StudioOutline({ doc }: { doc: StudioDocument }) {
   return <div className="flex h-full min-h-0 flex-col">
     <div className="flex items-center gap-1 border-b border-border px-2 py-1">
       <Search className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-      <input aria-label={t('idsStudio.outline.filter')} placeholder={t('idsStudio.outline.filter')} value={filter} onChange={(event) => setFilter(event.target.value)}
-        className="h-6 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground" />
+      <Input aria-label={t('idsStudio.outline.filter')} placeholder={t('idsStudio.outline.filter')} value={filter} onChange={(event) => setFilter(event.target.value)}
+        className="h-6 min-w-0 flex-1 border-0 px-1 text-xs shadow-none" />
     </div>
-    <button type="button" onClick={() => { select(doc.nodes.document); setActive(null); }}
-      className={cn('flex items-center gap-1.5 px-2 py-1 text-left text-xs hover:bg-muted', selection === doc.nodes.document && 'bg-accent')}>
+    <PlainButton row onClick={() => { select(doc.nodes.document); setActive(null); }}
+      className={cn('flex items-center gap-1.5 px-2 py-1 text-xs hover:bg-muted', selection === doc.nodes.document && 'bg-accent')}>
       <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className="truncate font-medium">{doc.ids.info.title || t('idsStudio.outline.untitled')}</span>
       {severity.get(doc.nodes.document) && <SeverityIcon severity={severity.get(doc.nodes.document) as LintSeverity} />}
-    </button>
+    </PlainButton>
     <div ref={scrollRef} role="tree" aria-label={t('idsStudio.outline.label')} tabIndex={0} onKeyDown={onKeyDown} onClick={onTreeClick}
       aria-activedescendant={focused && rows.some((r) => r.id === focused) ? `outline-${focused}` : undefined}
       className="min-h-0 flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
@@ -151,8 +153,8 @@ export function StudioOutline({ doc }: { doc: StudioDocument }) {
         })}
       </div>
     </div>
-    <button type="button" onClick={addSpec} className="flex items-center gap-1.5 border-t border-border px-2 py-1.5 text-left text-xs text-primary hover:bg-muted">
+    <PlainButton row onClick={addSpec} className="flex items-center gap-1.5 border-t border-border px-2 py-1.5 text-xs text-primary hover:bg-muted">
       <Plus className="h-3.5 w-3.5" aria-hidden />{t('idsStudio.outline.addSpec')}
-    </button>
+    </PlainButton>
   </div>;
 }

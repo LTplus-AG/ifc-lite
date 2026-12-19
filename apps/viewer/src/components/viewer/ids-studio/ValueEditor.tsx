@@ -15,6 +15,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { Check, X } from 'lucide-react';
 import { formatConstraint, type IDSConstraint } from '@ifc-lite/ids';
 import type { ValueInput } from '@ifc-lite/ids-authoring';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formFromConstraint, inputFromForm, sampleMatches, VALUE_KINDS, emptyForm, type ValueForm, type ValueKind } from '@/lib/ids-studio/value-model';
@@ -86,7 +87,7 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
     </div>
     {form.kind === 'equals' && <div className="space-y-0.5">
       <label htmlFor={`${id}-equals`} className="block text-2xs text-muted-foreground">{t('common.value')}</label>
-      <input id={`${id}-equals`} className="h-7 w-full rounded border border-input bg-background px-2 text-xs font-mono" value={form.text}
+      <Input id={`${id}-equals`} className="h-7 px-2 font-mono text-xs" value={form.text}
         onChange={(event) => setForm({ ...form, text: event.target.value })}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); apply(); } }} />
     </div>}
@@ -104,9 +105,9 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
     </div>}
     {constraint && <div className="flex items-center gap-1.5">
       <label htmlFor={`${id}-sample`} className="shrink-0 text-2xs text-muted-foreground">{t('idsStudio.value.test')}</label>
-      <input id={`${id}-sample`} className="h-6 min-w-0 flex-1 rounded border border-input bg-background px-1.5 text-xs font-mono" value={sample}
+      <Input id={`${id}-sample`} className="h-6 min-w-0 flex-1 px-1.5 font-mono text-xs" value={sample}
         placeholder={t('idsStudio.value.testPlaceholder')} onChange={(event) => setSample(event.target.value)} />
-      {sampleResult !== null && <output className={sampleResult ? 'inline-flex items-center gap-0.5 text-2xs text-emerald-600' : 'inline-flex items-center gap-0.5 text-2xs text-destructive'}>
+      {sampleResult !== null && <output className={sampleResult ? 'inline-flex items-center gap-0.5 text-2xs text-ok' : 'inline-flex items-center gap-0.5 text-2xs text-destructive'}>
         {sampleResult ? <Check className="h-3 w-3" aria-hidden /> : <X className="h-3 w-3" aria-hidden />}
         {t(sampleResult ? 'idsStudio.value.matches' : 'idsStudio.value.noMatch')}
       </output>}

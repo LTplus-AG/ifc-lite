@@ -136,7 +136,12 @@ async fn retained_browser_invalid_limits_preserve_actual_worker_and_existing_lea
         assert_eq!(worker.incarnation(), incarnation);
     }
     // A bounded copy refusal releases unpublished handles and preserves this Worker.
-    assert!(worker.evaluate_retained(request(RECTANGLE, &worker), 0.001, 5., 64).await.is_err());
+    // It must stay a resource refusal: a transactional kernel status would also
+    // keep the Worker live, so liveness alone cannot tell the two apart.
+    assert!(matches!(
+        worker.evaluate_retained(request(RECTANGLE, &worker), 0.001, 5., 64).await,
+        Err(BrowserError::ResourceLimit(_))
+    ));
     assert_eq!(worker.incarnation(), incarnation);
     original.validate_live().unwrap();
 }

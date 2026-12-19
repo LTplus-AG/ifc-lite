@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { pickGreenCommit } from './release-nightly.mjs';
-import { batches, cohort } from './release-param-runtime.mjs';
+import { batches as original, cohort } from './release-param-runtime.mjs';
 import { checkArtifact, checkProjection, checkProtection, digest, dispatch, pushRoute,
   repo, source, train, trainHash, verifyWindow, windowGuard, workflow } from './lib/recovery-authority.mjs';
 import { inspectPlan, openReceipt, publishBatches, registryEvidence, remaining, reviewPacks, selectPlan } from './lib/recovery-artifacts.mjs';
@@ -30,27 +30,27 @@ const env = { GITHUB_ACTOR: owner.login, GITHUB_ACTOR_ID: String(owner.id), GITH
   RECOVERY_TARGET: [head, tree, trainHash].join(':'), RUNNER_TEMP: '/unused' };
 const review = { operation: 'review', phase, target: head, dry_run: 'false' };
 const inputs = { ...review, operation: 'execute', review_run: '41', artifact_id: '33', receipt: 'c'.repeat(64) };
-const plan = { version: 1, plan: [...batches, [cohort.at(-1)], remaining] };
+const pins = new Map([
+  ['@ifc-lite/data', 'sha512-TciiPMQoP7FlhGGdkZ69bCTmoK1r4m+nb3A8+i5C/etYNr4tzKyf2xqmnR3CZnM50GB0YzpdPHcBON6pyF6G6A=='],
+  ['@ifc-lite/wasm', 'sha512-917gcWHWwS07ZF9cj6HGv5VF53/vRAtHfy/kQ19qIKaw3tBCkK/tUiMh1hIM5wLz5iHlUtsyxMp78M3viaWpiA=='],
+]);
+const batches = [[cohort[2]], [cohort[3], cohort[4]], [cohort[5]], [cohort[6]]];
+const plan = { version: 1, plan: [[...batches[1], ...batches[0]], ...batches.slice(2), [cohort.at(-1)], remaining] };
 const rest = { version: 1, plan: [remaining.slice(0, 15), remaining.slice(15)] };
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: only the reviewed successor after #14059, zero changesets cannot reach a writer', () => {
+test('#13830 1–3: only the reviewed successor after #14100, zero changesets cannot reach a writer', () => {
   const paths = [
-    '.github/workflows/release.yml',
     'RELEASE.md',
-    'scripts/lib/param-recovery-train.json',
     'scripts/lib/recovery-artifacts.mjs',
     'scripts/lib/recovery-authority.mjs',
-    'scripts/release-param-runtime.mjs',
-    'scripts/release-param-runtime.test.mjs',
-    'scripts/release-recovery.mjs',
     'scripts/release-recovery.test.mjs',
   ];
   const landing = {
-    parents: ['619e09598670020de0008c01dc3782460aa0be66'],
-    baseTree: '1bf6afe046fcade433a5fea7bac106575e9870f2',
+    parents: ['77673481c8441219a386a1fdfea6e6c8ccc861e3'],
+    baseTree: 'd51e4fccc1674315d1b6015704f789af1525e616',
     versionTree: train.versionTree, versionParents: [train.versionParent], ancestor: train.versionCommit,
     changes: paths.map(path => 'M\t' + path), summary: '',
     pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
@@ -103,6 +103,49 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
   assert.throws(() => check({}, head, gateFor(head, null)));
 });
 
+function published(url) {
+  const row = cohort.find(r => decodeURIComponent(url) === 'https://registry.npmjs.org/' + r.name + '/' + r.version);
+  if (!row || !pins.has(row.name)) return null;
+  return { ...row, dist: { integrity: pins.get(row.name),
+    attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } };
+}
+
+test('#13830 partial bootstrap rejects stale plans, changed levels and registry drift', async () => {
+  assert.deepEqual(selectPlan(phase, plan), batches);
+  assert.throws(() => selectPlan(phase, { version: 1, plan: [...original, [cohort.at(-1)], remaining] }));
+  for (const mutate of [p => p.pop(), p => p[0].push(cohort[0]), p => p[0].reverse(),
+    p => p[0].push(p[1].pop()), p => { p[0][0].version = '9.9.9'; }]) {
+    const changed = structuredClone(plan);
+    mutate(changed.plan);
+    assert.throws(() => selectPlan(phase, changed));
+  }
+  for (const name of pins.keys()) {
+    for (const change of [() => null, row => ({ ...row, version: '9.9.9' }),
+      row => ({ ...row, dist: { ...row.dist, integrity: ('sha512-' + Buffer.alloc(64).toString('base64')) } }),
+      row => ({ ...row, dist: { integrity: row.dist.integrity } })]) {
+      await assert.rejects(registryEvidence(phase, [], url => {
+        const row = published(url);
+        return row?.name === name ? change(row) : row;
+      }));
+    }
+  }
+  const unexpected = url => decodeURIComponent(url) === 'https://registry.npmjs.org/@ifc-lite/wasm-lifecycle/0.3.1'
+    ? cohort[2] : published(url);
+  await assert.rejects(registryEvidence(phase, [], unexpected), /unexpected version @ifc-lite\/wasm-lifecycle/);
+});
+
+test('#13830 reject changed public bytes even with the reviewed metadata', async t => {
+  const archive = 'https://registry.npmjs.org/@ifc-lite/data/-/data-7.3.1.tgz';
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === archive) return new Response('changed');
+    const record = published(url);
+    if (!record) return new Response(null, { status: 404 });
+    record.dist.tarball = archive;
+    return Response.json(record);
+  });
+  await assert.rejects(registryEvidence(phase, []), /public archive changed @ifc-lite\/data/);
+});
+
 test('#13830 6: stale approval cannot turn a review into a publisher', async () => {
   const job = jobs['recovery-review'];
   assert.equal(job.if, "needs.route.outputs.mode == 'review'");
@@ -118,7 +161,7 @@ test('#13830 6: stale approval cannot turn a review into a publisher', async () 
   assert.equal(checksum, inputs.receipt);
   assert.deepEqual(writes, []);
   let reads = 0;
-  assert.deepEqual(await registryEvidence(phase, [], () => { reads++; return null; }), []);
+  assert.equal((await registryEvidence(phase, [], url => { reads++; return published(url); })).length, 2);
   assert.equal(reads, 59);
   await assert.rejects(registryEvidence(phase, [], () => ({})));
 });
@@ -171,7 +214,7 @@ function packs(t, mode) {
   // checkout may already contain the next train's package versions.
   const sourceFile = name => join(dir, 'packages', name.split('/')[1], 'package.json');
   if (mode === phase) {
-    for (const { name, version } of batches.flat()) {
+    for (const { name, version } of original.flat()) {
       mkdirSync(dirname(sourceFile(name)), { recursive: true });
       const manifest = read('packages/' + name.split('/')[1] + '/package.json');
       write(sourceFile(name), { ...manifest, version });
@@ -238,16 +281,16 @@ function packs(t, mode) {
 
 test('#14045 a source version change after review blocks the first write', async t => {
   const { path, receipt, request, writes, publish, registry, sourceFile } = packs(t, phase);
-  const file = sourceFile('@ifc-lite/data');
+  const file = sourceFile('@ifc-lite/wasm-lifecycle');
   write(file, { ...read(file), version: '99.0.0' });
   assert.throws(() => openReceipt(path, binding, request), /99\.0\.0/);
   await assert.rejects(publishBatches(path, receipt, () => {}, publish, registry), /99\.0\.0/);
   assert.deepEqual(writes, []);
 });
 
-test('#13830 8 + 13: exactly 3/2/1/1, stop on corruption, partial failure and a lost hold', async t => {
+test('#13830 8 + 13: exactly 1/2/1/1, stop on corruption, partial failure and a lost hold', async t => {
   const { path, request, receipt, writes, publish, registry } = packs(t, phase);
-  assert.equal(receipt.manifests.length, 7);
+  assert.equal(receipt.manifests.length, 5);
   assert.throws(() => openReceipt(path, binding, inputs));
   assert.throws(() => openReceipt(path, binding, { ...request, review_run: '45' }));
   let valid = false;
@@ -273,7 +316,7 @@ test('#13830 8 + 13: exactly 3/2/1/1, stop on corruption, partial failure and a 
 test('#13843 a zero exit cannot advance past missing or mismatched registry bytes', async t => {
   const { path, receipt, writes, publish, registry, state, request } = packs(t, phase);
   for (const [target, change, expectedBatches] of [
-    ['data', row => ({ ...row, dist: { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') } }), 1],
+    ['wasm-lifecycle', row => ({ ...row, dist: { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') } }), 1],
     ['wasm-lifecycle', () => null, 1],
     ['geo', () => null, 2],
     ['pointcloud', row => ({ ...row, version: '0.0.0' }), 3],
@@ -296,10 +339,10 @@ test('#13843 a zero exit cannot advance past missing or mismatched registry byte
 
 test('#13830 9: require all eight exact registry identities and seven provenance records', async () => {
   const integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
-  const installed = cohort.map(r => [r.name, r.version, integrity]);
+  const installed = cohort.map(r => [r.name, r.version, pins.get(r.name) ?? integrity]);
   const record = url => {
     const row = cohort.find(r => decodeURIComponent(url) === 'https://registry.npmjs.org/' + r.name + '/' + r.version);
-    return row ? { ...row, dist: { integrity, attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } } : null;
+    return row ? { ...row, dist: { integrity: pins.get(row.name) ?? integrity, attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } } : null;
   };
   const prerequisites = await registryEvidence('continue', installed, record);
   assert.equal(prerequisites.length, 8);
@@ -397,7 +440,7 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
     if (args[1] === endpoint) return JSON.stringify(release);
     return hash + '  ' + assets[Number(args[1].split('/').at(-1)) - 2].name;
   };
-  const inspect = run => inspectPlan(binding, undefined, run, () => null);
+  const inspect = run => inspectPlan(binding, undefined, run, published);
   assert.deepEqual((await inspect(readRef)).selected, batches);
   await assert.rejects(inspect(() => ''), /unexpected release refs/);
   await assert.rejects(inspect(() => train.rootVersionCommit + '\trefs/tags/' + tag), /unexpected release refs/);
@@ -430,7 +473,7 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
 
 test('#13830 7,12–13: one approved run, live manual hold, no active landings through completion', () => {
   const unit = { ...binding, run: '42', review: '41', artifact: '33', receipt: inputs.receipt, expires: 400000 };
-  const a = { ...unit, scope: 'seven-only' };
+  const a = { ...unit, scope: 'five-only' };
   const h = { ...unit, mainHeld: true, since: 50 };
   const manual = { kind: 'manual', source: 'command', since: 50, reason: 'hold main' };
   const safety = { kind: 'safety', cause: 'base-moved', since: 51, reason: 'main moved' };
@@ -438,6 +481,7 @@ test('#13830 7,12–13: one approved run, live manual hold, no active landings t
     pause: { manual, safety: null }, batches: [] };
   const check = (approval = a, hold = h, queue = q, tip = head) => verifyWindow(binding, inputs, '42', approval, hold, queue, tip, 200010);
   check();
+  assert.throws(() => check({ ...a, scope: 'seven-only' }));
   for (const delta of [{ head: tree }, { run: '43' }, { phase: 'continue' }, { receipt: 'other' }, { expires: 100 }]) {
     assert.throws(() => check({ ...a, ...delta }));
     assert.throws(() => check(a, { ...h, ...delta }));

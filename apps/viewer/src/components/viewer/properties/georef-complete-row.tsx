@@ -11,6 +11,7 @@
 
 import { useRef } from 'react';
 import { MapPin, Search } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { useTranslation } from '@/i18n';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
@@ -31,16 +32,16 @@ export function GeorefCompleteRow(props: GeorefCompleteRowProps) {
       <span className="text-xs text-muted-foreground flex-1">{t(props.missing === 'crs' ? 'properties.georef.missingCrsNotice' : 'properties.georef.noConversionNotice')}</span>
       {props.missing === 'crs' ? (
         <EpsgLookupDialog onSelect={props.onEpsgSelect}>
-          <button className={linkClass}>
+          <PlainButton className={linkClass}>
             <Search className="h-2.5 w-2.5" />
             {t('properties.georef.addCrs')}
-          </button>
+          </PlainButton>
         </EpsgLookupDialog>
       ) : (
-        <button onClick={props.onAddCoordinates} className={linkClass}>
+        <PlainButton onClick={props.onAddCoordinates} className={linkClass}>
           <MapPin className="h-2.5 w-2.5" />
           {t('properties.georef.addCoordinates')}
-        </button>
+        </PlainButton>
       )}
     </div>
   );

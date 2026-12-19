@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { FloatingPanelState, SnapZone } from '@/store';
 import { computeFloatingPanelStyle, type FloatingArea, type SnapBounds } from './floating-panel-geometry';
+import { IconButton } from '@/components/ui/icon-button';
 
 export type { SnapBounds };
 
@@ -200,18 +201,17 @@ export function FloatingPanel({
   };
 
   const snapBtn = (zone: SnapZone, Icon: typeof PanelLeft, label: string) => (
-    <button
-      type="button"
+    <IconButton
       data-no-drag
-      title={label}
+      variant="toggle"
+      size="icon-2xs"
+      className="text-foreground"
+      label={label}
+      aria-pressed={shown.snap === zone}
       onClick={() => { setMaximized(false); onSnap(zone); }}
-      className={cn(
-        'h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors',
-        shown.snap === zone && 'bg-muted text-primary',
-      )}
     >
-      <Icon className="h-3.5 w-3.5" />
-    </button>
+      <Icon />
+    </IconButton>
   );
 
   return (
@@ -240,37 +240,33 @@ export function FloatingPanel({
           {snapBtn('free', Square, t('shellChrome.floatingPanel.freeFloat'))}
           <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
           {/* Dock reserves space (panel + model side by side). */}
-          <button
-            type="button"
+          <IconButton
+            size="icon-2xs"
             data-no-drag
             data-floating-maximize
-            title={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
-            aria-label={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
+            label={t(maximized ? 'shellChrome.floatingPanel.restore' : 'shellChrome.floatingPanel.maximize')}
             aria-pressed={maximized}
             onClick={toggleMaximize}
-            className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
           >
             {maximized ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            size="icon-2xs"
             data-no-drag
-            title={t('shellChrome.floatingPanel.dockTitle')}
-            aria-label={t('shellChrome.floatingPanel.dockAriaLabel')}
+            label={t('shellChrome.floatingPanel.dockAriaLabel')}
+            tooltip={t('shellChrome.floatingPanel.dockTitle')}
             onClick={onDock}
-            className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
           >
             <Pin className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+          </IconButton>
+          <IconButton
+            size="icon-2xs"
             data-no-drag
-            title={t('common.close')}
+            label={t('common.close')}
             onClick={onClose}
-            className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-muted transition-colors"
           >
             <X className="h-3.5 w-3.5" />
-          </button>
+          </IconButton>
         </div>
       </div>
 

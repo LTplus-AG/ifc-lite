@@ -10,6 +10,8 @@
 import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
 export { mirroredFlatPropertyKeys };
 import {
@@ -48,13 +50,14 @@ export function extractProperties(
   strings: StringTable
 ): PropertyTable {
   const builder = new PropertyTableBuilder(strings);
+  const parameterValues = parameterValueReader(composed);
 
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     if (expressId === undefined) continue;
 
     // Group attributes by namespace
-    const grouped = groupAttributesByNamespace(node.attributes);
+    const grouped = groupAttributesByNamespace(withoutStatedValues(node.attributes));
 
     for (const [psetName, props] of grouped) {
       for (const [propName, value] of props) {
@@ -69,6 +72,10 @@ export function extractProperties(
           value: propValue,
         });
       }
+    }
+
+    for (const parameter of parameterValues(node)) {
+      builder.add({ entityId: expressId, psetName: PARAMETER_VALUES_SET, psetGlobalId: '', ...parameter });
     }
   }
 
@@ -161,8 +168,9 @@ function groupAttributesByNamespace(
 
     // Remaining `ifclite::*` keys are internal carriers (deletion/derived
     // markers, collab materials/geometryRef/provenance) — never user
-    // properties (#1031).
-    if (key.startsWith('ifclite::')) {
+    // properties (#1031). `ifcxparam::*` keys are carriers too, except the
+    // stored input values, which `parameterValueReader` reads.
+    if (key.startsWith('ifclite::') || key.startsWith(PARAM_PREFIX)) {
       continue;
     }
 
@@ -324,6 +332,7 @@ function convertPropertyValue(value: unknown): {
  * legacy quantity-like-name heuristic.
  */
 export function routesToQuantityTable(key: string, value: unknown): boolean {
+  if (key.startsWith(PARAM_PREFIX) || key.startsWith(EXPORTED_VALUES_PREFIX)) return false;
   const effective = isTypedPropertyValue(value) ? value.value : value;
   if (typeof effective !== 'number') return false;
   const v5a = parseV5aKey(key);

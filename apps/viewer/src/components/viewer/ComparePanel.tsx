@@ -41,6 +41,7 @@ import { duplicateAuthoredKeyInfo } from '@/lib/compare/authoredKeys';
 import type { DiffState } from '@ifc-lite/diff';
 import { drawableEntryRef } from '@/lib/compare/drawableRefs';
 import { ALL_COMPARE_RESULTS, matchesCompareEntry, matchesCompareMatch, type CompareResultFilter } from '@/lib/compare/resultFilter';
+import { IconButton } from '@/components/ui/icon-button';
 
 interface ComparePanelProps {
   onClose?: () => void;
@@ -339,14 +340,14 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
               form is open, with a way back to the change list. */}
           {bcfComposing && (
             <div className="flex items-center gap-2 px-3 py-2 border-b border-border text-xs shrink-0">
-              <button
-                type="button"
+              <IconButton
+                size="icon-2xs"
                 onClick={() => bcf.setFormOpen(false)}
-                className="flex items-center text-muted-foreground hover:text-foreground transition-colors shrink-0"
-                title={t('comparePanel.panel.backToChangesTitle')}
+                className="shrink-0 text-muted-foreground"
+                label={t('comparePanel.panel.backToChangesTitle')}
               >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
+                <ChevronLeft />
+              </IconButton>
               <span className="text-muted-foreground shrink-0">{t('comparePanel.panel.topicFor')}</span>
               <span className="font-medium truncate min-w-0">{selectedRow.name || selectedRow.ifcType}</span>
               <span className="ml-auto text-2xs text-muted-foreground shrink-0">

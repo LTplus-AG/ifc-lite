@@ -141,7 +141,7 @@ pub fn try_export_glb_from_meshes_with_finishes(
     let (glb, stats) = export_glb_from_meshes_in_frame(
         positions, normals, indices, vertex_counts, index_counts, colors, origins,
         express_ids, include_metadata, lit, emissive, frame, finishes,
-    );
+    )?;
     // Zero visible meshes (empty input, or every declared mesh failing `view_ok` —
     // e.g. a single-vertex/zero-index mesh) passes every count check above trivially
     // and would otherwise return a "successful" GLB that glTF-Validator rejects:
@@ -175,6 +175,7 @@ pub(crate) fn export_glb_from_meshes(
         positions, normals, indices, vertex_counts, index_counts, colors, origins,
         express_ids, include_metadata, lit, emissive, MeshFrame::RawIfc, None,
     )
+    .expect("test fixtures fit a GLB with f32-representable positions")
 }
 
 /// Assemble a GLB from already-produced meshes (the viewer's MeshData — **no re-meshing**).
@@ -188,6 +189,11 @@ pub(crate) fn export_glb_from_meshes(
 /// valid prefix, so a caller bug would ship a GLB missing the model's tail as "success".
 /// That is why it is crate-private: [`try_export_glb_from_meshes`] validates first and
 /// turns it into [`ExportError::MalformedMeshInput`] (#7675, EXPORT-GEOM-14).
+///
+/// Errors: [`ExportError::MalformedMeshInput`] when finite but far-apart `origins`
+/// bake a vertex past the `f32` range glTF positions are stored in (its accessor
+/// bound would serialize as `null`), and [`ExportError::TooLarge`] past the GLB
+/// container's 4 GiB limit.
 #[allow(clippy::too_many_arguments)]
 // The index `i` walks several parallel count/offset arrays in lockstep; a
 // range loop is the clearest expression and avoids zipping ragged slices.
@@ -206,7 +212,7 @@ pub(crate) fn export_glb_from_meshes_in_frame(
     emissive: bool,
     frame: MeshFrame,
     finishes: Option<&[f32]>,
-) -> (Vec<u8>, GltfStats) {
+) -> Result<(Vec<u8>, GltfStats), ExportError> {
     // Gate every float BEFORE any of it is read: a non-finite coordinate has no
     // representation in glTF JSON (`serde_json` writes `null`, which is
     // schema-invalid) and, left alone, propagates through the scene-centre
@@ -284,6 +290,15 @@ pub(crate) fn export_glb_from_meshes_in_frame(
         false,
         &mut ch,
     );
+    ch.refuse_oversize()?;
+    // The scrub above makes every INPUT finite; their SUM need not be. Two meshes
+    // whose origins sit ~1e39 apart bake (f64 -> f32) to an infinite position,
+    // and the accessor bound for it would serialize as `null`.
+    if let Some(part) = super::schema::non_finite_part(&gltf) {
+        return Err(ExportError::MalformedMeshInput {
+            detail: format!("`origins` put the {part} outside the f32 range of glTF"),
+        });
+    }
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
-    (pack_glb(&json, &ch.runs()), stats)
+    Ok((pack_glb(&json, &ch.runs())?, stats))
 }

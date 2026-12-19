@@ -16,6 +16,8 @@
 import { useId } from 'react';
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 
 function TrimSlider({ label, resetTitle, value, min, max, onChange }: {
   label: string;
@@ -30,24 +32,21 @@ function TrimSlider({ label, resetTitle, value, min, max, onChange }: {
     <div className="flex flex-col gap-0.5">
       <span className="flex justify-between text-2xs uppercase tracking-wider text-muted-foreground">
         <label htmlFor={sliderId}>{label}</label>
-        <button
-          type="button"
+        <PlainButton
           onClick={() => onChange(1)}
           title={resetTitle}
-          className={cn('tabular-nums transition-colors', value !== 1 && 'text-foreground hover:text-primary')}
+          className={cn('tabular-nums', value !== 1 && 'text-foreground hover:text-primary')}
         >
           {value.toFixed(2)}×
-        </button>
+        </PlainButton>
       </span>
-      <input
+      <RangeInput
         id={sliderId}
-        type="range"
         min={min}
         max={max}
         step={0.05}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-primary"
       />
     </div>
   );

@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { elementFieldColumnId, type ElementFieldBinding } from '@ifc-lite/charts';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { ElementFieldCatalog, ElementFieldOption } from '@/lib/charts/element-field-reader';
+import { Input } from '@/components/ui/input';
 
 export interface ElementFieldPickerProps {
   value?: ElementFieldBinding;
@@ -109,7 +110,7 @@ export function ElementFieldPicker({ value, catalog, loading, className, onChang
       {family !== 'built-in' && (
         <label className="flex flex-col gap-0.5">
           <span className="text-muted-foreground">{t('elementFieldPicker.filterLabel')}</span>
-          <input className={className} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('elementFieldPicker.filterPlaceholder')} aria-label={t('elementFieldPicker.filterAriaLabel')} />
+          <Input className={`h-auto shadow-none ${className}`} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('elementFieldPicker.filterPlaceholder')} aria-label={t('elementFieldPicker.filterAriaLabel')} />
         </label>
       )}
       {family === 'attribute' && (
@@ -155,7 +156,7 @@ export function ElementFieldPicker({ value, catalog, loading, className, onChang
         </label>
       )}
       {value && !loading && !selectedAvailable && needle === '' && (
-        <output className="block col-span-2 text-amber-600">{t('elementFieldPicker.unavailableFieldNotice')}</output>
+        <output className="block col-span-2 text-warn">{t('elementFieldPicker.unavailableFieldNotice')}</output>
       )}
     </div>
   );

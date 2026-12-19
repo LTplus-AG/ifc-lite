@@ -7,7 +7,7 @@ import {
   BarChart3, Bot, Box, CalendarClock, ClipboardCheck, ClipboardPen, Cloud, Coins, Crosshair, Leaf,
   FileCode2, FileSpreadsheet, FileText, FileWarning, GitBranch, GitCompareArrows,
   History, Layout, Layers, Link2, ListChecks, MessageSquare, Palette, PencilLine, PencilRuler, Puzzle,
-  Ruler, Scan, TreeDeciduous, Users, Workflow,
+  Sun, Ruler, Scan, TreeDeciduous, Users, Workflow,
 } from 'lucide-react';
 import type { TranslationKey } from '@/i18n';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
@@ -71,7 +71,7 @@ function rightCommand<const Id extends string>(
 
 export const PANEL_SURFACE_COMMANDS = [
   bottomCommand('presentation', 'presentation slides saved views viewpoints slideshow play baskets', Layout, false),
-  bottomCommand('script', 'code automation console import script export script promote to tool save script run script undo redo reset sandbox', FileCode2),
+  bottomCommand('script', 'code automation console import script export script promote to tool save script run script undo redo reset sandbox parametric definition ifcx-param', FileCode2),
   bottomCommand('lists', 'entity lists table spreadsheet columns sort filter selection CSV export templates', FileSpreadsheet),
   bottomCommand('gantt', 'construction schedule (gantt) 4d timeline tasks ifctask sequence playback animation', CalendarClock),
   bottomCommand('charts', 'dashboard chart graph bar pie statistics analytics report', BarChart3),
@@ -115,6 +115,7 @@ export const PANEL_SURFACE_COMMANDS = [
   rightCommand('panel:review', 'review', 'review coordination cards findings clash validation comparison bcf linked records decisions workspace', ListChecks),
   rightCommand('panel:semantic', 'semantic', 'linked records semantic sparql json rdf dbl dpp passport profile validation identity configuration import profile export profile attach source text restore workspace save workspace projection mapping', Link2, true),
   rightCommand('panel:changeSets', 'changeSets', 'change set changeset edits group active export import share discard', GitBranch, true),
+  rightCommand('panel:solarAnalysis', 'solarAnalysis', 'solar roof sun hours exposure irradiation shadow panels energy PV', Sun, true),
   rightCommand('panel:cost', 'cost', '5d cost schedule item quantity budget estimate rates currency subtotal assignments', Coins, true),
   rightCommand('panel:lca', 'lca', 'lca life cycle assessment kbob carbon gwp co2 embodied ubp primary energy oekobilanz', Leaf),
   {

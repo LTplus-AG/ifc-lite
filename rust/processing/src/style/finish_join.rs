@@ -234,7 +234,11 @@ impl<'c> ModelFinishes<'c> {
         mut decoder: EntityDecoder<'c>,
         stop: impl Fn() -> bool,
     ) -> Option<Self> {
-        let finishes = crate::prepass_styled::resolve_geometry_finishes_until(styled_items, &mut decoder, &stop);
+        let mut finishes = crate::prepass_styled::resolve_geometry_finishes_until(styled_items, &mut decoder, &stop);
+        // A colour-only surface style resolves to an all-`None` entry, which
+        // every join filters out anyway. Dropping it keeps `is_empty` true for
+        // a file that authors no finish, and skips the colour index (#14150).
+        finishes.retain(|_, f| f.metallic.is_some() || f.roughness.is_some());
         let mut geometry_styles = FxHashMap::default();
         // The resolver keeps no state between items beyond these maps, so
         // slices in file order resolve what one call over all of them would.

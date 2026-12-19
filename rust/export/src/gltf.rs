@@ -124,11 +124,14 @@ pub fn try_export_glb(content: &[u8], opts: &GltfOptions) -> Result<Vec<u8>, Exp
 /// can fall back to [`export_gltf_streaming`] without catching a panic (#1516).
 ///
 /// A SUB-THRESHOLD input (default < 64 MB) keeps the in-memory instanced
-/// assembler, which retains the historical 4 GiB `pack_glb` assert. That bound is
-/// only reachable if such a small file meshed to over 4 GiB of GLB (a ~64x
-/// expansion, not observed in practice); a caller that must be panic-proof even
-/// then can force the checked bounded path with
-/// `IFC_LITE_GLB_STREAM_THRESHOLD_MB=1`.
+/// assembler. It returns the same [`ExportError::TooLarge`] for a BIN or a
+/// container past 4 GiB, but only after meshing the whole model; the bounded
+/// path decides it from pass 1.
+///
+/// Every path refuses a document that would carry a non-finite number (an
+/// accessor bound or node transform past the f32 range, from placements about
+/// 1e39 m apart): JSON writes it as `null`, so it is
+/// [`ExportError::Serialization`], not a GLB the glTF schema rejects.
 pub fn try_export_glb_with_stats(
     content: &[u8],
     opts: &GltfOptions,
@@ -247,6 +250,23 @@ pub(super) fn refuse_empty(stats: &GltfStats) -> Result<(), ExportError> {
     crate::error::require_render_geometry(stats.meshes)
 }
 
+/// The error every from-bytes assembler returns for a document whose `part`
+/// (see [`schema::non_finite_part`]) is not finite (#14048, after #14098).
+fn non_finite_error(part: &'static str) -> ExportError {
+    ExportError::Serialization {
+        stage: "glTF JSON",
+        detail: format!(
+            "{part} exceed the 32-bit float range (geometry placed too far apart); \
+             JSON would write them as null"
+        ),
+    }
+}
+
+/// [`non_finite_error`] if `gltf` carries a non-finite number.
+fn refuse_non_finite(gltf: &schema::Gltf) -> Result<(), ExportError> {
+    schema::non_finite_part(gltf).map_or(Ok(()), |part| Err(non_finite_error(part)))
+}
+
 /// The in-memory assembler behind both `try_export_glb_with_stats*` entry points.
 /// The empty-set refusal is decided on the build's own stats, before packing.
 fn try_export_glb_from_result(
@@ -268,8 +288,10 @@ fn try_export_glb_from_result(
             (space, rtc_zup, site_zup), opts.quantize, &mut ch, textures, opts.name_by_global_id,
         );
         refuse_empty(&stats)?;
+        ch.refuse_oversize()?;
+        refuse_non_finite(&gltf)?;
         let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
-        Ok((pack_glb(&json, &ch.runs()), stats))
+        Ok((pack_glb(&json, &ch.runs())?, stats))
     })
 }
 
@@ -352,6 +374,9 @@ fn try_export_glb_streaming_bounded_impl(
     let index = index.or_else(|| Some(Arc::new(build_entity_index_parallel(content))));
     let plan = plan_bounded_glb(content, opts, index.clone(), opts.single_pass_budget_bytes);
     refuse_empty(&plan.stats)?;
+    if let Some(part) = plan.non_finite {
+        return Err(non_finite_error(part));
+    }
     if plan.bin_total > u32::MAX as u64 || plan.total > u32::MAX as u64 {
         return Err(ExportError::TooLarge { bytes: plan.total });
     }

@@ -8,6 +8,9 @@ import { useChanged } from '@/hooks/useChanged';
 import { Crosshair, Pencil } from 'lucide-react';
 import type { Clash } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import {
@@ -15,9 +18,9 @@ import {
   type ClashGroupDraft, type DraftEdit, type DraftFinding, type DraftGroup,
 } from '@/lib/assistant/clash-group-draft';
 
-const field = 'h-7 min-w-0 rounded border border-input bg-background px-1.5 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 /** A control that shares a wrapping row with buttons: it grows, but never below a usable width (#11439). */
-const grow = cn(field, 'min-w-32 flex-1');
+const grow = 'h-7 min-w-32 flex-1 px-1.5 text-xs';
+const growSelect = cn(grow, 'rounded border border-input bg-background focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring');
 
 interface EditorProps {
   draft: ClashGroupDraft;
@@ -36,13 +39,13 @@ function FindingRow({ finding, clash, checked, onCheck, focusClash }: {
   const side = (codes: string[]) => codes.length ? codes.join('/') : t('assistant.disciplineUnknown');
   const label = `${finding.nativeType} · ${finding.nativeSeverity} · ${side(finding.disciplineCandidates.a)} ↔ ${side(finding.disciplineCandidates.b)}`;
   return <li className="flex items-start gap-1">
-    <input type="checkbox" className="mt-1" checked={checked} onChange={event => onCheck(event.target.checked)}
+    <Checkbox className="mt-0.5" checked={checked} onCheckedChange={onCheck}
       aria-label={t('clashApply.selectFinding', { citation: finding.citation })} />
-    <button type="button" disabled={!clash} onClick={clash ? () => focusClash(clash) : undefined} title={t('assistant.clashFindingFocus')}
-      className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-2 rounded px-1 py-0.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none">
+    <PlainButton disabled={!clash} onClick={clash ? () => focusClash(clash) : undefined} title={t('assistant.clashFindingFocus')}
+      className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-2 rounded px-1 py-0.5 text-left hover:bg-muted disabled:pointer-events-none">
       <span className="font-mono text-muted-foreground">{finding.citation}</span>
       <span className="min-w-0 break-words">{label}</span>
-    </button>
+    </PlainButton>
   </li>;
 }
 
@@ -93,13 +96,13 @@ function GroupHeader({ group, draft, resolve, focusClashes, apply }: {
       event.preventDefault();
       if (apply(renameDraftGroup(draft, group.key, renaming))) setRenaming(null);
     }}>
-      <input aria-label={t('clashApply.groupName')} className={grow} maxLength={100} value={renaming}
+      <Input aria-label={t('clashApply.groupName')} className={grow} maxLength={100} value={renaming}
         onChange={event => setRenaming(event.target.value)} />
       <Button type="submit" size="sm" className="h-7">{t('clashApply.saveName')}</Button>
       <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => setRenaming(null)}>{t('common.cancel')}</Button>
     </form>}
     {others.length > 0 && <div className="flex flex-wrap items-center gap-1">
-      <select aria-label={t('clashApply.mergeInto', { name: group.name })} className={grow} value={mergeTarget}
+      <select aria-label={t('clashApply.mergeInto', { name: group.name })} className={growSelect} value={mergeTarget}
         onChange={event => setMergeTarget(event.target.value)}>
         <option value="">{t('clashApply.mergeInto', { name: group.name })}</option>
         {others.map(other => <option key={other.key} value={other.key}>{other.name}</option>)}
@@ -159,13 +162,13 @@ export function ClashGroupDraftEditor({ draft, onChange, resolve, focusClash, fo
     {selected.size > 0 && <div className="sticky bottom-0 space-y-1 rounded border border-primary/40 bg-background p-2">
       <p className="font-medium">{t('clashApply.selected', { count: selected.size })}</p>
       <div className="flex flex-wrap items-center gap-1">
-        <select aria-label={t('clashApply.moveTo')} className={grow} value={target} onChange={event => setTarget(event.target.value)}>
+        <select aria-label={t('clashApply.moveTo')} className={growSelect} value={target} onChange={event => setTarget(event.target.value)}>
           <option value="">{t('clashApply.moveTo')}</option>
           {draft.groups.map(group => <option key={group.key} value={group.key}>{group.name}</option>)}
           <option value="new">{t('clashApply.moveTarget.new')}</option>
           <option value="unclassified">{t('clashApply.moveTarget.unclassified')}</option>
         </select>
-        {target === 'new' && <input aria-label={t('clashApply.newGroupName')} placeholder={t('clashApply.newGroupName')} maxLength={100}
+        {target === 'new' && <Input aria-label={t('clashApply.newGroupName')} placeholder={t('clashApply.newGroupName')} maxLength={100}
           className={grow} value={newName} onChange={event => setNewName(event.target.value)} />}
         <Button type="button" size="sm" className="h-7" disabled={!target} onClick={move}>{t('clashApply.move')}</Button>
       </div>

@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "5ebe4bca2e2c0dfcf632d0ea8fa136e3d866bb9dbbb889a6521dd904e04b1071",
+  "manifestSha256": "604ecccf0c1e7da58598cdb0d4c6836f311aecb1207e7b3176bd37d156533d5c",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -353,6 +353,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -522,9 +528,9 @@
         },
         {
           "name": "ifcx-param",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "21d7176291adca72e66938a1622b1d334676137c8d8f2d8f1937c1cf18e9ac45"
+          "checksum": "d04b4b8e90ee7793e8bd24ea58f2a36c25f8bdae2c3e4d497680cdfb31c109da"
         },
         {
           "name": "indexmap",
@@ -852,9 +858,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -1851,6 +1857,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -2308,9 +2320,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -3065,6 +3077,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3522,9 +3540,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustc_version",
@@ -4039,6 +4057,12 @@
           "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
         },
         {
+          "name": "foldhash",
+          "version": "0.2.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+        },
+        {
           "name": "futures-channel",
           "version": "0.3.34",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4346,9 +4370,9 @@
         },
         {
           "name": "rustc-hash",
-          "version": "2.1.4",
+          "version": "2.1.5",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+          "checksum": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
         },
         {
           "name": "rustversion",
@@ -4549,6 +4573,12 @@
           "checksum": "990065f2fe63003fe337b932cfb5e3b80e0b4d0f5ff650e6985b1048f62c8319"
         },
         {
+          "name": "wasm-encoder",
+          "version": "0.264.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+        },
+        {
           "name": "wasm-metadata",
           "version": "0.244.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4559,6 +4589,12 @@
           "version": "0.244.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "47b807c72e1bac69382b3a6fb3dbe8ea4c0ed87ff5629b8685ae6b9a611028fe"
+        },
+        {
+          "name": "wasmparser",
+          "version": "0.264.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
         },
         {
           "name": "windows-link",
@@ -6409,6 +6445,20 @@
       ]
     },
     {
+      "name": "foldhash",
+      "version": "0.2.0",
+      "license": "Zlib",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE",
+          "file": "texts/b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744.txt",
+          "sha256": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+        }
+      ]
+    },
+    {
       "name": "futures-channel",
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
@@ -6969,7 +7019,7 @@
     },
     {
       "name": "ifcx-param",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "license": "MPL-2.0 AND MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -6986,8 +7036,8 @@
         },
         {
           "origin": "src/math/NOTICE.md",
-          "file": "texts/b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104.txt",
-          "sha256": "b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104"
+          "file": "texts/011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200.txt",
+          "sha256": "011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200"
         }
       ]
     },
@@ -8320,7 +8370,7 @@
     },
     {
       "name": "rustc-hash",
-      "version": "2.1.4",
+      "version": "2.1.5",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -9446,6 +9496,30 @@
       ]
     },
     {
+      "name": "wasm-encoder",
+      "version": "0.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+          "file": "texts/268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5.txt",
+          "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
       "name": "wasm-metadata",
       "version": "0.244.0",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
@@ -9498,6 +9572,30 @@
         },
         {
           "origin": "https://raw.githubusercontent.com/bytecodealliance/wasm-tools/d4e317f22c3bace76cb3205003bcc34b4929037d/LICENSE-MIT",
+          "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    {
+      "name": "wasmparser",
+      "version": "0.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "origin": "LICENSE-Apache-2.0_WITH_LLVM-exception",
+          "file": "texts/268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5.txt",
+          "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5"
+        },
+        {
+          "origin": "LICENSE-MIT",
           "file": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }

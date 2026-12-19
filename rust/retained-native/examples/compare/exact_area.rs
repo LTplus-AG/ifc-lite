@@ -26,9 +26,10 @@ impl ExactAreaAuthorities {
         }
         Ok(Self { rows })
     }
-    /// The corpus runs from any checkout, so a row matches the model path's repo suffix.
+    /// The corpus runs from any checkout, so a row matches the model path's repo suffix,
+    /// whole components only: `my-tests/models/x.ifc` is not `tests/models/x.ifc`.
     pub fn get(&self, model: &str, id: u32) -> Option<f64> {
         let model = model.replace('\\', "/");
-        self.rows.iter().find(|(path, _)| model.ends_with(path.as_str()))?.1.get(&id).copied()
+        self.rows.iter().find(|(path, _)| model == **path || model.ends_with(&format!("/{path}")))?.1.get(&id).copied()
     }
 }

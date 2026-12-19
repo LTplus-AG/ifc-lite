@@ -41,6 +41,9 @@ impl AlignmentDerivedCursor {
     }
 
     pub(crate) fn next_record(&mut self) -> Option<LandXmlMetadataRecord> {
+        if self.terminal_emitted {
+            return None;
+        }
         let document = self.document.as_ref()?;
         while let Some(alignment) = document.alignments.get(self.alignment_index) {
             let Some(segment) = alignment.segments.get(self.segment_index) else {
@@ -51,14 +54,17 @@ impl AlignmentDerivedCursor {
             self.segment_index += 1;
             match segment.render_span(POINTS_PER_SPAN) {
                 Ok(Some(span)) => {
-                    let Some(next_count) = self.point_count.checked_add(span.points.len()) else {
+                    // As in `alignment_render_data`, the first span past the
+                    // point budget ends sampling: no later segment may still
+                    // emit a span or a refusal (#14048).
+                    let Some(next_count) = self
+                        .point_count
+                        .checked_add(span.points.len())
+                        .filter(|count| *count <= MAX_POINTS)
+                    else {
                         self.truncated = true;
-                        continue;
+                        break;
                     };
-                    if next_count > MAX_POINTS {
-                        self.truncated = true;
-                        continue;
-                    }
                     self.point_count = next_count;
                     return Some(LandXmlMetadataRecord::AlignmentRenderSpan(span));
                 }
@@ -75,12 +81,9 @@ impl AlignmentDerivedCursor {
                 Err(_) => self.truncated = true,
             }
         }
-        if !self.terminal_emitted {
-            self.terminal_emitted = true;
-            return Some(LandXmlMetadataRecord::AlignmentRenderTruncated(
-                self.truncated,
-            ));
-        }
-        None
+        self.terminal_emitted = true;
+        Some(LandXmlMetadataRecord::AlignmentRenderTruncated(
+            self.truncated,
+        ))
     }
 }

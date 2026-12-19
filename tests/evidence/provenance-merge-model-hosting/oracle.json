@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "#13375 Require the opening-move test to observe containment rejection.",
+  "key": "packages/provenance/src/merge-model-hosting.ts",
+  "mutation": "tests/evidence/provenance-merge-model-hosting/hosting.oracle.patch",
+  "test": "packages/provenance/test/merge-model-hosting.test.ts"
+}

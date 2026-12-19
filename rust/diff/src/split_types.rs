@@ -41,7 +41,8 @@ pub(crate) fn claim_of<'a, R>(kind: SplitMergeKind, confidence: SplitConfidence,
     whole: &'a EntityFingerprint<R>, mut pieces: Vec<&'a EntityFingerprint<R>>,
     volumes: Option<(f64, f64, f64)>, excluded: Option<&'a EntityFingerprint<R>>) -> SplitMergeClaim<'a, R> {
     pieces.sort_by(|a, b| cmp_code_units(&a.key, &b.key).then_with(|| cmp_code_units(&a.data_hash, &b.data_hash)));
-    let cross_class = pieces.iter().any(|p| normalize_class(&p.ifc_type) != normalize_class(&whole.ifc_type));
+    let whole_class = normalize_class(&whole.ifc_type);
+    let cross_class = pieces.iter().any(|p| normalize_class(&p.ifc_type) != whole_class);
     SplitMergeClaim { kind, confidence, whole, pieces, whole_volume: volumes.map(|v| v.0),
         pieces_volume: volumes.map(|v| v.1), volume_residual: volumes.map(|v| v.2), excluded, cross_class }
 }

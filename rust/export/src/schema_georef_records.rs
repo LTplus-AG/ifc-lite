@@ -71,8 +71,10 @@ fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
     } else {
         ifc_lite_core::si_prefix(&enum_name(&unit[2])?)?.factor
     };
-    let (_, raw) = bare_measure(&measure[0], "IFCLENGTHMEASURE")
-        .or_else(|| bare_measure(&measure[0], "IFCPOSITIVELENGTHMEASURE"))?;
+    // Only the value is read here, so comments in the slot are read as trivia (#14048).
+    let value = crate::step_slot::without_comments(&measure[0]);
+    let (_, raw) = bare_measure(&value, "IFCLENGTHMEASURE")
+        .or_else(|| bare_measure(&value, "IFCPOSITIVELENGTHMEASURE"))?;
     let scale = raw * prefix;
     (scale.is_finite() && scale > 0.0).then_some(scale)
 }

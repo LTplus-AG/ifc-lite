@@ -7266,6 +7266,7 @@
     "exportCityJson: function",
     "exportGeoParquet: function",
     "exportRhinoScene: function",
+    "freeWasmInstanceQuietly: function",
     "geometryAabbAt: function",
     "geometryVolumeAt: function",
     "getGeometryStreamWatchdogMs: function",
@@ -8136,6 +8137,7 @@
     "ComposedNodeWithSources: interface",
     "DataType: type",
     "DivergentAttribute: interface",
+    "EXPORTED_VALUES_PREFIX: const",
     "EnumRestrictions: interface",
     "EvaluationMesh: interface",
     "EvaluationRequest: interface",
@@ -8769,6 +8771,7 @@
     "OverlaySnapshotOptions: interface",
     "OverlaySnapshotV1: interface",
     "OverlaySourceMismatchError: class",
+    "PARAMETER_VALUES_SET: const",
     "PARSE_INVALID: const",
     "PreparedEntityOperations: interface",
     "PropertyExtractor: type",
@@ -8795,6 +8798,7 @@
     "iterateEffectiveEntityIds: function",
     "matchRowAgainstContext: function",
     "memberHiddenByRemoval: function",
+    "parameterValuesRefusal: function",
     "parseCsv: function",
     "parseValue: function",
     "prepareMutationViewMerge: function",
@@ -16339,6 +16343,15 @@
     "SyncInitInput: type",
     "default: function",
     "initSync: function"
+  ],
+  "@ifc-lite/wasm/solar": [
+    "InitInput: type",
+    "InitOutput: interface",
+    "SolarScene: class",
+    "SyncInitInput: type",
+    "default: function",
+    "initSync: function",
+    "solarInput: function"
   ],
   "create-ifc-lite": []
 }

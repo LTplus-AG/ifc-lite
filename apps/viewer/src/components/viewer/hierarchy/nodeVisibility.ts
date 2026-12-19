@@ -16,7 +16,8 @@ export type HierarchyVisibilityAction = 'show' | 'hide';
 
 /** A mixed row offers Show, matching its toggle's existing reveal-all action.
  * Only a fully hidden row gets hidden styling. Assemblies use their drawable
- * parts: the shape-less owner's own id never determines visible appearance. */
+ * parts: the shape-less owner's own id never determines visible appearance.
+ * `hidden` is the effective set, see `effectiveGridHides`. */
 export function hierarchyNodeVisibility(
   node: TreeNode,
   elements: readonly number[],
@@ -143,19 +144,22 @@ export function createSpatialSubtreeResolver(
  * `isolatedEntities`, so the store's manual isolation alone left Solo's other
  * storeys undimmed. Containers of an isolated element stay normal; `null`
  * means nothing is isolated. A storey, IfcSpace or IfcSpatialZone row also counts its spatial subtree,
- * resolved only when its direct members alone would dim it. */
+ * resolved only when its direct members alone would dim it. A row made up of
+ * `grids` ids (grids and their axes) never dims: isolation leaves them drawn. */
 export function hierarchyNodeAppearance(
   node: TreeNode,
   elements: readonly number[],
   hidden: ReadonlySet<number>,
   isolation: ReadonlySet<number> | null,
   spatialSubtree: (node: TreeNode) => readonly number[],
+  grids: ReadonlySet<number>,
   models?: Map<string, FederatedModel>,
 ): { nodeHidden: boolean; visibilityAction: HierarchyVisibilityAction; outsideIsolation: boolean } {
   let outsideIsolation = isolation !== null && elements.every((id) => !isolation.has(id));
   if (outsideIsolation && isolation) {
     const subtree = spatialSubtree(node);
-    outsideIsolation = elements.length + subtree.length > 0 && subtree.every((id) => !isolation.has(id));
+    outsideIsolation = elements.length + subtree.length > 0 && subtree.every((id) => !isolation.has(id))
+      && !(elements.length > 0 && elements.every((id) => grids.has(id)));
   }
   return { ...hierarchyNodeVisibility(node, elements, hidden, models), outsideIsolation };
 }

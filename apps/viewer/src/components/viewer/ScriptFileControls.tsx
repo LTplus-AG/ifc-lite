@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { decodePortableScript, encodePortableScript, SCRIPT_FILE_LIMIT } from '@/lib/scripts/portable-script';
@@ -51,7 +52,7 @@ export function ScriptFileControls() {
         catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
       }}>{t('scriptPanel.files.export')}</Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>{t('scriptPanel.files.import')}</Button>
-      <input ref={input} type="file" className="hidden" accept=".json,.ifc-script.json" aria-label={t('scriptPanel.files.import')} onChange={event => {
+      <HiddenFileInput ref={input} accept=".json,.ifc-script.json" aria-label={t('scriptPanel.files.import')} onChange={event => {
         const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importFile(file);
       }} />
       {pending && !busy && <Button size="sm" variant="outline" onClick={retry}>{t('scriptPanel.files.retry')}</Button>}

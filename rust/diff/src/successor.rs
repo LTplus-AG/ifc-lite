@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Additive replacement-in-place claims, after content and split/merge (#8042).
-use crate::JsString;
+use crate::{JsHash, JsString};
 use std::collections::{HashMap, HashSet};
 use crate::class_families::{ClassFamilies, normalize_class};
 use crate::geometry_compare::{GeometryTolerances, centre, centre_distance, positive_or, usable_aabb};
@@ -65,7 +65,7 @@ fn claim<'a, R>(confidence: SuccessorConfidence, base: &'a EntityFingerprint<R>,
         cross_class: normalize_class(&base.ifc_type) != normalize_class(&head.ifc_type) }
 }
 fn footprint<'a, R>(bases: &[&'a EntityFingerprint<R>], heads: &[&'a EntityFingerprint<R>],
-    settings: SuccessorSettings, tolerances: GeometryTolerances) -> (Vec<SuccessorClaim<'a, R>>, HashSet<usize>, HashSet<usize>) {
+    settings: SuccessorSettings, tolerances: GeometryTolerances) -> (Vec<SuccessorClaim<'a, R>>, Vec<bool>, Vec<bool>) {
     let mut best_head = vec![None; bases.len()];
     let mut head_iou = vec![0.0; bases.len()];
     let mut second_head = vec![0.0; bases.len()];
@@ -84,13 +84,13 @@ fn footprint<'a, R>(bases: &[&'a EntityFingerprint<R>], heads: &[&'a EntityFinge
         }
     }
     let mut claims = vec![];
-    let mut paired_base = HashSet::new();
-    let mut paired_head = HashSet::new();
+    let mut paired_base = vec![false; bases.len()];
+    let mut paired_head = vec![false; heads.len()];
     for b in 0..bases.len() {
         let Some(h) = best_head[b] else { continue; };
         if best_base[h] != Some(b) || head_iou[b] < settings.overlap { continue; }
         if second_head[b] >= settings.overlap / 2.0 || second_base[h] >= settings.overlap / 2.0 { continue; }
-        paired_base.insert(b); paired_head.insert(h);
+        paired_base[b] = true; paired_head[h] = true;
         claims.push(claim(SuccessorConfidence::Footprint, bases[b], heads[h], head_iou[b], tolerances));
     }
     (claims, paired_base, paired_head)
@@ -99,8 +99,10 @@ fn position<'a, R>(bases: &[&'a EntityFingerprint<R>], heads: &[&'a EntityFinger
     settings: SuccessorSettings, tolerances: GeometryTolerances) -> Vec<SuccessorClaim<'a, R>> {
     let bc: Vec<_> = bases.iter().map(|e| centre(bbox(e))).collect();
     let hc: Vec<_> = heads.iter().map(|e| centre(bbox(e))).collect();
+    // The reach depends on the base alone; derive it once, not per candidate pair.
+    let reach: Vec<_> = bases.iter().map(|e| settings.distance.max(0.5 * diagonal(bbox(e)))).collect();
     let accept = |b: usize, h: usize| sizes_comparable(bbox(bases[b]), bbox(heads[h])) &&
-        centre_distance(bc[b], hc[h]) <= settings.distance.max(0.5 * diagonal(bbox(bases[b])));
+        centre_distance(bc[b], hc[h]) <= reach[b];
     mutual_nearest_pairs(&bc, &hc, f64::INFINITY, accept, 2.0).into_iter().map(|p|
         claim(SuccessorConfidence::Position, bases[p.base], heads[p.head], box_iou(bbox(bases[p.base]), bbox(heads[p.head])), tolerances)).collect()
 }
@@ -112,8 +114,10 @@ pub fn detect_successors<'a, R>(entries: &[DiffEntry<'a, R>], use_geometry: bool
     if !use_geometry { return None; }
     let bound: HashSet<_> = bound.iter().map(|p| *p as *const _).collect();
     let resolver = ClassFamilies::new(families);
-    let mut added: HashMap<JsString, Bucket<'a, R>> = HashMap::new();
-    let mut deleted: HashMap<JsString, Bucket<'a, R>> = HashMap::new();
+    // Claims are sorted by unique (base, head) keys below, so map order never
+    // reaches the output.
+    let mut added: HashMap<JsString, Bucket<'a, R>, JsHash> = HashMap::default();
+    let mut deleted: HashMap<JsString, Bucket<'a, R>, JsHash> = HashMap::default();
     for entry in entries {
         let e = match entry.state { DiffState::Added => entry.head, DiffState::Deleted => entry.base, _ => None };
         let Some(e) = e else { continue; };
@@ -127,13 +131,13 @@ pub fn detect_successors<'a, R>(entries: &[DiffEntry<'a, R>], use_geometry: bool
         if bases.len() > 1024 || heads.len() > 1024 { continue; }
         let (first, paired_base, paired_head) = footprint(&bases, heads, settings, tolerances);
         claims.extend(first);
-        let mut containers: HashMap<&JsString, (Bucket<'a, R>, Bucket<'a, R>)> = HashMap::new();
+        let mut containers: HashMap<&JsString, (Bucket<'a, R>, Bucket<'a, R>), JsHash> = HashMap::default();
         for (i, &e) in bases.iter().enumerate() {
-            if paired_base.contains(&i) { continue; }
+            if paired_base[i] { continue; }
             if let Some(c) = e.container.as_ref().filter(|c| !c.is_empty()) { containers.entry(c).or_default().0.push(e); }
         }
         for (i, &e) in heads.iter().enumerate() {
-            if paired_head.contains(&i) { continue; }
+            if paired_head[i] { continue; }
             if let Some(c) = e.container.as_ref().filter(|c| !c.is_empty()) { containers.entry(c).or_default().1.push(e); }
         }
         for (bases, heads) in containers.into_values() {

@@ -85,10 +85,12 @@ fn resolve_map_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> (String, f64,
                 match prefix {
                     None => resolved = metre,
                     Some(prefix) => {
-                        let multiplier = crate::units::get_si_prefix_multiplier(prefix);
+                        // Folded before the lookup, as the name below and the
+                        // TS twin fold it: `.milli.` read as no prefix at all.
+                        let prefix_upper = prefix.to_ascii_uppercase();
+                        let multiplier = crate::units::get_si_prefix_multiplier(&prefix_upper);
                         if (multiplier - 1.0).abs() > f64::EPSILON {
                             unit_scale = multiplier;
-                            let prefix_upper = prefix.to_ascii_uppercase();
                             unit_name = if prefix_upper == "MILLI" {
                                 "MILLIMETRE".to_string()
                             } else {
@@ -108,9 +110,13 @@ fn resolve_map_unit(decoder: &mut EntityDecoder, unit_ref: u32) -> (String, f64,
                 // packages/parser/src/georef-projected-crs.ts).
                 let zero_offset = unit_entity.ifc_type != IfcType::IfcConversionBasedUnitWithOffset
                     || unit_entity.real_at(slot::IfcConversionBasedUnitWithOffset::CONVERSION_OFFSET) == Some(0.0);
+                // A blank Name names nothing (TS: `if (name)`): it stays at
+                // the METRE label, unresolved, rather than an empty label
+                // reported as a reading.
                 let name = unit_entity
                     .string_at(slot::IfcConversionBasedUnit::NAME)
-                    .map(|n| n.trim_matches('\'').trim().to_ascii_uppercase());
+                    .map(|n| n.trim_matches('\'').trim().to_ascii_uppercase())
+                    .filter(|n| !n.is_empty());
                 let declared = resolve_measure_with_unit(decoder, &unit_entity);
                 // The name table first (it carries the exact defined
                 // ratios of FOOT, INCH, YARD and MILE; the US survey
@@ -183,7 +189,7 @@ fn resolve_measure_with_unit(
         .filter(|a| !a.is_null())
         .and_then(|a| a.as_enum())
     {
-        component_scale = crate::units::get_si_prefix_multiplier(prefix);
+        component_scale = crate::units::get_si_prefix_multiplier(&prefix.to_ascii_uppercase());
     }
 
     Some(value * component_scale)

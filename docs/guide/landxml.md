@@ -47,9 +47,17 @@ panel under **LandXML Source**, but the viewer does not draw them:
   design profile as `IfcAlignmentVertical`)
 - COGO points, monuments, parcels and plan features
 - pipe networks, structures and pipes
+- a surface with more than one `Definition` (the schema allows up to three). It is reported as
+  unsupported with a warning, keeps the first `Definition`'s attributes and every TIN
+  definition's points and faces, and the file's other surfaces still render
 
 This is deliberate. A preserved record is honest about what the file said; a fabricated one is
 not. Alignments can be probed numerically (station, offset, elevation) without being drawn.
+
+A cross-section record that cannot say what it describes refuses the whole file: a
+`CrossSectSurf` whose `name` is missing or blank, or a `CrossSectPnt` with neither coordinates
+nor a non-blank `pntRef`. `CrossSectPnt` text is split on XML whitespace only, so text such as a
+lone `&#xA0;` is refused as a non-numeric coordinate rather than read as "no coordinates".
 
 ## Units are required for anything renderable
 

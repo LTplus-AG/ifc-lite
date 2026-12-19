@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "No-op the Create list button handler in FilterRunBar (SearchModal.filter.runBar.tsx) so clicking Create list leaves pendingListDraft null and fails SearchModal.filter.listDraft.test.tsx.",
+  "key": "apps/viewer/src/components/viewer/SearchModal.filter.runBar.tsx",
+  "mutation": "tests/evidence/cleanup-p08-search-filter-runbar/create-list-click.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/SearchModal.filter.listDraft.test.tsx"
+}

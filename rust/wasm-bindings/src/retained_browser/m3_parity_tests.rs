@@ -28,17 +28,27 @@ extern "C" {
 struct Row { id: u32, code: String, volume: Option<f64> }
 #[derive(serde::Deserialize)]
 struct Reference { #[serde(rename = "issue2019")] issue: Vec<Row>, synthetic: Vec<Row>, nonbakeable: Vec<Row> }
+fn sorted(ids: impl Iterator<Item = u32>) -> Vec<u32> {
+    let mut ids: Vec<u32> = ids.collect();
+    ids.sort_unstable();
+    ids
+}
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m3_opening_parity() {
     let native: Reference = serde_wasm_bindgen::from_value(reference().await.unwrap()).unwrap();
     let nonbakeable = include_str!("../../../../tests/fixtures/synthetic-retained/f-d-openings.ifc")
         .replace("OPERATOR3D($,$,#1,2.,$)", "OPERATOR3DNONUNIFORM($,$,#1,1.E200,$,1.E200,1.)");
-    for (bytes, rows) in [
-        (include_bytes!("../../../processing/tests/fixtures/issue_2019_wall_two_overlapping_openings.ifc").as_slice(), native.issue),
-        (include_bytes!("../../../../tests/fixtures/synthetic-retained/f-d-openings.ifc").as_slice(), native.synthetic),
-        (nonbakeable.as_bytes(), native.nonbakeable),
+    // The browser selects these authored products itself, so a short or empty
+    // staged group fails here instead of selecting (and checking) nothing.
+    for (bytes, rows, ids) in [
+        (include_bytes!("../../../processing/tests/fixtures/issue_2019_wall_two_overlapping_openings.ifc").as_slice(), native.issue,
+            &[30, 50, 70, 100][..]),
+        (include_bytes!("../../../../tests/fixtures/synthetic-retained/f-d-openings.ifc").as_slice(), native.synthetic,
+            &[29, 55, 73, 107, 128, 149, 167, 185, 203, 225, 248][..]),
+        (nonbakeable.as_bytes(), native.nonbakeable, &[203, 214][..]),
     ] {
-        let mut run = crate::api::IfcAPI::new().retained_model(bytes, Some(rows.iter().map(|r| r.id).collect())).await.unwrap();
+        assert_eq!(sorted(rows.iter().map(|r| r.id)), ids, "staged native M3 rows");
+        let mut run = crate::api::IfcAPI::new().retained_model(bytes, Some(ids.to_vec())).await.unwrap();
         for expected in rows {
             let actual: Row = serde_wasm_bindgen::from_value(measure(&run.next_outcome()).unwrap()).unwrap();
             assert_eq!((actual.id, actual.code.as_str()), (expected.id, expected.code.as_str()));

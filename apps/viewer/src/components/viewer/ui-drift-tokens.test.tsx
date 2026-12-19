@@ -653,7 +653,7 @@ describe('viewer control tokens (#13381 drift batch b)', () => {
     assertTokens(option, 'hover:bg-muted');
     // The popover keeps PopoverContent's floating-surface frame instead of overriding it.
     const popup = option!.closest<HTMLElement>('.bg-popover');
-    assertTokens(popup, 'border-line-strong', 'z-[120]');
+    assertTokens(popup, 'border-line-strong', 'z-120');
     // The override that stays: above dialogs (not the primitive's z-50) and as wide as the trigger.
     assert.equal(popup!.classList.contains('z-50'), false);
     assert.equal(popup!.style.width, 'var(--radix-popper-anchor-width)');

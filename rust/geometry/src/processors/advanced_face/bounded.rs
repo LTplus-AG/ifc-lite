@@ -85,11 +85,7 @@ fn lower_plane(
     let mut rings = plane_rings(&curves, decoder, quality)?.into_iter();
     let outer = rings.next().unwrap_or_default();
     let holes: Vec<_> = rings.collect();
-    if holes
-        .iter()
-        .flatten()
-        .any(|p| !point_in_polygon(*p, &outer) && !on_ring(*p, &outer))
-    {
+    if holes.iter().any(|hole| leaves(hole, &outer)) {
         return Err(Error::geometry(
             "CurveBoundedPlane inner boundary lies outside its outer boundary",
         ));
@@ -136,7 +132,8 @@ fn plane_rings(
         for curve in curves {
             let mut points = sampler.get_curve_points(curve, decoder, quality)?;
             close_ring(&mut points)?;
-            if points.iter().any(|p| p.z.abs() > SURFACE_BOUNDARY_JOIN_EPS) {
+            // Written so a NaN coordinate fails the test rather than passing it.
+            if points.iter().any(|p| !(p.z.abs() <= SURFACE_BOUNDARY_JOIN_EPS)) {
                 return Err(Error::geometry(
                     "CurveBoundedPlane boundary leaves the basis plane",
                 ));
@@ -171,15 +168,60 @@ fn thin(mut rings: Vec<Vec<[f64; 2]>>, total: usize) -> Result<Vec<Vec<[f64; 2]>
     Ok(rings)
 }
 
+fn edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+    ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
+}
+
 fn on_ring(p: [f64; 2], ring: &[[f64; 2]]) -> bool {
-    ring.iter()
-        .zip(ring.iter().cycle().skip(1))
-        .any(|(a, b)| point_segment_distance(p, *a, *b) <= SURFACE_BOUNDARY_JOIN_EPS)
+    edges(ring).any(|(a, b)| point_segment_distance(p, a, b) <= SURFACE_BOUNDARY_JOIN_EPS)
+}
+
+/// Where the segment `a-b` meets the boundary of `ring`, as parameters along it: its ends, each vertex of `ring`
+/// within the join tolerance of it, and each crossing of an edge of `ring`, sorted. Between two consecutive ones the
+/// segment keeps to one side of `ring`'s boundary.
+fn meets(a: [f64; 2], b: [f64; 2], ring: &[[f64; 2]]) -> Vec<f64> {
+    let cross = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
+    let e = [b[0] - a[0], b[1] - a[1]];
+    let length2 = e[0] * e[0] + e[1] * e[1];
+    let mut at = vec![0.0, 1.0];
+    for (c, d) in edges(ring) {
+        let (f, g) = ([d[0] - c[0], d[1] - c[1]], [c[0] - a[0], c[1] - a[1]]);
+        if length2 > 0.0 && point_segment_distance(c, a, b) <= SURFACE_BOUNDARY_JOIN_EPS {
+            at.push(((g[0] * e[0] + g[1] * e[1]) / length2).clamp(0.0, 1.0));
+        }
+        let turn = cross(e, f);
+        let (t, u) = (cross(g, f) / turn, cross(g, e) / turn);
+        if turn != 0.0 && (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            at.push(t);
+        }
+    }
+    at.sort_by(f64::total_cmp);
+    at.dedup();
+    at
+}
+
+/// Whether a vertex of `ring`, or the middle of a stretch of one of its edges between two places it meets `other`'s
+/// boundary ([`meets`]), is `off`. Each stretch lies wholly on one side of `other`, so this does not depend on how
+/// either ring's edges are subdivided.
+fn some_stretch(ring: &[[f64; 2]], other: &[[f64; 2]], off: impl Fn([f64; 2]) -> bool) -> bool {
+    edges(ring).any(|(a, b)| {
+        let along = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        off(a) || meets(a, b, other).windows(2).any(|w| off(along((w[0] + w[1]) / 2.0)))
+    })
+}
+
+/// Whether `hole` leaves `outer`: some stretch of its edges lies outside `outer` by more than the join tolerance, or
+/// some stretch of `outer`'s edges strictly inside it. Sampling only vertices and edge midpoints let a hole cross a
+/// notch of a concave outer boundary wherever its edges met the notch's walls at vertices (#14048), as
+/// `bounds::outer_clear_of` reads face regions (#9945).
+fn leaves(hole: &[[f64; 2]], outer: &[[f64; 2]]) -> bool {
+    some_stretch(hole, outer, |p| !point_in_polygon(p, outer) && !on_ring(p, outer))
+        || some_stretch(outer, hole, |p| point_in_polygon(p, hole) && !on_ring(p, hole))
 }
 
 pub(super) fn close_ring(points: &mut Vec<Point3<f64>>) -> Result<()> {
-    if points.len() < 4 || (points[0] - points[points.len() - 1]).norm() > SURFACE_BOUNDARY_JOIN_EPS
-    {
+    // Written so a NaN gap fails the test rather than passing it.
+    if points.len() < 4 || !((points[0] - points[points.len() - 1]).norm() <= SURFACE_BOUNDARY_JOIN_EPS) {
         return Err(Error::geometry("Bounded surface requires a closed curve"));
     }
     points.pop();

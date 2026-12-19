@@ -26,7 +26,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -37,7 +37,16 @@ const ROOT = join(SCRIPTS, '..');
 const CHECKER = join(SCRIPTS, 'check-collab-room-model-target.mjs');
 
 const COLLAB_REL = 'apps/viewer/src/store/slices/collabSlice.ts';
-const MUTATION_REL = 'apps/viewer/src/store/slices/mutationSlice.ts';
+const SLICES_REL = 'apps/viewer/src/store/slices';
+// Every module of the mutation slice (#13379): mutationSlice.ts and each
+// `mutationSlice.*.ts` split out of it, tests aside. Found by name, the same
+// way the guard finds them, and copied as-is unless a test overrides one.
+const SLICE_MODULES = readdirSync(join(ROOT, SLICES_REL)).filter(
+  (name) => /^mutationSlice(\..+)?\.ts$/.test(name) && !/\.test\.ts$/.test(name),
+);
+const MUTATION = 'mutationSlice.ts';
+const AUTHORING = 'mutationSlice.authoringActions.ts';
+const DATA = 'mutationSlice.dataActions.ts';
 const WALL_RESIZE_REL = 'apps/viewer/src/store/slices/mutation-wall-resize.ts';
 const REMESH_REL = 'apps/viewer/src/lib/remesh/remesh-service.ts';
 const ROTATE_REL = 'apps/viewer/src/store/slices/mutation-rotate-entity.ts';
@@ -46,7 +55,12 @@ const RECONSTRUCT_REL = 'apps/viewer/src/lib/collab/room-reconstruct.ts';
 const ROOM_STORE_LOOKUP = '    const store = roomStoreFor(get(), modelId);';
 
 const realCollab = readFileSync(join(ROOT, COLLAB_REL), 'utf8');
-const realMutation = readFileSync(join(ROOT, MUTATION_REL), 'utf8');
+const realSlice = Object.fromEntries(
+  SLICE_MODULES.map((name) => [name, readFileSync(join(ROOT, SLICES_REL, name), 'utf8')]),
+);
+const realMutation = realSlice[MUTATION];
+const realAuthoring = realSlice[AUTHORING];
+const realData = realSlice[DATA];
 const realWallResize = readFileSync(join(ROOT, WALL_RESIZE_REL), 'utf8');
 const realRemesh = readFileSync(join(ROOT, REMESH_REL), 'utf8');
 const realRotate = readFileSync(join(ROOT, ROTATE_REL), 'utf8');
@@ -54,13 +68,18 @@ const realReconstruct = readFileSync(join(ROOT, RECONSTRUCT_REL), 'utf8');
 
 /**
  * Writes the guard's (possibly mutated) inputs to a temp dir and runs the
- * checker on it via `--root`. The checker only ever reads these files by
- * their fixed relative path, so nothing else needs to exist in the tree.
+ * checker on it via `--root`. The checker reads these files by their fixed
+ * relative path, and the slice's modules by name from their directory, so
+ * nothing else needs to exist in the tree. `slice` overrides or adds slice
+ * modules by file name; `null` leaves one out.
  */
-function runOn({ collab = realCollab, mutation = realMutation, wallResize = realWallResize, remesh = realRemesh, rotate = realRotate, reconstruct = realReconstruct }) {
+function runOn({ collab = realCollab, slice = {}, wallResize = realWallResize, remesh = realRemesh, rotate = realRotate, reconstruct = realReconstruct }) {
   const dir = mkdtempSync(join(tmpdir(), 'collab-room-model-target-'));
+  const sliceFiles = Object.entries({ ...realSlice, ...slice })
+    .filter(([, content]) => content !== null)
+    .map(([name, content]) => [`${SLICES_REL}/${name}`, content]);
   try {
-    for (const [rel, content] of [[COLLAB_REL, collab], [MUTATION_REL, mutation], [WALL_RESIZE_REL, wallResize], [REMESH_REL, remesh], [ROTATE_REL, rotate], [RECONSTRUCT_REL, reconstruct]]) {
+    for (const [rel, content] of [[COLLAB_REL, collab], ...sliceFiles, [WALL_RESIZE_REL, wallResize], [REMESH_REL, remesh], [ROTATE_REL, rotate], [RECONSTRUCT_REL, reconstruct]]) {
       const abs = join(dir, rel);
       mkdirSync(dirname(abs), { recursive: true });
       writeFileSync(abs, content);
@@ -109,36 +128,98 @@ test('removing the re-mesh geometry mirror call fails the call-site floor (#6233
   );
   const { status, out } = runOn({ remesh });
   assert.equal(status, 1, out);
-  assert.match(out, /mirrorEntityGeometry` is called 0×.*expected at least 1/);
+  assert.match(out, /`mirrorEntityGeometry` is called 0× in \S*\/remesh-service\.ts, expected at least 1/);
+});
+
+test('an element create mirrored from the split-out authoring actions must target the edited model (#13379)', () => {
+  const authoring = replaceOnce(realAuthoring, 'get().mirrorEntityCreate(modelId, entityId,', 'get().mirrorEntityCreate(get().activeModelId, entityId,');
+  const { status, out } = runOn({ slice: { [AUTHORING]: authoring } });
+  assert.equal(status, 1, out);
+  assert.match(out, /mutationSlice\.authoringActions\.ts:\d+: `mirrorEntityCreate` is handed `get\(\)\.activeModelId`/);
+});
+
+test('a property edit mirrored from the split-out data actions must target the edited model (#13379)', () => {
+  const data = replaceOnce(realData, 'get().mirrorPropertyEdit(modelId, entityId,', 'get().mirrorPropertyEdit(get().activeModelId, entityId,');
+  const { status, out } = runOn({ slice: { [DATA]: data } });
+  assert.equal(status, 1, out);
+  assert.match(out, /mutationSlice\.dataActions\.ts:\d+: `mirrorPropertyEdit` is handed `get\(\)\.activeModelId`/);
+});
+
+test('removing the entity-remove mirror from the authoring actions fails its floor (#13379)', () => {
+  const authoring = replaceOnce(realAuthoring, 'get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
+  const { status, out } = runOn({ slice: { [AUTHORING]: authoring } });
+  assert.equal(status, 1, out);
+  assert.match(out, /`mirrorEntityRemove` is called 0× in \S*\/mutationSlice\.authoringActions\.ts, expected at least 1/);
+});
+
+test('a call added in another module does not stand in for one removed from its own (#13379)', () => {
+  // Floors are pinned per module: an aggregate count would let this pass.
+  const authoring = replaceOnce(realAuthoring, 'get().mirrorEntityRemove(modelId, expressId)', 'void expressId');
+  const mutation = `${realSlice[MUTATION]}\nexport function movedCall(get, modelId) {\n  get().mirrorEntityRemove(modelId, 0);\n}\n`;
+  const { status, out } = runOn({ slice: { [AUTHORING]: authoring, [MUTATION]: mutation } });
+  assert.equal(status, 1, out);
+  assert.match(out, /`mirrorEntityRemove` is called 0× in \S*\/mutationSlice\.authoringActions\.ts, expected at least 1/);
+  assert.doesNotMatch(out, /is handed/);
+});
+
+test('a module that carries floors cannot be renamed away from them (#13379)', () => {
+  const { status, out } = runOn({ slice: { [AUTHORING]: null, 'mutationSlice.authoring.ts': realAuthoring } });
+  assert.equal(status, 1, out);
+  assert.match(out, /\S*\/mutationSlice\.authoringActions\.ts has floors in this guard but is not a file it scans/);
+});
+
+test('a wrong-model call is caught in every mutation-slice module, call-free ones included (#13379)', () => {
+  // The guard used to scan a hand-kept list, which missed modules split out
+  // with no call site in them yet. These hold none today; each must still be
+  // scanned, like every other module of the slice.
+  for (const name of ['mutationSlice.types.ts', 'mutationSlice.geometryTypes.ts', 'mutationSlice.editor.ts', 'mutationSlice.splitActions.ts']) {
+    assert.ok(SLICE_MODULES.includes(name), `${name} is missing from ${SLICES_REL}`);
+  }
+  const probe = '\nexport function wrongModel(get) {\n  get().mirrorEntityRemove(get().activeModelId, 0);\n}\n';
+  for (const name of SLICE_MODULES) {
+    const { status, out } = runOn({ slice: { [name]: realSlice[name] + probe } });
+    assert.equal(status, 1, `${name}: ${out}`);
+    assert.ok(
+      out.includes(`${SLICES_REL}/${name}:`) && out.includes('`mirrorEntityRemove` is handed `get().activeModelId`'),
+      `${name}: ${out}`,
+    );
+  }
+});
+
+test('a module split out of the slice later is scanned without editing the guard (#13379)', () => {
+  const future = 'export function wrongModel(get) {\n  get().mirrorEntityCreate(get().activeModelId, 0, null);\n}\n';
+  const { status, out } = runOn({ slice: { 'mutationSlice.futureActions.ts': future } });
+  assert.equal(status, 1, out);
+  assert.match(out, /mutationSlice\.futureActions\.ts:2: `mirrorEntityCreate` is handed `get\(\)\.activeModelId`/);
 });
 
 test('a move published to the room must target the edited model (#10810)', () => {
   const mutation = replaceOnce(realMutation, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(get(), get().activeModelId, mutation, expressId, delta)');
-  const { status, out } = runOn({ mutation });
+  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
   assert.equal(status, 1, out);
   assert.match(out, /mutationSlice\.ts:\d+: `mirrorPlacementEdit` is handed `get\(\)\.activeModelId`/);
 });
 
 test('a move published from a state other than get() must target the edited model too (#10810)', () => {
   const mutation = replaceOnce(realMutation, 'publishMove(get(), modelId, mutation, expressId, delta)', 'publishMove(s, s.activeModelId, mutation, expressId, delta)');
-  const { status, out } = runOn({ mutation });
+  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
   assert.equal(status, 1, out);
   assert.match(out, /`mirrorPlacementEdit` is handed `s\.activeModelId`/);
 });
 
 test('removing one published move fails the mirrorPlacementEdit floor (#10810)', () => {
   const mutation = replaceOnce(realMutation, 'publishMove(get(), modelId, mutation, expressId, delta)', 'void delta');
-  const { status, out } = runOn({ mutation });
+  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
   assert.equal(status, 1, out);
-  assert.match(out, /mirrorPlacementEdit` is called 4×.*expected at least 5/);
+  assert.match(out, /`mirrorPlacementEdit` is called 3× in \S*\/mutationSlice\.ts, expected at least 4/);
 });
 
 test('removing the published moves fails the mirrorPlacementEdit floor (#10810)', () => {
   const mutation = realMutation.replaceAll('publishMove(get(), modelId,', 'void (modelId,');
   assert.notEqual(mutation, realMutation);
-  const { status, out } = runOn({ mutation });
+  const { status, out } = runOn({ slice: { [MUTATION]: mutation } });
   assert.equal(status, 1, out);
-  assert.match(out, /mirrorPlacementEdit` is called 1×.*expected at least 5/);
+  assert.match(out, /`mirrorPlacementEdit` is called 0× in \S*\/mutationSlice\.ts, expected at least 4/);
 });
 
 test('RED: a template literal spelling the required call, with the real call deleted, must not satisfy the guard', () => {

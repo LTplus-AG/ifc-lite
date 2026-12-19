@@ -168,3 +168,24 @@ fn a_stop_in_any_nested_stage_ends_the_whole_gateway() {
         );
     }
 }
+
+/// An IFC4 `IfcOpeningStandardCase` is an `IfcOpeningElement`: both the exact
+/// parametric box and the planar footprint take it exactly as they take its
+/// supertype, rather than handing it to the 3D kernel as a non-opening.
+#[test]
+fn an_opening_standard_case_takes_both_opening_fast_paths() {
+    let source = SOURCE.replace("#20=IFCOPENINGELEMENT('through'", "#20=IFCOPENINGSTANDARDCASE('through'");
+    for (text, ifc_type) in [(SOURCE, IfcType::IfcOpeningElement), (source.as_str(), IfcType::IfcOpeningStandardCase)] {
+        let (router, calls) = router(usize::MAX);
+        let mut decoder = EntityDecoder::new(text);
+        assert_eq!(decoder.decode_by_id(20).unwrap().ifc_type, ifc_type);
+        let host = decoder.decode_by_id(10).unwrap();
+        let through = context(&host, &[20], &router, &mut decoder).unwrap();
+        let param = through.param.unwrap_or_else(|| panic!("{ifc_type:?}: exact parametric box"));
+        assert_eq!(param.openings.len(), 1, "{ifc_type:?}");
+        let planar = through.bool2d.unwrap_or_else(|| panic!("{ifc_type:?}: planar footprint"));
+        assert_eq!(planar.footprints.len(), 1, "{ifc_type:?}");
+        assert!(planar.residual.is_none(), "{ifc_type:?}: nothing left for the 3D kernel");
+        assert_eq!(calls.get(), 0, "{ifc_type:?}: no block callback for an all-extrusion host");
+    }
+}

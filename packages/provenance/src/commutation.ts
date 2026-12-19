@@ -9,8 +9,8 @@
  * Given a base state and two concurrent op sets A and B (one per client),
  * {@link createCommutationCertificate}:
  *
- * 1. computes every op's footprint against the base (merge-model.ts /
- *    footprint.ts) and runs `conflictPredicate` over every cross pair
+ * 1. computes every op's footprint against the base (merge-model-footprint.ts
+ *    / footprint.ts) and runs `conflictPredicate` over every cross pair
  *    (one op from A, one from B) -- any conflict means NO certificate, the
  *    pair goes to conflict resolution instead;
  * 2. replays BOTH orders (base + A + B and base + B + A) through the
@@ -201,9 +201,9 @@ export interface CommutationVerifyOptions {
    * sound choice for a real certificate -- verifier-supplied for the same
    * reason the client labels are: the certificate does not record it (see
    * {@link CommutationInput.spatialRule}), so deriving it from the artifact
-   * would let the artifact choose its own weaker rule. Only the spatial-rule ablation
-   * harness passes `'disabled'`, to re-check certificates it knowingly issued
-   * under the ablated predicate.
+   * would let the artifact choose its own weaker rule. Only the spatial-rule
+   * ablation harness passes `'disabled'`, to re-check certificates it
+   * knowingly issued under the ablated predicate.
    */
   spatialRule?: SpatialRuleMode;
   /**
@@ -211,7 +211,8 @@ export interface CommutationVerifyOptions {
    * (not recorded on the certificate). Default {@link DEFAULT_MERGE_SEMANTICS}.
    */
   semantics?: MergeSemantics;
-  // `expectedEpsilonMm` is declared via module augmentation in ./commutation-epsilon-pin.ts.
+  // `expectedEpsilonMm` is declared via module augmentation in
+  // ./commutation-epsilon-pin.ts.
 }
 
 function fail(reason: string, details?: unknown): CommutationVerificationFailure {
@@ -239,7 +240,7 @@ function checkSummary(
 ): CommutationVerificationFailure | undefined {
   // `client` is never fed back into `summarize` as its own expectation: that
   // would make the check a tautology. It is only checkable against a
-  // caller-owned identity (see {@link CommutationVerifyOptions}).
+  // caller-owned identity (see `CommutationVerifyOptions`).
   if (expectedClient !== undefined && summary.client !== expectedClient) {
     return fail('client-mismatch', { which, expected: expectedClient, actual: summary.client });
   }

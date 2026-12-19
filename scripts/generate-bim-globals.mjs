@@ -12,7 +12,7 @@
  * emits the ambient TypeScript declarations for the `bim` global.
  *
  * The other two consumers of NAMESPACE_SCHEMAS read it live — the script
- * editor's completions (`CodeEditor.tsx`) and the LLM system prompt — so this
+ * editor's completions (`script-language.ts`) and the LLM system prompt — so this
  * file is the only one that can drift, and it did: `bim.clash` was absent from
  * the moment the namespace landed (#891, 2026-05-31) until #2418, and two
  * `create` signatures had been missing a parameter since #598 (2026-04-29).

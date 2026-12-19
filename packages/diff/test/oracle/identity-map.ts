@@ -139,8 +139,9 @@ export function identityMapFromSuccessors<TRef>(
     const base = claim.base.key;
     const here = claim.head.key;
     if ((basesByHere.get(here)?.size ?? 0) > 1) continue;
-    // NUL separator, as everywhere else in this package.
-    const signature = base + '\u0000' + here;
+    // Encode the tuple so arbitrary key code units cannot move its boundary
+    // (#8088): a NUL join merges ("a\0b", "c") with ("a", "b\0c").
+    const signature = JSON.stringify([base, here]);
     if (seen.has(signature)) continue;
     seen.add(signature);
     entries.push({ base, here, reason: SUCCESSOR_REASON_PREFIX + claim.confidence });

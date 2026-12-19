@@ -21,7 +21,8 @@ import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } fr
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
-import { materialAssociations, typeAssociations } from './definitions.js';
+import { withoutStatedValues } from './param/parameter-values.js';
+import { materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
 import {
   StringTable,
   RelationshipGraphBuilder,
@@ -159,6 +160,7 @@ function buildRelationships(
 ): RelationshipGraph {
   const builder = new RelationshipGraphBuilder();
   let relId = 1;
+  const types = typeDefinitions(composed);
 
   for (const node of composed.values()) {
     const parentId = pathToId.get(node.path);
@@ -166,7 +168,8 @@ function buildRelationships(
 
     for (const child of node.children.values()) {
       const childId = pathToId.get(child.path);
-      if (childId !== undefined) {
+      // No container holds a type, wherever the file lists its node.
+      if (childId !== undefined && !types.has(child.path)) {
         // Determine relationship type based on node types
         const relType = determineRelationshipType(node, child);
         builder.addEdge(parentId, childId, relType, relId++);
@@ -287,8 +290,9 @@ function buildQuantities(
     // Get the IFC class to use as context for qset naming
     const ifcClass = (node.attributes.get(ATTR.CLASS) as { code?: string })?.code;
     const qsetName = ifcClass ? `Qto_${ifcClass.replace('Ifc', '')}BaseQuantities` : 'BaseQuantities';
-    const mirrored = mirroredFlatPropertyKeys(node.attributes); // #5376: a flat mirror of a qualified value
-    for (const [key, value] of node.attributes) {
+    const attributes = withoutStatedValues(node.attributes);
+    const mirrored = mirroredFlatPropertyKeys(attributes); // #5376: a flat mirror of a qualified value
+    for (const [key, value] of attributes) {
       // Same routing rule the property extractor uses to skip — the v5a
       // namespace mirrors the collab inflation dialect, typed records
       // (#1031) unwrap to their scalar — so neither table drops or

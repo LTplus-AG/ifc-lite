@@ -33,7 +33,8 @@ pub fn identity_map_from_successors<R>(accepted: &[SuccessorClaim<'_, R>]) -> Ve
         let base = &claim.base.key;
         let here = &claim.head.key;
         if base == here || bases_by_here.get(here).is_some_and(|s| s.len() > 1) { return None; }
-        if !seen.insert(JsString::concat(&[base, here], "\0")) { return None; }
+        // Tuple key: a joined signature lets delimiter code units move the boundary.
+        if !seen.insert((base, here)) { return None; }
         let confidence = match claim.confidence { SuccessorConfidence::Footprint => "footprint", SuccessorConfidence::Position => "position" };
         Some(IdentityMapEntry { base: base.clone(), here: here.clone(), reason: format!("{SUCCESSOR_REASON_PREFIX}{confidence}").into() })
     }).collect()

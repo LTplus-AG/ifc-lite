@@ -11,21 +11,28 @@
  * folds it into `RenderOptions.environment`, so the WebGPU sun and sky track
  * the same instant Cesium's clock is pinned to.
  *
- * It also publishes the panel readout (`solarSunInfo`) when the Cesium
- * overlay is OFF — with Cesium on, CesiumOverlay's solar effect owns that
- * write (it uses the terrain-clamped bridge origin).
+ * It also publishes the panel readout (`solarSunInfo`) until the Cesium
+ * bridge is ready — once CesiumOverlay publishes through a live bridge, that
+ * effect owns the readout write (using the terrain-clamped bridge origin).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { sunPosition, sunTimes, azimuthAltitudeToEnu } from '@ifc-lite/solar';
+import { placementFor } from '@/lib/model-placement/state';
+import { useAnalysisHost, publishSite } from '@/lib/solar-analysis/host';
+import { sunPosition, azimuthAltitudeToEnu } from '@ifc-lite/solar';
+import { siteTimeZone, useSolarLocation } from './useSolarLocation';
+import { solarEvents } from '@/lib/solar-events';
+import { studyClock } from '@/lib/solar-time';
 import { useViewerStore } from '@/store';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
 import { enuToViewerDirection } from '@/lib/geo/solar-direction';
 
 export interface SolarEnvironmentGeoref {
+  /** The model supplying the conversion can differ from the federation anchor. */
+  sourceModelId: string;
   mapConversion?: MapConversion;
   projectedCRS?: ProjectedCRS;
   coordinateInfo?: CoordinateInfo;
@@ -42,8 +49,12 @@ interface SiteOrigin {
 
 export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void {
   const solarEnabled = useViewerStore((s) => s.solarEnabled);
+  const requested = useAnalysisHost(s => s.requested);
+  const resolveSite = solarEnabled || requested;
   const solarDateMs = useViewerStore((s) => s.solarDateMs);
-  const cesiumEnabled = useViewerStore((s) => s.cesiumEnabled);
+  const cesiumBridgeReady = useViewerStore(
+    (s) => s.cesiumEnabled && s.cesiumAvailable && s.cesiumGlobePlacementStatus !== null,
+  );
   const setSolarSunDirection = useViewerStore((s) => s.setSolarSunDirection);
   const setSolarSunInfo = useViewerStore((s) => s.setSolarSunInfo);
 
@@ -59,13 +70,24 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   const projectedCRS = georef?.projectedCRS;
   const coordinateInfo = georef?.coordinateInfo;
   const lengthUnitScale = georef?.lengthUnitScale ?? 1;
-  const origin = solarEnabled && mapConversion && projectedCRS
+  const cesiumPublishes = cesiumBridgeReady && Boolean(mapConversion && projectedCRS);
+  const projected = resolveSite && georef?.sourceModelId && mapConversion && projectedCRS
     && originState?.mapConversion === mapConversion
     && originState.projectedCRS === projectedCRS
     && originState.coordinateInfo === coordinateInfo
     && originState.lengthUnitScale === lengthUnitScale
     ? originState.origin
     : null;
+
+  const { site, anchor } = useSolarLocation(resolveSite && !projected && (!cesiumPublishes || requested));
+  const origin = projected ?? site;
+  const sourceModelId = projected ? georef?.sourceModelId : undefined;
+  const rotation = useViewerStore(s => sourceModelId
+    ? placementFor(s.modelPlacement, sourceModelId).rotation.angle : 0);
+  const previousAnchor = useRef(anchor);
+  const solarClockMode = useViewerStore(s => s.solarClockMode);
+  const solarTimeZone = useMemo(() => origin ? siteTimeZone(origin.latitude, origin.longitude) : null, [origin]);
+  const solarTimeZoneOverride = useViewerStore(s => s.solarTimeZoneOverride);
 
   // Map-absolute geometry (#2526): `computeCesiumModelOrigin` neutralises the
   // conversion internally, so the sun rotation below must read the SAME
@@ -84,7 +106,7 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
 
   // Resolve the site's lat/lon once per georeference (proj4 lookup is async).
   useEffect(() => {
-    if (!solarEnabled || !mapConversion || !projectedCRS) return;
+    if (!resolveSite || !mapConversion || !projectedCRS) return;
     let cancelled = false;
     (async () => {
       try {
@@ -107,49 +129,72 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
               : null,
           });
         }
-      } catch {
+      } catch (error) {
+        console.warn('[Sun study] Unable to project site', error);
         if (!cancelled) {
           setOriginState({ mapConversion, projectedCRS, coordinateInfo, lengthUnitScale, origin: null });
         }
       }
     })();
     return () => { cancelled = true; };
-  }, [solarEnabled, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
+  }, [resolveSite, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale]);
+
+  const events = useRef<{ key: string; times: ReturnType<typeof solarEvents> } | null>(null);
 
   // Publish the viewer-space sun direction for the studied instant.
   useEffect(() => {
+    const state = useViewerStore.getState();
+    const previous = previousAnchor.current;
+    previousAnchor.current = anchor;
+    // Loading the first IFC store hydrates the existing anchor. A different
+    // model ID or replacement of an existing store changes the site identity.
+    if (previous.id !== anchor.id || (previous.store != null && previous.store !== anchor.store)) {
+      state.setSolarManualSite(null);
+      state.setSolarTimeZoneOverride(null);
+      if (state.solarManualSite || state.solarTimeZoneOverride) return;
+    }
+    // ENU-to-viewer inverts grid alignment. Subtract placement here so the
+    // resulting directions turn with the model. Local sites already include it.
+    const axes = [projected ? effectiveConversion?.xAxisAbscissa ?? 1 : 1,
+      projected ? effectiveConversion?.xAxisOrdinate ?? 0 : 0,
+      projected ? projected.gamma - rotation : (site?.north ?? 0) * Math.PI / 180] as const;
+    if (requested) {
+      publishSite(origin ? {
+        latitude: origin.latitude, longitude: origin.longitude, zone: solarTimeZoneOverride ?? solarTimeZone ?? 'UTC',
+        east: enuToViewerDirection({ e: 1, n: 0, u: 0 }, ...axes),
+        north: enuToViewerDirection({ e: 0, n: 1, u: 0 }, ...axes),
+        assumed: site?.northAssumed ?? false, projected: !!projected, sourceModelId,
+      } : null);
+    }
+    if (state.solarTimeZone !== solarTimeZone) state.setSolarTimeZone(solarTimeZone);
     if (!solarEnabled || !origin) {
       setSolarSunDirection(null);
+      if (!cesiumPublishes) setSolarSunInfo(null);
       return;
     }
     const date = new Date(solarDateMs);
     const sp = sunPosition(date, origin.latitude, origin.longitude);
     const enu = azimuthAltitudeToEnu(sp.azimuth, sp.altitude);
-    setSolarSunDirection(enuToViewerDirection(
-      enu,
-      effectiveConversion?.xAxisAbscissa ?? 1,
-      effectiveConversion?.xAxisOrdinate ?? 0,
-      origin.gamma,
-    ));
+    setSolarSunDirection(enuToViewerDirection(enu, ...axes));
 
-    // Panel readout — only when CesiumOverlay isn't publishing it.
-    if (!cesiumEnabled) {
-      const times = sunTimes(date, origin.latitude, origin.longitude);
-      setSolarSunInfo({
-        latitude: origin.latitude,
-        longitude: origin.longitude,
-        azimuth: sp.azimuth,
-        altitude: sp.altitude,
-        sunriseMs: times.sunrise ? times.sunrise.getTime() : null,
-        sunsetMs: times.sunset ? times.sunset.getTime() : null,
-        solarNoonMs: times.solarNoon.getTime(),
-      });
+    // Panel readout — only while the Cesium bridge isn't publishing it.
+    if (!cesiumPublishes) {
+      const { latitude, longitude } = origin;
+      const position = { latitude, longitude, siteNorth: site?.north, northAssumed: site?.northAssumed, azimuth: sp.azimuth, altitude: sp.altitude };
+      const clock = studyClock({ solarClockMode, solarTimeZone, solarTimeZoneOverride,
+        solarSunInfo: position });
+      const bounds = clock.bounds(solarDateMs);
+      const key = [latitude, longitude, ...bounds].join('/');
+      if (events.current?.key !== key) {
+        events.current = { key, times: solarEvents(solarDateMs, latitude, longitude, bounds) };
+      }
+      setSolarSunInfo({ ...position, ...events.current.times });
     }
   }, [
     solarEnabled,
     solarDateMs,
-    origin,
-    cesiumEnabled,
+    requested, anchor, origin, projected, sourceModelId, rotation, site, solarClockMode, solarTimeZone, solarTimeZoneOverride,
+    cesiumPublishes,
     effectiveConversion?.xAxisAbscissa,
     effectiveConversion?.xAxisOrdinate,
     setSolarSunDirection,

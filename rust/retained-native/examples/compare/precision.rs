@@ -20,10 +20,21 @@ pub const COMPARISON_PRECISION: &str =
 /// process-global hook, restored before returning; the harness calls it between
 /// model runs and the retained engine runs in its own worker process.
 pub fn exact_unrounded(bytes: &[u8]) -> ProcessingResult {
-    ifc_lite_geometry::local_frame_set_enabled_override(Some(true));
-    let result = ifc_lite_processing::process_geometry(bytes);
-    ifc_lite_geometry::local_frame_set_enabled_override(None);
-    result
+    with_local_frame(ifc_lite_geometry::local_frame_set_enabled_override, || ifc_lite_processing::process_geometry(bytes))
+}
+
+/// Runs `run` with the local-frame override set, restoring the target default even
+/// when `run` unwinds: a caught panic must not leave every later default exact run
+/// in the local frame. The hook has no getter, so the prior state it restores is the
+/// one the harness always calls it from, `None`.
+pub fn with_local_frame<T>(set: fn(Option<bool>), run: impl FnOnce() -> T) -> T {
+    struct Restore(fn(Option<bool>));
+    impl Drop for Restore {
+        fn drop(&mut self) { (self.0)(None) }
+    }
+    set(Some(true));
+    let _restore = Restore(set);
+    run()
 }
 
 pub fn round_world(frame: MeshFrame, origin: [f64; 3], world: [f64; 3]) -> [f64; 3] {

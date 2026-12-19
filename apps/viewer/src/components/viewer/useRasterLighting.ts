@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { useViewerStore } from '@/store';
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { LightingEnvironment, Renderer } from '@ifc-lite/renderer';
 import { getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
@@ -91,15 +92,17 @@ export function useRasterLighting(
       reflections: quality === 'final',
       exposureEv, toneMapping: toneMapping === 'linear' ? 'none' : toneMapping });
   }, [ref, realTime, quality, exposureEv, toneMapping, recoveryEpoch]);
+  const studyControlsSun = useViewerStore((s) =>
+    s.solarEnabled && (s.solarSunDirection !== null || s.envSunTimeEnabled));
   const { sunSource, sunElevationDeg, sunAzimuthDeg } = settings;
   return useMemo(() => {
     if (!realTime) return base;
     return {
       ...base, ...probe,
-      sunDirection: sunSource === 'manual'
+      sunDirection: !studyControlsSun && sunSource === 'manual'
         ? manualSunDirection(sunElevationDeg, sunAzimuthDeg) : base.sunDirection,
       ambientIntensity: environmentIntensity * (base.ambientIntensity ?? 0.38),
       sunIntensity: environmentIntensity * (base.sunIntensity ?? 1),
     };
-  }, [realTime, probe, base, environmentIntensity, sunSource, sunElevationDeg, sunAzimuthDeg]);
+  }, [realTime, studyControlsSun, probe, base, environmentIntensity, sunSource, sunElevationDeg, sunAzimuthDeg]);
 }

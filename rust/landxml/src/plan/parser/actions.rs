@@ -224,6 +224,9 @@ impl PlanHandler {
                     self.vertices.remaining(),
                 ) {
                     Ok(points) => points,
+                    // A resource limit is not malformed geometry: it must not
+                    // be preserved inside a parcel or recoded in a feature.
+                    Err(error) if error.code == Code::LimitExceeded => return Err(error),
                     Err(error) => return self.reject_malformed_geometry(&error.message),
                 };
                 self.reserve_vertices(points.len())?;

@@ -133,6 +133,7 @@ export function useCesiumBridge({
       if (!cameraTentative) {
         bridgeRef.current = null;
         cameraBridgeRef.current = null;
+        setGlobePlacementStatus(null);
         return;
       }
 
@@ -169,6 +170,7 @@ export function useCesiumBridge({
       if (cancelled || !lifetime.isLive(viewer)) return;
       if (!modelTentative) {
         bridgeRef.current = null;
+        setGlobePlacementStatus(null);
         return;
       }
       // Placement is purely IFC-authored — no terrain/storey clamp. The

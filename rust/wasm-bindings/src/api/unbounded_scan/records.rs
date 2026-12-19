@@ -172,7 +172,7 @@ impl UnboundedStreamScannerCore {
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => {
                 if let Some(rm) = parse_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {
-                    self.maps[M_NON_DRAWABLE].remove(&id);
+                    self.forget_non_drawable(id);
                     self.m_put(M_DRAWABLE_ITEMS, id, rm);
                 }
                 return;
@@ -207,18 +207,14 @@ impl UnboundedStreamScannerCore {
             _ => {
                 if is_drawable_rep_item(&self.rec_ifc_type) {
                     // Direct drawable. A mapped item stores its nonzero map ID above.
-                    self.maps[M_NON_DRAWABLE].remove(&id);
+                    self.forget_non_drawable(id);
                     self.m_put(M_DRAWABLE_ITEMS, id, 0);
                 } else if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) {
                     // A bare face is drawable only for structural members.
                     // Defer that decision until the referring product is known.
                     self.maps[M_DRAWABLE_ITEMS].remove(&id);
                     let kind = if self.rec_ifc_type == IfcType::IfcFace { MEMBER_FACE } else { UNSUPPORTED_ITEM };
-                    if self.m(M_NON_DRAWABLE).len() < 16_384 || self.m_get(M_NON_DRAWABLE, id).is_some() {
-                        self.m_put(M_NON_DRAWABLE, id, kind);
-                    } else if !record_truncated {
-                        out.truncated_record_count += 1;
-                    }
+                    self.classify_non_drawable(id, self.rec_kind == K_SKIP_BODY, kind);
                     return;
                 }
                 if self.rec_kind == K_SKIP_BODY { return; }

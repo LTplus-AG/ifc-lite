@@ -115,19 +115,30 @@ pub fn plan_appearance(
     if request.product_ids.is_empty() { return Err("Appearance scope must contain 1..10000 products".into()); }
     let mut source=Source::new(bytes)?;
     if request.representation_policy==RepresentationPolicy::EvaluatedOccurrence {
+        // `prepare` validated this request and the source texture budget; its
+        // normalized request narrows scope and advances the watermark only.
         let normalized=evaluated::prepare(bytes,request,&mut source)?;
-        let plan=plan_with_source(bytes,normalized.request(),&mut source)?;
+        let plan=plan_validated(bytes,normalized.request(),&mut source)?;
         return Ok(normalized.compose(plan,&source)?.0);
     }
     plan_with_source(bytes,request,&mut source)
 }
 
 fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<'_>) -> Result<AppearancePlan,String> {
+    validate_request(request, source)?;
+    plan_validated(bytes, request, source)
+}
+
+fn validate_request(request:&AppearanceRequest, source:&mut Source<'_>) -> Result<(),String> {
     if request.schema != "IFC4" && request.schema != "IFC4X3" {
         return Err("Appearance authoring requires IFC4 or IFC4X3".into());
     }
     if request.product_ids.len() > 10_000 {
         return Err("Appearance scope must contain 1..10000 products".into());
+    }
+    // The plan echoes the revision; every other planner bounds it (#14048).
+    if request.source_revision.len() > 4096 {
+        return Err("Appearance source revision exceeds 4096 bytes".into());
     }
     // Normalization consumes its masks and clears them; a mask reaching the
     // direct pass means the caller never permitted conversion.
@@ -138,7 +149,6 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     validate_image_uri(uri)?;
     mapping::validate(&request.mapping)?;
     texture_budget::preflight(source)?;
-    let textures = source.texture_index(bytes);
     let max_id = source
         .types
         .last_key_value()
@@ -147,6 +157,11 @@ fn plan_with_source(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<
     if request.next_express_id <= max_id {
         return Err("Stale allocator watermark overlaps effective IFC source".into());
     }
+    Ok(())
+}
+
+fn plan_validated(bytes:&[u8], request:&AppearanceRequest, source:&mut Source<'_>) -> Result<AppearancePlan,String> {
+    let textures = source.texture_index(bytes);
     let mut plan = AppearancePlan {
         source_revision: request.source_revision.clone(),
         next_express_id: request.next_express_id,

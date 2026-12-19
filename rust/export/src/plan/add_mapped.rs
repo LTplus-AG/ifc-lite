@@ -71,6 +71,7 @@ impl AddState<'_, '_> {
         answer.map_err(|why| match why {
             NoBody::Missing => format!("type {what} has no Body representation map"),
             NoBody::Deleted => format!("the Body maps of type {what} are deleted by this plan"),
+            NoBody::Dangling => format!("a Body map of type {what} names a record the source does not have, or leaves a required one unset"),
         })
     }
 
@@ -84,29 +85,61 @@ impl AddState<'_, '_> {
     fn source_type_maps(&self, id: u32) -> Result<Rc<[MapRef]>, NoBody> {
         let (schema, index) = (self.schema, self.index);
         let entity = |r: u32| index.type_of(r).unwrap_or_default();
+        // A record this plan keeps, and one the source has at all: a map
+        // naming a record that is not there would write a dangling
+        // `MappingSource` or `ContextOfItems` (as `add_same_as` refuses).
         let live = |r: &u32| !self.removed.contains(r);
+        let present = |r: &u32| index.contains(*r);
         let maps = list_attr(index, schema, id, &entity(id), "RepresentationMaps").unwrap_or_default();
         // (rank, map, context, every item intact)
         let mut body = Vec::new();
         // The copy instances what the output type keeps. A Body map this
         // plan deletes (directly, or with its origin, representation or
         // context, which take it along) is gone from the type too; it only
-        // decides whether a refusal says the body was deleted.
-        let mut deleted = false;
+        // decides whether a refusal says the body was deleted, or (`dangling`)
+        // that it names records the source does not have.
+        let (mut deleted, mut dangling) = (false, false);
         for map in maps {
-            let origin = scalar_attr(index, schema, map, &entity(map), "MappingOrigin");
-            let Some(rep) = scalar_attr(index, schema, map, &entity(map), "MappedRepresentation") else { continue };
-            let Some(rank) = self.body_rank(rep) else { continue };
-            let (Some(origin), Some(context)) = (origin, scalar_attr(index, schema, rep, &entity(rep), "ContextOfItems")) else { continue };
-            if ![map, origin, rep, context].iter().all(live) {
+            // A map this plan deletes is gone from the type, whatever it names.
+            if !live(&map) {
                 deleted = true;
+                continue;
+            }
+            let origin = scalar_attr(index, schema, map, &entity(map), "MappingOrigin");
+            let Some(rep) = scalar_attr(index, schema, map, &entity(map), "MappedRepresentation") else {
+                dangling |= !present(&map);
+                continue;
+            };
+            if !present(&rep) {
+                dangling = true;
+                continue;
+            }
+            let Some(rank) = self.body_rank(rep) else { continue };
+            let Some(context) = scalar_attr(index, schema, rep, &entity(rep), "ContextOfItems") else {
+                dangling = true;
+                continue;
+            };
+            // Deleting its origin, representation or context takes the map
+            // along: gone, not broken.
+            if ![origin, Some(rep), Some(context)].into_iter().flatten().all(|r| live(&r)) {
+                deleted = true;
+                continue;
+            }
+            // A map the type keeps that names a missing (or leaves unset its)
+            // origin, or a missing context, makes its context unusable, as a
+            // missing item does, rather than dropping out and leaving the rest
+            // of the context to stand in for the whole body.
+            if !origin.is_some_and(|o| present(&o)) || !present(&context) {
+                dangling = true;
+                body.push((rank, map, context, false));
                 continue;
             }
             // Items are a list the cascade strips without removing the
             // representation: a map that lost one is unusable, not gone.
             let items = list_attr(index, schema, rep, &entity(rep), "Items").unwrap_or_default();
+            dangling |= !items.iter().all(present);
             if !items.is_empty() {
-                body.push((rank, map, context, items.iter().all(live)));
+                body.push((rank, map, context, items.iter().all(|i| present(i) && live(i))));
             }
         }
         let mut ranks: Vec<u8> = body.iter().map(|&(rank, ..)| rank).collect();
@@ -122,7 +155,11 @@ impl AddState<'_, '_> {
                 return Ok(of_rank.into_iter().filter(|&&(_, _, c, _)| c == chosen).map(|&(_, map, context, _)| (map, context)).collect());
             }
         }
-        Err(if body.is_empty() && !deleted { NoBody::Missing } else { NoBody::Deleted })
+        Err(match (dangling, body.is_empty() && !deleted) {
+            (true, _) => NoBody::Dangling,
+            (false, true) => NoBody::Missing,
+            (false, false) => NoBody::Deleted,
+        })
     }
 
     /// How plainly representation `rep` is the body, when its
@@ -159,6 +196,9 @@ pub(super) enum NoBody {
     Missing,
     /// It has some, and this plan deletes part of each.
     Deleted,
+    /// One names a record the source does not have, or leaves a required
+    /// one unset.
+    Dangling,
 }
 
 /// A type's `representation` as one `IfcRepresentationMap` at the type's

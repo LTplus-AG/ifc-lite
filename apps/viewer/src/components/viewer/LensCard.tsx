@@ -10,6 +10,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Palette, Check, Trash2, Pencil, Copy, ArrowUpDown, SwatchBook } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { cn } from '@/lib/utils';
 import { tourAnchor, TOUR_ANCHORS, lensCardAnchor } from '@/lib/tours/anchors';
 import { TYPE_LABEL_KEYS } from './lens-editor-labels';
@@ -79,11 +80,10 @@ export function LensCard({
       {...tourAnchor(lensCardAnchor(lens.id))}
     >
       <div className="flex items-center justify-between px-3 py-2">
-        <button
-          type="button"
+        <PlainButton
           aria-pressed={isActive}
           onClick={() => onToggle(lens.id)}
-          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          className="flex flex-1 items-center justify-between gap-2 min-w-0 self-stretch cursor-pointer text-left"
         >
           {isActive ? (
             <Check className="h-3.5 w-3.5 text-primary flex-shrink-0" />
@@ -98,7 +98,7 @@ export function LensCard({
           <span className="text-2xs text-muted-foreground font-mono ml-auto shrink-0">
             {isAutoColor ? t(TYPE_LABEL_KEYS[lens.autoColor!.source]) : t('lensPanel.card.ruleCount', { count: enabledRuleCount })}
           </span>
-        </button>
+        </PlainButton>
         <div className="flex items-center gap-1">
           {onDuplicate && (
             <IconButton
@@ -139,15 +139,14 @@ export function LensCard({
             <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium">
               {t('lensPanel.card.legendValuesCount', { count: legendToShow.length })}
             </span>
-            <button
-              type="button"
+            <PlainButton
               onClick={cycleLegendSort}
               className="flex items-center gap-0.5 text-2xs uppercase tracking-wider text-muted-foreground hover:text-foreground"
               title={t('lensPanel.card.sortLegendTooltip')}
             >
               <ArrowUpDown className="h-2.5 w-2.5" />
               {sortLabel}
-            </button>
+            </PlainButton>
           </div>
           <div className="max-h-56 overflow-y-auto py-0.5">
             {legendToShow.map(entry => (

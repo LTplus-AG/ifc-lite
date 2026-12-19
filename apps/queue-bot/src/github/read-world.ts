@@ -31,7 +31,7 @@ import { boundFloors, collectCommands, commentFloor, READ_SKEW_MS, readComments,
 import { PrCopyTracker, type HoldLabelInfo } from './hold-continuity.js';
 import { completeReviewThreads } from './review-threads.js';
 import { readRuns } from './read-runs.js';
-import { carryWorkflowApproval, resolveApprovalBarriers, resolveWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
+import { bindFirstWorkflowApprovals, carryWorkflowApproval, resolveApprovalBarriers, resolveWorkflowApproval, workflowComparisonBudget } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -179,6 +179,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   await provenance.resolve(); // optional REST label events, after the essential reads and above the action reserve
 
+  await bindFirstWorkflowApprovals(client, api, policy, raws.prs, prs, commands, opts.cursor.heads);
   const compare = workflowComparisonBudget(client, api);
   for (const pr of prs) {
     const key = String(pr.number);

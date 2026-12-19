@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { Badge } from '@/components/ui/badge';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useBCF } from '@/hooks/useBCF';
@@ -152,12 +153,10 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
       ]}
       dialogs={(
         <>
-          <input
+          <HiddenFileInput
             ref={fileInputRef}
-            type="file"
             accept=".bcf,.bcfzip"
             onChange={handleImport}
-            className="hidden"
           />
           {bcfServer.dialogs}
         </>

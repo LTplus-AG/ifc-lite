@@ -604,3 +604,18 @@ the existing geometric pairing check;
 rejected groups remain flat. Render each input exactly once, through its shard
 or its flat mesh. The viewer flushes every 256 completed products and at session
 completion. CLI OBJ export continues to bake every occurrence.
+
+## Solar analysis
+
+The viewer loads `@ifc-lite/wasm/solar` on demand. Its native implementation lives in
+`rust/solar`. Initialise the module with its default export before creating a
+`SolarScene`. Supply placed, Y-up metre geometry as triangle lists to `add`
+and call `review` to generate receiving surfaces. Add context blockers with
+reserved model IDs `@osm` and `@terrain` before calling `calculate` once with
+selected face keys, the civil-day intervals and study inputs. Free the scene
+in a `finally` block. The separate `solarInput` function accepts JSON for
+`weather`, `buildings`, `terrain` and `layout` operations. `surroundings` takes
+the `buildings` input and only reports whether it can be built. It does not
+apply the limit on drawn triangles, and it compares buildings with IFC roofs only
+if the input has `footprints`, so `buildings` can still refuse accepted input. The viewer's
+`lib/solar-analysis/scene.ts` demonstrates the worker boundary.

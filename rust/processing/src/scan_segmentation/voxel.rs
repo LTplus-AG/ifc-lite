@@ -79,8 +79,10 @@ impl VoxelGrid {
         if self.input + n > MAX_POINTS {
             return Err(format!("Scan segmentation accepts at most {MAX_POINTS} points"));
         }
-        self.input += n;
+        // Counted per point: a budget error part way through a chunk keeps
+        // `input == accepted + rejected + outside`.
         for p in positions.chunks_exact(3) {
+            self.input += 1;
             let p = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
             if !p.iter().all(|v| v.is_finite() && v.abs() <= MAX_ABS_COORDINATE) {
                 self.rejected += 1;
@@ -192,13 +194,15 @@ impl VoxelSet {
     /// Calls `visit` for every occupied voxel whose key lies in the box
     /// spanning `ends` widened by `margin` (plus one voxel), in key order; or
     /// for every voxel, in index order, when the box holds more keys than
-    /// there are voxels. Callers test the exact shape themselves.
+    /// there are voxels, or its keys are not exact `i32`s (a NaN or a far
+    /// corner, a negative margin). Callers test the exact shape themselves.
     pub fn for_each_in_box(&self, ends: [[f64; 3]; 2], margin: f64, mut visit: impl FnMut(u32)) {
         let key = |v: f64| (v / self.size).floor();
         let lo: [f64; 3] = std::array::from_fn(|a| key(ends[0][a].min(ends[1][a]) - margin) - 1.);
         let hi: [f64; 3] = std::array::from_fn(|a| key(ends[0][a].max(ends[1][a]) + margin) + 1.);
         let cells: f64 = (0..3).map(|a| hi[a] - lo[a] + 1.).product();
-        if cells > self.len() as f64 {
+        let exact = lo.iter().chain(&hi).all(|&k| k >= f64::from(i32::MIN) && k <= f64::from(i32::MAX));
+        if !(margin >= 0. && exact && cells <= self.len() as f64) {
             (0..self.len() as u32).for_each(visit);
             return;
         }

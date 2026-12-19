@@ -10,6 +10,7 @@ import { X, Info, Keyboard, ExternalLink, GraduationCap, Newspaper } from 'lucid
 import { IconButton } from '@/components/ui/icon-button';
 import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { PlainButton } from '@/components/ui/plain-button';
 import { LearnTab } from '@/components/tours/LearnTab';
 import { navigateToPath } from '@/services/app-navigation';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -102,15 +103,14 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
         <div className="flex shrink-0 items-center justify-between gap-2 p-4 border-b">
           <DialogTitle className="text-lg font-semibold shrink-0">{t('keyboardShortcuts.header.title')}</DialogTitle>
           <div className="flex items-center gap-1 min-w-0">
-            {isFeatureEnabled('help.product-links') && <button
-              type="button"
+            {isFeatureEnabled('help.product-links') && <PlainButton
               onClick={() => { onClose(); navigateToPath('/mcp'); }}
-              className="inline-flex min-w-0 items-center gap-1.5 border border-input px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+              className="inline-flex min-w-0 items-center gap-1.5 border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
               aria-label={t('keyboardShortcuts.header.mcpAriaLabel')}
             >
               <span className="truncate">{t('keyboardShortcuts.header.mcpCta')}</span>
               <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
-            </button>}
+            </PlainButton>}
             <IconButton label={t('common.close')} variant="ghost" size="icon-sm" className="shrink-0" onClick={onClose}>
               <X className="h-4 w-4" />
             </IconButton>

@@ -191,3 +191,44 @@ fn tracked_weld_judges_a_merge_against_the_neighbour_the_closing_merge_leaves_it
     assert_eq!(kept, ring[..5]);
     assert_eq!(welded, [Welded { kept: first, dropped: d, before: true }]);
 }
+
+/// A NaN coordinate makes the shoelace area NaN, and every `<` against NaN is
+/// false: the gate used to call such a ring a valid, non-noise region.
+#[test]
+fn a_ring_with_a_non_finite_area_is_noise() {
+    use super::ring_is_noise;
+    let p = nalgebra::Point2::new;
+    for bad in [f64::NAN, f64::INFINITY] {
+        let ring = [p(0.0, 0.0), p(1.0, 0.0), p(0.0, bad)];
+        assert!(ring_is_noise(&ring, 10.0, 1.0), "{bad} coordinate");
+    }
+    // Control: the same finite triangle is a real region.
+    assert!(!ring_is_noise(&[p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)], 10.0, 1.0));
+}
+
+/// `floor_pow2(x)` is the largest power of two not above `x`, subnormals
+/// included: reading only the exponent field gave 2^-1023 for every one.
+#[test]
+fn floor_pow2_is_exact_and_never_above_its_input() {
+    use super::floor_pow2;
+    let smallest = f64::from_bits(1);
+    assert_eq!(floor_pow2(smallest), smallest);
+    assert_eq!(floor_pow2(f64::from_bits(0b1011)), f64::from_bits(0b1000));
+    let largest_subnormal = f64::MIN_POSITIVE - smallest;
+    assert_eq!(floor_pow2(largest_subnormal), f64::MIN_POSITIVE / 2.0);
+    let normal = [
+        (f64::MIN_POSITIVE, f64::MIN_POSITIVE),
+        (0.75, 0.5),
+        (1.0, 1.0),
+        (3.0, 2.0),
+        (4096.5, 4096.0),
+        (1.0e7, 8_388_608.0),
+        (f64::MAX, f64::from_bits(2046 << 52)),
+    ];
+    for (x, expected) in normal {
+        assert_eq!(floor_pow2(x), expected, "{x:e}");
+    }
+    for x in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(floor_pow2(x), 0.0, "{x}");
+    }
+}

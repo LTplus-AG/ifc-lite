@@ -2,7 +2,8 @@
 # point. Gate and rules: scripts/check-single-load-path.mjs.
 # Row: <count> <path>  # <reason>. Count is the file's reviewed calls; the
 # reason says why the parse is the loadFile path or publishes no model.
-4 apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself: main-thread and worker STEP parse, IFCX branch
+3 apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself: main-thread and worker STEP parse
+1 apps/viewer/src/hooks/ingest/ifcxModelLoad.ts  # loadFile's IFCX branch, moved out of useIfcLoader.ts; reached only from loadFile
 1 apps/viewer/src/hooks/ingest/viewerModelIngest.ts  # parseIfcxViewerModel, the IFCX parse loadFile's IFCX branch calls
 1 apps/viewer/src/hooks/ingest/federatedIfcxComposition.ts  # parseFederatedIfcx, the composed-IFCX parse loadFile's IFCX branch calls (#12217)
 2 apps/viewer/src/store/slices/collabSlice.ts  # collab room: parses IFCX snapshots of the CRDT (owner geometry seed, recipient rebuild), not a file load

@@ -8,6 +8,37 @@
 
 use super::ClippingProcessor;
 use crate::mesh::Mesh;
+use nalgebra::Point3;
+
+/// Per-axis `(min, max)` of every position in `f64`, or `None` when the mesh
+/// is empty or holds a non-finite coordinate. [`Mesh::bounds`] folds with
+/// `f32::min`/`max`, which skip NaN, so an all-NaN mesh reads as the inverted
+/// box `(f32::MAX, f32::MIN)` and passes every containment test.
+fn finite_bounds(mesh: &Mesh) -> Option<(Point3<f64>, Point3<f64>)> {
+    let mut points = mesh.positions.chunks_exact(3);
+    let first = points.next()?;
+    let mut min = Point3::new(f64::from(first[0]), f64::from(first[1]), f64::from(first[2]));
+    let mut max = min;
+    for p in std::iter::once(first).chain(points) {
+        for axis in 0..3 {
+            let v = f64::from(p[axis]);
+            if !v.is_finite() {
+                return None;
+            }
+            min[axis] = min[axis].min(v);
+            max[axis] = max[axis].max(v);
+        }
+    }
+    Some((min, max))
+}
+
+/// Two `f32` steps at the larger magnitude of `lo` and `hi`: the rounding a
+/// kernel vertex on the host's boundary can pick up on its way back to `f32`.
+fn f32_rounding_slack(lo: f64, hi: f64) -> f64 {
+    let m = lo.abs().max(hi.abs()) as f32;
+    let step = f32::from_bits(m.to_bits() + 1) - m;
+    2.0 * f64::from(step)
+}
 
 impl ClippingProcessor {
     /// Heuristic: does this look like a botched CSG difference?
@@ -28,6 +59,8 @@ impl ClippingProcessor {
     ///  * For hosts with >= 12 triangles (typical IFC solid input), the
     ///    output should retain at least 25 % of the host's triangle
     ///    count when the cutter is partial.
+    ///  * A result with a non-finite position, or a host whose bounds are
+    ///    not finite, cannot be shown to sit inside the host: degenerate.
     pub(crate) fn difference_result_looks_degenerate(host: &Mesh, result: &Mesh) -> bool {
         let result_tris = result.indices.len() / 3;
         if result_tris == 0 {
@@ -37,7 +70,7 @@ impl ClippingProcessor {
             return true;
         }
         let host_tris = host.indices.len() / 3;
-        if host_tris >= 12 && result_tris * 4 < host_tris {
+        if host_tris >= 12 && result_tris.saturating_mul(4) < host_tris {
             return true;
         }
 
@@ -49,8 +82,10 @@ impl ClippingProcessor {
         // which lives partially or wholly outside the host bbox. House.ifc
         // wall #3448 (a 7 m extrusion clipped by a gable-shaped brep)
         // rendered as the gable triangle alone before this guard.
-        let (host_min, host_max) = host.bounds();
-        let (res_min, res_max) = result.bounds();
+        let (Some((host_min, host_max)), Some((res_min, res_max))) = (finite_bounds(host), finite_bounds(result))
+        else {
+            return true;
+        };
         // 1 % of the host's edge **per axis** — using a single tolerance
         // derived from the longest dimension lets thin walls/plates pass
         // a wrong-piece check on Y/Z that they shouldn't (CodeRabbit
@@ -59,16 +94,19 @@ impl ClippingProcessor {
         // result that pokes >4 mm past the wall's thickness face is
         // correctly flagged even though it's well within 1 % of the X
         // span.
-        let slack = (host_max - host_min).abs() * 0.01;
-        if res_min.x + slack.x < host_min.x
-            || res_min.y + slack.y < host_min.y
-            || res_min.z + slack.z < host_min.z
-            || res_max.x > host_max.x + slack.x
-            || res_max.y > host_max.y + slack.y
-            || res_max.z > host_max.z + slack.z
-        {
-            return true;
-        }
-        false
+        //
+        // In `f64`, and never below the `f32` rounding at the host's
+        // coordinates: a 20 mm plate 5 km from the origin in millimetres has
+        // 0.2 mm of slack, but `f32` steps there are 0.5 mm, so in `f32` the
+        // slack vanished and one rounding step read as a wrong piece.
+        (0..3).any(|axis| {
+            let slack = ((host_max[axis] - host_min[axis]) * 0.01)
+                .max(f32_rounding_slack(host_min[axis], host_max[axis]));
+            res_min[axis] + slack < host_min[axis] || res_max[axis] > host_max[axis] + slack
+        })
     }
 }
+
+#[cfg(test)]
+#[path = "degenerate_check_tests.rs"]
+mod tests;

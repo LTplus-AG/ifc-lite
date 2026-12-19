@@ -115,6 +115,7 @@ pub fn plan_map_conversion_normalization(content: &[u8]) -> Result<MapConversion
             return rigid::plan(&records, &ids, map, context, unit, &affine, &mut decoder);
         }
         let type_maps = preflight::model(&records, context, &mut decoder)?;
+        preflight::project_contexts(projects[0].id, context, &mut decoder)?;
         let router = GeometryRouter::with_scale(unit);
         let mut plan = MapConversionNormalizationPlan::default();
         let mut output = writer::Writer::new(&records)?;
@@ -123,6 +124,7 @@ pub fn plan_map_conversion_normalization(content: &[u8]) -> Result<MapConversion
         let mut validator = ifc_lite_geometry::placement::ChainValidator::new(&mut decoder, preflight::CHAIN_POLICY);
         for record in records.iter().filter(|record| record.kind.is_subtype_of(IfcType::IfcProduct)) {
             let product = validator.decoder().decode_by_id(record.id).map_err(|error| error.to_string())?;
+            if !placed(&product)? { continue; }
             preflight::placement(&product, &router, &mut validator)?;
             let matrix = router.resolve_scaled_placement_strict(&product, validator.decoder())
                 .map_err(|error| error.to_string())?;
@@ -135,6 +137,7 @@ pub fn plan_map_conversion_normalization(content: &[u8]) -> Result<MapConversion
             if let Some(shape) = product.ref_at(slot::IfcProduct::REPRESENTATION) { shapes.insert(shape, ()); }
         }
         drop(validator);
+        if plan.replacements.is_empty() && type_maps.is_empty() { return Err("no product placements or type geometry to normalize".into()); }
         for shape_id in shapes.keys() {
             let shape = decoder.decode_by_id(*shape_id).map_err(|error| error.to_string())?;
             let reps = shape.ref_list_at(slot::IfcProductRepresentation::REPRESENTATIONS).ok_or("ProductDefinitionShape has no Representations")?;
@@ -173,6 +176,18 @@ pub fn plan_map_conversion_normalization(content: &[u8]) -> Result<MapConversion
         warnings: vec![format!("Map geometry normalization refused: {error}. No context geometry was changed.")],
         ..Default::default()
     }))
+}
+
+/// Whether the scaled path gives `product` a fresh root frame. An unplaced
+/// product keeps its absence; a represented one violates the IfcProduct rule
+/// PlacementForShapeRepresentation (IFC2X3 WR1).
+fn placed(product: &ifc_lite_core::DecodedEntity) -> Result<bool, String> {
+    let present = |at| product.attr(at).is_some_and(|attr| !attr.is_null());
+    if present(slot::IfcProduct::OBJECT_PLACEMENT) { return Ok(true); }
+    if present(slot::IfcProduct::REPRESENTATION) {
+        return Err(format!("represented product #{} has no ObjectPlacement", product.id));
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

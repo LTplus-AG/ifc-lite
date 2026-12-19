@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Let writeView find only an already-registered view so a blank model's first wall reverts (#9848) and mutationSlice.blankModelView.test.ts fails (#13379 mutationSlice split, layer 2).",
+  "key": "apps/viewer/src/store/slices/mutationSlice.editor.ts",
+  "mutation": "tests/evidence/cleanup-p07-mutation-slice-editor/write-view.oracle.patch",
+  "test": "apps/viewer/src/store/slices/mutationSlice.blankModelView.test.ts"
+}

@@ -4,6 +4,7 @@
 import { useCallback, useState } from 'react';
 import type { FileSourceProvider, PluginContext, SourceFile, SourceRevision } from '@ifc-lite/plugin-api';
 import { usePagedList } from './usePagedList';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 
@@ -43,7 +44,7 @@ export function SourceResourceDetails({ provider, ctx, projectId, file, selected
           {versions.items.map((revision) => {
             const historicalExchange = file.kind === 'exchange' && revision.id !== file.currentRevisionId;
             return <li key={revision.id}>
-              <button type="button" className="w-full rounded px-2 py-1 text-left hover:bg-accent disabled:opacity-50"
+              <PlainButton row className="rounded px-2 py-1 hover:bg-accent disabled:opacity-50"
                 disabled={busy || Boolean(file.unavailableReason) || historicalExchange} aria-pressed={selected === revision.id}
                 onClick={() => onSelect({ ...file, currentRevisionId: revision.id,
                   meta: { ...file.meta, selectedRevisionId: revision.id, selectedRevisionLabel: revision.label } })}>
@@ -51,7 +52,7 @@ export function SourceResourceDetails({ provider, ctx, projectId, file, selected
                 {revision.createdAt && ` · ${new Date(revision.createdAt).toLocaleDateString()}`}
                 {revision.createdBy && ` · ${revision.createdBy}`}
                 {selected === revision.id && ` · ${t('sources.resourceDetails.selected')}`}
-              </button>
+              </PlainButton>
             </li>;
           })}
         </ul>

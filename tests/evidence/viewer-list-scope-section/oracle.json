@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/lists/ListScopeSection.tsx",
+  "mutation": "tests/evidence/viewer-list-scope-section/toggle-scope-type-chip.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/lists/ListBuilder.test.tsx",
+  "why": "ListScopeSection extraction preserves entity-type scope chip toggling; surgical mutation drops onToggleType so the ListBuilder DOM witness observes the regression."
+}

@@ -11,6 +11,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { Search, Globe } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Spinner } from '@/components/ui/spinner';
 import { searchViewerEpsg } from './epsg-search';
 import {
@@ -185,11 +186,11 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
         <EpsgLookupError errorKey={errorKey} />
 
         {results.length > 0 && (
-          <div className="border-t overflow-y-auto max-h-[280px]">
+          <div className="border-t overflow-y-auto max-h-70">
             {results.map((result) => (
-              <button
+              <PlainButton row
                 key={result.code}
-                className="w-full text-left px-4 py-2 hover:bg-muted/50 transition-colors border-b border-border/50 last:border-b-0"
+                className="px-4 py-2 hover:bg-muted/50 border-b border-border/50 last:border-b-0"
                 onClick={() => handleSelect(result)}
               >
                 <div className="flex items-baseline gap-2 min-w-0">
@@ -205,7 +206,7 @@ export function EpsgLookupDialog({ onSelect, children }: EpsgLookupDialogProps) 
                   {result.unit && <span className="shrink-0">{result.unit}</span>}
                 </div>
                 <EpsgAreaOfUseLine code={result.code} />
-              </button>
+              </PlainButton>
             ))}
           </div>
         )}

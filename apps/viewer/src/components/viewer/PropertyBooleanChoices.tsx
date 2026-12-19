@@ -4,6 +4,7 @@
 
 import { useId } from 'react';
 import { useTranslation } from '@/i18n';
+import { Radio } from '@/components/ui/radio';
 
 /** IFC optional Boolean/Logical values include an explicit unset choice. */
 export function PropertyBooleanChoices({ value, onChange }: {
@@ -29,8 +30,8 @@ export function PropertyBooleanChoices({ value, onChange }: {
               : 'bg-card text-muted-foreground border-input hover:bg-muted'
           } ${choice === '' ? 'italic' : ''}`}
         >
-          <input type="radio" name={name} value={choice} checked={value === choice}
-            onChange={() => onChange(choice)} className="sr-only" />
+          <Radio name={name} value={choice} checked={value === choice}
+            onChange={() => onChange(choice)} className="sr-only size-px" />
           {label}
         </label>
       ))}

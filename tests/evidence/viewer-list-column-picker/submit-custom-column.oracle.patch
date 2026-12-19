@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/components/viewer/lists/ListColumnPicker.tsx b/apps/viewer/src/components/viewer/lists/ListColumnPicker.tsx
+--- a/apps/viewer/src/components/viewer/lists/ListColumnPicker.tsx
++++ b/apps/viewer/src/components/viewer/lists/ListColumnPicker.tsx
+@@ -231,5 +231,6 @@ export function ColumnEditorPanel({
+   const submit = () => {
+     if (!canSubmit) return;
++    onSubmit(draft);
+     // Adding keeps the set + source so several properties from the same set can be added in a row.
+     if (mode === 'add') setPropName('');
+   };

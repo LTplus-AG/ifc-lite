@@ -104,7 +104,6 @@ impl TinHandler<'_> {
     /// Take what the driver validated at the document element.
     fn open_root(&mut self, cx: &Cx<'_>) -> Result<()> {
         self.schema = cx.root.schema.clone();
-        self.target_namespace = cx.root.target_namespace.clone();
         if let Some(diagnostic) = cx.root.diagnostic.clone() {
             self.record_capability_diagnostic(diagnostic)?;
         }
@@ -121,12 +120,14 @@ impl TinHandler<'_> {
         // Only a name that can appear in a capture path is counted: the map
         // lives as long as the parent, so counting every distinct child name
         // let a flat root hold one entry per name (#7675, EDGE-LXPARSE-17).
-        let tracked = target && path::ordinal_tracked(local);
+        // The key is the tracked name's static spelling, so counting a
+        // sibling allocates nothing.
+        let tracked = target.then(|| path::ordinal_key(local)).flatten();
         let sibling_ordinal = self.frames.last_mut().map_or(1, |parent| {
-            if !tracked {
+            let Some(key) = tracked else {
                 return 0;
-            }
-            let ordinal = parent.child_ordinals.entry((target, local.to_owned())).or_insert(0);
+            };
+            let ordinal = parent.child_ordinals.entry(key).or_insert(0);
             *ordinal += 1;
             *ordinal
         });
@@ -143,21 +144,24 @@ impl TinHandler<'_> {
                 path,
             });
         }
-        let overlay = matches!(local, "Boundary" | "Breakline" | "Contour");
+        // Each overlay reads its own subtype attribute: a stray `bndType` on a
+        // `Breakline` must not replace its `brkType` (#14048).
+        let overlay_kind_attribute = match local {
+            "Boundary" => Some("bndType"),
+            "Breakline" => Some("brkType"),
+            "Contour" => Some("contType"),
+            _ => None,
+        };
+        let overlay = overlay_kind_attribute.is_some();
         self.frames.push(Frame {
             local: Rc::clone(&cx.frames().last().expect("the driver pushed this element").local),
             target,
             sibling_ordinal,
             child_ordinals: std::collections::HashMap::new(),
             overlay_name: overlay.then(|| attr(attributes, "name").map(str::to_owned)).flatten(),
-            overlay_kind: overlay
-                .then(|| {
-                    attr(attributes, "bndType")
-                        .or_else(|| attr(attributes, "brkType"))
-                        .or_else(|| attr(attributes, "contType"))
-                        .map(str::to_owned)
-                })
-                .flatten(),
+            overlay_kind: overlay_kind_attribute
+                .and_then(|key| attr(attributes, key))
+                .map(str::to_owned),
             overlay_properties: if overlay { retained_properties(attributes) } else { Default::default() },
         });
         Ok(())
@@ -237,19 +241,37 @@ impl TinHandler<'_> {
             contours: Vec::new(),
             properties: retained_properties(attributes),
             definition_properties: crate::LandXmlProperties::new(),
+            definition_count: 0,
+            definition_is_tin: false,
         });
         Ok(())
     }
 
+    /// The schema lets a `Surface` repeat `Definition` (its `SourceData |
+    /// Definition | Watersheds` choice has `maxOccurs="3"`), but this model
+    /// has one kind and one property set per surface. A later `Definition`
+    /// used to overwrite the first's `surfType` and attributes while every
+    /// definition's points and faces accumulated, so the surface was typed by
+    /// whichever came last (#14048). Now such a surface keeps the first
+    /// definition's properties and every TIN definition's source records,
+    /// but is typed `Other` and is not rendered; `finish_surface` says why.
+    /// The rest of the document is unaffected.
     fn start_definition(&mut self, attributes: &Attributes) {
         if let Some(surface) = &mut self.surface {
-            surface.definition_properties = retained_properties(attributes);
-            surface.kind = match attr(attributes, "surfType").map(str::to_ascii_uppercase).as_deref() {
+            surface.definition_count += 1;
+            let kind = match attr(attributes, "surfType").map(str::to_ascii_uppercase).as_deref() {
                 Some("TIN") => LandXmlSurfaceKind::Tin,
                 Some("GRID") => LandXmlSurfaceKind::Grid,
                 Some("VOLUME") => LandXmlSurfaceKind::Volume,
                 _ => LandXmlSurfaceKind::Other,
             };
+            surface.definition_is_tin = kind == LandXmlSurfaceKind::Tin;
+            if surface.definition_count == 1 {
+                surface.definition_properties = retained_properties(attributes);
+                surface.kind = kind;
+            } else {
+                surface.kind = LandXmlSurfaceKind::Other;
+            }
         }
     }
 
@@ -271,10 +293,11 @@ impl TinHandler<'_> {
         Ok(())
     }
 
-    /// A point or face leaf of a TIN `Definition`.
+    /// A point or face leaf of a TIN `Definition`. Keyed on the open
+    /// definition, so a surface with several still keeps each TIN one's
+    /// source records.
     fn is_tin_leaf(&self, cx: &Cx<'_>, path: &[&str]) -> bool {
-        cx.path_is(path)
-            && self.surface.as_ref().is_some_and(|surface| surface.kind == LandXmlSurfaceKind::Tin)
+        cx.path_is(path) && self.surface.as_ref().is_some_and(|surface| surface.definition_is_tin)
     }
 
     /// `SourceData` coordinate lists and the polylines of overlays.

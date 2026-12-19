@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useId, useMemo, useState } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useShallow } from 'zustand/react/shallow';
@@ -62,8 +63,8 @@ export function SemanticMappingReview({ proposal, origin, passages }: { proposal
     {!review.modelId && <p role="alert" className="rounded border border-warn-border bg-warn-surface p-2">{t('semanticAssist.mappingUnscoped')}</p>}
     <ol className="space-y-2">{review.rows.map((row, index) => <li key={index} className="rounded border border-border p-1.5 space-y-1">
       <div className="flex items-start gap-2">
-        <input id={`${id}-${index}`} type="checkbox" checked={approved.has(index)} disabled={!row.approvable || saved}
-          onChange={event => { const next = new Set(approved); if (event.target.checked) next.add(index); else next.delete(index); setApproval({ view: review, indices: next }); }} />
+        <Checkbox id={`${id}-${index}`} checked={approved.has(index)} disabled={!row.approvable || saved}
+          onCheckedChange={checked => { const next = new Set(approved); if (checked) next.add(index); else next.delete(index); setApproval({ view: review, indices: next }); }} />
         <div className="min-w-0 space-y-0.5">
           <label htmlFor={`${id}-${index}`} className="block font-mono text-2xs break-all">{[row.mapping.ifc.class, row.mapping.ifc.pset && `${row.mapping.ifc.pset}.${row.mapping.ifc.property}`].filter(Boolean).join(' · ')}</label>
           <span className="block">→ <Term match={row.classTerm} value={row.mapping.ontology.class} /> <Term match={row.propertyTerm} value={row.mapping.ontology.property} /></span>

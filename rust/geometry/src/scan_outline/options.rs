@@ -109,8 +109,10 @@ impl ScanOutlineOptions {
     /// (one cell over the whole extent, closing radius one cell) the grid
     /// keeps its padding on every side, so it needs `(2 * pad + 1)²` cells.
     pub fn min_cells(&self) -> usize {
-        let pad = usize::from(self.max_gap > 0.0) + self.open_radius_cells as usize + 2;
-        (2 * pad + 1).pow(2).max(64)
+        // Saturating: this is public and may run before `validate()` bounds
+        // `open_radius_cells`; a saturated result is above `MAX_CELLS_LIMIT`.
+        let pad = (self.open_radius_cells as usize).saturating_add(usize::from(self.max_gap > 0.0) + 2);
+        pad.saturating_mul(2).saturating_add(1).saturating_pow(2).max(64)
     }
 
     /// Reject options no run could honour (non-finite, non-positive sizes,

@@ -11,6 +11,7 @@
 import { useMemo, useState } from 'react';
 import type { IDSFacet, IFCVersion, PartOfRelation } from '@ifc-lite/ids';
 import { type FacetFieldName, type GateContext, type StudioOp, type Uuid, type ValueInput } from '@ifc-lite/ids-authoring';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { addEnumValueOp, anyRelationOp, dataTypeOps, removeEnumValueOp, setFieldOp, setRelationOp } from '@/lib/ids-studio/ops';
 import {
@@ -66,7 +67,7 @@ function EntityFields({ facet, facetId, gate, versions, dispatch, prefix }: Face
     <NameField label={t('idsStudio.field.entity')} required constraint={entityFacet?.name} options={options}
       display={entityDisplay(gate, versions)} onPick={(v) => set(`${prefix}.name` as FacetFieldName, equals(v))}
       onCommit={(input) => set(`${prefix}.name` as FacetFieldName, input)} />
-    {entity?.abstract && <p className="text-2xs text-amber-700 dark:text-amber-400">{t('idsStudio.field.abstractHint', { entity: entity.name })}</p>}
+    {entity?.abstract && <p className="text-2xs text-warn">{t('idsStudio.field.abstractHint', { entity: entity.name })}</p>}
     <NameField label={t('idsStudio.field.predefinedType')} constraint={entityFacet?.predefinedType} options={predefined}
       onPick={(v) => set(`${prefix}.predefinedType` as FacetFieldName, equals(v))}
       onCommit={(input) => set(`${prefix}.predefinedType` as FacetFieldName, input)} />
@@ -97,7 +98,7 @@ function PropertyFields({ facet, facetId, gate, versions, entities, dispatch }: 
     dispatch([setFieldOp(facetId, 'property.baseName', equals(name)), ...extra]);
   };
   const showAllToggle = entities.length > 0 && <label className="flex items-center gap-1 text-2xs text-muted-foreground">
-    <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />{t('common.showAll')}
+    <Checkbox checked={showAll} onCheckedChange={setShowAll} />{t('common.showAll')}
   </label>;
   return <>
     <NameField label={t('idsStudio.field.propertySet')} required constraint={facet.propertySet} options={psets} labelAction={showAllToggle}

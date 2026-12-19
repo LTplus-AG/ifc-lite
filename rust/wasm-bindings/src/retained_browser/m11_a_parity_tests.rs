@@ -40,19 +40,34 @@ struct Model { path: String, rows: Vec<Row> }
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m11_a_appearance_parity() {
     let native: Vec<Model> = serde_wasm_bindgen::from_value(reference().await.unwrap()).unwrap();
-    assert!(!native.is_empty());
+    let mut paths: Vec<&str> = native.iter().map(|model| model.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, [
+        "apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc",
+        "tests/fixtures/synthetic-retained/f-i-presentation.ifc",
+        "tests/fixtures/synthetic-retained/f-m11a-appearance.ifc",
+    ], "staged native M11-A models");
     for model in native {
-        let bytes: &[u8] = match model.path.as_str() {
+        // The synthetic fixtures run whole, so a row missing from the staged
+        // reference surfaces as an extra browser outcome. FZK is pinned to its
+        // 18 published products whose body reaches an IfcStyledItem (from the
+        // IFC text and cli-retained-coverage.tsv, not from either engine).
+        let (bytes, ids): (&[u8], _) = match model.path.as_str() {
             "tests/fixtures/synthetic-retained/f-m11a-appearance.ifc" =>
-                include_bytes!("../../../../tests/fixtures/synthetic-retained/f-m11a-appearance.ifc"),
+                (include_bytes!("../../../../tests/fixtures/synthetic-retained/f-m11a-appearance.ifc").as_slice(), None),
             "tests/fixtures/synthetic-retained/f-i-presentation.ifc" =>
-                include_bytes!("../../../../tests/fixtures/synthetic-retained/f-i-presentation.ifc"),
-            "apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc" =>
-                include_bytes!("../../../../apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc"),
+                (include_bytes!("../../../../tests/fixtures/synthetic-retained/f-i-presentation.ifc").as_slice(), None),
+            "apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc" => {
+                let styled = vec![15042, 17040, 18465, 18698, 20374, 20598, 21966, 27421, 31470,
+                    32407, 34509, 59290, 59553, 59753, 60012, 67536, 67828, 75347];
+                let mut staged: Vec<u32> = model.rows.iter().map(|row| row.id).collect();
+                staged.sort_unstable();
+                assert_eq!(staged, styled, "staged native FZK styled rows");
+                (include_bytes!("../../../../apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc").as_slice(), Some(styled))
+            }
             other => panic!("unstaged model {other}"),
         };
-        let ids = model.rows.iter().map(|row| row.id).collect();
-        let mut run = crate::api::IfcAPI::new().retained_model(bytes, Some(ids)).await.unwrap();
+        let mut run = crate::api::IfcAPI::new().retained_model(bytes, ids).await.unwrap();
         for expected in model.rows {
             let actual: Row = serde_wasm_bindgen::from_value(observe(&run.next_outcome()).unwrap()).unwrap();
             assert_eq!((actual.id, actual.code.as_str()), (expected.id, expected.code.as_str()), "{}", model.path);

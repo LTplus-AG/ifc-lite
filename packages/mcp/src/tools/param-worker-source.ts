@@ -1,0 +1,37 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The worker thread that holds the ifcx-param evaluator (see param-worker.ts).
+ * CommonJS source text, like safe-write-child.ts, so it starts the same way
+ * from `dist/` and from a test run of `src/`.
+ *
+ * `workerData` names the modules as file URLs and the wasm as a path, all
+ * resolved by the host from its own dependency. The worker gets no bundle and
+ * no path from a call. Anything a tool throws is reported as `error`: a tool
+ * returns wrong input as a result, so a throw is a wasm trap, a stack that ran
+ * out, or a fault of the package, and the host drops this worker for it.
+ */
+export const PARAM_WORKER_SOURCE = String.raw`
+const { readFileSync } = require('node:fs');
+const { parentPort, workerData } = require('node:worker_threads');
+
+let tools;
+
+async function load() {
+  const [evaluator, { createTools }] = await Promise.all([import(workerData.evaluator), import(workerData.tools)]);
+  evaluator.initSync(readFileSync(workerData.wasm));
+  return new Map(createTools(evaluator).map((tool) => [tool.name, tool]));
+}
+
+parentPort.on('message', async ({ name, args }) => {
+  try {
+    tools ??= await load();
+    const result = tools.get(name).call(JSON.parse(args));
+    parentPort.postMessage({ result, text: JSON.stringify(result) });
+  } catch (err) {
+    parentPort.postMessage({ error: err instanceof Error ? String(err.stack ?? err) : String(err) });
+  }
+});
+`;

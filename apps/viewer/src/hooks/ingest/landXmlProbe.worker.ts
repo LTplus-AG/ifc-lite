@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import init, * as wasmNs from '@ifc-lite/wasm';
-import { ensureWasmExtras } from '@ifc-lite/geometry';
+import { ensureWasmExtras, freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import type { LandXmlSourceBuffer } from './landXmlIngest.js';
 import {
   inspectLandXmlAlignmentAtDistanceWithApi,
@@ -35,7 +35,7 @@ workerScope.onmessage = async (event: MessageEvent<ProbeRequest>): Promise<void>
       const inspection = inspectLandXmlAlignmentAtDistanceWithApi(api, event.data.buffer, event.data.alignmentSourceId, probe.distance);
       workerScope.postMessage({ ok: true, probes, inspection });
     } finally {
-      api.free();
+      freeWasmInstanceQuietly(api);
     }
   } catch (error) {
     workerScope.postMessage({ ok: false, error: error instanceof Error ? error.message : String(error) });

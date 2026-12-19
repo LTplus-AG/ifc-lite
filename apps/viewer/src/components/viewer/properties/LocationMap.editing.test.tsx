@@ -129,7 +129,7 @@ describe('LocationMap — editing, search, and picked position bar', () => {
     await waitFor(() => ui.querySelector('a[href*="google.com/maps"]') !== null, 'resolved origin renders');
 
     await searchAndSelect(ui, 'Zurich');
-    const removeBtn = ui.querySelector<HTMLButtonElement>(`button[title="${resolve('properties.locationMap.removePinTooltip')}"]`);
+    const removeBtn = ui.querySelector<HTMLButtonElement>(`button[aria-label="${resolve('properties.locationMap.removePinTooltip')}"]`);
     assert.ok(removeBtn, 'renders remove pin button');
     click(removeBtn);
 

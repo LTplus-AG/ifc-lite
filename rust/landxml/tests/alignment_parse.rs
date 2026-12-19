@@ -289,3 +289,90 @@ fn issue_5044_profile_only_alignment_retains_its_source_record() {
     assert_eq!(document.alignments[0].name, "profile route");
     assert!(document.alignments[0].segments.is_empty());
 }
+
+/// #14048 guard: alignment and plan coordinates share one parser in
+/// `semantics`. Axis order and every refusal message stay as they were.
+#[test]
+fn single_coordinate_rule_preserves_axis_order_and_exact_diagnostics() {
+    let xml = r#"<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+<Units><Metric linearUnit="meter" elevationUnit="meter"/></Units>
+<Alignments><Alignment name="AxisCheck" length="10" staStart="0">
+<Start>1234.5 6789.25 42.75</Start>
+<CoordGeom><Line><Start>111.25 999.75</Start><End>-12.5 34.75</End></Line></CoordGeom>
+<AlignPIs><AlignPI>321.5 654.25 7.5</AlignPI></AlignPIs>
+</Alignment></Alignments></LandXML>"#;
+    let document = parse_landxml_alignments_with_cancel(
+        xml.as_bytes(),
+        &LandXmlAlignmentLimits::default(),
+        None,
+    )
+    .expect("parse asymmetric alignment coordinates");
+    let alignment = &document.alignments[0];
+    match alignment.start.as_ref().expect("alignment start") {
+        LandXmlPointLocation::Coordinates { point } => assert_eq!(
+            (point.northing, point.easting, point.elevation),
+            (1234.5, 6789.25, Some(42.75))
+        ),
+        other => panic!("expected coordinates, got {other:?}"),
+    }
+    match &alignment.segments[0].primitive {
+        ifc_lite_landxml::alignment::LandXmlAlignmentPrimitive::Line(line) => {
+            match line.start {
+                LandXmlPointLocation::Coordinates { point } => assert_eq!(
+                    (point.northing, point.easting, point.elevation),
+                    (111.25, 999.75, None)
+                ),
+                ref other => panic!("expected start coordinates, got {other:?}"),
+            }
+            match line.end {
+                LandXmlPointLocation::Coordinates { point } => assert_eq!(
+                    (point.northing, point.easting, point.elevation),
+                    (-12.5, 34.75, None)
+                ),
+                ref other => panic!("expected end coordinates, got {other:?}"),
+            }
+        }
+        other => panic!("expected line, got {other:?}"),
+    }
+    match &alignment.align_pis[0].location {
+        LandXmlPointLocation::Coordinates { point } => assert_eq!(
+            (point.northing, point.easting, point.elevation),
+            (321.5, 654.25, Some(7.5))
+        ),
+        other => panic!("expected align pi coordinates, got {other:?}"),
+    }
+
+    for (coord, expected_message) in [
+        ("   ", "coordinate requires northing easting [elevation]"),
+        ("123.45", "coordinate requires northing easting [elevation]"),
+        (
+            "10 20 30 40",
+            "coordinate requires northing easting [elevation]",
+        ),
+        ("10\u{a0}20", "coordinate has invalid numeric value"),
+        ("10 20 30 bad", "coordinate has invalid numeric value"),
+        ("10 20 30 NaN", "coordinate requires a finite numeric value"),
+        (
+            "10 20 30 NaN bad",
+            "coordinate requires a finite numeric value",
+        ),
+        ("10 20 30 bad inf", "coordinate has invalid numeric value"),
+    ] {
+        let bad = xml.replace(
+            "<Start>111.25 999.75</Start>",
+            &format!("<Start>{coord}</Start>"),
+        );
+        let error = parse_landxml_alignments_with_cancel(
+            bad.as_bytes(),
+            &LandXmlAlignmentLimits::default(),
+            None,
+        )
+        .expect_err(&format!("must refuse {coord:?}"));
+        assert_eq!(
+            error.code,
+            LandXmlDiagnosticCode::InvalidSemantic,
+            "{coord:?}"
+        );
+        assert_eq!(error.message, expected_message, "{coord:?}");
+    }
+}

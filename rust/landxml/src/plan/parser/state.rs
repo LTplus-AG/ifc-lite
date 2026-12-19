@@ -71,10 +71,12 @@ pub(super) struct GeometryBuilder {
     pub(super) invalid: bool,
 }
 
+/// Attributes minus namespace declarations: only `xmlns` and `xmlns:*`
+/// declare one; `xmlnsTag` is data (#14048).
 pub(super) fn properties(attributes: &Attributes) -> super::super::model::LandXmlProperties {
     attributes
         .iter()
-        .filter(|(name, _)| !name.starts_with("xmlns"))
+        .filter(|(name, _)| name != "xmlns" && !name.starts_with("xmlns:"))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
 }

@@ -46,7 +46,7 @@ fn a_load_error_lists_the_errors_and_locates_the_first() {
     let json = load_diagnostic(&definition);
     assert_eq!(json["status"], "load-error");
     assert_eq!(json["code"], "load");
-    assert_eq!(json["path"], "/checks/tapHoleOnRim/expr");
+    assert_eq!(json["path"], "#/checks/tapHoleOnRim/expr");
     let message = json["message"].as_str().unwrap();
     assert!(
         message.starts_with("load at /checks/tapHoleOnRim/expr: "),
@@ -57,11 +57,17 @@ fn a_load_error_lists_the_errors_and_locates_the_first() {
         "{message}"
     );
     assert!(message.ends_with("; and 1 more"), "{message}");
+
+    // An unsupported member is no load error, but the message counts it too.
+    let with_unsupported = definition.replacen(r#""ops":[{"#, r#""ops":[{"emit":false,"#, 1);
+    assert_ne!(with_unsupported, definition);
+    let json = load_diagnostic(&with_unsupported);
+    let message = json["message"].as_str().unwrap();
+    assert!(message.ends_with("; and 2 more"), "{message}");
 }
 
-/// An unsupported member locates the diagnostic with code `unsupported` when nothing is invalid.
-#[test]
-fn an_unsupported_member_reports_code_unsupported() {
+/// The fixture with `count` ops that use `emit: false`, which is not supported yet.
+fn with_unsupported_ops(count: usize) -> String {
     let Value::Object(mut root) = parse(FIXTURE).unwrap() else {
         panic!("the fixture is an object")
     };
@@ -78,7 +84,40 @@ fn an_unsupported_member_reports_code_unsupported() {
         panic!("an op is an object")
     };
     op.insert("emit".into(), Value::Bool(false));
-    let json = load_diagnostic(&canonical_string(&Value::Object(root)).unwrap());
+    let copy = op.clone();
+    ops.extend((1..count).map(|i| {
+        let mut op = copy.clone();
+        op.insert("id".into(), Value::String(format!("copy{i}")));
+        Value::Object(op)
+    }));
+    canonical_string(&Value::Object(root)).unwrap()
+}
+
+/// An unsupported member locates the diagnostic with code `unsupported` when nothing is invalid.
+#[test]
+fn an_unsupported_member_reports_code_unsupported() {
+    let json = load_diagnostic(&with_unsupported_ops(1));
     assert_eq!(json["code"], "unsupported", "{json}");
-    assert_eq!(json["path"], "/representations/0/ops/0/emit", "{json}");
+    assert_eq!(json["path"], "#/representations/0/ops/0/emit", "{json}");
+}
+
+/// ifcx-param lists 1,000 unsupported members at most, so a full list gives a lower bound.
+#[test]
+fn a_full_list_of_unsupported_members_is_a_lower_bound() {
+    for (count, tail) in [(999, "; and 989 more"), (1_001, "; and at least 990 more")] {
+        let json = load_diagnostic(&with_unsupported_ops(count));
+        let message = json["message"].as_str().unwrap();
+        assert!(message.ends_with(tail), "{count}: {message}");
+    }
+}
+
+/// A value outside its input's `range` fails, though it evaluated before ifcx-param 0.4.0.
+#[test]
+fn a_value_out_of_range_names_its_input() {
+    let values = r#"{"depth": 0.7, "material": {"ref": "a243b7a1-718b-572d-82be-88907b548174"}}"#;
+    let error = evaluate_slice(FIXTURE, values, &[]).unwrap_err();
+    let json = serde_json::to_value(error).unwrap();
+    assert_eq!(json["status"], "evaluation-error", "{json}");
+    assert_eq!(json["code"], "range", "{json}");
+    assert_eq!(json["path"], "#/inputs/depth", "{json}");
 }

@@ -2,32 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { batchEntityIdAnchor } from './entity-color-table.js';
 /**
- * Occluder collection for the sun shadow depth pass (issue #2670, Phase 2a).
- *
- * Turns the scene's three GPU draw lists into a flat {@link ShadowOccluderDraw}
- * array the {@link ShadowPass} rasterises. The whole point of this module is
- * the maintainer's acceptance criterion: EVERY geometry path must cast, or part
- * of the model silently stops shadowing. So each of the four paths —
- *
- *   • flat colour batches         → kind 'flat'
- *   • lattice-quantized batches   → kind 'quantized'
- *   • GPU-instanced templates     → kind 'instanced'
- *   • surface-textured meshes     → kind 'textured'
- *
- * is handled here, and `occluder-collection.test.ts` asserts a scene carrying
- * all four emits one occluder per path.
- *
- * Kept pure (no `Scene`, no GPU calls beyond passing buffer handles through) so
- * it is unit-testable with plain fakes.
+ * Collect shadow depth draws in submission order (#2670). Flat and quantized
+ * batches may contain several entity ids. Instanced templates use visibility
+ * flags per occurrence. Textured and individual meshes each carry one id.
  */
-
+import { batchEntityIdAnchor } from './entity-color-table.js';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { InstancedTemplateGPU, TexturedMesh } from './scene.js';
+import { appendMeshShadowDraws, originModelMatrix, type ShadowVisibility } from './shadow-mesh-draws.js';
 import type { ShadowOccluderDraw } from './shadow-pass.js';
 import { isEntityVisible } from './entity-visibility.js';
 import { batchEntities } from './batch-entities.js';
+
+export { originModelMatrix, type ShadowVisibility };
 
 /** The draw lists a `Scene` exposes, as the collector needs them. */
 export interface ShadowOccluderSources {
@@ -41,12 +29,6 @@ export interface ShadowOccluderSources {
    * they don't double-cast.
    */
   meshes?: readonly Mesh[];
-}
-
-/** Hide/isolate state, matching `RenderOptions`. */
-export interface ShadowVisibility {
-  hiddenIds?: ReadonlySet<number>;
-  isolatedIds?: ReadonlySet<number>;
 }
 
 /** Tuning for {@link collectShadowOccluders}. */
@@ -70,47 +52,6 @@ export interface ShadowOccluderOptions {
  * under it, while a lightly tinted-but-solid material (>= 0.9) still casts.
  */
 export const DEFAULT_MIN_CAST_ALPHA = 0.9;
-
-/**
- * Column-major model matrix for a per-batch/per-mesh local frame: identity
- * rotation with the origin in the translation column, matching how the main
- * pass reconstructs `world = origin + position` (the vertex buffers store
- * origin-relative positions). Reused into `out` when provided to avoid a
- * per-draw allocation on the hot path.
- */
-export function originModelMatrix(
-  origin: readonly [number, number, number] | undefined,
-  out: Float32Array = new Float32Array(16),
-): Float32Array {
-  out[0] = 1; out[1] = 0; out[2] = 0; out[3] = 0;
-  out[4] = 0; out[5] = 1; out[6] = 0; out[7] = 0;
-  out[8] = 0; out[9] = 0; out[10] = 1; out[11] = 0;
-  out[12] = origin ? origin[0] : 0;
-  out[13] = origin ? origin[1] : 0;
-  out[14] = origin ? origin[2] : 0;
-  out[15] = 1;
-  return out;
-}
-
-/**
- * Whether a batch/mesh with these ids has at least one visible element.
- *
- * Delegates to {@link isEntityVisible} rather than re-deriving the hide/isolate
- * rule here: a prior version treated `isolatedIds` as active only when
- * `.size > 0`, which collapsed an active-but-empty isolate set (isolate to
- * nothing) into "no isolation active" and let a fully isolated-out batch keep
- * casting a phantom shadow. `isolatedIds` is meaningfully nullable — `null`/
- * `undefined` means no isolation, an empty `Set` means isolate nothing — and
- * only `isEntityVisible` gets that right everywhere else in this module.
- */
-function anyVisible(ids: readonly number[], vis: ShadowVisibility | undefined): boolean {
-  if (!vis) return true;
-  const { hiddenIds, isolatedIds } = vis;
-  for (const id of ids) {
-    if (isEntityVisible(id, hiddenIds, isolatedIds)) return true;
-  }
-  return false;
-}
 
 /** Entries of `ids` visible under `vis` (all of them without a filter). */
 function visibleCount(ids: readonly number[], vis: ShadowVisibility | undefined): number {
@@ -181,40 +122,7 @@ export function collectShadowOccluders(
     });
   }
 
-  for (const tm of sources.textured) {
-    if (!tm.vertexBuffer || !tm.indexBuffer || tm.indexCount <= 0) continue;
-    if (tm.color[3] < minCastAlpha) continue; // transparent → light through
-    if (!anyVisible([tm.expressId], visibility)) continue;
-    draws.push({
-      kind: 'textured',
-      entityIdAnchor: tm.expressId,
-      vertexBuffer: tm.vertexBuffer,
-      indexBuffer: tm.indexBuffer,
-      indexCount: tm.indexCount,
-      model: originModelMatrix(tm.origin),
-      origin: tm.origin,
-    });
-  }
-
-  // Individual meshes (Renderer.addMesh() / no-batch fallback). Same 28-byte
-  // flat vertex layout as a batch, so kind 'flat'; the mesh's full transform is
-  // the model matrix. Skip hydrated meshes (selection-highlight copies that
-  // duplicate batch geometry — they would double-cast).
-  for (const mesh of sources.meshes ?? []) {
-    if (mesh.hydrated) continue;
-    if (!mesh.vertexBuffer || !mesh.indexBuffer || mesh.indexCount <= 0) continue;
-    if (mesh.color[3] < minCastAlpha) continue; // transparent → light through
-    if (!anyVisible([mesh.expressId], visibility)) continue;
-    draws.push({
-      kind: 'flat',
-      entityIdAnchor: mesh.expressId,
-      vertexBuffer: mesh.vertexBuffer,
-      indexBuffer: mesh.indexBuffer,
-      indexCount: mesh.indexCount,
-      model: mesh.transform.m,
-      origin: mesh.rteOrigin ?? [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]],
-    });
-  }
+  appendMeshShadowDraws(draws, sources, visibility, minCastAlpha);
 
   return draws;
 }

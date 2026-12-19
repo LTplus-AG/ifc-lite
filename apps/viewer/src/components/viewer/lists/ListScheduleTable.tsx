@@ -29,6 +29,7 @@ import {
   formatCellValue, blankRepeatedPathValues,
   type Totals, type ScheduleRow,
 } from './list-table-utils';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { formatLocaleCount } from './formatLocaleCount';
 import { ColumnResizeHandle } from './ColumnResizeHandle';
@@ -146,11 +147,11 @@ export function ListScheduleTable({
               style={{ width: scheduleColumnWidths[colIdx] }}
             >
               {originalIdx >= 0 ? (
-                <button className="flex min-w-0 flex-1 items-center gap-1 hover:text-foreground" onClick={() => onHeaderClick(originalIdx)}>
+                <PlainButton className="flex min-w-0 flex-1 items-center gap-1 hover:text-foreground" onClick={() => onHeaderClick(originalIdx)}>
                   <span className="truncate">{col.label}</span>
                   {isSum && <span className="text-primary">{t('lists.scheduleTable.sumIcon')}</span>}
                   {sortCol === originalIdx && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)}
-                </button>
+                </PlainButton>
               ) : (
                 <span className="truncate flex-1" title={t('lists.scheduleTable.countAggregateTitle')}>{col.label}</span>
               )}
@@ -177,10 +178,9 @@ export function ListScheduleTable({
           // Space keep their modifiers (a synthesized click may not carry them).
           return (
             <div key={vRow.key} className="group absolute left-0 top-0 flex w-full" style={{ transform }}>
-              <button
-                type="button"
+              <PlainButton row
                 aria-pressed={selected}
-                className={cn('flex w-full cursor-pointer select-none border-b border-border/30 text-left hover:bg-muted/40', selected && 'bg-primary/10')}
+                className={cn('flex cursor-pointer select-none transition-none border-b border-border/30 hover:bg-muted/40', selected && 'bg-primary/10')}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onRowActivate(vRow.index, event); }
                 }}
@@ -211,7 +211,7 @@ export function ListScheduleTable({
                     {formatCellValue(row.sums[s.id])}
                   </span>
                 ))}
-              </button>
+              </PlainButton>
               <ListRowVisibilityActions
                 name={row.path.join(' / ')}
                 active={rowVisibility(vRow.index)}

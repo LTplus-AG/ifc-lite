@@ -12,6 +12,7 @@ import { useCallback, useState, useSyncExternalStore } from 'react';
 import { Mountain, Scissors } from 'lucide-react';
 import { FOOTPRINT_PREVIEW_ADAPTER_ID } from '@ifc-lite/site-context';
 import { useTranslation } from '@/i18n';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useViewerStore } from '@/store';
@@ -31,6 +32,7 @@ import { worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context
 import { StreetscapePlanView } from './StreetscapePlanView';
 import { WorldContextToggle } from './WorldContextToggle';
 import { CityCoverage } from '../properties/CityCoverage';
+import { RestoreContextBuildings } from './ContextBuildingVisibility';
 
 const STYLE_LABEL_KEY = {
   'architectural-clay': 'siteContext.style.clay',
@@ -50,7 +52,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   removeModel: (modelId: string) => void;
   onConfirmVerticalDatum?: (value: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const models = useViewerStore(s => s.models);
   const categories = useViewerStore(s => s.siteContextCategories);
   const visualStyle = useViewerStore(s => s.siteContextVisualStyle);
@@ -151,7 +153,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                   {result?.status !== 'error' && result?.issues.length ? (
                     <details className="text-2xs text-muted-foreground break-words">
                       <summary>{t('siteContext.card.issues')} ({result.issues.length})</summary>
-                      {[...new Set(result.issues.map(issue => issue.message))].slice(0, 10).map(message => <p key={message}>{message}</p>)}
+                      {[...new Set(result.issues.map(issue => issue.count === undefined ? issue.message : `${issue.message} (${formatLocaleNumber(locale, issue.count)})`))]
+                        .slice(0, 10).map(message => <p key={message}>{message}</p>)}
                     </details>
                   ) : null}
                   {credits?.length ? (
@@ -170,6 +173,12 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                       <input type="checkbox" checked={loaded.visible} onChange={event => useViewerStore.getState().setModelVisibility(loaded.id, event.currentTarget.checked)} />
                       {t('siteContext.worldwide.showLayer', { layer: t(`siteContext.category.${kind}`) })}
                     </label>
+                  )}
+                  {loaded && kind === 'buildings' && result?.anchorModelId === modelId && (
+                    <>
+                      <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.hideContextBuildingHint')}</p>
+                      <RestoreContextBuildings modelId={loaded.id} />
+                    </>
                   )}
                 </div>
               );

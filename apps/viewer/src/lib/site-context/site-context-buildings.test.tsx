@@ -20,6 +20,7 @@ import { cleanup, click, render } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { SiteContextCard } from '@/components/viewer/properties/SiteContextCard';
+import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
 import { subjectOf } from '@/hooks/ingest/siteContextLoad';
 import { applyInitialHiddenState } from '@/hooks/ingest/initialHiddenState';
 import { siteContextViewerModel, siteContextModelName } from './site-context-model';
@@ -99,6 +100,38 @@ test('the hidden subject is listed on the card and can be shown and hidden again
   assert.equal(useViewerStore.getState().hiddenEntities.has(globalId), false, 'shown again');
   click(notice.querySelector('button')!);
   assert.ok(useViewerStore.getState().hiddenEntities.has(globalId), 'and hidden again');
+});
+
+test('worldwide context can hide a duplicate building without restoring other hidden buildings (#14163)', () => {
+  const layer = buildingsLayer(1);
+  const { geometryResult, dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0);
+  const anchor = fixtureModel('project', { entities: [{ expressId: 1, type: 'IfcBuilding' }] });
+  const buildings = { ...fixtureModel('context', { idOffset: 1000 }), geometryResult, ifcDataStore: dataStore };
+  const state = useViewerStore.getState();
+  useViewerStore.setState(fixtureModels(anchor, buildings));
+  state.registerSiteContextModel(buildings.id, {
+    kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
+    worldwideAnchor: { modelId: anchor.id, declaration: 'placement' },
+  });
+  const duplicate = state.toGlobalId(buildings.id, 1);
+  const hiddenSubject = state.toGlobalId(buildings.id, 2);
+  applyInitialHiddenState(buildings.id, [2]);
+  state.setSelectedEntityId(duplicate);
+  state.setSelectedEntity({ modelId: buildings.id, expressId: 1 });
+  const pick = render(<PropertiesPanel />);
+  const hide = [...pick.querySelectorAll('button')].find(button => button.textContent === 'Hide context building');
+  assert.ok(hide, 'selecting source geometry offers the action in Properties');
+  click(hide);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, new Set([hiddenSubject, duplicate]));
+  cleanup();
+
+  const settings = render(<SiteContextCard model={buildings} />);
+  const restore = () => [...settings.querySelectorAll('button')].find(button => button.textContent === 'Restore hidden context buildings (1)');
+  const button = restore();
+  assert.ok(button);
+  click(button);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, new Set([hiddenSubject]));
+  assert.equal(restore(), undefined);
 });
 
 test('swissBUILDINGS3D\'s host is allowed, look-alikes and other hosts are not', () => {

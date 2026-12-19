@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { mergeMapConversion, mergeProjectedCRS } from '@/lib/geo/effective-georef';
-import { reprojectFromLatLon } from '@/lib/geo/reproject';
+import { queryTerrainElevation, reprojectFromLatLon } from '@/lib/geo/reproject';
 import { computeOrthogonalHeightForBaseAltitude } from '@/lib/geo/cesium-placement';
 import { useViewerStore } from '@/store';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
@@ -55,6 +55,8 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
   const { t } = useTranslation();
   const heading = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState(false);
+  const [estimate, setEstimate] = useState<number | null>();
+  const [useEstimate, setUseEstimate] = useState(true);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
   useEffect(() => {
     if (!preview) return;
@@ -72,6 +74,18 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
     return () => { live = false; };
   }, [choice, lengthUnitScale]);
 
+  useEffect(() => {
+    if (!preview?.city) return;
+    let live = true;
+    void queryTerrainElevation(preview.city).then(metres => {
+      if (live) setEstimate(metres === null ? null : metres / (preview.crs.mapUnitScale ?? 1));
+    });
+    return () => { live = false; };
+  }, [preview]);
+
+  // City pins place local Z=0 at ground level. Basements may extend below it.
+  // A surveyed origin always overrides the terrain estimate.
+  const cityHeight = useEstimate && estimate != null ? estimate : 0;
   function apply({ easting, northing, terrainHeight }: PickedPosition, height?: number) {
     if (!preview || !Number.isFinite(easting) || !Number.isFinite(northing)) return;
     const { crs, conversion, fields } = preview;
@@ -103,7 +117,18 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
         <>
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
           {preview.city && !picked && (
-            <p className="px-3 text-muted-foreground">{t('properties.locationMap.elevation')} 0 {preview.crs.mapUnit}</p>
+            <div className="space-y-1 px-3">
+              <p>{t('properties.locationMap.elevation')} · {cityHeight} {preview.crs.mapUnit}</p>
+              {estimate != null ? (
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <input type="checkbox" checked={useEstimate} onChange={event => setUseEstimate(event.currentTarget.checked)} />
+                  {t('properties.georef.estimateOrigin')}
+                </label>
+              ) : (
+                <output className="text-muted-foreground">{t(estimate === undefined
+                  ? 'properties.georef.loadingHeight' : 'properties.georef.noHeight')}</output>
+              )}
+            </div>
           )}
           <LocationMap editable startPicking={!preview.city} initialArea={preview.area} projectedCRS={preview.crs} mapConversion={preview.conversion}
             coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale} onApplyPosition={apply} onPinChange={setPicked} />
@@ -111,7 +136,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
             <div className="px-3">
               <Button type="button" size="sm" className="w-full" onClick={() => apply({
                 easting: preview.conversion.eastings, northing: preview.conversion.northings, terrainHeight: null,
-              })}>{t('properties.georef.placeAt', { city: preview.city.name })}</Button>
+              }, cityHeight)}>{t('properties.georef.placeAt', { city: preview.city.name })}</Button>
             </div>
           )}
           <details className="px-3">
@@ -127,7 +152,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, lengthUn
               {(['easting', 'northing', 'height'] as const).map(field => (
                 <label key={field} className="grid grid-cols-2 items-center">
                   {t(field === 'height' ? 'properties.locationMap.elevation' : field === 'easting' ? 'properties.locationMap.easting' : 'properties.locationMap.northing')}
-                  <Input type="number" name={field} step="any" required defaultValue={field === 'height' ? 0
+                  <Input type="number" name={field} step="any" required defaultValue={field === 'height' ? cityHeight
                     : preview.city ? preview.conversion[field === 'easting' ? 'eastings' : 'northings'] : undefined} />
                 </label>
               ))}

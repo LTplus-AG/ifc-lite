@@ -14,9 +14,11 @@ import { useViewerStore } from '@/store';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
 
+const originalFetch = globalThis.fetch;
 const initial = useViewerStore.getState();
 afterEach(async () => {
   cleanup();
+  globalThis.fetch = originalFetch;
   resetMapWebglSupportForTests();
   useViewerStore.setState(initial, true);
   await settle();
@@ -45,6 +47,7 @@ async function open() {
 
 it('#14151 previews Paris in View, then saves a complete projected position in one undo step', async () => {
   const ui = await open();
+  globalThis.fetch = async () => Response.json({ elevation: [36.25] });
   const paris = button('Paris');
   assert.match(paris?.textContent ?? '', /Terrain.*Buildings/);
   assert.match(paris?.textContent ?? '', /Height reference EPSG:5720/);
@@ -54,6 +57,7 @@ it('#14151 previews Paris in View, then saves a complete projected position in o
   await waitFor(() => !!button('Place at Paris'), 'Paris preview');
   assert.equal(useViewerStore.getState().georefMutations.size, 0);
   assert.equal(useViewerStore.getState().workspaceMode, 'view');
+  await waitFor(() => ui.textContent?.includes('36.25 METRE') === true, 'estimated ground height');
   await choose('Place at Paris');
   await settle();
   const state = useViewerStore.getState();
@@ -63,6 +67,7 @@ it('#14151 previews Paris in View, then saves a complete projected position in o
   assert.equal(placement?.projectedCRS?.name, 'EPSG:2154');
   assert.equal(placement?.projectedCRS?.verticalDatum, 'EPSG:5720');
   assert.equal(placement?.mapConversion?.scale, 0.001);
+  assert.equal(placement?.mapConversion?.orthogonalHeight, 36.25);
   assert.ok(Math.abs((placement?.mapConversion?.eastings ?? 0) - 648237) < 20);
   assert.ok(Math.abs((placement?.mapConversion?.northings ?? 0) - 6862272) < 20);
   assert.match(ui.textContent ?? '', /EPSG:2154/);
@@ -106,4 +111,14 @@ it('#14151 preserves a precise Manhattan origin, including negative height', asy
   assert.equal(placed?.mapConversion?.eastings, 585000.125);
   assert.equal(placed?.mapConversion?.northings, 4515000.625);
   assert.equal(placed?.mapConversion?.orthogonalHeight, -3.75);
+});
+
+it('#14151 city placement remains usable without terrain data', async () => {
+  const ui = await open();
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  await choose('Paris');
+  await waitFor(() => ui.textContent?.includes('Ground height unavailable') === true, 'zero fallback');
+  await choose('Place at Paris');
+  await settle();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 0);
 });

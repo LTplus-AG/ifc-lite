@@ -25,6 +25,7 @@ import { SnapshotContextDetails } from './SnapshotContextDetails';
 import { GeodeticTrustBadge } from './GeodeticTrustBadge';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { canFreezeContextModel, downloadFrozenContextPackage } from '@/lib/site-context/site-context-freeze-export';
+import { RestoreContextBuildings } from '../site-context/ContextBuildingVisibility';
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -175,6 +176,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
           </div>
         )}
         {info.hiddenSubject && <SubjectNotice modelId={model.id} subject={info.hiddenSubject} />}
+        {info.kind === 'buildings' && info.worldwideAnchor && <RestoreContextBuildings modelId={model.id} className="mx-3 my-2" />}
         {info.heightAssumed && (
           <p className="border-warn-border bg-warn-surface px-3 py-2 text-xs">{t('siteContext.card.heightAssumed')}</p>
         )}

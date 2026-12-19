@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { validateFootprintRequest } from './footprintContextRequest';
 import { contextSnapshotFromFootprintIntermediate, type FootprintMassingOptions } from '@ifc-lite/site-context';
-import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './regionalContextClient';
+import { sampleTerrainGroundGrid, type TerrainGroundGrid } from './terrainGroundSample';
 
 const BYTE_CAP = 16 * 1024 * 1024;
 

@@ -64,7 +64,6 @@
   2168 apps/viewer/src/hooks/useIfcLoader.ts
   1201 apps/viewer/src/store/slices/collabSlice.ts
   1431 apps/viewer/src/store/slices/mutationSlice.ts
-   686 apps/viewer/src/store/types.ts
   1371 packages/geometry/src/geometry-parallel.ts
   1117 packages/geometry/src/geometry.worker.ts
   1318 packages/geometry/src/index.ts

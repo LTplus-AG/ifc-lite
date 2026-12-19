@@ -47,7 +47,9 @@ function conversionScale(source: SourceRecords, token: string | undefined): numb
   const unit = unitId === null ? undefined : source.slots(unitId);
   if (!measure || !unit || unit.length !== 4 || source.type(unitId) !== 'IFCSIUNIT' || enumName(unit[1]) !== 'LENGTHUNIT' || enumName(unit[3]) !== 'METRE') return null;
   const prefix = slotUnset(unit[2]) ? 1 : SI_PREFIX_MULTIPLIERS[enumName(unit[2]) ?? ''];
-  const value = bareMeasure(measure[0], 'IFCLENGTHMEASURE') ?? bareMeasure(measure[0], 'IFCPOSITIVELENGTHMEASURE');
+  // Only the value is read here, so comments in the slot are read as trivia (#14048).
+  const factor = withoutComments(measure[0]);
+  const value = bareMeasure(factor, 'IFCLENGTHMEASURE') ?? bareMeasure(factor, 'IFCPOSITIVELENGTHMEASURE');
   const scale = prefix === undefined || value === null ? null : Number(value) * prefix;
   return scale !== null && Number.isFinite(scale) && scale > 0 ? scale : null;
 }

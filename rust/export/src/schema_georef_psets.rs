@@ -250,15 +250,8 @@ impl GeorefPsets {
         if !(no_property_mutations && to == "IFC2X3" && (from == "IFC4" || from == "IFC4X3")) {
             return out;
         }
-        let mut scanner = ifc_lite_core::EntityScanner::new(content);
-        let mut needed = false;
-        while let Some((_, ty, _, _)) = scanner.next_entity() {
-            if ty.eq_ignore_ascii_case(CRS) {
-                needed = true;
-                break;
-            }
-        }
-        if !needed {
+        // A byte search, not a record scan: `read` still requires a real CRS record.
+        if !crate::schema_indexed_curves::contains_ci(content, CRS.as_bytes()) {
             return out;
         }
         let mut index = Index::new();

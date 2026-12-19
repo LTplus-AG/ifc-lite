@@ -206,9 +206,10 @@ fn an_inset_keeps_the_jog_between_walls_of_different_thickness_14048() {
 #[test]
 fn a_wall_rect_plate_recovers_a_stepped_net_room_14048() {
     // The viewer path: `fromWallRects` then `netOutline(face, true)`. The
-    // south wall is a 0.5 m wall standing 0.05 m proud of a 0.1 m one, so the
-    // gap room (the net area, 10 x 5 less a 5 x 0.05 strip) has a jog that
-    // the inset of the lifted axis ring has to run back along.
+    // south wall is a 0.5 m wall standing 0.05 m proud of a 0.1 m one. The
+    // lifted axis ring's jog sits at x = 4.75 and insets by its 0.25 m wall
+    // to x = 4.5, so the net ring's jog runs back against its axis edge:
+    // 10 x 5 less a 4.5 x 0.05 strip, not the 52.23 m² axis fallback.
     let r = |x0: f64, y0: f64, x1: f64, y1: f64| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     let rects = [
         r(-0.1, -0.5, 0.0, 5.1),
@@ -220,7 +221,7 @@ fn a_wall_rect_plate_recovers_a_stepped_net_room_14048() {
     let plate = SpacePlate::build_from_wall_rects(&rects, opts(0.01, 0.5));
     let f = only_room(&plate);
     let net = signed_area(&plate.net_outline(f, true));
-    assert!((net - (50.0 - 5.0 * 0.05)).abs() < 1e-6, "net outline {net} m²");
+    assert!((net - (50.0 - 4.5 * 0.05)).abs() < 1e-6, "net outline {net} m²");
 }
 
 #[test]

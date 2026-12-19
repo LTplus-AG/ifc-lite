@@ -315,6 +315,9 @@ fn closest_point_on_segment(q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option<([f
     Some(([a[0] + t * dx, a[1] + t * dy], t))
 }
 
+/// Fraction of a segment treated as an endpoint in intersection tests.
+pub(super) const ENDPOINT_TOLERANCE: f64 = 1e-7;
+
 /// Proper-crossing test. Returns the point + both parametric positions when
 /// the segments cross strictly inside at least one of them (a shared endpoint
 /// alone produces no new vertex). Naive f64 — see the robustness TODO.
@@ -327,7 +330,7 @@ pub(super) fn segment_intersection_param(
     }
     let t = ((p1[0] - p3[0]) * (p3[1] - p4[1]) - (p1[1] - p3[1]) * (p3[0] - p4[0])) / denom;
     let u = -((p1[0] - p2[0]) * (p1[1] - p3[1]) - (p1[1] - p2[1]) * (p1[0] - p3[0])) / denom;
-    let tol = 1e-7;
+    let tol = ENDPOINT_TOLERANCE;
     if !(-tol..=1.0 + tol).contains(&t) || !(-tol..=1.0 + tol).contains(&u) {
         return None;
     }

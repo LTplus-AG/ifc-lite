@@ -36,7 +36,7 @@ fn streamed(content: &[u8], batch_size: usize) -> ProcessingResult {
 /// element's) failures instead of accumulating them reports the same `1` as a
 /// correct one. With two the totals must SUM across batches. The second
 /// wall's cutter is 1.5 m deep, not 1.0 m, so the two boolean items differ in
-/// content (see [`identical_twin_booleans_each_report_their_drop`]).
+/// content (identical twins are covered by `issue_14149_identical_boolean_failures.rs`).
 const UNSUPPORTED_BASE_OPERAND_IFC: &str = r#"ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('issue-3821 unsupported base operand'),'2;1');
@@ -248,28 +248,4 @@ fn streaming_and_native_report_identical_diagnostics_on_a_real_fixture() {
         as_pairs(streaming_reasons),
         "batch size must not change the per-reason breakdown"
     );
-}
-
-/// Two walls whose boolean items are byte-for-byte the same content (both
-/// cutters 1.0 m) each lose that item, yet both entry points report ONE
-/// `UnsupportedOperand`, at every batch size: the content-hash geometry dedup
-/// processes the shared item once and records its failure once, so the second
-/// wall's loss is never counted. The distinct-cutter fixture above reports 2.
-#[test]
-#[ignore = "production under-count (#14048 B247): content-hash dedup records one boolean failure for two products whose identical boolean items both dropped"]
-fn identical_twin_booleans_each_report_their_drop() {
-    let twins = UNSUPPORTED_BASE_OPERAND_IFC.replace(
-        "#53=IFCEXTRUDEDAREASOLID(#34,#5,#16,1.5);",
-        "#53=IFCEXTRUDEDAREASOLID(#34,#5,#16,1.0);",
-    );
-    assert_ne!(twins, UNSUPPORTED_BASE_OPERAND_IFC);
-    for (label, result) in [
-        ("non-streaming", process_geometry(twins.as_str())),
-        ("streaming", streamed(twins.as_bytes(), 1)),
-    ] {
-        assert_eq!(
-            result.stats.total_csg_failures, FAILING_WALLS,
-            "{label}: each wall dropped its own boolean item"
-        );
-    }
 }

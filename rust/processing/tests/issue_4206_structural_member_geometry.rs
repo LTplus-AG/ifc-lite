@@ -165,6 +165,10 @@ fn structural_curve_members_mesh_to_a_visible_tube() {
         let length = dot(axis, axis).sqrt();
         let dir = axis.map(|c| c / length);
         let vertices = world_vertices(mesh);
+        assert!(
+            vertices.iter().all(|v| v.iter().all(|c| c.is_finite())),
+            "{what}: every world vertex must be finite"
+        );
         let along: Vec<f64> = vertices.iter().map(|v| dot(sub(*v, start), dir)).collect();
         let (lo, hi) = along
             .iter()

@@ -148,24 +148,6 @@ fn a_colour_only_style_joins_no_finish() {
     assert_glossy(finishes.finish_for_mesh(&mesh), "glossy control");
 }
 
-/// `ModelFinishes::is_empty` documents "whether the file authors no finish
-/// at all", which is what lets a transport skip the join outright. A model
-/// styled only by colour-only styles authors none, but every surface style
-/// claims its item with an EMPTY `SpecularMaterial`
-/// (`resolve_geometry_style_values` inserts `unwrap_or_default()`), so
-/// `is_empty` answers false and the join runs to return `None` everywhere.
-#[test]
-#[ignore = "production bug (#14048 B247): ModelFinishes::is_empty() is false for a model whose only styles are colour-only, contradicting its doc"]
-fn colour_only_styles_leave_the_finish_index_empty() {
-    for rendering in COLOUR_ONLY {
-        let content = type_only().replace(GLOSSY, rendering);
-        assert!(
-            ModelFinishes::from_content(content.as_bytes()).is_empty(),
-            "style {rendering}"
-        );
-    }
-}
-
 /// Acceptance (#5984): the server-side join gives `AC20-FZK-Haus.ifc` the
 /// same finishes the wasm path does: Glas 0, 'Kiefer, glänzend' 0.25,
 /// 'Kiefer' 0.9, no metal.

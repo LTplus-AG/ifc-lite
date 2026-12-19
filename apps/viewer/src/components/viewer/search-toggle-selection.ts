@@ -18,6 +18,12 @@
 import { useViewerStore, toGlobalIdForRef, stringToEntityRef, type EntityRef } from '@/store';
 
 export function toggleSearchResultSelection(ref: EntityRef): void {
+  // The first additive toggle keeps the existing single selection (a row
+  // click sets only `selectedEntity`), as the viewport's
+  // toggleGlobalIdInSelection does, so its parts stay protected on removal.
+  const before = useViewerStore.getState();
+  const seed = before.selectedEntitiesSet.size === 0 ? before.selectedEntity : null;
+  if (seed) before.addEntityToSelection(seed);
   useViewerStore.getState().toggleEntitySelection(ref);
   const state = useViewerStore.getState();
   const highlightIdsFor = (r: EntityRef): number[] => {
@@ -25,6 +31,7 @@ export function toggleSearchResultSelection(ref: EntityRef): void {
     return [...(state.cameraCallbacks.resolveHighlightIds?.([globalId]) ?? []), globalId];
   };
   const next = new Set(state.selectedEntityIds);
+  if (seed) for (const id of highlightIdsFor(seed)) next.add(id);
   if (state.isEntitySelected(ref)) {
     for (const id of highlightIdsFor(ref)) next.add(id);
   } else {

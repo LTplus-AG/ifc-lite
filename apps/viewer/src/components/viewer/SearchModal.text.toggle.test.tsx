@@ -162,4 +162,51 @@ describe('SearchModalText additive toggle', () => {
     assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1011, 1012, 1013]);
     assert.strictEqual(state.selectedEntityId, 1011);
   });
+
+  it('keeps a row-clicked assembly\'s part highlighted after Shift-toggling that part on and off', () => {
+    seed();
+    // Wall Gamma (1011) is one of Wall Alpha's renderable parts.
+    const parts: Record<number, number[]> = { 1010: [1011, 2001] };
+    // State a row click on Wall Alpha leaves (SearchModalText `commit`): renderer
+    // channel holds the parts plus the assembly, the EntityRef set stays empty.
+    useViewerStore.setState({
+      cameraCallbacks: { resolveHighlightIds: (ids: number[]) => ids.flatMap((id) => parts[id] ?? []) },
+      selectedEntitiesSet: new Set(),
+      selectedEntity: { modelId: 'm1', expressId: 10 },
+      selectedEntityIds: new Set([1011, 2001, 1010]),
+      selectedEntityId: 1010,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 1);
+    let state = useViewerStore.getState();
+    assert.ok(state.isEntitySelected({ modelId: 'm1', expressId: 10 }), 'the row-clicked assembly joins the multi-selection');
+    assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1010, 1011, 2001]);
+
+    shiftToggle(container, 1);
+    state = useViewerStore.getState();
+    assert.strictEqual(state.isEntitySelected({ modelId: 'm1', expressId: 11 }), false);
+    assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1010, 1011, 2001]);
+    assert.deepStrictEqual(state.selectedEntity, { modelId: 'm1', expressId: 10 });
+    assert.strictEqual(state.selectedEntityId, 1010);
+  });
+
+  it('keeps a scalar-only single selection highlighted when the first Shift-toggle adds another result', () => {
+    seed();
+    // A single selection lit only through the scalar id (e.g. a tree click), no renderer set.
+    useViewerStore.setState({
+      selectedEntitiesSet: new Set(),
+      selectedEntity: { modelId: 'm1', expressId: 10 },
+      selectedEntityIds: new Set(),
+      selectedEntityId: 1010,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 1);
+    const state = useViewerStore.getState();
+    assert.ok(state.isEntitySelected({ modelId: 'm1', expressId: 10 }));
+    assert.ok(state.isEntitySelected({ modelId: 'm1', expressId: 11 }));
+    assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1010, 1011]);
+    assert.strictEqual(state.selectedEntityId, 1011);
+  });
 });

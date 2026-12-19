@@ -34,15 +34,14 @@ use wasm_bindgen::prelude::*;
 /// coarser, length-proportional step instead of emitting millions of points.
 const SAMPLE_STEP_FILE_UNITS: f64 = 1.0;
 const MAX_SAMPLES: usize = 5_000;
-/// Segment budget shared by every alignment in one file (#14048). The
-/// per-alignment cap alone let a file multiply it: alignments that reference
-/// one long axis curve cost one short line each but emitted `MAX_SAMPLES`
-/// segments apiece. Each `IfcAlignment` gets an equal share, at most
-/// `MAX_SAMPLES` and at least one segment, so files with up to 200 alignments
-/// sample exactly as before and larger ones are drawn coarser, never dropped.
-/// The share is not work-conserving: budget a short alignment leaves unused is
-/// not handed to longer ones.
-const MAX_TOTAL_SEGMENTS: usize = 1_000_000;
+/// Keep every resolvable alignment visible. The file gets at most
+/// max(1_000_000, number of IfcAlignment records) segments. Above a million
+/// records each axis gets only its endpoint chord, with no intermediate samples.
+/// Unused samples from short alignments are not redistributed (#14048).
+fn segments_per_axis(records: usize) -> usize {
+    const SAMPLE_BUDGET: usize = 1_000_000;
+    (SAMPLE_BUDGET / records.max(1)).clamp(1, MAX_SAMPLES)
+}
 
 #[wasm_bindgen]
 impl IfcAPI {
@@ -109,7 +108,7 @@ pub(crate) fn extract_alignment_line_vertices(
             spans.push((id, start, end));
         }
     }
-    let max_segments = (MAX_TOTAL_SEGMENTS / spans.len().max(1)).clamp(1, MAX_SAMPLES);
+    let max_segments = segments_per_axis(spans.len());
 
     let mut out: Vec<f32> = Vec::new();
     for (id, start, end) in spans {
@@ -180,6 +179,24 @@ fn append_alignment_segments(
         if w.iter().flatten().all(|c| c.is_finite()) {
             out.extend_from_slice(&w[0]);
             out.extend_from_slice(&w[1]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::segments_per_axis;
+
+    #[test]
+    fn issue_14230_large_files_keep_one_chord_without_extra_samples() {
+        // Check the exact boundary without allocating a million IFC records.
+        for n in [1, 200, 201, 500_000, 500_001, 999_999, 1_000_000, 1_000_001, usize::MAX] {
+            let share = segments_per_axis(n);
+            assert!(share > 0 && share <= 5_000);
+            assert!(n.checked_mul(share).unwrap() <= n.max(1_000_000));
+            if n > 500_000 {
+                assert_eq!(share, 1);
+            }
         }
     }
 }

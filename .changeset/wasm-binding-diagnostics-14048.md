@@ -2,7 +2,7 @@
 "@ifc-lite/wasm": patch
 ---
 
-`parseAlignmentLines` / `parseAlignmentLinesInFrame` now bound their total output. Every `IfcAlignment` in a file gets an equal share of one budget of 1,000,000 segments: at most the previous 5,000 per alignment, and at least one. A file of many alignments on one long axis is sampled more coarsely instead of emitting a multi-gigabyte line buffer. Files with up to 200 alignments sample exactly as before. Alignments are still parsed and sampled one at a time. A sample beyond 32-bit float range now drops its segments instead of writing `Infinity` into the overlay.
+`parseAlignmentLines` and `parseAlignmentLinesInFrame` now share a sampling budget across the file. Up to 200 alignments keep the previous limit of 5,000 segments each. Larger files share one million segments equally, with a minimum of one segment per alignment. Above one million `IfcAlignment` records, each valid axis is drawn as a single line between its endpoints. Alignments are still parsed and sampled one at a time. A sample beyond 32-bit float range now drops its segments instead of writing `Infinity` into the overlay.
 
 Error messages now name the operation or option that failed:
 

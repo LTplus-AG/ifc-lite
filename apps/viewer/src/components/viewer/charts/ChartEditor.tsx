@@ -12,6 +12,7 @@ import { HelpCircle } from 'lucide-react';
 import { trimSelectorWhitespace } from '@ifc-lite/query';
 import { CHART_FILTER_NOT_APPLICABLE_SOURCES, elementFieldColumn, elementFieldColumnId, type ChartDataset, type ChartSource, type ChartSpec, type ChartType, type ElementFieldBinding } from '@ifc-lite/charts';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n/useTranslation';
 import { readChartFilter } from '@/lib/charts/source-filter';
 import { useViewerStore } from '@/store';
@@ -193,6 +194,7 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
   };
 
   const field = 'min-w-0 rounded border border-border bg-transparent px-1.5 py-0.5 text-xs';
+  const inputField = `h-auto shadow-none ${field}`;
 
   return (
     <form
@@ -228,7 +230,7 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
     >
       <label className="flex flex-col gap-0.5">
         <span className="text-muted-foreground">{t('chartEditor.titleLabel')}</span>
-        <input className={field} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label={t('chartEditor.titleAriaLabel')} />
+        <Input className={inputField} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} aria-label={t('chartEditor.titleAriaLabel')} />
       </label>
       <div className="grid grid-cols-2 gap-2">
         <ChartSourcePicker source={draft.source} rowCount={rowCount} comparisonId={draft.comparisonId} history={history}
@@ -269,8 +271,8 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
                 }}>{t('chartEditor.rulesMode')}</Button>
               </div>
               {filterMode === 'selector' ? <div className="flex items-center gap-1">
-                <input
-                  className={`${field} flex-1 font-mono`}
+                <Input
+                  className={`${inputField} flex-1 font-mono`}
                   value={filterText}
                   onChange={(e) => {
                     setFilterText(e.target.value);
@@ -357,8 +359,8 @@ export function ChartEditor({ spec, datasets, onSave, onCancel, elementFieldCata
           <>
             <label className="flex flex-col gap-0.5">
               <span className="text-muted-foreground">{t('chartEditor.topNLabel')}</span>
-              <input
-                className={field}
+              <Input
+                className={inputField}
                 type="number"
                 min={0}
                 step={1}

@@ -87,16 +87,8 @@ impl SpacePlate {
             return centre;
         }
         let sign = if inset { 1.0 } else { -1.0 };
-        let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::with_capacity(n);
+        let mut lines: Vec<Line> = Vec::with_capacity(n);
         for i in 0..n {
-            let a = centre[i];
-            let b = centre[(i + 1) % n];
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let l = (dx * dx + dy * dy).sqrt();
-            if l < EPS {
-                return centre;
-            }
-            let (ux, uy) = (dx / l, dy / l);
             let mut half = self.half_edges[cycle[i].0 as usize].half_thickness;
             // Outward: a shared (room↔room) edge would overlap the neighbour, so pin it.
             if !inset {
@@ -106,9 +98,11 @@ impl SpacePlate {
                     }
                 }
             }
-            let off = sign * half;
-            // Inward normal of a CCW outline is to the left of a→b: (-uy, ux).
-            lines.push(([a[0] - uy * off, a[1] + ux * off], [ux, uy]));
+            // Inward normal of a CCW outline is to the left of a→b.
+            let Some(line) = shifted_line(centre[i], centre[(i + 1) % n], sign * half) else {
+                return centre;
+            };
+            lines.push(line);
         }
         /// Foot of the perpendicular from `q` onto the line `(p, d)` (`d` unit).
         fn project(q: [f64; 2], p: [f64; 2], d: [f64; 2]) -> [f64; 2] {
@@ -135,22 +129,22 @@ impl SpacePlate {
                 verts.push(project(tip, cp, cd));
                 continue;
             }
-            let hit = line_intersection(
-                pp,
-                [pp[0] + pd[0], pp[1] + pd[1]],
-                cp,
-                [cp[0] + cd[0], cp[1] + cd[1]],
-            );
-            verts.push(hit.unwrap_or_else(|| project(centre[i], cp, cd)));
+            verts.push(meet(lines[pj], lines[i]).unwrap_or_else(|| project(centre[i], cp, cd)));
         }
         if verts.iter().any(|v| !v[0].is_finite() || !v[1].is_finite()) {
             return centre;
         }
-        let got = polygon_area(&verts).abs();
-        if got <= EPS {
+        // An inset deeper than the room's half-width turns it inside out
+        // (#14048): mirrored on one axis it winds the other way, on both it
+        // keeps its winding but every edge runs backwards.
+        let (got, want) = (polygon_area(&verts), polygon_area(&centre));
+        if got.abs() <= EPS || got * want < 0.0 {
             return centre;
         }
-        if inset && got > polygon_area(&centre).abs() + 1e-6 {
+        if inset && got.abs() > want.abs() + 1e-6 {
+            return centre;
+        }
+        if inset && verts.len() == n && any_edge_reversed(&verts, &lines) {
             return centre;
         }
         if !is_simple_polygon(&verts) {
@@ -183,42 +177,28 @@ impl SpacePlate {
         if cycle.len() != n {
             return None;
         }
-        let mut lines: Vec<([f64; 2], [f64; 2])> = Vec::with_capacity(n);
+        let mut lines: Vec<Line> = Vec::with_capacity(n);
         let mut disp: Vec<[f64; 2]> = Vec::with_capacity(n);
         let mut off_mag: Vec<f64> = Vec::with_capacity(n);
         for i in 0..n {
-            let a = centre[i];
-            let b = centre[(i + 1) % n];
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let l = (dx * dx + dy * dy).sqrt();
-            if l < EPS {
-                return None;
-            }
-            let (ux, uy) = (dx / l, dy / l);
-            let half = self.half_edges[cycle[i].0 as usize].half_thickness;
-            let off = factor * half;
-            let d = [uy * off, -ux * off];
-            lines.push(([a[0] + d[0], a[1] + d[1]], [ux, uy]));
-            disp.push(d);
+            let off = factor * self.half_edges[cycle[i].0 as usize].half_thickness;
+            // Outward: to the right of a CCW edge.
+            let line = shifted_line(centre[i], centre[(i + 1) % n], -off)?;
+            let [ux, uy] = line.1;
+            lines.push(line);
+            disp.push([uy * off, -ux * off]);
             off_mag.push(off.abs());
         }
         const MITER_LIMIT: f64 = 4.0;
         let mut verts: Vec<[f64; 2]> = Vec::with_capacity(n);
         for i in 0..n {
             let pj = (i + n - 1) % n;
-            let (pp, pd) = lines[pj];
-            let (cp, cd) = lines[i];
             let bevel = [
                 centre[i][0] + 0.5 * (disp[pj][0] + disp[i][0]),
                 centre[i][1] + 0.5 * (disp[pj][1] + disp[i][1]),
             ];
             let limit = MITER_LIMIT * off_mag[i].max(off_mag[pj]) + EPS;
-            let pt = match line_intersection(
-                pp,
-                [pp[0] + pd[0], pp[1] + pd[1]],
-                cp,
-                [cp[0] + cd[0], cp[1] + cd[1]],
-            ) {
+            let pt = match meet(lines[pj], lines[i]) {
                 Some(m) => {
                     let (ddx, ddy) = (m[0] - centre[i][0], m[1] - centre[i][1]);
                     if (ddx * ddx + ddy * ddy).sqrt() <= limit { m } else { bevel }
@@ -227,11 +207,15 @@ impl SpacePlate {
             };
             verts.push(pt);
         }
-        let net_area = polygon_area(&centre).abs();
-        let off_area = polygon_area(&verts).abs();
+        let net_area = polygon_area(&centre);
+        let off_area = polygon_area(&verts);
+        // A negative factor insets, and an inset past the half-width turns
+        // the ring inside out: that is no boundary either (#14048).
         if verts.iter().any(|v| !v[0].is_finite() || !v[1].is_finite())
-            || off_area <= EPS
-            || off_area > 4.0 * net_area + 25.0
+            || off_area.abs() <= EPS
+            || off_area * net_area < 0.0
+            || off_area.abs() > 4.0 * net_area.abs() + 25.0
+            || (factor < 0.0 && any_edge_reversed(&verts, &lines))
         {
             return None;
         }
@@ -274,6 +258,10 @@ impl SpacePlate {
     /// Nearest live vertex to `(x, y)` within `tol`, for hit-testing a drag
     /// target from the TS side. Linear scan — a floor plate is small.
     pub fn find_vertex_near(&self, x: f64, y: f64, tol: f64) -> Option<VertexId> {
+        // Squaring would turn a negative tolerance into a positive radius.
+        if tol.is_nan() || tol < 0.0 {
+            return None;
+        }
         let tol2 = tol * tol;
         let mut best: Option<(VertexId, f64)> = None;
         for (i, vtx) in self.vertices.iter().enumerate() {
@@ -294,4 +282,34 @@ impl SpacePlate {
     pub fn room_patches(&self) -> Vec<FacePatch> {
         self.rooms().map(|f| self.face_patch(f)).collect()
     }
+}
+
+/// A line as (point, unit direction).
+type Line = ([f64; 2], [f64; 2]);
+
+/// The line through `a`→`b` moved `left` to its left (negative: right);
+/// `None` for a degenerate edge.
+fn shifted_line(a: [f64; 2], b: [f64; 2], left: f64) -> Option<Line> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = (dx * dx + dy * dy).sqrt();
+    if l < EPS {
+        return None;
+    }
+    let (ux, uy) = (dx / l, dy / l);
+    Some(([a[0] - uy * left, a[1] + ux * left], [ux, uy]))
+}
+
+/// Whether some edge `verts[i]`→`verts[i + 1]` runs against `lines[i]`, the
+/// line it was offset along: the sign of a ring inset past its half-width.
+fn any_edge_reversed(verts: &[[f64; 2]], lines: &[Line]) -> bool {
+    let n = verts.len();
+    (0..n).any(|i| {
+        let (p, q, d) = (verts[i], verts[(i + 1) % n], lines[i].1);
+        (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] <= 0.0
+    })
+}
+
+/// Where two lines cross; `None` when parallel.
+fn meet((pp, pd): Line, (cp, cd): Line) -> Option<[f64; 2]> {
+    line_intersection(pp, [pp[0] + pd[0], pp[1] + pd[1]], cp, [cp[0] + cd[0], cp[1] + cd[1]])
 }

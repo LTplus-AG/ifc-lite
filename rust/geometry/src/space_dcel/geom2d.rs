@@ -89,3 +89,31 @@ pub(super) fn is_simple_polygon(pts: &[[f64; 2]]) -> bool {
     }
     true
 }
+
+/// `is_simple_polygon` plus the touches it lets through (#14048): two
+/// vertices at one point (a pinched bowtie), a vertex on another edge, and an
+/// edge doubling back along its neighbour. For a standalone ring such as
+/// `add_face`'s input. A face boundary cannot use it, because a bridged room
+/// legitimately passes the bridge's ends twice.
+pub(super) fn is_strictly_simple(pts: &[[f64; 2]]) -> bool {
+    if !is_simple_polygon(pts) {
+        return false;
+    }
+    let n = pts.len();
+    (0..n).all(|i| {
+        let j = (i + 1) % n;
+        let (a, b) = (pts[i], pts[j]);
+        pts.iter().enumerate().all(|(k, &p)| k == i || k == j || !on_segment(p, a, b))
+    })
+}
+
+/// Whether `p` lies within `EPS` of the closed segment `a`–`b`.
+fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let r = [p[0] - a[0], p[1] - a[1]];
+    let len = d[0].hypot(d[1]);
+    let along = d[0] * r[0] + d[1] * r[1];
+    (d[0] * r[1] - d[1] * r[0]).abs() <= EPS * len
+        && along >= -EPS * len
+        && along <= len * len + EPS * len
+}

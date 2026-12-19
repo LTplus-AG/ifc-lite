@@ -187,13 +187,13 @@ impl SpacePlate {
             .get(face.0 as usize)
             .filter(|f| f.alive)
             .and_then(|f| f.half_edge);
-        FaceWalk { plate: self, start, cur: None }
+        FaceWalk::new(self, start)
     }
 
     /// Outgoing half-edges around a vertex (via twin/next), live only.
     fn outgoing_half_edges(&self, v: VertexId) -> impl Iterator<Item = HalfEdgeId> + '_ {
         let start = self.vertices[v.0 as usize].outgoing;
-        VertexFan { plate: self, start, cur: None }
+        VertexFan::new(self, start)
     }
 
     fn signed_area_of_cycle(&self, cycle: &[HalfEdgeId]) -> f64 {

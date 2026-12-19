@@ -79,9 +79,6 @@ import {
 } from '../utils/localParsingUtils.js';
 import { applyColorUpdatesToMeshes } from './meshColorUpdates.js';
 import { createModelFinalizer, type LoadBranchContext } from './ingest/modelFinalize.js';
-import { loadPointCloudModel } from './ingest/pointCloudModelLoad.js';
-import { loadIfcxModel } from './ingest/ifcxModelLoad.js';
-import { loadGlbModel } from './ingest/glbModelLoad.js';
 import { loadFromLocalCache } from './ingest/localCacheLoad.js';
 // Cache hook
 import { useIfcCache } from './useIfcCache.js';
@@ -697,18 +694,20 @@ export function useIfcLoader() {
         showLoadError, settleLoadUi, setProgress, updateModel, setGeometryResult, setIfcDataStore, finalize: finalizeModel };
       // LAS / LAZ point clouds: stream chunks straight to the renderer (ingest/pointCloudModelLoad.ts).
       if (format === 'las' || format === 'laz' || format === 'ply' || format === 'pcd' || format === 'e57' || format === 'pts' || format === 'xyz') {
+        const { loadPointCloudModel } = await import('./ingest/pointCloudModelLoad.js'); if (isStale()) return; // lazy, like the IFCX and GLB branches: keeps their ingest code off the boot path
         await loadPointCloudModel({ ...branch, format, activity, setError, ownStreamCanceller: (cancel) => { cancelOwnedStream = cancel; } });
         return;
       }
 
       // IFCX files must be parsed client-side (server only supports IFC4 STEP)
       if (format === 'ifcx') {
+        const { loadIfcxModel } = await import('./ingest/ifcxModelLoad.js'); if (isStale()) return;
         await loadIfcxModel({ ...branch, buffer, overlays: target.kind === 'primary' ? options?.ifcxOverlays : undefined, describeSession: () => `mine=${currentSession}, current=${loadSessionRef.current}` });
         return;
       }
 
       if (format === 'glb' && (await import('../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./ingest/siteContextLoad.js')).loadSiteContextModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
-      if (format === 'glb') { await loadGlbModel({ ...branch, buffer, appearanceLoad }); return; } // GLB files: parse directly to MeshData (no data model, geometry only)
+      if (format === 'glb') { const { loadGlbModel } = await import('./ingest/glbModelLoad.js'); if (isStale()) return; await loadGlbModel({ ...branch, buffer, appearanceLoad }); return; } // GLB files: parse directly to MeshData (no data model, geometry only)
       if (format === '3dm') { await (await import('./ingest/rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` below aborts `metadataAbort`, which would cancel the read mid-flight.
 
       // Snapshot load-time tessellation inputs (#540/#1107) so the cache key and GeometryProcessor agree.

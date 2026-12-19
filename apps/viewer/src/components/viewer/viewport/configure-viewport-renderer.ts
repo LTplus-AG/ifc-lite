@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { usesCityBatching } from '../../../utils/cityBatching.js';
 import type { RefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import { getSpatialChunkingConfig } from '../../../utils/spatialChunkConfig.js';
@@ -64,6 +65,8 @@ export function configureInitializedRenderer(
   // tick 0 while deferring shader compilation until right after the first frame paints.
   if (isQuantizedEnabled()) {
     void renderer.enableQuantizedBatches({ deferUntilFirstFrame: true }).then((on) => {
+      const scene = renderer.getScene();
+      if (usesCityBatching(scene)) { scene.setQuantizedBatches(false); return; }
       console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
     }, (err: unknown) => {
       console.warn('[Viewport] quantized pipeline probe failed:', err);

@@ -179,7 +179,8 @@ pub fn plan_map_conversion_normalization(content: &[u8]) -> Result<MapConversion
 }
 
 /// Whether the scaled path gives `product` a fresh root frame. An unplaced
-/// product keeps its absence; a represented one is invalid (IFC4 WR31).
+/// product keeps its absence; a represented one violates the IfcProduct rule
+/// PlacementForShapeRepresentation (IFC2X3 WR1).
 fn placed(product: &ifc_lite_core::DecodedEntity) -> Result<bool, String> {
     let present = |at| product.attr(at).is_some_and(|attr| !attr.is_null());
     if present(slot::IfcProduct::OBJECT_PLACEMENT) { return Ok(true); }

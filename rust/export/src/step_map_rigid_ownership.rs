@@ -2,7 +2,7 @@
 //! Root-frame edits must not silently move a placement in an unknown coordinate
 //! consumer. Connection geometry is retained only in known endpoint-local slots.
 use super::Record;
-use ifc_lite_core::{AttributeValue, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, EntityDecoder, IfcType};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn validate(
@@ -111,7 +111,7 @@ fn moved_placements(
         let node = decoder
             .decode_by_id(record.id)
             .map_err(|error| error.to_string())?;
-        if let Some(parent) = node.get_ref(0) {
+        if let Some(parent) = node.ref_at(slot::IfcObjectPlacement::PLACEMENT_REL_TO) {
             children.entry(parent).or_default().push(record.id);
         }
     }

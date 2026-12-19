@@ -173,13 +173,50 @@ DATA;
 /// lands mid-`process_geometry` in the other, which under `IFC_LITE_LOCAL_FRAME=1`
 /// silently hands it the ambient frame and breaks the module doc's promise that
 /// these measure the same thing in every environment.
+///
+/// The restore is a drop guard, not a trailing call: if `process_geometry`
+/// panics the override is still cleared during unwinding, instead of leaking
+/// `Some(false)` into every later test in the process.
 fn meshes_in_native_frame() -> Vec<MeshData> {
     static FRAME_OVERRIDE: Mutex<()> = Mutex::new(());
-    let _guard = FRAME_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner());
-    local_frame_set_enabled_override(Some(false));
-    let result = process_geometry(fixture().as_bytes());
-    local_frame_set_enabled_override(None);
-    result.meshes
+    let _serial = FRAME_OVERRIDE.lock().unwrap_or_else(|e| e.into_inner());
+    let _frame = NativeFrameOverride::install();
+    process_geometry(fixture().as_bytes()).meshes
+}
+
+/// Forces the local frame off for its lifetime and restores the ambient
+/// setting on drop, including during a panic's unwind.
+struct NativeFrameOverride;
+
+impl NativeFrameOverride {
+    fn install() -> Self {
+        local_frame_set_enabled_override(Some(false));
+        Self
+    }
+}
+
+impl Drop for NativeFrameOverride {
+    fn drop(&mut self) {
+        local_frame_set_enabled_override(None);
+    }
+}
+
+/// The occurrence placed at `x` (world frame, so its smallest vertex x is the
+/// placement x). Picked by position, not by output order: `meshes.last()`
+/// silently measures whichever occurrence happens to be emitted last.
+fn occurrence_at(meshes: &[MeshData], x: f64) -> &MeshData {
+    let min_x = |m: &MeshData| {
+        m.positions
+            .chunks_exact(3)
+            .map(|p| p[0] as f64 + m.origin[0])
+            .fold(f64::INFINITY, f64::min)
+    };
+    let found: Vec<_> = meshes
+        .iter()
+        .filter(|m| (min_x(m) - x).abs() < 1e-3)
+        .collect();
+    assert_eq!(found.len(), 1, "exactly one occurrence must sit at x={x}");
+    found[0]
 }
 
 
@@ -236,7 +273,8 @@ fn occurrences_of_one_representation_map_share_one_buffer_shape() {
     // is only true of a mesh welded in the object frame. A weld run on these
     // baked positions would have merged them, which is exactly how the ten
     // occurrences in #4103 ended up with different vertex counts.
-    let far = meshes.last().expect("three occurrences");
+    let far_x = PLACEMENT_X[PLACEMENT_X.len() - 1];
+    let far = occurrence_at(&meshes, far_x);
     let mut coincident = 0usize;
     for a in 0..WELDED_VERTICES {
         for b in (a + 1)..WELDED_VERTICES {
@@ -252,7 +290,7 @@ fn occurrences_of_one_representation_map_share_one_buffer_shape() {
         "at x={} the two quads' four corner pairs must share f32 world positions \
          AND normals and still be separate vertices; {coincident} such pairs \
          survived, so the weld is still keying on baked coordinates",
-        PLACEMENT_X[PLACEMENT_X.len() - 1],
+        far_x,
     );
 }
 

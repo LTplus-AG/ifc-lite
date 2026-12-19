@@ -47,12 +47,39 @@ fn issue_5389_symbolic_annotation_items_are_not_dropped_items() {
     );
 }
 
+/// Positive control for the two "nothing dropped" assertions: the same curve
+/// set in a `Body` representation IS a dropped mesh item, so the pipeline must
+/// report it through the very `geometry_diagnostics` channel those assertions
+/// read. Without this, a pipeline that stopped attaching diagnostics (or
+/// stopped counting drops at all) would pass them by reporting nothing.
+#[test]
+fn issue_5389_a_curve_set_in_a_body_representation_is_still_reported() {
+    let body = MIXED.replace(
+        "#30=IFCSHAPEREPRESENTATION(#3,'Annotation','Annotation2D',(#22,#23,#26,#20));",
+        "#30=IFCSHAPEREPRESENTATION(#3,'Body','Body',(#23));",
+    );
+    assert_ne!(body, MIXED, "the control must rewrite the representation");
+    let result = process_geometry(body.as_bytes());
+    let dropped = dropped_types(&result);
+    assert!(
+        dropped.iter().any(|d| d == "IfcGeometricCurveSet=1"),
+        "a curve set in a Body representation must be reported as dropped, got {dropped:?}"
+    );
+}
+
 const FIXTURE: &str = "ara3d/AC20-FZK-Haus.ifc";
 
 #[test]
 fn issue_5389_fzk_haus_reports_no_dropped_annotation_items() {
     let bytes = ifc_lite_testkit::fixture_bytes_or_skip!(FIXTURE);
     let result = process_geometry(&bytes);
+    // `dropped_types` reads `None` diagnostics as "nothing dropped", so pin
+    // that the load produced geometry and attached diagnostics at all.
+    assert!(!result.meshes.is_empty(), "AC20-FZK-Haus must mesh");
+    assert!(
+        result.stats.geometry_diagnostics.is_some(),
+        "AC20-FZK-Haus must attach geometry_diagnostics, or the check below reads nothing"
+    );
     let dropped = dropped_types(&result);
     assert!(
         !dropped

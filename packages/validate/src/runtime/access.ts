@@ -18,9 +18,25 @@ import {
 export { EvaluationError } from './errors.js';
 
 const IN_PROGRESS = Symbol('IN_PROGRESS');
-const memo = new WeakMap<EntityInstance, Map<string | InverseMeta | AttributeMeta, Value | typeof IN_PROGRESS>>();
+type Memo = WeakMap<EntityInstance, Map<string | InverseMeta | AttributeMeta, Value | typeof IN_PROGRESS>>;
+const standaloneMemo: Memo = new WeakMap();
+const validating = new WeakMap<Model, Memo>();
+
+// Compiled EXPRESS calls attr() synchronously with the instance's model.
+// Restore the outer scope even when nested validation or a rule throws.
+export function withValidationMemo<T>(model: Model, run: () => T): T {
+  const outer = validating.get(model);
+  validating.set(model, new WeakMap());
+  try {
+    return run();
+  } finally {
+    if (outer) validating.set(model, outer);
+    else validating.delete(model);
+  }
+}
 
 function memoized(inst: EntityInstance, key: string | InverseMeta | AttributeMeta, compute: () => Value): Value {
+  const memo = (inst.model && validating.get(inst.model)) ?? standaloneMemo;
   let cache = memo.get(inst);
   if (!cache) memo.set(inst, (cache = new Map()));
   const hit = cache.get(key);
@@ -91,9 +107,8 @@ export function attr(base: Value, name: string, group?: string): Value {
         if (isAggregate(value) && base.model) applyAggregateType(base.model.schema, slot.attribute.type, value);
         return value;
       };
-      // Only immutable model aggregates need a cache. Avoid retaining a map
-      // for scalar reads, and always observe assignments to transient instances.
-      if (base.model && !base.transient && isAggregate(unwrapValue(raw))) {
+      // Standalone callers can mutate a resolved list. Never share it with a validation.
+      if (base.model && !base.transient && isAggregate(unwrapValue(raw)) && validating.has(base.model)) {
         return memoized(base, slot.attribute, read);
       }
       return read();

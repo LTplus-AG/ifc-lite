@@ -63,9 +63,13 @@ END-ISO-10303-21;
 "#;
 
 fn mesh_element(id: u32) -> Mesh {
-    let entity_index = ifc_lite_core::build_entity_index(FIXTURE);
-    let mut decoder = EntityDecoder::with_index(FIXTURE, entity_index);
-    let router = GeometryRouter::with_units(FIXTURE, &mut decoder);
+    mesh_from(FIXTURE, id)
+}
+
+fn mesh_from(source: &str, id: u32) -> Mesh {
+    let entity_index = ifc_lite_core::build_entity_index(source);
+    let mut decoder = EntityDecoder::with_index(source, entity_index);
+    let router = GeometryRouter::with_units(source, &mut decoder);
     let element = decoder
         .decode_by_id(id)
         .unwrap_or_else(|e| panic!("decode #{id}: {e}"));
@@ -221,4 +225,46 @@ fn swept_disk_inner_radius_bores_the_tube() {
     }
     assert!(outer >= 40 && inner >= 40, "unexpected wall split: {outer} outer, {inner} bore");
     assert!(directed_edges_balance(&mesh), "tube is not a closed directed shell");
+}
+
+#[test]
+fn swept_disk_bore_changes_area_without_changing_the_path_13373() {
+    // Measure the emitted +X cap directly. mesh_volume snaps each radius
+    // independently to the kernel grid, distorting the ratio for small bores.
+    fn end_area(mesh: &Mesh) -> f64 {
+        faces(mesh)
+            .into_iter()
+            .filter(|f| f.is_cap() && f.centroid.x > LENGTH_M / 2.0)
+            .map(|f| {
+                assert!((f.centroid.x - LENGTH_M).abs() < 1e-6);
+                f.normal.x * 0.5
+            })
+            .sum()
+    }
+
+    let rod = end_area(&mesh_element(50));
+    assert!(rod > 0.0);
+    // The same polygon approximates both rings, so its area factor cancels.
+    for bore in [10, 40] {
+        let source = FIXTURE.replace("#41,50.,30.", &format!("#41,50.,{bore}."));
+        let tube = mesh_from(&source, 60);
+        let fraction = 1.0 - (f64::from(bore) / 50.0).powi(2);
+        let measured = end_area(&tube) / rod;
+        assert!((measured - fraction).abs() < 1e-6, "{bore} mm bore: {measured} vs {fraction}");
+        assert!(directed_edges_balance(&tube));
+    }
+}
+
+#[test]
+fn direct_disk_processor_refuses_a_point_without_panicking_13373() {
+    use ifc_lite_core::IfcSchema;
+    use ifc_lite_geometry::{GeometryProcessor, SweptDiskSolidProcessor, TessellationQuality};
+
+    // Direct callers can bypass the router's IFC type dispatch.
+    let mut decoder = EntityDecoder::new("#1=IFCCARTESIANPOINT((1.,2.,3.));");
+    let point = decoder.decode_by_id(1).unwrap();
+    let schema = IfcSchema::new();
+    let processor = SweptDiskSolidProcessor::new(IfcSchema::new());
+    let result = processor.process(&point, &mut decoder, &schema, TessellationQuality::Medium);
+    assert!(result.is_err());
 }

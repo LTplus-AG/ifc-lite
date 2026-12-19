@@ -60,4 +60,4 @@
   1079 apps/viewer/src/store/slices/mutationSlice.ts
    863 packages/geometry/src/geometry-parallel.ts
   2185 packages/renderer/src/renderer.ts
-  3646 packages/renderer/src/scene.ts
+  2138 packages/renderer/src/scene.ts

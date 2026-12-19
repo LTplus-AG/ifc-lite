@@ -18,7 +18,6 @@ export interface ScenePartialAndOverridesBridge {
   partialBatchCacheVersions(scene: Scene): Map<string, number>;
   bumpColorOverrideGeneration(scene: Scene): void;
   entityColorTable(scene: Scene): EntityColorTable;
-  setInstancedColorOverrides(scene: Scene, overrides: ReadonlyMap<number, readonly [number, number, number, number]> | null): void;
   externalGpuBytesProvider(scene: Scene): (() => number) | null;
   gpuBatches(scene: Scene): SceneGpuBatches;
 }
@@ -162,7 +161,7 @@ export function getOrCreatePartialBatchInScene(
 function clearColorOverrideState(scene: Scene, bridge: ScenePartialAndOverridesBridge): void {
   scene.colorOverrides = null;
   bridge.entityColorTable(scene).clear();
-  bridge.setInstancedColorOverrides(scene, null);
+  scene.setInstancedColorOverrides(null);
 }
 
 /** Set per-entity colour overrides via the entity colour table and instanced occurrence records (#6076). */
@@ -188,7 +187,7 @@ export function setColorOverridesInScene(
 
   // Instanced occurrences carry the override colour in their records; no-op without instanced data.
   // The copy too: X-Ray reads it every frame and must reach the flat verdict (#13209).
-  bridge.setInstancedColorOverrides(scene, scene.colorOverrides);
+  scene.setInstancedColorOverrides(scene.colorOverrides);
 }
 
 /** Clear all colour overrides and bump the override generation counter. */

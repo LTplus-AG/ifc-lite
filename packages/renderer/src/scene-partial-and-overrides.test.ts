@@ -61,6 +61,7 @@ describe('Scene partial batch partitioning, color overrides, and resident GPU by
     const first = scene.getOrCreatePartialBatch(slot, sourceBatch.colorKey, new Set([1]), device, pipeline, 10);
     assert.ok(first);
     assert.equal(first.indexCount, 3);
+    assert.deepEqual(first.expressIds, [1]);
 
     // Same epoch hits the sort-free cache fast path.
     const cached = scene.getOrCreatePartialBatch(slot, sourceBatch.colorKey, new Set([1]), device, pipeline, 10);
@@ -76,6 +77,7 @@ describe('Scene partial batch partitioning, color overrides, and resident GPU by
     const destroyedBefore = getDestroyed();
     const second = scene.getOrCreatePartialBatch(slot, sourceBatch.colorKey, new Set([2]), device, pipeline, 11);
     assert.ok(second && second !== first);
+    assert.deepEqual(second.expressIds, [2]);
     assert.ok(getDestroyed() > destroyedBefore);
   });
 

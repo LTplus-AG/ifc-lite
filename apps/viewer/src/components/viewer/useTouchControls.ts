@@ -78,10 +78,10 @@ export function useTouchControls(params: UseTouchControlsParams): void {
     activeToolRef,
     isInteractingRef,
     selectedEntityIdRef,
-    handlePickForSelection,
     openContextMenu,
   } = params;
-  // Viewport recreates this callback on render. Keep an in-flight press bound to its listeners.
+  // Viewport recreates both callbacks on render. Keep an in-flight press bound to its listeners.
+  const handlePickForSelection = useEffectEvent(params.handlePickForSelection);
   const getPickOptions = useEffectEvent(params.getPickOptions);
 
   useEffect(() => {
@@ -396,5 +396,5 @@ export function useTouchControls(params: UseTouchControlsParams): void {
       document.removeEventListener('touchmove', preventOverscroll);
     };
   }, [isInitialized, canvasRef, rendererRef, touchStateRef, activeToolRef, isInteractingRef,
-    selectedEntityIdRef, handlePickForSelection, openContextMenu]);
+    selectedEntityIdRef, openContextMenu]);
 }

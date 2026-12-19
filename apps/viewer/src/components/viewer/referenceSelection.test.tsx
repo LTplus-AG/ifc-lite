@@ -6,7 +6,7 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { Camera, type PickOptions, type PickResult, type ReferenceImageHit, type Renderer } from '@ifc-lite/renderer';
-import { render, cleanup } from '@/test/render.js';
+import { render, renderCommits, cleanup } from '@/test/render.js';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
@@ -70,7 +70,11 @@ async function fixture(modelCount = 1) {
     touchStateRef: ref({ touches: [], lastDistance: 0, lastCenter: { x: 0, y: 0 }, tapStartTime: 0,
       tapStartPos: { x: 0, y: 0 }, didMove: false, multiTouch: false, twoFingerGesture: 'none', gestureDistanceAccum: 0, gesturePanAccum: 0 }),
   };
-  function Probe() { useTouchControls(touch); return null; }
+  function Probe() {
+    // Viewport passes fresh callbacks on every render, including during a gesture.
+    useTouchControls({ ...touch, handlePickForSelection: pick => handlePickForSelection(pick), getPickOptions: () => options });
+    return null;
+  }
   return { canvas, camera, ctx, calls, tool, options, Probe,
     setReferencePick(value: typeof referencePick) { referencePick = value; }, setIfcPick(value: PickResult | null) { ifcPick = value; },
     setExactHit(value: typeof exactHit) { exactHit = value; } };
@@ -135,7 +139,7 @@ test('ordinary touch tap selects once and its compatibility click cannot select 
 for (const stage of ['picking', 'open', 'replaced'] as const) {
   test(`a quick lift delivered after the hold frame selects once with the menu ${stage} (#14277)`, async (t) => {
     const f = await fixture();
-    render(<f.Probe />);
+    const ui = renderCommits(<f.Probe />, () => null);
     t.after(() => useViewerStore.getState().closeContextMenu());
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
     const frames: FrameRequestCallback[] = [];
@@ -146,18 +150,19 @@ for (const stage of ['picking', 'open', 'replaced'] as const) {
       Object.defineProperties(event, { timeStamp: { value: timeStamp }, touches: { value: kind === 'touchstart' ? [finger] : [] } });
       f.canvas.dispatchEvent(event);
     };
-    await act(async () => {
+    act(() => {
       dispatch('touchstart', 1_000);
       t.mock.timers.tick(HOLD_MS + 200);
       for (const frame of frames.splice(0)) frame(1_700);
-      assert.equal(f.calls.ifc, 1, 'the hold frame started a menu pick');
-      if (stage !== 'picking') {
-        await Promise.resolve();
-        assert.equal(useViewerStore.getState().contextMenu.entityId, 19);
-        if (stage === 'replaced') useViewerStore.getState().openContextMenu(42, 40, 30);
-      }
-      dispatch('touchend', 1_050);
     });
+    assert.equal(f.calls.ifc, 1, 'the hold frame started a menu pick');
+    if (stage !== 'picking') {
+      await Promise.resolve();
+      assert.equal(useViewerStore.getState().contextMenu.entityId, 19);
+      if (stage === 'replaced') useViewerStore.getState().openContextMenu(42, 40, 30);
+    }
+    ui.rerender(<f.Probe />);
+    await act(async () => { dispatch('touchend', 1_050); });
     assert.equal(f.calls.reference, 1);
     assert.equal(useViewerStore.getState().selectedAppearanceReferenceId, 'drawing:one');
     const menu = useViewerStore.getState().contextMenu;

@@ -150,6 +150,31 @@ mod plan {
         with(text.into_bytes(), "#35=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(1.),#51);\n#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n")
     }
 
+    #[test]
+    fn a_replacement_cannot_inherit_a_deleted_unit_14184() {
+        let width = |scope, value: &str| PropWrite::new("Pset_WallCommon", "Width", "IFCLENGTHMEASURE", value, PsetKind::Property, scope);
+        for schema in SCHEMAS {
+            let sources = [
+                (with_width(wall_with_own_pset(schema)), PropScope::Occurrence, 10, "#51"),
+                (with_width(two_walls_sharing_a_pset(schema)), PropScope::Occurrence, 10, "#51"),
+                (with(two_walls_of_one_type(schema), "#36=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n"), PropScope::Type, 11, "$"),
+            ];
+            for (source, scope, second, expected) in sources {
+                let (report, after) = run(&source, vec![
+                    patch(10, vec![width(scope, "1000.").with_unit("#36")]),
+                    patch(second, vec![width(scope, "1200.")]),
+                    (ObjectRef::Id(36), Disposition::Delete),
+                ]);
+                assert!(report.refusals.is_empty(), "{schema}: {:?}", report.refusals);
+                assert!(!after.contains_key(&36));
+                let values = records(&after, "IFCLENGTHMEASURE(1200.)");
+                assert_eq!(values.len(), 1, "{schema}: {values:?}");
+                assert!(values[0].1.ends_with(&format!("IFCLENGTHMEASURE(1200.),{expected});")), "{schema}: {values:?}");
+                assert!(!after.values().any(|line| line.contains(",#36);")), "{schema}: dangling unit");
+            }
+        }
+    }
+
     /// A width set to `1000.` millimetres, then to `1200.` naming no unit,
     /// ends as `1200.` millimetres, as writing them one after the other
     /// leaves it: in the wall's own set, and in the clone of a shared one.

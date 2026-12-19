@@ -77,8 +77,8 @@ const DrawingPanel = lazyChunk(() => Promise.all([
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
-const ScriptPanel = lazyViewerRuntimeChunk(async () => ({
-  default: (await import('@/components/viewer/ScriptPanel')).ScriptPanel,
+const CodePanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/CodePanel')).CodePanel,
 }));
 
 const AssistantPanel = lazyViewerRuntimeChunk(async () => ({
@@ -220,7 +220,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'lens': return <DeferredPanel id="lens" onClose={onClose} load={loadLensPanel} />;
     case 'clash': return <ChunkErrorBoundary key="clash" label="Clash panel"><Suspense fallback={null}><ClashPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'extensions': return <DeferredPanel id="extensions" onClose={onClose} load={loadExtensionsPanel} />;
-    case 'script': return <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><ScriptPanel /></Suspense></ChunkErrorBoundary>;
+    case 'script': return <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><CodePanel /></Suspense></ChunkErrorBoundary>;
     case 'gantt': return <DeferredPanel id="gantt" onClose={onClose} load={loadGanttPanel} />;
     case 'lists': return <DeferredPanel id="lists" onClose={onClose} load={loadListPanel} />;
     case 'collab': return <DeferredPanel id="collab" onClose={onClose} load={loadRoomPanel} />;

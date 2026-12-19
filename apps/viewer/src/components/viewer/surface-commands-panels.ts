@@ -71,7 +71,7 @@ function rightCommand<const Id extends string>(
 
 export const PANEL_SURFACE_COMMANDS = [
   bottomCommand('presentation', 'presentation slides saved views viewpoints slideshow play baskets', Layout, false),
-  bottomCommand('script', 'code automation console import script export script promote to tool save script run script undo redo reset sandbox', FileCode2),
+  bottomCommand('script', 'code automation console import script export script promote to tool save script run script undo redo reset sandbox parametric definition ifcx-param', FileCode2),
   bottomCommand('lists', 'entity lists table spreadsheet columns sort filter selection CSV export templates', FileSpreadsheet),
   bottomCommand('gantt', 'construction schedule (gantt) 4d timeline tasks ifctask sequence playback animation', CalendarClock),
   bottomCommand('charts', 'dashboard chart graph bar pie statistics analytics report', BarChart3),

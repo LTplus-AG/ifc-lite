@@ -375,6 +375,19 @@ The native Script panel offers **Export saved script** and **Import script file*
 
 The reader accepts version 1 portable files and the original single native saved-script JSON record. It refuses unsupported versions, corrupt metadata, code over 100,000 characters and files over 1 MB. Unreadable, partially corrupt or future-version browser libraries are preserved rather than overwritten by import. Export your readable session scripts before repairing damaged storage. If the session library already differs from browser storage, export session scripts and reload before importing; import cannot overwrite another tab with a stale session. A storage refusal keeps the file available for explicit **Retry import into current library**. Changes to saved scripts or browser storage while the file is read revoke that import; retry intentionally appends to the current library without replacing an existing script. Pending reads are cancelled when the panel closes. Existing extension promotion, profile conversion and whole-library backup are separate routes.
 
+### Parametric definitions
+
+The Script panel also edits [ifcx-param](https://github.com/LTplus-AG/ifcx-param)
+definitions. Choose **Parametric definition** at the top of the panel, then open a
+JSON file, or use **Copy from model** to edit a copy of a definition that a loaded
+IFCX model embeds. Errors are underlined in the text, including inside `=`
+expressions, and listed below it; select a message to go to its place. Features
+the evaluator does not support yet are listed as notes.
+
+A definition opened from a file is checked on its own, so a pin to another
+definition is reported as unresolved. Definitions larger than 4 MiB are not
+opened. **Save as file** downloads the text. The loaded model is never changed.
+
 ## Presentation layers
 
 Choose **Layers** in the left hierarchy to browse `IfcPresentationLayerAssignment`

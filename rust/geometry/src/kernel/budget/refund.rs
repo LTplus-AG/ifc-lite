@@ -14,9 +14,8 @@
 //! amount is a count over the operands, so every target refunds the same.
 //! The separate incidence-traversal guard is not refunded.
 
-use super::{incidence_work, op_sequence, ELEM_CAP, ELEM_COUNT, ELEM_PEAK};
+use super::{incidence_work, op_sequence, ELEM_CAP, ELEM_COUNT};
 use std::cell::Cell;
-use std::sync::atomic::Ordering;
 
 thread_local! {
     /// Escalations already returned to the current element.
@@ -33,6 +32,12 @@ pub(super) fn refunded() -> u64 {
 
 pub(super) fn restore(refunded: u64) {
     REFUNDED.with(|c| c.set(refunded));
+}
+
+/// Every escalation the current element ran, refunded or not: the total the
+/// calibration peak reports. The cap compares the charged count alone.
+pub(super) fn element_spent() -> u64 {
+    ELEM_COUNT.with(Cell::get) + refunded()
 }
 
 /// Whether the ELEMENT is out of budget, so that no later boolean of it can
@@ -52,8 +57,6 @@ pub(crate) fn refund_element(refused: u64) {
     if granted == 0 {
         return;
     }
-    // The calibration peak keeps the total the element had reached.
-    ELEM_PEAK.fetch_max(count, Ordering::Relaxed);
     ELEM_COUNT.with(|c| c.set(count - granted));
     restore(refunded() + granted);
 }

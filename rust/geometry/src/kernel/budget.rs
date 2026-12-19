@@ -221,7 +221,7 @@ pub fn begin() {
 pub fn begin_element() {
     incidence_work::begin_element();
     // Fold the just-finished element's total into the per-element peak.
-    let prev = ELEM_COUNT.with(|c| c.get());
+    let prev = refund::element_spent();
     if prev != 0 {
         ELEM_PEAK.fetch_max(prev, Ordering::Relaxed);
     }
@@ -290,7 +290,7 @@ impl Drop for ElementScope {
         if last_op != 0 {
             PEAK.fetch_max(last_op, Ordering::Relaxed);
         }
-        let finished = ELEM_COUNT.with(Cell::get);
+        let finished = refund::element_spent();
         if finished != 0 {
             ELEM_PEAK.fetch_max(finished, Ordering::Relaxed);
         }
@@ -310,10 +310,10 @@ pub fn peak() -> u64 {
 }
 
 /// Highest single-ELEMENT escalation total observed since the last
-/// [`reset_peak`]. For per-element cap calibration / diagnostics.
+/// [`reset_peak`], refunded work included. For per-element cap calibration / diagnostics.
 pub fn element_peak() -> u64 {
     // Include the in-flight element so a single-element profile run sees it.
-    ELEM_PEAK.load(Ordering::Relaxed).max(ELEM_COUNT.with(|c| c.get()))
+    ELEM_PEAK.load(Ordering::Relaxed).max(refund::element_spent())
 }
 
 /// Reset the global peak escalation counters (per-boolean and per-element).

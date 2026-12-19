@@ -13,3 +13,4 @@ Other changes:
 - A layer label that the host writer would read as a STEP token, such as `\u{feff}#123`, now excludes the product. A label like `#abc` is accepted.
 - A texture index written as a REAL (`3.`) excludes the product. The renderer already ignores that map.
 - A PDF fill plan made with a conversion clip now includes the clip in `requestSha256`. Plans without a clip keep their digest.
+- A source `IfcSurfaceStyle` with no `Side` (`$`) is now written with `.BOTH.`. `Side` is mandatory, and `$` used to be copied through.

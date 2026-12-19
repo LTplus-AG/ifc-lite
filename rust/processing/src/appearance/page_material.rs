@@ -29,12 +29,14 @@ fn scalar(value: &A) -> Result<Value, String> {
     }
 }
 
-/// IfcSurfaceStyle.Side is the IfcSurfaceSide enumeration. Any other value
-/// would be written into the authored style as a reference or number (#14048).
+/// IfcSurfaceStyle.Side is the mandatory IfcSurfaceSide enumeration (IFC4,
+/// IFC4X3). Any other value would be written as a reference or number, and `$`
+/// is not valid for a mandatory attribute: an unstated side keeps the
+/// authored style's own `.BOTH.` (#14048).
 fn side(value: Option<&A>) -> Result<Value, String> {
     match value.ok_or("Missing surface side")? {
         A::Enum(name) if ["POSITIVE", "NEGATIVE", "BOTH"].iter().any(|side| name.eq_ignore_ascii_case(side)) => scalar(&A::Enum(name.clone())),
-        A::Null => Ok(Value::Null),
+        A::Null => Ok(json!(".BOTH.")),
         _ => Err("Source surface side is not an IfcSurfaceSide value; original material cannot be preserved".into()),
     }
 }

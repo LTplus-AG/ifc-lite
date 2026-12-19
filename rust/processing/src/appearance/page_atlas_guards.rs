@@ -10,8 +10,21 @@ use super::Chart;
 /// row-major interior flags exactly as the bake loop evaluated them.
 #[derive(Default)]
 pub(super) struct Scratch {
-    pub interior: Vec<bool>,
+    interior: Vec<bool>,
     queue: Vec<u32>,
+}
+
+impl Scratch {
+    /// Start a chart of `pixels` texels. Capacity is reserved exactly, never
+    /// grown geometrically, so the buffers stay within the caller's five bytes
+    /// per pixel (#14048).
+    pub fn begin(&mut self, pixels: usize) {
+        self.interior.clear();
+        self.interior.reserve_exact(pixels);
+    }
+    pub fn push(&mut self, interior: bool) {
+        self.interior.push(interior);
+    }
 }
 
 pub(super) fn dilate(
@@ -27,6 +40,8 @@ pub(super) fn dilate(
     let Scratch { interior: visited, queue } = scratch;
     debug_assert_eq!(visited.len(), width * height);
     queue.clear();
+    // Each texel enters the queue at most once.
+    queue.reserve_exact(width * height);
     queue.extend(visited.iter().enumerate().filter(|(_, &marked)| marked).map(|(index, _)| index as u32));
     let offset = |index: usize| {
         ((chart.origin[1] + index / width) * atlas_width + chart.origin[0] + index % width) * 4
@@ -64,14 +79,37 @@ mod tests {
     use super::super::weights;
 
     fn dilated(chart: &Chart, atlas_width: usize, rgba: &mut [u8]) {
-        let [width, height] = chart.size;
-        let mut scratch = Scratch {
-            interior: (0..width * height)
-                .map(|index| weights(chart.xy, [(index % width) as f64 + 0.5, (index / width) as f64 + 0.5]).1)
-                .collect(),
-            ..Scratch::default()
-        };
+        let mut scratch = Scratch::default();
+        fill(&mut scratch, chart);
         dilate(chart, atlas_width, rgba, &mut scratch);
+    }
+
+    fn fill(scratch: &mut Scratch, chart: &Chart) {
+        let [width, height] = chart.size;
+        scratch.begin(width * height);
+        for index in 0..width * height {
+            scratch.push(weights(chart.xy, [(index % width) as f64 + 0.5, (index / width) as f64 + 0.5]).1);
+        }
+    }
+
+    /// #14048: chart scratch stays within the transfer caller's five bytes per
+    /// texel (`reserve_pixels`). Geometric growth took 5,242,880 bytes for a
+    /// 1024x513 chart against 2,626,560 reserved; reuse after a larger chart
+    /// keeps the larger reservation, never more.
+    #[test]
+    fn issue_14048_chart_scratch_stays_within_five_bytes_per_texel() {
+        let mut scratch = Scratch::default();
+        let mut rgba = vec![0; 1024 * 513 * 4];
+        let mut largest = 0;
+        for size in [[7usize, 6], [1024, 513], [9, 9]] {
+            let [w, h] = size.map(|v| v as f64);
+            let chart = Chart { xy: [[2.5, 2.5], [w - 2.5, 2.5], [2.5, h - 2.5]], size, origin: [0, 0] };
+            largest = largest.max(size[0] * size[1]);
+            fill(&mut scratch, &chart);
+            dilate(&chart, 1024, &mut rgba, &mut scratch);
+            let bytes = scratch.interior.capacity() + scratch.queue.capacity() * std::mem::size_of::<u32>();
+            assert!(bytes <= 5 * largest, "{size:?}: {bytes} bytes > {} reserved", 5 * largest);
+        }
     }
 
     #[test]

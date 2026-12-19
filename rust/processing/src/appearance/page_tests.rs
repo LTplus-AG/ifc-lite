@@ -287,3 +287,18 @@ fn issue_14048_page_material_refuses_non_enum_side_and_non_reference_style_eleme
         assert!(error.contains(reason), "{to}: {error}");
     }
 }
+
+/// #14048: IfcSurfaceStyle.Side is mandatory in IFC4 and IFC4X3, so an
+/// unstated source side is authored as `.BOTH.`, never `$`.
+#[test]
+fn issue_14048_page_material_never_writes_a_null_surface_side() {
+    let (request, rgba) = fixture();
+    let source = CONTROLLED_IFC.replace("'Wood',.BOTH.,", "'Wood',$,");
+    assert_ne!(source, CONTROLLED_IFC);
+    let result = plan_page_appearance(source.as_bytes(), &request, &rgba).unwrap();
+    let styles: Vec<_> = result.plan.created.iter().filter(|e| e.r#type == "IfcSurfaceStyle").collect();
+    assert!(styles.iter().any(|style| style.attributes[0] == serde_json::json!("Wood")), "the source material was preserved");
+    for style in styles {
+        assert_eq!(style.attributes[1], serde_json::json!(".BOTH."), "{style:?}");
+    }
+}

@@ -19,5 +19,4 @@
 1 rust/geometry/src/router/transforms/mod.rs
 7 rust/geometry/src/router/voids/probe.rs
 5 rust/geometry/src/trimmed_curve.rs
-1 rust/geometry/src/void_index.rs
 10 rust/geometry/src/router/voids/probe/rectangular.rs

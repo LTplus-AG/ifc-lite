@@ -61,6 +61,7 @@ export function pr(number: number, over: Partial<PrState> = {}): PrState {
     draft: false,
     labels: ['queue'],
     mergeable: 'blocked',
+    ...(over.headRef?.startsWith('changeset-release/') ? { releaseFreshnessBase: MAIN } : {}),
     checks: { CLA: 'success', 'PR review signal': 'success', 'PR viewer selection': 'success',
       ...(over.headRef?.startsWith('changeset-release/') ? { 'Version Packages freshness v2': 'success' as const } : {}) },
     unresolvedThreads: 0,

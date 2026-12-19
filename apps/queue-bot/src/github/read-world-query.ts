@@ -19,9 +19,10 @@
  */
 
 import { commandLines, commandVerb } from '../core/commands.js';
+import { RELEASE_FRESHNESS } from '../core/readiness.js';
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
-import { foldContexts, type RawContext } from './check-run-fold.js';
+import { foldContexts, freshnessBase, type RawContext } from './check-run-fold.js';
 import { approvalUnread, labelNames, latestApproval, readIncomplete } from './null-nodes.js';
 
 export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js'; // re-exported for existing callers
@@ -74,7 +75,7 @@ fragment QueuePr on PullRequest {
       nodes {
         __typename
         ... on CheckRun { databaseId name status conclusion startedAt completedAt }
-        ... on StatusContext { context state creator { login } }
+        ... on StatusContext { context state description creator { __typename login ... on Bot { databaseId } } }
       }
     } } } }
   }
@@ -192,7 +193,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
         nodes {
           __typename
           ... on CheckRun { databaseId name status conclusion startedAt completedAt }
-          ... on StatusContext { context state creator { login } }
+          ... on StatusContext { context state description creator { __typename login ... on Bot { databaseId } } }
         }
       } } }
     }
@@ -207,7 +208,7 @@ const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContex
   nodes {
     __typename
     ... on CheckRun { databaseId name status conclusion startedAt completedAt }
-    ... on StatusContext { context state creator { login } }
+    ... on StatusContext { context state description creator { __typename login ... on Bot { databaseId } } }
   }
 }`;
 
@@ -312,6 +313,9 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     labels: labelNames(pr),
     mergeable: foldMergeable(pr.mergeable, pr.mergeStateStatus),
     checks,
+    ...(checks[RELEASE_FRESHNESS] === 'success' ? {
+      releaseFreshnessBase: freshnessBase(commit?.statusCheckRollup?.contexts.nodes ?? []),
+    } : {}),
     // A null context may be a failing duplicate of a green check, so it counts as unread.
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     ...(readIncomplete(pr) ? { readIncomplete: true } : {}),

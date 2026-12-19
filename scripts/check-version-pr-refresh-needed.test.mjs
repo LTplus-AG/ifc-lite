@@ -201,12 +201,12 @@ test('#14086 the workflow posts the fence verdict for the exact version head', (
   const config = parse(readFileSync(new URL('../.github/workflows/release-pr-freshness.yml', import.meta.url), 'utf8'));
   const judge = config.jobs.freshness.steps.find(step => step.env?.FENCED);
   const tools = `
-    git() { echo mainsha; }
+    git() { echo 0123456789abcdef0123456789abcdef01234567; }
     node() { return 0; }
     gh() {
       case "$2" in
         */pulls[?]*) echo '{"number":1,"draft":false,"head":{"sha":"prsha"}}' ;;
-        */commits/main) echo mainsha ;;
+        */commits/main) echo 0123456789abcdef0123456789abcdef01234567 ;;
         */pulls/1) echo prsha ;;
         */statuses/*) printf '%s\\n' "$@" >&2 ;;
         ready) return 0 ;;
@@ -219,6 +219,7 @@ test('#14086 the workflow posts the fence verdict for the exact version head', (
       encoding: 'utf8', env: { PATH: process.env.PATH, FENCED, REPO: 'org/repo', OWNER: 'org' },
     });
     assert.equal(run.status, 0, run.stderr);
+    if (state === 'success') assert.equal(run.stderr.trim().split('\n').at(-1), 'description=Base 0123456789abcdef0123456789abcdef01234567');
     assert.deepEqual(run.stderr.trim().split('\n').slice(0, 6), [
       'api', 'repos/org/repo/statuses/prsha', '-f', 'state=' + state, '-f', 'context=Version Packages freshness v2',
     ]);

@@ -146,7 +146,7 @@ jobs:
             fi
             gh api "repos/${REPO}/statuses/${HEAD_SHA}" -f state=success \
               -f context="Version Packages freshness v2" \
-              -f description="Squashed onto main ${MAIN_SHA:0:9}: no pending changesets (#5951)" >/dev/null
+              -f description="Base ${MAIN_SHA}" >/dev/null
             echo "#${PR} is fresh against main ${MAIN_SHA}."
           else
             case "${STATUS}" in

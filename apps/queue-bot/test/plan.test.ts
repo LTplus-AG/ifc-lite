@@ -215,6 +215,10 @@ describe('plan scenarios across ticks', () => {
     const built = recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['tree-1'] }, w.now);
     const ready = { ...w, memory: built, runs: [greenRun(sha('tip1'))] };
     expect(tick(ready).actions.some(a => a.kind === 'mergeEntry')).toBe(true);
+    for (const releaseFreshnessBase of [MAIN.slice(0, -1) + '1', null]) {
+      const prs = [{ ...train, releaseFreshnessBase }];
+      expect(tick({ ...ready, prs }).actions.some(a => a.kind === 'mergeEntry')).toBe(false);
+    }
     for (const state of ['failure', 'pending', 'skipped', undefined] as const) {
       const checks = { ...train.checks };
       if (state) checks['Version Packages freshness v2'] = state;
@@ -249,6 +253,8 @@ describe('plan scenarios across ticks', () => {
     w = t.next({});
     const after = recordMerge(w.memory, 'b-0001', 1, sha('main2'));
     t = tick({ ...w, memory: after, prs: [train], runs: [], base: { ref: 'main', sha: sha('main2'), tree: 'tree-1' } });
+    expect(t.actions.some(a => a.kind === 'buildBatch')).toBe(false);
+    t = tick(t.next({ prs: [{ ...train, releaseFreshnessBase: sha('main2') }] }));
     expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ base: sha('main2'), prs: [2] });
   });
 

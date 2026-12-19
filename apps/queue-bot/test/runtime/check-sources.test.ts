@@ -23,8 +23,16 @@ type Node = RawContext;
 
 it('#14086 accepts only the fence-aware Actions commit status for a release', () => {
   const name = 'Version Packages freshness v2';
-  const valid = { __typename: 'StatusContext', context: name, state: 'SUCCESS', creator: { login: 'github-actions[bot]' } } as const;
+  const valid = { __typename: 'StatusContext', context: name, state: 'SUCCESS', description: 'Base ' + 'a'.repeat(40), creator: { __typename: 'Bot', login: 'github-actions', databaseId: 41898282 } } as const;
   expect(foldContexts([valid])[name]).toBe('success');
+  expect(toPrState(withCla(valid)).releaseFreshnessBase).toBe('a'.repeat(40));
+  for (const description of [null, 'Base aaaaaaa', 'Base ' + 'z'.repeat(40)]) {
+    expect(toPrState(withCla({ ...valid, description })).releaseFreshnessBase).toBeNull();
+  }
+  expect(toPrState(withCla(valid, valid)).releaseFreshnessBase).toBeNull();
+  for (const creator of [{ ...valid.creator, __typename: 'User' }, { ...valid.creator, databaseId: 1 }, { login: 'github-actions[bot]' }]) {
+    expect(foldContexts([{ ...valid, creator }])[name]).toBe('failure');
+  }
   expect(foldContexts([{ ...valid, context: 'Version Packages freshness' }])[name]).toBeUndefined();
   for (const conclusion of ['NEUTRAL', 'SUCCESS']) {
     expect(foldContexts([{ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion }])[name]).toBeUndefined();

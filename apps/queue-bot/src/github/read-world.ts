@@ -187,7 +187,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     const approval = pr.approvalUnread || keepAnchor.has(pr.number) ? prior : await carryWorkflowApproval(compare, pr, policy, prior);
     if (approval) heads[key].workflowApproval = approval;
   }
-  await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { prior: opts.cursor.heads, heads, now });
+  await completeReviewThreads(client, repo, eligiblePrs, prs, policy, { baseSha: base.sha, prior: opts.cursor.heads, heads, now });
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, ...(raws.incomplete ? { prsIncomplete: true, closedPrs: raws.closed } : {}), queueRefs, runs, commands, memory };
   const unreadTarget = raws.incomplete || (policy.controlIssue > 0 && !raws.windows.some((w) => w.target === 'control'));
   const floors = boundFloors(cursor.floors, read, floorOf, raws.incomplete, commentNow);

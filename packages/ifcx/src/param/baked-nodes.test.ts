@@ -147,6 +147,7 @@ it('ifcx-param#34 a baked mesh over the point limit is left unchecked, and hides
   const large = bake({ faceVertexIndices: [0, 1, 2], points });
   const { nodes } = sample({ body: large });
   assert.deepEqual(reportScene(nodes), [['valve', 'unverified', 'limitMesh']]);
+  assert.deepEqual(reportScene(sample({ body: large, embed: false }).nodes), [['valve', 'unresolved', 'limitMesh']]);
 
   // The next output of the same occurrence is tampered with.
   const { nodes: both, derived } = sample({ body: large });
@@ -176,6 +177,16 @@ it('ifcx-param#34 a mismatch is reported although another check cannot finish', 
   assert.deepEqual(await report([nodes]), [['valve', 'unverified', 'unverified']]);
   body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
   assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'outputDigest']]);
+});
+
+it('ifcx-param#34 a bake that has no canonical form is invalid and does not stop the import', async () => {
+  const { nodes, body } = sample();
+  body.attributes['vendor::estimate'] = 1234567;
+  const data = JSON.stringify({ header: { ifcxVersion: 'ifcx_alpha' }, data: nodes }).replace('1234567', '1e400');
+  const diagnostics: ParamDiagnostic[] = [];
+  const model = await parseIfcx(new TextEncoder().encode(data).buffer, { onParamDiagnostic: d => diagnostics.push(d) });
+  assert.equal(model.meshes.length, 1);
+  assert.deepEqual(diagnostics.map(d => [d.path, d.status, d.code]), [['valve', 'invalid', 'outputDigest']]);
 });
 
 it('ifcx-param#34 an evaluation that differs from the stored bake under the same source hash is reported', async () => {

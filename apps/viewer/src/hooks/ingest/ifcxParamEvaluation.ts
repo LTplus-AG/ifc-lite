@@ -58,12 +58,13 @@ export interface IfcxParamEvaluationOptions {
 
 /** Shown to the user: an evaluation was tried, the inputs changed and could not be evaluated (`stale`),
  * the file's definition is broken, or a bake could not be checked or differs from its evaluation.
- * A definition the file does not embed (`unresolved`) is normal for baked-only files, so it is only logged. */
+ * A definition the file does not embed (`unresolved`) is normal for baked-only files, so
+ * without a code it is only logged. */
 const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'stale', 'invalid']);
 /** A bake that matches its stamps and was not evaluated: the normal state of a current file. */
 const isMatching = ({ status, code }: ParamDiagnostic) => status === 'unverified' && code === undefined;
-const isNotified = (diagnostic: ParamDiagnostic) =>
-  NOTIFIED.has(diagnostic.status) || (diagnostic.status === 'unverified' && !isMatching(diagnostic));
+const isNotified = ({ status, code }: ParamDiagnostic) =>
+  NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
 const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
 

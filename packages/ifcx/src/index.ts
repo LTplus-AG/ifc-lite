@@ -15,7 +15,6 @@ export type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type {
   EvaluationMesh, EvaluationRequest, EvaluationResult, Evaluator, ParamDiagnostic,
 } from './param/evaluator.js';
-export { checkBakedNodes, type BakedNodeCheck, type PointLimits } from './param/baked-nodes.js';
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
 import { safeUtf8Decode } from '@ifc-lite/data';

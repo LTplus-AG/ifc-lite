@@ -10,6 +10,7 @@ import {
 import { representationName } from './evaluated-meshes.js';
 import type { EvaluationMesh } from './evaluator.js';
 import { CarrierError, PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
+import { JcsError } from './jcs.js';
 
 let products: ReadonlySet<string> | undefined;
 function isProduct(node: ComposedNode) {
@@ -133,6 +134,16 @@ function digestPayload(child: ComposedNode): { attributes: Record<string, unknow
   return { attributes, inherits: own?.inherits ?? {} };
 }
 
+function digestOf(child: ComposedNode): string {
+  try {
+    return bakedDigest(digestPayload(child));
+  } catch (error) {
+    // A value without a canonical form, such as 1e400, has no digest, so no stamp can match it.
+    if (error instanceof JcsError) throw new CarrierError('outputDigest', child.path);
+    throw error;
+  }
+}
+
 function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits) {
   const cache = new Map<ComposedNode, VerifiedChild>();
   let filePoints = 0;
@@ -147,7 +158,7 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLi
     const keys = ownOpinions(child)?.keys;
     if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
     const verified = {
-      digest: bakedDigest(digestPayload(child)),
+      digest: digestOf(child),
       topology: storedTopology(child.attributes.get(ATTR.MESH)),
       inheritedOutput: !completeBakeTemplates(child, scene)
         || (!!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))),

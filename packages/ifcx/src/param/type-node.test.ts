@@ -49,6 +49,14 @@ it('ifcx-param#34 draws a type’s geometry at its occurrences only, in single, 
     await addIfcxOverlay(base, buffer(project), 'project.ifcx'),
   ]) {
     assert.deepEqual(drawn(model), ['a@10', 'a@10', 'b@20', 'b@20']);
+    // The type's own triangle is 1 wide and its frame is 2 wide.
+    for (const path of ['a', 'b']) {
+      const widths = model.meshes.filter(mesh => model.idToPath.get(mesh.expressId) === path).map(mesh => {
+        const xs = mesh.positions.filter((_, i) => i % 3 === 0);
+        return Math.max(...xs) - Math.min(...xs);
+      });
+      assert.deepEqual(widths.sort(), [1, 2]);
+    }
     assert.ok(model.pathToId.has('type'), 'the type stays in the model');
   }
 });

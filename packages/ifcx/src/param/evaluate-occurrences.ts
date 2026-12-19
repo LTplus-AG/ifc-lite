@@ -151,7 +151,9 @@ function* staleOccurrences(
     }
     const definitionJson = documents.get(pin.digest);
     if (definitionJson === undefined) {
-      onParamDiagnostic?.({ path, status: 'unresolved', message: 'Pinned parametric definition is unavailable' });
+      onParamDiagnostic?.({ path, status: 'unresolved', message: 'Pinned parametric definition is unavailable',
+        // The stored bake is all there is to show, so say if it could not be checked.
+        ...(bake.error ? { code: bake.error.code } : {}) });
       continue;
     }
 

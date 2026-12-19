@@ -589,9 +589,6 @@ not match is `invalid`, also when the file does not hold its definition or
 another check could not finish. Baked geometry without a derived record is
 checked against its own marker, and is `invalid` on a node with a pin.
 
-`checkBakedNodes` runs the digest checks alone on a composed file. It returns
-the result for each node that shows baked geometry.
-
 Type nodes are not placed objects, so the reader does not draw their geometry.
 A type node is a node with an IFC type class (`IfcValveType`), a node that an
 occurrence inherits through the edge named after its class (`valveType` for

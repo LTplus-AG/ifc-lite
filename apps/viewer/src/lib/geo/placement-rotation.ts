@@ -4,6 +4,7 @@
 
 import type { CoordinateInfo, Vec3 } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import type { PlacementTransform } from './placement-draft';
 import { getMapUnitScale, viewerDeltaToProjectedDelta } from './cesium-placement';
 import { totalYupOffset } from './coordinate-frame';
 import { effectiveMapConversionForGeometry, viewerFrameCenter } from './map-absolute';
@@ -30,19 +31,6 @@ export function viewerPointToPlacementWorld(point: Vec3, info: CoordinateInfo | 
 export function placementWorldToViewerPoint(point: Vec3, info: CoordinateInfo | undefined): Vec3 {
   const offset = totalYupOffset(info);
   return { x: point.x - offset.x, y: point.y - offset.y, z: point.z - offset.z };
-}
-
-export interface PlacementTransform {
-  eastings: number;
-  northings: number;
-  orthogonalHeight: number;
-  xAxisAbscissa: number;
-  xAxisOrdinate: number;
-}
-
-export function placementDraftConversion(base: MapConversion, draft: PlacementTransform): MapConversion {
-  const { eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate } = draft;
-  return { ...base, eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate };
 }
 
 /** Keep T + A·pivot constant under a new MapConversion axis. Use the same

@@ -27,7 +27,8 @@ import {
 } from '@/lib/geo/custom-basemap';
 import { DEFAULT_GROUND_OPACITY, MIN_GROUND_OPACITY, MAX_GROUND_OPACITY } from '@/lib/geo/ground-xray';
 
-import type { PlacementRotationPivot, PlacementTransform } from '@/lib/geo/placement-rotation';
+import type { PlacementTransform } from '@/lib/geo/placement-draft';
+import type { PlacementRotationPivot } from '@/lib/geo/placement-rotation';
 
 export type CesiumDataSource = 'google-photorealistic' | 'osm-buildings' | 'osm-map' | 'custom' | 'custom-3dtiles';
 

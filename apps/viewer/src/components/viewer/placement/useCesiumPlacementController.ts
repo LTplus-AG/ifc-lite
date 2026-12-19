@@ -25,7 +25,8 @@ import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { useViewerStore, type CesiumPlacementDraft } from '@/store';
 import { canMutate } from '@/store/mutation-permission';
 import type { Vec3 } from '@ifc-lite/geometry';
-import { placementDraftConversion, placementPivotWorld, rotatePlacementAboutPivot } from '@/lib/geo/placement-rotation';
+import { placementDraftConversion } from '@/lib/geo/placement-draft';
+import { placementPivotWorld, rotatePlacementAboutPivot } from '@/lib/geo/placement-rotation';
 import { axisAngleDegrees, normalizeDegrees, round2 } from './cesium-placement-math';
 
 export interface CesiumPlacementControllerProps {

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 
-import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
@@ -274,7 +274,7 @@ export function CesiumPlacementGizmo({
         )}
       </svg>
       {rotationTip && (
-        <Button variant="ghost" size="icon"
+        <PlainButton
           type="button"
           aria-label={t('cesiumGeo.placement.dragRotationAriaLabel')}
           title={t('cesiumGeo.placement.dragRotationAriaLabel')}
@@ -325,7 +325,7 @@ export function CesiumPlacementGizmo({
         </g>
       </svg>
 
-      <Button variant="ghost" size="icon"
+      <PlainButton
         type="button"
         aria-label={t('cesiumGeo.placement.dragPlaneAriaLabel')}
         className="absolute z-21 cursor-grab rounded-none bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"
@@ -335,7 +335,7 @@ export function CesiumPlacementGizmo({
         }}
         onPointerDown={handlePlanePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
       />
-      <Button variant="ghost" size="icon"
+      <PlainButton
         type="button"
         aria-label={t('cesiumGeo.placement.dragHeightAriaLabel')}
         className="absolute z-22 cursor-grab rounded-full bg-transparent p-0 hover:bg-transparent active:cursor-grabbing"

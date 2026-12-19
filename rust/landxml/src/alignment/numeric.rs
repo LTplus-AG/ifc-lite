@@ -10,7 +10,7 @@ mod station;
 
 use super::{LandXmlAlignment, LandXmlAlignmentSegment, LandXmlStationEquation};
 use crate::LandXmlSourceId;
-use geometry::{evaluate_segment, segment_endpoints, validate_segment};
+use geometry::{distance_between, evaluate_segment, segment_endpoints, validate_segment};
 pub use render::LandXmlAlignmentRenderSpan;
 
 pub(super) const EPSILON: f64 = 1e-9;
@@ -74,7 +74,7 @@ fn validate_numeric_alignment(alignment: &LandXmlAlignment) -> Result<()> {
         let length = validate_segment(segment)?;
         let (start, finish) = segment_endpoints(segment)?;
         if let Some(previous) = previous_end {
-            if planar_distance(previous, start)
+            if distance_between(previous, start)
                 > crate::numeric::declared_length_tolerance(total.max(length))
             {
                 return Err(diagnostic(
@@ -130,17 +130,20 @@ fn station_mapping(
     let mut displayed = sta_start;
     let mut direction = 1.0;
     for (index, equation) in equations.iter().enumerate() {
-        if !equation.sta_internal.is_finite()
-            || (index == 0 && equation.sta_internal < previous_internal - EPSILON)
-            || (index > 0 && equation.sta_internal <= previous_internal + EPSILON)
-        {
+        if !equation.sta_internal.is_finite() || out_of_order(index, equation, previous_internal) {
             return Err(diagnostic(
                 source_id,
                 "LXMLA207",
                 "station equations must be strictly increasing",
             ));
         }
-        if internal < equation.sta_internal - EPSILON {
+        // Absolute 1e-9 is below one ULP for stations >= ~1e7, so the
+        // boundary test must scale with the station magnitude. One signed
+        // delta: two separately rounded comparisons could both fail and put
+        // a point just before the boundary on the ahead axis.
+        let tolerance = station_tolerance(internal, equation.sta_internal);
+        let delta = internal - equation.sta_internal;
+        if delta < -tolerance {
             let value = displayed + direction * (internal - previous_internal);
             return Ok(LandXmlStationMapping {
                 geometric_distance: internal - sta_start,
@@ -149,7 +152,7 @@ fn station_mapping(
                 is_equation_boundary: false,
             });
         }
-        if (internal - equation.sta_internal).abs() <= EPSILON {
+        if delta <= tolerance {
             return Ok(LandXmlStationMapping {
                 geometric_distance: internal - sta_start,
                 displayed_back: equation
@@ -179,9 +182,8 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
         if !equation.sta_internal.is_finite()
             || !equation.sta_ahead.is_finite()
             || equation.sta_back.is_some_and(|value| !value.is_finite())
-            || equation.sta_internal > end + EPSILON
-            || (index == 0 && equation.sta_internal < previous - EPSILON)
-            || (index > 0 && equation.sta_internal <= previous + EPSILON)
+            || equation.sta_internal - end > station_tolerance(end, equation.sta_internal)
+            || out_of_order(index, equation, previous)
         {
             return Err(diagnostic(
                 &alignment.source_id,
@@ -195,8 +197,13 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
             direction * (equation.sta_internal - previous),
             "station equation derived station overflows",
         )?;
+        // Exactly the slack the inverse lookup grants a staBack label at this
+        // boundary (label vs. its span's display origin, candidate vs. the
+        // equation), so every accepted staBack round-trips. expected_back
+        // inherits the equation's rounding, which can dwarf the label itself.
+        let boundary = station_tolerance(equation.sta_internal, equation.sta_internal);
         if equation.sta_back.is_some_and(|back| {
-            (back - expected_back).abs() > station_tolerance(back, expected_back)
+            (back - expected_back).abs() > station_tolerance(back, displayed).max(boundary)
         }) {
             return Err(diagnostic(
                 &equation.source_id,
@@ -229,11 +236,18 @@ fn finite_add(
         Err(diagnostic(source_id, "LXMLA228", message))
     }
 }
-fn planar_distance(
-    left: crate::alignment::LandXmlPlanPoint,
-    right: crate::alignment::LandXmlPlanPoint,
-) -> f64 {
-    (right.northing - left.northing).hypot(right.easting - left.easting)
+/// Shared by validation and mapping so both agree on what "strictly
+/// increasing" means at every station magnitude.
+fn out_of_order(index: usize, equation: &LandXmlStationEquation, previous: f64) -> bool {
+    let tolerance = station_tolerance(previous, equation.sta_internal);
+    let gap = equation.sta_internal - previous;
+    if index == 0 {
+        gap < -tolerance
+    } else {
+        // Each boundary owns a +/- tolerance window; overlapping windows
+        // would put one internal station on both equations.
+        gap <= 2.0 * tolerance
+    }
 }
 fn station_tolerance(left: f64, right: f64) -> f64 {
     left.abs().max(right.abs()).mul_add(1e-12, EPSILON)

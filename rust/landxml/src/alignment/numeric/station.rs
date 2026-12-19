@@ -3,9 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{
-    diagnostic, equation_direction, evaluate_segment, station_mapping, validate_numeric_alignment,
-    validate_segment, LandXmlAlignment, LandXmlAlignmentProbe, LandXmlAlignmentSegment,
-    LandXmlStationMapping, Result, EPSILON,
+    diagnostic, equation_direction, evaluate_segment, station_mapping, station_tolerance,
+    validate_numeric_alignment, validate_segment, LandXmlAlignment, LandXmlAlignmentProbe,
+    LandXmlAlignmentSegment, LandXmlStationMapping, Result, EPSILON,
 };
 
 impl LandXmlAlignment {
@@ -45,28 +45,45 @@ impl LandXmlAlignment {
                 "station must be finite",
             ));
         }
-        let mut boundaries = vec![self.sta_start];
-        boundaries.extend(
-            self.station_equations
-                .iter()
-                .map(|equation| equation.sta_internal),
-        );
-        boundaries.push(self.sta_start + self.length);
+        let end = self.sta_start + self.length;
         let mut out: Vec<f64> = Vec::new();
-        let mut direction = 1.0;
-        for (index, window) in boundaries.windows(2).enumerate() {
-            let display_start = if index == 0 {
-                self.sta_start
-            } else {
-                self.station_equations[index - 1].sta_ahead
-            };
-            let candidate = window[0] + (station - display_start) / direction;
-            if candidate >= window[0] - EPSILON && candidate <= window[1] + EPSILON {
+        // Whether the previous span's hit sits on its upper equation boundary.
+        let mut previous_at_boundary = false;
+        let (mut lower, mut display_start, mut direction) = (self.sta_start, self.sta_start, 1.0);
+        // One internal-station span per equation plus the trailing span.
+        let uppers = self.station_equations.iter().map(Some).chain([None]);
+        for equation in uppers {
+            let upper = equation.map_or(end, |equation| equation.sta_internal);
+            let candidate = lower + (station - display_start) / direction;
+            let at_shared_boundary = std::mem::take(&mut previous_at_boundary);
+            // Station arithmetic carries ULP-scale error (1.5e-8 at 1e8), so
+            // an absolute 1e-9 opens false gaps. Each endpoint test scales
+            // only with what rounds into it (the label inputs, the candidate
+            // and that endpoint): scaling by the whole span would let a far
+            // endpoint (1e9) widen the test at a near one (10).
+            let label = station_tolerance(station, display_start);
+            let below = label.max(station_tolerance(candidate, lower));
+            let above = label.max(station_tolerance(candidate, upper));
+            // `station - display_start` can overflow; an infinite candidate
+            // would also make both tolerances infinite and pass both tests.
+            if candidate.is_finite() && candidate - lower >= -below && candidate - upper <= above {
+                // The label tolerance can exceed the internal span's, so keep
+                // the hit inside its own span: a label just short of staAhead
+                // is the boundary, not a point before it. `max`/`min`, not
+                // `clamp`: upper may sit below lower by the tolerance. The
+                // trailing span's end is a synthetic sum; `clamp(0, length)`
+                // below bounds it exactly instead.
+                let candidate = match equation {
+                    Some(_) => candidate.max(lower).min(upper),
+                    None => candidate.max(lower),
+                };
                 let distance = (candidate - self.sta_start).clamp(0.0, self.length);
-                if out
-                    .last()
-                    .is_none_or(|previous| (distance - *previous).abs() > EPSILON)
-                {
+                // Dedupe in internal-station space: two hits are one point
+                // only when the previous span's hit and this one both sit,
+                // within their own error, on the equation they share. Hits
+                // merely close in distance (or far from staStart) stay apart.
+                previous_at_boundary = equation.is_some() && upper - candidate <= above;
+                if !(at_shared_boundary && candidate - lower <= below) {
                     out.push(distance);
                     if max_matches.is_some_and(|maximum| out.len() > maximum) {
                         return Err(diagnostic(
@@ -77,7 +94,9 @@ impl LandXmlAlignment {
                     }
                 }
             }
-            if let Some(equation) = self.station_equations.get(index) {
+            if let Some(equation) = equation {
+                lower = equation.sta_internal;
+                display_start = equation.sta_ahead;
                 direction = equation_direction(equation);
             }
         }

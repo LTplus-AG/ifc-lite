@@ -5,7 +5,7 @@ use super::bspline_budget::{MAX_BSPLINE_DEGREE, MAX_BSPLINE_SURFACE_SAMPLE_WORK}
 use super::bspline_parse::{check_weights_match, parse_control_points, parse_knot_vectors};
 use super::bspline_span::SpanSurface;
 use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder};
 #[derive(Debug, Clone)]
 pub(crate) struct BSplinePlan {
     u_degree: usize,
@@ -136,15 +136,17 @@ pub(crate) fn lower_bspline(
     quality: TessellationQuality,
     rtc: (f64, f64, f64),
 ) -> Result<BSplinePlan> {
-    // Get degrees
-    let u_degree = bspline
-        .attr(slot::IfcBSplineSurface::U_DEGREE)
-        .and_then(|v| v.as_float())
-        .unwrap_or(3.0) as usize;
-    let v_degree = bspline
-        .attr(slot::IfcBSplineSurface::V_DEGREE)
-        .and_then(|v| v.as_float())
-        .unwrap_or(1.0) as usize;
+    // A degree is a non-negative integer. A missing one was read as 3 (U) or
+    // 1 (V), a negative one as 0 and a fractional one truncated, each drawing
+    // a surface the file does not describe (#14048).
+    let degree = |value: Option<&AttributeValue>, axis: &str| {
+        value
+            .and_then(AttributeValue::as_int)
+            .and_then(|degree| usize::try_from(degree).ok())
+            .ok_or_else(|| Error::geometry(format!("BSplineSurface {axis}Degree is not a non-negative integer")))
+    };
+    let u_degree = degree(bspline.attr(slot::IfcBSplineSurface::U_DEGREE), "U")?;
+    let v_degree = degree(bspline.attr(slot::IfcBSplineSurface::V_DEGREE), "V")?;
 
     // Reject a file-supplied degree far past any practical NURBS (#4901): the
     // Cox-de Boor evaluation is now memoized (`bspline_basis_table`), but a

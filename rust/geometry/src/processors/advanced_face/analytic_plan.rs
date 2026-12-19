@@ -57,8 +57,8 @@ impl CylinderPlan {
             height_segments,
             rtc,
         } = self;
-        let mut positions = Vec::new();
-        let mut indices = Vec::new();
+        let mut positions = Vec::with_capacity((height_segments + 1) * (angle_segments + 1) * 3);
+        let mut indices = Vec::with_capacity(height_segments * angle_segments * 6);
 
         // Generate cylinder patch vertices
         for h in 0..=height_segments {

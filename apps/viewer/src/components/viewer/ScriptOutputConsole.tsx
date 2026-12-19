@@ -12,6 +12,7 @@ import { memo, useMemo } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
@@ -50,8 +51,9 @@ export function ScriptOutputConsole({
   return (
     <div className="shrink-0 border-t" {...tourAnchor(TOUR_ANCHORS.scriptOutput)}>
       {/* Output header */}
-      <button
-        className="flex items-center gap-1.5 px-2 py-1 w-full hover:bg-muted/50 transition-colors text-left"
+      <PlainButton row
+        className="flex items-center gap-1.5 px-2 py-1 hover:bg-muted/50"
+        aria-expanded={!collapsed}
         onClick={onToggleCollapsed}
       >
         <ChevronDown
@@ -63,7 +65,7 @@ export function ScriptOutputConsole({
         {lastResult && lastResult.logs.length > 0 && (
           <span className="text-xs text-muted-foreground">({lastResult.logs.length})</span>
         )}
-      </button>
+      </PlainButton>
 
       {!collapsed && (
         <ScrollArea className="h-35">

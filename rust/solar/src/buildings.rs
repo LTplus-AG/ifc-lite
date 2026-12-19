@@ -304,6 +304,18 @@ fn inside_radius(polygon: &Polygon, radius: f64) -> bool {
 }
 
 pub fn buildings(input: &Value) -> Result<Value, String> {
+    solve(input, true)
+}
+
+/// Refuse surroundings that `buildings` cannot build, on the same path but
+/// without drawing. Its limit on drawn triangles is left out, and the comparisons
+/// with IFC roofs count only if the caller has the `footprints`. A saved study has
+/// none, so `buildings` can still refuse it with a message for a larger model.
+pub fn check(input: &Value) -> Result<Value, String> {
+    solve(input, false).map(|_| Value::Null)
+}
+
+fn solve(input: &Value, draw: bool) -> Result<Value, String> {
     let mut input = Input::deserialize(input).map_err(|e| format!("Invalid building input: {e}"))?;
     input.validate()?;
     let mut remaining = MAX_COMPARISONS;
@@ -345,7 +357,7 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
                 continue;
             }
             duplicate = false;
-            if !building.excluded && !polygon.excluded && !polygon.outline {
+            if draw && !building.excluded && !polygon.excluded && !polygon.outline {
                 roof.append(
                     &input,
                     polygon,

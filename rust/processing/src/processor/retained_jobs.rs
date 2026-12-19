@@ -2,7 +2,7 @@
 //! Retained candidates from the exact full-pass scheduler; no second classifier.
 use super::super::{scan, ProcessingRequest};
 use crate::prepass::Span;
-use ifc_lite_core::{IfcType, SourceBundle};
+use ifc_lite_core::{EntityDecoder, IfcType, SourceBundle};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Exact full-pass order, including one candidate per orphan type product.
@@ -41,9 +41,22 @@ struct CanonicalScan {
     styled_items: Vec<Span>,
 }
 
+/// Whether the record at `start` is the one `id` resolves to. A reused express
+/// id resolves to its last record in the bundle's index, as in every reader
+/// downstream, so an earlier record must not supply a candidate's type or maps.
+fn is_indexed_record(decoder: &mut EntityDecoder<'_>, bytes: &[u8], id: u32, start: usize) -> bool {
+    let at = bytes.get(start..).map(<[u8]>::as_ptr);
+    decoder.get_raw_bytes(id).map(<[u8]>::as_ptr) == at
+}
+
 fn canonical_scan(source: &std::sync::Arc<SourceBundle>) -> CanonicalScan {
-    let mut decoder = source.decoder();
-    let (scanned, _) = scan::scan_entities(
+    // Strict reals, like the exact pass's scan decoder (`resolve::scan_phase`):
+    // a type map item holding an unrepresentable REAL is a refusal there, so
+    // the type stays a candidate whose refusal is reported, rather than being
+    // read losslessly as a meshless curve and dropped unseen (#14048). The
+    // bundle reported this file's scan diagnostics when it was built.
+    let mut decoder = source.decoder().with_strict_reals();
+    let (scanned, _, _) = scan::scan_entities_unreported(
         source.bytes(),
         &ProcessingRequest::full_pass(),
         &mut decoder,
@@ -54,6 +67,9 @@ fn canonical_scan(source: &std::sync::Arc<SourceBundle>) -> CanonicalScan {
     let mut maps: FxHashMap<u32, Vec<(u32, u8)>> = FxHashMap::default();
     let mut seen = FxHashSet::default();
     for job in scanned.entity_jobs {
+        if !is_indexed_record(&mut decoder, source.bytes(), job.id, job.start) {
+            continue;
+        }
         let candidate = if let Some(map) = job.representation_map_id {
             maps.entry(job.id).or_default().push((map, 1));
             true

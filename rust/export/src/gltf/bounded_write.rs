@@ -59,7 +59,7 @@ pub(super) struct StreamedWrite {
 /// JSON, the per-mesh write plan (`metas`, each carrying its byte offsets), the
 /// three run lengths, and the projected sizes — WITHOUT the vertex bytes (those
 /// re-stream on pass 2). Holding this between passes is what lets the caller
-/// fail fast on an empty or oversize model before any output is allocated.
+/// fail fast on an empty, oversize or non-finite model before any output is allocated.
 pub(super) struct BoundedGlbPlan {
     pub(super) metas: Vec<StreamedMeshMeta>,
     pub(super) json: Vec<u8>,
@@ -73,6 +73,9 @@ pub(super) struct BoundedGlbPlan {
     /// an oversize model does not truncate on wasm32 (32-bit `usize`).
     pub(super) total: u64,
     pub(super) stats: GltfStats,
+    /// The part of the document that is not finite (see `schema::non_finite_part`),
+    /// which the caller refuses after pass 1 (#14048).
+    pub(super) non_finite: Option<&'static str>,
     /// Pass 1's shapes by content key, when they fit the single-pass budget.
     /// `None` means pass 2 meshes the model again.
     pub(super) retained: Option<FxHashMap<u128, RetainedMesh>>,
@@ -203,7 +206,7 @@ pub(super) fn write_bounded_glb(
     // Re-stream with the same (optionally shared) index so pass 2 never re-scans
     // for its entity index either (#1516).
     let stream_request = || streamed_request(opts, &index);
-    let BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained } = plan;
+    let BoundedGlbPlan { metas, json, pos_len, norm_len, bin_total, total, stats, retained, .. } = plan;
 
     // Safe to narrow to usize here: the caller validated `total`/`bin_total` fit
     // the 4 GiB glTF limit, so every value below is < u32::MAX on any target.

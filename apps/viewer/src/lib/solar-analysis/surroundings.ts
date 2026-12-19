@@ -59,6 +59,11 @@ export function normaliseOsm(text:string) {
   const elements = [];
   for (const el of data.elements) {
     if (!building(el)) continue;
+    if (![el, ...(el.members?.map(m => ({ type: m.type, id: m.ref })) ?? [])].every(item =>
+      typeof item.type === 'string' && Number.isSafeInteger(item.id) && item.id >= 0) ||
+      !Object.values(el.tags ?? {}).every(value => typeof value === 'string')) {
+      throw new Error('OSM building has an invalid identity or tag');
+    }
     if (el.type === 'way') elements.push({...el,geometry:geometry(el)});
     if (el.type === 'relation') {
       const members = el.members?.flatMap(rings).map(m=>{

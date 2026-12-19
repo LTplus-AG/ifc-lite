@@ -33,6 +33,9 @@ interface UseHierarchyActionsParams {
   groupingMode: HierarchyMode;
   selectionRows: Record<SelectionSection, MultiSelectItem[][]>;
   getNodeElements: (node: TreeNode) => number[];
+  /** From `useEffectiveHidden`: the hidden set the rows are drawn from, and its Show. */
+  hiddenIds: ReadonlySet<number>;
+  showIds: (ids: readonly number[]) => void;
   toggleExpand: (nodeId: string) => void;
   markFromTreeClick: () => void;
   addModel: Parameters<typeof syncSourceModel>[0]['addModel'];
@@ -45,6 +48,8 @@ export function useHierarchyActions({
   groupingMode,
   selectionRows,
   getNodeElements,
+  hiddenIds,
+  showIds,
   toggleExpand,
   markFromTreeClick,
   addModel,
@@ -63,9 +68,7 @@ export function useHierarchyActions({
   const setSearchFilterAutoRunPending = useViewerStore((s) => s.setSearchFilterAutoRunPending);
   const setHierarchyBasketSelection = useViewerStore((s) => s.setHierarchyBasketSelection);
   const sourceTags = useViewerStore((s) => s.sourceTags);
-  const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
   const hideEntities = useViewerStore((s) => s.hideEntities);
-  const showEntities = useViewerStore((s) => s.showEntities);
   const clearSelection = useViewerStore((s) => s.clearSelection);
 
   const [syncingSourceModelIds, setSyncingSourceModelIds] = useState<Set<string>>(new Set());
@@ -75,7 +78,7 @@ export function useHierarchyActions({
   // Toggle visibility for a node
   const handleVisibilityToggle = useCallback((node: TreeNode) => {
     const elements = getNodeElements(node);
-    const { visibilityAction } = hierarchyNodeVisibility(node, elements, hiddenEntities, planModels);
+    const { visibilityAction } = hierarchyNodeVisibility(node, elements, hiddenIds, planModels);
     const targets = planModels ? hierarchyToggleTargets(node, elements, visibilityAction, planModels) : [...elements];
     if (targets.length === 0) return;
 
@@ -88,10 +91,10 @@ export function useHierarchyActions({
         clearSelection();
       }
     } else {
-      showEntities(targets);
+      showIds(targets);
     }
     if (planModels) recordHierarchyOwnState(node, visibilityAction, planModels);
-  }, [getNodeElements, hiddenEntities, hideEntities, showEntities, clearSelection, planModels]);
+  }, [getNodeElements, hiddenIds, showIds, hideEntities, clearSelection, planModels]);
 
   // Handle model visibility toggle
   const handleModelVisibilityToggle = useCallback((modelId: string, e: MouseEvent) => {

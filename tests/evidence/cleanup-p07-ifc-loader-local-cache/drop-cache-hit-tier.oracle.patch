@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/localCacheLoad.ts b/apps/viewer/src/hooks/ingest/localCacheLoad.ts
+--- a/apps/viewer/src/hooks/ingest/localCacheLoad.ts
++++ b/apps/viewer/src/hooks/ingest/localCacheLoad.ts
+@@ -132,7 +132,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
+           const cacheTotalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier });
+           console.log(`[useIfc] TOTAL LOAD TIME (from cache): ${cacheTotalMs.toFixed(0)}ms`);
+           // Geometry attribution (#2388): diagnostics stay undefined on cache hits (no streaming complete event).
+-          captureModelLoaded({ format, file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: target.kind, load_path: 'cache', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden(), ...buildModelLoadedGeometryProps({ diagnostics: undefined, tessellationTier: undefined, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetry: isResourceRetryLoad }) }, snapshotFromGeometry(fileSizeMB, servedGeometry), trace);
++          captureModelLoaded({ format, file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: target.kind, load_path: 'cache', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden(), ...buildModelLoadedGeometryProps({ diagnostics: undefined, tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetry: isResourceRetryLoad }) }, snapshotFromGeometry(fileSizeMB, servedGeometry), trace);
+           // Steady-state draw-call/GPU telemetry — same reporter as the
+           // fresh path so warm (cache) loads are comparable (issue #1682).
+           void reportRenderStats({

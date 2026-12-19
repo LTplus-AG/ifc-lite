@@ -150,7 +150,7 @@ impl<'a> Capture<'a> {
                 self.phase = Phase::Decode;
             }
             OpeningReply::Decoded(reply) => match source_option(reply)? {
-                Some(opening) if opening.ifc_type == IfcType::IfcOpeningElement => {
+                Some(opening) if opening.ifc_type.is_subtype_of(IfcType::IfcOpeningElement) => {
                     self.current = Some(opening);
                     self.next = Some(OpeningPoll::Source(OpeningSource::RectBoxes));
                 }

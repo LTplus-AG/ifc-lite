@@ -9,6 +9,7 @@ import { emptyFilterGroup } from '@ifc-lite/rules';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
+import { ColorInput } from '@/components/ui/color-input';
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
@@ -90,12 +91,10 @@ export function LensRuleEditor({
         >
           <GripVertical aria-hidden />
         </IconButton>
-        <Input
-          type="color"
+        <ColorInput
           value={rule.color}
           onChange={(event) => onChange({ color: event.target.value })}
-          aria-label={t('lensPanel.ruleEditor.colorAriaLabel')}
-          className="w-6 h-6 cursor-pointer border-0 p-0 bg-transparent shrink-0 rounded shadow-none"
+          aria-label={t('lensPanel.ruleEditor.colorAriaLabel')} className="size-6 border-0"
         />
         <Input
           type="text"

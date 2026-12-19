@@ -44,7 +44,11 @@ export function collectGeometryReadyModelIds(
   return ready;
 }
 
-/** Global IDs of curve-only annotations rendered outside the mesh pipeline. */
+/** The classes the symbolic overlay draws with no mesh of their own. An IfcGrid
+ *  is drawn through its axes (#14108). */
+const OVERLAY_DRAWN_CLASSES = ['IfcAnnotation', 'IfcGrid'] as const;
+
+/** Global IDs of annotations and grids, which render outside the mesh pipeline. */
 export function collectAnnotationEntityIds(
   models: Map<string, FederatedModel>,
   legacyStore: IfcDataStore | null | undefined,
@@ -52,8 +56,8 @@ export function collectAnnotationEntityIds(
   const ids = new Set<number>();
   const addFrom = (store: IfcDataStore | null | undefined, toGlobal: (localId: number) => number) => {
     if (typeof store?.getEntitiesByType !== 'function' || isAsyncHydratingDataStore(store)) return;
-    for (const entity of store.getEntitiesByType('IfcAnnotation')) {
-      ids.add(toGlobal(entity.expressId));
+    for (const typeName of OVERLAY_DRAWN_CLASSES) {
+      for (const entity of store.getEntitiesByType(typeName)) ids.add(toGlobal(entity.expressId));
     }
   };
   if (models.size > 0) {

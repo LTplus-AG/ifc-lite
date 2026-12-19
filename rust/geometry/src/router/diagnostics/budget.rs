@@ -41,13 +41,15 @@ pub const BUDGET_REFUSAL_DETAILS_LIMIT: usize = 16;
 #[derive(Default)]
 pub(super) struct BudgetRefusalLog {
     entries: Vec<BudgetRefusal>,
-    seen: rustc_hash::FxHashSet<(Option<u32>, u32, String, u32, u64)>,
+    /// Budget names are static, so the dedup key never allocates: one String
+    /// per retained detail only, and none for a repeated refusal.
+    seen: rustc_hash::FxHashSet<(Option<u32>, u32, &'static str, u32, u64)>,
 }
 
 impl GeometryRouter {
     #[cold]
     #[inline(never)]
-    pub(crate) fn record_budget_refusal(&self, source_id: u32, budget: &str, limit: u32,
+    pub(crate) fn record_budget_refusal(&self, source_id: u32, budget: &'static str, limit: u32,
         reached: u64, product: Option<&DecodedEntity>) {
         let product = product.map(BudgetProductIdentity::from_product);
         self.record_budget_refusal_identity(source_id, budget, limit, reached, product.as_ref());
@@ -55,11 +57,11 @@ impl GeometryRouter {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn record_budget_refusal_identity(&self, source_id: u32, budget: &str, limit: u32,
+    pub(crate) fn record_budget_refusal_identity(&self, source_id: u32, budget: &'static str, limit: u32,
         reached: u64, product: Option<&BudgetProductIdentity>) {
         let mut state = self.unsupported.borrow_mut();
         let log = state.budget_refusals.get_or_insert_with(Box::default);
-        if !log.seen.insert((product.map(|p| p.id), source_id, budget.into(), limit, reached)) {
+        if !log.seen.insert((product.map(|p| p.id), source_id, budget, limit, reached)) {
             return;
         }
         if log.entries.len() < BUDGET_REFUSAL_DETAILS_LIMIT {

@@ -243,7 +243,7 @@ checksum = "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
 
 [[package]]
 name = "ifc-lite-core"
-version = "33.0.0"
+version = "35.1.0"
 dependencies = [
  "bytemuck",
  "fast-float2",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geometry"
-version = "33.0.0"
+version = "35.1.0"
 dependencies = [
  "bnum",
  "earcutr",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-ifcx-kernel"
-version = "33.0.0"
+version = "35.1.0"
 dependencies = [
  "ifc-lite-geometry",
  "ifcx-param",
@@ -287,8 +287,8 @@ dependencies = [
 
 [[package]]
 name = "ifcx-param"
-version = "0.3.0"
-source = "git+https://github.com/LTplus-AG/ifcx-param.git?rev=ecbb2f3b5c5f7cbc4f889dd7ea3382d9ffa5c822#ecbb2f3b5c5f7cbc4f889dd7ea3382d9ffa5c822"
+version = "0.4.0"
+source = "git+https://github.com/LTplus-AG/ifcx-param.git?rev=a94091449f9cfb85685dbed197abbd5d1d731eb2#a94091449f9cfb85685dbed197abbd5d1d731eb2"
 dependencies = [
  "unicode-normalization",
 ]

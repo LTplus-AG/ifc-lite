@@ -6,6 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const wasmMocks = vi.hoisted(() => {
   const parseGridLinesInFrame = vi.fn((_content: string, _frame: unknown) => new Float32Array([1, 2, 3, 4, 5, 6]));
+  const alignmentLines = new Float32Array([7, 8, 9, 10, 11, 12]);
+  const parseAlignmentLinesInFrame = vi.fn((_content: string, _frame: unknown) => alignmentLines);
+  const symbols = { polylineCount: 1 };
+  const parseSymbolicRepresentationsInFrame = vi.fn((_content: string, _frame: unknown) => symbols);
   const exportObj = vi.fn(
     (_buffer: Uint8Array, _includeNormals: boolean, _hidden: Uint32Array, _isolated: Uint32Array | undefined) =>
       new Uint8Array([79, 66, 74]),
@@ -25,6 +29,18 @@ const wasmMocks = vi.hoisted(() => {
     parseGridLinesInFrame(content: string, frame: unknown) {
       return parseGridLinesInFrame(content, frame);
     }
+    parseAlignmentLines(_content: string) {
+      return new Float32Array();
+    }
+    parseAlignmentLinesInFrame(content: string, frame: unknown) {
+      return parseAlignmentLinesInFrame(content, frame);
+    }
+    parseSymbolicRepresentations(_content: string) {
+      return null;
+    }
+    parseSymbolicRepresentationsInFrame(content: string, frame: unknown) {
+      return parseSymbolicRepresentationsInFrame(content, frame);
+    }
     exportObj(buffer: Uint8Array, includeNormals: boolean, hidden: Uint32Array, isolated: Uint32Array | undefined) {
       return exportObj(buffer, includeNormals, hidden, isolated);
     }
@@ -37,6 +53,10 @@ const wasmMocks = vi.hoisted(() => {
   return {
     init: vi.fn(async () => undefined),
     parseGridLinesInFrame,
+    alignmentLines,
+    parseAlignmentLinesInFrame,
+    symbols,
+    parseSymbolicRepresentationsInFrame,
     exportObj,
     doorTopology,
     MockIfcAPI,
@@ -55,6 +75,8 @@ describe('GeometryProcessor streaming and query/export facade', () => {
   beforeEach(() => {
     wasmMocks.init.mockClear();
     wasmMocks.parseGridLinesInFrame.mockClear();
+    wasmMocks.parseAlignmentLinesInFrame.mockClear();
+    wasmMocks.parseSymbolicRepresentationsInFrame.mockClear();
     wasmMocks.exportObj.mockClear();
     wasmMocks.doorTopology.mockClear();
   });
@@ -86,6 +108,12 @@ describe('GeometryProcessor streaming and query/export facade', () => {
     const grid = processor.parseGridLines(bytes, frame);
     expect(grid).toEqual(new Float32Array([1, 2, 3, 4, 5, 6]));
     expect(wasmMocks.parseGridLinesInFrame).toHaveBeenCalledWith('ISO-10303-21;', frame);
+
+    expect(processor.parseAlignmentLines(bytes, frame)).toBe(wasmMocks.alignmentLines);
+    expect(wasmMocks.parseAlignmentLinesInFrame).toHaveBeenCalledWith('ISO-10303-21;', frame);
+
+    expect(processor.parseSymbolicRepresentations(bytes, frame)).toBe(wasmMocks.symbols);
+    expect(wasmMocks.parseSymbolicRepresentationsInFrame).toHaveBeenCalledWith('ISO-10303-21;', frame);
 
     const hidden = new Uint32Array([7]);
     const isolated = new Uint32Array();

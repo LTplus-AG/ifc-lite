@@ -55,29 +55,37 @@ function parsePoint(value: unknown): BCFPoint | null {
   return { x: value.x, y: value.y, z: value.z };
 }
 
-function parsePerspectiveCamera(value: unknown): BCFPerspectiveCamera | null {
-  if (!isPlainRecord(value) || !isPositiveNum(value.fieldOfView) || value.fieldOfView >= 180) return null;
+/** Vectors and optional aspect ratio shared by both BCF camera kinds. */
+function parseCameraFrame(value: Record<string, unknown>): {
+  cameraViewPoint: BCFPoint; cameraDirection: BCFPoint; cameraUpVector: BCFPoint; aspectRatio: number | undefined;
+} | null {
   if (value.aspectRatio !== undefined && !isPositiveNum(value.aspectRatio)) return null;
   const cameraViewPoint = parsePoint(value.cameraViewPoint);
   const cameraDirection = parsePoint(value.cameraDirection);
   const cameraUpVector = parsePoint(value.cameraUpVector);
   if (!cameraViewPoint || !cameraDirection || !cameraUpVector) return null;
+  return { cameraViewPoint, cameraDirection, cameraUpVector, aspectRatio: value.aspectRatio };
+}
+
+function parsePerspectiveCamera(value: unknown): BCFPerspectiveCamera | null {
+  if (!isPlainRecord(value) || !isPositiveNum(value.fieldOfView) || value.fieldOfView >= 180) return null;
+  const frame = parseCameraFrame(value);
+  if (!frame) return null;
+  const { cameraViewPoint, cameraDirection, cameraUpVector, aspectRatio } = frame;
   return {
     cameraViewPoint, cameraDirection, cameraUpVector, fieldOfView: value.fieldOfView,
-    ...(value.aspectRatio !== undefined ? { aspectRatio: value.aspectRatio } : {}),
+    ...(aspectRatio !== undefined ? { aspectRatio } : {}),
   };
 }
 
 function parseOrthogonalCamera(value: unknown): BCFOrthogonalCamera | null {
   if (!isPlainRecord(value) || !isPositiveNum(value.viewToWorldScale)) return null;
-  if (value.aspectRatio !== undefined && !isPositiveNum(value.aspectRatio)) return null;
-  const cameraViewPoint = parsePoint(value.cameraViewPoint);
-  const cameraDirection = parsePoint(value.cameraDirection);
-  const cameraUpVector = parsePoint(value.cameraUpVector);
-  if (!cameraViewPoint || !cameraDirection || !cameraUpVector) return null;
+  const frame = parseCameraFrame(value);
+  if (!frame) return null;
+  const { cameraViewPoint, cameraDirection, cameraUpVector, aspectRatio } = frame;
   return {
     cameraViewPoint, cameraDirection, cameraUpVector, viewToWorldScale: value.viewToWorldScale,
-    ...(value.aspectRatio !== undefined ? { aspectRatio: value.aspectRatio } : {}),
+    ...(aspectRatio !== undefined ? { aspectRatio } : {}),
   };
 }
 

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/scene-instanced-lifecycle.ts",
+  "mutation": "tests/evidence/scene-instanced-lifecycle/shrink-shared-id-bounds-on-model-remove.oracle.patch",
+  "test": "packages/renderer/src/scene-instanced-lifecycle.test.ts",
+  "why": "Instanced lifecycle extraction preserves origin/main behavior; surgical mutation omits recomputing shared entity bounds on model removal so the witness test observes the regression."
+}

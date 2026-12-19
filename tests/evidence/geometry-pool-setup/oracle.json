@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/geometry/src/pool-setup.ts",
+  "mutation": "tests/evidence/geometry-pool-setup/transfer.oracle.patch",
+  "test": "packages/geometry/src/geometry-parallel-style-finishes.test.ts",
+  "why": "Reusing a transferred finish buffer across workers detaches the next worker’s style input (#13378)."
+}

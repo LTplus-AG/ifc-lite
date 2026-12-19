@@ -15,6 +15,7 @@ import {
   ContextMenuItem, ContextMenuSeparator, ContextMenuSub,
   ContextMenuSubContent, ContextMenuSubTrigger,
 } from '@/components/ui/context-menu';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
 import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { evaluateWhen, parseWhen, type CommandContribution, type ResolvedContextMenuContribution } from '@ifc-lite/extensions';
@@ -51,22 +52,21 @@ function MenuItem({ icon: Icon, label, onClick, disabled, shortcut, primaryShort
     : 'focus:bg-muted';
   return (
     <ContextMenuItem asChild disabled={disabled} className={focusClass}>
-      <button
-        type="button"
+      <PlainButton row
         data-command-id={commandId}
         data-extension-command-id={extensionCommandId}
         aria-label={label}
         aria-describedby={disabled && title ? descriptionId : undefined}
         title={title}
         disabled={disabled}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none"
+        className="flex items-center gap-2 px-3 py-1.5 text-sm outline-none"
         onClick={onClick}
       >
         <Icon className={iconClass} />
         <span className="min-w-0 flex-1">{label}</span>
         {shortcut && <span className="shrink-0 font-mono text-2xs text-muted-foreground">{primaryShortcut ? primaryShortcutLabel(shortcut) : shortcutLabel(shortcut)}</span>}
         {disabled && title && <span id={descriptionId} className="sr-only">{title}</span>}
-      </button>
+      </PlainButton>
     </ContextMenuItem>
   );
 }

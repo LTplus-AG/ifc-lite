@@ -99,6 +99,8 @@ test('#13853 share tagged outer geometry and exclude negative building tags', ()
     {...outer,id:4,tags:{building:'no','building:part':'yes'}}];
   const data = JSON.parse(normaliseOsm(JSON.stringify({elements})));
   assert.deepEqual(data.elements.map((e:{id:number})=>e.id),[2,1,4]);
+  // #14190: saved studies are accepted only in this form, so importing it again must not change it.
+  assert.equal(normaliseOsm(JSON.stringify(data)),JSON.stringify(data));
   assert.deepEqual(data.elements[0].members,[{type:'way',ref:1,role:'outer'}]);
   assert.deepEqual(data.elements[1].geometry,geometry);
 });
@@ -113,6 +115,7 @@ test('#13853 preserve a nested courtyard and reject missing ring references', ()
   ]};
   const data = JSON.parse(normaliseOsm(JSON.stringify({elements:[parent,child]})));
   assert.deepEqual(data.elements[0].members[1], {type:'way',ref:4,role:'inner',geometry:square(1)});
+  assert.equal(normaliseOsm(JSON.stringify(data)),JSON.stringify(data));
   assert.throws(() => normaliseOsm(JSON.stringify({elements:[parent]})), /nested OSM/);
 });
 

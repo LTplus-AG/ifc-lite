@@ -148,8 +148,9 @@ type _PayloadForKind<K extends NodeKind> = K extends 'geometry-mesh'
 
 export type PayloadForKind<K extends NodeKind> = _PayloadForKind<K>;
 
-/** Discriminated union a {@link NodeResolver} returns — lets `verifyCertificate`
- *  recompute a hash without the caller needing separate lookup calls per kind. */
+/** Discriminated union a `NodeResolver` (certificate.ts) returns — lets
+ *  `verifyCertificate` recompute a hash without the caller needing separate
+ *  lookup calls per kind. */
 export type ResolvedNode =
   | { kind: 'geometry-mesh'; payload: GeometryMeshPayload }
   | { kind: 'property-set'; payload: PropertySetPayload }
@@ -326,7 +327,8 @@ export async function computeNodeHash<K extends NodeKind>(
 }
 
 /** Recompute the hash of a {@link ResolvedNode} — the shape a
- *  {@link NodeResolver} returns — dispatching to {@link computeNodeHash}. */
+ *  `NodeResolver` (certificate.ts) returns — dispatching to
+ *  {@link computeNodeHash}. */
 export async function hashResolvedNode(node: ResolvedNode): Promise<string> {
   switch (node.kind) {
     case 'geometry-mesh':

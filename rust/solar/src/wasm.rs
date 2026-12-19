@@ -27,6 +27,7 @@ pub fn solar_input(action: &str, input: &str) -> Result<String, String> {
     let value = parse(input)?;
     let result = match action {
         "buildings" => crate::buildings::buildings(&value),
+        "surroundings" => crate::buildings::check(&value),
         "terrain" => crate::terrain::terrain(&value),
         "weather" => crate::weather::weather(&value),
         "layout" => crate::panels::layout(&value),

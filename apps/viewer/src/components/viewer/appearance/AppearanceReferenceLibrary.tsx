@@ -11,6 +11,9 @@ import { useChanged } from '@/hooks/useChanged';
 import { Eye, EyeOff, Lock, Unlock, Trash2, Pencil, Download, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
+import { PlainButton } from '@/components/ui/plain-button';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
 import { placementFrameKey } from '@/lib/model-placement/persistence.js';
@@ -136,9 +139,9 @@ export function AppearanceReferenceLibrary({ onEdit, disabled = false, plane }: 
         const editsDisabled = blocked || reference.locked;
         return <li key={reference.id} aria-label={name} className={`rounded-md border p-2 ${selected === reference.id ? 'border-primary bg-primary/5' : 'border-border'}`}>
           <div className="flex items-center gap-1">
-            <button type="button" className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            <PlainButton className="min-w-0 flex-1 truncate rounded px-1 py-1 text-left text-xs"
               aria-label={t('appearance.referenceLibrary.selectAriaLabel', { name })} aria-pressed={selected === reference.id} title={name} disabled={blocked}
-              onClick={() => perform(() => useViewerStore.getState().selectAppearanceReference(reference.id))}>{name}</button>
+              onClick={() => perform(() => useViewerStore.getState().selectAppearanceReference(reference.id))}>{name}</PlainButton>
             <IconButton
               label={reference.visible ? t('appearance.referenceLibrary.hideAriaLabel', { name }) : t('appearance.referenceLibrary.showAriaLabel', { name })}
               tooltip={reference.visible ? t('appearance.referenceLibrary.hideDrawing') : t('appearance.referenceLibrary.showDrawing')}
@@ -183,7 +186,7 @@ export function AppearanceReferenceLibrary({ onEdit, disabled = false, plane }: 
           <ReferenceOpacity name={name} value={reference.opacity} disabled={editsDisabled || wrongFrame}
             onCommit={opacity => perform(() => useViewerStore.getState().updateAppearanceReference(reference.id, { opacity }))} />
           <AppearanceAnnotationFields referenceId={reference.id} name={name} disabled={editsDisabled || missing || wrongFrame} />
-          {wrongFrame && <p className="mt-1 text-2xs text-amber-700 dark:text-amber-400">{t('appearance.referenceLibrary.wrongFrameNotice')}</p>}
+          {wrongFrame && <p className="mt-1 text-2xs text-warn">{t('appearance.referenceLibrary.wrongFrameNotice')}</p>}
           {missing && <div className="mt-1 space-y-1">
             <p className="text-2xs text-muted-foreground">{t('appearance.referenceLibrary.missingImageNotice')}</p>
             <Button type="button" variant="outline" size="sm" className="h-7 text-2xs" disabled={blocked}
@@ -192,9 +195,9 @@ export function AppearanceReferenceLibrary({ onEdit, disabled = false, plane }: 
         </li>;
       })}
     </ul>
-    <input ref={importPicker} className="sr-only" tabIndex={-1} type="file" accept="application/json,.json" aria-label={t('appearance.referenceLibrary.importFileAriaLabel')} disabled={blocked}
+    <HiddenFileInput ref={importPicker} accept="application/json,.json" aria-label={t('appearance.referenceLibrary.importFileAriaLabel')} disabled={blocked}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file && !blocked) importFile(file); }} />
-    <input ref={relinkPicker} className="sr-only" tabIndex={-1} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" aria-label={t('appearance.referenceLibrary.relinkFileAriaLabel')} disabled={blocked}
+    <HiddenFileInput ref={relinkPicker} accept="image/png,image/jpeg,.png,.jpg,.jpeg" aria-label={t('appearance.referenceLibrary.relinkFileAriaLabel')} disabled={blocked}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file && !blocked) relinkFile(file); }} />
     {busy && <div className="flex items-center justify-between text-2xs text-muted-foreground" aria-live="polite" aria-atomic="true">
       <span>{t('appearance.referenceLibrary.openingFile')}</span><Button type="button" variant="ghost" size="sm" onClick={() => { pending.current?.abort(); pending.current = undefined; setBusy(false); }}>{t('appearance.referenceLibrary.cancelFileOperation')}</Button>
@@ -224,7 +227,7 @@ function ReferenceOpacity({ name, value, disabled, onCommit }: {
   return <div className="mt-1">
     <label className="flex items-center gap-2 text-2xs text-muted-foreground">
       <span className="flex-1">{t('appearance.referenceLibrary.opacityLabel')}</span>
-      <input type="number" min="0" max="100" step="1" className="h-7 w-16 rounded border bg-background px-2 text-xs tabular-nums"
+      <Input type="number" min="0" max="100" step="1" className="h-7 w-16 rounded bg-background px-2 text-xs tabular-nums shadow-none"
         aria-label={t('appearance.referenceLibrary.opacityAriaLabel', { name })} aria-invalid={invalid} value={text} disabled={disabled}
         onChange={event => { setText(event.currentTarget.value); setInvalid(false); setDirty(true); }} onBlur={commit}
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } }} /><span>%</span>

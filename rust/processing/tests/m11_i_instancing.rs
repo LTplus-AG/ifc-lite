@@ -126,7 +126,7 @@ fn issue_7955_m4_band_and_cap_data_partition_instance_keys() {
 // keys must differ. Not reachable today: real parts hold whole triangles and
 // open band products are not shared. The framing is still ambiguous.
 #[test]
-#[ignore = "instancing_key.rs lines 14 and 22 write no tag for a None layer or capped volume, so a banded and a capped part can hash the same bytes; production fix pending"]
+#[ignore = "defect #14170: instancing_key.rs lines 14 and 22 write no tag for a None layer or capped volume, so a banded and a capped part can hash the same bytes; production fix pending"]
 fn issue_7955_m4_band_and_cap_arms_are_framed_apart() {
     use ifc_lite_geometry::program::transactions::ShapeLayer;
     let empty = || ShapePart { positions: vec![], indices: vec![], revision_local_faces: vec![], ..part() };

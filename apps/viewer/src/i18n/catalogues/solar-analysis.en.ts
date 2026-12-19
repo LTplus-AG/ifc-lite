@@ -56,7 +56,7 @@ export const solarAnalysisEn = {
   'solarAnalysis.minutes': "Interval (min)",
   'solarAnalysis.weather': "Weather file (EPW)",
   'solarAnalysis.optional': "Optional for sun and shadow hours. Load a typical year for irradiation and PV estimates.",
-  'solarAnalysis.leap': "Weather uses 365 days. February 29 counts only for geometric sun and shadow hours.",
+  'solarAnalysis.leap': "Weather uses 365 days. Energy for February 29 repeats the weather of February 28.",
   'solarAnalysis.remove': "Remove",
   'solarAnalysis.preview': "Review surfaces",
   'solarAnalysis.running': "Preparing study",

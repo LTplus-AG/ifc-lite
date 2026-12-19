@@ -104,6 +104,43 @@ fn issue_6692_rigid_root_refuses_invalid_ownership_and_reports_without_partial_p
     }
 }
 
+#[test]
+fn issue_14048_rigid_root_refuses_structural_frames_and_unowned_root_descendants() {
+    let source = rigid_model(1.);
+    let refused = |entities: &str, reason: &str| {
+        super::tests::refused(&source, &with_entities(&source, entities), reason)
+    };
+    refused(
+        "#98=IFCLOCALPLACEMENT($,#21);\n#99=IFCSTRUCTURALANALYSISMODEL('0M7tQ9Jbj1BAeHd7rqnDmZ',$,'M',$,$,.LOADING_3D.,#21,$,$,#98);",
+        "IfcStructuralAnalysisModel #99 has unsupported engineering-frame consumers",
+    );
+    refused(
+        "#99=IFCSTRUCTURALPOINTACTION('0M7tQ9Jbj1BAeHd7rqnDmZ',$,'Load',$,$,#30,$,$,.GLOBAL_COORDS.,$);",
+        "IfcStructuralPointAction #99 has unsupported engineering-frame consumers",
+    );
+    // #80 is the edited root: its descendants no product places still move
+    // with it, so their consumers are checked like a product placement's.
+    refused(
+        "#98=IFCLOCALPLACEMENT(#80,#11);\n#99=IFCRELCONNECTSPORTTOELEMENT('0M7tQ9Jbj1BAeHd7rqnDmZ',$,$,$,#98,#50);",
+        "placement #98 is referenced by unsupported IfcRelConnectsPortToElement #99 slot 4",
+    );
+    refused(
+        "#98=IFCLOCALPLACEMENT(#80,#11);\n#97=IFCLOCALPLACEMENT(#98,#11);\n#99=IFCRELCONNECTSPORTTOELEMENT('0M7tQ9Jbj1BAeHd7rqnDmZ',$,$,$,#97,#50);",
+        "placement #97 is referenced by unsupported IfcRelConnectsPortToElement #99 slot 4",
+    );
+    // Controls: an unconsumed leftover child is harmless, and the same child,
+    // once a product places it, is carried.
+    let leftover = with_entities(&source, "#98=IFCLOCALPLACEMENT(#80,#11);\n#97=IFCLOCALPLACEMENT(#98,#11);");
+    assert!(plan_map_conversion_normalization(leftover.as_bytes()).unwrap().warnings.is_empty());
+    let owned = with_entities(
+        &source,
+        "#98=IFCLOCALPLACEMENT(#80,#11);\n#99=IFCBUILDINGELEMENTPROXY('0M7tQ9Jbj1BAeHd7rqnDmZ',$,'P',$,$,#98,$,$,.NOTDEFINED.);",
+    );
+    let plan = plan_map_conversion_normalization(owned.as_bytes()).unwrap();
+    assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+    assert!(plan.replacements.iter().any(|patch| patch.express_id == 80));
+}
+
 pub(super) fn with_entities(source: &str, entities: &str) -> String {
     let end = source.rfind("ENDSEC;").unwrap();
     format!("{}\n{entities}\n{}", &source[..end], &source[end..])

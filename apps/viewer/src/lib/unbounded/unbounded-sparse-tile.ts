@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { IfcAPI } from '@ifc-lite/wasm';
 import { installTileClosure, type TileSource } from './sparse-tile-closure.js';
 import type { UnboundedPrototypePayload, UnboundedTilePagePayload, UnboundedTilePayload } from './tile-codec.js';
@@ -114,7 +115,7 @@ export async function meshSparseTile(source: TileSource, frame: TileFrame, task:
       api.sparseEnd();
     }
   } finally {
-    api.free();
+    freeWasmInstanceQuietly(api);
   }
   return {
     missingDependencies, missingProducts: Uint32Array.from(missing), failedProducts: Uint32Array.from(failed),

@@ -58,3 +58,18 @@ it('snapshots captured lenses as isolated JSON values without undefined properti
   liveLens.name = 'Mutated';
   assert.equal(captured.definition.name, 'Walls');
 });
+
+it('snapshots nested lens rules by value, so editing the live rule leaves the captured copy alone', () => {
+  const liveLens: Lens = {
+    id: 'custom-lens-2',
+    name: 'Walls',
+    rules: [{ id: 'r1', name: 'walls', enabled: true, groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', op: 'in', values: ['IfcWall'] }] }], action: 'colorize', color: '#ff0000' }],
+  };
+  const [captured] = captureFlavorLenses([liveLens]);
+  const snapshot = JSON.stringify(captured?.definition);
+  liveLens.rules[0].color = '#00ff00';
+  liveLens.rules[0].groups[0].rules.push({ kind: 'ifcType', op: 'in', values: ['IfcSlab'] });
+  assert.equal(JSON.stringify(captured?.definition), snapshot);
+  assert.match(snapshot, /#ff0000/);
+  assert.doesNotMatch(snapshot, /IfcSlab/);
+});

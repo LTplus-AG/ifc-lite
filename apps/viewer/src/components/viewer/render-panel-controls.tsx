@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toast-store';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { PHOTOREAL_MAX_HDRI_BYTES, clearPhotorealHdri, setPhotorealHdri } from '@/lib/photoreal/photoreal-settings-store';
 import { cn } from '@/lib/utils';
@@ -62,16 +63,14 @@ export function Slider({ label, value, neutral, range, step, format, resetTitle,
           {format(value)}
         </Button>
       </span>
-      <Input
+      <RangeInput
         id={id}
-        type="range"
         min={range[0]}
         max={range[1]}
         step={step}
         value={value}
         aria-valuetext={format(value)}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-auto w-full border-0 p-0 shadow-none accent-primary"
       />
     </div>
   );

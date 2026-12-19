@@ -102,10 +102,10 @@ export interface SensitivityVariant {
  * exercise exists to correct.
  *
  * Precondition on the `containment: 'off'` column. The footprint soundness
- * argument in `merge-model.ts` (`computeMergeOpFootprint`, "Scope of the
- * soundness argument") holds only under `containment: 'enforced'`: it needs an
- * opening's current bounds to lie inside its host so that an opening op's
- * region necessarily meets a host op's. With containment off, openings may
+ * argument in `merge-model-footprint.ts` (`computeMergeOpFootprint`, "Scope
+ * of the soundness argument") holds only under `containment: 'enforced'`: it
+ * needs an opening's current bounds to lie inside its host so that an opening
+ * op's region necessarily meets a host op's. With containment off, openings may
  * overhang and the predicate under-approximates by construction. The two
  * containment-off cells are therefore measurements of the OP MODEL under a
  * predicate that is not sound for it -- read them as "how much of the count

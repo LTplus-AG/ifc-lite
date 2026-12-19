@@ -6,6 +6,7 @@ mod derived;
 mod event;
 mod feed;
 mod fragments;
+mod json;
 mod lifecycle;
 pub(crate) mod metadata;
 mod output;

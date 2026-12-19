@@ -9,6 +9,7 @@ import { sameModelsExceptGeometry } from '@/lib/streaming-refresh';
 import { Boxes, CheckCircle2, AlertCircle, Layers } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Separator } from '@/components/ui/separator';
+import { PlainButton } from '@/components/ui/plain-button';
 import { formatNumber } from '@/lib/utils';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
@@ -232,14 +233,13 @@ export function StatusBar() {
             `h-6` keeps the 24px target minimum (WCAG 2.5.8, #5826) inside
             the 28px bar; `py-0.5` on the 14px label made it 20px (#8802). */}
         {activeStreamCanceller && (
-          <button
-            type="button"
+          <PlainButton
             onClick={() => activeStreamCanceller()}
-            className="inline-flex h-6 items-center px-2 rounded border border-destructive/40 text-destructive text-2xs uppercase tracking-wider hover:bg-destructive hover:text-destructive-foreground transition-colors"
+            className="inline-flex h-6 items-center px-2 rounded border border-destructive/40 text-destructive text-2xs uppercase tracking-wider hover:bg-destructive hover:text-destructive-foreground"
             title={t('shellChrome.statusBar.cancelStreamTitle')}
           >
             {t('common.cancel')}
-          </button>
+          </PlainButton>
         )}
 
         {/* Storey pill — moved from `ViewportOverlays` (#5504). Passive, so a

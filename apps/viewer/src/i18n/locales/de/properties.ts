@@ -214,6 +214,7 @@ export const propertiesDe = {
   "properties.modelMetadata.buildingStoreys": "Gebäudegeschosse",
   "properties.modelMetadata.elementsWithGeometry": "Bauteile mit Geometrie",
   "properties.modelMetadata.triangles": "Dreiecke",
+  "properties.modelMetadata.trianglesStreaming": "Während des Streamings nicht verfügbar",
   "properties.modelMetadata.maxExpressId": "Höchste Express-ID",
   "properties.modelMetadata.classificationSystemsHeading": "Klassifikationssysteme",
   "properties.modelMetadata.classificationUnresolved": "Klassifikationssysteme vorhanden, aber in dieser Datenquelle nicht verfügbar",

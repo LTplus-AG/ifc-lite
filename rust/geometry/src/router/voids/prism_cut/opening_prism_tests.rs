@@ -78,3 +78,44 @@ fn issue_7024_rectangular_analytic_prism_shares_profile_hole_corners() {
         }
     }
 }
+
+/// Eight-corner unit box `[0, 1]² × [0, 0.2]` with outward triangles.
+fn small_box(origin: [f64; 3]) -> Mesh {
+    let mut m = Mesh::new();
+    for ci in 0..8 {
+        let hi = [1.0, 1.0, 0.2];
+        for k in 0..3 {
+            m.positions.push(if ci & (1 << k) == 0 { 0.0 } else { hi[k] });
+        }
+    }
+    m.indices = vec![
+        0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1,
+        3, 7, 1, 7, 5,
+    ];
+    m.origin = origin;
+    m
+}
+
+/// A trailing partial position or index triple is malformed input, not a
+/// smaller mesh: detection must refuse it instead of truncating (#14048).
+#[test]
+fn detect_mesh_prism_refuses_partial_triples() {
+    assert!(detect_mesh_prism_in_host_frame(&small_box([0.0; 3]), [0.0; 3]).is_some());
+    let mut extra_position = small_box([0.0; 3]);
+    extra_position.positions.push(0.5);
+    assert!(detect_mesh_prism_in_host_frame(&extra_position, [0.0; 3]).is_none());
+    let mut extra_index = small_box([0.0; 3]);
+    extra_index.indices.push(0);
+    assert!(detect_mesh_prism_in_host_frame(&extra_index, [0.0; 3]).is_none());
+}
+
+/// The enclosed-volume reconcile sums about a local vertex: about the world
+/// origin a 0.2 m³ box 50 km out measured ~0.19 m³ and was refused (#14048).
+#[test]
+fn detect_mesh_prism_volume_holds_far_from_the_world_origin() {
+    for r in [0.0, 5.0e4] {
+        let prism = detect_mesh_prism_in_host_frame(&small_box([r; 3]), [0.0; 3])
+            .unwrap_or_else(|| panic!("box at {r} m must stay a prism"));
+        assert!((prism.volume() - 0.2).abs() < 1.0e-6, "volume {}", prism.volume());
+    }
+}

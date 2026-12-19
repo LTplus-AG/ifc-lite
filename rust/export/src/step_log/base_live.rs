@@ -21,7 +21,6 @@ use super::super::extract::extract_entity;
 use super::super::jsval::JsVal;
 use super::super::overlay::Overlay;
 use super::super::pass::{apply_record_edits, RecordEdits};
-use super::super::values::attribute_slot;
 use super::{refs, BaseSets, Live, PSet, HAS_PROPERTIES_SLOT};
 
 /// `PREDEFINED_PROPERTY_SET_CLASSES`.
@@ -52,13 +51,7 @@ impl BaseSets<'_, '_> {
             return self.src.entity(id);
         }
         let (record_type, line) = match o.created(id) {
-            Some(e) => {
-                let upper = e.entity_type.to_uppercase();
-                let args = e.attributes.iter().enumerate().map(|(i, v)| attribute_slot(&upper, i, v, self.schema));
-                let args = args.collect::<Result<Vec<_>, _>>().ok()?;
-                let line = format!("#{id}={upper}({});", args.join(","));
-                (upper, Cow::Owned(line))
-            }
+            Some(e) => (e.entity_type.to_uppercase(), Cow::Owned(e.authored_line(self.schema).ok()?)),
             None => (self.src.type_of(id)?, self.src.line(id)?),
         };
         let named = o.attributes.get(&id).map(Vec::as_slice).unwrap_or(&[]);
@@ -96,11 +89,17 @@ impl BaseSets<'_, '_> {
     }
 
     /// `relations(…, 'IFCRELDEFINESBYPROPERTIES')`: the source relationships
-    /// that named `subject`, the created ones and the attribute-edited ones,
+    /// that named `subject`, plus every created, retyped or edited record,
     /// kept when they name it now, in file order (created last, by id).
     fn property_relations(&mut self, o: &Overlay, subject: u32) -> Vec<u32> {
         if self.edited_relations.as_ref().is_none_or(|(revision, _)| *revision != o.entity_revision) {
-            let mut edited: Vec<u32> = o.new_entities.iter().map(|e| e.express_id).chain(o.attributes.keys().copied()).collect();
+            let mut edited: Vec<u32> = o.new_entities.iter().map(|e| e.express_id)
+                .chain(o.attributes.keys().copied())
+                .chain(o.positional.keys().copied())
+                .chain(o.retypes.keys().copied())
+                .collect();
+            edited.sort_unstable();
+            edited.dedup();
             edited.retain(|&id| self.live(o, id).is_some_and(|(ty, _)| ty == PROPERTY_RELATION));
             self.edited_relations = Some((o.entity_revision, edited));
         }

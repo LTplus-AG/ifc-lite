@@ -300,9 +300,19 @@ impl Overlay {
     /// `deletePropertySet`.
     pub(crate) fn delete_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> Result<(), String> {
         self.refuse_predefined(base, e, set, "delete", None)?;
-        if let Some(removed) = self.remove_new_pset(e, set) {
-            for p in removed.properties {
-                self.drop_prop(e, set, &p.name);
+        self.remove_new_pset(e, set);
+        // Members added to a base set live only in the override maps. Remove
+        // those too, before recording tombstones for the base members.
+        if let Some(keys) = self.prop_keys.get_mut(&e) {
+            keys.retain(|(s, name)| {
+                if s != set {
+                    return true;
+                }
+                self.props.remove(&(e, s.clone(), name.clone()));
+                false
+            });
+            if keys.is_empty() {
+                self.prop_keys.remove(&e);
             }
         }
         for pset in base.psets(self, e) {

@@ -443,11 +443,18 @@ fn issue_14110_unused_diagonals_cannot_explain_an_extra_sliver() {
         [4., -d, 0.], [5., 0., 0.], [0., 2., 0.], [2., 1., 1.]];
     let pyramid = polygonal(&points, &[&[1, 7, 6, 5, 4, 3, 2], &[1, 2, 8], &[2, 3, 8],
         &[3, 4, 8], &[4, 5, 8], &[5, 6, 8], &[6, 7, 8], &[7, 1, 8]]);
-    let (mut positions, mut indices, mut keys) = fanned(&pyramid, &[]);
-    push_triangle(&mut positions, &mut indices, [points[1], points[3], points[5]]);
-    keys.push(Some(0));
-    assert!(face_sets::deviation(&pyramid, &positions, &indices, &keys).area_relative <= 1e-9);
-    assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), None);
+    for skip in [&[][..], &[(0, 3), (0, 4)][..]] {
+        let (mut positions, mut indices, mut keys) = fanned(&pyramid, skip);
+        if !skip.is_empty() {
+            // Two missing neighbours legitimately leave a four-edge hole.
+            assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), Some(4));
+        }
+        push_triangle(&mut positions, &mut indices, [points[1], points[3], points[5]]);
+        keys.push(Some(0));
+        assert!(face_sets::deviation(&pyramid, &positions, &indices, &keys).area_relative <= 1e-9);
+        // Even with a net deficit of one, seven open edges cannot be one drop.
+        assert_eq!(dropped_triangle_edges(&pyramid, &positions, &indices), None, "{skip:?}");
+    }
 }
 
 #[test]

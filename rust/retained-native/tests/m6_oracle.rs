@@ -177,3 +177,16 @@ fn m6_refuses_incomplete_representation_lists_before_selection() {
             "the malformed list must fail before body selection: {malformed:?} in {record}");
     }
 }
+
+#[test]
+fn issue_14110_mapped_detection_rejects_empty_and_invalid_children() {
+    let base = include_str!("../../../tests/fixtures/synthetic-retained/f-e-mapped-booleans.ifc");
+    let row = "#164=IFCSHAPEREPRESENTATION(#4,'Body','Clipping',(#163));";
+    assert!(base.contains(row));
+    for items in ["", "#163,163", "#172", "#163,#99999"] {
+        let text = base.replace(row, &row.replace("#163", items));
+        assert!(bounded::applies(text.as_bytes(), 173), "bypassed detection for {items:?}");
+        assert!(bounded::unmodelled_reason(text.as_bytes(), 173).is_some(), "{items:?}");
+        assert!(bounded::expected(text.as_bytes(), &sources_of(text.as_bytes()), 173).is_none(), "{items:?}");
+    }
+}

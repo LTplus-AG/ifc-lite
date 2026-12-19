@@ -24,6 +24,7 @@ fn opening(id: u32, profile: &str, origin: &str, axis: &str, depth: f64) -> Stri
 }
 /// Through the wall along +Y, its profile in XZ (local Y is world -Z).
 fn across(id: u32, profile: &str) -> String { opening(id, profile, "0.,-0.1,0.", "0.,1.,0.", 0.8) }
+const VERTICAL_PROFILE: &str = "#8010=IFCCARTESIANPOINT((1.,0.3));\n#8011=IFCAXIS2PLACEMENT2D(#8010,$);\n#8012=IFCRECTANGLEPROFILEDEF(.AREA.,$,#8011,0.5,0.2);\n";
 const WINDOW: &str = "#8000=IFCCARTESIANPOINT((1.,-1.5));\n#8001=IFCAXIS2PLACEMENT2D(#8000,$);\n#8002=IFCRECTANGLEPROFILEDEF(.AREA.,$,#8001,1.,1.);\n";
 
 #[test]
@@ -89,8 +90,7 @@ fn issue_14048_a_degenerate_prism_source_has_no_volume() {
 #[test]
 fn issue_14048_a_georeferenced_prism_cut_keeps_its_profile_precision() {
     // A 0.5 x 0.2 opening through the wall's height: 3.6 - 0.3 = 3.3 m3, wherever it stands.
-    let profile = "#8010=IFCCARTESIANPOINT((1.,0.3));\n#8011=IFCAXIS2PLACEMENT2D(#8010,$);\n#8012=IFCRECTANGLEPROFILEDEF(.AREA.,$,#8011,0.5,0.2);\n";
-    let text = with(&format!("{profile}{}", opening(8100, "#8012", "0.,0.,0.", "0.,0.,1.", 3.)));
+    let text = with(&format!("{VERTICAL_PROFILE}{}", opening(8100, "#8012", "0.,0.,0.", "0.,0.,1.", 3.)));
     let local = sources(&text);
     let hand = 3.6 - 0.5 * 0.2 * 3.;
     let volume = openings::prism_result_volume(&local, 22, &[8107]).expect("parallel prisms");
@@ -255,20 +255,40 @@ fn issue_14048_an_empty_mesh_and_an_unreferenced_nan_vertex_are_checked_by_what_
     assert!(check_mesh(&positions, &[0, 1, 3], &IDENTITY, &[0., 0., 1.].repeat(3), &plane).is_err(), "a referenced NaN vertex");
 }
 
+fn add_second_wall(pair: &mut AnalyticQuantitySources, distance: f64) {
+    let parts = pair.extrusion_definitions.instances.get_mut(&22).unwrap();
+    let mut second = parts[0].clone();
+    second.world_from_source.as_mut().unwrap()[14] += distance;
+    parts.push(second);
+}
+
 #[test]
 fn issue_14127_a_second_host_must_not_lose_its_depth_in_the_first_hosts_frame() {
-    for distance in [5_000_000.0_f64, -5_000_000., 1e20, -1e20] {
+    for distance in [5_000_000.0_f64, -5_000_000., 1e16, -1e16, 1e20, -1e20] {
         let mut pair = sources(WALL);
-        let parts = pair.extrusion_definitions.instances.get_mut(&22).unwrap();
-        let mut second = parts[0].clone();
-        second.world_from_source.as_mut().unwrap()[14] += distance;
-        parts.push(second);
+        add_second_wall(&mut pair, distance);
         let volume = openings::prism_result_volume(&pair, 22, &[]);
-        if distance.abs() == 1e20 {
-            // Both cap coordinates round to the same finite number.
+        if distance.abs() >= 1e16 {
+            // The projected depth rounds from 3 m to 4 m or zero.
             assert_eq!(volume, None, "offset {distance}");
         } else {
             assert!((volume.unwrap() - 7.2).abs() < 1e-9, "offset {distance}");
         }
+    }
+}
+
+#[test]
+fn issue_14127_a_cut_between_adjacent_cap_coordinates_still_removes_volume() {
+    let text = with(&format!("{VERTICAL_PROFILE}{}", opening(8100, "#8012", "0.,0.,0.", "0.,0.,1.", 1.)));
+    // At 2^52 the first metre of the second wall has no representable midpoint.
+    // The same opening just touching either end must remove nothing.
+    let distance = 2.0_f64.powi(52);
+    for (offset, expected) in [(0., 7.1), (-1., 7.2), (3., 7.2)] {
+        let mut pair = sources(&text);
+        add_second_wall(&mut pair, distance);
+        let cutter = &mut pair.extrusion_definitions.instances.get_mut(&8107).unwrap()[0];
+        cutter.world_from_source.as_mut().unwrap()[14] += distance + offset;
+        let volume = openings::prism_result_volume(&pair, 22, &[8107]).expect("exact cap heights");
+        assert!((volume - expected).abs() < 1e-9, "offset {offset}, volume {volume}");
     }
 }

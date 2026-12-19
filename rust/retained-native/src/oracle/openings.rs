@@ -128,10 +128,12 @@ pub(super) fn cut_prisms_volume(hosts: Vec<prism::Prism>, cuts: Vec<(prism::Pris
             })
             .sum::<f64>();
         for band in bands.windows(2) {
-            let middle = (band[0] + band[1]) / 2.;
+            // Every interior cutter cap is a band boundary. A cutter covers
+            // the whole band or none of it, even when no f64 lies between
+            // the endpoints and a midpoint would round onto a cap.
             let active: Vec<_> = cuts
                 .iter()
-                .filter(|(c, _)| c.low < middle && c.high > middle)
+                .filter(|(c, _)| c.low <= band[0] && c.high >= band[1])
                 .collect();
             let mut removed = 0.;
             for mask in 1usize..(1 << active.len()) {

@@ -186,10 +186,10 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
         }
         loops.push((boundary.kind == ProfileLoopKind::Outer, edges));
     }
-    // A distant second instance can lose its entire depth when expressed
-    // relative to the first. Equal caps would disappear during band dedup.
+    // A distant instance can lose some or all of its depth in this frame.
+    // Keep projection error below 1% of the 1e-6 linear volume tolerance.
     let end = z + d[2];
-    if !end.is_finite() || end == z {
+    if !end.is_finite() || ((end - z) - d[2]).abs() > d[2].abs() * 1e-8 {
         return None;
     }
     Some(Prism {

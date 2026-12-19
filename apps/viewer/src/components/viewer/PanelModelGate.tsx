@@ -35,6 +35,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { IconButton } from '@/components/ui/icon-button';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
+import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { trackUiEvent } from '@/lib/analytics';
 import { getPanelDef, panelTitleKey, type PanelModelGateMode, type WorkspacePanelId } from '@/lib/panels/registry';
@@ -171,17 +173,17 @@ function NoModelPanelState({ id, onClose }: { id: WorkspacePanelId; onClose: () 
 function NoModelBanner({ id }: { id: WorkspacePanelId }) {
   const { t } = useTranslation();
   const { loading, loadSample, openFile, samples, local, hostOpens } = useNoModelActions(id);
-  const link = 'font-medium text-foreground underline underline-offset-2 hover:text-primary disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
+  const link = `font-medium disabled:opacity-60 ${TEXT_LINK_CLASS}`;
   return (
     <p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
       {t(BANNER_LINES[id] ?? 'panelNoModel.description')}{' '}
-      {samples && <button type="button" className={link} disabled={loading} onClick={() => { void loadSample(); }}>
+      {samples && <PlainButton className={link} disabled={loading} onClick={() => { void loadSample(); }}>
         {t('tours.tourHost.loadDemoProject')}
-      </button>}
+      </PlainButton>}
       {samples && local && <span aria-hidden="true"> · </span>}
-      {local && <button type="button" className={link} onClick={openFile}>
+      {local && <PlainButton className={link} onClick={openFile}>
         {t('viewportLighting.container.emptyState.openButton.open')}
-      </button>}
+      </PlainButton>}
       {hostOpens && t('viewportLighting.container.emptyState.hostOpens.lead')}
     </p>
   );

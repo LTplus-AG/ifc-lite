@@ -1,0 +1,12 @@
+diff --git a/rust/wasm-bindings/src/api/space_plate_ring.rs b/rust/wasm-bindings/src/api/space_plate_ring.rs
+--- a/rust/wasm-bindings/src/api/space_plate_ring.rs
++++ b/rust/wasm-bindings/src/api/space_plate_ring.rs
+@@ -23,7 +23,7 @@
+     if !coords.len().is_multiple_of(2) {
+         return Err("coords length must be even (x, y per vertex)".to_string());
+     }
+-    if false && coords.len() / 2 > MAX_FACE_VERTICES {
++    if coords.len() / 2 > MAX_FACE_VERTICES {
+         return Err("too many vertices for a space-plate room".to_string());
+     }
+     Ok(coords.chunks_exact(2).map(|c| [c[0], c[1]]).collect())

@@ -9,9 +9,12 @@
 //! and `edit_error_parts` (the cross-language
 //! `EditError` -> stable-code contract `space-edit-error.ts` switches on).
 
-use super::{
-    build_face_ring, build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
+#![cfg(feature = "tools")]
+
+use super::space_plate_input::{
+    build_segments, build_wall_rects, edit_error_parts, resolve_build_options,
 };
+use super::space_plate_input::ring::build_face_ring;
 use ifc_lite_geometry::space_dcel::EditError;
 
 // ---- resolve_build_options -----------------------------------------------

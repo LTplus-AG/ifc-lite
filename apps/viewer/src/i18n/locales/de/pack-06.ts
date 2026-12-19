@@ -5,6 +5,8 @@
 import type { Catalogue } from '../../registry';
 
 export const pack06De = {
+  "cesiumGeo.placement.visualAdjustment": "Platzierung in 3D anpassen",
+  "cesiumGeo.placement.openFailed": "Die Platzierungsbearbeitung konnte nicht geöffnet werden. Versuche es erneut.",
   "cesiumGeo.placement.requiresProjectedCrs": "Zum Verschieben der Georeferenzierung ist ein projiziertes CRS erforderlich. Geografische Koordinaten verwenden Winkel, keine Meter.",
   "cesiumGeo.placement.headerTitle": "Georef verschieben",
   "cesiumGeo.placement.dragPlaneTitle": "Ziehen, um Eastings/Northings zu verschieben",

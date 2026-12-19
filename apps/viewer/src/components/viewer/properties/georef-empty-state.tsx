@@ -11,7 +11,12 @@
  * pointed at did not exist and nothing said why.
  */
 
-import { useRef } from 'react';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
+import { mutationDenialKey } from '@/store/mutation-permission';
+import type { PlacementCity } from './PlacementCities';
+import { GeorefPlacementDraft } from './GeorefPlacementDraft';
+import { useRef, useState } from 'react';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import { Globe } from 'lucide-react';
 import type { GeoreferenceInfo } from '@ifc-lite/parser';
@@ -22,25 +27,34 @@ import { GeorefReadOnlyNotices } from './georef-notices';
 import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 
-export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, onEpsgSelect }: {
+export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coordinateInfo, lengthUnitScale, onPlaced }: {
   georef: GeoreferenceInfo | null | undefined;
   modelId: string | undefined;
   editable: boolean;
   /** The schema cannot carry standard georeferencing (the panel's own notice says so). */
   schemaNotice: boolean;
-  onEpsgSelect: (result: EpsgResult) => void;
+  onPlaced: () => void;
+  coordinateInfo?: CoordinateInfo;
+  lengthUnitScale?: number;
 }) {
   const { t } = useTranslation();
+  const [choice, setChoice] = useState<PlacementCity | EpsgResult>();
+  const denied = useMutationDenialReason(modelId, 'data');
   const addRow = useRef<HTMLDivElement>(null);
   useGeorefSectionFocus(modelId ?? '', 'addGeoref', addRow);
   return (
     <div>
       <div ref={addRow} tabIndex={-1} className={GEOREF_FOCUS_CLASS}>
-        {editable ? (
+        {editable && denied ? (
+          <output className="block px-3 py-2 text-xs">{t(mutationDenialKey(denied))}</output>
+        ) : editable && modelId && choice ? (
+          <GeorefPlacementDraft choice={choice} modelId={modelId} coordinateInfo={coordinateInfo} lengthUnitScale={lengthUnitScale}
+            onPlaced={onPlaced} onCancel={() => setChoice(undefined)} />
+        ) : editable ? (
           <div className="px-3 py-1.5 flex items-center gap-2">
             <Globe className="h-3 w-3 text-muted-foreground" />
             <span className="text-xs text-muted-foreground flex-1">{t('properties.georef.noGeoreferencing')}</span>
-            <EpsgLookupDialog onSelect={onEpsgSelect}>
+            <EpsgLookupDialog onSelect={setChoice} onCity={setChoice}>
               <Button type="button" variant="outline" size="segment" className="min-h-6 gap-1 px-1.5 text-xs [&_svg]:size-2.5">
                 <Globe />
                 {t('properties.georef.addGeoreferencing')}
@@ -56,8 +70,8 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, onEp
           </div>
         )}
       </div>
-      {modelId && <SiteContextSection modelId={modelId} editable={editable} />}
-      {modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
+      {!choice && modelId && <SiteContextSection modelId={modelId} editable={editable} />}
+      {!choice && modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
     </div>
   );
 }

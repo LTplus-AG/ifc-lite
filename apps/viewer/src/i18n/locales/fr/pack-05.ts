@@ -5,6 +5,8 @@
 import type { Catalogue } from '../../registry';
 
 export const pack05Fr = {
+  "cesiumGeo.placement.visualAdjustment": "Ajuster le placement en 3D",
+  "cesiumGeo.placement.openFailed": "Impossible d’ouvrir la modification du placement. Réessayez.",
   "bcf.shared.emailPlaceholder": "vous@exemple.fr",
   "bcf.helpers.statusOpen": "Ouvert",
   "bcf.serverControl.title": "Serveur BCF",

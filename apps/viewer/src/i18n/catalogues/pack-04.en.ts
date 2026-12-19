@@ -5,6 +5,8 @@
 import type { TranslationValue } from '../types';
 
 export const pack04En = {
+  'cesiumGeo.placement.visualAdjustment': 'Adjust placement in 3D',
+  'cesiumGeo.placement.openFailed': 'Could not open placement editing. Try again.',
   // CesiumPlacementGizmo / GeoreferenceTab
   'cesiumGeo.placement.requiresProjectedCrs': 'Moving georeferencing requires a projected CRS. Geographic coordinates use angles, not metres.',
   'cesiumGeo.placement.headerTitle': 'Move Georef',

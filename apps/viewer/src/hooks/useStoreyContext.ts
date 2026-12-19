@@ -22,7 +22,9 @@ import {
 } from '@/lib/visibility/storey-context';
 
 export function useStoreyContextAbove(): Set<number> | null {
-  const workspaceMode = useViewerStore((s) => s.workspaceMode);
+  // A georeference applies to the whole building. Preserve the chosen floor
+  // for drawing, without hiding the upper storeys during placement.
+  const workspaceMode = useViewerStore((s) => s.session?.startIn3D && !s.session.activeCommandId ? 'view' : s.workspaceMode);
   const modelId = useViewerStore((s) => s.session?.modelId ?? null);
   const storeyId = useViewerStore((s) => s.session?.storeyId ?? null);
   const mode = useViewerStore((s) => s.storeyContextMode);
@@ -32,7 +34,7 @@ export function useStoreyContextAbove(): Set<number> | null {
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   return useMemo(() => {
     void [workspaceMode, modelId, storeyId, mode, soloActive, models, mutationViews, mutationVersion];
-    return storeyContextAboveIds(useViewerStore.getState());
+    return workspaceMode === 'model' ? storeyContextAboveIds(useViewerStore.getState()) : null;
   }, [workspaceMode, modelId, storeyId, mode, soloActive, models, mutationViews, mutationVersion]);
 }
 

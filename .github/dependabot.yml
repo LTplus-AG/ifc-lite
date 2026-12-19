@@ -27,7 +27,7 @@ updates:
     versioning-strategy: increase-if-necessary
     groups:
       # The @a2ui packages move together, by hand. Each pinned version carries
-      # a local patch (patches/@a2ui__web_core@0.16.1.patch and its agent and
+      # a local patch (patches/@a2ui__web_core@0.18.0.patch and its agent and
       # react siblings), so a bump stops the patch applying until it is rebased.
       # Bumped alone inside the minor group, web_core 0.17.0 broke packages/a2ui
       # with 29 type errors and failed the whole group (#13684). Their own group

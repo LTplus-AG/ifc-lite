@@ -1,5 +1,5 @@
 diff --git a/src/catalog/agent_function.d.ts b/src/catalog/agent_function.d.ts
-index 08109da..79aae66 100644
+index f1c6492..2d1600e 100644
 --- a/src/catalog/agent_function.d.ts
 +++ b/src/catalog/agent_function.d.ts
 @@ -1,4 +1,4 @@
@@ -9,7 +9,7 @@ index 08109da..79aae66 100644
  import type { A2uiReturnType, FunctionApi, InferA2uiReturnType, ResolvedFunctionArgs } from './types.js';
  export { isAgentFunction };
 diff --git a/src/catalog/agent_function.js b/src/catalog/agent_function.js
-index d2e641a..0a6e4da 100644
+index 3735139..bd2bd50 100644
 --- a/src/catalog/agent_function.js
 +++ b/src/catalog/agent_function.js
 @@ -14,7 +14,7 @@
@@ -21,8 +21,21 @@ index d2e641a..0a6e4da 100644
  import { A2uiCatalogError } from '../errors.js';
  import { AGENT_FUNCTION_BRAND, isAgentFunction } from './agent_function_brand.js';
  import { copyLoadedDefinition } from './json_entries.js';
+diff --git a/src/catalog/agent_functions.test.js b/src/catalog/agent_functions.test.js
+index e51ad82..f025b65 100644
+--- a/src/catalog/agent_functions.test.js
++++ b/src/catalog/agent_functions.test.js
+@@ -17,7 +17,7 @@ import * as assert from 'node:assert';
+ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { A2uiCatalogError, A2uiValidationError, AgentFunction, Catalog, PayloadValidator, STRICT_VALIDATION, isAgentFunction, } from '../index.js';
+ import * as rootApi from '../index.js';
+ import * as resolutionApi from '../resolution/index.js';
 diff --git a/src/catalog/component_envelope.d.ts b/src/catalog/component_envelope.d.ts
-index 8557f7e..b14a938 100644
+index 9771b13..36703b6 100644
 --- a/src/catalog/component_envelope.d.ts
 +++ b/src/catalog/component_envelope.d.ts
 @@ -13,7 +13,7 @@
@@ -34,6 +47,19 @@ index 8557f7e..b14a938 100644
  /** The bare names of the component envelope mixins. */
  export declare const COMPONENT_MIXIN_KEYS: readonly ["metadata", "catalogId", "accessibility", "checks"];
  /** The bare name of a component envelope mixin. */
+diff --git a/src/catalog/component_envelope.test.js b/src/catalog/component_envelope.test.js
+index 61a9e1d..dffc4a5 100644
+--- a/src/catalog/component_envelope.test.js
++++ b/src/catalog/component_envelope.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { A2uiValidationError } from '../errors.js';
+ import { AccessibilityAttributesSchema } from '../v1_0/schema/common-types.js';
+ import { componentMixinLayout, componentPayloadState, splitComponentEnvelope, } from './component_envelope.js';
 diff --git a/src/catalog/exclusive_union.d.ts b/src/catalog/exclusive_union.d.ts
 index 0790fcd..8e23572 100644
 --- a/src/catalog/exclusive_union.d.ts
@@ -67,8 +93,34 @@ index d64183b..91dd94a 100644
  import { A2uiMetadata } from '../common/metadata.js';
  import type { JsonSchemaObject } from './spec_annotations.js';
  /**
+diff --git a/src/catalog/reference-map.test.js b/src/catalog/reference-map.test.js
+index 0b92e3f..88782dc 100644
+--- a/src/catalog/reference-map.test.js
++++ b/src/catalog/reference-map.test.js
+@@ -23,7 +23,7 @@ import { Catalog } from './types.js';
+ import { V08_CHILD_REF_OPTIONS } from '../v0_8/standard_defs.js';
+ import { V09_CHILD_REF_OPTIONS } from '../v0_9/standard_defs.js';
+ import { V10_CHILD_REF_OPTIONS } from '../v1_0/standard_defs.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ describe('reference-map schema introspection', () => {
+     it('identifies JSON Schema $ref pointers to ChildList and ComponentId', () => {
+         const childListRef = {
+diff --git a/src/catalog/schema_generator.test.js b/src/catalog/schema_generator.test.js
+index ed5cf7f..58b4761 100644
+--- a/src/catalog/schema_generator.test.js
++++ b/src/catalog/schema_generator.test.js
+@@ -16,7 +16,7 @@
+  */
+ import assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { CheckRuleSchema } from '../types/common-types.js';
+ import { V09_STANDARD_DEFS } from '../v0_9/standard_defs.js';
+ import { V10_STANDARD_DEFS } from '../v1_0/standard_defs.js';
 diff --git a/src/catalog/schema_loader.d.ts b/src/catalog/schema_loader.d.ts
-index 905823f..0f3f6bb 100644
+index fb4513e..de2429a 100644
 --- a/src/catalog/schema_loader.d.ts
 +++ b/src/catalog/schema_loader.d.ts
 @@ -1,4 +1,4 @@
@@ -78,7 +130,7 @@ index 905823f..0f3f6bb 100644
  /**
   * The fields of a parsed catalog document: its ID, version and entries, and
 diff --git a/src/catalog/schema_loader.js b/src/catalog/schema_loader.js
-index 08f639c..b5469ca 100644
+index ce951d0..8a30e75 100644
 --- a/src/catalog/schema_loader.js
 +++ b/src/catalog/schema_loader.js
 @@ -13,7 +13,7 @@
@@ -90,44 +142,21 @@ index 08f639c..b5469ca 100644
  import { validateMetadata } from '../common/metadata.js';
  import { isAtLeastVersion } from '../common/semver.js';
  import { assertUax31Identifier } from '../common/uax31.js';
-@@ -270,7 +270,7 @@ function convertAllOfPropertyToZod(propSchema, rootDoc, visitedPointers, defCach
-             }
-             const shape = {};
-             for (const s of subSchemas) {
--                if (s.kind === 'zod') {
-+                if (s.kind === 'zod/v3') {
-                     Object.assign(shape, s.properties);
-                     continue;
-                 }
-@@ -662,7 +662,7 @@ function collectComponentSubSchemas(schema, rootDoc, visitedPointers = new Set()
-                     // Protocol common properties: accessibility attributes, and from
-                     // v1.0 also the component's metadata, under their bare or
-                     // `@`-prefixed names. `catalogId` is an envelope field, like `id`.
--                    mixins.push({ kind: 'zod', properties: componentCommonMixinProperties(isAtLeastV10) });
-+                    mixins.push({ kind: 'zod/v3', properties: componentCommonMixinProperties(isAtLeastV10) });
-                 }
-                 else if (ref.startsWith('#/')) {
-                     if (!visitedPointers.has(ref)) {
-@@ -686,7 +686,7 @@ function collectComponentSubSchemas(schema, rootDoc, visitedPointers = new Set()
-                                 continue;
-                             properties[key] = markStandardMixinSchema(prop);
-                         }
--                        mixins.push({ kind: 'zod', properties });
-+                        mixins.push({ kind: 'zod/v3', properties });
-                     }
-                 }
-             }
-@@ -727,7 +727,7 @@ function convertComponentJsonSchemaToZod(rawSchema, rootDoc, omitEnvelopeFields
-         }
-     }
-     for (const s of schemasToMerge) {
--        if (s.kind === 'zod') {
-+        if (s.kind === 'zod/v3') {
-             for (const [propName, propSchema] of Object.entries(s.properties)) {
-                 if (omitEnvelopeFields && isEnvelopeField(propName)) {
-                     continue;
+diff --git a/src/catalog/schema_loader.test.js b/src/catalog/schema_loader.test.js
+index 4216bcc..47e2d62 100644
+--- a/src/catalog/schema_loader.test.js
++++ b/src/catalog/schema_loader.test.js
+@@ -17,7 +17,7 @@ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+ import { promises as fsPromises, readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { basicCatalog as v10BasicCatalog } from '../catalogs/basic/v1/catalog.js';
+ import { A2uiCatalogError, A2uiValidationError } from '../errors.js';
+ import { Catalog } from './types.js';
 diff --git a/src/catalog/schema_serializer.d.ts b/src/catalog/schema_serializer.d.ts
-index 541d778..966d118 100644
+index 95252eb..3bd6d89 100644
 --- a/src/catalog/schema_serializer.d.ts
 +++ b/src/catalog/schema_serializer.d.ts
 @@ -1,4 +1,4 @@
@@ -136,8 +165,21 @@ index 541d778..966d118 100644
  import { type JsonSchemaObject } from './spec_annotations.js';
  import type { CatalogUnions, ComponentApi, FunctionApi } from './types.js';
  /** Names of the union definitions a catalog computes from its entries. */
+diff --git a/src/catalog/schema_serializer.test.js b/src/catalog/schema_serializer.test.js
+index f0f71d2..f6a4709 100644
+--- a/src/catalog/schema_serializer.test.js
++++ b/src/catalog/schema_serializer.test.js
+@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+ import { describe, it } from 'node:test';
+ import { isDeepStrictEqual } from 'node:util';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { basicCatalog as v10BasicCatalog } from '../catalogs/basic/v1/catalog.js';
+ import { A2uiText as V10Text } from '../catalogs/basic/v1/components/index.js';
+ import { A2uiCatalogError, A2uiValidationError } from '../errors.js';
 diff --git a/src/catalog/spec_annotations.d.ts b/src/catalog/spec_annotations.d.ts
-index 57862d4..ea4d939 100644
+index f8dd5b2..00d09cc 100644
 --- a/src/catalog/spec_annotations.d.ts
 +++ b/src/catalog/spec_annotations.d.ts
 @@ -1,4 +1,4 @@
@@ -147,7 +189,7 @@ index 57862d4..ea4d939 100644
   * A JSON Schema object, as written in a catalog document.
   */
 diff --git a/src/catalog/spec_annotations.js b/src/catalog/spec_annotations.js
-index 32f1e41..acb1109 100644
+index 3230821..dd57fce 100644
 --- a/src/catalog/spec_annotations.js
 +++ b/src/catalog/spec_annotations.js
 @@ -13,7 +13,7 @@
@@ -159,6 +201,19 @@ index 32f1e41..acb1109 100644
  const annotations = new WeakMap();
  const rawDescribeMethods = new WeakMap();
  function cloneSchema(schema, description = schema.description) {
+diff --git a/src/catalog/spec_annotations.test.js b/src/catalog/spec_annotations.test.js
+index a45932b..d31f9b3 100644
+--- a/src/catalog/spec_annotations.test.js
++++ b/src/catalog/spec_annotations.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { getSpecAnnotation, spec, specDef } from './spec_annotations.js';
+ describe('spec_annotations', () => {
+     it('annotates schemas with spec() without mutating the source schema', () => {
 diff --git a/src/catalog/spec_shape.d.ts b/src/catalog/spec_shape.d.ts
 index 3cdb17e..61da034 100644
 --- a/src/catalog/spec_shape.d.ts
@@ -173,7 +228,7 @@ index 3cdb17e..61da034 100644
  /** The reference a common types document is written as when a catalog names none. */
  export declare const DEFAULT_COMMON_TYPES_URI = "common_types.json";
 diff --git a/src/catalog/types.d.ts b/src/catalog/types.d.ts
-index d8f45f8..55d000f 100644
+index f28b6ac..76175f3 100644
 --- a/src/catalog/types.d.ts
 +++ b/src/catalog/types.d.ts
 @@ -1,4 +1,4 @@
@@ -183,7 +238,7 @@ index d8f45f8..55d000f 100644
  import { DataContext } from '../resolution/data-context.js';
  import { Signal } from '../reactivity/signals.js';
 diff --git a/src/catalog/types.js b/src/catalog/types.js
-index 5365bd2..4290f2f 100644
+index 85aaeb1..d314bcb 100644
 --- a/src/catalog/types.js
 +++ b/src/catalog/types.js
 @@ -13,7 +13,7 @@
@@ -193,10 +248,23 @@ index 5365bd2..4290f2f 100644
 -import { z } from 'zod';
 +import { z } from 'zod/v3';
  import { DataContext } from '../resolution/data-context.js';
- import { allowsAgentRouting, withActiveCallCatalogId } from '../resolution/data-context-internal.js';
+ import { allowsAgentRouting, isAgentCaller, withActiveCallCatalogId, } from '../resolution/data-context-internal.js';
  import { A2uiCatalogError, A2uiExpressionError } from '../errors.js';
+diff --git a/src/catalog/types.test.js b/src/catalog/types.test.js
+index 0d0c107..c2bd9ea 100644
+--- a/src/catalog/types.test.js
++++ b/src/catalog/types.test.js
+@@ -17,7 +17,7 @@ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+ import { Catalog, createFunctionImplementation, } from './types.js';
+ import { A2uiExpressionError } from '../errors.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ describe('Catalog Types', () => {
+     it('creates a catalog with functions', () => {
+         const mockComponent = {
 diff --git a/src/catalog/validation_result_coercion.d.ts b/src/catalog/validation_result_coercion.d.ts
-index 7485ce7..00468d0 100644
+index 4ddeabb..01aef9c 100644
 --- a/src/catalog/validation_result_coercion.d.ts
 +++ b/src/catalog/validation_result_coercion.d.ts
 @@ -1,4 +1,4 @@
@@ -205,6 +273,32 @@ index 7485ce7..00468d0 100644
  /**
   * The validity a v1.0 `ValidationResult` object carries, or `undefined` when
   * `value` is not one: an object whose `valid` member is a boolean.
+diff --git a/src/catalog/validation_result_coercion.test.js b/src/catalog/validation_result_coercion.test.js
+index e19e43c..3bc5fc0 100644
+--- a/src/catalog/validation_result_coercion.test.js
++++ b/src/catalog/validation_result_coercion.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { ComponentContext } from '../resolution/component-context.js';
+ import { DataContext } from '../resolution/data-context.js';
+ import { GenericBinder } from '../resolution/generic-binder.js';
+diff --git a/src/catalogs/basic/v1/basic_catalog_elements.test.js b/src/catalogs/basic/v1/basic_catalog_elements.test.js
+index 51a8e2e..a44bce2 100644
+--- a/src/catalogs/basic/v1/basic_catalog_elements.test.js
++++ b/src/catalogs/basic/v1/basic_catalog_elements.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it, before, after, afterEach } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { setupTestDom, teardownTestDom, asyncUpdate } from '../../../test/dom-setup.js';
+ import { ComponentContext, DataContext, MessageProcessor, Catalog, GenericBinder, A2uiExpressionError, PayloadValidator, getValue, } from '../../../v1_0/index.js';
+ import { registerUniversalElement, A2uiLitElement, } from '../../../universal/index.js';
 diff --git a/src/catalogs/basic/v1/catalog.d.ts b/src/catalogs/basic/v1/catalog.d.ts
 index 6fcfdb8..47955a4 100644
 --- a/src/catalogs/basic/v1/catalog.d.ts
@@ -1809,8 +1903,34 @@ index 2411514..f3e06c2 100644
  import { spec } from '../../../../catalog/spec_annotations.js';
  import { DataBindingSchema, DynamicBooleanSchema, DynamicNumberSchema, DynamicStringSchema, DynamicValueSchema, FunctionCallSchema, } from '../../../../v1_0/schema/common-types.js';
  /**
+diff --git a/src/common/basic_functions.js b/src/common/basic_functions.js
+index 9dc8d8c..7bcd771 100644
+--- a/src/common/basic_functions.js
++++ b/src/common/basic_functions.js
+@@ -19,7 +19,7 @@
+  * Provides shared execution algorithms, caching layers, and implementation
+  * factory functions consumed by all version-specific basic catalog definitions.
+  */
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { ExpressionParser } from '../expressions/expression_parser.js';
+ import { computed, isSignal, getValue } from '../reactivity/signals.js';
+ import { createFunctionImplementation, registerRuntimeArgumentSchema, } from '../catalog/types.js';
+diff --git a/src/processing/adapters/adapters.test.js b/src/processing/adapters/adapters.test.js
+index 3868769..ebccc13 100644
+--- a/src/processing/adapters/adapters.test.js
++++ b/src/processing/adapters/adapters.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog } from '../../catalog/types.js';
+ import { A2uiValidationError } from '../../errors.js';
+ import { MessageProcessor } from '../message-processor.js';
 diff --git a/src/processing/adapters/base.d.ts b/src/processing/adapters/base.d.ts
-index 982662d..88e1c95 100644
+index e8e2bed..766a7db 100644
 --- a/src/processing/adapters/base.d.ts
 +++ b/src/processing/adapters/base.d.ts
 @@ -1,4 +1,4 @@
@@ -1820,7 +1940,7 @@ index 982662d..88e1c95 100644
  import { SemVer } from '../../common/semver.js';
  /**
 diff --git a/src/processing/adapters/base.js b/src/processing/adapters/base.js
-index f55a8a2..1ec5f8a 100644
+index 72b87e7..a837f38 100644
 --- a/src/processing/adapters/base.js
 +++ b/src/processing/adapters/base.js
 @@ -13,7 +13,7 @@
@@ -2280,6 +2400,19 @@ index 4cca79f..3f900fb 100644
          agentFunctionResponse: {
              functionCallId: string;
              value?: any;
+diff --git a/src/processing/agent-function-routing.test.js b/src/processing/agent-function-routing.test.js
+index 9fb20b4..a082149 100644
+--- a/src/processing/agent-function-routing.test.js
++++ b/src/processing/agent-function-routing.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { afterEach, beforeEach, describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog, createFunctionImplementation } from '../catalog/types.js';
+ import { getValue, peekValue, setValue, signal } from '../reactivity/signals.js';
+ import { FormatStringImplementation } from '../catalogs/basic/v1/index.js';
 diff --git a/src/processing/format-zod-issue.d.ts b/src/processing/format-zod-issue.d.ts
 index 5bd0006..9de70ad 100644
 --- a/src/processing/format-zod-issue.d.ts
@@ -2304,7 +2437,7 @@ index 72e8fb0..baf47fc 100644
   * Formats a single Zod issue into a human-readable diagnostic message.
   *
 diff --git a/src/processing/message-error-mapper.js b/src/processing/message-error-mapper.js
-index 14830a8..946177e 100644
+index c628bf4..ab09eb3 100644
 --- a/src/processing/message-error-mapper.js
 +++ b/src/processing/message-error-mapper.js
 @@ -13,7 +13,7 @@
@@ -2316,8 +2449,34 @@ index 14830a8..946177e 100644
  import { isAtLeastVersion } from '../common/semver.js';
  import { A2uiCatalogError, A2uiDataError, A2uiError, A2uiExpressionError, A2uiIntegrityError, A2uiRecursionError, A2uiRpcError, A2uiStateError, A2uiValidationError, } from '../errors.js';
  /** Known top-level action envelope keys across A2UI protocol versions. */
+diff --git a/src/processing/message-error-mapper.test.js b/src/processing/message-error-mapper.test.js
+index 9fff9d4..e20667c 100644
+--- a/src/processing/message-error-mapper.test.js
++++ b/src/processing/message-error-mapper.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { mapErrorToRendererMessage, normalizeJsonPointer, extractEnvelopeErrorContext, } from './message-error-mapper.js';
+ import { A2uiIntegrityError, A2uiRpcError, A2uiValidationError } from '../errors.js';
+ import { ErrorMessageSchema } from '../v1_0/schema/renderer-to-agent.js';
+diff --git a/src/processing/message-processor.test.js b/src/processing/message-processor.test.js
+index 20f6fde..6eaaec5 100644
+--- a/src/processing/message-processor.test.js
++++ b/src/processing/message-processor.test.js
+@@ -29,7 +29,7 @@ import { ResolvedBinding } from '../resolution/resolved-binding.js';
+ import { SurfaceModel } from '../state/surface-model.js';
+ import { validateCompositionConstraints } from '../state/validation-helpers.js';
+ import { peekValue } from '../reactivity/signals.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ /**
+  * Turns validation on while relaxing every topology rule, so a test exercises
+  * only the check it is about.
 diff --git a/src/resolution/data-context.d.ts b/src/resolution/data-context.d.ts
-index b0ced56..1a84f0b 100644
+index 41cd69b..ce6e112 100644
 --- a/src/resolution/data-context.d.ts
 +++ b/src/resolution/data-context.d.ts
 @@ -1,5 +1,5 @@
@@ -2328,7 +2487,7 @@ index b0ced56..1a84f0b 100644
  import { type Action } from '../types/common-types.js';
  import { FunctionInvoker } from '../catalog/function_invoker.js';
 diff --git a/src/resolution/data-context.js b/src/resolution/data-context.js
-index 3bac407..9394e76 100644
+index ce74df1..f0624e5 100644
 --- a/src/resolution/data-context.js
 +++ b/src/resolution/data-context.js
 @@ -14,7 +14,7 @@
@@ -2340,8 +2499,21 @@ index 3bac407..9394e76 100644
  import { DataModel } from '../state/data-model.js';
  import { MAX_FUNCTION_CALL_ARGS } from '../types/helpers.js';
  import { A2uiCatalogError, A2uiExpressionError, A2uiRpcError, A2uiValidationError, RpcErrorCode, } from '../errors.js';
+diff --git a/src/resolution/data-context.test.js b/src/resolution/data-context.test.js
+index 408f84c..0914f60 100644
+--- a/src/resolution/data-context.test.js
++++ b/src/resolution/data-context.test.js
+@@ -16,7 +16,7 @@
+ import * as assert from 'node:assert';
+ import { describe, it, beforeEach } from 'node:test';
+ import { signal, computed, peekValue, getValue, setValue, effect, setSignalImplementation, _PRIVATE_DEFAULT_SIGNAL_IMPLEMENTATION, } from '../reactivity/signals.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { DataModel } from '../state/data-model.js';
+ import { SurfaceModel } from '../state/surface-model.js';
+ import { DataContext, MAX_DYNAMIC_VALUE_DEPTH, getKnownSchemaKeys, validateFunctionArgs, isSingleAtKey, unescapeObjectKey, validateReservedDirectives, } from './data-context.js';
 diff --git a/src/resolution/generic-binder.d.ts b/src/resolution/generic-binder.d.ts
-index 68ecffa..f96e133 100644
+index ea6d64f..c7fe36e 100644
 --- a/src/resolution/generic-binder.d.ts
 +++ b/src/resolution/generic-binder.d.ts
 @@ -1,4 +1,4 @@
@@ -2350,8 +2522,34 @@ index 68ecffa..f96e133 100644
  import { ActionDispatchOptions } from '../common/metadata.js';
  import { Action, CheckRule, ChildList, DataBinding, FunctionCall } from '../types/common-types.js';
  import type { Action as V1Action, CheckRule as V1CheckRule } from '../v1_0/schema/common-types.js';
+diff --git a/src/resolution/generic-binder.test.js b/src/resolution/generic-binder.test.js
+index e05c59c..f5151bf 100644
+--- a/src/resolution/generic-binder.test.js
++++ b/src/resolution/generic-binder.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { GenericBinder, getSafeChildList, MAX_DYNAMIC_CHILD_LIST_SIZE, scrapeComponentBehavior, scrapeSchemaBehavior, } from './generic-binder.js';
+ import { ComponentContext } from './component-context.js';
+ import { SurfaceModel } from '../state/surface-model.js';
+diff --git a/src/resolution/node-resolver.test.js b/src/resolution/node-resolver.test.js
+index b1601b7..ee0d54e 100644
+--- a/src/resolution/node-resolver.test.js
++++ b/src/resolution/node-resolver.test.js
+@@ -21,7 +21,7 @@
+  */
+ import assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog, createFunctionImplementation, } from '../catalog/types.js';
+ import { CommonSchemas } from '../types/common-types.js';
+ import { ComponentModel } from '../state/component-model.js';
 diff --git a/src/resolution/ref-fields.d.ts b/src/resolution/ref-fields.d.ts
-index ec64b4e..21ccea3 100644
+index 936e5fd..fe49ca2 100644
 --- a/src/resolution/ref-fields.d.ts
 +++ b/src/resolution/ref-fields.d.ts
 @@ -1,4 +1,4 @@
@@ -2360,8 +2558,47 @@ index ec64b4e..21ccea3 100644
  import { type ChildRefKind } from '../types/child-ref-helpers.js';
  /**
   * Options for configuring child reference analysis.
+diff --git a/src/resolution/ref-fields.test.js b/src/resolution/ref-fields.test.js
+index bc6edb5..e3d51f4 100644
+--- a/src/resolution/ref-fields.test.js
++++ b/src/resolution/ref-fields.test.js
+@@ -15,7 +15,7 @@
+  */
+ import assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog } from '../catalog/types.js';
+ import { ActionSchema, ChildListSchema, ComponentIdSchema, DynamicStringSchema, } from '../v0_9/schema/common-types.js';
+ import { ChildSchema as V1ChildSchema } from '../v1_0/schema/common-types.js';
+diff --git a/src/rpc/rpc.test.js b/src/rpc/rpc.test.js
+index ce9d6ee..90faedc 100644
+--- a/src/rpc/rpc.test.js
++++ b/src/rpc/rpc.test.js
+@@ -15,7 +15,7 @@
+  */
+ import { describe, it } from 'node:test';
+ import * as assert from 'node:assert';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog, createFunctionImplementation } from '../catalog/types.js';
+ import { FormatStringImplementation, PluralizeImplementation, } from '../catalogs/basic/v1/functions/basic_functions.js';
+ import { A2uiError } from '../errors.js';
+diff --git a/src/state/surface-components-model.test.js b/src/state/surface-components-model.test.js
+index de7bb99..ba86a61 100644
+--- a/src/state/surface-components-model.test.js
++++ b/src/state/surface-components-model.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it, beforeEach } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog } from '../catalog/types.js';
+ import { SurfaceComponentsModel } from './surface-components-model.js';
+ import { ComponentModel } from './component-model.js';
 diff --git a/src/types/child-ref-helpers.d.ts b/src/types/child-ref-helpers.d.ts
-index de4d061..4f95c1f 100644
+index 1c9580f..b95c247 100644
 --- a/src/types/child-ref-helpers.d.ts
 +++ b/src/types/child-ref-helpers.d.ts
 @@ -1,4 +1,4 @@
@@ -2397,7 +2634,7 @@ index 740f7e6..9c79850 100644
  import { markChildRef } from './child-ref-helpers.js';
  export const ComponentIdSchema = markChildRef(z
 diff --git a/src/types/helpers.d.ts b/src/types/helpers.d.ts
-index 4d53bd4..3077d45 100644
+index 6bda19c..276c81f 100644
 --- a/src/types/helpers.d.ts
 +++ b/src/types/helpers.d.ts
 @@ -1,4 +1,4 @@
@@ -2407,7 +2644,7 @@ index 4d53bd4..3077d45 100644
  import { ChildListSchema, ComponentIdSchema } from './common-types.js';
  export { type ChildRefKind, type RefSchemaOptions, markChildRef, childRefKindOf };
 diff --git a/src/types/helpers.js b/src/types/helpers.js
-index 56e080e..a0ac455 100644
+index 1032da9..151a989 100644
 --- a/src/types/helpers.js
 +++ b/src/types/helpers.js
 @@ -13,7 +13,7 @@
@@ -2419,6 +2656,45 @@ index 56e080e..a0ac455 100644
  import { markChildRef, childRefKindOf, } from './child-ref-helpers.js';
  import { ChildListSchema, ComponentIdSchema } from './common-types.js';
  export { markChildRef, childRefKindOf };
+diff --git a/src/universal/a2ui-controller.test.js b/src/universal/a2ui-controller.test.js
+index 44926a0..446c3be 100644
+--- a/src/universal/a2ui-controller.test.js
++++ b/src/universal/a2ui-controller.test.js
+@@ -16,7 +16,7 @@
+ import * as assert from 'node:assert';
+ import { describe, it, before, beforeEach, after, afterEach } from 'node:test';
+ import { setupTestDom, teardownTestDom, asyncUpdate } from '../test/dom-setup.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ const MockTextApi = {
+     name: 'Text',
+     schema: z.object({
+diff --git a/src/universal/a2ui-lit-element.test.js b/src/universal/a2ui-lit-element.test.js
+index 591e29b..a17dcc8 100644
+--- a/src/universal/a2ui-lit-element.test.js
++++ b/src/universal/a2ui-lit-element.test.js
+@@ -19,7 +19,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+ // (`window`, `document`, `HTMLElement`, `customElements`) exist at module evaluation time.
+ import { asyncUpdate, setupTestDom, teardownTestDom } from '../test/dom-setup.js';
+ import { css, html, nothing, render } from 'lit';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog } from '../catalog/index.js';
+ import { basicCatalog } from '../catalogs/basic/v1/catalog.js';
+ import { MessageProcessor } from '../processing/message-processor.js';
+diff --git a/src/universal/basic_catalog/components/basic-catalog-a2ui-lit-element.test.js b/src/universal/basic_catalog/components/basic-catalog-a2ui-lit-element.test.js
+index b7e43a0..94aa59d 100644
+--- a/src/universal/basic_catalog/components/basic-catalog-a2ui-lit-element.test.js
++++ b/src/universal/basic_catalog/components/basic-catalog-a2ui-lit-element.test.js
+@@ -16,7 +16,7 @@
+ import * as assert from 'node:assert';
+ import { describe, it, before, beforeEach, after, afterEach } from 'node:test';
+ import { setupTestDom, teardownTestDom, asyncUpdate } from '../../../test/dom-setup.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { ComponentContext, MessageProcessor, Catalog, peekValue, } from '../../../v0_9/index.js';
+ import { CheckableSchema } from '../../../v0_9/schema/common-types.js';
+ import { NodeResolver } from '../../../resolution/node-resolver.js';
 diff --git a/src/universal/basic_catalog/theme.d.ts b/src/universal/basic_catalog/theme.d.ts
 index 57ff99b..335eb85 100644
 --- a/src/universal/basic_catalog/theme.d.ts
@@ -2443,7 +2719,7 @@ index 9562ca6..0beaf3a 100644
  export const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
  /**
 diff --git a/src/universal/host_accessibility.d.ts b/src/universal/host_accessibility.d.ts
-index 066beec..04a193c 100644
+index 4bc717a..d0f5e54 100644
 --- a/src/universal/host_accessibility.d.ts
 +++ b/src/universal/host_accessibility.d.ts
 @@ -10,7 +10,7 @@
@@ -2453,8 +2729,73 @@ index 066beec..04a193c 100644
 -import type { z } from 'zod';
 +import type { z } from 'zod/v3';
  import { type Signal } from '../reactivity/signals.js';
+ import type { ComponentContext } from '../resolution/component-context.js';
  import type { ComponentNode } from '../resolution/component-node.js';
- import type { ResolveA2uiProp } from '../resolution/generic-binder.js';
+diff --git a/src/universal/host_accessibility.test.js b/src/universal/host_accessibility.test.js
+index 25af64e..5f73de4 100644
+--- a/src/universal/host_accessibility.test.js
++++ b/src/universal/host_accessibility.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { after, afterEach, before, describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog } from '../catalog/types.js';
+ import { MessageProcessor } from '../processing/message-processor.js';
+ import { getValue, setValue, signal } from '../reactivity/signals.js';
+diff --git a/src/universal/is_web_component_implementation.test.js b/src/universal/is_web_component_implementation.test.js
+index 241592d..a3486f4 100644
+--- a/src/universal/is_web_component_implementation.test.js
++++ b/src/universal/is_web_component_implementation.test.js
+@@ -16,7 +16,7 @@
+ import { describe, it } from 'node:test';
+ import * as assert from 'node:assert';
+ import { isWebComponentImplementation } from './is_web_component_implementation.js';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ describe('isWebComponentImplementation', () => {
+     class MockElement {
+     }
+diff --git a/src/universal/register_universal_element.test.js b/src/universal/register_universal_element.test.js
+index 756f145..240f2b5 100644
+--- a/src/universal/register_universal_element.test.js
++++ b/src/universal/register_universal_element.test.js
+@@ -15,7 +15,7 @@
+  */
+ import { describe, it, after, beforeEach, afterEach } from 'node:test';
+ import * as assert from 'node:assert';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { setupTestDom, teardownTestDom } from '../test/dom-setup.js';
+ import { registerUniversalElement } from './register_universal_element.js';
+ // The mock classes below extend HTMLElement, so the DOM globals have to be in place before this
+diff --git a/src/universal/render-a2ui-node.test.js b/src/universal/render-a2ui-node.test.js
+index 7a96dfa..f76444e 100644
+--- a/src/universal/render-a2ui-node.test.js
++++ b/src/universal/render-a2ui-node.test.js
+@@ -17,7 +17,7 @@ import * as assert from 'node:assert';
+ import { describe, it, beforeEach, after } from 'node:test';
+ import { setupTestDom, teardownTestDom } from '../test/dom-setup.js';
+ import { html, nothing, render } from 'lit';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { ComponentContext } from '../resolution/component-context.js';
+ import { NodeResolver } from '../resolution/node-resolver.js';
+ import { getValue } from '../reactivity/signals.js';
+diff --git a/src/universal/to_web_component_implementation.test.js b/src/universal/to_web_component_implementation.test.js
+index 4291360..5b6ba20 100644
+--- a/src/universal/to_web_component_implementation.test.js
++++ b/src/universal/to_web_component_implementation.test.js
+@@ -15,7 +15,7 @@
+  */
+ import * as assert from 'node:assert';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { toWebComponentImplementation } from './to_web_component_implementation.js';
+ describe('toWebComponentImplementation', () => {
+     class MockElement {
 diff --git a/src/universal/web_component_implementation.d.ts b/src/universal/web_component_implementation.d.ts
 index f4ad52c..3bd8198 100644
 --- a/src/universal/web_component_implementation.d.ts
@@ -2567,7 +2908,7 @@ index 63d88cb..a189cd8 100644
  export declare interface StringValue extends z.infer<typeof StringValueSchema> {
  }
 diff --git a/src/v0_8/types/types.d.ts b/src/v0_8/types/types.d.ts
-index 6bfac5d..4b5fe36 100644
+index 6a6f2e5..209cf74 100644
 --- a/src/v0_8/types/types.d.ts
 +++ b/src/v0_8/types/types.d.ts
 @@ -1,7 +1,7 @@
@@ -4714,8 +5055,21 @@ index 213c862..0f4bd06 100644
  import { CallIdSchema, ExtensionsSchema, FunctionCallSchema, FunctionResponseSchema, } from './common-types.js';
  export const ActionMessageSchema = z
      .object({
+diff --git a/src/validation/integrity-checker.test.js b/src/validation/integrity-checker.test.js
+index fdd1db4..04ce5a2 100644
+--- a/src/validation/integrity-checker.test.js
++++ b/src/validation/integrity-checker.test.js
+@@ -18,7 +18,7 @@
+  */
+ import assert from 'node:assert/strict';
+ import { describe, it } from 'node:test';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { buildComponentRefMap } from '../catalog/reference-map.js';
+ import { Catalog } from '../catalog/types.js';
+ import { BASIC_COMPONENTS } from '../catalogs/basic/v1/components/basic_components.js';
 diff --git a/src/validation/payload-validator.js b/src/validation/payload-validator.js
-index 85db0ac..277dd86 100644
+index ba1aac2..57aee1b 100644
 --- a/src/validation/payload-validator.js
 +++ b/src/validation/payload-validator.js
 @@ -13,7 +13,7 @@
@@ -4727,3 +5081,16 @@ index 85db0ac..277dd86 100644
  import { isAtLeastVersion } from '../common/semver.js';
  import { isValidUax31Identifier } from '../common/uax31.js';
  import { A2uiValidationError } from '../errors.js';
+diff --git a/src/validation/payload-validator.test.js b/src/validation/payload-validator.test.js
+index 0932058..95ba85b 100644
+--- a/src/validation/payload-validator.test.js
++++ b/src/validation/payload-validator.test.js
+@@ -15,7 +15,7 @@
+  */
+ import { describe, it } from 'node:test';
+ import * as assert from 'node:assert';
+-import { z } from 'zod';
++import { z } from 'zod/v3';
+ import { Catalog } from '../catalog/types.js';
+ import { basicCatalog as v1BasicCatalog } from '../catalogs/basic/v1/catalog.js';
+ import { basicCatalog as v09BasicCatalog } from '../v0_9/basic_catalog/catalog.js';

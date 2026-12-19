@@ -54,12 +54,24 @@ impl CapTri {
     pub(super) fn new(bucket: i64, facing: usize, (corners, n, nl): ([[f64; 3]; 3], [f64; 3], f64), uv: &[[f64; 3]; 2], cell: f64) -> Self {
         let normal = n.map(|x| x / nl);
         let quantum = cell / KEY_CELLS;
-        let keys = corners.map(|q| q.map(|x| (x / quantum).round() as i64));
+        // Rounded half away from zero by hand: `f64::round` is a libm call
+        // on baseline x86_64, nine per cap. NaN lands on 0, as `round` would.
+        let grid = |x: f64| {
+            let y = x / quantum;
+            (if y >= 0.0 { y + 0.5 } else { y - 0.5 }) as i64
+        };
+        let keys = corners.map(|q| q.map(grid));
         let mut key = keys;
         key.sort_unstable();
         let lateral = corners.map(|q| project(uv, q));
-        let span = |k: usize, pick: fn(f64, f64) -> f64| pick(pick(lateral[0][k], lateral[1][k]), lateral[2][k]);
-        let bounds = [[span(0, f64::min) - cell, span(1, f64::min) - cell], [span(0, f64::max) + cell, span(1, f64::max) + cell]];
+        let (mut lo, mut hi) = (lateral[0], lateral[0]);
+        for p in &lateral[1..] {
+            for k in 0..2 {
+                lo[k] = if p[k] < lo[k] { p[k] } else { lo[k] };
+                hi[k] = if p[k] > hi[k] { p[k] } else { hi[k] };
+            }
+        }
+        let bounds = [lo.map(|x| x - cell), hi.map(|x| x + cell)];
         CapTri {
             bucket,
             facing,

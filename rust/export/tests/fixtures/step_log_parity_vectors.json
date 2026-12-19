@@ -1133,6 +1133,46 @@
    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "replay-move": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+   "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+   "#3=IFCWALL('0WallGlobalId000000003',$,'Other',$,$,$,$,$,$);",
+   "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#11=IFCUNITASSIGNMENT((#10));",
+   "#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);",
+   "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+   "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21));",
+   "#23=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#22);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "replay-retype": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+   "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+   "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#11=IFCUNITASSIGNMENT((#10));",
+   "#20=IFCPROPERTYSINGLEVALUE('Empty',$,$,$);",
+   "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+   "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#20,#21));",
+   "#23=IFCRELDEFINESBYTYPE('0RelGlobalId0000000023',$,$,$,(#1),#24);",
+   "#24=IFCWALLTYPE('0WallTypeGlobalId00024',$,'Type',$,$,$,$,$,$,.NOTDEFINED.);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -9864,6 +9904,276 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "delete-under-current-set-name",
+   "why": "#14048: A delete by the new name replaces the renamed set and relation exactly once.",
+   "source": "replay-overlay",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "oldValue": null,
+      "attributeName": "Name",
+      "newValue": "Next"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "oldValue": null,
+      "psetName": "Next",
+      "propName": "Empty",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#24=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Next',$,(#21));",
+    "#25=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#24);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "move-relationship-before-delete",
+   "why": "#14048: The new wall can delete a member after a positional RelatedObjects edit.",
+   "source": "replay-move",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 23,
+      "oldValue": null,
+      "attributeName": "@4",
+      "newValue": [
+       "#3"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 3,
+      "oldValue": null,
+      "psetName": "Pset_A",
+      "propName": "Empty",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#3=IFCWALL('0WallGlobalId000000003',$,'Other',$,$,$,$,$,$);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#24=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#21));",
+    "#25=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#3),#24);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "relist-type-before-edit",
+   "why": "#14048: Replacing the ordinary set must not reattach the lining removed from HasPropertySets.",
+   "source": "door-lining",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "attributeName": "@5",
+      "newValue": [
+       "#32"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Keep",
+      "newValue": "changed",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
+    "#40=IFCPROPERTYSINGLEVALUE('Glazing',$,IFCLABEL('double'),$);",
+    "#41=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#42=IFCPROPERTYSET('0WindowSetGlobalId0042',$,'Pset_WindowCommon',$,(#40,#41));",
+    "#43=IFCWINDOWSTYLE('0WindowStyleGlobalId43',$,'Window style',$,$,(#42),$,$,.NOTDEFINED.,.SINGLE_PANEL.,.F.,.F.);",
+    "#44=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('changed'),$);",
+    "#45=IFCPROPERTYSET('0DoorSetGlobalId000032',$,'Pset_DoorCommon',$,(#30,#44));",
+    "#33=IFCDOORSTYLE('0DoorStyleGlobalId0033',$,'Door style',$,$,(#45),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "rename-owned-set-before-delete",
+   "why": "#14048: The type must point only to the replacement for its positionally renamed set and the untouched lining.",
+   "source": "door-lining",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 32,
+      "oldValue": null,
+      "attributeName": "@2",
+      "newValue": "Next"
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Next",
+      "propName": "Keep",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#30=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+    "#34=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId034',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$);",
+    "#40=IFCPROPERTYSINGLEVALUE('Glazing',$,IFCLABEL('double'),$);",
+    "#41=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#42=IFCPROPERTYSET('0WindowSetGlobalId0042',$,'Pset_WindowCommon',$,(#40,#41));",
+    "#43=IFCWINDOWSTYLE('0WindowStyleGlobalId43',$,'Window style',$,$,(#42),$,$,.NOTDEFINED.,.SINGLE_PANEL.,.F.,.F.);",
+    "#44=IFCPROPERTYSET('0DoorSetGlobalId000032',$,'Next',$,(#30));",
+    "#33=IFCDOORSTYLE('0DoorStyleGlobalId0033',$,'Door style',$,$,(#44,#34),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "retype-relationship-before-delete",
+   "why": "#14048: Changing a type assignment into a property relationship makes its definition available to the wall.",
+   "source": "replay-retype",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ENTITY_TYPE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 23,
+      "oldValue": null,
+      "entityType": "IfcRelDefinesByProperties",
+      "newValue": "IfcRelDefinesByProperties"
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 23,
+      "oldValue": null,
+      "attributeName": "@5",
+      "newValue": "#22"
+     },
+     {
+      "id": "m3",
+      "type": "DELETE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "oldValue": null,
+      "psetName": "Pset_A",
+      "propName": "Empty",
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('k'),$);",
+    "#24=IFCWALLTYPE('0WallTypeGlobalId00024',$,'Type',$,$,$,$,$,$,.NOTDEFINED.);",
+    "#25=IFCPROPERTYSET('0PsetGlobalId000000022',$,'Pset_A',$,(#21));",
+    "#26=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#25);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [
@@ -10952,6 +11262,62 @@
     "exportedAt": 0
    },
    "error": "Cannot edit \"Lining\": it is a predefined property set"
+  },
+  {
+   "name": "delete-clears-session-member-before-predefined-edit",
+   "why": "#14048: After deleting the ordinary set, a session-only member cannot claim an edit against a renamed lining.",
+   "source": "door-lining",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "propName": "X",
+      "newValue": "first",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_PROPERTY_SET",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "newValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 34,
+      "oldValue": null,
+      "attributeName": "Name",
+      "newValue": "Pset_DoorCommon"
+     },
+     {
+      "id": "m4",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "propName": "X",
+      "newValue": "second",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Cannot edit \"Pset_DoorCommon\": it is a predefined property set"
   }
  ]
 }

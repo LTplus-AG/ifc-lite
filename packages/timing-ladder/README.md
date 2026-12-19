@@ -7,8 +7,15 @@ budget. It is a timing check over a finite ladder, not a proof of linearity:
 a superlinear implementation that stays under the budget on every rung passes.
 
 It replaces two near-identical copies that used to live in the numeric-literal
-tests of `@ifc-lite/encoding` and `@ifc-lite/ids` (#3224). Both packages now
-take it as a devDependency.
+tests of `@ifc-lite/encoding` and `@ifc-lite/ids` (#3224).
+
+## Consumers
+
+Verified on `main` on 2026-12-19: `@ifc-lite/ids` is the only consumer, as a
+devDependency, in `packages/ids/src/constraints/numeric-literal.test.ts`. The
+`@ifc-lite/encoding` test that used it was deleted (#12921) and its
+devDependency removed (#13389). `packages/lca/test/helpers.ts` cites this
+package's budget in comments but does not import it.
 
 ```ts
 import { firstBlownRung } from '@ifc-lite/timing-ladder';

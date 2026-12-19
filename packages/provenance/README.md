@@ -63,6 +63,10 @@ kinds against frozen v0 hashes. The [merge battery](./test/merge-battery.test.ts
 checks the certified merge model. Neither suite needs an application consumer
 or an external IFC fixture.
 
+Verified on `main` on 2026-12-19: no workspace package or app depends on this
+package. Its consumers are its own suites, that CI job, and the ifc-git
+architecture notes (`docs/architecture/ifc-git/`), which build on `SPEC.md`.
+
 ## What it does
 
 Pure and store-agnostic (like `@ifc-lite/diff`): it never touches a parser,

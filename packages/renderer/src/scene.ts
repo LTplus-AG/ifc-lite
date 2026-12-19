@@ -23,7 +23,7 @@ import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodec
 import { SceneSnapshotLifecycle } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
-import { copyMeshShell, materializeCompactMeshes } from '@ifc-lite/geometry/compact';
+import { materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import { flushQueuedMeshes } from './scene-flush.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
@@ -51,9 +51,19 @@ import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js
 import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
-import { hashGeometry } from './mesh-geometry-hash.js';
 import { LATTICE_KEY_SUFFIX, markOffLattice, resolvePrecisionBucket, type PrecisionBucket } from './scene-bucket-routing.js';
-import { residentBatchBytes, sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
+import { sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
+import {
+  drainColdTierIn,
+  enforceGpuBudgetIn,
+  enforceHostBudgetIn,
+  processResidencyRestoresIn,
+  requestBatchResidencyIn,
+  setColdGeometryProviderIn,
+  setGpuResidencyBudgetIn,
+  setHostResidencyBudgetIn,
+  type SceneResidencyBridge,
+} from './scene-residency.js';
 import {
   applyInstancedOccurrenceOverride,
   bumpTemplateSelectedCount as bumpTemplateSelectedCountIn,
@@ -74,7 +84,7 @@ import { cloneOverrides, inheritedQuantization, type BatchQuantization } from '.
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
 import { VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
-import { BatchUseFrames, residentCpuBytes, selectEvictions, type ResidencyShell, type ColdGeometryProvider } from './residency.js';
+import { BatchUseFrames, residentCpuBytes, type ColdGeometryProvider } from './residency.js';
 import { SubsetParentResidency } from './scene-subset-residency.js';
 import { releaseInstanceVertices } from './scene-model-translation.js';
 import { ModelTranslations, type ModelYaw } from './model-translation.js';
@@ -92,22 +102,7 @@ import {
 } from './partial-batch-cache.js';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { prepareInstancedRender } from './instanced-render.js';
-import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, repartitionHydratedRecoveryBucket, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
-
-// The cold tier is prepared only for scenes with a persisted geometry provider.
-let coldResidency: typeof import('./scene-cold-residency.js') | undefined;
-let loadingColdResidency: Promise<void> | undefined;
-function prepareColdResidency(): Promise<void> {
-  return loadingColdResidency ??= import('./scene-cold-residency.js').then(module => { coldResidency = module; })
-    .catch(error => {
-      loadingColdResidency = undefined;
-      console.warn('[Scene] cold residency could not be loaded:', error);
-    });
-}
-const coldResidencyDeps = {
-  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
-  latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
-};
+import { discardSceneGpuResourcesForRecovery, prepareSceneDeviceRecovery, restoreSceneGpuResourcesAfterRecovery, type SceneDeviceRecoveryPreparation } from './scene-device-recovery.js';
 
 /**
  * One GPU-uploaded instanced template: unique geometry (slot-0 vertex + index
@@ -534,14 +529,7 @@ export class Scene {
   // meshData to rebuild from — that is phase 3b's evict-to-disk territory).
 
   /** Set (or clear) the GPU residency budget in bytes. */
-  setGpuResidencyBudget(bytes: number | null): void {
-    if (bytes !== null && !(Number.isFinite(bytes) && bytes > 0)) {
-      console.warn('[Scene] ignoring invalid GPU residency budget:', bytes);
-      return;
-    }
-    this.gpuBudgetBytes = bytes;
-    this.residencyOverBudgetWarned = false;
-  }
+  setGpuResidencyBudget(bytes: number | null): void { setGpuResidencyBudgetIn(this, Scene.residencyBridge, bytes); }
 
   getGpuResidencyBudget(): number | null {
     return this.gpuBudgetBytes;
@@ -571,15 +559,7 @@ export class Scene {
    * app's animation loop) — the batch is skipped this frame and pops back in
    * within a frame or two.
    */
-  requestBatchResidency(batch: BatchedMesh): void {
-    const bucket = this.buckets.get(batch.colorKey);
-    if (!bucket || bucket.batchedMesh !== batch) return;
-    // Warm (CPU kept) OR cold (disk-restorable) — both are restorable.
-    if (bucket.meshData.length > 0 || this.coldBuckets.has(bucket.key)) {
-      this.residencyRestoreQueue.add(bucket.key);
-      this.subsetResidency.warmOnly.delete(bucket.key);
-    }
-  }
+  requestBatchResidency(batch: BatchedMesh): void { requestBatchResidencyIn(this, batch); }
 
   /** A partial sub-batch wants an evicted batch's CPU pieces, not its GPU buffers (#9050). */
   requestBatchPieces(batch: BatchedMesh): boolean { return this.subsetResidency.requestPieces(batch); }
@@ -594,41 +574,14 @@ export class Scene {
    * Returns the number of batches restored.
    */
   processResidencyRestores(device: GPUDevice, pipeline: RenderPipeline, budgetMs: number = 6): number {
-    if (this.residencyRestoreQueue.size === 0) return 0;
-    const start = performance.now();
-    let restored = 0;
-    for (const key of this.residencyRestoreQueue) {
-      this.residencyRestoreQueue.delete(key);
-      const bucket = this.buckets.get(key);
-      const old = bucket?.batchedMesh;
-      // Only restore a still-evicted bucket batch — a recolour/finalize may
-      // have rebuilt (or emptied) it in the meantime.
-      if (!bucket || !old || old.gpuResident !== false) { this.subsetResidency.warmOnly.delete(key); continue; }
-      // Cold bucket: geometry is on disk — kick off the async provider fetch
-      // (it re-queues the key as warm when the meshes land).
-      if (bucket.meshData.length === 0) {
-        if (this.coldBuckets.has(key)) this.startColdRestore(key);
-        continue;
-      }
-      if (this.subsetResidency.warmOnly.delete(key)) { restored++; continue; } // warm again, only a subset wanted it: no parent rebuild
-
-      this.subsetResidency.rebuildEvicted(bucket, old, device, pipeline);
-      restored++;
-      if (performance.now() - start >= budgetMs) break;
-    }
-    return restored;
+    return processResidencyRestoresIn(this, Scene.residencyBridge, device, pipeline, budgetMs);
   }
 
   // ─── Cold tier (issue #1682 phase 3b) ──────────────────────────────────
 
   /** Wire the cold-storage source (v13 cache chunks). Null disables the tier. */
   setColdGeometryProvider(provider: ColdGeometryProvider | null): void {
-    this.coldProvider = provider;
-    if (provider && !coldResidency) {
-      void prepareColdResidency().then(() => {
-        if (this.coldProvider === provider) this.enforceHostBudget();
-      }).catch(error => console.warn('[Scene] cold residency could not enforce the host budget:', error));
-    }
+    setColdGeometryProviderIn(this, Scene.residencyBridge, provider);
   }
 
   /**
@@ -702,14 +655,7 @@ export class Scene {
   }
 
   /** Set (or clear) the HOST budget in bytes for bucket CPU geometry. */
-  setHostResidencyBudget(bytes: number | null): void {
-    if (bytes !== null && !(Number.isFinite(bytes) && bytes > 0)) {
-      console.warn('[Scene] ignoring invalid host residency budget:', bytes);
-      return;
-    }
-    this.hostBudgetBytes = bytes;
-    this.hostBudgetWarning.emitted = false;
-  }
+  setHostResidencyBudget(bytes: number | null): void { setHostResidencyBudgetIn(this, Scene.residencyBridge, bytes); }
 
   /** Notify caches when CPU geometry is discarded; return an unsubscribe handle. */
   onHostEviction(listener: () => void): () => void { this.hostEvictionListeners.add(listener); return () => { this.hostEvictionListeners.delete(listener); }; }
@@ -727,23 +673,7 @@ export class Scene {
     this.dirtyBuckets.add(key);
   }
 
-  /**
-   * Demote warm buckets (GPU-evicted, CPU kept) to cold (shell only) until
-   * bucket CPU bytes fit the host budget. Same LRU policy as the GPU tier.
-   * Eligibility is strict: pristine, non-overflow ("#N" sub-buckets are
-   * excluded — their piece membership cannot be re-derived unambiguously),
-   * GPU-evicted, provider present. Cold eviction removes the bucket's meshes
-   * from meshDataMap/meshDataBucket too — that is what actually frees the
-   * typed arrays.
-   */
-  private enforceHostBudget(): void {
-    const budget = this.hostBudgetBytes;
-    if (budget === null || !this.coldProvider) return;
-    if (this.geometryReleased || this.ephemeralStreamingMode) return;
-    if (this.streamingFragments.length > 0 || this.finalizeInProgress) return; // see enforceGpuBudget
-
-    coldResidency?.evictColdBuckets(this, budget, this.hostBudgetWarning, coldResidencyDeps);
-  }
+  private enforceHostBudget(): void { enforceHostBudgetIn(this, Scene.residencyBridge); }
 
   /**
    * Restore EVERY cold bucket to warm (used before the cold provider goes
@@ -752,38 +682,7 @@ export class Scene {
    * Resolves when all in-flight restores settle; failures are logged by the
    * per-bucket restore path and leave those buckets cold.
    */
-  async drainColdTier(): Promise<void> {
-    if (this.coldProvider && !coldResidency) await prepareColdResidency();
-    if (this.coldBuckets.size === 0) return;
-    for (const key of Array.from(this.coldBuckets)) {
-      this.startColdRestore(key);
-    }
-    await Promise.all(Array.from(this.coldRestoresInFlight.values()));
-  }
-
-  /** Kick off the async disk restore for a cold bucket the draw loop wants.
-   *  On completion the bucket is warm again and re-queued for GPU rebuild. */
-  private startColdRestore(key: string): void {
-    if (this.geometryReleased || this.ephemeralStreamingMode) return;
-    if (this.coldRestoresInFlight.has(key)) return;
-    const bucket = this.buckets.get(key);
-    const shell = bucket?.batchedMesh;
-    const provider = this.coldProvider;
-    if (!bucket || !shell || !shell.bounds || !provider) return;
-
-    const sourceBounds = this.modelTranslations.sourceDrawableBounds(shell)!;
-    const residency = coldResidency;
-    if (!residency) return;
-    const promise = provider.loadMeshesInBounds(sourceBounds.min, sourceBounds.max)
-      .then(meshes => residency.restoreColdBucket(this, key, bucket, shell, meshes, coldResidencyDeps))
-      .catch((err) => {
-        console.warn('[Scene] cold restore failed (bucket stays cold, will retry on demand):', err);
-      })
-      .finally(() => {
-        this.coldRestoresInFlight.delete(key);
-      });
-    this.coldRestoresInFlight.set(key, promise);
-  }
+  async drainColdTier(): Promise<void> { return drainColdTierIn(this, Scene.residencyBridge); }
 
   /** Synchronously rebuild the evicted bucket batches a one-shot capture render
    *  (IDS/clash/BCF snapshot) may reveal; see SubsetParentResidency.restoreAll. */
@@ -796,66 +695,21 @@ export class Scene {
    * evicts a batch drawn this frame — a visible set larger than the budget
    * renders correctly and stays over budget (warned once).
    */
-  enforceGpuBudget(): void {
-    // Host (CPU) tier rides the same post-submit hook on a slow cadence —
-    // warm->cold demotion is not latency-sensitive and the CPU-bytes walk is
-    // O(total meshes).
-    if (this.hostBudgetBytes !== null && --this.hostEnforceCountdown <= 0) {
-      this.hostEnforceCountdown = 120;
-      this.enforceHostBudget();
-    }
+  enforceGpuBudget(): void { enforceGpuBudgetIn(this, Scene.residencyBridge); }
 
-    const budget = this.gpuBudgetBytes;
-    if (budget === null) return;
-    if (this.geometryReleased || this.ephemeralStreamingMode) return;
-    this.subsetResidency.sweep();
-    // Start once the scene is stable: not while streaming, nor in a sliced finalize, whose unpublished
-    // batches look never-drawn and whose old fragments still cut subsets from meshDataMap (#9254).
-    if (this.streamingFragments.length > 0 || this.finalizeInProgress) return;
-
-    // Sizes only first: this runs after every frame, and under budget (the
-    // common case) the eviction bookkeeping below, whose ownership scan is
-    // O(meshes) per undrawn bucket, is never needed.
-    let residentBytes = 0;
-    for (const bucket of this.buckets.values()) {
-      const b = bucket.batchedMesh;
-      if (b && b.gpuResident !== false) residentBytes += residentBatchBytes(b);
-    }
-    if (residentBytes <= budget) return;
-
-    const shells: ResidencyShell[] = [];
-    for (const bucket of this.buckets.values()) {
-      const b = bucket.batchedMesh;
-      if (!b || b.gpuResident === false) continue;
-      const bytes = residentBatchBytes(b);
-      const lastDrawn = this.lastDrawnFrame.get(b.id) ?? -1;
-      if (lastDrawn === this.residencyFrame) continue;      // drawn this frame: not evictable
-      if (bucket.meshData.length === 0) continue;           // no rebuild source: keep resident
-      if (bucket.meshData.some(part => this.appearanceController?.owns(part.expressId))) continue;
-      shells.push({ key: bucket.key, bytes, lastDrawnFrame: lastDrawn });
-    }
-
-    const evictKeys = selectEvictions(shells, residentBytes, budget, this.residencyFrame);
-    let evictedBytes = 0;
-    for (const key of evictKeys) {
-      const bucket = this.buckets.get(key);
-      const batch = bucket?.batchedMesh;
-      if (!bucket || !batch || batch.gpuResident === false) continue;
-      destroyGpuResources(batch);
-      batch.gpuResident = false;
-      evictedBytes += residentBatchBytes(batch);
-      this.subsetResidency.noteEvicted(batch);
-    }
-
-    if (residentBytes - evictedBytes > budget && !this.residencyOverBudgetWarned) {
-      this.residencyOverBudgetWarned = true;
-      console.warn(
-        `[Scene] GPU residency budget ${(budget / 1048576).toFixed(0)}MB exceeded by the ` +
-        `recently-drawn set (${((residentBytes - evictedBytes) / 1048576).toFixed(0)}MB resident) — ` +
-        `nothing old enough to evict. Rendering is unaffected.`
-      );
-    }
-  }
+  private static readonly residencyBridge: SceneResidencyBridge = {
+    getResidencyOverBudgetWarned: (s) => s.residencyOverBudgetWarned,
+    setResidencyOverBudgetWarned: (s, v) => { s.residencyOverBudgetWarned = v; },
+    getColdProvider: (s) => s.coldProvider,
+    setColdProvider: (s, p) => { s.coldProvider = p; },
+    getHostBudgetBytes: (s) => s.hostBudgetBytes,
+    setHostBudgetBytes: (s, b) => { s.hostBudgetBytes = b; },
+    decrementHostEnforceCountdown: (s) => --s.hostEnforceCountdown,
+    resetHostEnforceCountdown: (s, frames) => { s.hostEnforceCountdown = frames; },
+    coldRestoresInFlight: (s) => s.coldRestoresInFlight,
+    hostBudgetWarning: (s) => s.hostBudgetWarning,
+    enforceHostBudget: (s) => { s.enforceHostBudget(); },
+  };
 
   /** Rebuild now, within a per-frame cap, an evicted parent whose subset was on screen last frame (#9050). */
   restoreSubsetParentNow(batch: BatchedMesh, device: GPUDevice, pipeline: RenderPipeline): BatchedMesh | null { return this.subsetResidency.restoreParentNow(batch, device, pipeline); }

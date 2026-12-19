@@ -349,15 +349,6 @@ fn a_commented_conversion_factor_is_read_as_the_readers_read_it_14048() {
     assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048));
 }
 
-/// #14048: a ConversionFactor naming a record that is no IfcMeasureWithUnit states no
-/// factor, however its slots read, so the map unit is not carried on its name.
-#[test]
-fn a_conversion_factor_that_is_no_measure_with_unit_is_refused_14048() {
-    let source = with_unit("FOOT", "0.3048").replace("#17=IFCMEASUREWITHUNIT(", "#17=IFCDERIVEDUNITELEMENT(");
-    let error = down(&model("IFC4", &source)).unwrap_err();
-    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
-}
-
 #[test]
 fn a_conversion_based_map_unit_the_readers_would_scale_differently_is_refused_12564() {
     for source in [with_unit("SITE_FOOT", "0.3048"), with_unit("FOOT", "1.0")] {

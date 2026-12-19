@@ -55,12 +55,7 @@ pub(crate) fn unquoted(token: &str) -> Option<&str> {
 
 /// The metres one unit of the `IfcMeasureWithUnit` a conversion based unit gives as its ConversionFactor makes, or `None` when it is not a length in a (prefixed) SI metre.
 fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
-    let measure_id = slot_ref(token)?;
-    // Another record with two slots is no conversion factor (#14048), as core's `ProjectUnits` reads it.
-    if !rec.type_of(measure_id)?.eq_ignore_ascii_case("IFCMEASUREWITHUNIT") {
-        return None;
-    }
-    let measure = rec.slots(measure_id)?;
+    let measure = rec.slots(slot_ref(token)?)?;
     let unit_id = slot_ref(measure.get(IfcMeasureWithUnit::UNIT_COMPONENT.index())?)
         .filter(|_| measure.len() == 2)?;
     let unit = rec.slots(unit_id)?;

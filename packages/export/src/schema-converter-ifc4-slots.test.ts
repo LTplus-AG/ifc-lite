@@ -145,3 +145,12 @@ END-ISO-10303-21;`;
     }
   });
 });
+
+describe('Ifc4SlotCheck frames the record past a commented head (#14048)', () => {
+  it('counts a required `$` after a head comment holding `(` or `=` (#14048)', () => {
+    const check = new Ifc4SlotCheck();
+    check.apply('#12/* ( = */=IFCPROJECTEDCRS($,$,$,$,$,$,$);');
+    check.apply('#13 /* = */ = IFCPROJECTEDCRS(/* n */ $ ,$,$,$,$,$,$) /* ) */;');
+    expect(check.warnings()).toEqual([expect.stringMatching(/^2 slot\(s\) keep \$ where IFC4 requires/)]);
+  });
+});

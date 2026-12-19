@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { frameArgs, stepRecordFrame } from './step-record-frame.js';
 import { IFC4_REQUIRED_SLOTS, IFC4X3_REQUIRED_SLOTS, type Ifc4RequiredSlot, type Ifc4RequiredSlotRow } from './generated/ifc4-required-slots.js';
 
 /** A target whose required slots are counted. */
@@ -61,13 +62,12 @@ export class Ifc4SlotCheck {
    * {@link Ifc2x3SlotFill} uses).
    */
   apply(line: string, target: RequiredSlotTarget = 'IFC4'): string {
-    const open = line.indexOf('(');
-    const close = line.lastIndexOf(')');
-    const eq = line.indexOf('=');
-    if (eq < 0 || open <= eq || close <= open) return line;
-    const row = BY_TARGET[target].get(line.slice(eq + 1, open).trim().toUpperCase());
+    // A comment before the `=` may hold a `(` or `=` (#14048).
+    const frame = stepRecordFrame(line, { allowMissingSemicolon: true });
+    if (frame === null) return line;
+    const row = BY_TARGET[target].get(line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase());
     if (row === undefined) return line;
-    const values = splitTopLevelStepArguments(line.slice(open + 1, close));
+    const values = splitTopLevelStepArguments(frameArgs(line, frame));
     if (values === null || values.length !== row.arity) return line;
     this.requiredUnfilled[target] += row.slots.filter(([index]) => NULL_TOKEN.test(values[index])).length;
     return line;

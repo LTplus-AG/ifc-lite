@@ -247,3 +247,58 @@ fn corners_a_hair_from_the_closing_knot_are_sampled_where_they_are() {
         );
     }
 }
+
+fn assert_near_any(points: &[Point3<f64>], wanted: [f64; 2]) {
+    let wanted = Point3::new(wanted[0], wanted[1], 0.0);
+    assert!(points.iter().any(|p| (p - wanted).norm() < 1e-9), "{wanted:?} is missing from {points:?}");
+}
+
+#[test]
+fn a_spike_between_corners_near_f64_max_keeps_its_peak() {
+    // The spike above, its knots moved to 1e308..1.5e308: the sum of two
+    // knots overflows, so a midpoint taken as (a + b) / 2 is infinite.
+    let content = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((0.2495,0.,0.));\n\
+#3=IFCCARTESIANPOINT((0.499,0.,0.));\n#4=IFCCARTESIANPOINT((0.5,2.,0.));\n#5=IFCCARTESIANPOINT((0.501,0.,0.));\n\
+#6=IFCCARTESIANPOINT((0.7505,0.,0.));\n#7=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6,#7),.UNSPECIFIED.,.F.,.F.,(3,2,2,3),\
+(1.E308,1.2495E308,1.2505E308,1.5E308));\n";
+    assert_near_any(&sample(content), [0.5, 1.0]);
+}
+
+#[test]
+fn a_line_on_huge_negative_knots_stays_on_its_line() {
+    // Refinement midpoints of -1.5e308..-1e308 overflowed to -inf, which the
+    // evaluator reads as the origin.
+    let content = "#1=IFCCARTESIANPOINT((10.,10.,0.));\n#2=IFCCARTESIANPOINT((11.,10.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2),.UNSPECIFIED.,.F.,.F.,(2,2),(-1.5E308,-1.E308));\n";
+    let points = sample(content);
+    assert!(points.len() >= 2, "{points:?}");
+    for p in &points {
+        assert!((p.y - 10.0).abs() < 1e-9 && (10.0 - 1e-9..=11.0 + 1e-9).contains(&p.x), "{p:?} is off the line: {points:?}");
+    }
+}
+
+#[test]
+fn a_knot_range_past_f64_max_refuses_the_curve() {
+    // A closed unit square over knots -1e308..1e308, a range whose length
+    // overflows f64: its grid was NaN and it collapsed to a point. Refused,
+    // not collapsed.
+    let content = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#3=IFCCARTESIANPOINT((1.,1.,0.));\n#4=IFCCARTESIANPOINT((0.,1.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#1),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),\
+(-1.E308,-5.E307,0.,5.E307,1.E308));\n";
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).expect("the curve decodes");
+    assert!(sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).is_err());
+}
+
+#[test]
+fn a_non_finite_knot_refuses_the_curve() {
+    // 1.E309 overflows f64: the lossless decoder reads it as infinity, a
+    // knot no curve can be evaluated on.
+    let content = "#1=IFCCARTESIANPOINT((10.,10.,0.));\n#2=IFCCARTESIANPOINT((11.,10.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.E309));\n";
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).expect("the curve decodes");
+    assert!(sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).is_err());
+}

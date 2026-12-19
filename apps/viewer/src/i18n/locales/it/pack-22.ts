@@ -338,6 +338,8 @@ export const pack22It = {
   "gaussianCapture.error.rendererUnavailable": "Il renderer del visualizzatore non può accettare acquisizioni gaussiane al momento; l'acquisizione non è stata decodificata.",
   "gaussianCapture.error.loadFailed": "Impossibile caricare l'acquisizione gaussiana: {reason}",
   "gaussianCapture.error.webgpu": "Le acquisizioni gaussiane richiedono la vista 3D WebGPU, qui non disponibile. L'acquisizione non è stata decodificata.",
+  "pointCloudLoad.error.rendererUnavailable": "La vista 3D WebGPU non è riuscita ad avviarsi, quindi questa nuvola di punti non è stata caricata.",
+  "pointCloudLoad.error.webgpu": "Le nuvole di punti richiedono la vista 3D WebGPU, che non è disponibile in questo browser.",
   "gaussianCapture.export.notice": {"one": "{formatted} acquisizione gaussiana caricata. I dati delle acquisizioni non sono inclusi in questa esportazione. Usa «Scarica il file posizionato» per il PLY gaussiano. Le istantanee BCF possono mostrare le acquisizioni visibili.", "other": "{formatted} acquisizioni gaussiane caricate. I dati delle acquisizioni non sono inclusi in questa esportazione. Usa «Scarica il file posizionato» per il PLY gaussiano. Le istantanee BCF possono mostrare le acquisizioni visibili.", "many": "{formatted} acquisizioni gaussiane caricate. I dati delle acquisizioni non sono inclusi in questa esportazione. Usa «Scarica il file posizionato» per il PLY gaussiano. Le istantanee BCF possono mostrare le acquisizioni visibili."},
   "gaussianCapture.row.summary": {
     "one": "{formatted} splat · non calibrata",

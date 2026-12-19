@@ -216,7 +216,8 @@ impl Overlay {
                 let ordinary = self.new_psets.get(&e).is_some_and(|s| s.iter().any(|p| p.name == set)) || self.base_has_set(base, e, set);
                 // The unmasked base set keeps its base members for the claim.
                 let held = self.has_property(base, e, set, name) || self.base_has_property(base, e, set, name);
-                !held && (!ordinary || predefined.iter().any(|p| p.properties.iter().any(|pr| pr == name)))
+                // An override left behind by a rename cannot own a member by itself.
+                !ordinary || (!held && predefined.iter().any(|p| p.properties.iter().any(|pr| pr == name)))
             }
         };
         if refused {

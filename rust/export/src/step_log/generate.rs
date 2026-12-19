@@ -23,9 +23,9 @@ use super::cow::{next_occurrence, ReuseByName, SourceSets};
 use super::enumerated::enumerated_tokens;
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
+use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
-use super::live_members::current_set_name;
 use super::units::{find_length_unit_reference, normalize_map_unit_name};
 use super::values::Unwritable;
 

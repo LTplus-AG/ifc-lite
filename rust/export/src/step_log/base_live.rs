@@ -149,12 +149,19 @@ impl BaseSets<'_, '_> {
             let name = attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str).unwrap_or("").to_string();
             let mut properties = Vec::new();
             if let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) {
+                let mut source_indices = None;
                 for (index, item) in items.iter().enumerate() {
                     let JsVal::Num(n) = item else { continue };
                     let Some((pty, pattrs)) = self.live(o, *n as u32) else { continue };
                     let pname = pattrs.first().and_then(JsVal::as_str).unwrap_or("");
                     if !pname.is_empty() {
-                        properties.push(self.row(pid, index, &pty, &pattrs, pname));
+                        let source_index = if pty == "IFCCOMPLEXPROPERTY" && o.has_record_edits(pid) {
+                            let indices = source_indices.get_or_insert_with(|| self.source_member_indices(pid));
+                            indices.get(&(*n as u32)).copied().unwrap_or(usize::MAX)
+                        } else {
+                            index
+                        };
+                        properties.push(self.row(pid, source_index, &pty, &pattrs, pname));
                     }
                 }
             }

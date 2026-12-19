@@ -188,11 +188,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         sets
     }
 
-    /// `extractPsetMemberRows`: each live member's row, from its record as the
-    /// export writes it and under its Name. A complex member's parts come from
-    /// set `set`'s source listing where the source set lists it, else the
-    /// budget marker.
-    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+    /// Complex values are budgeted by position in the source set. A live
+    /// listing can move the member, so find its original position by id.
+    fn source_member_indices(&self, set: u32) -> HashMap<u32, usize> {
         let source = self.src.entity(set).filter(|(ty, _)| ty == "IFCPROPERTYSET");
         let items = source.as_ref().and_then(|(_, attrs)| attrs.get(HAS_PROPERTIES_SLOT)?.as_arr()).unwrap_or(&[]);
         let mut first_index = HashMap::with_capacity(items.len());
@@ -201,6 +199,15 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 first_index.entry(*n as u32).or_insert(index);
             }
         }
+        first_index
+    }
+
+    /// `extractPsetMemberRows`: each live member's row, from its record as the
+    /// export writes it and under its Name. A complex member's parts come from
+    /// set `set`'s source listing where the source set lists it, else the
+    /// budget marker.
+    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+        let first_index = self.source_member_indices(set);
         members
             .iter()
             .map(|m| {

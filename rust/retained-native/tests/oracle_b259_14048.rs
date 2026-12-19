@@ -254,3 +254,21 @@ fn issue_14048_an_empty_mesh_and_an_unreferenced_nan_vertex_are_checked_by_what_
     assert_eq!((check.corners, check.planar, check.planar_radians), (3, 3, 0.));
     assert!(check_mesh(&positions, &[0, 1, 3], &IDENTITY, &[0., 0., 1.].repeat(3), &plane).is_err(), "a referenced NaN vertex");
 }
+
+#[test]
+fn issue_14127_a_second_host_must_not_lose_its_depth_in_the_first_hosts_frame() {
+    for distance in [5_000_000.0_f64, -5_000_000., 1e20, -1e20] {
+        let mut pair = sources(WALL);
+        let parts = pair.extrusion_definitions.instances.get_mut(&22).unwrap();
+        let mut second = parts[0].clone();
+        second.world_from_source.as_mut().unwrap()[14] += distance;
+        parts.push(second);
+        let volume = openings::prism_result_volume(&pair, 22, &[]);
+        if distance.abs() == 1e20 {
+            // Both cap coordinates round to the same finite number.
+            assert_eq!(volume, None, "offset {distance}");
+        } else {
+            assert!((volume.unwrap() - 7.2).abs() < 1e-9, "offset {distance}");
+        }
+    }
+}

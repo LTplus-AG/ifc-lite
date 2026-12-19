@@ -186,13 +186,16 @@ fn prism(sources: &AnalyticQuantitySources, i: &ExtrusionInstance, basis: &Basis
         }
         loops.push((boundary.kind == ProfileLoopKind::Outer, edges));
     }
-    if !(z + d[2]).is_finite() {
+    // A distant second instance can lose its entire depth when expressed
+    // relative to the first. Equal caps would disappear during band dedup.
+    let end = z + d[2];
+    if !end.is_finite() || end == z {
         return None;
     }
     Some(Prism {
         loops,
-        low: z.min(z + d[2]),
-        high: z.max(z + d[2]),
+        low: z.min(end),
+        high: z.max(end),
         start: z,
     })
 }

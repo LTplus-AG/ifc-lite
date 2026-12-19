@@ -24,7 +24,7 @@ fn rewrites_an_unshared_local_placement_by_appending_a_fresh_axis_placement() {
         let content = wall_with_own_pset(schema);
         let index = FileIndex::complete(&content);
         let mut ids = IdAllocator::after(index.max_id);
-        let write = resolve_placement(&index, schema, 10, &identity_shifted(5.0), &mut ids, &HashSet::new()).expect(schema);
+        let write = resolve_placement(&index, schema, 10, &identity_shifted(5.0), &mut ids, (&HashSet::new(), &mut Default::default())).expect(schema);
 
         assert_eq!(write.new_records.len(), 4, "{schema}: point, axis dir, ref dir, axis placement");
         let (_, cp_text) = &write.new_records[0];
@@ -63,7 +63,7 @@ fn placement_sweep_never_takes_a_still_shared_sub_record() {
         .into_bytes();
     let index = FileIndex::complete(&content);
     let mut ids = IdAllocator::after(index.max_id);
-    let write = resolve_placement(&index, schema, 10, &identity_shifted(2.0), &mut ids, &HashSet::new()).unwrap();
+    let write = resolve_placement(&index, schema, 10, &identity_shifted(2.0), &mut ids, (&HashSet::new(), &mut Default::default())).unwrap();
 
     assert!(write.orphaned.contains(&21), "the old axis placement is still orphaned");
     assert!(!write.orphaned.contains(&22), "the point is shared by #26, so it must survive");
@@ -78,7 +78,7 @@ fn refuses_a_local_placement_shared_by_two_products() {
     let content = String::from_utf8(two_walls_sharing_a_pset(schema)).unwrap().replace(&from, &to).into_bytes();
     let index = FileIndex::complete(&content);
     let mut ids = IdAllocator::after(index.max_id);
-    let err = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, &HashSet::new()).unwrap_err();
+    let err = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, (&HashSet::new(), &mut Default::default())).unwrap_err();
     assert!(err.contains("shared"), "{err}");
 }
 
@@ -91,7 +91,7 @@ fn refuses_grid_placement_with_a_reason() {
         .into_bytes();
     let index = FileIndex::complete(&content);
     let mut ids = IdAllocator::after(index.max_id);
-    let err = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, &HashSet::new()).unwrap_err();
+    let err = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, (&HashSet::new(), &mut Default::default())).unwrap_err();
     assert!(err.contains("IfcGridPlacement"), "{err}");
 }
 
@@ -106,7 +106,7 @@ fn a_point_a_nested_list_also_names_is_not_swept() {
     let mut index = FileIndex::scan(content.as_bytes(), &Default::default());
     let mut ids = IdAllocator::after(index.max_id);
     let write = loop {
-        let write = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, &HashSet::new()).unwrap();
+        let write = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, (&HashSet::new(), &mut Default::default())).unwrap();
         if !index.collect_missing_referrers() {
             break write;
         }
@@ -131,7 +131,7 @@ fn refuses_a_matrix_that_is_not_a_rotation_and_a_translation() {
     projective[3][0] = 0.5;
     for matrix in [mirrored, scaled, projective] {
         let mut ids = IdAllocator::after(index.max_id);
-        let err = resolve_placement(&index, schema, 10, &PlacementPatch { matrix }, &mut ids, &HashSet::new()).unwrap_err();
+        let err = resolve_placement(&index, schema, 10, &PlacementPatch { matrix }, &mut ids, (&HashSet::new(), &mut Default::default())).unwrap_err();
         assert!(err.contains("not a rotation"), "{matrix:?}: {err}");
     }
 }
@@ -145,7 +145,7 @@ fn accepts_rounding_noise_in_the_bottom_row() {
     let mut matrix = identity_shifted(1.0).matrix;
     matrix[3] = [0.0, 0.0, 1e-17, 0.999_999_999_999_999_9];
     let mut ids = IdAllocator::after(index.max_id);
-    assert!(resolve_placement(&index, schema, 10, &PlacementPatch { matrix }, &mut ids, &HashSet::new()).is_ok());
+    assert!(resolve_placement(&index, schema, 10, &PlacementPatch { matrix }, &mut ids, (&HashSet::new(), &mut Default::default())).is_ok());
 }
 
 /// A `RelativePlacement` naming no record leaves nothing to sweep: the
@@ -157,6 +157,6 @@ fn a_dangling_relative_placement_is_not_swept() {
     assert!(content.contains("($,#99)"), "fixture");
     let index = FileIndex::complete(content.as_bytes());
     let mut ids = IdAllocator::after(index.max_id);
-    let write = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, &HashSet::new()).unwrap();
+    let write = resolve_placement(&index, schema, 10, &identity_shifted(1.0), &mut ids, (&HashSet::new(), &mut Default::default())).unwrap();
     assert!(write.orphaned.is_empty(), "{:?}", write.orphaned);
 }

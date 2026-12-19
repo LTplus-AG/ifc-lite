@@ -27,7 +27,7 @@ use crate::step_ids::IdAllocator;
 
 use super::attrs::attribute_index;
 use super::index::FileIndex;
-use super::props_lookup::{container_names, leaf_is_shared, list_attr, pset_owners, pset_reaches_only, set_members};
+use super::props_lookup::{container_names, find_set, leaf_is_shared, list_attr, pset_owners, pset_reaches_only, set_members};
 use super::props_synth;
 use super::attribution::{Settles, Taken};
 use super::props_target::{ResolvedWrite, WriteTarget};
@@ -204,21 +204,19 @@ pub(crate) fn resolve_set_writes<'w>(
 ) -> SetWrites<'w> {
     let (index, schema, object_id) = (target.index, target.schema, target.object_id);
     let mut result = SetWrites::default();
-    // Last write per record it reaches, in the order first reached.
+    // Last valid write per record it reaches, in the order first reached: a
+    // refused write does not displace an earlier one.
     let mut group: Vec<ResolvedWrite<'w>> = Vec::new();
     for &write in writes {
+        if let Err(reason) = props_synth::check_value(target.family, write.write) {
+            result.refused.push((write.write, reason));
+            continue;
+        }
         match group.iter_mut().find(|w| w.dedupe_key() == write.dedupe_key()) {
             Some(slot) => *slot = write,
             None => group.push(write),
         }
     }
-    group.retain(|w| match props_synth::check_value(target.family, w.write) {
-        Ok(_) => true,
-        Err(reason) => {
-            result.refused.push((w.write, reason));
-            false
-        }
-    });
     let Some(first) = group.first().copied() else { return result };
     let refuse_all = |result: &mut SetWrites<'w>, reason: &str| {
         result.refused.extend(group.iter().map(|w| (w.write, reason.to_string())));
@@ -318,6 +316,8 @@ fn clone_shared_set<'w>(
     }
     let Some(first) = cloned.first() else { return };
     let replaced: Vec<Option<u32>> = cloned.iter().map(|w| w.record).collect();
+    let own = target.sets.own.iter().map(|(_, set)| set);
+    let by_name = find_set(target.index, target.schema, own, first.write.kind, &first.write.pset, None).map(|(set, ..)| set) == first.set;
     let members: Vec<Option<u32>> = members.iter().map(|m| m.filter(|&m| !target.lost(m) || replaced.contains(&Some(m)))).collect();
     let (container_type, member_attr) = container_names(first.write.kind);
     let writes: Vec<_> = cloned.iter().map(|w| w.for_new_record(target)).collect();
@@ -334,7 +334,7 @@ fn clone_shared_set<'w>(
         owner_history,
         &members,
         &replaced,
-        owning_rel,
+        (owning_rel, by_name),
     );
     match written {
         Ok(outcome) => result.push_with_history(outcome, taken),

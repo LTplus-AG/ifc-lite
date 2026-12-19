@@ -630,10 +630,14 @@ fn a_leaf_another_kind_of_container_lists_is_cloned_not_edited() {
         (property("#61=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);\n#60=IFCPROFILEPROPERTIES('Pset_Profile',$,(#30),#61);\n"), &label),
         (quantity("#60=IFCPHYSICALCOMPLEXQUANTITY('Layer',$,(#30),'d',$,$);\n"), &length),
     ];
-    for (content, w) in cases {
+    let ifc2x3 = String::from_utf8(wall_with_own_pset("IFC2X3"))
+        .unwrap()
+        .replace(end, &format!("#61=IFCMATERIAL('Concrete');\n#60=IFCEXTENDEDMATERIALPROPERTIES(#61,(#30),$,'Pset_Extended');\n{end}"));
+    let cases = cases.into_iter().map(|(c, w)| ("IFC4", c, w)).chain([("IFC2X3", ifc2x3, &label)]);
+    for (schema, content, w) in cases {
         let index = FileIndex::complete(content.as_bytes());
         let mut ids = IdAllocator::after(index.max_id);
-        match resolve_prop_write(&index, "IFC4", 10, w, &mut ids, None).unwrap() {
+        match resolve_prop_write(&index, schema, 10, w, &mut ids, None).unwrap() {
             PropOutcome::LeafCopyOnWrite { replace: (set, _, old, _), .. } => assert_eq!((set, old), (31, 30)),
             other => panic!("a leaf #60 also lists must be cloned, got {other:?}\n{content}"),
         }

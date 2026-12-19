@@ -268,7 +268,8 @@ pub(crate) fn leaf_copy_on_write(
 /// [`super::delete::resolve_deletes`] to apply, alongside whatever else the
 /// same plan strips from that relationship; see
 /// [`PropOutcome::CopyOnWrite`]), and relates the clone to `object_id` with
-/// a new relationship.
+/// a new relationship. `by_name` says the set is the one an untargeted write
+/// of its name lands on.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_on_write_occurrence_set(
     schema: &str,
@@ -280,7 +281,7 @@ pub(crate) fn copy_on_write_occurrence_set(
     owner_history: Option<u32>,
     members: &[Option<u32>],
     replaced: &[Option<u32>],
-    owning_rel: u32,
+    (owning_rel, by_name): (u32, bool),
 ) -> Result<PropOutcome, String> {
     let mut new_records = Vec::new();
     let mut new_members: Vec<u32> = members.iter().flatten().copied().collect();
@@ -293,9 +294,11 @@ pub(crate) fn copy_on_write_occurrence_set(
         }
     }
 
-    // Two shared sets of one name on one object clone separately: the
-    // relationship each hangs from tells them apart.
-    let seed = format!("cow#{owning_rel}");
+    // The set a write of this name lands on by name keeps the seed it always
+    // had; another shared set of that name on the same object (reached by a
+    // targeted write) adds the relationship it hangs from, so their clones'
+    // GlobalIds differ.
+    let seed = if by_name { "cow".to_string() } else { format!("cow#{owning_rel}") };
     let (pset, rel) = build_set_and_rel(schema, container_type, member_attr, object_id, writes[0], ids, owner_history, &new_members, &seed)?;
     new_records.extend([pset, rel]);
 

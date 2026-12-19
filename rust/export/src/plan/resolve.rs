@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::step_ids::IdAllocator;
 use super::index::FileIndex;
 use super::add_types::AddItem;
-use super::patch::{apply_patch, PatchOutput, PsetBatches};
+use super::patch::{apply_patch, PatchOutput, SoFar};
 use super::removal::RemovalReason;
 use super::types::{Disposition, DroppedRepresentation, ExportPlan, ObjectRef, Refusal, ValidationFinding};
 use super::add::AddState;
@@ -93,7 +93,7 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
     let mut moved: HashSet<u32> = HashSet::new();
     let mut edited: HashSet<(u32, u32)> = HashSet::new();
     let mut reshaped: HashSet<u32> = HashSet::new();
-    let mut batches = PsetBatches::new(&resolved);
+    let mut so_far = SoFar::new(&resolved);
     for &(id, disposition) in &resolved {
         match disposition {
             Disposition::Preserve | Disposition::Delete | Disposition::Add(_) | Disposition::AddType(_) => {}
@@ -121,7 +121,7 @@ pub(crate) fn resolve(index: &FileIndex, schema: &str, plan: &ExportPlan) -> Res
                     geometry_cuts: &mut geometry_cuts,
                     body_context: &mut body_context,
                     dropped_representations: &mut dropped_representations,
-                    batches: &mut batches,
+                    so_far: &mut so_far,
                     deleted: &gating.reasons,
                 };
                 // Only a patch that wrote something patched its object.

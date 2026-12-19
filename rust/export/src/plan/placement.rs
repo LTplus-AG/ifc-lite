@@ -20,9 +20,9 @@
 //! edge, not from a whole-file walk, so it can only ever remove something
 //! this patch orphaned, together with what the plan already removed (an
 //! earlier move's old chain sharing the point, a deleted object's
-//! placement): a record still used elsewhere keeps a referrer and stops the
-//! walk, and a record that was already unreferenced in the source is never
-//! visited at all.
+//! placement; see [`Released`]): a record still used elsewhere keeps a
+//! referrer and stops the walk, and a record that was already unreferenced
+//! in the source is never visited at all.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -54,7 +54,7 @@ pub(crate) fn resolve_placement(
     object_id: u32,
     patch: &PlacementPatch,
     ids: &mut IdAllocator,
-    already_removed: &HashSet<u32>,
+    (already_removed, released): (&HashSet<u32>, &mut Released),
 ) -> Result<PlacementWrite, String> {
     let object_type = index.type_of(object_id).unwrap_or_default();
     let op_idx = attribute_index(file_schema, &object_type, "ObjectPlacement")
@@ -101,28 +101,45 @@ pub(crate) fn resolve_placement(
     let (new_records, a2p_id) = axis_placement_records(&patch.matrix, ids)?;
 
     let orphaned = match old_axis_placement {
-        Some(old) => sweep_orphans(index, already_removed, placement_id, old),
+        Some(old) => sweep_orphans(index, already_removed, released, old),
         None => HashSet::new(),
     };
 
     Ok(PlacementWrite { new_records, repoint: (placement_id, relplacement_idx, format!("#{a2p_id}")), orphaned })
 }
 
-/// Walk forward from the one edge `from -> to` that a redirect just
-/// removed: if `to` has no OTHER live referrer, it is orphaned, so it is
+/// How many of its referrers each record has lost to the plan so far: the
+/// removed records that named it, and the placements that stopped naming
+/// it. One per plan resolution, shared by every placement patch, so a point
+/// or an axis placement two moved placements shared goes once neither names
+/// it, and so does one a deleted object's placement shared. Seeded from the
+/// plan's removals the first time a placement is swept; every record a
+/// sweep prunes adds its own references.
+#[derive(Default)]
+pub(crate) struct Released {
+    lost: Option<HashMap<u32, usize>>,
+}
+
+/// Walk forward from `to`, the record a redirect just stopped naming: if it
+/// has lost every referrer it had ([`Released`]), it is orphaned, so it is
 /// pruned and the walk continues from ITS own outgoing references (the old
-/// point/directions), each checked the same way. `IfcProject` is the only
-/// protected stop; an id the file does not declare names nothing to prune.
-///
-/// A record's live referrers are its distinct referrers less those gone:
-/// `from` for `to`, and what this sweep pruned, both counted as they go.
-/// When some are left and the plan has removed other records, which of them
-/// are among those is read off the record's referrer list. A record whose
-/// count or list has not been collected yet is treated as still referenced
-/// this round; each referrer lost queues it again.
-fn sweep_orphans(index: &FileIndex, already_removed: &HashSet<u32>, from: u32, to: u32) -> HashSet<u32> {
+/// point/directions), each checked the same way. Counted, never listed, so
+/// a direction a thousand placements share costs no referrer list and no
+/// extra pass. `IfcProject` is the only protected stop; an id the file does
+/// not declare names nothing to prune. A record whose count has not been
+/// collected yet is treated as still referenced this round.
+fn sweep_orphans(index: &FileIndex, already_removed: &HashSet<u32>, released: &mut Released, to: u32) -> HashSet<u32> {
+    let lost = released.lost.get_or_insert_with(|| {
+        let mut lost: HashMap<u32, usize> = HashMap::new();
+        for &r in already_removed {
+            for target in index.refs_of(r) {
+                *lost.entry(target).or_default() += 1;
+            }
+        }
+        lost
+    });
+    *lost.entry(to).or_default() += 1;
     let mut pruned = HashSet::new();
-    let mut gone: HashMap<u32, usize> = HashMap::from([(to, 1)]);
     let mut queue: VecDeque<u32> = VecDeque::from([to]);
     while let Some(id) = queue.pop_front() {
         if pruned.contains(&id) || already_removed.contains(&id) || !index.contains(id) {
@@ -132,26 +149,17 @@ fn sweep_orphans(index: &FileIndex, already_removed: &HashSet<u32>, from: u32, t
             continue;
         }
         let Some(referrers) = index.referrer_count(id) else { continue };
-        let left = referrers.saturating_sub(gone.get(&id).copied().unwrap_or(0));
-        let orphaned = left == 0 || (!already_removed.is_empty() && only_gone_refer(index, id, |r| (r == from && id == to) || pruned.contains(&r) || already_removed.contains(&r)));
-        if orphaned {
+        if referrers <= lost.get(&id).copied().unwrap_or(0) {
             pruned.insert(id);
             let mut targets: Vec<u32> = index.refs_of(id).into_iter().collect();
             targets.sort_unstable();
             for target in targets {
-                *gone.entry(target).or_default() += 1;
+                *lost.entry(target).or_default() += 1;
                 queue.push_back(target);
             }
         }
     }
     pruned
-}
-
-/// Whether every referrer of `id` is `gone`. `false` until its referrer list
-/// is collected: the caller asks only of a record that has referrers.
-fn only_gone_refer(index: &FileIndex, id: u32, gone: impl Fn(u32) -> bool) -> bool {
-    let listed = index.referrers(id);
-    !listed.is_empty() && listed.iter().all(|&(r, _)| gone(r))
 }
 
 /// Refuse a matrix that cannot become an `IfcAxis2Placement3D`: a

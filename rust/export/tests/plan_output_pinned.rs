@@ -17,11 +17,7 @@
 //! (quirks: two refused placements; output bytes unchanged), and once when
 //! IFC2X3 output began placing one product per placement (#9209): every
 //! IFC2X3 scenario but `delete_storey_placement` gains one 37-byte copy of the
-//! placement two products share; IFC4 is unchanged. And once when a
-//! copy-on-write clone's GlobalIds began to name the relationship it is
-//! cloned from, so two clones of same-named sets on one object differ
-//! (#14048): `props` and `benchmark` in both schemas, GlobalId bytes only,
-//! lengths unchanged. Any implementation change that alters
+//! placement two products share; IFC4 is unchanged. Any implementation change that alters
 //! a single output byte, a count, a refusal or a finding fails here.
 //!
 //! To re-record after an intended output change:
@@ -86,7 +82,7 @@ const PINNED: &[(&str, &str)] = &[
     // `props` and `benchmark` each write one IfcQuantityLength value. It is
     // written bare (`7.`), not as `IFCLENGTHMEASURE(7.)`: LengthValue is the
     // defined type itself, not a SELECT. 18 bytes shorter per scenario.
-    ("IFC2X3/props", "e4efa5250238ec73:124790"),
+    ("IFC2X3/props", "2d63a7ee5d89205a:124790"),
     ("IFC2X3/delete_with_opening_and_boundary", "8e8de201a824f201:121900"),
     ("IFC2X3/delete_storey", "48b2ff02b282094f:123820"),
     // `delete_storey_placement` reaches the quirks block's dangling reference.
@@ -112,7 +108,7 @@ const PINNED: &[(&str, &str)] = &[
     // of its new one, and the validator flagged the resulting duplicate
     // `Pset_Shared`. Composing both strips into one rewrite drops that
     // stray reference (6 fewer bytes) and the finding along with it.
-    ("IFC2X3/benchmark", "9af9d18ece9dad9e:129181"),
+    ("IFC2X3/benchmark", "345ad0bd2065df2d:129181"),
     // New bodies for eight walls (one with an opening, one with a space
     // boundary), each replacing an extruded solid and its profile chain.
     ("IFC2X3/geometry", "31ad94378d5ca40f:136426"),
@@ -121,7 +117,7 @@ const PINNED: &[(&str, &str)] = &[
     ("IFC4/preserve", "bd388bd3c7e550c2:124703"),
     ("IFC4/rename_by_guid", "82e307937639bf61:124719"),
     ("IFC4/placements", "f6119086b8ffe1a4:125579"),
-    ("IFC4/props", "7d71e2ad6c23106c:125267"),
+    ("IFC4/props", "b2e98127eb353a1b:125267"),
     ("IFC4/delete_with_opening_and_boundary", "30a92c7c7ff10b40:122367"),
     ("IFC4/delete_storey", "5d6cbab320e92424:124297"),
     // Same space as in IFC2X3, see above.
@@ -131,7 +127,7 @@ const PINNED: &[(&str, &str)] = &[
     ("IFC4/delete_wins_and_unknowns", "3b9736287ed34429:123498"),
     ("IFC4/quirks", "3088e24e98413835:124907"),
     // Same fix, same scenario, IFC4: see the IFC2X3 comment above.
-    ("IFC4/benchmark", "6a340e0e69405c0b:129644"),
+    ("IFC4/benchmark", "0ac47b1862130c3a:129644"),
     ("IFC4/geometry", "6b055df60c996be8:125923"),
     ("IFC4/bulk_delete", "7f9fd7d71e72f5ea:45556"),
 ];

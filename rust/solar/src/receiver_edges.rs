@@ -38,12 +38,39 @@ pub(super) fn between([a, b]: Edge, mid: [u32; 3]) -> bool {
     start <= end && start < 1. && end > 0.
 }
 
-// Walk hash collections in key order. The straightness test is not
-// transitive, so hash order would pick between valid outcomes (#14048 S5C5).
-pub(super) fn sorted<'k, T: Ord + Copy + 'k>(items: impl IntoIterator<Item = &'k T>) -> Vec<T> {
+// Walk hash collections in numeric coordinate order. The straightness test
+// is not transitive, so hash order would pick between valid outcomes, and raw
+// f32 bits order negative coordinates backwards, so the pick would change
+// when the model is translated (#14048 S5C5).
+pub(super) fn sorted<'k, T: Numeric + 'k>(items: impl IntoIterator<Item = &'k T>) -> Vec<T> {
     let mut items: Vec<T> = items.into_iter().copied().collect();
-    items.sort_unstable();
+    items.sort_unstable_by_key(|&item| item.numeric());
     items
+}
+
+pub(super) trait Numeric: Copy {
+    type Key: Ord;
+    fn numeric(self) -> Self::Key;
+}
+
+// The same total order as `f32::total_cmp`, on the key's stored bits.
+fn total_order(bits: u32) -> i32 {
+    let key = bits as i32;
+    key ^ (((key >> 31) as u32) >> 1) as i32
+}
+
+impl Numeric for [u32; 3] {
+    type Key = [i32; 3];
+    fn numeric(self) -> Self::Key {
+        self.map(total_order)
+    }
+}
+
+impl<const N: usize> Numeric for [[u32; 3]; N] {
+    type Key = [[i32; 3]; N];
+    fn numeric(self) -> Self::Key {
+        self.map(|vertex| vertex.map(total_order))
+    }
 }
 
 fn rounded(key: [u32; 3]) -> Vec3 {

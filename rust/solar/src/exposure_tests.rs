@@ -679,10 +679,14 @@ fn collinear_receiver_vertex_is_removed_in_a_fixed_order_14048_s5c5() {
     // m1 lies within 1 nm of the chord a-m2, and m2 within 1 nm of m1-b, but
     // neither lies within 1 nm of a-b, so only one of them can be removed.
     // The source has no vertex at m1 and only matches the boundary left when
-    // m1 goes; removing m2 instead left the receiver shadowing itself.
+    // m1 goes; removing m2 instead left the receiver shadowing itself. That
+    // choice follows hash order on main, and followed raw f32 bit order (which
+    // reverses negative x) once sorted, so the -3 m shift is checked too.
     let [a, m1, m2, b, c, d] = [[0., 0.], [1., 1.5e-9], [2., 1.5e-9], [3., 0.], [0., 5.], [2., 1.]];
-    let roof = horizontal_receiver(0., &[[a, m1, c], [m1, m2, c], [m2, b, c]], [2., 4.]);
-    let mesh = receiver_source(&roof, &[[a, m2, c], [m2, b, d], [b, c, d], [c, m2, d]]);
     let sun = json!({"daylight":[{"direction":[1,2,0],"hours":1}]});
-    assert_eq!(repeated_hours(&mesh, &roof, &sun), vec![1.; 32]);
+    for shift in [0., -3.] {
+        let roof = horizontal_receiver(shift, &[[a, m1, c], [m1, m2, c], [m2, b, c]], [2., 4.]);
+        let mesh = receiver_source(&roof, &[[a, m2, c], [m2, b, d], [b, c, d], [c, m2, d]]);
+        assert_eq!(repeated_hours(&mesh, &roof, &sun), vec![1.; 32], "x shift {shift}");
+    }
 }

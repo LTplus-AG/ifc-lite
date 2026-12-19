@@ -557,6 +557,99 @@ fn remove_internal_membrane_removes_identical_caps_past_the_pair_budget() {
     assert_eq!(out.triangle_count(), cutter.triangle_count() - 2 * 1498);
 }
 
+/// A closed prism `z0..z1` over a unit square notched `d x d` in the middle of
+/// its left edge (`mirror`: its right edge), with a fixed cap triangulation.
+fn notched_prism(d: f64, mirror: bool, z0: f64, z1: f64) -> Mesh {
+    let (lo, hi) = (0.5 - d / 2.0, 0.5 + d / 2.0);
+    let outline = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, hi), (d, hi), (d, lo), (0.0, lo)];
+    let x = |x: f64| if mirror { 1.0 - x } else { x };
+    let (mut m, n, k) = (Mesh::new(), Vector3::new(0.0, 0.0, 1.0), 8);
+    for z in [z0, z1] {
+        for &(px, py) in &outline {
+            m.add_vertex(Point3::new(x(px), py, z), n);
+        }
+    }
+    // Wound counter-clockwise seen from +z before mirroring; mirroring flips it.
+    let ccw = |a: u32, b: u32, c: u32| if mirror { [a, c, b] } else { [a, b, c] };
+    for i in 0..k {
+        let j = (i + 1) % k;
+        let ([a, b, c], [e, f, g]) = (ccw(i, j, k + j), ccw(i, k + j, k + i));
+        m.add_triangle(a, b, c);
+        m.add_triangle(e, f, g);
+    }
+    for [a, b, c] in [[0, 1, 6], [6, 1, 5], [5, 1, 2], [5, 2, 3], [5, 3, 4], [0, 6, 7]] {
+        let [p, q, r] = ccw(a, c, b);
+        m.add_triangle(p, q, r);
+        let [p, q, r] = ccw(k + a, k + b, k + c);
+        m.add_triangle(p, q, r);
+    }
+    m
+}
+
+/// Two prisms glued at z = 0: a unit square notched on its left edge below,
+/// its mirror (notched on the right) above. The caps have equal area and the
+/// same box, and every interior or inset-corner sample of either seam lands on
+/// the other, but each notch leaves a `d x d` square covered by one side
+/// only: removing the seam opens the cutter there. The upper cap's notch
+/// edges are probed outward, find the lower cap and no upper one, and the
+/// seam stays.
+#[test]
+fn remove_internal_membrane_keeps_caps_notched_on_opposite_edges() {
+    for d in [0.02, 0.05, 0.1] {
+        let mut cutter = notched_prism(d, false, -1.0, 0.0);
+        cutter.merge(&notched_prism(d, true, 0.0, 1.0));
+        assert_eq!(caps_at(&cutter, 0.0), 12, "premise: six cap triangles per prism at z = 0 (d = {d})");
+        let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(out.indices, cutter.indices, "caps with different outlines are not a membrane (d = {d})");
+    }
+}
+
+/// The same notched square on both sides of the seam, triangulated the same
+/// way: the outlines agree, so the notch is no reason to keep the membrane.
+#[test]
+fn remove_internal_membrane_removes_identically_notched_caps() {
+    let mut cutter = notched_prism(0.1, false, -1.0, 0.0);
+    cutter.merge(&notched_prism(0.1, false, 0.0, 1.0));
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(caps_at(&out, 0.0), 0, "the whole membrane goes");
+}
+
+/// A unit square glued to the same square turned 0.5 degrees about its centre,
+/// on a 2 m deep cutter. The turned corners overhang the lower square by about
+/// 4 mm. The corners used to be sampled a bucket cell (1 cm here) in, which
+/// missed that, and the seam was welded with cracks at the corners. Sampled
+/// at most 1 mm in, they see it, and the seam stays.
+#[test]
+fn remove_internal_membrane_keeps_a_slightly_turned_cap_on_a_deep_cutter() {
+    let (s, c) = 0.5_f64.to_radians().sin_cos();
+    let turned: Vec<(f64, f64)> =
+        SQUARE.iter().map(|&(x, y)| (0.5 + (x - 0.5) * c - (y - 0.5) * s, 0.5 + (x - 0.5) * s + (y - 0.5) * c)).collect();
+    let mut cutter = prism(&SQUARE, -1.0, 0.0, [false, false]);
+    cutter.merge(&prism(&turned, 0.0, 1.0, [false, true]));
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "a turned cap is not a membrane");
+}
+
+/// Four 600-gon prisms stacked, each seam a centre fan against a corner fan:
+/// each seam is under the pair budget alone, but together they pass it. The
+/// budget is per mesh, so sampling stops and the seams stay as closed double
+/// layers rather than costing each seam's full pair count.
+#[test]
+fn remove_internal_membrane_bounds_sampling_per_mesh() {
+    let ring: Vec<(f64, f64)> = (0..600)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / 600.0;
+            (0.4 * a.cos(), 0.4 * a.sin())
+        })
+        .collect();
+    let mut cutter = Mesh::new();
+    for i in 0..4 {
+        cutter.merge(&prism(&ring, i as f64 * 0.3, (i + 1) as f64 * 0.3, [false, true]));
+    }
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(out.indices, cutter.indices, "no seam is sampled past the per-mesh budget");
+}
+
 /// A NaN triangle passed both cap guards (`NaN < 1e-12` and
 /// `NaN.abs() <= 0.9` are false) and its plane offset rounded into interior
 /// bucket 0. There it stood in for the missing partner of a lone cap at

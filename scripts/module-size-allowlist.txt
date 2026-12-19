@@ -64,6 +64,5 @@
   2168 apps/viewer/src/hooks/useIfcLoader.ts
   1431 apps/viewer/src/store/slices/mutationSlice.ts
    863 packages/geometry/src/geometry-parallel.ts
-  1117 packages/geometry/src/geometry.worker.ts
   2185 packages/renderer/src/renderer.ts
   3646 packages/renderer/src/scene.ts

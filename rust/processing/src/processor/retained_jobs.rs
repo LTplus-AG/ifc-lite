@@ -51,9 +51,10 @@ fn is_indexed_record(decoder: &mut EntityDecoder<'_>, bytes: &[u8], id: u32, sta
 
 fn canonical_scan(source: &std::sync::Arc<SourceBundle>) -> CanonicalScan {
     // Strict reals, like the exact pass's scan decoder (`resolve::scan_phase`):
-    // a type record holding an unrepresentable REAL is omitted there (#8341),
-    // so it must not become a retained candidate here (#14048). The bundle
-    // reported this file's scan diagnostics when it was built.
+    // a type map item holding an unrepresentable REAL is a refusal there, so
+    // the type stays a candidate whose refusal is reported, rather than being
+    // read losslessly as a meshless curve and dropped unseen (#14048). The
+    // bundle reported this file's scan diagnostics when it was built.
     let mut decoder = source.decoder().with_strict_reals();
     let (scanned, _, _) = scan::scan_entities_unreported(
         source.bytes(),

@@ -9,27 +9,30 @@
 use ifc_lite_core::{scan_report_events, IfcType, SourceBundle};
 use ifc_lite_processing::element::retained_runtime::{canonical_element_jobs, canonical_type_maps};
 
-/// A valid orphan wall type `#100` (map `#16`), a proxy `#31`, and an orphan
-/// boiler type `#500` whose two maps scan readably.
+/// A valid orphan wall type `#100` (map `#16`), a proxy `#31`, an orphan
+/// boiler type `#500` that fails the full decode, and its maps `#501`, `#502`.
 const FIXTURE: &str = include_str!("fixtures/f2_omitted_type_record_8341.ifc");
 
 fn source(text: &str) -> std::sync::Arc<SourceBundle> {
     SourceBundle::new(text.as_bytes().to_vec())
 }
 
-fn ids(text: &str) -> Vec<u32> {
-    canonical_element_jobs(&source(text)).into_iter().map(|(id, _)| id).collect()
-}
+#[path = "../../geometry/tests/support/m9_type_fixtures.rs"]
+mod fixtures;
 
 #[test]
-fn a_type_record_the_exact_pass_refuses_is_no_candidate_14048() {
-    // `1.E400` is a REAL no f64 holds: the exact pass's strict decoder refuses
-    // the record and omits the type (#8341); a lossless read would keep it.
-    let refused = FIXTURE.replace(",INVALID,", ",1.E400,");
-    assert_ne!(refused, FIXTURE);
-    let without: String = FIXTURE.lines().filter(|l| !l.starts_with("#500=")).map(|l| format!("{l}\n")).collect();
-    assert_eq!(ids(&refused), ids(&without));
-    assert!(!canonical_type_maps(&source(&refused)).contains_key(&500));
+fn a_type_whose_map_item_the_exact_pass_refuses_stays_a_candidate_14048() {
+    // `1.E400` is a REAL no f64 holds. The exact pass's strict decoder refuses
+    // the circle and reports the type's job as refused. A lossless read sees a
+    // meshless curve instead and silently drops the type, so the retained path
+    // never reached, or reported, the refusal.
+    let text = fixtures::insert(
+        &fixtures::SOURCE.replace("'Body','SweptSolid',(#8)", "'Body','Curve2D',(#31)"),
+        "#40=IFCAXIS2PLACEMENT2D(#41,$);#41=IFCCARTESIANPOINT((0.,0.));#31=IFCCIRCLE(#40,1.E400);",
+    );
+    let exact = ifc_lite_processing::process_geometry(text.as_bytes());
+    assert!(exact.stats.refused_input_elements > 0, "the exact pass refuses the type's job");
+    assert_eq!(canonical_element_jobs(&source(&text)), [(20, IfcType::IfcBoilerType)]);
 }
 
 #[test]

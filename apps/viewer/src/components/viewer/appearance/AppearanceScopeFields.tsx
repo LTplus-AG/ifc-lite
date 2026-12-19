@@ -5,6 +5,7 @@ import { loadSavedFilters } from '@/lib/search/saved-filters.js';
 import { ownAppearanceQuery } from '@/lib/appearance/query-definition.js';
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import type { AppearancePanelViewProps } from './types.js';
 import { appearanceSelectClass } from './AppearanceSourceFields.js';
 import { FaceMaskTargets } from './face-mask/FaceMaskTargets.js';
@@ -74,9 +75,9 @@ export function AppearanceScopeFields(props: Pick<AppearancePanelViewProps,
         onClick={() => setFilters(loadSavedFilters(ownAppearanceQuery))}>{t('appearance.scopeFields.refreshFilters')}</Button>
     </div>
     <label className="flex items-start gap-2 rounded-md border p-2 text-2xs">
-      <input type="checkbox" className="mt-0.5" checked={props.settings.representationPolicy === 'evaluatedOccurrence'}
+      <Checkbox className="mt-0.5" checked={props.settings.representationPolicy === 'evaluatedOccurrence'}
         disabled={props.disabled || !props.modelId || props.settings.kind === 'existingUv'}
-        onChange={event => props.onSettingsChange({ representationPolicy: event.target.checked ? 'evaluatedOccurrence' : 'preserve' })} />
+        onCheckedChange={checked => props.onSettingsChange({ representationPolicy: checked ? 'evaluatedOccurrence' : 'preserve' })} />
       <span><span className="font-medium">{t('appearance.scopeFields.convertToMesh')}</span>
         <span className="mt-1 block text-muted-foreground">{t('appearance.scopeFields.convertToMeshNote')}</span>
         {props.settings.kind === 'existingUv' && <span className="mt-1 block text-muted-foreground">{t('appearance.scopeFields.existingUvNote')}</span>}

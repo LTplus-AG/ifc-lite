@@ -17,6 +17,7 @@ import { BarChart3, Plus } from 'lucide-react';
 import { chartElementFilterKey } from '@/lib/charts/source-filter';
 import { elementFieldColumnId, type Aggregation, type ChartScope, type ChartSpec, type DashboardLayoutItem, type DashboardSpec } from '@ifc-lite/charts';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { chartElementFields } from '@/lib/charts/chart-fields';
@@ -242,7 +243,7 @@ export function ChartsPanel({ renderer, reportSeams }: ChartsPanelProps) {
           </select>
         </label>
         <label className="inline-flex items-center gap-1 cursor-pointer text-muted-foreground" title={t('chartsPanel.colorIn3DTitle')}>
-          <input type="checkbox" checked={colorIn3D} onChange={(e) => setColorIn3D(e.target.checked)} className="accent-[#7aa2f7]" />
+          <Checkbox checked={colorIn3D} onCheckedChange={setColorIn3D} />
           {t('chartsPanel.colorIn3DLabel')}
         </label>
         {chartSlice && (

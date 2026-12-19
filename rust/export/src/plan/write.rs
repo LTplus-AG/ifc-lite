@@ -161,7 +161,7 @@ fn duplicate_sets_on_patched(
         .collect();
     rel_ids.sort_unstable();
     rel_ids.dedup();
-    let rels: Vec<String> = rel_ids.into_iter().filter_map(|rel| final_record(rel).map(|(_, text)| text)).collect();
+    let rels: Vec<(u32, String)> = rel_ids.into_iter().filter_map(|rel| Some((rel, final_record(rel)?.1))).collect();
     duplicate_pset_names(schema, rels, final_record, |object| scope.contains(&object))
 }
 

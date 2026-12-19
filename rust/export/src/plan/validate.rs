@@ -130,6 +130,11 @@ fn missing_ref(id: u32, r: u32) -> ValidationFinding {
     ValidationFinding { express_id: Some(id), message: format!("#{id} references #{r}, which is not in the file") }
 }
 
+/// Most `(object, set)` pairs relationships attaching several sets at once
+/// may add to the duplicate-set check. A relationship past it is reported and
+/// its sets are not compared (#14048).
+const MAX_SET_PAIRS: usize = 1_000_000;
+
 /// Objects carrying two `IfcRelDefinesByProperties`-attached sets (either
 /// kind — an `IfcPropertySet` or an `IfcElementQuantity`) with the same
 /// `Name` directly. This is distinct from a TYPE's set and an occurrence's
@@ -137,12 +142,12 @@ fn missing_ref(id: u32, r: u32) -> ValidationFinding {
 /// deliberately not flagged here — only two sets attached to the SAME
 /// object at the SAME (occurrence) level are a defect.
 ///
-/// `rels` are the relationship texts to read, `record` gives any output
-/// record's `(UPPERCASE type, text)`, and only objects `in_scope` accepts are
-/// reported.
+/// `rels` are the relationships to read, `(id, text)`, `record` gives any
+/// output record's `(UPPERCASE type, text)`, and only objects `in_scope`
+/// accepts are reported.
 pub(crate) fn duplicate_pset_names(
     file_schema: &str,
-    rels: impl IntoIterator<Item = String>,
+    rels: impl IntoIterator<Item = (u32, String)>,
     record: impl Fn(u32) -> Option<(String, String)>,
     in_scope: impl Fn(u32) -> bool,
 ) -> Vec<ValidationFinding> {
@@ -152,53 +157,115 @@ pub(crate) fn duplicate_pset_names(
     ) else {
         return Vec::new();
     };
-    // `(set entity, set name)` and the set's id, per object.
-    type Named = ((String, String), u32);
-    let mut names_by_object: BTreeMap<u32, Vec<Named>> = BTreeMap::new();
-
-    for rel in rels {
+    let mut sets = SetsByObject::default();
+    let mut findings = Vec::new();
+    let (mut objects, mut named) = (Vec::new(), Vec::new());
+    for (rel_id, rel) in rels {
         let Some(attrs) = parse_attrs(&rel) else { continue };
         let Some(related) = attrs.get(related_idx).and_then(|a| a.list.as_ref()) else { continue };
         let Some(definition) = attrs.get(def_idx) else { continue };
+        objects.clear();
+        objects.extend(related.iter().flatten().copied().filter(|&o| in_scope(o)));
+        objects.sort_unstable();
+        objects.dedup();
+        if objects.is_empty() {
+            continue;
+        }
         // IFC4 on also attaches a set of definitions at once, written as a
         // list or as a typed IFCPROPERTYSETDEFINITIONSET (#14048).
-        let def_ids: Vec<u32> = match (definition.scalar, &definition.list) {
-            (Some(id), _) => vec![id],
-            (None, Some(list)) => list.iter().flatten().chain(&definition.nested).copied().collect(),
-            (None, None) => definition.nested.clone(),
-        };
-        for def_id in def_ids {
-            let Some((def_type, def_line)) = record(def_id) else { continue };
-            let Some(name_idx) = attribute_index(file_schema, &def_type, "Name") else { continue };
-            let Some(name) = crate::step_text::attribute_of(&def_line, name_idx).as_deref().and_then(set_name) else {
-                continue;
-            };
-            for &object_id in related.iter().flatten().filter(|&&o| in_scope(o)) {
-                names_by_object.entry(object_id).or_default().push(((def_type.clone(), name.clone()), def_id));
-            }
+        named.clear();
+        named.extend(definition.refs().filter_map(|set| Some((sets.key_of(set, file_schema, &record)?, set))));
+        named.sort_unstable();
+        named.dedup();
+        if !sets.admit(objects.len(), named.len()) {
+            findings.push(ValidationFinding {
+                express_id: Some(rel_id),
+                message: format!(
+                    "#{rel_id} attaches {} sets to {} objects, past the duplicate set name check's work budget; its sets were not compared",
+                    named.len(),
+                    objects.len()
+                ),
+            });
+            continue;
         }
+        for &object in &objects {
+            sets.by_object.entry(object).or_default().extend_from_slice(&named);
+        }
+    }
+    findings.extend(sets.duplicates());
+    findings
+}
+
+/// The duplicate-set check's state: each set read once, its `(entity, name)`
+/// interned, and per object the `(key, set id)` pairs attached to it.
+#[derive(Default)]
+struct SetsByObject {
+    keys: FxHashMap<u32, Option<usize>>,
+    interned: BTreeMap<(String, String), usize>,
+    by_object: BTreeMap<u32, Vec<(usize, u32)>>,
+    pairs: usize,
+}
+
+impl SetsByObject {
+    fn key_of(&mut self, set: u32, file_schema: &str, record: &impl Fn(u32) -> Option<(String, String)>) -> Option<usize> {
+        if let Some(&key) = self.keys.get(&set) {
+            return key;
+        }
+        let key = (|| {
+            let (set_type, line) = record(set)?;
+            let name_idx = attribute_index(file_schema, &set_type, "Name")?;
+            let name = crate::step_text::attribute_of(&line, name_idx).as_deref().and_then(set_name)?;
+            let next = self.interned.len();
+            Some(*self.interned.entry((set_type, name)).or_insert(next))
+        })();
+        self.keys.insert(set, key);
+        key
     }
 
-    let mut findings = Vec::new();
-    for (object_id, mut named) in names_by_object {
-        named.sort();
-        // One set attached twice is not two sets.
-        named.dedup();
-        for window in named.windows(2) {
-            // Keyed by set entity and name: a property set and a quantity
-            // set may share a name.
-            if window[0].0 == window[1].0 {
-                findings.push(ValidationFinding {
-                    express_id: Some(object_id),
-                    message: format!(
-                        "#{object_id} carries two property/quantity sets named '{}': #{} and #{}",
-                        window[0].0 .1, window[0].1, window[1].1
-                    ),
-                });
+    /// Whether `objects` × `sets` more pairs fit the budget, charging them if
+    /// so. A relationship attaching one set adds no more than it names.
+    fn admit(&mut self, objects: usize, sets: usize) -> bool {
+        if sets < 2 {
+            return true;
+        }
+        let pairs = self.pairs.saturating_add(objects.saturating_mul(sets));
+        if pairs > MAX_SET_PAIRS {
+            return false;
+        }
+        self.pairs = pairs;
+        true
+    }
+
+    fn duplicates(self) -> Vec<ValidationFinding> {
+        // Keys ranked in `(entity, name)` order, so findings read in that order.
+        let mut rank = vec![0; self.interned.len()];
+        let mut names = Vec::with_capacity(self.interned.len());
+        for (position, ((_, name), key)) in self.interned.into_iter().enumerate() {
+            rank[key] = position;
+            names.push(name);
+        }
+        let mut findings = Vec::new();
+        for (object_id, mut named) in self.by_object {
+            named.iter_mut().for_each(|entry| entry.0 = rank[entry.0]);
+            named.sort_unstable();
+            // One set attached twice is not two sets.
+            named.dedup();
+            for window in named.windows(2) {
+                // Keyed by set entity and name: a property set and a quantity
+                // set may share a name.
+                if window[0].0 == window[1].0 {
+                    findings.push(ValidationFinding {
+                        express_id: Some(object_id),
+                        message: format!(
+                            "#{object_id} carries two property/quantity sets named '{}': #{} and #{}",
+                            names[window[0].0], window[0].1, window[1].1
+                        ),
+                    });
+                }
             }
         }
+        findings
     }
-    findings
 }
 
 /// A set's `Name` slot as the text it says: one STEP string with its escapes
@@ -234,7 +301,7 @@ pub(crate) fn validate(output: &[u8], file_schema: &str) -> Vec<ValidationFindin
     let rels = order
         .iter()
         .filter(|id| records[id].0 == "IFCRELDEFINESBYPROPERTIES")
-        .map(|id| records[id].1.clone());
+        .map(|id| (*id, records[id].1.clone()));
     let psets = duplicate_pset_names(file_schema, rels, |id| records.get(&id).cloned(), |_| true);
     v.finish(psets)
 }

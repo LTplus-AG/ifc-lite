@@ -30,7 +30,7 @@ export function forgetTouchLongPress(canvas: HTMLCanvasElement, e: MouseEvent): 
   if (e.button === 2 || e.ctrlKey) longPresses.get(canvas)?.forget(e.clientX, e.clientY);
 }
 
-export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: number, y: number) => void): {
+export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: number, y: number) => void | (() => void)): {
   /**
    * A finger landed. `hold: false` for a press whose rest is no long press (a
    * command's grab, #9228): `onHold` never fires, yet the touch's own native
@@ -38,7 +38,8 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
    */
   begin: (touch: Touch, options?: { hold?: boolean }) => void;
   move: (touch: Touch) => boolean;
-  end: () => boolean;
+  /** Elapsed time between touch events, excluding delays in dispatch (#14277). */
+  end: (durationMs: number) => boolean;
   cancel: () => void;
   suppressNativeMenu: (event: MouseEvent) => void;
   dispose: () => void;
@@ -58,7 +59,7 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
   let holds = true;
   /** A mouse or trackpad menu press near the finger stopped its hold: the menu is the press's (#9223). */
   let muted = false;
-  let startedAt = 0;
+  let retractMenu: (() => void) | void;
   let menuWindow: (MenuPoint & { until: number }) | null = null;
   /** A menu press that came before any long press near it, waiting for its menu or a finger. */
   let pressBefore: { x: number; y: number; time: number } | null = null;
@@ -78,12 +79,13 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
     if (!start) return;
     fired = true;
     menuWindow = { ...start, until: Date.now() + MENU_MS };
-    onHold(start.x, start.y);
+    retractMenu = onHold(start.x, start.y);
   };
   const cancel = () => {
     clearTimer();
     start = null;
     fired = false;
+    retractMenu = undefined;
     muted = false;
   };
   const registration = {
@@ -103,7 +105,6 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       fired = false;
       holds = hold;
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, mouse: false };
-      startedAt = Date.now();
       // A finger landing next to a menu press whose menu has not come yet: that menu is the press's (#9223).
       if (pressBefore && Date.now() - pressBefore.time <= MENU_MS && near(start, pressBefore.x, pressBefore.y)) {
         pressBefore = null;
@@ -125,16 +126,19 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       // Keep the camera fixed while the finger stays within tap slop.
       return true;
     },
-    end() {
-      // Lifted after the timer ran but before its frame: the finger rested, so it is a hold.
-      if (confirmFrame !== null) fire();
+    end(durationMs) {
+      // A stall can put even a quick lift behind the timer or its frame (#14277).
+      const rested = durationMs >= HOLD_MS;
+      if (confirmFrame !== null && rested) fire();
+      if (fired && !rested) retractMenu?.();
       // A muted finger held past the long-press threshold is still a hold: no tool places on its lift (#9223).
       // A press with no hold (a grab) stays the command's press and release, muted or not (#9228).
-      const held = fired || (holds && muted && start !== null && Date.now() - startedAt >= HOLD_MS);
+      const held = rested && (fired || (holds && muted && start !== null));
       // Windows sends a held touch's own menu at the lift, however long the hold, and whether or
       // not a mouse press muted it (#9223): its window runs from the lift.
-      if (fired && menuWindow) menuWindow.until = Date.now() + MENU_MS;
-      else if (start && (muted || (!holds && Date.now() - startedAt >= HOLD_MS))) menuWindow = { ...start, until: Date.now() + MENU_MS };
+      if (fired && !rested) menuWindow = null;
+      else if (fired && menuWindow) menuWindow.until = Date.now() + MENU_MS;
+      else if (start && (muted || (!holds && rested))) menuWindow = { ...start, until: Date.now() + MENU_MS };
       cancel();
       return held;
     },

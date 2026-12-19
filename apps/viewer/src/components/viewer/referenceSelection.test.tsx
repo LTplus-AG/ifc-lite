@@ -15,6 +15,7 @@ import { placementFrameKey } from '@/lib/model-placement/persistence.js';
 import { handleSelectionClick } from './selectionHandlers.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { useTouchControls, type UseTouchControlsParams } from './useTouchControls.js';
+import { HOLD_MS } from './touchLongPress.js';
 import { captureViewportFrame, registerViewportCapture, noteLiveFrameSubmitted } from '@/lib/viewport-capture';
 import { invalidateSelectionPick } from './referenceSelection.js';
 import { registerViewportFacePicker } from './appearance/face-mask/viewport-face-picker.js';
@@ -65,7 +66,7 @@ async function fixture(modelCount = 1) {
     activeToolRef: tool, hiddenEntitiesRef: ref(options.hiddenIds), isolatedEntitiesRef: ref(options.isolatedIds),
     selectedEntityIdRef: ref(null), selectedModelIndexRef: ref(undefined), clearColorRef: ref([0, 0, 0, 1]),
     sectionPlaneRef: ref(state.sectionPlane), sectionRangeRef: ref(null), geometryRef: ref(null), isInteractingRef: ref(false),
-    getPickOptions: () => options, handlePickForSelection, openContextMenu() {},
+    getPickOptions: () => options, handlePickForSelection, openContextMenu: state.openContextMenu,
     touchStateRef: ref({ touches: [], lastDistance: 0, lastCenter: { x: 0, y: 0 }, tapStartTime: 0,
       tapStartPos: { x: 0, y: 0 }, didMove: false, multiTouch: false, twoFingerGesture: 'none', gestureDistanceAccum: 0, gesturePanAccum: 0 }),
   };
@@ -130,6 +131,40 @@ test('ordinary touch tap selects once and its compatibility click cannot select 
   assert.equal(f.calls.reference, 1, 'compatibility click is not processed again');
   assert.deepEqual(f.calls.selected, []);
 });
+
+for (const stage of ['picking', 'open', 'replaced'] as const) {
+  test(`a quick lift delivered after the hold frame selects once with the menu ${stage} (#14277)`, async (t) => {
+    const f = await fixture();
+    render(<f.Probe />);
+    t.after(() => useViewerStore.getState().closeContextMenu());
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+    const frames: FrameRequestCallback[] = [];
+    t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    const dispatch = (kind: string, timeStamp: number) => {
+      const event = new window.Event(kind, { bubbles: true, cancelable: true });
+      const finger = { identifier: 1, target: f.canvas, clientX: 40, clientY: 30 };
+      Object.defineProperties(event, { timeStamp: { value: timeStamp }, touches: { value: kind === 'touchstart' ? [finger] : [] } });
+      f.canvas.dispatchEvent(event);
+    };
+    await act(async () => {
+      dispatch('touchstart', 1_000);
+      t.mock.timers.tick(HOLD_MS + 200);
+      for (const frame of frames.splice(0)) frame(1_700);
+      assert.equal(f.calls.ifc, 1, 'the hold frame started a menu pick');
+      if (stage !== 'picking') {
+        await Promise.resolve();
+        assert.equal(useViewerStore.getState().contextMenu.entityId, 19);
+        if (stage === 'replaced') useViewerStore.getState().openContextMenu(42, 40, 30);
+      }
+      dispatch('touchend', 1_050);
+    });
+    assert.equal(f.calls.reference, 1);
+    assert.equal(useViewerStore.getState().selectedAppearanceReferenceId, 'drawing:one');
+    const menu = useViewerStore.getState().contextMenu;
+    assert.equal(menu.isOpen, stage === 'replaced');
+    assert.equal(menu.entityId, stage === 'replaced' ? 42 : null);
+  });
+}
 
 test('appearance face touch uses the exact surface hit without ordinary selection (#4555)', async () => {
   const f = await fixture(2); f.tool.current = 'appearance-face';

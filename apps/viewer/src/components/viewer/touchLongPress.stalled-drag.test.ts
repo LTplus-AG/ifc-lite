@@ -38,7 +38,7 @@ function finger(clientX: number, clientY: number): Touch {
 
 function harness() {
   const holds: Array<[number, number]> = [];
-  const press = createTouchLongPress({} as HTMLCanvasElement, (x, y) => holds.push([x, y]));
+  const press = createTouchLongPress({} as HTMLCanvasElement, (x, y) => { holds.push([x, y]); });
   return { press, holds };
 }
 
@@ -64,7 +64,7 @@ describe('touchLongPress: a drag delayed by a main-thread stall (#14238)', () =>
     assert.equal(press.move(finger(120, 100)), false, 'the move must reach the orbit, not be swallowed');
     flushFrame();
     assert.deepEqual(holds, [], 'no Entity actions menu for a drag');
-    assert.equal(press.end(), false, 'the lift is not a hold');
+    assert.equal(press.end(HOLD_MS + 200), false, 'the lift is not a hold');
   });
 
   it('a finger that rests is still a hold: it fires at the next frame and swallows later in-slop moves', () => {
@@ -75,15 +75,24 @@ describe('touchLongPress: a drag delayed by a main-thread stall (#14238)', () =>
     assert.deepEqual(holds, [[100, 100]]);
     assert.equal(press.move(finger(104, 100)), true);
     assert.equal(press.move(finger(160, 100)), true, 'after the menu opened, the finger no longer orbits');
-    assert.equal(press.end(), true);
+    assert.equal(press.end(HOLD_MS + 10), true);
     assert.equal(holds.length, 1);
   });
 
-  it('a lift between the timer and the next frame is still a hold and opens the menu once', () => {
+  for (const duration of [50, HOLD_MS - 1]) it(`a ${duration} ms tap queued behind the timer stays a tap (#14277)`, () => {
+    const { press, holds } = harness();
+    press.begin(finger(100, 100));
+    mock.timers.tick(HOLD_MS + 200);
+    assert.equal(press.end(duration), false, 'the lift must reach tap selection');
+    flushFrame();
+    assert.deepEqual(holds, [], 'no menu at lift or at the pending frame');
+  });
+
+  it('a lift exactly at the threshold between the timer and the next frame opens the menu once (#14277)', () => {
     const { press, holds } = harness();
     press.begin(finger(100, 100));
     mock.timers.tick(HOLD_MS + 10);
-    assert.equal(press.end(), true);
+    assert.equal(press.end(HOLD_MS), true);
     flushFrame();
     assert.deepEqual(holds, [[100, 100]]);
   });

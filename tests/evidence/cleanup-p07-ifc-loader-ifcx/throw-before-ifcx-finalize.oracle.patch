@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/ifcxModelLoad.ts b/apps/viewer/src/hooks/ingest/ifcxModelLoad.ts
+--- a/apps/viewer/src/hooks/ingest/ifcxModelLoad.ts
++++ b/apps/viewer/src/hooks/ingest/ifcxModelLoad.ts
+@@ -48,7 +48,7 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
+       setGeometryResult(result.geometryResult);
+       setIfcDataStore(result.dataStore);
+     }
+-    throw new Error('mutant: IFCX finalize skipped');
++    await finalize(result.dataStore, result.geometryResult, result.schemaVersion, { loadPath: 'wasm' });
+     if (composed && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) publishIfcxLayerStack(composed, modelId); // whenever the model registered
+     if (isStale()) return;
+     captureModelLoaded({ format: 'ifcx', file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: targetKind, load_path: 'wasm', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden() }, snapshotFromGeometry(fileSizeMB, result.geometryResult), trace);

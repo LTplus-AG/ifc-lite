@@ -1,0 +1,7 @@
+--- a/packages/geometry/src/worker-prepass.ts
++++ b/packages/geometry/src/worker-prepass.ts
+@@ -124,3 +124,3 @@
+       return runPrepassWithFingerprint(ifcApi, args, sourceFingerprint, copy
+-        ? [indexIds.slice(), indexStarts.slice(), indexLengths.slice(), indexClasses]
++        ? [indexIds.slice(), indexStarts.slice(), indexLengths.slice(), indexClasses.slice()]
+         : [indexIds, indexStarts, indexLengths, indexClasses]);

@@ -1,0 +1,288 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { resolveBatchSizing, nextAdaptiveBatchJobs, type BatchSizingConfig } from './batch-sizing.js';
+import type { InCallHeartbeat } from './in-call-heartbeat.js';
+import type { GeometryWorkerProgressMessage, GeometryWorkerSliceDoneMessage } from './geometry-worker-protocol.js';
+import { packFlatBatch } from './flat-batch-pack.js'; // one vertex buffer per stream per batch
+import { postWorkerMessage } from './worker-post.js';
+import { stageMeshCollection } from './wasm-mesh-reader.js';
+import { encodeSessionCompact, tagCompactMesh, takeSessionCompact } from './worker-compact.js';
+import { collectSessionGpuParametric, hasSessionGpuParametric, takeSessionGpuParametric } from './worker-gpu-parametric.js';
+import type { MeshData } from './types.js';
+import {
+  mergeGeometryDiagnostics,
+  buildGeometryWorkerCompleteMessage,
+  type GeometryDiagnostics,
+  type GeometryWorkerCompleteMessage,
+} from './diagnostics.js';
+import {
+  extractGeometryFingerprints,
+  writeGeometryAabbAt,
+  type EntityGeometryFingerprint,
+} from './geometry-fingerprints.js';
+import type { IfcAPI } from '@ifc-lite/wasm';
+import { traceGeometryWorkerMessage } from './worker-trace.js';
+import type { GeometryWorkerBatchMessage, GeometryWorkerMemoryMessage, GeometryWorkerStreamStartMessage } from './geometry-worker-protocol.js';
+
+/** Per-load state. Stage the entire collection before publishing any transfers. */
+export interface ProcessingSession {
+  batchSizing: BatchSizingConfig;
+  adaptiveBatchJobs: number;
+  sharedBuffer?: ArrayBufferLike;
+  localBytes: Uint8Array;
+  sabFallbackTaken: boolean;
+  unitScale: number;
+  rtcX: number; rtcY: number; rtcZ: number;
+  needsShift: boolean;
+  voidKeys: Uint32Array;
+  voidCounts: Uint32Array;
+  voidValues: Uint32Array;
+  styleIds: Uint32Array;
+  styleColors: Uint8Array;
+  styleFinishes: Float32Array | undefined;
+  planeAngleToRadians: number | undefined;
+  materialElementIds: Uint32Array | undefined;
+  materialColorCounts: Uint32Array | undefined;
+  materialColors: Uint8Array | undefined;
+  pendingMeshes: MeshData[];
+  pendingTransfers: ArrayBuffer[];
+  pendingInstancedShards: ArrayBuffer[];
+  pendingInstancedOccurrences: number;
+  pendingInstancedGeometry: Map<number, EntityGeometryFingerprint>;
+  totalMeshesEmitted: number;
+  cumulativeMeshBytes: number;
+  diagnostics: GeometryDiagnostics | null;
+}
+
+export function startSession(input: GeometryWorkerStreamStartMessage, fallback: SharedArrayBuffer | null): ProcessingSession {
+  const sharedBuffer = input.sharedBuffer ?? fallback ?? undefined;
+  const batchSizing = resolveBatchSizing(input.batchSizing);
+  return {
+    batchSizing, adaptiveBatchJobs: batchSizing.maxJobs,
+    sharedBuffer,
+    localBytes: sharedBuffer ? new Uint8Array(sharedBuffer) : new Uint8Array(0),
+    sabFallbackTaken: false,
+    unitScale: input.unitScale,
+    rtcX: input.rtcX, rtcY: input.rtcY, rtcZ: input.rtcZ,
+    needsShift: input.needsShift,
+    voidKeys: input.voidKeys,
+    voidCounts: input.voidCounts,
+    voidValues: input.voidValues,
+    styleIds: input.styleIds,
+    styleColors: input.styleColors,
+    styleFinishes: undefined,
+    planeAngleToRadians: input.planeAngleToRadians,
+    materialElementIds: input.materialElementIds,
+    materialColorCounts: input.materialColorCounts,
+    materialColors: input.materialColors,
+    pendingMeshes: [],
+    pendingTransfers: [],
+    pendingInstancedShards: [],
+    pendingInstancedOccurrences: 0,
+    pendingInstancedGeometry: new Map(),
+    totalMeshesEmitted: 0,
+    cumulativeMeshBytes: 0,
+    diagnostics: null,
+  };
+}
+
+function flushPending(session: ProcessingSession): void {
+  const instancedShards = session.pendingInstancedShards;
+  session.pendingInstancedShards = [];
+  const instancedOccurrences = session.pendingInstancedOccurrences;
+  session.pendingInstancedOccurrences = 0;
+  const fingerprintEntries = session.pendingInstancedGeometry;
+  session.pendingInstancedGeometry = new Map();
+  if (session.pendingMeshes.length === 0 && instancedShards.length === 0 && fingerprintEntries.size === 0 && !hasSessionGpuParametric(session)) return;
+  const meshes = session.pendingMeshes;
+  const transfers = session.pendingTransfers;
+  session.pendingMeshes = [];
+  session.pendingTransfers = [];
+  let instancedGeometryHashIds: Uint32Array | undefined;
+  let instancedGeometryHashValues: BigUint64Array | undefined;
+  let instancedGeometryAabbValues: Float64Array | undefined;
+  let instancedGeometryVolumeValues: Float64Array | undefined;
+  if (fingerprintEntries.size > 0) {
+    instancedGeometryHashIds = new Uint32Array(fingerprintEntries.size);
+    instancedGeometryHashValues = new BigUint64Array(fingerprintEntries.size);
+    let k = 0;
+    for (const [id, fingerprint] of fingerprintEntries) {
+      instancedGeometryHashIds[k] = id;
+      instancedGeometryHashValues[k] = fingerprint.hash;
+      if (fingerprint.aabb) {
+        if (!instancedGeometryAabbValues) {
+          instancedGeometryAabbValues = new Float64Array(fingerprintEntries.size * 6).fill(NaN);
+        }
+        writeGeometryAabbAt(instancedGeometryAabbValues, k, fingerprint.aabb);
+      }
+      if (fingerprint.volume !== undefined) {
+        if (!instancedGeometryVolumeValues) {
+          instancedGeometryVolumeValues = new Float64Array(fingerprintEntries.size).fill(NaN);
+        }
+        instancedGeometryVolumeValues[k] = fingerprint.volume;
+      }
+      k += 1;
+    }
+    transfers.push(
+      instancedGeometryHashIds.buffer as ArrayBuffer,
+      instancedGeometryHashValues.buffer as ArrayBuffer,
+    );
+    if (instancedGeometryAabbValues) {
+      transfers.push(instancedGeometryAabbValues.buffer as ArrayBuffer);
+    }
+    if (instancedGeometryVolumeValues) {
+      transfers.push(instancedGeometryVolumeValues.buffer as ArrayBuffer);
+    }
+  }
+  const gpPayload = takeSessionGpuParametric(session, transfers);
+  session.totalMeshesEmitted += meshes.length + instancedOccurrences + (gpPayload.gpuParametricItems ?? 0);
+  const postSpan = traceGeometryWorkerMessage.begin('worker.batch.post');
+  try {
+    postWorkerMessage(
+      {
+        type: 'batch',
+        ...packFlatBatch(meshes, transfers),
+        ...takeSessionCompact(session, transfers),
+        ...gpPayload,
+        ...(instancedShards.length > 0 ? { instancedShards } : {}),
+        ...(instancedOccurrences > 0 ? { instancedOccurrences } : {}),
+        ...(instancedGeometryHashIds ? { instancedGeometryHashIds } : {}),
+        ...(instancedGeometryHashValues ? { instancedGeometryHashValues } : {}),
+        ...(instancedGeometryAabbValues ? { instancedGeometryAabbValues } : {}),
+        ...(instancedGeometryVolumeValues ? { instancedGeometryVolumeValues } : {}),
+      } satisfies GeometryWorkerBatchMessage,
+      [...transfers, ...instancedShards],
+    );
+  } finally { traceGeometryWorkerMessage.end(postSpan); }
+}
+
+// Never expose partial results if a WASM getter throws and the batch splits.
+export function collectMeshes(
+  session: ProcessingSession,
+  collection: ReturnType<IfcAPI['processGeometryBatch']>, wasmSpan?: number,
+): void {
+  if (wasmSpan !== undefined) traceGeometryWorkerMessage.end(wasmSpan); // absent: nested in consumePartitioned, which owns the collect span
+  const collectSpan = wasmSpan === undefined ? -1 : traceGeometryWorkerMessage.begin('worker.batch.collect');
+  try {
+    try {
+      const geometryFingerprints = extractGeometryFingerprints(collection);
+      const compactRows = encodeSessionCompact(session, collection); // before any mesh is read: an encoded mesh's arrays come back empty
+
+      const staged = stageMeshCollection(collection, geometryFingerprints, (meshData, i) => {
+        tagCompactMesh(meshData, compactRows, i);
+      });
+      collectSessionGpuParametric(session, collection);
+      for (let i = 0; i < staged.meshes.length; i++) session.pendingMeshes.push(staged.meshes[i]);
+      for (let i = 0; i < staged.transfers.length; i++) session.pendingTransfers.push(staged.transfers[i]);
+      session.cumulativeMeshBytes += staged.meshBytes;
+
+      for (const [id, fingerprint] of geometryFingerprints) {
+        if (!staged.flatMeshedIds.has(id)) session.pendingInstancedGeometry.set(id, fingerprint);
+      }
+      session.diagnostics = mergeGeometryDiagnostics(
+        session.diagnostics,
+        collection.diagnostics as GeometryDiagnostics | undefined,
+      );
+    } finally {
+      collection.free();
+    }
+  } finally { traceGeometryWorkerMessage.end(collectSpan); }
+}
+
+export type PartitionedBatchResult = {
+  takeMeshes(): ReturnType<IfcAPI['processGeometryBatch']> | undefined;
+  takeShard(): Uint8Array;
+  readonly instancedOccurrences: number;
+  free?(): void;
+};
+
+export function consumePartitioned(session: ProcessingSession, partitioned: PartitionedBatchResult, wasmSpan: number): void {
+  traceGeometryWorkerMessage.end(wasmSpan);
+  const collectSpan = traceGeometryWorkerMessage.begin('worker.batch.collect');
+  try {
+    try {
+      const collection = partitioned.takeMeshes();
+      if (collection) collectMeshes(session, collection);
+      const shard = partitioned.takeShard();
+      if (shard && shard.byteLength > 0) {
+        // Only transfer the shard window, never a larger backing allocation.
+        const exact =
+          shard.byteOffset === 0 && shard.byteLength === shard.buffer.byteLength
+            ? (shard.buffer as ArrayBuffer)
+            : (shard.slice().buffer as ArrayBuffer);
+        session.pendingInstancedShards.push(exact);
+      }
+      session.pendingInstancedOccurrences += partitioned.instancedOccurrences ?? 0;
+      collectSessionGpuParametric(session, partitioned);
+    } finally {
+      partitioned.free?.();
+    }
+  } finally { traceGeometryWorkerMessage.end(collectSpan); }
+}
+
+export function emitSessionEnd(session: ProcessingSession, api: IfcAPI | null): void {
+  flushPending(session); // safety net for tail meshes
+  let wasmHeapBytes = 0;
+  try {
+    const wasmMemory = api?.getMemory() as { buffer?: ArrayBuffer } | undefined;
+    wasmHeapBytes = wasmMemory?.buffer?.byteLength ?? 0;
+  } catch (err) {
+    console.warn('[Worker] wasm heap accounting unavailable; reporting 0 bytes:', err);
+  }
+  postWorkerMessage(
+    { type: 'memory', meshBytes: session.cumulativeMeshBytes, wasmHeapBytes } as GeometryWorkerMemoryMessage,
+  );
+  postWorkerMessage(
+    buildGeometryWorkerCompleteMessage(
+      session.totalMeshesEmitted,
+      session.diagnostics,
+    ) satisfies GeometryWorkerCompleteMessage,
+  );
+}
+
+/** Run a slice in adaptive-sized chunks, flushing after each chunk. */
+export async function processSliceStreaming(
+  session: ProcessingSession, inCallHeartbeat: InCallHeartbeat,
+  processBatch: (session: ProcessingSession, jobs: Uint32Array) => Promise<void>,
+  jobsFlat: Uint32Array, seq?: number, maxBatchJobs = Infinity,
+): Promise<void> {
+  const { batchSizing } = session;
+  const totalJobs = Math.floor(jobsFlat.length / 3);
+  let jobOffset = 0;
+  while (jobOffset < totalJobs) {
+    const adaptive = Math.max(batchSizing.minJobs, Math.min(batchSizing.maxJobs, session.adaptiveBatchJobs));
+    const batchJobs = Math.max(1, Math.min(maxBatchJobs, adaptive)); // #4884 cap re-runs a hung call per job
+    const start = jobOffset * 3;
+    const end = Math.min(start + batchJobs * 3, jobsFlat.length);
+    const jobsThisBatch = (end - start) / 3;
+    // Liveness heartbeat BEFORE entering the synchronous WASM call: the host
+    // forwards it as a `progress` stream event so the consumer's stall
+    // watchdog measures "time inside one bounded WASM call", not "time since
+    // the last mesh" — a CSG-heavy region can legitimately produce nothing
+    // for several seconds while every worker is busy. Also covers batches
+    // that produce zero meshes (flushPending no-ops on empty). `seq`/`callJobs`
+    // let the host replace this worker if the call never returns (#4884).
+    const diagnostics = session.diagnostics ?? undefined;
+    session.diagnostics = null;
+    postWorkerMessage(
+      { type: 'progress', processedJobs: jobOffset, totalJobs, seq, callJobs: jobsThisBatch, diagnostics } as GeometryWorkerProgressMessage,
+    );
+    const callStart = performance.now();
+    await inCallHeartbeat.run(() => processBatch(session, jobsFlat.subarray(start, end)));
+    flushPending(session);
+    // Resize the next call from this one's measured throughput so the silent
+    // window stays near TARGET_BATCH_MS regardless of CSG density (#1097).
+    session.adaptiveBatchJobs = nextAdaptiveBatchJobs(
+      session.adaptiveBatchJobs,
+      jobsThisBatch,
+      performance.now() - callStart,
+      batchSizing,
+    );
+    jobOffset += jobsThisBatch;
+  }
+  if (seq !== undefined) {
+    postWorkerMessage({ type: 'slice-done', seq } satisfies GeometryWorkerSliceDoneMessage);
+  }
+}

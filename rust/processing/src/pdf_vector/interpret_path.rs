@@ -20,7 +20,11 @@ impl Interpreter {
         // unused zero-width setting does not itself paint a hairline.
         let painted = paint != PdfVectorPaint::EndPath && !commands.is_empty();
         if painted && !self.annotation {
-            let path_bbox = extent::bbox(extent::path_points(commands).map(|p| self.to_pdf(p)));
+            let mut points = 0_usize;
+            let path_bbox = extent::bbox(extent::path_points(commands).map(|p| {
+                points += 1;
+                self.to_pdf(p)
+            }));
             let mut painted_bbox = path_bbox;
             // Visibility and crop containment apply to painted ink, not only
             // the path centreline. This deliberately overbounds joins/caps:
@@ -28,7 +32,6 @@ impl Interpreter {
             if paint.strokes() && self.frame.state.line_width > 0. {
                 if let Some([mut x0, mut y0, mut x1, mut y1]) = painted_bbox {
                     let [a, b, c, d, _, _] = self.frame.pdf_from_path;
-                    let points = extent::path_points(commands).count();
                     let closed = paint.closes() || extent::opcodes(commands).any(|op| op == 4);
                     let joined = points > 2 || closed;
                     let join_factor = if joined && self.frame.state.line_join == 0 {

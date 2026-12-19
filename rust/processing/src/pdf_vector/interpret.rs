@@ -258,13 +258,13 @@ impl Interpreter {
         {
             Some("dashVersion".into())
         } else if !s.dash_lengths.is_empty()
-            && self.dash_closure == Some(PdfDashClosure::Capped)
-            && super::dashes::has_capped_loop(
-                commands,
-                close_last,
-                &s.dash_lengths,
-                s.dash_phase,
-            )
+            && self.dash_closure.is_some_and(|closure| {
+                let coincident_caps = match closure {
+                    PdfDashClosure::Capped => super::dashes::has_capped_loop,
+                    PdfDashClosure::Joined => super::dashes::has_joined_seam_loop,
+                };
+                coincident_caps(commands, close_last, &s.dash_lengths, s.dash_phase)
+            })
         {
             Some("dashTopology".into())
         } else if extent::opcodes(commands).any(|op| op == 2 || op == 3) {

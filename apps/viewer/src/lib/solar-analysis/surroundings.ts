@@ -2,18 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { cleanPath, encloses, joinRings, toRing, type NodePoint } from './osm-rings';
 import { fetchTerrain } from './terrain';
 import type { ContextSettings, Snapshot } from './surroundings-types';
 import type { Site } from './types';
 
 const limit = 16 * 1024 * 1024;
+type NodePoint = {lat:number;lon:number};
 type Element = NodePoint & {
   type:string; id:number; tags?: Record<string,string>; nodes?:number[]; geometry?:NodePoint[];
   members?: {type:string;ref:number;role:string;geometry?:NodePoint[]}[];
 };
-
-const building = (el: Element) => [el.tags?.building, el.tags?.['building:part']].some(value => value && value !== 'no');
 
 // Local OSM API extracts reference nodes, whereas Overpass out geom
 // includes inline coordinates. Resolve direct ways and simple nested multipolygon rings.
@@ -39,6 +37,9 @@ export function normaliseOsm(text:string) {
       throw new Error('OSM way is missing coordinates');
     }
     return points;
+  }
+  function building(el: Element) {
+    return [el.tags?.building, el.tags?.['building:part']].some(value => value && value !== 'no');
   }
   // Flatten one level only. A courtyard with islands needs polygon nesting
   // that the flat ring format cannot represent without changing the footprint.
@@ -84,45 +85,6 @@ export function normaliseOsm(text:string) {
   const result = JSON.stringify({elements});
   if (new Blob([result]).size>limit) throw new Error('OSM > 16 MiB');
   return result;
-}
-
-const identity = (type: unknown, id: unknown) => typeof type === 'string' && Number.isSafeInteger(id) && Number(id) >= 0;
-/** The worker's own limits: rust/solar/src/buildings.rs. */
-const MAX_ELEMENTS = 60_000;
-
-/**
- * Whether the worker can build this stored extract as it is. Checks what the worker reads rather
- * than normalising again: a member way may be stored inline or as a reference to its own element.
- */
-export function isNormalisedOsm(text: string, { latitude, longitude }: Pick<Site, 'latitude' | 'longitude'>): boolean {
-  const site = { lat: latitude, lon: longitude };
-  try {
-    const data: unknown = JSON.parse(text);
-    // Canonical text has no repeated key or 1.0 identity, and escapes only lone surrogates.
-    if (!data || typeof data !== 'object' || Object.keys(data).join() !== 'elements' || !('elements' in data) || !Array.isArray(data.elements) ||
-        data.elements.length > MAX_ELEMENTS || JSON.stringify(data) !== text || /(?<!\\)(?:\\\\)*\\ud[89a-f]/.test(text)) return false;
-    const elements: Element[] = data.elements;
-    const readable = (value: unknown) => value === undefined || (Array.isArray(value) &&
-      value.every((point: NodePoint | null) => point === null || (Number.isFinite(point?.lat) && Number.isFinite(point.lon))));
-    if (!elements.every(el => identity(el?.type, el?.id) && (el.type === 'way' || el.type === 'relation') &&
-        el.tags && typeof el.tags === 'object' && !Array.isArray(el.tags) &&
-        Object.values(el.tags).every(value => typeof value === 'string') && building(el) && readable(el.geometry) &&
-        (el.members === undefined || (Array.isArray(el.members) && el.members.every(member =>
-          identity(member?.type, member?.ref) && member.type === 'way' && readable(member.geometry) &&
-          (member.role === undefined || typeof member.role === 'string')))))) return false;
-    const ways = new Map(elements.filter(el => el.type === 'way').map(el => [el.id, cleanPath(el.geometry)]));
-    const members = new Set<number>();
-    for (const el of elements) {
-      if (el.type !== 'relation') continue;
-      const outers = joinRings(el.members ?? [], ways, false, site), holes = joinRings(el.members ?? [], ways, true, site);
-      if (!outers?.length || !holes?.every(hole => outers.some(outer => encloses(outer, hole, site)))) return false;
-      for (const { ref, role = '' } of el.members ?? []) if (['', 'outer', 'inner'].includes(role)) members.add(ref);
-    }
-    // An open way is only a segment of a relation; on its own it must be a closed outline.
-    return [...ways].every(([id, path]) => toRing(path, site) !== null || members.has(id));
-  } catch {
-    return false;
-  }
 }
 
 async function download({latitude,longitude}:Site, radius:number, signal:AbortSignal) {

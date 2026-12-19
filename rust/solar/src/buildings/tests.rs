@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::buildings;
+use super::{buildings, check};
 use serde_json::{json, Value};
 
 fn node(x: f64, y: f64) -> Value {
@@ -1948,4 +1948,22 @@ fn equal_base_elevations_do_not_split_relation_14157() {
     let rows = buildings(&missing_vs_zero).unwrap();
     let arr = rows.as_array().unwrap();
     assert_eq!(arr.len(), 2, "{rows}");
+}
+
+/// #14190: what a saved study may contain is decided by the code that builds it.
+#[test]
+fn check_refuses_what_buildings_refuses() {
+    let tags = || json!({"building": "yes", "height": "8"});
+    let closed = ring(0., 0., 10., 10.);
+    let cases = [
+        (vec![], true),
+        (vec![way(1, tags(), closed.clone())], true),
+        (vec![way(1, tags(), closed[..2].to_vec())], false),
+        (vec![way(1, json!({"building": "yes", "height": "8", "min_height": "9"}), closed)], true),
+    ];
+    for (elements, accepted) in cases {
+        let input = input(elements);
+        assert_eq!(buildings(&input).is_ok(), accepted);
+        assert_eq!(check(&input), buildings(&input).map(|_| Value::Null));
+    }
 }

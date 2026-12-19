@@ -4,7 +4,9 @@
 
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
+import { initSync } from '@ifc-lite/wasm/solar';
 import { IDBFactory } from 'fake-indexeddb';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -12,6 +14,7 @@ import { deleteStudy, listStudies, loadStudy, modelFingerprint, rebindStudy, sav
 import { normaliseOsm } from './surroundings';
 import type { Study } from './types';
 
+initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
 const initial = useViewerStore.getInitialState();
 const originalIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
 
@@ -92,6 +95,11 @@ test('invalid solar grids and corrupt stored records are rejected', async () => 
 const relation = (parts: [role: string, points: number[][]][]) => JSON.stringify({ elements: [{ type: 'relation', id: 20, tags: { type: 'multipolygon', building: 'yes' },
   members: parts.map(([role, points], i) => ({ type: 'way', ref: i + 1, role, geometry: points.map(([lat, lon]) => ({ lat, lon })) })) }] });
 const ring = (role: string, ...parts: number[][][]) => relation(parts.map(points => [role, points]));
+// Around the site itself, because the solver leaves out buildings beyond the radius.
+const circle = (count: number, size = 5e-4) => Array.from({ length: count + 1 }, (_, i) => {
+  const angle = (i % count) / count * 2 * Math.PI;
+  return [47 + size * Math.sin(angle), 8 + size * Math.cos(angle)];
+});
 const courtyard = (hole: number[][]) => relation([['outer', [[0, 0], [0, 2], [2, 2], [2, 0], [0, 0]]], ['inner', hole]]);
 
 test('study storage round-trips bounded surroundings and source shadow hours', async () => {
@@ -117,13 +125,12 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
   const invalid: ((coverage: typeof context) => void)[] = [
     coverage => { coverage.snapshot.osm = 'é'.repeat(8 * 1024 * 1024 + 1); },
     // #14190 Surroundings that the study worker could not parse are not reusable.
-    ...['{', 'null', '[]', '{"elements":{}}', '{"elements":[null]}', '{"elements":[],"remark":"timeout"}',
+    ...['{', 'null', '[]', '{"elements":{}}', '{"elements":[null]}',
       '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"nodes":[1,2,3]}]}',
-      // The importer drops these, but the worker would read them as stored and refuse the file.
-      '{"elements":[{}]}', '{"elements":[{"type":"node","id":1,"lat":47,"lon":8}]}',
+      '{"elements":[{}]}',
       '{"elements":[{"type":"way","tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
       '{"elements":[{"type":"way","id":1,"tags":{"building":"yes","height":8},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
-      // Forms the Rust reader refuses: numeric or null roles, null members, text geometry, an unresolved member, a lone surrogate, 1.0.
+      // Forms the Rust reader refuses: numeric or null roles, null members, text geometry, an unresolved member, a lone surrogate.
       ...['"role":5,', '"role":null,'].map(role => `{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"members":[{"type":"way","ref":1,${role}"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}]}`),
       '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"members":null,"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
       '{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"geometry":"x","members":[{"type":"way","ref":1,"role":"outer","geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}]}',
@@ -133,7 +140,12 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
       '{"elements":[{"type":"way","id":10,"tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}',
       ring('inner', [[0, 0], [0, 1], [1, 1], [0, 0]]), ring('outer', [[0, 0], [0, 1], [91, 1], [0, 0]]), ring('outer', [[0, 0], [0, 1], [1, 1]]),
       courtyard([[3, 3], [3, 4], [4, 4], [3, 3]]),
-      '{"elements":[{"type":"way","id":1.0,"tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      // Within the size limit, but over the solver's budgets for one polygon, for comparisons and for coordinates.
+      relation([['outer', circle(2046)], ['inner', circle(3, 1e-4)]]),
+      JSON.stringify({ elements: [1, 2].map(id => ({ type: 'way', id, tags: { building: 'yes' }, geometry: circle(2001).map(([lat, lon]) => ({ lat, lon })) })) }),
+      relation(Array.from({ length: 301 }, () => ['', circle(1000)])),
+      // Repeated references are merged before the outer is joined, which leaves half an outline.
+      relation([['outer', [[0, 0], [0, 1], [1, 1]]], ['outer', [[0, 0], [1, 0], [1, 1]]]]).replace('"ref":2', '"ref":1'),
     ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },
@@ -175,6 +187,10 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
     ring('outer', [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]], [[0, 0], [0, -1], [-1, -1], [0, 0]]),
     courtyard([[0, 0], [0, 1], [1, 1], [0, 0]]),
     ring('outer', [[1, 1], [0, 1]], [[0, 1], [0, 0], [1, 1]], [[1, 1], [2, 1], [2, 2]], [[2, 2], [1, 1]]),
+    // type=building relations name their outer `outline`, and one relation may arrive in two records.
+    ring('outline', [[0, 0], [0, 1], [1, 1], [0, 0]]).replace('multipolygon', 'building'),
+    JSON.stringify({ elements: [[[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1]]].flatMap((points, i) =>
+      JSON.parse(ring('outer', points).replace('"ref":1', `"ref":${i + 1}`)).elements) }),
   ]) {
     const split = structuredClone(draft);
     split.name = 'Split outers';

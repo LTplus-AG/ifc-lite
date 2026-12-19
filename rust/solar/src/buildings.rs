@@ -304,6 +304,17 @@ fn inside_radius(polygon: &Polygon, radius: f64) -> bool {
 }
 
 pub fn buildings(input: &Value) -> Result<Value, String> {
+    solve(input, true)
+}
+
+/// Refuse surroundings that `buildings` cannot build, on the same path but
+/// without meshing. Only its limit on drawn triangles is left out, because that
+/// depends on the IFC roofs that hide buildings.
+pub fn check(input: &Value) -> Result<Value, String> {
+    solve(input, false).map(|_| Value::Null)
+}
+
+fn solve(input: &Value, draw: bool) -> Result<Value, String> {
     let mut input: Input = serde_json::from_value(input.clone())
         .map_err(|e| format!("Invalid building input: {e}"))?;
     input.validate()?;
@@ -331,6 +342,9 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
         let mut triangles = Vec::new();
         for polygon in &mut building.polygons {
             polygon.prepare_roof(&mut remaining)?;
+        }
+        if !draw {
+            continue;
         }
         let mut duplicate = true;
         for polygon in &building.polygons {

@@ -74,7 +74,7 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
           )}
 
           <div className="space-y-1">
-            <div className="pb-1 text-2xs leading-snug text-muted-foreground">{t('cesiumGeo.placement.dragHint')}</div>
+            <div className="pb-1 text-2xs leading-snug text-muted-foreground">{t(c.mapAbsoluteActive ? 'cesiumGeo.placement.moveHint' : 'cesiumGeo.placement.dragHint')}</div>
             <PreviewRow label="Eastings" value={`${c.activeDraft.eastings.toFixed(2)} ${c.mapUnitSuffix}`} />
             <PreviewRow label="Northings" value={`${c.activeDraft.northings.toFixed(2)} ${c.mapUnitSuffix}`} />
             <PreviewRow label="OrthogonalHeight" value={`${c.activeDraft.orthogonalHeight.toFixed(2)} ${c.mapUnitSuffix}`} />

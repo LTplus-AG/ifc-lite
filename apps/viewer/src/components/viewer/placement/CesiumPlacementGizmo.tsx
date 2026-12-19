@@ -150,7 +150,7 @@ export function CesiumPlacementGizmo({
     ? projectGizmoGeometry(camera, canvas, anchorWorld, gizmoHalfWorldSize, controller.deltaAngle)
     : null;
 
-  const center = viewerFrameCenter(coordinateInfo);
+  const center = useMemo(() => viewerFrameCenter(coordinateInfo), [coordinateInfo]);
   const width = canvas?.clientWidth ?? 0;
   const height = canvas?.clientHeight ?? 0;
   const project = (point: WorldPoint) => camera?.projectToScreen(point, width, height) ?? null;
@@ -189,15 +189,15 @@ export function CesiumPlacementGizmo({
     if (e.button !== 0 || dragStateRef.current) return;
     const ray = rayFromPointerEvent(e.clientX, e.clientY);
     const hit = ray && intersectRayWithHorizontalPlane(ray, rotationPlaneY);
-    const startPointerAngle = hit && pointerAngleAroundAnchor(hit, pivot);
+    const startPointerAngle = hit && pointerAngleAroundAnchor(hit, rotationHandleCenter);
     if (startPointerAngle === null) return;
     e.preventDefault(); e.stopPropagation();
     capturePointer(e.currentTarget, e.pointerId);
     dragStateRef.current = {
-      mode: 'rotation', anchor: pivot, planeY: rotationPlaneY, startPointerAngle,
+      mode: 'rotation', anchor: rotationHandleCenter, planeY: rotationPlaneY, startPointerAngle,
       startAngle: axisAngleDegrees(guardConversion), startConversion: guardConversion, pivotWorld: rotationPivotWorld,
     };
-  }, [guardConversion, pivot, rotationPivotWorld, rotationPlaneY]);
+  }, [guardConversion, rotationHandleCenter, rotationPivotWorld, rotationPlaneY]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent<Element>) => {
     const dragState = dragStateRef.current;

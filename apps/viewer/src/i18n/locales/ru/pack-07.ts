@@ -26,6 +26,7 @@ export const pack07Ru = {
   "cesiumGeo.placement.deltaRLabel": "Дельта R",
   "cesiumGeo.placement.xAxisAngleLabel": "Угол оси X",
   "cesiumGeo.placement.mapAbsoluteWarning": "Геометрия этой модели уже находится в объявленной точке привязки на карте. Небольшие перемещения по XY в пределах ~10 км от точки привязки не дают видимого эффекта (защитная проверка постоянно их нейтрализует) — вместо этого используйте инструмент выбора точки на карте, чтобы переместить её за один шаг.",
+  "cesiumGeo.placement.moveHint": "Перетащите площадку, чтобы изменить Eastings/Northings, или жёлтую ручку для изменения высоты.",
   "cesiumGeo.placement.dragHint": "Перетащите площадку, чтобы изменить Eastings/Northings, жёлтую ручку для изменения высоты или белое кольцо для поворота.",
   "cesiumGeo.placement.nudgeOneMeter": "Сдвинуть на 1 м",
   "cesiumGeo.placement.nudgeNorthAriaLabel": "Сдвинуть на север",

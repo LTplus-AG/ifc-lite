@@ -28,6 +28,7 @@ export const pack04En = {
   'cesiumGeo.placement.xAxisAngleLabel': 'XAxis angle',
   'cesiumGeo.placement.mapAbsoluteWarning':
     "This model's geometry already sits at its declared map anchor. Small XY drags inside ~10 km of the anchor have no visible effect (the guard keeps neutralising it) — use the map-pick tool to relocate it in one step instead.",
+  'cesiumGeo.placement.moveHint': 'Drag the pad to move Eastings/Northings or the yellow knob to change height.',
   'cesiumGeo.placement.dragHint': 'Drag the pad to move Eastings/Northings, the yellow knob to change height, or the white ring to rotate.',
   'cesiumGeo.placement.nudgeOneMeter': 'Nudge 1 m',
   'cesiumGeo.placement.nudgeNorthAriaLabel': 'Nudge north',

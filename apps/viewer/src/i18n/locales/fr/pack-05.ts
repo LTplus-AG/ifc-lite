@@ -292,6 +292,7 @@ export const pack05Fr = {
   "cesiumGeo.placement.deltaRLabel": "Delta R",
   "cesiumGeo.placement.xAxisAngleLabel": "Angle de l’axe X",
   "cesiumGeo.placement.mapAbsoluteWarning": "La géométrie de ce modèle se trouve déjà à son point d’ancrage cartographique déclaré. Les petits déplacements XY à moins d’environ 10 km de l’ancrage n’ont aucun effet visible (la protection les neutralise) ; utilisez l’outil de sélection sur la carte pour le déplacer en une seule étape.",
+  "cesiumGeo.placement.moveHint": "Faites glisser la surface pour modifier Eastings/Northings ou la poignée jaune pour changer la hauteur.",
   "cesiumGeo.placement.dragHint": "Faites glisser la surface pour modifier Eastings/Northings, la poignée jaune pour changer la hauteur ou l’anneau blanc pour faire pivoter.",
   "cesiumGeo.placement.nudgeOneMeter": "Déplacer de 1 m",
   "cesiumGeo.placement.nudgeNorthAriaLabel": "Déplacer vers le nord",

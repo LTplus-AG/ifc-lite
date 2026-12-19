@@ -36,13 +36,13 @@ export function RotationPivotPicker({
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       const state = useViewerStore.getState();
-      if (event.key !== 'Escape' || state.cesiumPlacementDraftModelId !== modelId) return;
+      if (event.defaultPrevented || event.key !== 'Escape' || state.cesiumPlacementDraftModelId !== modelId) return;
       event.preventDefault();
       event.stopPropagation();
       state.updateCesiumPlacementDraft({ pickingRotationPivot: false });
     };
-    window.addEventListener('keydown', handleKey, true);
-    return () => window.removeEventListener('keydown', handleKey, true);
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
   }, [modelId]);
 
   async function pick(event: React.MouseEvent<HTMLButtonElement>) {

@@ -262,3 +262,61 @@ it('keeps a picked point fixed through a typed angle with RTC and scaled map uni
   assert.equal(reset.eastings, start.eastings);
   assert.equal(reset.xAxisOrdinate, start.xAxisOrdinate);
 });
+
+it('measures a quarter turn at the visible handle while keeping the off-screen IFC origin fixed (#14333)', async () => {
+  seed(false, true);
+  const coordinateInfo: CoordinateInfo = {
+    originShift: { x: 1000, y: 0, z: 0 }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: 995, y: 0, z: -5 }, max: { x: 1005, y: 10, z: 5 } },
+    shiftedBounds: { min: { x: -5, y: 0, z: -5 }, max: { x: 5, y: 10, z: 5 } },
+  };
+  useViewerStore.getState().updateCesiumPlacementDraft({ rotationPivot: { kind: 'origin' } });
+  const ui = render(<Probe initialCRS={projected} coordinateInfo={coordinateInfo} />);
+  const handle = () => ui.querySelector('[aria-label="Drag to rotate the model"]');
+  await waitFor(() => Boolean(handle()), 'fallback handle is visible');
+  const drag = (event: string, clientX: number, clientY: number) => {
+    act(() => handle()!.dispatchEvent(new PointerEvent(event, { bubbles: true, pointerId: 1, clientX, clientY })));
+  };
+  drag('pointerdown', 72.5, 50);
+  drag('pointermove', 66, 34);
+  drag('pointermove', 50, 27.5);
+  drag('pointerup', 50, 27.5);
+  const draft = useViewerStore.getState().cesiumPlacementDraft;
+  assert.equal(draft?.xAxisOrdinate, 1);
+  assert.equal(draft?.xAxisAbscissa, 0);
+  assert.equal(draft?.eastings, conversion.eastings);
+  assert.equal(draft?.northings, conversion.northings);
+});
+
+it('Escape discards the pending angle before cancelling pivot picking (#14333)', async () => {
+  seed(false, true);
+  const ui = render(<Probe initialCRS={projected} />);
+  const pick = () => Array.from(ui.querySelectorAll('button')).find(b => b.textContent === 'Pick pivot in 3D');
+  await waitFor(() => !!pick(), 'pivot controls available');
+  click(pick()!);
+  const angle = ui.querySelector<HTMLInputElement>('input[aria-label="XAxis angle"]')!;
+  type(angle, '90');
+  const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  act(() => angle.dispatchEvent(escape()));
+  blur(angle);
+  assert.equal(useViewerStore.getState().cesiumPlacementDraft?.xAxisOrdinate, 0);
+  assert.ok(ui.querySelector('button[aria-label="Pick pivot in 3D"]'));
+  act(() => window.dispatchEvent(escape()));
+  assert.equal(ui.querySelector('button[aria-label="Pick pivot in 3D"]'), null);
+});
+
+it('only describes translation and height when map-absolute geometry disables the ring (#14333)', async () => {
+  seed(false, true);
+  const start = { ...conversion, eastings: 312007, northings: 5996161 };
+  useViewerStore.getState().beginCesiumPlacementDraft('m', start);
+  const coordinateInfo: CoordinateInfo = {
+    originShift: { x: start.eastings, y: 0, z: -start.northings }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: 312002, y: 0, z: -5996166 }, max: { x: 312012, y: 10, z: -5996156 } },
+    shiftedBounds: { min: { x: -5, y: 0, z: -5 }, max: { x: 5, y: 10, z: 5 } },
+  };
+  const ui = render(<Probe initialCRS={projected} baseConversion={start} coordinateInfo={coordinateInfo} />);
+  await waitFor(() => !!ui.querySelector('[data-testid="cesium-placement-map-absolute-warning"]'), 'map absolute warning');
+  assert.match(ui.textContent ?? '', /yellow knob/);
+  assert.doesNotMatch(ui.textContent ?? '', /white ring/);
+  assert.equal(ui.querySelector('[aria-label="Drag to rotate the model"]'), null);
+});

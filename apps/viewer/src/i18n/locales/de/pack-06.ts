@@ -26,6 +26,7 @@ export const pack06De = {
   "cesiumGeo.placement.deltaRLabel": "Delta R",
   "cesiumGeo.placement.xAxisAngleLabel": "X-Achsenwinkel",
   "cesiumGeo.placement.mapAbsoluteWarning": "Die Geometrie dieses Modells liegt bereits am angegebenen Kartenanker. Kleine XY-Verschiebungen innerhalb von etwa 10 km um den Anker haben keine sichtbare Wirkung, da die Schutzfunktion sie neutralisiert. Zum Versetzen in einem Schritt das Kartenauswahlwerkzeug verwenden.",
+  "cesiumGeo.placement.moveHint": "Ziehe die Fläche, um Eastings/Northings zu ändern, oder den gelben Griff für die Höhe.",
   "cesiumGeo.placement.dragHint": "Ziehe die Fläche, um Eastings/Northings zu ändern, den gelben Griff für die Höhe oder den weißen Ring für die Drehung.",
   "cesiumGeo.placement.nudgeOneMeter": "Um 1 m verschieben",
   "cesiumGeo.placement.nudgeNorthAriaLabel": "Nach Norden verschieben",

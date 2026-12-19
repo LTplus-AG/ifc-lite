@@ -26,6 +26,7 @@ export const pack08It = {
   "cesiumGeo.placement.deltaRLabel": "Delta R",
   "cesiumGeo.placement.xAxisAngleLabel": "Angolo XAxis",
   "cesiumGeo.placement.mapAbsoluteWarning": "La geometria di questo modello si trova già nel punto di ancoraggio cartografico dichiarato. Piccoli trascinamenti XY entro circa 10 km dall'ancoraggio non hanno effetti visibili (la protezione continua a neutralizzarli): usa invece lo strumento di selezione sulla mappa per riposizionarla in un solo passaggio.",
+  "cesiumGeo.placement.moveHint": "Trascina il riquadro per modificare Eastings/Northings o la manopola gialla per cambiare l’altezza.",
   "cesiumGeo.placement.dragHint": "Trascina il riquadro per modificare Eastings/Northings, la manopola gialla per cambiare l’altezza o l’anello bianco per ruotare.",
   "cesiumGeo.placement.nudgeOneMeter": "Sposta di 1 m",
   "cesiumGeo.placement.nudgeNorthAriaLabel": "Sposta verso nord",

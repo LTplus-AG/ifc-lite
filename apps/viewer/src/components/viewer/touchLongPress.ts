@@ -44,6 +44,14 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
   dispose: () => void;
 } {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The hold timer ran; the hold is confirmed at the next frame (#14238). A
+   * stalled main thread (the synchronous pivot raycast after `begin`) can let
+   * the timer task run before the finger's first `touchmove`, which the
+   * browser holds back until the next frame. Moves are dispatched before rAF
+   * callbacks (rAF-aligned input, in Chromium), so a drag's move still cancels the hold here.
+   */
+  let confirmFrame: number | null = null;
   let start: (MenuPoint & { id: number }) | null = null;
   let fired = false;
   /** The press may fire `onHold` (`begin`'s `hold`). */
@@ -59,6 +67,18 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
   const clearTimer = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    if (confirmFrame !== null) cancelAnimationFrame(confirmFrame);
+    confirmFrame = null;
+  };
+  /** Open the hold's menu: at the frame after the timer, or at a lift that came first. */
+  const fire = () => {
+    // From end(), cancel the frame still pending; from that frame, there is nothing left to cancel.
+    if (confirmFrame !== null) cancelAnimationFrame(confirmFrame);
+    confirmFrame = null;
+    if (!start) return;
+    fired = true;
+    menuWindow = { ...start, until: Date.now() + MENU_MS };
+    onHold(start.x, start.y);
   };
   const cancel = () => {
     clearTimer();
@@ -93,10 +113,7 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       if (!hold) return;
       timer = setTimeout(() => {
         timer = null;
-        if (!start) return;
-        fired = true;
-        menuWindow = { ...start, until: Date.now() + MENU_MS };
-        onHold(start.x, start.y);
+        if (start) confirmFrame = requestAnimationFrame(() => { confirmFrame = null; fire(); });
       }, HOLD_MS);
     },
     move(touch) {
@@ -109,6 +126,8 @@ export function createTouchLongPress(canvas: HTMLCanvasElement, onHold: (x: numb
       return true;
     },
     end() {
+      // Lifted after the timer ran but before its frame: the finger rested, so it is a hold.
+      if (confirmFrame !== null) fire();
       // A muted finger held past the long-press threshold is still a hold: no tool places on its lift (#9223).
       // A press with no hold (a grab) stays the command's press and release, muted or not (#9228).
       const held = fired || (holds && muted && start !== null && Date.now() - startedAt >= HOLD_MS);

@@ -18,8 +18,26 @@ import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import { center, completeTile, TileDemand } from './unbounded-tile-demand.js';
 import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
 
+import { hasSingleAnchor } from './unbounded-tile-binning.js';
+
 type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
 type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount'>;
+
+/** Placements are anchors, not extents. A whole tessellated city can share
+ * one identity placement while the point lists span kilometres. Tile bounds
+ * are already in the same shifted Y-up frame as the index. */
+export function includePreviewBounds(anchors: Bounds, preview?: Bounds): Bounds {
+  if (!preview) return anchors;
+  const boundsMinYup: Bounds['boundsMinYup'] = [...anchors.boundsMinYup];
+  const boundsMaxYup: Bounds['boundsMaxYup'] = [...anchors.boundsMaxYup];
+  for (const axis of [0, 1, 2] as const) {
+    const lo = preview.boundsMinYup[axis], hi = preview.boundsMaxYup[axis];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return anchors;
+    boundsMinYup[axis] = Math.min(lo, boundsMinYup[axis]);
+    boundsMaxYup[axis] = Math.max(hi, boundsMaxYup[axis]);
+  }
+  return { boundsMinYup, boundsMaxYup };
+}
 
 interface SessionCallbacks {
   /** Only now may the loader replace a displayed model. */
@@ -45,6 +63,7 @@ export class UnboundedSessionCoordinator {
   private readonly abort = new AbortController();
   private readonly signal = this.abort.signal;
   private demand = new AbortController();
+  private previewBounds?: Bounds;
   private layer?: UnboundedTileLayer;
   private opfs?: OpfsStorageClient;
   private meshers?: RecyclingMesherPool;
@@ -87,7 +106,7 @@ export class UnboundedSessionCoordinator {
         const hasPreview = preview ? this.uploadPreview(layer, preview) : false;
         let verified = false;
         this.attach(layer, store, opfs, true, () => verified);
-        const { boundsMinYup, boundsMaxYup } = result;
+        const { boundsMinYup, boundsMaxYup } = includePreviewBounds(result, this.previewBounds);
         callbacks.onReady({ warmHit: true, dataStore: store, hasPreview, boundsMinYup, boundsMaxYup,
           rtcZup: frame.rtcZup, needsShift: frame.needsShift });
         signal.throwIfAborted();
@@ -133,7 +152,7 @@ export class UnboundedSessionCoordinator {
       this.attach(layer, store, opfs, false);
       callbacks.onReady({ warmHit: false, dataStore: store, hasPreview: layer.hasTile(0),
         rtcZup: frame.rtcZup, needsShift: frame.needsShift,
-        boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax });
+        ...includePreviewBounds({ boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax }, this.previewBounds) });
       signal.throwIfAborted();
       handedOff = true;
       const scan = driveFullBackgroundScan({
@@ -167,7 +186,9 @@ export class UnboundedSessionCoordinator {
 
   private uploadPreview(layer: UnboundedTileLayer, buffer: ArrayBuffer): boolean {
     const payload = decodeTilePayload(buffer);
-    return !!payload && payload.tileId === 0 && !!(payload.flatTriangles || payload.instanceCount) && layer.uploadTile(payload);
+    if (!payload || payload.tileId !== 0 || !(payload.flatTriangles || payload.instanceCount) || !layer.uploadTile(payload)) return false;
+    this.previewBounds = { boundsMinYup: [...payload.boundsMin], boundsMaxYup: [...payload.boundsMax] };
+    return true;
   }
 
   private async preview(scout: ScoutResult, frame: TileFrame, layer: UnboundedTileLayer, cb: SessionCallbacks) {
@@ -203,7 +224,11 @@ export class UnboundedSessionCoordinator {
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids, scanTransfers({ ids })));
+    const fit = includePreviewBounds(result, this.previewBounds);
+    const sharedAnchor = hasSingleAnchor(boundsMinYup, boundsMaxYup)
+      && !hasSingleAnchor(fit.boundsMinYup, fit.boundsMaxYup);
     const demand = new TileDemand(tiles, {
+      sharedAnchor,
       layer, meshers, cache: opfs, signal: this.demand.signal, onWarning: cb.onWarning,
       onUpload: () => this.renderer.requestRender(),
     });
@@ -216,10 +241,11 @@ export class UnboundedSessionCoordinator {
     });
     this.renderer.requestRender();
     cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount,
-      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs });
+      ...fit, tileCount: tiles.length, scanMs });
   }
 
   private detach(): void {
+    this.previewBounds = undefined;
     this.demand.abort();
     this.indexProbe = undefined;
     this.meshers?.dispose();

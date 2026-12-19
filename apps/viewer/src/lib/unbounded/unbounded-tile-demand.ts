@@ -47,6 +47,8 @@ function hasProductGeometry(tile: UnboundedTilePayload, id: number): boolean {
 }
 
 interface DemandOptions {
+  /** The uploaded geometry extends beyond an index made from one placement. */
+  sharedAnchor?: boolean;
   cache: TileCache;
   meshers: Pick<RecyclingMesherPool, 'mesh'>;
   layer: TileLayer;
@@ -77,6 +79,9 @@ export class TileDemand {
 
   update(eye: Point, height: number, now = performance.now(), forward?: Point): void {
     if (this.options.signal.aborted) return;
+    // There is no spatial ordering to recompute for coincident anchors.
+    // Restarting the same requests every frame churns the byte-limited pool.
+    if (this.options.sharedAnchor && this.last) return;
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
       this.latest = { eye: [...eye], height, forward };
@@ -96,7 +101,17 @@ export class TileDemand {
     this.lastRefresh = now;
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
-    this.cameraTargets = selectDemandTiles({
+    // At a city-wide fit, a shared placement projects to a fraction of a
+    // pixel irrespective of the real geometry. Sample across the file rather
+    // than starving later layers behind the first resident window.
+    if (this.options.sharedAnchor) {
+      const count = Math.min(DEFAULT_MAX_RESIDENT_TILES, this.tiles.length);
+      if (count < this.tiles.length) {
+        this.options.onWarning(new Error('Partial view. Products share one placement, so only a sample of the geometry is visible.'));
+      }
+      this.cameraTargets = Array.from({ length: count }, (_, i) =>
+        this.tiles[Math.round(i * (this.tiles.length - 1) / Math.max(1, count - 1))]!);
+    } else this.cameraTargets = selectDemandTiles({
       tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES, hasTile: () => false, isInFlight: () => false,
     });
@@ -150,7 +165,8 @@ export class TileDemand {
     this.targets = probe
       ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
       : this.cameraTargets;
-    this.attempted.clear();
+    if (!this.options.sharedAnchor) this.attempted.clear();
+    else if (probe) this.attempted.delete(probe.tileId);
     this.pump();
   }
 

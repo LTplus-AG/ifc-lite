@@ -6,6 +6,7 @@ import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useRef, useState } from 'react';
 import { decodeInstancedShard, type MeshData, type CoordinateInfo } from '@ifc-lite/geometry';
+import { configureCityBatching, resetCityBatching } from '../../utils/cityBatching.js';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
@@ -47,7 +48,7 @@ function harness(geometryKernel: 'exact' | 'retained' = 'retained') {
   mock.method(native.scene, 'addInstancedShard', (...args: Parameters<typeof add>) => { calls.push('shard');return add(...args); });
   const geometryBoundsRef = { current: box };
   render(<View renderer={renderer} geometryKernel={geometryKernel} geometryBoundsRef={geometryBoundsRef} />);
-  return { ...native, camera, calls, geometryBoundsRef };
+  return { ...native, camera, calls, geometryBoundsRef, renderer };
 }
 afterEach(() => { cleanup();mock.restoreAll(); });
 /** Commit the input, then let the queued shards' drain task run (NEW-1). */
@@ -255,4 +256,37 @@ it('#12979 fits a direct snapshot and a flat-only federated addition before and 
   assert.deepEqual(h.camera.getSceneBounds(), snapshotFull);
   assert.deepEqual(h.camera.getOrbitAnchorBounds(), snapshotFit);
   assert.equal(h.calls.filter(call => call === 'fit').length, 3);
+});
+
+it('defers the retained tail of a dense preview to finalize without discarding its queued geometry', async () => {
+  const { scene } = harness();
+  const geometry = [flat];
+  await step({ geometry, streaming: true });
+  const limit = mock.method(scene, 'limitStreamingFragments');
+  mock.method(scene, 'getBatchedMeshes', () => new Array(8192));
+  await act(async () => update({ geometry, streaming: false }));
+  assert.equal(scene.hasQueuedMeshes(), true);
+  assert.deepEqual(limit.mock.calls.map(call => call.arguments), [[0]]);
+});
+
+
+it('Manhattan keeps spatial chunking for small models and restores it after a tiled primary', async () => {
+  const { scene, renderer } = harness('exact');
+  const tile = '#28=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,1000.,0.),(1000.,0.,0.)));#29=IFCTRIANGULATEDFACESET(#28,$,$,((1,2,3)),$);';
+  const head = new TextEncoder().encode('#27=IFCMAPCONVERSION(#11,#26,585000.,4515000.,0.,1.,0.,1.);' + tile.repeat(4)).buffer;
+  scene.setSpatialChunking({ cellSize: 32 });
+  Object.assign(renderer, { enableQuantizedBatches: async () => false });
+  configureCityBatching(renderer, 1024 ** 3 - 1, head);
+  assert.deepEqual(scene.getSpatialChunking(), { cellSize: 32 });
+  configureCityBatching(renderer, 1024 ** 3, new TextEncoder().encode(tile.repeat(4)).buffer);
+  assert.deepEqual(scene.getSpatialChunking(), { cellSize: 32 });
+  configureCityBatching(renderer, 1024 ** 3, head);
+  try {
+    await step({ geometry: [flat], streaming: true });
+    assert.equal(scene.getSpatialChunking(), null);
+    assert.ok(scene.hasQueuedMeshes());
+  } finally {
+    resetCityBatching(renderer);
+  }
+  assert.deepEqual(scene.getSpatialChunking(), { cellSize: 32 });
 });

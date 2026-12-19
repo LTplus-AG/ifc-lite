@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { usesCityBatching } from '../../utils/cityBatching.js';
 import { completeAfterReleasedReplays, splitReleasedForReplay } from '@/lib/geometry-backing/released-scene-replay';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
 /**
@@ -154,7 +155,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         notifyGeometryUploadedToGpu();
         renderer.clearCaches();
         renderer.requestRender();
-      } else if (scene.hasQueuedMeshes() && isQuantizedEnabled()) {
+      } else if (scene.hasQueuedMeshes() && !usesCityBatching(scene) && isQuantizedEnabled()) {
         void renderer.enableQuantizedBatches();
       }
       if (scene.hasQueuedMeshes()) {
@@ -519,6 +520,12 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       pendingFinalizeRef.current = pending;
       if (pending.running) return;
       const scene = renderer.getScene();
+      // A dense scene already has a preview. Stop making disposable GPU
+      // copies of the tail once the source has ended. Finalize uploads every
+      // retained mesh and resets this limit. Ephemeral streams draw regardless.
+      if (scene.hasQueuedMeshes() && scene.getBatchedMeshes().length >= 8192) {
+        scene.limitStreamingFragments(0);
+      }
       traceGeometrySync(
         `stream transition complete geometryLength=${geometry?.length ?? 0} queued=${scene.hasQueuedMeshes()} batches=${scene.getBatchedMeshes().length}`
       );

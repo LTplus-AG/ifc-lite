@@ -69,7 +69,7 @@ function point(value: unknown): boolean {
   return record(value, 'x y z') && finite(value.x) && finite(value.y) && finite(value.z);
 }
 
-function coordinates(value: Record<string, unknown>): boolean {
+function coordinates(value: Record<string, unknown>): value is Record<string, unknown> & { latitude: number; longitude: number } {
   return finite(value.latitude) && Math.abs(value.latitude) <= 90 &&
     finite(value.longitude) && Math.abs(value.longitude) <= 180;
 }
@@ -145,7 +145,7 @@ function contextSnapshot(value: unknown): boolean {
   return record(value, 'latitude longitude acquired osm terrain hash settings') && coordinates(value) &&
     text(value.acquired, 64) && Number.isFinite(Date.parse(value.acquired)) &&
     text(value.hash, 64) && /^[0-9a-f]{64}$/i.test(value.hash) &&
-    text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES && isNormalisedOsm(value.osm) &&
+    text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES && isNormalisedOsm(value.osm, value) &&
     contextSettings(value.settings) &&
     record(value.terrain, 'near far elevation attribution') && finite(value.terrain.elevation) &&
     text(value.terrain.attribution) && terrainGrid(value.terrain.near) && terrainGrid(value.terrain.far);

@@ -8,14 +8,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "parse: entity scan + lookup + preprocess + untimed glue phase, callgrind Ir, single thread",
-      "ceiling": 209072770,
+      "ceiling": 208773650,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:42:31.496Z"
+        "commit": "311e00d77a137027be45688e00f26c377d6b67e1",
+        "measuredAt": "2026-12-19T09:04:04.278Z"
       }
     },
     {
@@ -24,14 +24,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "entity scan phase, callgrind Ir, single thread",
-      "ceiling": 203966557,
+      "ceiling": 203665730,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:42:31.496Z"
+        "commit": "311e00d77a137027be45688e00f26c377d6b67e1",
+        "measuredAt": "2026-12-19T09:04:04.278Z"
       }
     },
     {

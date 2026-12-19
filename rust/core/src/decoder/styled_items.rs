@@ -189,7 +189,7 @@ mod tests {
     /// The source-shared index must not depend on which decoder builds it.
     /// A strict decoder refused `#2` for its unrepresentable `Name` and cached
     /// that refusal as the index for every later decoder, lossless ones
-    /// included; a lossless builder first gave strict decoders the index.
+    /// included; a lossless builder first gave strict decoders the index (#14048).
     #[test]
     fn styled_lookup_is_the_same_whichever_mode_builds_the_shared_index() {
         let source = "#1=IFCSTYLEDITEM(#10,(#20),$);#2=IFCSTYLEDITEM(#11,(#21),1.E400);";

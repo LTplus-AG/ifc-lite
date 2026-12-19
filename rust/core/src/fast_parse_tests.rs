@@ -445,7 +445,8 @@ fn process_triangulated_faceset_direct_refuses_pn_index_7689() {
 /// later vertex shifted one slot: `((1.,2.),(3.,4.,5.))` read as the five
 /// values `[1, 2, 3, 4, 5]`, i.e. the points `(1,2,3)` and a dangling `(4,5)`.
 /// Values outside a point (depth 0 or 1) and lists nested deeper were taken
-/// as coordinates too. Each must refuse the list, comment-aware twin included.
+/// as coordinates too. Each must refuse the list, comment-aware twin included
+/// (#14048).
 #[test]
 fn coordinate_list_refuses_points_that_are_not_three_values() {
     for list in [

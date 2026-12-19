@@ -790,7 +790,7 @@ fn close(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
 
 /// A short X-axis direction is still a direction. `f64::EPSILON` was taken as
 /// the smallest usable length, so `(1.E-17, 1.E-17)` (45°, as the TS twin's
-/// `atan2` reads it) was reset to no rotation at all.
+/// `atan2` reads it) was reset to no rotation at all (#14048).
 #[test]
 fn a_short_axis_direction_keeps_its_rotation() {
     let geo = extract_map_conversion("#11=IFCMAPCONVERSION(#2,#10,0.,0.,0.,1.E-17,1.E-17,1.);")
@@ -802,7 +802,7 @@ fn a_short_axis_direction_keeps_its_rotation() {
 
 /// `map_to_local` must undo `local_to_map`'s scale. A per-axis scale below
 /// `f64::EPSILON` (here `1.E-9 * 1.E-9`) was replaced by 1.0 on the way back
-/// only, so the round trip came back off by that factor.
+/// only, so the round trip came back off by that factor (#14048).
 #[test]
 fn map_to_local_inverts_a_small_axis_scale() {
     let geo = GeoReference { scale: 1e-9, factor_x: 1e-9, factor_y: 1e-9, factor_z: 1e-9, ..GeoReference::new() };
@@ -816,7 +816,7 @@ fn map_to_local_inverts_a_small_axis_scale() {
 
 /// XAxisAbscissa and XAxisOrdinate are a direction only as a pair, as in the
 /// TS twin. One alone defaulted the other: a lone abscissa of `-1.` turned the
-/// model 180°, a lone ordinate of `1.` turned it 45°.
+/// model 180°, a lone ordinate of `1.` turned it 45° (#14048).
 #[test]
 fn a_lone_axis_component_is_no_rotation() {
     for axes in ["-1.,$", "$,1.", "$,$"] {
@@ -831,7 +831,8 @@ fn a_lone_axis_component_is_no_rotation() {
 
 /// A CRS with a blank Name declares nothing, so the IfcSite fallback answers.
 /// Its WKT and MapUnit reading leaked into that answer's details, describing a
-/// CRS the site's `EPSG:4326` is not; the TS twin's fallback carries neither.
+/// CRS the site's `EPSG:4326` is not; the TS twin's fallback carries neither
+/// (#14048).
 #[test]
 fn site_fallback_does_not_carry_a_blank_crs_provenance() {
     let content = ifc4x3_with_conversion(
@@ -857,7 +858,7 @@ fn projected_crs_with_map_unit(unit_lines: &str) -> (GeoReference, GeoReferenceD
 
 /// MapUnit prefixes are folded before the lookup, as the label beside them
 /// and the TS twin fold them: `.milli.` read as no prefix, so a millimetre
-/// MapUnit scaled by 1.0 (and a millimetre conversion factor by 1000x).
+/// MapUnit scaled by 1.0 (and a millimetre conversion factor by 1000x) (#14048).
 #[test]
 fn map_unit_prefix_case_is_not_significant() {
     let (geo, details) = projected_crs_with_map_unit("#9=IFCSIUNIT(*,.LENGTHUNIT.,.milli.,.METRE.);");
@@ -872,7 +873,7 @@ fn map_unit_prefix_case_is_not_significant() {
 
 /// A conversion-based MapUnit with a blank Name names no unit: it keeps the
 /// METRE label, unresolved (TS: `if (name)`), not an empty label reported as
-/// a reading. Its declared factor still scales.
+/// a reading. Its declared factor still scales (#14048).
 #[test]
 fn map_unit_with_a_blank_name_is_not_a_reading() {
     let (geo, details) = projected_crs_with_map_unit(
@@ -882,4 +883,29 @@ fn map_unit_with_a_blank_name_is_not_a_reading() {
     assert_eq!(geo.map_unit.as_deref(), Some("METRE"));
     assert_eq!(geo.map_unit_scale, Some(0.3048));
     assert_eq!(details.map_unit_resolved, Some(false));
+}
+
+/// The ePSet path follows the same pair rule as `IfcMapConversion` (#14048):
+/// a lone `XAxisAbscissa` of `-1.` still turned the model 180° there, and a
+/// lone `XAxisOrdinate` of `1.` 45°, where the TS twin rotates by neither.
+#[test]
+fn a_lone_epset_axis_component_is_no_rotation() {
+    for (axis, value) in [("XAxisAbscissa", "-1."), ("XAxisOrdinate", "1.")] {
+        let content = SITE_AND_EPSET
+            .replace("(#11,#12)", "(#11,#12,#14)")
+            .replace("#13=", &format!("#14=IFCPROPERTYSINGLEVALUE('{axis}',$,IFCREAL({value}),$);\n#13="));
+        let [geo, _] = extract_both(&content);
+        let geo = geo.expect("ePSet answer");
+        assert_eq!(geo.source, Some(GeoRefSource::EPSetMapConversion), "{axis}");
+        assert_eq!(geo.rotation(), 0.0, "{axis}");
+        assert_eq!(geo.local_to_map(10.0, 20.0, 5.0), (1010.0, 2020.0, 5.0), "{axis}");
+    }
+    let content = SITE_AND_EPSET.replace("(#11,#12)", "(#11,#12,#14,#15)").replace(
+        "#13=",
+        "#14=IFCPROPERTYSINGLEVALUE('XAxisAbscissa',$,IFCREAL(-1.),$);\n\
+         #15=IFCPROPERTYSINGLEVALUE('XAxisOrdinate',$,IFCREAL(0.),$);\n#13=",
+    );
+    let [geo, _] = extract_both(&content);
+    let (e, n, _) = geo.expect("ePSet answer").local_to_map(10.0, 20.0, 5.0);
+    assert!((e - 990.0).abs() < 1e-9 && (n - 1980.0).abs() < 1e-9, "a full pair still rotates: ({e}, {n})");
 }

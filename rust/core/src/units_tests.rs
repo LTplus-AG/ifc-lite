@@ -542,7 +542,7 @@ fn the_decoder_caches_the_first_project_in_file_order() {
 /// overflowing declared factor, and a decoder switched to strict afterwards
 /// (the wasm mesh pre-pass does so in place) kept serving that `+inf` instead
 /// of the strict answer, 1.0 with the refusal counted. A seeded scale is a
-/// caller input and survives the switch.
+/// caller input and survives the switch (#14048).
 #[test]
 fn length_unit_scale_cached_losslessly_is_re_resolved_after_switching_to_strict() {
     let content = "DATA;\n#1=IFCPROJECT('guid',$,'Test',$,$,$,$,$,#3);\n#3=IFCUNITASSIGNMENT((#5));\n\

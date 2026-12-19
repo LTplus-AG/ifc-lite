@@ -2320,3 +2320,33 @@ fn issue_5045_refuses_nonfinite_profile_results_and_invalid_curve_extents(
     );
     Ok(())
 }
+
+#[test]
+fn issue_14201_refused_synthesis_preserves_only_authored_records() {
+    let outer = r#"<Boundaries><Boundary bndType="outer"><PntList3D>0 0 0 0 10 0 10 10 0 10 0 0</PntList3D></Boundary></Boundaries>"#;
+    let source = faceless_tin(outer, "", "").replace(
+        "</Definition>",
+        "</Definition><SourceData><DataPoints><PntList3D>5 5 2</PntList3D></DataPoints></SourceData>",
+    );
+    let accepted = parse(source.as_bytes()).unwrap();
+    let full = &accepted.surfaces[0];
+    assert_eq!(full.faces.len(), 4);
+    assert_eq!(full.points.len(), 5);
+    assert!(full.points[4].id.starts_with("terrain:"));
+    let limits = LandXmlLimits {
+        max_faces: 3,
+        ..LandXmlLimits::default()
+    };
+    let parsed = parse_landxml_tin_with_cancel(source.as_bytes(), &limits, None).unwrap();
+    let kept = &parsed.surfaces[0];
+    assert_eq!(kept.terrain_diagnostic.as_ref().unwrap().code,
+        LandXmlTerrainDiagnosticCode::WorkLimitExceeded);
+    assert_eq!(kept.topology_origin, LandXmlTopologyOrigin::PreservedOnly);
+    assert_eq!(kept.points, full.points[..4]);
+    assert_eq!(kept.source_data_points, full.source_data_points);
+    assert_eq!(kept.boundaries, full.boundaries);
+    assert!(kept.canonical_vertices.is_empty());
+    assert!(kept.faces.is_empty());
+    assert!(kept.face_visibility.is_empty());
+    assert!(kept.face_source_ids.is_empty());
+}

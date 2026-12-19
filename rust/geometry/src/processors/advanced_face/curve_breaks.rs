@@ -24,11 +24,11 @@ use crate::Point3;
 /// on a straight run, or a hair from a sample, adds nothing. Each kept knot
 /// takes the place of its nearest interior grid parameter when that one is
 /// still the grid's, instead of joining beside it. A knot span that loses
-/// its grid parameter that way gets its ends too, where they bend. A curve
-/// with no bending corner and no bending knot span missing a grid parameter
-/// keeps its grid unchanged, so its samples stay bit-identical. More than
-/// `cap` spans fall back to the corners (with the spans they rob), and past
-/// that to the grid alone: the per-edge work bound holds.
+/// its grid parameter that way gets its ends and middle, where they bend.
+/// A curve with no bending corner and no bending knot span missing a grid
+/// parameter keeps its grid unchanged, so its samples stay bit-identical.
+/// More than `cap` spans fall back to the corners (with the spans they
+/// rob), and past that to the grid alone: the per-edge work bound holds.
 pub(super) fn with_knot_breaks(
     grid: &[f64],
     knots: &[f64],
@@ -61,8 +61,9 @@ pub(super) fn with_knot_breaks(
 }
 
 /// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends
-/// of any knot span that held a grid parameter and lost it to them (taking
-/// a slot robs at most one span). `None` past `cap` spans.
+/// and middle of any knot span that held a grid parameter and lost it to
+/// them (taking a slot robs at most one span): too short to refine, such a
+/// span would chord whatever the lost sample caught. `None` past `cap` spans.
 fn settle(
     grid: &[f64],
     breaks: Vec<f64>,
@@ -76,7 +77,8 @@ fn settle(
     for pair in distinct.windows(2) {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
         if holds(grid, a, b) && !holds(&merged, a, b) {
-            robbed.extend([a, b].into_iter().filter(|&t| bends_within(t, &merged, bends)));
+            let mid = 0.5 * (a + b);
+            robbed.extend([a, b, mid].into_iter().filter(|&t| bends_within(t, &merged, bends)));
         }
     }
     merged.extend(robbed);
@@ -206,10 +208,11 @@ fn skipped_span_ends(
 /// the whole curve stays within `cap` segments. The plain grid of `seeds`
 /// equal spans gives every span the same depth, as it always has. Once knots
 /// break the grid, each span gets about the share of `cap` its length is of
-/// the range (to the nearest power of two), so short spans between knots do
-/// not lower the depth of the long ones. While that overruns `cap`, the
-/// deepest span, shortest first, gives up a level. `breaks` holds at most
-/// `cap + 1` values ([`with_knot_breaks`]), so the cap is always reachable.
+/// the range (to the nearest power of two, at most `cap`), so short spans
+/// between knots do not lower the depth of the long ones. While that
+/// overruns `cap`, the deepest span, shortest first, gives up a level.
+/// `breaks` holds at most `cap + 1` values ([`with_knot_breaks`]), so the
+/// cap is always reachable.
 pub(super) fn span_depths(breaks: &[f64], cap: usize, seeds: usize, knotted: bool) -> Vec<u32> {
     let spans = breaks.len() - 1;
     if !knotted {
@@ -217,9 +220,12 @@ pub(super) fn span_depths(breaks: &[f64], cap: usize, seeds: usize, knotted: boo
     }
     let range = breaks[spans] - breaks[0];
     let lengths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    // The share before the scale, so `cap * length` cannot overflow; each
+    // span at most `cap`, so the budget sum fits a 32-bit usize (wasm32).
+    let most = cap.max(1).ilog2();
     let mut depths: Vec<u32> = lengths
         .iter()
-        .map(|&length| nearest_log2(cap as f64 * length / range))
+        .map(|&length| nearest_log2(cap as f64 * (length / range)).min(most))
         .collect();
     let mut total: usize = depths.iter().map(|&depth| 1usize << depth).sum();
     while total > cap {

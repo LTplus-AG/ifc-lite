@@ -308,15 +308,13 @@ fn sample_between(
 
     let samples = chord_samples(parsed, t_lo, t_hi, quality, tolerance);
     // Interior samples in curve order, skipping one too close to the previous
-    // kept sample; the clamp keeps the evaluator off the closing knot, by a
-    // margin that shrinks with a span under 1 (else it covers a tiny span).
-    let margin = tol::PARAM_END_MARGIN * (t_hi - t_lo).min(1.0);
+    // kept sample, and one whose parameter rounds onto the closing knot: that
+    // is the end, which the caller places. Any parameter short of it stays
+    // where it is, however close (a corner a hair from the end).
     let mut interior: Vec<Point3<f64>> = Vec::with_capacity(samples.len());
     let mut prev = samples[0].1;
-    for &(t, p) in &samples[1..samples.len() - 1] {
-        let clamped = t.min(t_hi - margin).max(t_lo);
-        let pt = if clamped == t { p } else { parsed.at(clamped) };
-        if (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
+    for &(t, pt) in &samples[1..samples.len() - 1] {
+        if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
             interior.push(pt);
             prev = pt;
         }

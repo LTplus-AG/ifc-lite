@@ -36,7 +36,7 @@
 //!   these become metres (scaled by `length_unit_scale`) or relative to the
 //!   coordinate magnitude.
 //! - [`PARAM_END_MARGIN`] is absolute in the B-spline surface sampler, so a
-//!   knot range under 1e-6 collapses to its start; curves scale it (#14262).
+//!   knot range under 1e-6 collapses to its start (#14262).
 //! - [`PARTIAL_VOID_EPS`] and [`MIN_PROFILE_DIMENSION`] are 1e-3 *model
 //!   units* but are written (and were commented) as 1 mm: a micrometre in a
 //!   mm file. C3 decides whether they take `length_unit_scale`.
@@ -207,9 +207,9 @@ pub const SAMPLE_END_COINCIDENT_SQ: f64 = 1e-18;
 /// Unit: curve parameter units.
 pub const TRIM_SPAN_MIN: f64 = 1e-12;
 
-/// The last sampled parameter stays this far inside the span end so the
-/// evaluator never reads on the closing knot. Unit: parameter units, scaled
-/// by a curve span under 1, absolute on surfaces (open policy questions).
+/// The last sampled surface parameter stays this far inside the span end so
+/// the evaluator never reads on the closing knot. Unit: absolute parameter
+/// units (open policy questions).
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
 /// A B-spline basis value or knot-span denominator below this is zero. Unit:

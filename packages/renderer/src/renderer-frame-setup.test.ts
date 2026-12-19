@@ -456,13 +456,14 @@ describe('renderer-frame-setup', () => {
         const camera = { getProjectionMode: () => s.projection };
         const modelBounds = tag('model-bounds'), packed = new Set<Mesh>(), clip = tag('pick-clip');
         const textured: never[] = [], meshes = [makeMesh(10), makeMesh(5, 0.4)];
+        const sceneMeshes = [...meshes, makeMesh(20)]; // one more than the frame draws: it is culled or hidden, yet still casts a shadow
         let packInput: Record<string, unknown> = {}, shadowInput: Record<string, unknown> = {};
         const host: RendererFramePassesHost<typeof pipeline, typeof device, typeof pool, typeof exclusions, typeof camera> = {
             canvas: { width: 800, height: 600 }, device: { getFormat: () => 'bgra8unorm' }, camera, pipeline, pixelRatio: 2,
             scene: {
                 getInstancedTemplates: () => s.templates, getGpuInstancePool: () => (s.pooled ? pool : null),
                 setGpuPoolHover: (...a) => { calls.push(['setGpuPoolHover', ...a]); },
-                getTexturedMeshes: () => textured, getMeshes: () => meshes,
+                getTexturedMeshes: () => textured, getMeshes: () => sceneMeshes,
             },
             raycastEngine: { cornerMarkers: { set: (value) => { calls.push(['cornerMarkers.set', value]); } } },
             frameVisibility: { write: (...a) => { calls.push(['frameVisibility.write', ...a.slice(0, 4)]); a[4](); return true; } },
@@ -506,7 +507,7 @@ describe('renderer-frame-setup', () => {
             return prepareRendererFramePasses(host, { ...input, ...extra, options });
         };
         const named = (name: string) => calls.filter((c) => c[0] === name).map((c) => c.slice(1));
-        return { host, s, calls, frame, named, views, input, device, pipeline, pool, exclusions, camera, clip, modelBounds, packed, meshes, textured, sectionNormal, mainEncoder, tracedEncoder, preEncoder, lead, packInput: () => packInput, shadowInput: () => shadowInput };
+        return { host, s, calls, frame, named, views, input, device, pipeline, pool, exclusions, camera, clip, modelBounds, packed, meshes, sceneMeshes, textured, sectionNormal, mainEncoder, tracedEncoder, preEncoder, lead, packInput: () => packInput, shadowInput: () => shadowInput };
     }
 
     it('prepareRendererFramePasses runs its steps in order and hands each the frame inputs', () => {
@@ -544,7 +545,7 @@ describe('renderer-frame-setup', () => {
         assert.deepEqual(shadow, {
             device: h.device, encoder: h.tracedEncoder, pipeline: h.pipeline, camera: h.camera, canvasWidth: 800, canvasHeight: 600, options,
             bounds: h.modelBounds, relativeToEyeFrame, sectionPlaneData: out.sectionPlaneData, sectionExcludedIds, extraClipPlanes: h.s.extraPlanes,
-            instancePool: h.pool, directTemplates: [h.s.templates[1]], textured: h.textured, meshes: h.meshes,
+            instancePool: h.pool, directTemplates: [h.s.templates[1]], textured: h.textured, meshes: h.sceneMeshes,
         });
         getOccluderBatches();
         assert.deepEqual(h.named('shadowOccluderBatches'), [[options, h.device]]);

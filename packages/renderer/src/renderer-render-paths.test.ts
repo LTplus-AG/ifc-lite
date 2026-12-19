@@ -14,6 +14,7 @@ import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { mainShaderSource } from './shaders/main.wgsl.js';
 import type { RenderPipeline } from './pipeline.js';
 import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
+import { rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
 import { rteRelativePositionF32 } from './relative-to-eye.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
 import type { MeshUniformSlot } from './mesh-uniform-arena.js';
@@ -951,6 +952,92 @@ describe('render() error-scope balance', () => {
             warn.mock.restore();
         }
     });
+});
+
+describe('renderFrame wiring into the frame-setup helpers (#14180)', () => {
+    it('begins a diagnostic capture before it sets up the passes, and records them', async () => {
+        const h = makeHarness();
+        seedBatches(h);
+        const pending = h.renderer.captureColorFrame(true);
+        h.render();
+        const frame = await pending;
+        const passes = frame?.metadata?.passes as unknown[] | undefined;
+        assert.ok(passes && passes.length > 0, 'the traced encoder lists the passes of the captured frame');
+    });
+
+    it('starts GPU timing for the frame when it is switched on', () => {
+        const h = makeHarness();
+        const device = h.renderer['device'].getDevice();
+        const featureless = new Proxy(device, { get: (target, prop) => (prop === 'features' ? new Set() : Reflect.get(target, prop)) });
+        (h.renderer['device'] as unknown as Record<string, unknown>).device = featureless;
+        h.renderer.setGpuFrameTiming(true);
+        assert.equal(h.renderer.getGpuFrameTiming().mode, 'disabled');
+        h.render();
+        assert.equal(h.renderer.getGpuFrameTiming().mode, 'unsupported', 'the frame asked this device for timing');
+    });
+
+    it('ghosts instanced geometry at the default alpha unless the caller sets one', () => {
+        const h = makeHarness();
+        const alphas: unknown[] = [];
+        sceneOf(h).setInstancedGhosting = (_except, _selected, alpha) => { alphas.push(alpha); };
+        h.render({ ghostExceptIds: new Set([2]) });
+        h.render({ ghostExceptIds: new Set([2]), ghostAlpha: 0.5 });
+        assert.deepEqual(alphas, [DEFAULT_GHOST_ALPHA, 0.5]);
+    });
+
+    it('logs the section bounds once, on the first frame with a section', (t) => {
+        const h = makeHarness();
+        seedBatches(h);
+        h.renderer.setModelBounds(UNIT_BOUNDS);
+        const info = t.mock.method(console, 'info', () => {});
+        const logged = () => info.mock.calls.filter(({ arguments: [message] }) => String(message).startsWith('[Section]')).length;
+        const sectionPlane = { axis: 'down', position: 50, enabled: true } as const;
+        h.render();
+        assert.equal(logged(), 0);
+        h.render({ sectionPlane });
+        assert.equal(logged(), 1);
+        h.render({ sectionPlane });
+        assert.equal(logged(), 1);
+    });
+
+    it('culls the spatial index in model space and the instance pool relative to the eye', () => {
+        const h = makeHarness();
+        const camera = h.renderer.getCamera();
+        camera.setPosition(5000, 20, 9000);
+        camera.setTarget(5000, 0, 8900);
+        const eyeFrustum = rteFrustum(camera.getRelativeToEyeFrame());
+        const modelFrustum = sourceFrustumFromRte(eyeFrustum, camera.getRelativeToEyeFrame().getCameraWorld());
+        assert.notDeepEqual(eyeFrustum.planes, modelFrustum.planes, 'precondition: the two frames differ');
+
+        const queried: unknown[] = [], culled: unknown[] = [];
+        const pool = { flush() { /* no edits */ }, cull: (_encoder: unknown, view: { planes: unknown }) => { culled.push(view.planes); } };
+        Object.assign(sceneOf(h), { getInstancedTemplates: () => [{ poolGroup: 0 }], getGpuInstancePool: () => pool });
+        const spatialIndex = { queryFrustum: (frustum: { planes: unknown }) => { queried.push(frustum.planes); return []; } };
+        h.render({ enableFrustumCulling: true, spatialIndex: spatialIndex as never });
+
+        assert.deepEqual(queried, [modelFrustum.planes]);
+        assert.deepEqual(culled[0], eyeFrustum.planes);
+    });
+});
+
+it('a device promise that reports a loss already latched records it as the replacement loss (#14180)', async () => {
+    const h = makeHarness(true);
+    const fields = h.renderer as unknown as Record<string, unknown>;
+    let lose!: (info: { message: string; reason: string }) => void;
+    h.renderer['device'].init = async () => { /* device stub already initialized */ };
+    h.renderer['device'].onDeviceLost = (listener) => { lose = listener; };
+    h.renderer['overlays'].init = () => { /* no browser text atlas */ };
+    try {
+        fields.pipeline = null;
+        await h.renderer.init();
+        // An upload can notice the loss first; the device's own signal then arrives while it is latched.
+        fields.deviceLost = true;
+        const info = { message: 'reset', reason: 'unknown' };
+        lose(info);
+        assert.equal((fields.recovery as { replacementLostInfo: unknown }).replacementLostInfo, info);
+    } finally {
+        h.renderer.destroy();
+    }
 });
 
 describe('captureColorFrame() lifecycle (#5051 strict GPU evidence)', () => {
@@ -3458,7 +3545,7 @@ describe('sun shadow pass (#2670 review)', () => {
         seedBatches(h);
         h.renderer.setModelBounds(UNIT_BOUNDS);
         h.render({ sunShadows: { enabled: true } });
-        assert.ok(h.renderer['shadowsWired']);
+        assert.ok(h.renderer['shadowsWired'], 'precondition: the frame wired its shadow map');
         const next = makeHarness().renderer['pipeline'];
         assert.ok(next);
         h.renderer['activateRasterPipeline'](next);

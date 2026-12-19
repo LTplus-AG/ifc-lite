@@ -43,14 +43,15 @@ impl Dimensions {
     pub(super) fn inherit(self, tags: &mut Tags) {
         // An equal explicit top still permits inheriting the base. A different
         // top can describe a separate storey, so keep its dimensions independent.
-        if let Some(top) = Self::read(tags).top {
+        let existing = Self::read(tags);
+        if let Some(top) = existing.top {
             if self.top.is_some_and(|other| other.elevation != top.elevation) {
                 return;
             }
         } else if let Some(Endpoint { key, value, .. }) = self.top {
             tags.insert(key.into(), value.to_string());
         }
-        if !tags.contains_key("min_height") && !tags.contains_key("building:min_level") {
+        if existing.base.is_none() {
             if let Some(Endpoint { key, value, .. }) = self.base {
                 tags.insert(key.into(), value.to_string());
             }

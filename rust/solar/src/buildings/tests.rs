@@ -1875,8 +1875,8 @@ fn unreadable_owner_base_falls_back_to_ring_base_14157() {
             json!({"type":"relation","id":42,
                 "tags":{"type":"multipolygon","building":"yes","height":"20"},
                 "members":[
-                    {"type":"way","ref":1,"role":"outer"},
                     {"type":"way","ref":2,"role":"outer"},
+                    {"type":"way","ref":1,"role":"outer"},
                     {"type":"way","ref":3,"role":"outer"}
                 ]}),
             way(1, json!({"height":"20","min_height":owner_min}), outer[..3].to_vec()),
@@ -1916,6 +1916,26 @@ fn equal_base_elevations_do_not_split_relation_14157() {
     let arr = rows.as_array().unwrap();
     assert_eq!(arr.len(), 1, "{rows}");
     assert_eq!(arr[0]["key"], "relation/42");
+
+    // Shared relation with an unreadable explicit base inherits the agreed 3 m base.
+    let unreadable_shared = input(vec![
+        json!({"type":"relation","id":42,
+            "tags":{"type":"multipolygon","building":"yes","height":"20","min_height":"unknown"},
+            "members":[{"type":"way","ref":1,"role":"outer"},{"type":"way","ref":2,"role":"outer"}]}),
+        way(1, json!({"min_height":"3"}), ring(0., 0., 10., 10.)),
+        way(2, json!({"building:min_level":"1"}), ring(20., 0., 10., 10.)),
+    ]);
+    let shared_rows = buildings(&unreadable_shared).unwrap();
+    let shared_arr = shared_rows.as_array().unwrap();
+    assert_eq!(shared_arr.len(), 1, "{shared_rows}");
+    assert_eq!(shared_arr[0]["key"], "relation/42");
+    let min_y_row = |row: &Value| {
+        triangles(row)
+            .chunks_exact(3)
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min)
+    };
+    assert!((min_y_row(&shared_arr[0]) - min_y_row(&arr[0])).abs() < 1e-6);
 
     // Missing base stays distinct from supplied min_height=0.
     let missing_vs_zero = input(vec![

@@ -7,6 +7,7 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { getEffectiveGeoreference, hasDeclaredCrs, offersCesium } from '@/lib/geo/effective-georef';
+import { placementDraftConversion } from '@/lib/geo/placement-rotation';
 import { usePlacementProjectionKind } from '@/lib/geo/use-placement-projection-kind';
 
 /**
@@ -115,7 +116,7 @@ export function useViewportGeoreference(
     return {
       ...sourceGeoref,
       baseMapConversion: sourceGeoref.mapConversion,
-      mapConversion: preview ? { ...sourceGeoref.mapConversion, ...preview } : sourceGeoref.mapConversion,
+      mapConversion: preview ? placementDraftConversion(sourceGeoref.mapConversion, preview) : sourceGeoref.mapConversion,
     };
   }, [sourceGeoref, projectionKind, cesiumPlacementDraft, cesiumPlacementDraftModelId]);
 

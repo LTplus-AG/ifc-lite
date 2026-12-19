@@ -7,11 +7,12 @@ import { afterEach, it } from 'node:test';
 import { act, useState } from 'react';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { advance, cleanup, click, render, settle, waitFor } from '@/test/render';
+import { advance, blur, cleanup, click, render, settle, type, waitFor } from '@/test/render';
 import { resolveProjection } from '@/lib/geo/reproject';
 import { GeoreferenceTab } from './GeoreferenceTab';
 import { CesiumPlacementGizmo } from './CesiumPlacementGizmo';
@@ -30,7 +31,7 @@ afterEach(() => {
   setGlobalRendererRef({ current: null });
 });
 
-function seed(dirty = false) {
+function seed(dirty = false, shifted = false) {
   useViewerStore.setState({
     ...fixtureModels(fixtureModel('m')),
     cesiumPlacementEditMode: true, cesiumPlacementDraftModelId: 'm',
@@ -39,21 +40,35 @@ function seed(dirty = false) {
     georefMutations: new Map(), editEnabled: true, collabRoomId: null,
     undoStacks: new Map(), redoStacks: new Map(), changeSets: new Map(), activeChangeSetId: null,
   });
-  const camera = { projectToScreen: () => ({ x: 50, y: 50 }),
+  const camera = shifted ? {
+    projectToScreen: ({ x, z }: { x: number; z: number }) =>
+      Math.abs(x) <= 50 && Math.abs(z) <= 50 ? { x: 50 + x, y: 50 + z } : null,
+    unprojectToRay: (x: number, y: number) => ({
+      origin: { x: x - 50, y: 100, z: y - 50 }, direction: { x: 0, y: -1, z: 0 },
+    }),
+  } : { projectToScreen: () => ({ x: 50, y: 50 }),
     unprojectToRay: (_x: number, y: number) => ({
       origin: { x: 10, y: -y / 10, z: 0 }, direction: { x: -1, y: 0, z: 0 },
     }) };
   const canvas = { width: 100, height: 100, clientWidth: 100, clientHeight: 100,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) };
-  setGlobalRendererRef({ current: { getCamera: () => camera, getCanvas: () => canvas } as unknown as Renderer });
+  setGlobalRendererRef({ current: {
+    getCamera: () => ({ ...camera, getOrbitAnchorBounds: () => null }),
+    getCanvas: () => canvas,
+    getScene: () => ({ getMeshes: () => [], getBatchedMeshes: () => [], getInstancedEntityCount: () => 0 }),
+    raycastScene: (x: number, y: number) => x === 54 && y === 38
+      ? { intersection: { point: { x: 4, y: 8, z: -12 } } } : null,
+  } as unknown as Renderer });
 }
 
 // Invoke every controller entry point through a mounted component, even when
 // global edit mode is enabled and normal edit controls are hidden.
-function Probe({ initialCRS }: { initialCRS?: ProjectedCRS }) {
+function Probe({ initialCRS, coordinateInfo, baseConversion = conversion, lengthUnitScale }: {
+  initialCRS?: ProjectedCRS; coordinateInfo?: CoordinateInfo; baseConversion?: MapConversion; lengthUnitScale?: number;
+}) {
   const [crs, setCRS] = useState(initialCRS);
-  const props = { modelId: 'm', mapConversion: conversion,
-    baseMapConversion: conversion, projectedCRS: crs };
+  const props = { modelId: 'm', mapConversion: baseConversion,
+    baseMapConversion: baseConversion, projectedCRS: crs, coordinateInfo, lengthUnitScale };
   const c = useCesiumPlacementController(props);
   return <>
     <output data-testid="capability">{String(c.canEdit)}</output>
@@ -165,4 +180,85 @@ it('preserves an active dirty draft while another valid projected CRS is pending
   await waitFor(() => Boolean(ui.querySelector('[aria-label="Nudge east"]')), 'second projected CRS is ready');
   assert.match(ui.textContent ?? '', /6\.00 m/, 'resolved projected controls retain the live preview');
   assert.equal(useViewerStore.getState().cesiumPlacementDraft, before);
+});
+
+it('drags and applies a 90-degree rotation on a model with shifted bounds (#14151)', async () => {
+  seed(false, true);
+  // The camera projects a 100 m window around the RTC-shifted model.
+  const coordinateInfo: CoordinateInfo = {
+    originShift: { x: 500_000, y: 0, z: -5_000_000 }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: 499_995, y: 0, z: -5_000_005 }, max: { x: 500_005, y: 10, z: -4_999_995 } },
+    shiftedBounds: { min: { x: -5, y: 0, z: -5 }, max: { x: 5, y: 10, z: 5 } },
+  };
+  const ui = render(<Probe initialCRS={projected} coordinateInfo={coordinateInfo} />);
+  const rotation = () => ui.querySelector('[aria-label="Drag to rotate the model"]');
+  await waitFor(() => Boolean(rotation()), 'rotation handle is visible in the shifted scene');
+
+  const pointer = (type: string, clientX: number, clientY: number) => new PointerEvent(type, {
+    bubbles: true, cancelable: true, pointerId: 1, clientX, clientY,
+  });
+  act(() => rotation()!.dispatchEvent(pointer('pointerdown', 72.5, 50)));
+  act(() => rotation()!.dispatchEvent(pointer('pointermove', 50, 27.5)));
+  act(() => rotation()!.dispatchEvent(pointer('pointerup', 50, 27.5)));
+  assert.match(ui.textContent ?? '', /90\.00 deg/);
+  assert.equal(useViewerStore.getState().getGeorefMutations('m'), undefined);
+  click(Array.from(ui.querySelectorAll('button')).find(button => button.textContent?.includes('Set as georeference'))!);
+  const saved = useViewerStore.getState().getGeorefMutations('m')?.mapConversion;
+  assert.equal(saved?.xAxisAbscissa, 0);
+  assert.equal(saved?.xAxisOrdinate, 1);
+  assert.equal(saved?.eastings, conversion.eastings + 5_500_000);
+  assert.equal(saved?.northings, conversion.northings + 4_500_000);
+  act(() => useViewerStore.getState().undo('m'));
+  const restored = useViewerStore.getState().getGeorefMutations('m')?.mapConversion;
+  assert.equal(restored?.eastings, conversion.eastings);
+  assert.equal(restored?.northings, conversion.northings);
+  assert.equal(restored?.xAxisOrdinate, conversion.xAxisOrdinate);
+});
+
+
+it('keeps a picked point fixed through a typed angle with RTC and scaled map units (#14151, #14163)', async () => {
+  seed(false, true);
+  const feet = 0.3048;
+  const mm = 0.001;
+  const coordinateInfo: CoordinateInfo = {
+    originShift: { x: 10, y: 20, z: -30 }, wasmRtcOffset: { x: 410, y: 720, z: 30 }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: -10, y: 10, z: -40 }, max: { x: 30, y: 30, z: -20 } },
+    shiftedBounds: { min: { x: -20, y: -10, z: -10 }, max: { x: 20, y: 10, z: 10 } },
+  };
+  const start = { ...conversion, xAxisAbscissa: 3, xAxisOrdinate: 4, scale: mm / feet, factorX: 1.02, factorY: 0.98 };
+  useViewerStore.getState().beginCesiumPlacementDraft('m', start);
+  const ui = render(<Probe initialCRS={{ ...projected, mapUnitScale: feet }} baseConversion={start}
+    coordinateInfo={coordinateInfo} lengthUnitScale={mm} />);
+  const findButton = (label: string) => Array.from(ui.querySelectorAll('button'))
+    .find(button => button.textContent?.trim() === label);
+  await waitFor(() => Boolean(findButton('Pick pivot in 3D')), 'projected pivot controls are ready');
+  click(findButton('Pick pivot in 3D')!);
+  const picker = ui.querySelector('button[aria-label="Pick pivot in 3D"]');
+  assert.ok(picker);
+  click(picker, { clientX: 54, clientY: 38 });
+  await waitFor(() => ui.querySelector('[role=combobox]')?.textContent === 'Picked point', 'the model surface becomes the pivot');
+  assert.equal(useViewerStore.getState().getGeorefMutations('m'), undefined);
+
+  const angle = ui.querySelector<HTMLInputElement>('input[aria-label="XAxis angle"]');
+  assert.ok(angle);
+  type(angle, '90');
+  blur(angle);
+  const drafted = useViewerStore.getState().cesiumPlacementDraft;
+  assert.ok(drafted);
+  assert.equal(drafted.xAxisOrdinate, 1);
+  // The hit is (4, 8, -12) in the renderer, so its model X/Y are (424, 762) metres.
+  const localX = 424 * start.factorX / feet;
+  const localY = 762 * start.factorY / feet;
+  const east = start.eastings + 0.6 * localX - 0.8 * localY;
+  const north = start.northings + 0.8 * localX + 0.6 * localY;
+  assert.ok(Math.abs(drafted.eastings - localY - east) < 1e-8);
+  assert.ok(Math.abs(drafted.northings + localX - north) < 1e-8);
+  assert.equal(useViewerStore.getState().getGeorefMutations('m'), undefined);
+
+  click(findButton('Reset')!);
+  assert.equal(ui.querySelector('[role=combobox]')?.textContent, 'Model center');
+  const reset = useViewerStore.getState().cesiumPlacementDraft;
+  assert.ok(reset);
+  assert.equal(reset.eastings, start.eastings);
+  assert.equal(reset.xAxisOrdinate, start.xAxisOrdinate);
 });

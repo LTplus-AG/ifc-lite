@@ -169,77 +169,80 @@ pub struct SimplifiedMeshes {
     skipped_reasons: Vec<JsValue>,
 }
 
+// Getters copy each column straight from wasm memory into a fresh JS typed
+// array (the same JS type a `Vec` return declares). Returning `self.x.clone()`
+// copied it twice: once on the Rust heap, then again into JS (#14048).
 #[wasm_bindgen]
 impl SimplifiedMeshes {
     #[wasm_bindgen(getter, js_name = elementIds)]
-    pub fn element_ids(&self) -> Vec<u32> {
-        self.element_ids.clone()
+    pub fn element_ids(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.element_ids.as_slice())
     }
 
     #[wasm_bindgen(getter)]
-    pub fn levels(&self) -> Vec<u8> {
-        self.levels.clone()
+    pub fn levels(&self) -> js_sys::Uint8Array {
+        js_sys::Uint8Array::from(self.levels.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = vertexCounts)]
-    pub fn vertex_counts(&self) -> Vec<u32> {
-        self.vertex_counts.clone()
+    pub fn vertex_counts(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.vertex_counts.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = indexCounts)]
-    pub fn index_counts(&self) -> Vec<u32> {
-        self.index_counts.clone()
+    pub fn index_counts(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.index_counts.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = renderPositions)]
-    pub fn render_positions(&self) -> Vec<f32> {
-        self.render_positions.clone()
+    pub fn render_positions(&self) -> js_sys::Float32Array {
+        js_sys::Float32Array::from(self.render_positions.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = renderNormals)]
-    pub fn render_normals(&self) -> Vec<f32> {
-        self.render_normals.clone()
+    pub fn render_normals(&self) -> js_sys::Float32Array {
+        js_sys::Float32Array::from(self.render_normals.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = renderIndices)]
-    pub fn render_indices(&self) -> Vec<u32> {
-        self.render_indices.clone()
+    pub fn render_indices(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.render_indices.as_slice())
     }
 
     /// xyz per element (frame matches the render positions' convention).
     #[wasm_bindgen(getter, js_name = renderOrigins)]
-    pub fn render_origins(&self) -> Vec<f64> {
-        self.render_origins.clone()
+    pub fn render_origins(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.render_origins.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = localPositions)]
-    pub fn local_positions(&self) -> Vec<f64> {
-        self.local_positions.clone()
+    pub fn local_positions(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.local_positions.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = localIndices)]
-    pub fn local_indices(&self) -> Vec<u32> {
-        self.local_indices.clone()
+    pub fn local_indices(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.local_indices.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = trisBefore)]
-    pub fn tris_before(&self) -> Vec<u32> {
-        self.tris_before.clone()
+    pub fn tris_before(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.tris_before.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = trisAfter)]
-    pub fn tris_after(&self) -> Vec<u32> {
-        self.tris_after.clone()
+    pub fn tris_after(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.tris_after.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = cavitiesDropped)]
-    pub fn cavities_dropped(&self) -> Vec<u32> {
-        self.cavities_dropped.clone()
+    pub fn cavities_dropped(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.cavities_dropped.as_slice())
     }
 
     #[wasm_bindgen(getter, js_name = skippedIds)]
-    pub fn skipped_ids(&self) -> Vec<u32> {
-        self.skipped_ids.clone()
+    pub fn skipped_ids(&self) -> js_sys::Uint32Array {
+        js_sys::Uint32Array::from(self.skipped_ids.as_slice())
     }
 
     /// Skip reason per `skippedIds` entry (stable slugs:

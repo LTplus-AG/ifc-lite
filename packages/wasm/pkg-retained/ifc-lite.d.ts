@@ -2508,6 +2508,8 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length or more than 16384 vertices (the
+     * same ceiling as the constructor's wall segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -3454,21 +3456,21 @@ export interface InitOutput {
     readonly scanoutlinejs_shapeOffsets: (a: number) => any;
     readonly scanoutlinejs_worldCoords: (a: number) => any;
     readonly setGeometryProgressCallback: (a: number) => void;
-    readonly simplifiedmeshes_cavitiesDropped: (a: number, b: number) => void;
-    readonly simplifiedmeshes_elementIds: (a: number, b: number) => void;
-    readonly simplifiedmeshes_indexCounts: (a: number, b: number) => void;
-    readonly simplifiedmeshes_levels: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderNormals: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderOrigins: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_skippedIds: (a: number, b: number) => void;
+    readonly simplifiedmeshes_cavitiesDropped: (a: number) => any;
+    readonly simplifiedmeshes_elementIds: (a: number) => any;
+    readonly simplifiedmeshes_indexCounts: (a: number) => any;
+    readonly simplifiedmeshes_levels: (a: number) => any;
+    readonly simplifiedmeshes_localIndices: (a: number) => any;
+    readonly simplifiedmeshes_localPositions: (a: number) => any;
+    readonly simplifiedmeshes_renderIndices: (a: number) => any;
+    readonly simplifiedmeshes_renderNormals: (a: number) => any;
+    readonly simplifiedmeshes_renderOrigins: (a: number) => any;
+    readonly simplifiedmeshes_renderPositions: (a: number) => any;
+    readonly simplifiedmeshes_skippedIds: (a: number) => any;
     readonly simplifiedmeshes_skippedReasons: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisAfter: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisBefore: (a: number, b: number) => void;
-    readonly simplifiedmeshes_vertexCounts: (a: number, b: number) => void;
+    readonly simplifiedmeshes_trisAfter: (a: number) => any;
+    readonly simplifiedmeshes_trisBefore: (a: number) => any;
+    readonly simplifiedmeshes_vertexCounts: (a: number) => any;
     readonly spaceplatehandle_addFace: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly spaceplatehandle_boundingElements: (a: number, b: number, c: number) => void;
     readonly spaceplatehandle_dissolveVertex: (a: number, b: number, c: number) => void;

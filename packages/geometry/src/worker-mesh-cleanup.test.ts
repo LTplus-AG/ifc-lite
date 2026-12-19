@@ -56,6 +56,15 @@ describe('worker batch cleanup (#14132)', () => {
     expect(batch.takeShard).not.toHaveBeenCalled();
   });
 
+  it('reports a partition release failure when the shard was read successfully', () => {
+    const batch = {
+      takeMeshes: () => undefined, takeShard: () => new Uint8Array(), instancedOccurrences: 0,
+      free: vi.fn(() => { throw new Error('partition cleanup failed'); }),
+    };
+    expect(() => consumePartitioned(session(), batch, -1)).toThrow('partition cleanup failed');
+    expect(batch.free).toHaveBeenCalledTimes(1);
+  });
+
   it('still reports a release failure after a successful read', () => {
     const meshes = collection();
     expect(() => collectMeshes(session(), meshes)).toThrow('while it was borrowed');

@@ -54,7 +54,7 @@ impl NumericalReceipt for Receipt {
 #[derive(Clone, Copy)]
 enum LateReply { Transport, Kernel, DeadReceipt, HealthyReceipt, ResourceSettled, ResourceDead }
 #[derive(Clone, Copy)]
-enum ReplyFault { None, InputPreparation, ForeignAdmission, BandTransport, EmptyConstruction, ForeignEmptyConstruction }
+enum ReplyFault { None, InputPreparation, ForeignAdmission, BandTransport, EmptyConstruction, ForeignEmptyConstruction, MisframedEmptyConstruction, MisframedConstruction }
 struct Peer(Domain, usize, Option<LateReply>, ReplyFault);
 impl RetainedRuntime for Peer {
     type Receipt = Receipt;
@@ -104,8 +104,9 @@ impl AsyncRetainedExecutor for Peer {
             revision_local_faces: (0..6).flat_map(|i| [i,i]).collect(),
             source_face_count: 6, boundary_edges: 0, spine_edges: 0,
         };
-        if matches!(self.3, ReplyFault::EmptyConstruction | ReplyFault::ForeignEmptyConstruction) {
-            // A well-framed completion with no triangles, which both real runtimes refuse to send.
+        if matches!(self.3, ReplyFault::EmptyConstruction | ReplyFault::ForeignEmptyConstruction
+            | ReplyFault::MisframedEmptyConstruction) {
+            // A completion with no triangles, which both real runtimes refuse to send.
             mesh = RetainedTessellation { positions: Vec::new(), indices: Vec::new(), flat_corner_normals: Vec::new(),
                 revision_local_faces: Vec::new(), source_face_count: 0, boundary_edges: 0, spine_edges: 0 };
         }
@@ -116,8 +117,13 @@ impl AsyncRetainedExecutor for Peer {
             let definition = foreign.add_retained_extrusion(recipe.clone()).unwrap();
             foreign.prepare_retained(definition, 1).unwrap()
         } else { request.clone() };
-        let completion = RetainedCompletion::new(admission, mesh,
+        let mut completion = RetainedCompletion::new(admission, mesh,
             frame.source_from_evaluation, frame.evaluation_from_source);
+        if matches!(self.3, ReplyFault::MisframedEmptyConstruction | ReplyFault::MisframedConstruction) {
+            // Same admission, evaluation origin shifted: the completion frames no
+            // longer match the document payload. Empty and non-empty meshes both apply.
+            completion.source_from_evaluation[12] += 1.;
+        }
         self.0.0.live.set(self.0.0.live.get() + 1);
         Ok(Receipt { domain: self.0.clone(), completion, id: self.0.0.calls.get(), oversized: self.0.0.calls.get() <= self.1,
             validations: Cell::new(0), fail_on_reuse: matches!(self.3, ReplyFault::InputPreparation) })
@@ -307,6 +313,19 @@ fn issue_7955_abandoned_foreign_receipt_is_a_fault_not_a_free_controller_cancel(
 #[test]
 fn an_empty_foreign_receipt_is_still_a_contract_breach() {
     foreign_receipts_breach_the_contract(ReplyFault::ForeignEmptyConstruction);
+}
+
+// #14048: a misframed empty Construction receipt failed `validate_retained_completion`
+// with `FrameMismatch`, which mapped to `source_invalid` before the later frame check.
+#[test]
+fn an_empty_misframed_receipt_is_still_a_contract_breach() {
+    foreign_receipts_breach_the_contract(ReplyFault::MisframedEmptyConstruction);
+}
+
+// #14048: a non-empty misframed Construction receipt is the same contract breach.
+#[test]
+fn a_misframed_receipt_is_still_a_contract_breach() {
+    foreign_receipts_breach_the_contract(ReplyFault::MisframedConstruction);
 }
 
 fn foreign_receipts_breach_the_contract(fault: ReplyFault) {

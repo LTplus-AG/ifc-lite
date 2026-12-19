@@ -5,6 +5,21 @@ use super::runtime::{NumericalReceipt, ReceiptEvidence};
 fn same_frame(left: &[f64; 16], right: &[f64; 16]) -> bool {
     left.iter().zip(right).all(|(left, right)| left.to_bits() == right.to_bits())
 }
+fn completion_refusal(error: ifc_lite_geometry::document::RetainedRefusal) -> RetainedExecutionError {
+    match error {
+        // A completion whose frames disagree with the admitted payload is a
+        // misframed receipt, not a source refusal. `Recipe(FrameMismatch)`
+        // would otherwise surface as `source_invalid` before the bit check.
+        ifc_lite_geometry::document::RetainedRefusal::FrameMismatch => {
+            protocol(ReceiptFailure::RetainedFrameMismatch)
+        }
+        // A completion from another worker incarnation is a foreign receipt.
+        ifc_lite_geometry::document::RetainedRefusal::WrongWorker => {
+            protocol(ReceiptFailure::ForeignWorker)
+        }
+        other => protocol(other),
+    }
+}
 impl<R: NumericalReceipt> RuntimeProductExecution<'_, R> {
     pub(super) fn validate_operation(&self, operation: &PendingRetainedOperation<R>,
         receipt: &RuntimeRealization<R>, owner: &R::Domain) -> Result<(), RetainedExecutionError> {
@@ -20,7 +35,8 @@ impl<R: NumericalReceipt> RuntimeProductExecution<'_, R> {
             (PendingRetainedOperation::Construction { expected, document, request, .. }, ReceiptEvidence::Construction(completion)) => {
                 if !ifc_lite_geometry::program::transactions::same_admission(request, completion.request()) { return Err(protocol(ReceiptFailure::ForeignSourceAdmission)); }
                 document.validate_retained_completion(completion,
-                    owner.incarnation().ok_or(RetainedExecutionError::DomainRetired)?).map_err(protocol)?;
+                    owner.incarnation().ok_or(RetainedExecutionError::DomainRetired)?)
+                    .map_err(completion_refusal)?;
                 if !same_frame(expected.value().source_from_evaluation(), &completion.source_from_evaluation)
                     || !same_frame(expected.value().evaluation_from_source(), &completion.evaluation_from_source) {
                     return Err(protocol(ReceiptFailure::RetainedFrameMismatch));

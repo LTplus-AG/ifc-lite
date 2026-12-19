@@ -538,7 +538,43 @@ fn seam_refuses_reversed_and_overlapping_borders() {
     // Reversed rows: both end distances are 14.1 m, under the limit.
     assert!(seam(EastWest, grid([0.0, 10.0], down), grid([20.0, 30.0], up)).is_none());
     assert!(seam(NorthSouth, grid([0.0, 10.0], [30.0, 20.0]), grid([10.0, 0.0], down)).is_none());
+    // Masked samples next to the border must not hide an overlap.
+    let wide = |x0: f64, masked: usize| HeightGrid {
+        width: 4,
+        height: 2,
+        positions: down
+            .into_iter()
+            .flat_map(|y| (0..4).map(move |c| [x0 + f64::from(c), y, 10.0]))
+            .collect(),
+        valid: (0..8).map(|i| i % 4 != masked).collect(),
+        metadata: json!({}),
+    };
+    assert!(seam(EastWest, wide(100.0, 2), wide(97.0, 1)).is_none());
+    assert!(seam(EastWest, wide(100.0, 2), wide(104.0, 1)).is_some());
     // B starts inside A, then B starts beyond its own second column.
     assert!(seam(EastWest, grid([0.0, 10.0], down), grid([5.0, 15.0], down)).is_none());
     assert!(seam(EastWest, grid([0.0, 10.0], down), grid([20.0, 15.0], down)).is_none());
+}
+
+/// A long rotated strip of 1 m cells: f32 moves far vertices by about 0.1 mm,
+/// which is harmless and must not refuse the grid.
+#[test]
+fn accepts_long_rotated_grids_with_harmless_f32_rounding() {
+    let (sin, cos) = 10.0f64.to_radians().sin_cos();
+    for (width, spacing) in [(3_000, 1.0), (20_000, 0.5)] {
+        let grid = HeightGrid {
+            width,
+            height: 2,
+            positions: (0..2 * width)
+                .map(|i| {
+                    let (x, y) = ((i % width) as f64 * spacing, (i / width) as f64 * spacing);
+                    [2_683_000.37 + x * cos - y * sin, 1_247_000.81 + x * sin + y * cos, 400.0]
+                })
+                .collect(),
+            valid: vec![true; 2 * width],
+            metadata: json!({}),
+        };
+        let model = build_height_grid(&grid, &Limits::default()).unwrap();
+        assert_eq!(model.features[0].mesh.indices.len(), (width - 1) * 6);
+    }
 }

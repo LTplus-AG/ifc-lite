@@ -95,6 +95,9 @@ fn no_data_matches_numeric_value_in_the_stored_component_type() {
     assert_eq!(one("FLOAT64", json!(-9999), &(-9999.0f64).to_le_bytes()), json!(7));
     assert_eq!(one("UINT8", json!(255.0), &[255]), json!(7));
     assert_eq!(one("FLOAT32", json!(-9999), &(-9998.0f32).to_le_bytes()), json!(-9998.0));
+    let beyond: Value = serde_json::from_str("-9223372036854775809").unwrap();
+    let min = decode(json!({"v":{"type":"SCALAR","componentType":"INT64","noData":beyond,"default":7}}), json!({"v":{"values":0}}), 1, &[&i64::MIN.to_le_bytes()]);
+    assert!(!min.complete, "an unrepresentable sentinel must not stand in for INT64 minimum");
     // Neighbouring 64-bit integers share one f64 and must stay distinct.
     assert_eq!(one("INT64", json!(9_007_199_254_740_992i64), &9_007_199_254_740_991i64.to_le_bytes()), json!(9_007_199_254_740_991i64));
     let vec2: Vec<u8> = [-9999.0f32, -9999.0, -9999.0, 1.0].iter().flat_map(|v| v.to_le_bytes()).collect();

@@ -9,7 +9,7 @@
 //! datums or resolutions are NEVER bridged or interpolated.
 
 use crate::height_grid::HeightGrid;
-use crate::quantize::{check_upward, localize, upward};
+use crate::quantize::{localize_upward, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Limits};
 use ifc_lite_geometry::math::v3::{dot, V3};
 use serde::{Deserialize, Serialize};
@@ -43,25 +43,25 @@ pub struct SeamBridgeInput {
     pub grid_b: HeightGrid,
 }
 
-/// One border sample with the neighbour behind it inside its own grid.
+/// One border sample with the nearest valid sample behind it in its own grid.
 #[derive(Clone, Copy)]
 struct BorderSample {
     valid: bool,
     at: V3,
-    inner_valid: bool,
-    inner: V3,
+    inner: Option<V3>,
 }
 
-fn border(grid: &HeightGrid, count: usize, index: impl Fn(usize) -> (usize, usize)) -> Vec<BorderSample> {
+/// `line(i)` walks the grid inward from border sample `i`.
+fn border<L: Iterator<Item = usize>>(grid: &HeightGrid, count: usize, line: impl Fn(usize) -> L) -> Vec<BorderSample> {
     (0..count)
-        .map(|i| {
-            let (edge, inner) = index(i);
-            BorderSample {
+        .filter_map(|i| {
+            let mut inward = line(i);
+            let edge = inward.next()?;
+            Some(BorderSample {
                 valid: grid.valid[edge],
                 at: grid.positions[edge],
-                inner_valid: grid.valid[inner],
-                inner: grid.positions[inner],
-            }
+                inner: inward.find(|&k| grid.valid[k]).map(|k| grid.positions[k]),
+            })
         })
         .collect()
 }
@@ -75,8 +75,8 @@ fn continues_lattice(a: [BorderSample; 2], b: [BorderSample; 2], up: bool) -> bo
     let agrees = |v: f64| if up { v > 0.0 } else { v < 0.0 };
     agrees(side(a[0].at, b[0].at, a[1].at))
         && agrees(side(b[0].at, b[1].at, a[1].at))
-        && a.iter().all(|s| !s.inner_valid || agrees(side(s.inner, a[0].at, a[1].at)))
-        && b.iter().all(|s| !s.inner_valid || agrees(side(s.inner, b[1].at, b[0].at)))
+        && a.iter().filter_map(|s| s.inner).all(|inner| agrees(side(inner, a[0].at, a[1].at)))
+        && b.iter().filter_map(|s| s.inner).all(|inner| agrees(side(inner, b[1].at, b[0].at)))
 }
 
 fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<(), CityError> {
@@ -118,8 +118,8 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
                 return Ok(None);
             }
             (
-                border(a, a.height, |r| ((r + 1) * a.width - 1, (r + 1) * a.width - 2)),
-                border(b, b.height, |r| (r * b.width, r * b.width + 1)),
+                border(a, a.height, |r| (r * a.width..(r + 1) * a.width).rev()),
+                border(b, b.height, |r| r * b.width..(r + 1) * b.width),
             )
         }
         SeamSide::NorthSouth => {
@@ -127,8 +127,8 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
                 return Ok(None);
             }
             (
-                border(a, a.width, |c| ((a.height - 1) * a.width + c, (a.height - 2) * a.width + c)),
-                border(b, b.width, |c| (c, b.width + c)),
+                border(a, a.width, |c| (0..a.height).rev().map(move |r| r * a.width + c)),
+                border(b, b.width, |c| (0..b.height).map(move |r| r * b.width + c)),
             )
         }
     };
@@ -163,14 +163,7 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
             let (order, normal, _) = upward(tri_pts, "seam triangle")?;
             let length = dot(normal, normal).sqrt();
             let unit = normal.map(|v| (v / length) as f32);
-            let mut quantized = [[0.0f32; 3]; 3];
-            let mut moved = 0.0f64;
-            for (slot, k) in quantized.iter_mut().zip(order) {
-                let (local, shift) = localize(tri_pts[k], orig)?;
-                *slot = local;
-                moved = moved.max(shift);
-            }
-            check_upward(quantized, normal, moved, "seam triangle")?;
+            let quantized = localize_upward(order.map(|k| tri_pts[k]), orig, normal, "seam triangle")?;
             let next_verts = positions.len() / 3 + 3;
             crate::limits::check(next_verts, limits.max_vertices, "seam bridge vertices")?;
             crate::limits::check(next_verts, limits.max_output_vertices, "seam bridge output vertices")?;

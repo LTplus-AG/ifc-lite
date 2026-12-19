@@ -24,9 +24,10 @@ admission. Malformed input rejects admission; individual untessellatable surface
 emit `surface_refused` and set `complete = false`. Unsupported geometry types,
 GeometryInstance/templates, extensions, and appearance have explicit diagnostics.
 Nonplanar surfaces outside a relative tolerance of 1e-6 are refused. Output
-vertices are f32 relative to the feature origin: a triangle that collapses or
-turns over in f32 is refused, and so is one whose area changes by more than 1e-4
-(relative), unless no vertex moved more than 1e-4 source units. Materials,
+vertices are f32 relative to the feature origin. A surface is refused if any of
+its triangles collapses or turns over in f32, or if rounding moves a vertex by
+more than 1 % of the surface's extent. Height grids and seams apply the same rule
+to each triangle, and one failure rejects the whole grid or seam. Materials,
 textures, implicit geometry and streaming CityJSONSeq are unsupported.
 
 Native inspection:

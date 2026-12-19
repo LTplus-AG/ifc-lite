@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::limits::{check, Budget};
-use crate::quantize::{keeps_area, localize};
+use crate::quantize::{keeps_shape, localize};
 use crate::{CityError, CityMesh};
 use ifc_lite_geometry::math::v2::signed_area_by;
 use ifc_lite_geometry::math::v3::{dot, tri_normal};
@@ -90,13 +90,11 @@ fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -
         .collect::<Result<Vec<_>, _>>()
 }
 
-/// `expected_area` is the polygon's true area in its own plane, not a projection.
 fn quantize_and_validate_triangles(
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
     n: Point,
-    expected_area: f64,
     base: u32,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
     let mut local = Vec::with_capacity(points.len());
@@ -107,7 +105,6 @@ fn quantize_and_validate_triangles(
         moved = moved.max(shift);
     }
     let mut indices = Vec::with_capacity(triangle_indices.len());
-    let mut doubled_area = 0.0f64;
     for t in triangle_indices.chunks_exact(3) {
         let ordered = if dot(tri_normal(points[t[0]], points[t[1]], points[t[2]]), n) >= 0.0 {
             [t[0], t[1], t[2]]
@@ -121,7 +118,6 @@ fn quantize_and_validate_triangles(
                 "f32 coordinate quantization collapsed or inverted tessellated triangle".into(),
             ));
         }
-        doubled_area += doubled;
         for i in ordered {
             indices.push(
                 base.checked_add(
@@ -131,9 +127,9 @@ fn quantize_and_validate_triangles(
             );
         }
     }
-    if !keeps_area(expected_area, doubled_area * 0.5, moved) {
+    if !keeps_shape(points, moved) {
         return Err(CityError::Invalid(
-            "f32 coordinate quantization distorted tessellated surface area".into(),
+            "f32 coordinate quantization distorted tessellated surface".into(),
         ));
     }
     Ok((local.into_flattened(), indices))
@@ -213,7 +209,6 @@ pub(crate) fn append_surface(
         &triangles.indices,
         frame,
         n,
-        expected / n[axis].abs(),
         base,
     )?;
     *origin = Some(frame);

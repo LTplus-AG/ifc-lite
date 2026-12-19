@@ -274,7 +274,7 @@ fn issue_13862_f32_quantization_collapse_marks_surface_incomplete() {
 }
 
 /// #14197: the pinned Delft building has slivers whose area changes by more
-/// than 1e-4 when its vertices move by micrometres. This is that shape without
+/// than 0.01 % when its vertices move by micrometres. This is that shape without
 /// the research file: a 2 mm strip 30 m from the feature origin.
 #[test]
 fn slivers_survive_sub_millimetre_f32_rounding() {
@@ -292,9 +292,27 @@ fn slivers_survive_sub_millimetre_f32_rounding() {
     let rounded = f64::from(30.102f32) - f64::from(30.1f32);
     assert!(
         (rounded - 0.002).abs() > 0.002 * 1e-4,
-        "the strip must exceed the relative area tolerance, or this proves nothing"
+        "the strip must change area noticeably, or this proves nothing"
     );
     let model = parse(&v);
     assert!(model.complete, "{:?}", model.diagnostics);
     assert_eq!(model.features[0].mesh.parts.len(), 2);
+}
+
+/// The limit is relative to each surface, so degrees are held to it as well:
+/// 1e-4 degrees is 11 m, and f32 moves it by a few percent at longitude 100.
+#[test]
+fn small_surfaces_in_degrees_far_from_the_feature_origin_are_refused() {
+    let mut v = source(json!([[[0, 1, 2]], [[3, 4, 5]]]), "MultiSurface");
+    v["vertices"] = json!([
+        [0.0, 0.0, 0.0],
+        [0.0001, 0.0, 0.0],
+        [0.0, 0.0001, 0.0],
+        [100.000003, 0.0, 0.0],
+        [100.000103, 0.0, 0.0],
+        [100.000003, 0.0001, 0.0]
+    ]);
+    let model = parse(&v);
+    assert!(!model.complete);
+    assert_eq!(model.features[0].mesh.parts.len(), 1);
 }

@@ -6,7 +6,7 @@
 //! placement, CRS/vertical operations, resampling and border halos belong to the
 //! caller; this primitive never invents a height or fills a no-data sample.
 use crate::limits::{check, Budget};
-use crate::quantize::{check_upward, localize, upward};
+use crate::quantize::{localize, localize_upward, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, Limits};
 use ifc_lite_geometry::math::v3::{dot, V3};
 use serde::{Deserialize, Serialize};
@@ -210,7 +210,6 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         indices: Vec::with_capacity(triangle_count * 3),
         parts: Vec::new(),
     };
-    let mut moved = 0.0f64;
     let u_denom = (grid.width - 1) as f64;
     let v_denom = (grid.height - 1) as f64;
     for (i, target) in mapping.iter_mut().enumerate() {
@@ -218,9 +217,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
             continue;
         }
         *target = (mesh.positions.len() / 3) as u32;
-        let (local, shift) = localize(grid.positions[i], origin)?;
-        mesh.positions.extend(local);
-        moved = moved.max(shift);
+        mesh.positions.extend(localize(grid.positions[i], origin)?.0);
         let col = i % grid.width;
         let row = i / grid.width;
         mesh.uvs.push((col as f64 / u_denom) as f32);
@@ -232,13 +229,9 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
             continue;
         }
         let (triangle, normal) = oriented(grid, triangle)?;
-        let vertex = triangle.map(|i| mapping[i]);
-        let local = vertex.map(|v| {
-            let at = v as usize * 3;
-            [mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]]
-        });
-        check_upward(local, normal, moved, "height-grid triangle")?;
-        for index in vertex {
+        let points = triangle.map(|i| grid.positions[i]);
+        localize_upward(points, origin, normal, "height-grid triangle")?;
+        for index in triangle.map(|i| mapping[i]) {
             mesh.indices.push(index);
             for (sum, v) in normals[index as usize].iter_mut().zip(normal) {
                 *sum += v;

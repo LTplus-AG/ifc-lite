@@ -9,12 +9,10 @@
 use crate::CityError;
 use ifc_lite_geometry::math::v3::{dot, sub, tri_normal, V3};
 
-/// Relative area change accepted outright.
-const AREA_TOLERANCE: f64 = 1e-4;
-/// Vertex movement, in source units, below which area is not compared: a sliver
-/// a few millimetres wide changes area by percents when its corners move by
-/// micrometres, yet is still in the right place.
-const VERTEX_TOLERANCE: f64 = 1e-4;
+/// How far rounding may move a vertex, as a share of its own shape's extent.
+/// Relative, so it holds for metres and degrees and for shapes of any size; not
+/// an area rule, because micrometres change a millimetre-wide sliver by percents.
+const MOVEMENT_TOLERANCE: f64 = 1e-2;
 
 fn invalid(message: String) -> CityError {
     CityError::Invalid(message)
@@ -31,11 +29,15 @@ pub(crate) fn localize(point: V3, frame: V3) -> Result<([f32; 3], f64), CityErro
     Ok((local, dot(moved, moved).sqrt()))
 }
 
-/// Whether rounding kept `actual` area true to `expected`, given the largest
-/// vertex movement. Callers refuse collapsed triangles separately.
-pub(crate) fn keeps_area(expected: f64, actual: f64, moved: f64) -> bool {
-    actual.is_finite()
-        && (moved <= VERTEX_TOLERANCE || (actual - expected).abs() <= expected * AREA_TOLERANCE)
+/// Whether rounding kept a shape true: `moved` is its largest vertex movement.
+/// Callers refuse collapsed triangles separately.
+pub(crate) fn keeps_shape(points: &[V3], moved: f64) -> bool {
+    let anchor = points[0];
+    let extent = points
+        .iter()
+        .flat_map(|&p| sub(p, anchor))
+        .fold(0.0f64, |extent, v| extent.max(v.abs()));
+    moved <= extent * MOVEMENT_TOLERANCE
 }
 
 /// Order a terrain triangle so it faces source +Z. Also returns the upward
@@ -52,14 +54,21 @@ pub(crate) fn upward(points: [V3; 3], what: &str) -> Result<([usize; 3], V3, boo
     })
 }
 
-/// Refuse an upward terrain triangle whose f32 form collapsed, turned over or
-/// lost its projected area.
-pub(crate) fn check_upward(
-    local: [[f32; 3]; 3],
+/// The f32 form of an upward terrain triangle, refused if it collapsed, turned
+/// over or lost its shape.
+pub(crate) fn localize_upward(
+    points: [V3; 3],
+    frame: V3,
     normal: V3,
-    moved: f64,
     what: &str,
-) -> Result<(), CityError> {
+) -> Result<[[f32; 3]; 3], CityError> {
+    let mut local = [[0.0f32; 3]; 3];
+    let mut moved = 0.0f64;
+    for (slot, point) in local.iter_mut().zip(points) {
+        let (rounded, shift) = localize(point, frame)?;
+        *slot = rounded;
+        moved = moved.max(shift);
+    }
     let [a, b, c] = local.map(|p| p.map(f64::from));
     let rounded = tri_normal(a, b, c);
     if rounded.iter().any(|v| !v.is_finite()) || rounded[2] <= 0.0 || dot(rounded, normal) <= 0.0 {
@@ -67,10 +76,10 @@ pub(crate) fn check_upward(
             "f32 coordinate quantization collapsed or inverted {what}"
         )));
     }
-    if !keeps_area(normal[2], rounded[2], moved) {
+    if !keeps_shape(&points, moved) {
         return Err(invalid(format!(
-            "f32 coordinate quantization distorted {what} area"
+            "f32 coordinate quantization distorted {what}"
         )));
     }
-    Ok(())
+    Ok(local)
 }

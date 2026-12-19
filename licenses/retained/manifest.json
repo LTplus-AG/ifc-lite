@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "ff213bccab9158b2b8ebc15e3c6176e812969a6e94769434cf95081ab320f294",
+  "manifestSha256": "ff009ec84d16d82fb42957d2c36a80ade028eee72a846bcbeffa0a16ea2d84c4",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -528,9 +528,9 @@
         },
         {
           "name": "ifcx-param",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "21d7176291adca72e66938a1622b1d334676137c8d8f2d8f1937c1cf18e9ac45"
+          "checksum": "d04b4b8e90ee7793e8bd24ea58f2a36c25f8bdae2c3e4d497680cdfb31c109da"
         },
         {
           "name": "indexmap",
@@ -7019,7 +7019,7 @@
     },
     {
       "name": "ifcx-param",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "license": "MPL-2.0 AND MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)",
@@ -7036,8 +7036,8 @@
         },
         {
           "origin": "src/math/NOTICE.md",
-          "file": "texts/b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104.txt",
-          "sha256": "b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104"
+          "file": "texts/011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200.txt",
+          "sha256": "011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200"
         }
       ]
     },

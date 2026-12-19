@@ -6,7 +6,7 @@ The fixture is synthetic. `original.json` comes from ifcx-param docs/examples/sp
 
 ## Reproduce
 
-The isolated Cargo workspace pins upstream ifcx-param at `ecbb2f3b5c5f7cbc4f889dd7ea3382d9ffa5c822` for the carrier API. Cargo fetches the source on the first build. The comparison reads the examples from that same checkout. Install the project prerequisites and use Node 24, wasm-bindgen CLI 0.2.129, Chrome and Python 3. Run from the IFC-Lite root with OUT pointing at a scratch directory. No remote resolver is needed for model data.
+The isolated Cargo workspace pins upstream ifcx-param at `a94091449f9cfb85685dbed197abbd5d1d731eb2`, the 0.4.0 release, for the examples the published crate leaves out. Cargo fetches the source on the first build. The comparison reads the examples from that same checkout. Install the project prerequisites and use Node 24, wasm-bindgen CLI 0.2.129, Chrome and Python 3. Run from the IFC-Lite root with OUT pointing at a scratch directory. No remote resolver is needed for model data.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,6 +26,6 @@ The precalculated schema descriptors in apps/viewer/src/lib/product/schemas.json
 
 ## Boundaries
 
-The local worker accepts only the exact generated base or snapshot plus at most 31 matching edits. It reconstructs and compares each layer before authorizing a write. Reformatting, additional unrelated edits and unsupported model federation disable the pilot. The development build leaves the released evaluator and production UI unchanged. The pilot uses the canonical loader for installation and restoration, a separate local worker for the unreleased carrier API and the existing IFC-Lite kernel for baking.
+The local worker accepts only the exact generated base or snapshot plus at most 31 matching edits. It reconstructs and compares each layer before authorizing a write. Reformatting, additional unrelated edits and unsupported model federation disable the pilot. The development build leaves the released evaluator and production UI unchanged. The pilot uses the canonical loader for installation and restoration, a separate local worker for the carrier API and the existing IFC-Lite kernel for baking.
 
 The exchange proof compares native and Wasm builds of the same source, the example JavaScript scalar evaluator, the IFC-Lite parser without evaluation and an independent triangle section measurement. It is not a general conformance or performance suite. The original type-scoped fixture and illegal overlay are negative inputs. Never use them as a valid edit pair.

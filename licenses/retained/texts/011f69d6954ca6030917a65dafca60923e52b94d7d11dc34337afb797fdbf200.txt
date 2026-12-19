@@ -3,7 +3,9 @@
 The files in this directory are a port of `sin`, `cos`, `tan` and `atan2` from the Rust
 [`libm`](https://crates.io/crates/libm) crate, version 0.2.16. `libm` ports musl libc, whose
 math code comes from FreeBSD msun and Sun's fdlibm. `ifcx-param` as a whole is MPL-2.0; the
-notices below cover the code this port derives from and stay with it.
+notices below cover the code this port derives from and stay with it. The npm package `ifcx-param`
+ships this file and `LICENSE-libm.txt` at its root; its wasm holds these files compiled, and they
+are in `rust/param/src/math` of https://github.com/LTplus-AG/ifcx-param.
 
 ## Sun fdlibm
 

@@ -4,7 +4,7 @@
 
 use ifc_lite_ifcx_kernel::IfcLiteKernel;
 use ifcx_param::definition::{
-    Bake, BakeError, BakedChild, Definition, Evaluation, Failure, LoadError,
+    Bake, BakeError, BakedChild, Definition, Evaluation, Failure, LoadError, LoadErrors,
 };
 use ifcx_param::jcs::{self, Value};
 use js_sys::{Array, Float64Array, Object, Reflect, Uint32Array};
@@ -42,7 +42,7 @@ export interface IfcxParamBakedChild {
 }
 "#;
 
-/// Evaluate an ifcx-param 0.3.0 slice definition and bake the requested representations.
+/// Evaluate an ifcx-param 0.4.0 slice definition and bake the requested representations.
 /// `valuesJson` is an object of stored input values. Mesh buffers are owned by JS and
 /// contain flat XYZ coordinates in the occurrence frame and flat triangle indices.
 #[wasm_bindgen(js_name = evaluateIfcxParamSlice, unchecked_return_type = "IfcxParamSliceResult")]
@@ -118,7 +118,10 @@ impl Diagnostic {
     /// The first invalid member by field path locates the diagnostic and leads the message; an
     /// unsupported member does so only when nothing is invalid, since it is no error of the
     /// document. The message lists the first [`LISTED_LOAD_ERRORS`] errors and counts the rest.
-    fn load(mut errors: Vec<LoadError>) -> Self {
+    fn load(errors: LoadErrors) -> Self {
+        // The list stops at 1,000 errors; the total counts those past it too.
+        let found = errors.total().max(errors.len());
+        let mut errors: Vec<_> = errors.into_iter().collect();
         let first = errors
             .iter()
             .position(|e| matches!(e, LoadError::Invalid { .. }))
@@ -132,8 +135,8 @@ impl Diagnostic {
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("; ");
-        if errors.len() > LISTED_LOAD_ERRORS {
-            message += &format!("; and {} more", errors.len() - LISTED_LOAD_ERRORS);
+        if found > LISTED_LOAD_ERRORS {
+            message += &format!("; and {} more", found - LISTED_LOAD_ERRORS);
         }
         let diagnostic = Self::new("load-error", message);
         match errors.into_iter().next() {
@@ -141,8 +144,18 @@ impl Diagnostic {
             Some(LoadError::Unsupported { path, .. }) => {
                 diagnostic.located(Some("unsupported"), path)
             }
+            Some(LoadError::Pending { path }) => diagnostic.pending(path),
             _ => diagnostic,
         }
+    }
+
+    /// A watchdog stopped the work: the instance is neither evaluated nor wrong.
+    fn pending(self, path: String) -> Self {
+        Self {
+            status: "pending",
+            ..self
+        }
+        .located(None, path)
     }
 
     fn evaluation(error: Failure) -> Self {
@@ -163,6 +176,14 @@ impl Diagnostic {
                 None => diagnostic,
             },
             Failure::Check(id) => diagnostic.located(None, field_path("checks", &id)),
+            Failure::SlotMember { code, path, .. } | Failure::Load { code, path } => {
+                diagnostic.located(Some(code), path)
+            }
+            Failure::Limit { code } | Failure::Charge { code, .. } => Self {
+                code: Some(code),
+                ..diagnostic
+            },
+            Failure::Pending { path } => diagnostic.pending(path),
             _ => diagnostic,
         }
     }
@@ -176,11 +197,7 @@ impl Diagnostic {
                 ..diagnostic
             },
             BakeError::Rejected { path, .. } => diagnostic.located(None, path),
-            BakeError::Pending { path } => Self {
-                status: "pending",
-                ..diagnostic
-            }
-            .located(None, path),
+            BakeError::Pending { path } => diagnostic.pending(path),
             _ => diagnostic,
         }
     }
@@ -258,4 +275,39 @@ fn object<const N: usize>(fields: [(&str, JsValue); N]) -> Result<JsValue, JsVal
         Reflect::set(&object, &key.into(), &value)?;
     }
     Ok(object.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(diagnostic: Diagnostic) -> serde_json::Value {
+        serde_json::to_value(diagnostic).unwrap()
+    }
+
+    /// Work a watchdog stopped is pending in every step, not an error of the document.
+    #[test]
+    fn a_watchdog_leaves_the_instance_pending() {
+        let path = || "#/derived/total".to_string();
+        for diagnostic in [
+            Diagnostic::load(LoadError::Pending { path: path() }.into()),
+            Diagnostic::evaluation(Failure::Pending { path: path() }),
+            Diagnostic::bake(BakeError::Pending { path: path() }),
+        ] {
+            let json = json(diagnostic);
+            assert_eq!(json["status"], "pending", "{json}");
+            assert_eq!(json["path"], "#/derived/total", "{json}");
+        }
+    }
+
+    /// A failed limit reports its registry code and, as the spec says, no path.
+    #[test]
+    fn a_limit_reports_its_code() {
+        let json = json(Diagnostic::evaluation(Failure::Limit {
+            code: "limitListBytes",
+        }));
+        assert_eq!(json["status"], "evaluation-error");
+        assert_eq!(json["code"], "limitListBytes");
+        assert!(json.get("path").is_none(), "{json}");
+    }
 }

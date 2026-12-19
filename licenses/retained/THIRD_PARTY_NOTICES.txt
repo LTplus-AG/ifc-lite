@@ -10599,11 +10599,11 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397) ---
 Full text reproduced above under this SHA-256.
 
-=== ifcx-param 0.3.0 ===
+=== ifcx-param 0.4.0 ===
 Licence declaration: MPL-2.0 AND MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained (locked production closure, includes optional/target-specific dependencies and build tools)
-Source code: https://crates.io/api/v1/crates/ifcx-param/0.3.0/download
+Source code: https://crates.io/api/v1/crates/ifcx-param/0.4.0/download
 
 --- LICENSE (sha256 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04) ---
 Mozilla Public License Version 2.0
@@ -11242,13 +11242,15 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 
 
---- src/math/NOTICE.md (sha256 b4628d8edc5963ffd51c061a2493d34167d85cd369c6138a533d5ba35569d104) ---
+--- src/math/NOTICE.md (sha256 011f69d6954ca6030917a65dafca60923e52b94d7d11dc34337afb797fdbf200) ---
 # Third-party notices for the reference math library
 
 The files in this directory are a port of `sin`, `cos`, `tan` and `atan2` from the Rust
 [`libm`](https://crates.io/crates/libm) crate, version 0.2.16. `libm` ports musl libc, whose
 math code comes from FreeBSD msun and Sun's fdlibm. `ifcx-param` as a whole is MPL-2.0; the
-notices below cover the code this port derives from and stay with it.
+notices below cover the code this port derives from and stay with it. The npm package `ifcx-param`
+ships this file and `LICENSE-libm.txt` at its root; its wasm holds these files compiled, and they
+are in `rust/param/src/math` of https://github.com/LTplus-AG/ifcx-param.
 
 ## Sun fdlibm
 

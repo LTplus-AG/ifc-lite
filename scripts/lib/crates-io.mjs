@@ -60,6 +60,8 @@ export const CRATES = [
   'ifc-lite-ffi',
   // The maintainer bootstraps this crate on crates.io before the wasm release.
   'ifc-lite-ifcx-kernel',
+  // The maintainer bootstraps this crate on crates.io before the wasm release.
+  'ifc-lite-city-model',
   'ifc-lite-wasm',
   // ifc-lite-geometry-runtime depends on geometry by version and nothing
   // depends on it. It is deliberately LAST: bootstrapped on crates.io by hand

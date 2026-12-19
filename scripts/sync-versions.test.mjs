@@ -23,7 +23,7 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const SYNC = join(scriptDir, 'sync-versions.js');
 const GATE = join(scriptDir, 'check-rust-major-offset.mjs');
 
-const MEMBERS = ['core', 'geometry', 'processing', 'clash', 'export', 'ffi', 'wasm-bindings', 'landxml', 'ifcx-kernel'];
+const MEMBERS = ['core', 'geometry', 'processing', 'clash', 'export', 'ffi', 'wasm-bindings', 'landxml', 'ifcx-kernel', 'city-model'];
 
 // Discover the expected names independently of the scanner used by both CLIs.
 // #13017 skipped ifcx-kernel in both halves, so agreement alone was insufficient.

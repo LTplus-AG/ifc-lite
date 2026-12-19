@@ -8,6 +8,7 @@
  * title always names exactly one thing to fix.
  */
 
+import { isReleaseTrain } from './order.js';
 import { matchesAny } from './glob.js';
 import type { QueuePolicy } from './policy.js';
 import type { CheckState, PrState } from './world.js';
@@ -84,7 +85,13 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
-  for (const name of policy.readiness.requiredPrChecks) {
+  // A regenerated train can retain its queue label and be marked ready by
+  // a previous workflow. Require the head's fence verdict on every tick,
+  // including the final revalidation before landing (#14086).
+  const required = isReleaseTrain(pr)
+    ? [...policy.readiness.requiredPrChecks, 'Version Packages freshness']
+    : policy.readiness.requiredPrChecks;
+  for (const name of required) {
     const state = checkState(pr, name);
     if (state === 'success') continue;
     if (state === 'failure') return blocked('required-check', `${name} failed`);

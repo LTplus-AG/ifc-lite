@@ -218,7 +218,7 @@ changesets/action publishes only from a tree with **no** pending `.changeset/*.m
 
 The `.github/workflows/version-packages.yml` workflow serializes refreshes independently of the protected release job. It requires the checked-out commit, event SHA and live main tip to agree. A stale run fails and a fresh dispatch on main can repair it. A read-only runner generates the diff. A separate runner checks the release credential quota and applies that diff through the pinned action without installing dependencies. It also repairs private-package annotations on a fresh PR.
 
-During #13830 recovery the writer drafts existing version PRs before regeneration and creates new ones as drafts. Freshness keeps them in draft even with a retained queue label. Missing or invalid train metadata keeps the fence active. Retirement requires a reviewed change to the gate. Both freshness and generation check version inputs since the merge base, including changeset deletions.
+During #13830 recovery the writer drafts existing version PRs before regeneration and creates new ones as drafts. Freshness keeps them in draft even with a retained queue label. The queue also requires a successful `Version Packages freshness` status on the PR head at admission and again before merge. Missing or invalid train metadata keeps the fence active. Retirement requires a reviewed change to the gate. Both freshness and generation check version inputs since the merge base, including changeset deletions.
 
 Three checks stop that from passing silently. All run `scripts/check-release-late-changesets.mjs`, which compares the tree with the start of the push: it fails when versions of existing workspace packages moved in that range *and* changesets are pending at the tip.
 

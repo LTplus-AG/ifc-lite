@@ -206,6 +206,25 @@ describe('plan scenarios across ticks', () => {
     expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
   });
 
+  it('requires Version Packages freshness at admission and again before landing (#14086)', () => {
+    const switches = { queueEnabled: true, grokKill: 'on' as const };
+    const train = pr(1, { headRef: 'changeset-release/main' });
+    const first = tick(world({ prs: [train], switches }));
+    expect(first.actions.some(a => a.kind === 'buildBatch')).toBe(true);
+    const w = first.next({ now: T0 + 10_000 });
+    const built = recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['tree-1'] }, w.now);
+    const ready = { ...w, memory: built, runs: [greenRun(sha('tip1'))] };
+    expect(tick(ready).actions.some(a => a.kind === 'mergeEntry')).toBe(true);
+    for (const state of ['failure', 'pending', 'skipped', undefined] as const) {
+      const checks = { ...train.checks };
+      if (state) checks['Version Packages freshness'] = state;
+      else delete checks['Version Packages freshness'];
+      const prs = [{ ...train, checks }];
+      expect(tick(world({ prs, switches })).actions.some(a => a.kind === 'buildBatch')).toBe(false);
+      expect(tick({ ...ready, prs }).actions.some(a => a.kind === 'mergeEntry')).toBe(false);
+    }
+  });
+
   it('a release train never stacks on a running batch: it waits for it to land, then builds on main', () => {
     // A changeset-release/* PR stacked on a batch that adds a changeset would be
     // refused by test.yml's late-changeset gate (it would land a version commit

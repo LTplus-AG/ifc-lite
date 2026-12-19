@@ -143,6 +143,14 @@ test('#14086 a stale event cannot cancel the newest request or write from anothe
   }
 });
 
+test('#14086 a writer-only retry downloads the original generation attempt', () => {
+  const upload = prepare.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  const download = refresh.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+  assert.ok(upload.with.name);
+  assert.equal(prepare.outputs.artifact, upload.with.name);
+  assert.equal(download.with.name, '$' + '{{ needs.prepare.outputs.artifact }}');
+});
+
 test('#14086 only the clean writer gets the PAT, generation and install use read-only permissions', () => {
   assert.equal(prepare.if, "github.ref == 'refs/heads/main'");
   assert.deepEqual(prepare.permissions, { contents: 'read', 'pull-requests': 'read' });

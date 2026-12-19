@@ -21,6 +21,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
+      artifact: version-${{ github.run_id }}-${{ github.run_attempt }}
       needed: ${{ steps.refresh.outputs.needed }}
       fenced: ${{ steps.fence.outputs.fenced }}
     steps:
@@ -135,7 +136,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: needs.prepare.outputs.needed == 'true'
         with:
-          name: version-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.artifact }}
           path: ${{ runner.temp }}/version
 
       - name: Check the release credential's API quota

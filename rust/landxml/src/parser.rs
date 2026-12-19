@@ -8,7 +8,7 @@ use crate::{
     capture::{Capture, PairListTarget, PolylineCategory, ProfileCurveCapture},
     semantics::{positive_id, references, triple, units},
     xml::{
-        attr, drive, error, normalize_encoding, path_is_of, required, Attributes, Cx, Element, FamilyHandler, Meter,
+        attr, drive, error, normalize_encoding, path_is_of, properties, required, Attributes, Cx, Element, FamilyHandler, Meter,
         Result,
     },
     LandXmlCancellation, LandXmlCapabilities, LandXmlCoordinateSystem,
@@ -26,7 +26,7 @@ mod version;
 
 pub(crate) use finalize::{require_units_for_renderable_tin, surface_draws_to_scale};
 pub(crate) use state::TinHandler;
-use state::{retained_properties, Frame, SurfaceBuilder};
+use state::{Frame, SurfaceBuilder};
 pub use version::*;
 
 /// Parse exact LandXML 1.2 TIN semantics with default resource limits.
@@ -162,7 +162,7 @@ impl TinHandler<'_> {
             overlay_kind: overlay_kind_attribute
                 .and_then(|key| attr(attributes, key))
                 .map(str::to_owned),
-            overlay_properties: if overlay { retained_properties(attributes) } else { Default::default() },
+            overlay_properties: if overlay { properties(attributes) } else { Default::default() },
         });
         Ok(())
     }
@@ -239,7 +239,7 @@ impl TinHandler<'_> {
             boundaries: Vec::new(),
             breaklines: Vec::new(),
             contours: Vec::new(),
-            properties: retained_properties(attributes),
+            properties: properties(attributes),
             definition_properties: crate::LandXmlProperties::new(),
             definition_count: 0,
             definition_is_tin: false,
@@ -267,7 +267,7 @@ impl TinHandler<'_> {
             };
             surface.definition_is_tin = kind == LandXmlSurfaceKind::Tin;
             if surface.definition_count == 1 {
-                surface.definition_properties = retained_properties(attributes);
+                surface.definition_properties = properties(attributes);
                 surface.kind = kind;
             } else {
                 surface.kind = LandXmlSurfaceKind::Other;

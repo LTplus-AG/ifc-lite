@@ -12,6 +12,12 @@ import type { TreeNode } from './types';
 
 export type HierarchyVisibilityAction = 'show' | 'hide';
 
+interface NodeVisibility {
+  nodeHidden: boolean;
+  /** No eye when the row has no visibility targets (#14240). */
+  visibilityAction: HierarchyVisibilityAction | null;
+}
+
 /** A mixed row offers Show, matching its toggle's existing reveal-all action.
  * Only a fully hidden row gets hidden styling. Assemblies use their drawable
  * parts: the shape-less owner's own id never determines visible appearance.
@@ -21,11 +27,14 @@ export function hierarchyNodeVisibility(
   elements: readonly number[],
   hidden: ReadonlySet<number>,
   models?: Map<string, FederatedModel>,
-): { nodeHidden: boolean; visibilityAction: HierarchyVisibilityAction } {
+): NodeVisibility {
   const targets = node.assemblyChildGlobalIds?.length ? node.assemblyChildGlobalIds : elements;
   // A row with a container plan reads as hidden when nothing that comes back
   // with it is drawn, and offers Show while any of that is hidden.
   const comesBack = models ? planRowTargets(node, models, 'show') : null;
+  if (node.type === 'IfcProject' || (!comesBack && elements.length === 0)) {
+    return { nodeHidden: false, visibilityAction: null };
+  }
   return {
     nodeHidden: comesBack ? comesBack.every((id) => hidden.has(id)) : targets.length > 0 && targets.every((id) => hidden.has(id)),
     visibilityAction: (comesBack ?? elements).some((id) => hidden.has(id)) ? 'show' : 'hide',
@@ -152,7 +161,7 @@ export function hierarchyNodeAppearance(
   spatialSubtree: (node: TreeNode) => readonly number[],
   grids: ReadonlySet<number>,
   models?: Map<string, FederatedModel>,
-): { nodeHidden: boolean; visibilityAction: HierarchyVisibilityAction; outsideIsolation: boolean } {
+): NodeVisibility & { outsideIsolation: boolean } {
   let outsideIsolation = isolation !== null && elements.every((id) => !isolation.has(id));
   if (outsideIsolation && isolation) {
     const subtree = spatialSubtree(node);

@@ -83,11 +83,20 @@ pub(crate) fn parse_transformation_operator(
     // refused and counted, never a ratio of 0.
     let x_axis_raw = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS1.index())?
-        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), Vector3::from);
+        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)).0);
 
     // Get Axis2 (raw local Y, attribute 1), used below only when its
     // projection is INCONSISTENT with Axis3 × Axis1 (see the y_axis derivation).
-    let y_axis_raw = decoder.direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?.map(Vector3::from);
+    // Its rescale factor is kept: the projection threshold is absolute.
+    let (y_axis_raw, y_scale) = match decoder
+        .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
+    {
+        Some(d) => {
+            let (v, scale) = bounded_direction(Vector3::from(d));
+            (Some(v), scale)
+        }
+        None => (None, 1.0),
+    };
 
     let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
 
@@ -99,7 +108,7 @@ pub(crate) fn parse_transformation_operator(
     } else {
         decoder
             .direction3_at(entity, slot::IfcCartesianTransformationOperator3D::AXIS3.index())?
-            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), Vector3::from)
+            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), |d| bounded_direction(Vector3::from(d)).0)
     };
 
     // Orthonormalize (Gram-Schmidt), guarding every normalize so a malformed
@@ -126,19 +135,7 @@ pub(crate) fn parse_transformation_operator(
         None if !is_2d => Some(Vector3::new(0.0, 1.0, 0.0)),
         authored => authored,
     };
-    let y_axis = match y_arg {
-        Some(raw) => {
-            let projected = raw - z_axis * raw.dot(&z_axis);
-            let projected = projected - x_axis * projected.dot(&x_axis);
-            match projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN) {
-                // Consistent with the right-handed frame (dot ≈ 1): keep the
-                // cross product verbatim.
-                Some(v) if v.dot(&cross_y) < 1.0 - 1e-9 => v,
-                _ => cross_y,
-            }
-        }
-        None => cross_y,
-    };
+    let y_axis = second_axis(y_arg, y_scale, &x_axis, &z_axis, &cross_y);
 
     // Build transformation matrix. Each axis is scaled by its
     // per-axis factor (Scale / Scale2 / Scale3) so non-uniform
@@ -160,6 +157,45 @@ pub(crate) fn parse_transformation_operator(
 Ok(transform)
 }
 
+/// IfcSecondProjAxis: the supplied (or default) Axis2 projected perpendicular to
+/// Z and X when it DISAGREES with Z × X (a mirror), else `cross_y` verbatim.
+/// `y_scale` is the factor [`bounded_direction`] divided Axis2 by; the
+/// projection is admitted as the unscaled Axis2 would have been.
+fn second_axis(
+    y_arg: Option<Vector3<f64>>,
+    y_scale: f64,
+    x_axis: &Vector3<f64>,
+    z_axis: &Vector3<f64>,
+    cross_y: &Vector3<f64>,
+) -> Vector3<f64> {
+    match y_arg {
+        Some(raw) => {
+            let projected = raw - z_axis * raw.dot(z_axis);
+            let projected = projected - x_axis * projected.dot(x_axis);
+            // Admit the projection as the unscaled Axis2 would have been
+            // admitted: a rescaled huge Axis2 keeps its authored mirror. Its
+            // projection can be ~1e-200, whose squared norm underflows, so it
+            // is brought to unit magnitude by an exact power of two first.
+            let unit = if y_scale == 1.0 {
+                projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN)
+            } else {
+                let pm = projected.amax();
+                let e = binary_exponent(pm).clamp(-1022, 1022);
+                let u = projected * pow2(-e);
+                (pm > 0.0 && u.norm() * pow2(e) * y_scale > tol::COARSE_DIRECTION_MIN_LEN)
+                    .then(|| u.normalize())
+            };
+            match unit {
+                // Consistent with the right-handed frame (dot ≈ 1): keep the
+                // cross product verbatim.
+                Some(v) if v.dot(cross_y) < 1.0 - 1e-9 => v,
+                _ => *cross_y,
+            }
+        }
+        None => *cross_y,
+    }
+}
+
 /// IfcBaseAxis, 2D form: with no Axis1, an authored Axis2 fixes the frame and
 /// X is its clockwise perpendicular (Axis2.y, -Axis2.x). The 3D form derives X
 /// from Axis3 instead (IfcFirstProjAxis) and never from Axis2. The
@@ -176,6 +212,40 @@ fn base_axis_2d_x(
         Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => Vector3::new(d.y, -d.x, 0.0),
         _ => x_axis_raw,
     }
+}
+
+/// An `IfcDirection` carries only a direction, but its ratios are any finite
+/// reals. Squaring a ratio beyond ~1e154 overflows the norm to +inf, so
+/// `try_normalize` returned a ZERO vector instead of refusing, and the frame
+/// built from it had a NaN or zero column. Rescale such a direction by the
+/// power of two at its largest ratio: that is exact, so every later product,
+/// sum and normalization carries the same bits as the unscaled direction
+/// would (a non-power-of-two divisor rounded each ratio and skewed a nearly
+/// parallel Axis2's projection). Ordinary magnitudes keep their exact bits
+/// (frozen corpus). Tiny ratios are left alone: below the normalization
+/// threshold they take the canonical fallback axis, which the retained mapping
+/// path mirrors (#7955). Returns the rescaled direction and its factor.
+#[inline]
+fn bounded_direction(v: Vector3<f64>) -> (Vector3<f64>, f64) {
+    let m = v.amax();
+    if m > 1e100 {
+        let e = binary_exponent(m).min(1022);
+        (v * pow2(-e), pow2(e))
+    } else {
+        (v, 1.0)
+    }
+}
+
+/// `floor(log2(m))` of a finite positive `m` (-1023 for a subnormal).
+#[inline]
+fn binary_exponent(m: f64) -> i32 {
+    ((m.to_bits() >> 52) & 0x7ff) as i32 - 1023
+}
+
+/// Exactly `2^k`, for `k` in `-1022..=1023`.
+#[inline]
+fn pow2(k: i32) -> f64 {
+    f64::from_bits(((1023 + k) as u64) << 52)
 }
 
 /// A per-axis scale attribute, falling back to `default` when absent or non-finite.

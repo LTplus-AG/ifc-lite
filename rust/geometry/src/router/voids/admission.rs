@@ -124,7 +124,9 @@ pub(super) fn admit_cutter<T: Scalar>(
         return Err(CutterRejection::Disjoint);
     }
     let volume = T::extent(omn.x, omx.x) * T::extent(omn.y, omx.y) * T::extent(omn.z, omx.z);
-    if volume < min_volume {
+    // An f32 extent can overflow to +inf; `inf * 0` (a flat cutter) is NaN,
+    // which `volume < min_volume` admitted. NaN is below the floor.
+    if !(volume >= min_volume) {
         return Err(CutterRejection::BelowVolumeFloor);
     }
     Ok((omn, omx))
@@ -171,11 +173,13 @@ pub(super) fn cut_retains_triangles(tri_before: usize, cut: &Mesh) -> bool {
 /// depth band, a residual projection inflation — before it is committed and consumed
 /// as if it were an exact cut, so the cluster instead defers to the exact path.
 pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, max_removed: f64) -> bool {
-    // Removed volume = host solid before − after (both same orientation). A cut that
-    // removed MORE than the caller's upper bound is an over-cut → reject (defer).
-    // Both readings are summed about the host's one reference point (#4632).
+    // Removed volume = host solid before − after. A cut that removed MORE than the
+    // caller's upper bound is an over-cut → reject (defer). Both readings are summed
+    // about the host's one reference point (#4632). The kernel orients its output
+    // outward whatever the host's winding, so compare magnitudes: an inward-wound
+    // host read negative and made every over-cut look like a negative removal.
     let reference = volume_reference(result);
-    let removed = signed_volume_about(result, &reference) - signed_volume_about(&cut, &reference);
+    let removed = signed_volume_about(result, &reference).abs() - signed_volume_about(&cut, &reference).abs();
     if cut_retains_triangles(result.triangle_count(), &cut) && removed <= max_removed {
         *result = cut;
         true

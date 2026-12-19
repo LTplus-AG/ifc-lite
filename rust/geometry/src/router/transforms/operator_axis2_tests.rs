@@ -130,3 +130,105 @@ fn omitted_axis2_of_a_2d_operator_is_the_orthogonal_complement() {
         1.0,
     );
 }
+
+// A finite IfcDirection of magnitude 1e200 overflowed the norm to +inf, so
+// `try_normalize` returned (0,0,0): Axis3 gave a NaN Y column, Axis2 a zero
+// one (det 0), and a 2D Axis2 collapsed X and Y. For these axis-aligned or
+// otherwise non-degenerate cases the frame matches the same direction at unit
+// magnitude. (A huge Axis2 parallel to a non-axis-aligned Axis1 is already
+// degenerate, det 0, at base; it is not claimed here.)
+#[test]
+fn huge_direction_ratios_build_the_unit_magnitude_frame_14048() {
+    let cases = [
+        ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#2,$,#1);", "(0.,0.,1.0E200)", "(0.,0.,1.)"),
+        ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,#1,#2,$,$);", "(0.,-1.0E200,0.)", "(0.,-1.,0.)"),
+        ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,$,#2,$,$);", "(1.0E200,1.0E200,0.)", "(1.,1.,0.)"),
+        ("#3=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,#1,#2,$);", "(1.0E200,1.0E200)", "(1.,1.)"),
+    ];
+    for (record, huge, unit) in cases {
+        let parse = |ratios: &str| {
+            let point = if record.contains("2D(") { "(0.,0.)" } else { "(0.,0.,0.)" };
+            let content = format!("#1=IFCDIRECTION({ratios});\n#2=IFCCARTESIANPOINT({point});\n{record}\n");
+            let mut decoder = EntityDecoder::new(&content);
+            let entity = decoder.decode_by_id(3).unwrap();
+            parse_transformation_operator(&entity, &mut decoder).expect("operator should parse")
+        };
+        let (m, expected) = (parse(huge), parse(unit));
+        assert!(m.iter().all(|v| v.is_finite()), "{record} {huge}: NaN in {m:?}");
+        assert!((m.determinant().abs() - 1.0).abs() < 1e-12, "{record} {huge}: det {}", m.determinant());
+        assert!((m - expected).amax() < 1e-12, "{record} {huge}: {m:?} != {expected:?}");
+    }
+}
+
+// Rescaling a huge Axis2 must not change whether its projection is
+// admitted: (1e101, -1e94, 0) projects to -1e94 Y (a mirror), but after
+// dividing by 1e101 the projection was 1e-7, below the absolute 1e-6
+// threshold, and the mirror was dropped. After dividing (1e200, -1, 0)
+// by 1e200 the projection is 1e-200, whose squared norm underflows to 0
+// (dropping the mirror too), and (1e156, -2e-6, 0) left a subnormal
+// projection that normalized to a non-unit Y. Explicit Axis1 = +X, 3D and 2D.
+#[test]
+fn huge_axis2_keeps_its_authored_mirror_14048() {
+    let mut cases = Vec::new();
+    for y in ["1.0E101,-1.0E94", "1.0E200,-1.", "1.0E170,-1.", "1.0E156,-2.0E-6"] {
+        cases.push(("#4=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#3,$,$);", "(0.,0.,0.)", "(1.,0.,0.)".to_string(), format!("({y},0.)")));
+        cases.push(("#4=IFCCARTESIANTRANSFORMATIONOPERATOR2D(#1,#2,#3,$);", "(0.,0.)", "(1.,0.)".to_string(), format!("({y})")));
+    }
+    for (record, point, axis1, axis2) in cases {
+        let content = format!("#1=IFCDIRECTION({axis1});\n#2=IFCDIRECTION({axis2});\n#3=IFCCARTESIANPOINT({point});\n{record}\n");
+        let mut decoder = EntityDecoder::new(&content);
+        let entity = decoder.decode_by_id(4).unwrap();
+        let m = parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
+        let y = m.fixed_view::<3, 1>(0, 1);
+        assert!((y.norm() - 1.0).abs() < 1e-12, "{record} {axis2}: |Y| = {}: {m:?}", y.norm());
+        assert!((m[(1, 1)] + 1.0).abs() < 1e-12, "{record} {axis2}: Y must be the authored -Y: {m:?}");
+        assert!((m.determinant() + 1.0).abs() < 1e-12, "{record} {axis2}: det {}", m.determinant());
+    }
+}
+
+/// An Axis2 a few ULPs off a non-axis-aligned Axis1, at a magnitude past the
+/// rescale threshold, parsed with Axis3 omitted.
+fn nearly_parallel_axis2(axis2: &str) -> Matrix4<f64> {
+    let content = format!(
+        "#1=IFCDIRECTION((1.,1.,0.));\n#2=IFCDIRECTION(({axis2}));\n#3=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #4=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#1,#2,#3,$,$);\n"
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let entity = decoder.decode_by_id(4).unwrap();
+    parse_transformation_operator(&entity, &mut decoder).expect("operator should parse")
+}
+
+// Dividing a huge Axis2 by its largest ratio rounded each ratio on its own.
+// For an Axis2 nearly parallel to a non-axis-aligned Axis1 that rounding is as
+// large as the authored difference, so the projection skewed: Y left the
+// plane perpendicular to X (X·Y = -0.7071, det -0.7071). Unscaled, the same
+// direction is the authored mirror, det -1. Rescaling by a power of two is
+// exact, so the frame is orthonormal and left-handed, as for the unscaled
+// direction.
+#[test]
+fn huge_nearly_parallel_axis2_keeps_an_orthonormal_mirror_14048() {
+    let m = nearly_parallel_axis2("1.0000000000000001E102,9.999999999999999E101,0.");
+    let [x, y, z] = [0, 1, 2].map(|c| Vector3::new(m[(0, c)], m[(1, c)], m[(2, c)]));
+    for (name, axis) in [("X", x), ("Y", y), ("Z", z)] {
+        assert!((axis.norm() - 1.0).abs() < 1e-12, "|{name}| = {} in {m:?}", axis.norm());
+    }
+    assert!(x.dot(&y).abs() < 1e-12, "X·Y = {} in {m:?}", x.dot(&y));
+    assert!(y.dot(&z).abs() < 1e-12, "Y·Z = {} in {m:?}", y.dot(&z));
+    assert!((m.determinant() + 1.0).abs() < 1e-12, "det {} in {m:?}", m.determinant());
+}
+
+// An Axis2 close to Axis1, whose projection (~1.4e-6) is admitted at both
+// magnitudes, authored at ~1 and scaled by an exact power of two (2^340) past
+// the rescale threshold: one direction, so one frame, bit for bit. Dividing by
+// the largest ratio rounded the second ratio and moved the projected Y.
+// (A closer pair is not comparable: at ~1 its projection falls under the
+// absolute admission threshold and takes Z × X, as on main.)
+#[test]
+fn power_of_two_scaled_axis2_builds_the_same_frame_bits_14048() {
+    let (a, b) = (1.000001_f64, 0.999999_f64);
+    let k = 2f64.powi(340);
+    let unit = nearly_parallel_axis2(&format!("{a:?},{b:?},0."));
+    let huge = nearly_parallel_axis2(&format!("{:?},{:?},0.", a * k, b * k).replace('e', "E"));
+    assert!(unit.determinant() < 0.0, "the authored mirror is kept: {unit:?}");
+    assert_eq!(bits(&huge), bits(&unit), "{huge:?} != {unit:?}");
+}

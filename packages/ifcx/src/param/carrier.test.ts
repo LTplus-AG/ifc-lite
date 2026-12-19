@@ -73,7 +73,8 @@ function sample() {
   const diagnostics: ParamDiagnostic[] = [];
   let calls = 0;
   const options: IfcxParseOptions = {
-    onParamDiagnostic: (d) => diagnostics.push(d),
+    // A matching bake is `unverified` without a code (baked-nodes.test.ts). These tests collect the problems.
+    onParamDiagnostic: (d) => { if (d.status !== 'unverified' || d.code) diagnostics.push(d); },
     evaluator: {
       evaluate: async () => {
         calls++;
@@ -272,7 +273,7 @@ it('#13344 missing dependency metadata cannot suppress a changed effective profi
   Reflect.deleteProperty(s.stamp, 'dependencies');
   s.profile.representations.push('Clearance');
   await parseIfcx(file(s.nodes), { onParamDiagnostic: s.options.onParamDiagnostic });
-  assert.deepEqual(s.diagnostics.map(d => d.code), ['unverified', 'profile']);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['stale', 'profile']]);
   const profiles: string[][] = [];
   await parseIfcx(file(s.nodes), {
     evaluator: { evaluate: async request => {
@@ -292,7 +293,7 @@ it('#13344 missing inputsHash does not hide invalid inputs or altered geometry',
     const buffer = file(s.nodes);
     await parseIfcx(buffer, s.options);
     await parseFederatedIfcx([{ name: 'missing-hash.ifcx', buffer }], s.options);
-    const status = code === 'unverified' ? 'pending' : 'invalid';
+    const status = code === 'unverified' ? 'unverified' : 'invalid';
     assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [[status, code], [status, code]]);
     assert.equal(s.calls(), 0);
   }
@@ -398,11 +399,11 @@ it('#13344 never dispatches an explicitly unsupported stamp language', async () 
     ];
     for (const model of models) assert.equal(model.meshes.length, 1);
     assert.equal(s.calls(), 0);
-    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['unverified', 'unverified']));
   }
 });
 
-it('#13344 a successful profile refresh hides the new envelope and reports unverifiable stored dependencies', async () => {
+it('#13344 a successful profile refresh hides the new envelope and makes the occurrence current', async () => {
   const s = sample();
   s.dependencies.packages = { table: hash('unresolved') };
   s.profile.representations.push('Clearance');
@@ -421,7 +422,8 @@ it('#13344 a successful profile refresh hides the new envelope and reports unver
   // #13035: the newly evaluated envelope has no previous edge to copy visibility from.
   assert.equal(result.meshes.length, 1);
   assert.equal(Math.max(...result.meshes[0].positions), 2);
-  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['pending', 'unverified']]);
+  // Evaluated here, so the stored stamp's unresolved dependency no longer decides its status.
+  assert.deepEqual(s.diagnostics, []);
 });
 
 it('#13344 checks unversioned output content and effective profiles before dispatch', async () => {
@@ -487,7 +489,7 @@ it('#13344 refuses a cyclic type chain even when composition supplied a partial 
     ];
     for (const model of models) assert.equal(model.meshes.length, 1);
     assert.equal(s.calls(), 0);
-    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['unverified', 'unverified']));
   }
 });
 
@@ -600,7 +602,7 @@ it('#13344 refuses a truncated federated type input but accepts the complete cha
   const partial = await parseFederatedIfcx(layers, s.options);
   assert.equal(partial.meshes.length, 1);
   assert.deepEqual(requests, []);
-  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['pending', 'unverified']]);
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), [['unverified', 'unverified']]);
   await parseFederatedIfcx(layers, { ...s.options, maxInheritDepth: 20 });
   assert.deepEqual(requests, ['{"n":5}']);
 });
@@ -977,7 +979,7 @@ it('#13344 the authored bake digest cannot verify a mesh supplied by a mutable t
     const item = model.meshes.filter(m => m.expressId === model.pathToId.get('item'));
     assert.deepEqual(item.map(m => Math.max(...m.positions)), [3]);
   }
-  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['pending', 'unverified']));
+  assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), Array(2).fill(['unverified', 'unverified']));
   assert.equal(s.calls(), 0);
 });
 
@@ -1089,7 +1091,7 @@ it('#13344 a mesh digest cannot certify an inherited transform after a template 
     for (const model of models) {
       assert.deepEqual(model.meshes.map(m => Math.max(...m.positions)), [local ? 3 : removed ? 1 : 8]);
     }
-    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), local ? [] : Array(2).fill(['pending', 'unverified']));
+    assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]), local ? [] : Array(2).fill(['unverified', 'unverified']));
     assert.equal(s.calls(), 0);
   }
 });
@@ -1197,7 +1199,7 @@ it('#13344 unresolved baked placement keeps the owned mesh without dispatch', as
     }
     assert.equal(s.calls(), mode === 'resolved' ? 2 : 0, mode);
     if (mode !== 'resolved') assert.deepEqual(s.diagnostics.map(d => [d.status, d.code]),
-      Array(2).fill(['pending', 'unverified']), mode);
+      Array(2).fill(['unverified', 'unverified']), mode);
   }
 });
 

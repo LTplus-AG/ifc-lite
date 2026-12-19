@@ -122,6 +122,8 @@ function handleExtent(modelId: string): number[] {
 describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT && 'run `scripts/build-wasm.sh` to build packages/wasm/pkg-ifcx-param' }, () => {
   it('models.size 1: the sample loads its stored bake; its one-value layer re-evaluates the handle', async () => {
     const warn = mock.method(console, 'warn');
+    const log = mock.method(console, 'info');
+    const unverified = () => log.mock.calls.map((c) => String(c.arguments[0])).filter((m) => m.startsWith('[ifcx-param] unverified'));
     try {
       await act(async () => loader!.loadFile(ifcx(BASE, 'param-slice.ifcx')));
       let state = useViewerStore.getState();
@@ -129,6 +131,7 @@ describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT 
       const [base] = [...state.models.values()];
       const stored = handleExtent(base.id);
       assert.equal(InProcessWorker.evaluations, 0, 'matching stamps need no evaluation');
+      assert.match(unverified().join(), /unverified, 2 occurrences/, 'neither bake was evaluated here');
 
       await act(async () => federation!.addIfcxOverlays([ifcx(LAYER, 'param-slice-lever-length.ifcx')]));
       state = useViewerStore.getState();
@@ -136,14 +139,16 @@ describe('#13035 the viewer re-evaluates stale parametric IFCX', { skip: !BUILT 
       assert.equal(state.models.size, 1);
       const [composed] = [...state.models.values()];
       assert.equal(InProcessWorker.evaluations, 1, 'only the handle is stale');
+      assert.match(unverified().at(-1)!, /unverified 15bbc808-/, 'the evaluated handle is current, the basin is not');
       const evaluated = handleExtent(composed.id);
       // leverLength 0.12 m -> 0.2 m: one axis grows by the difference, the others hold.
       const grown = evaluated.map((v, i) => v - stored[i]);
       assert.ok(grown.some((d) => Math.abs(d - 0.08) < 1e-6), `the lever grew by 0.08 m: ${grown.join(', ')}`);
       assert.equal(grown.filter((d) => Math.abs(d) > 1e-9).length, 1, `only the lever axis changed: ${grown.join(', ')}`);
-      assert.equal(warn.mock.calls.filter((c) => String(c.arguments[0]).startsWith('[ifcx-param]')).length, 0, 'no diagnostics');
+      assert.equal(warn.mock.calls.filter((c) => String(c.arguments[0]).startsWith('[ifcx-param]')).length, 0, 'no problems');
     } finally {
       warn.mock.restore();
+      log.mock.restore();
     }
   });
 
@@ -221,6 +226,19 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
       assert.equal(info.mock.calls.length, 3, 'failed, pending and invalid toast');
       assert.equal(warn.mock.calls.length, 4, 'one console line per status, not per occurrence');
       assert.match(String(warn.mock.calls.at(-1)?.arguments[0]), /invalid, 2 occurrences:\n {2}p: invalid\n {2}q: invalid/);
+
+      // ifcx-param#34: a matching bake is normal, a check that could not finish is not.
+      const log = mock.method(console, 'info', () => undefined);
+      await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
+        onParamDiagnostic({ path: 'p', status: 'unverified', message: 'matches' });
+        onParamDiagnostic({ path: 'q', status: 'unverified', message: 'matches' });
+      });
+      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 4, 3]);
+      await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
+        onParamDiagnostic({ path: 'p', status: 'unverified', code: 'unverified', message: 'unchecked' });
+      });
+      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 5, 4]);
+      log.mock.restore();
 
       // Replaced while the evaluator chunk was loading: no request reaches the worker.
       let checks = 0;

@@ -264,3 +264,26 @@ fn issue_4441_page_style_preservation_uses_shared_exact_wire_token_guard() {
             .contains("Page material name is a reserved appearance wire token"));
     }
 }
+
+/// #14048: the preserved IfcSurfaceStyle keeps only IfcSurfaceSide values and
+/// every element of its Styles set; anything else refuses rather than being
+/// written as a reference or number, or silently dropped.
+#[test]
+fn issue_14048_page_material_refuses_non_enum_side_and_non_reference_style_elements() {
+    let (request, rgba) = fixture();
+    let accepted = plan_page_appearance(CONTROLLED_IFC.as_bytes(), &request, &rgba).unwrap();
+    let style = accepted.plan.created.iter().find(|e| e.r#type == "IfcSurfaceStyle").unwrap();
+    assert_eq!(style.attributes[1], serde_json::json!(".BOTH."));
+    for (from, to, reason) in [
+        ("'Wood',.BOTH.,", "'Wood',#27,", "IfcSurfaceSide"),
+        ("'Wood',.BOTH.,", "'Wood',1.5,", "IfcSurfaceSide"),
+        // Shading without rendering takes the other preservation branch.
+        ("#24=IFCSURFACESTYLE('Wood',.BOTH.,(#25,#26));", "#24=IFCSURFACESTYLE('Wood',#27,(#29,#26));\n#29=IFCSURFACESTYLESHADING(#27,0.);", "IfcSurfaceSide"),
+        ("'Wood',.BOTH.,(#25,#26)", "'Wood',.BOTH.,(#25,#26,'junk')", "not a reference"),
+    ] {
+        let source = CONTROLLED_IFC.replace(from, to);
+        assert_ne!(source, CONTROLLED_IFC);
+        let error = plan_page_appearance(source.as_bytes(), &request, &rgba).unwrap_err();
+        assert!(error.contains(reason), "{to}: {error}");
+    }
+}

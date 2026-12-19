@@ -135,6 +135,7 @@ pub(super) fn bake(input: AtlasInput<'_>, remaining: &mut usize, shader: &mut im
     *remaining -= width * height;
     let mut rgba = vec![0; width * height * 4];
     let mut uv = Vec::with_capacity(charts.len() * 3);
+    let mut guard = guards::Scratch::default();
     for (triangle, c) in charts.iter().enumerate() {
         let mut old_uv = [[0.; 2]; 3];
         for (i, old_corner) in old_uv.iter_mut().enumerate() {
@@ -145,8 +146,10 @@ pub(super) fn bake(input: AtlasInput<'_>, remaining: &mut usize, shader: &mut im
             uv.push([(c.origin[0] as f64 + c.xy[i][0]) / width as f64,
                 1. - (c.origin[1] as f64 + c.xy[i][1]) / height as f64]);
         }
+        guard.interior.clear();
         for y in 0..c.size[1] { for x in 0..c.size[0] {
             let (w, interior) = weights(c.xy, [x as f64 + 0.5, y as f64 + 0.5]);
+            guard.interior.push(interior);
             let mut background = input.color.map(f64::from);
             if let Some((raster, repeat)) = input.old_raster {
                 let sample = raster.sample(interpolate(old_uv, w), repeat);
@@ -159,7 +162,7 @@ pub(super) fn bake(input: AtlasInput<'_>, remaining: &mut usize, shader: &mut im
             rgba[offset..offset + 4].copy_from_slice(&pixel);
         } }
         if shader.raster_guards() {
-            guards::dilate(c, width, &mut rgba);
+            guards::dilate(c, width, &mut rgba, &mut guard);
         }
     }
     Ok(Atlas { width: width as u32, height: height as u32, rgba, uv })

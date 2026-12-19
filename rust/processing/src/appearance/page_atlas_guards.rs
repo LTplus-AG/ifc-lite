@@ -4,28 +4,33 @@
 //! Chart-local raster padding. Interior observations remain unchanged; padding
 //! inherits the nearest interior texel in Manhattan distance, with row-major
 //! ties. Padding is never new coverage and cannot cross a chart boundary.
-use super::{weights, Chart};
+use super::Chart;
+
+/// Per-bake buffers reused by every chart. `interior` holds the chart's
+/// row-major interior flags exactly as the bake loop evaluated them.
+#[derive(Default)]
+pub(super) struct Scratch {
+    pub interior: Vec<bool>,
+    queue: Vec<u32>,
+}
 
 pub(super) fn dilate(
     chart: &Chart,
     atlas_width: usize,
     rgba: &mut [u8],
+    scratch: &mut Scratch,
 ) {
     let [width, height] = chart.size;
-    let count = width * height;
     // The transfer caller reserves five extra bytes and two extra pixel visits
-    // per atlas pixel before allocation. No per-pixel source/BVH query here.
-    let mut visited = vec![false; count];
-    let mut queue = Vec::<u32>::with_capacity(count);
+    // per atlas pixel before allocation; these buffers hold one chart at a
+    // time. No per-pixel source/BVH query here.
+    let Scratch { interior: visited, queue } = scratch;
+    debug_assert_eq!(visited.len(), width * height);
+    queue.clear();
+    queue.extend(visited.iter().enumerate().filter(|(_, &marked)| marked).map(|(index, _)| index as u32));
     let offset = |index: usize| {
         ((chart.origin[1] + index / width) * atlas_width + chart.origin[0] + index % width) * 4
     };
-    for (index, marked) in visited.iter_mut().enumerate() {
-        if weights(chart.xy, [(index % width) as f64 + 0.5, (index / width) as f64 + 0.5]).1 {
-            *marked = true;
-            queue.push(index as u32);
-        }
-    }
     // No emitted interior means no measured scan colour for this chart. Keep
     // its already sampled old appearance, even when its centroid was observed.
     let mut cursor = 0;
@@ -35,7 +40,8 @@ pub(super) fn dilate(
         let x = index % width;
         let y = index / width;
         let source = offset(index);
-        let color: [u8; 4] = rgba[source..source + 4].try_into().unwrap();
+        let mut color = [0; 4];
+        color.copy_from_slice(&rgba[source..source + 4]);
         for neighbor in [
             (x > 0).then(|| index - 1),
             (x + 1 < width).then_some(index + 1),
@@ -55,6 +61,18 @@ pub(super) fn dilate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::weights;
+
+    fn dilated(chart: &Chart, atlas_width: usize, rgba: &mut [u8]) {
+        let [width, height] = chart.size;
+        let mut scratch = Scratch {
+            interior: (0..width * height)
+                .map(|index| weights(chart.xy, [(index % width) as f64 + 0.5, (index / width) as f64 + 0.5]).1)
+                .collect(),
+            ..Scratch::default()
+        };
+        dilate(chart, atlas_width, rgba, &mut scratch);
+    }
 
     #[test]
     fn issue_4381_padding_preserves_interior_unknowns_and_chart_boundaries() {
@@ -72,7 +90,7 @@ mod tests {
                 seeds.push((x, y, color));
             }
         } }
-        dilate(&chart, atlas_width, &mut rgba);
+        dilated(&chart, atlas_width, &mut rgba);
         for y in 0usize..15 { for x in 0usize..atlas_width {
             let pixel = &rgba[(y * atlas_width + x) * 4..(y * atlas_width + x) * 4 + 4];
             if !(3..14).contains(&x) || !(2..12).contains(&y) {
@@ -91,7 +109,7 @@ mod tests {
             size: [6, 6], origin: [0, 0] };
         let before: Vec<u8> = (0..6 * 6 * 4).map(|i| (i % 256) as u8).collect();
         let mut rgba = before.clone();
-        dilate(&chart, 6, &mut rgba);
+        dilated(&chart, 6, &mut rgba);
         assert_eq!(rgba, before);
     }
 }

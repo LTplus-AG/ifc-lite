@@ -131,7 +131,7 @@ fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, resolved: &ResolvedW
     let i = attribute_index(schema, &value_type, value_slot)
         .ok_or_else(|| format!("existing value #{member_id} is {value_type}, which has no {value_slot} to write"))?;
     let mut edits = vec![(member_id, i, in_place_value(target.family, write))];
-    if let Some(unit) = resolved.unit() {
+    if let Some(unit) = resolved.unit(target) {
         if let Some(i) = attribute_index(schema, &value_type, "Unit") {
             edits.push((member_id, i, unit.to_string()));
         }
@@ -218,7 +218,7 @@ pub(crate) fn resolve_set_writes<'w>(
         match slots.entry(write.dedupe_key()) {
             Entry::Occupied(slot) => {
                 let earlier = group[*slot.get()];
-                group[*slot.get()] = ResolvedWrite { inherited_unit: earlier.unit().or(write.inherited_unit), ..write };
+                group[*slot.get()] = ResolvedWrite { inherited_unit: earlier.unit(target).or(write.inherited_unit), ..write };
                 displaced.push((earlier, *slot.get()));
             }
             Entry::Vacant(slot) => {

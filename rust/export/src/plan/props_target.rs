@@ -109,8 +109,14 @@ impl<'w> ResolvedWrite<'w> {
     /// The unit the write sets: its own, else the one an earlier write to
     /// the same record set, as resolving them one after the other would
     /// leave it.
-    pub(crate) fn unit(&self) -> Option<&'w str> {
-        self.write.unit.as_deref().or(self.inherited_unit)
+    /// Like a source unit, an inherited reference must survive the plan.
+    /// An explicit `$` still clears the unit.
+    pub(crate) fn unit(&self, target: &WriteTarget<'_>) -> Option<&'w str> {
+        self.write.unit.as_deref().or_else(|| {
+            self.inherited_unit.filter(|unit| {
+                !ifc_lite_core::parser::parse_ref(unit.trim().as_bytes()).is_some_and(|id| target.lost(id))
+            })
+        })
     }
 
     /// The write a NEW value record is built from: its literal canonical in
@@ -123,7 +129,8 @@ impl<'w> ResolvedWrite<'w> {
         let literal = crate::step_log::canonical_literal(target.family, &self.write.measure_type, &self.write.literal);
         let unit = match self.write.unit {
             Some(_) => None,
-            None => self.inherited_unit.map(str::to_string).or_else(|| self.record.or(self.overrides).and_then(|old| unit_of(target, self.write, old))),
+            None => self.unit(target).map(str::to_string)
+                .or_else(|| self.record.or(self.overrides).and_then(|old| unit_of(target, self.write, old))),
         };
         if literal == self.write.literal && unit.is_none() {
             return Cow::Borrowed(self.write);

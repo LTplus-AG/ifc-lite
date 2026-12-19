@@ -244,11 +244,8 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// reader looking up a key nobody writes answers `202` forever.
 ///
 /// Advance this version when a cached table would preserve obsolete values.
-/// v11 re-reads association, property and quantity tables (#14106): direct
-/// `IfcClassification` names, type-checked targets, sets kept past a dangling
-/// member, unnamed quantity sets and `null`-kind empty enumerations.
-/// v10 restores direct materials and both tapered profile endpoints.
-/// v9 recomputes storey assignments for elements contained in spaces (#11468).
+/// v11: association, property and quantity table fixes (#14106). v10: direct
+/// materials, tapered profile ends. v9: storeys of elements in spaces (#11468).
 /// The entities variant (#6034) is a separate namespace. The full and rooted
 /// entries share a version and neither can answer for the other:
 /// a client that asked for the rooted table must not be handed 60 MB it asked

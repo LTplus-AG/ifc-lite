@@ -139,13 +139,59 @@ fn source_gate(actual: &JsValue, row: &JsValue, name: &str, tolerances: &serde_j
     serde_wasm_bindgen::to_value(&kinds).map_err(|e|e.to_string())
 }
 
+type Coverage = std::collections::BTreeMap<String, std::collections::BTreeMap<u32, String>>;
+/// The committed universe the native corpus run executes: every coverage
+/// manifest row plus the f-i subset (#425 publishes, #507's bend refuses).
+/// A new manifest fragment must be listed here, or the comparison names it.
+fn committed_coverage() -> Coverage {
+    let mut models = Coverage::new();
+    for text in [
+        include_str!("../../../../tests/manifests/cli-retained-coverage.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/cut-0.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m10.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m11-a.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m11-i.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m11-n.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m11-t.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m4.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m5.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m6.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/m9.tsv"),
+        include_str!("../../../../tests/manifests/cli-retained-coverage.d/real-fixtures.tsv"),
+    ] {
+        for line in text.lines().filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("model\t")) {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let status = if fields[2] == "refused" { format!("refused:{}", fields[3]) } else { fields[2].to_owned() };
+            assert!(models.entry(fields[0].to_owned()).or_default().insert(fields[1].parse().unwrap(), status).is_none(), "{line}");
+        }
+    }
+    let fi = [(425, "published".to_owned()), (507, "refused:operation_unsupported".to_owned())];
+    assert!(models.insert("tests/fixtures/synthetic-retained/f-i-presentation.ifc".into(), fi.into_iter().collect()).is_none());
+    models
+}
+fn staged_status(row: &JsValue) -> String {
+    let field = |key: &str| js_sys::Reflect::get(row, &key.into()).unwrap().as_string().unwrap();
+    match field("status").as_str() {
+        "refused" => format!("refused:{}", field("code")),
+        status => status.to_owned(),
+    }
+}
+
 #[wasm_bindgen_test(async)]
 async fn retained_browser_m11_n_normals_corpus_parity() {
     let tolerances: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/cli-retained/tolerances.d/m11-n.json")).unwrap();
     let js_tolerances = js_sys::JSON::parse(&tolerances.to_string()).unwrap();
     let models = js_sys::Array::from(&reference().await.unwrap());
-    assert!(models.length() > 0);
+    let expected = committed_coverage();
+    let staged: Coverage = models.iter().map(|model| {
+        let name = js_sys::Reflect::get(&model,&"model".into()).unwrap().as_string().unwrap();
+        let rows = js_sys::Array::from(&js_sys::Reflect::get(&model,&"rows".into()).unwrap());
+        (name, rows.iter().map(|row| (js_sys::Reflect::get(&row,&"id".into()).unwrap().as_f64().unwrap() as u32,
+            staged_status(&row))).collect())
+    }).collect();
+    assert_eq!(staged, expected, "staged native M11-N rows must cover the committed universe");
+    let expected_published = expected.values().flat_map(|rows| rows.values()).filter(|s| *s == "published").count();
     let mut published = 0;
     let mut compared = 0;
     let mut errors = Vec::new();
@@ -175,5 +221,5 @@ async fn retained_browser_m11_n_normals_corpus_parity() {
     totals().unwrap();
     println!("M11-N browser compared {compared} outcomes; {published} published comparisons passed");
     assert!(errors.is_empty(), "{} browser parity violations:\n{}", errors.len(), errors.join("\n"));
-    assert!(published >= 131,"all committed published rows must execute");
+    assert_eq!(published as usize, expected_published, "every committed published row must execute");
 }

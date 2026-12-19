@@ -28,12 +28,18 @@ fn segment_parent(
 }
 
 impl ProfileProcessor {
-    /// Process curve with depth tracking to prevent stack overflow
+    /// Process curve with depth tracking to prevent stack overflow.
+    ///
+    /// `bsplines` admits untrimmed B-spline segments (#14115). Only an area
+    /// profile's curve passes `true`: the 3D readers' 2D fallbacks would
+    /// flatten a B-spline to z = 0, and a trimmed curve's basis fallback would
+    /// read it without its trims.
     pub(super) fn process_curve_with_depth(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         depth: u32,
+        bsplines: bool,
     ) -> Result<Vec<Point2<f64>>> {
         if depth > MAX_CURVE_DEPTH {
             return Err(Error::geometry(format!(
@@ -45,8 +51,13 @@ impl ProfileProcessor {
         match curve.ifc_type {
             IfcType::IfcPolyline => self.process_polyline(curve, decoder),
             IfcType::IfcIndexedPolyCurve => self.process_indexed_polycurve(curve, decoder),
+            IfcType::IfcBSplineCurveWithKnots | IfcType::IfcRationalBSplineCurveWithKnots
+                if bsplines =>
+            {
+                self.process_bspline_curve(curve, decoder)
+            }
             IfcType::IfcCompositeCurve => {
-                self.process_composite_curve_with_depth(curve, decoder, depth)
+                self.process_composite_curve_with_depth(curve, decoder, depth, bsplines)
             }
             IfcType::IfcTrimmedCurve => {
                 self.process_trimmed_curve_with_depth(curve, decoder, depth)
@@ -151,7 +162,7 @@ impl ProfileProcessor {
             }
             _ => {
                 // Fallback: try 2D curve and convert to 3D
-                let points_2d = self.process_curve_with_depth(curve, decoder, depth)?;
+                let points_2d = self.process_curve_with_depth(curve, decoder, depth, false)?;
                 Ok(points_2d
                     .into_iter()
                     .map(|p| Point3::new(p.x, p.y, 0.0))
@@ -285,8 +296,8 @@ impl ProfileProcessor {
             .resolve_ref(basis_attr)?
             .ok_or_else(|| Error::geometry("Failed to resolve BasisCurve".to_string()))?;
 
-        // MasterRepresentation (attribute 4) selects which trim flavour wins when
-        // both an IfcParameterValue and an IfcCartesianPoint are supplied for the
+        // MasterRepresentation selects which trim flavour wins when both an
+        // IfcParameterValue and an IfcCartesianPoint are supplied for the
         // same Trim*. `.CARTESIAN.` means resolve the bounds from the points;
         // anything else (`.PARAMETER.`, `.UNSPECIFIED.`, or missing) keeps the
         // parameter-first behaviour. Either way `extract_trim_select` falls back
@@ -294,7 +305,6 @@ impl ProfileProcessor {
         let prefer_cartesian =
             curve.enum_at(slot::IfcTrimmedCurve::MASTER_REPRESENTATION) == Some("CARTESIAN");
 
-        // Get trim parameters
         let trim1 = curve
             .attr(slot::IfcTrimmedCurve::TRIM1)
             .map(|v| self.extract_trim_select(v, prefer_cartesian, decoder))
@@ -306,12 +316,11 @@ impl ProfileProcessor {
             .transpose()?
             .flatten();
 
-        // Get sense agreement (attribute 3) - default true
+        // SenseAgreement defaults to true.
         let sense = curve
             .logical_at(slot::IfcTrimmedCurve::SENSE_AGREEMENT)
             .unwrap_or(true);
 
-        // Process basis curve based on type
         match basis_curve.ifc_type {
             IfcType::IfcCircle | IfcType::IfcEllipse => {
                 self.process_trimmed_conic(&basis_curve, trim1, trim2, sense, decoder)
@@ -326,10 +335,10 @@ impl ProfileProcessor {
                     .map(|p| Point2::new(p.x, p.y))
                     .collect())
             }
-            _ => {
-                // Fallback: try to process as a regular curve (with depth tracking)
-                self.process_curve_with_depth(&basis_curve, decoder, depth + 1)
-            }
+            // Fallback: the basis read whole, Trim1/Trim2 dropped. A B-spline
+            // anywhere in it stays refused, as before #14115, rather than
+            // drawing an untrimmed curve it could not draw before.
+            _ => self.process_curve_with_depth(&basis_curve, decoder, depth + 1, false),
         }
     }
 
@@ -340,6 +349,7 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
         depth: u32,
+        bsplines: bool,
     ) -> Result<Vec<Point2<f64>>> {
         // Get segments list (attribute 0)
         let segments_attr = curve
@@ -358,7 +368,7 @@ impl ProfileProcessor {
 
             let (parent_curve, same_sense) = segment_parent(&segment, decoder)?;
             let mut segment_points =
-                self.process_curve_with_depth(&parent_curve, decoder, depth + 1)?;
+                self.process_curve_with_depth(&parent_curve, decoder, depth + 1, bsplines)?;
 
             if !same_sense {
                 segment_points.reverse();

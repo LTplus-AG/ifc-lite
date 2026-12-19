@@ -26,6 +26,11 @@ pub(super) fn arc_delta(
     }
     if let Some(length) = declared_length {
         let geometric = radius * primary.abs();
+        // `NaN > tolerance` is false, so a non-finite length or sweep would
+        // otherwise pass the agreement check below.
+        if !length.is_finite() || !geometric.is_finite() {
+            return None;
+        }
         let tolerance = crate::numeric::declared_length_tolerance(length.max(geometric));
         if (geometric - length).abs() > tolerance {
             return None;

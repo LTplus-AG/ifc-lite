@@ -291,6 +291,38 @@ fn issue_14048_slack_does_not_split_a_label_shown_once() {
 }
 
 #[test]
+fn issue_14048_staback_at_the_tolerance_edge_uses_lookup_arithmetic() {
+    // Forward `displayed + dir*(internal-previous)` accepts this staBack
+    // (error 1.527e-9 vs slack 1.528e-9), but the inverse lookup candidate
+    // misses staInternal by 1.528e-9 and reports a station gap.
+    let mut alignment = line_alignment(
+        59.15014312068044,
+        0.001960604152548353,
+        LandXmlStationEquation {
+            source_id: id("eq:1"),
+            sta_internal: 59.15025254524591,
+            sta_ahead: 527.516530056942,
+            sta_back: Some(59.15025254524591),
+            sta_increment: None,
+        },
+    );
+    alignment.station_equations.push(LandXmlStationEquation {
+        source_id: id("eq:2"),
+        sta_internal: 59.15118563240676,
+        sta_ahead: 1_000_000_031.258_103_6,
+        sta_back: Some(527.5174631456304),
+        sta_increment: None,
+    });
+    assert_eq!(
+        alignment
+            .station_at_distance(0.001042511726318196)
+            .expect_err("staBack the inverse lookup cannot find")
+            .code,
+        "LXMLA227"
+    );
+}
+
+#[test]
 fn issue_14048_staback_slack_is_what_the_inverse_lookup_round_trips() {
     // A 1e9-sized previous station must not admit a staBack the inverse
     // lookup at the 0 boundary then cannot find (it would report a gap).

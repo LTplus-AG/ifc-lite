@@ -191,19 +191,18 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
                 "station equations must lie on the alignment and be strictly ordered",
             ));
         }
-        let expected_back = finite_add(
-            &alignment.source_id,
-            displayed,
-            direction * (equation.sta_internal - previous),
-            "station equation derived station overflows",
-        )?;
-        // Exactly the slack the inverse lookup grants a staBack label at this
-        // boundary (label vs. its span's display origin, candidate vs. the
-        // equation), so every accepted staBack round-trips. expected_back
-        // inherits the equation's rounding, which can dwarf the label itself.
-        let boundary = station_tolerance(equation.sta_internal, equation.sta_internal);
+        // Forward `displayed + dir*(internal-previous)` and inverse
+        // `previous + (back-displayed)/dir` round differently, so a staBack
+        // at the tolerance edge can pass a forward check and still miss the
+        // lookup. Validate with the lookup's own candidate and slack.
         if equation.sta_back.is_some_and(|back| {
-            (back - expected_back).abs() > station_tolerance(back, displayed).max(boundary)
+            !sta_back_matches_inverse_lookup(
+                previous,
+                displayed,
+                direction,
+                back,
+                equation.sta_internal,
+            )
         }) {
             return Err(diagnostic(
                 &equation.source_id,
@@ -251,6 +250,28 @@ fn out_of_order(index: usize, equation: &LandXmlStationEquation, previous: f64) 
 }
 fn station_tolerance(left: f64, right: f64) -> f64 {
     left.abs().max(right.abs()).mul_add(1e-12, EPSILON)
+}
+/// Internal station the inverse lookup computes for a displayed label.
+fn inverse_internal_station(lower: f64, display_start: f64, direction: f64, station: f64) -> f64 {
+    lower + (station - display_start) / direction
+}
+/// Acceptance slack the inverse lookup grants at one span endpoint.
+fn inverse_endpoint_slack(station: f64, display_start: f64, candidate: f64, endpoint: f64) -> f64 {
+    station_tolerance(station, display_start).max(station_tolerance(candidate, endpoint))
+}
+/// An authored staBack is consistent only when the inverse lookup lands on
+/// this equation, using the lookup's own arithmetic.
+fn sta_back_matches_inverse_lookup(
+    previous: f64,
+    displayed: f64,
+    direction: f64,
+    back: f64,
+    sta_internal: f64,
+) -> bool {
+    let candidate = inverse_internal_station(previous, displayed, direction, back);
+    candidate.is_finite()
+        && (candidate - sta_internal).abs()
+            <= inverse_endpoint_slack(back, displayed, candidate, sta_internal)
 }
 fn equation_direction(equation: &LandXmlStationEquation) -> f64 {
     if equation.sta_increment.as_deref() == Some("decreasing") {

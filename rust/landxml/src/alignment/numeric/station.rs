@@ -3,9 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::{
-    diagnostic, equation_direction, evaluate_segment, station_mapping, station_tolerance,
-    validate_numeric_alignment, validate_segment, LandXmlAlignment, LandXmlAlignmentProbe,
-    LandXmlAlignmentSegment, LandXmlStationMapping, Result, EPSILON,
+    diagnostic, equation_direction, evaluate_segment, inverse_endpoint_slack,
+    inverse_internal_station, station_mapping, validate_numeric_alignment, validate_segment,
+    LandXmlAlignment, LandXmlAlignmentProbe, LandXmlAlignmentSegment, LandXmlStationMapping, Result,
+    EPSILON,
 };
 
 impl LandXmlAlignment {
@@ -238,7 +239,8 @@ struct SpanHit {
 
 impl Span {
     fn hit(&self, station: f64, bounded_above: bool) -> Option<SpanHit> {
-        let candidate = self.lower + (station - self.display_start) / self.direction;
+        let candidate =
+            inverse_internal_station(self.lower, self.display_start, self.direction, station);
         // `station - display_start` can overflow; an infinite candidate
         // would also make the scaled slack infinite and pass both tests.
         if !candidate.is_finite() {
@@ -248,9 +250,8 @@ impl Span {
         // Scaled slack (1.5e-8 ULPs at 1e8 defeat an absolute 1e-9). Each
         // endpoint scales only with what rounds into it: the label and its
         // display origin, the candidate and that endpoint, never the far end.
-        let label = station_tolerance(station, self.display_start);
-        let below = label.max(station_tolerance(candidate, self.lower));
-        let above = label.max(station_tolerance(candidate, self.upper));
+        let below = inverse_endpoint_slack(station, self.display_start, candidate, self.lower);
+        let above = inverse_endpoint_slack(station, self.display_start, candidate, self.upper);
         if from_lower < -below || past_upper > above {
             return None;
         }

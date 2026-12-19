@@ -1,0 +1,148 @@
+# ifc-lite-city-model
+
+Owned CityJSON 1.1/2.0 parsing and tessellation shared by native and wasm callers.
+`parse_cityjson(bytes, &ParseOptions::default())` returns serializable `CityModel`.
+
+Each source CityObject survives with its exact ID, type, parents, children and
+attributes. Highest numeric LoD is selected per object; `preferred_lod` selects an
+exact alternative. MultiSurface, CompositeSurface, Solid, MultiSolid and
+CompositeSolid boundaries use the IFC geometry crate's production polygon
+triangulator with holes, dominant-plane projection and independent area coverage
+validation. Solid shells are rendered as authored surfaces; this is not a solid
+validity or watertightness certification.
+
+Feature origins are f64 source XYZ after CityJSON scale/translation. Mesh
+positions are f32 source XYZ relative to that origin; normals are source XYZ.
+One feature mesh contains contiguous semantic parts with original geometry and
+boundary paths. No CRS conversion, coordinate-axis change or vertical-datum
+inference occurs. Metadata, including referenceSystem, remains verbatim.
+
+Input bytes, JSON depth/value count, objects, vertices, reference expansion,
+surfaces, vertices per polygon, emitted vertices/indices and repeated semantic
+metadata all have explicit caller-configurable limits. Budget overflow rejects
+admission. Malformed input rejects admission; individual untessellatable surfaces
+emit `surface_refused` and set `complete = false`. Unsupported geometry types,
+GeometryInstance/templates, extensions, and appearance have explicit diagnostics.
+Nonplanar surfaces outside a relative tolerance of 1e-6 are refused.
+
+Output vertices are f32 relative to the feature origin, and the emitted geometry
+is checked against the source. Distances are measured in units of the rounding
+movement, separately along each axis, so the rule also holds for coordinates in
+degrees. A surface is refused if:
+
+- a hole, a slit or any other gap in its rings is narrower than 50 movements,
+- a ring's area changes by more than 5 %,
+- two of its triangles cover each other, or one of them turns over,
+- rounding moves a vertex up or down by more than 0.001.
+
+A detail whose outline is shorter than 0.001 % of its ring along each axis, such
+as a 0.1 mm bevel on a building, is invisible and may be lost. Height grids and
+seams pass the same overlap check on their emitted vertices, and one failure
+rejects the whole grid or seam.
+
+A long seam is returned as several features with their own origins:
+`height-grid-seam`, `height-grid-seam-2` and so on. Iterate over all `features`;
+the first one is only the first part of the seam. The parts draw their common
+vertices at exactly the same position. To make that possible, seam vertices lie on
+a lattice of powers of two, at most 0.0003 % of the sample spacing sideways and
+0.07 mm in height away from the borders that the two grids draw.
+
+A refused surface does not count towards the output or metadata limits. Copied
+ids, types, part names, LoDs and diagnostics count towards the metadata limit. Materials, textures, implicit geometry and streaming CityJSONSeq are unsupported.
+
+Native inspection:
+
+```sh
+cargo run -p ifc-lite-city-model --example inspect_cityjson -- source.city.json [LOD]
+cargo test -p ifc-lite-city-model
+cargo clippy -p ifc-lite-city-model --all-targets -- -D warnings
+```
+
+The optional real-source test uses `CITYJSON_DELFT_FIXTURE` pointing to
+`cityjson/cjio` commit `35728539127f71b1d5ae458169ff84050e5e20ad`,
+`tests/data/delft_1b.json`, SHA256
+`801108bbd09fa0e62bceeaeaf3cf15c379041ae11489828190584914841e0cda`.
+It checks every emitted vertex against an independently transformed source ring.
+The fixture is research-only and not redistributed; without it the test prints
+an explicit skip message. Synthetic invariant tests always run.
+
+## CityGML building subset
+
+`parse_citygml(bytes, options)` returns the same owned `CityModel`. The native
+inspection example auto-detects XML and can inspect `.gml` inputs too.
+
+The bounded quick-xml namespace reader supports CityGML 1.0/2.0 Building and
+BuildingPart, polygonal surface/solid containers, inline closed LinearRing
+boundaries, exterior/interior rings, `pos` and `posList`, numeric LoD selection,
+and local geometry XLinks. Solid references and boundedBy definitions of one
+source polygon produce one mesh part. Long local reference chains use an explicit
+stack, cycle tracking, visited source identities and a shared work budget.
+Geometry outside any `lodN` property has no LoD: it is emitted without one, and
+an explicit `preferred_lod` leaves it out with a `missing_lod` diagnostic.
+Attributes retain scalar properties, units, codeSpace and generic attributes; a
+generic attribute that repeats another property's name, `sourceId` or `sourceNode`
+is stored as `generic:<name>`;
+object hierarchy and polygon/source identities remain available.
+
+Metadata includes `format: "CityGML"`, raw `referenceSystem`, `axisLabels`,
+`uomLabels` and all explicit coordinate declarations with source XML node indices.
+Dimensions inherit through ancestors, with a CityModel envelope fallback; without
+any `srsDimension` they are three, unless `axisLabels` says otherwise, which is
+refused.
+Coordinates remain in declared order and units; mixed CRS/axis/unit declarations
+reject admission. Missing declarations are never filled with an inferred CRS or
+vertical datum. XML 1.0 and quick-xml's supported input encodings are accepted;
+DTDs, custom entities, remote XLink fetching and duplicate gml:id are refused.
+
+This is a building-focused subset, not general CityGML conformance. Non-building
+city objects (including relief TINs), ADE, appearance, OrientableSurface, implicit
+geometry, curved geometry, unsupported GML elements and unsupported reference
+targets produce explicit incomplete diagnostics. LinearRing references and old
+`gml:coordinates` representations are refused. Solid validity and watertightness
+are not certified. A configurable XML node limit supplements byte, depth, event,
+reference, source-vertex, polygon, metadata and output budgets.
+
+Set `CITYGML_SOURCE_DIRECTORY` to the local research corpus directory to run the
+three real XML controls (`building-v1.gml`, `building-v2.gml`,
+`building-lod2.gml`). They remain outside git because redistribution rights are
+unreviewed. The OGC LoD2 control is
+`https://schemas.opengis.net/citygml/examples/2.0/building/Building_LOD2-EPSG25832.gml`,
+SHA256 `dab44af4b1b2bab21ac2607a7e7feb65fa99d23bdd6a7e3ca82e5d24257075d0`.
+It has seven building polygons referenced by its solid and independently declared
+by boundary surfaces; tests require seven emitted parts and its known source
+bounding box. Its relief and address-point content is explicitly unsupported.
+
+## Georeferenced height grids
+
+`build_height_grid(&HeightGrid, &Limits)` converts an already georeferenced,
+row-major grid into one `TINRelief` feature with a `ground` render part.
+`parse_height_grid(bytes, limits)` adds bounded JSON byte/value/nesting admission
+before serde allocation and calls that same primitive. `HeightGrid` contains
+`width`, `height`, source-XYZ projected-metre `positions`, a sample `valid` mask
+and raw `metadata`. Metadata is retained verbatim; the caller supplies its source,
+CRS, vertical datum and operation provenance. There is no vertical conversion.
+
+A fixed cell diagonal generates only triangles whose three source samples are
+valid. No-data samples are never interpolated, inserted in the output or bridged
+by filling. Missing samples produce an explicit diagnostic and `complete=false`.
+All-missing grids produce an explicit empty mesh. Coordinate positions determine
+positive-Z winding for either raster row/column sign, but the whole grid must turn
+one way: a grid that folds back over itself is refused. Area-weighted normals use
+f64 source coordinates and shared nalgebra operations; output vertices use the
+existing f64 feature origin/local-f32 mesh contract. Only referenced samples are
+compacted into the mesh. Degenerate projected triangles, nonfinite coordinates
+(including masked placeholders) and f32-overflowing local spans are refused.
+
+Checked dimension products, source/output vertex counts, attempted triangle work,
+triangle/index counts and known aggregate source/output/scratch bytes are bounded
+before their allocations. Metadata value count, nesting and serialized bytes are
+bounded too. `max_surfaces` serves as the triangle cap; its shared default is
+500,000, so a fully valid 512-by-512 grid requires a different explicit profile.
+These are known-buffer/serialized-data bounds, not a whole allocator-heap claim.
+
+Raster decoding, pixel-center/corner semantics, coordinate operations, compatible
+vertical references, resampling and border halos belong to the producer.
+Adjacent windows preserve their shared supplied samples; independently smoothed
+edge normals for nonplanar windows require producer-provided halos or another
+explicit seam policy. No global DEM coverage or accuracy is implied by this
+synthetic-invariant-tested topology primitive.

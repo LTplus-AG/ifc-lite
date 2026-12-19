@@ -71,6 +71,26 @@ null matrix; unsupported sources and bounded output are reported by `status`
 and `diagnostics`. CSG operands carry
 `source_modified=true` because their final body can differ.
 
+## City and elevation context
+
+The full build includes `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
+`parseCityGmlBytes(bytes, preferredLod?)`, `buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
+Each returns bounded JSON describing the shared Rust city-model intermediate
+representation, except that `buildHeightGridSeamBytes` returns `undefined` when
+the two grids have no seam to bridge: test for that before parsing. All methods
+can throw on invalid or over-budget input. Check
+`complete` and `diagnostics` before claiming complete geometry. Free the `IfcAPI`
+handle in `finally`, including on parse failure.
+
+CityJSON preserves source transforms, object IDs, attributes, hierarchy and
+surface semantics. CityGML supports the documented building subset of versions
+1/2, rejects DTD/entity expansion and reports unsupported geometry. Neither
+method performs CRS or height conversion. Height-grid input carries projected
+metre positions and a validity mask; triangles never fill invalid samples.
+The site-context package adapts these records to typed snapshot buffers; it does
+not duplicate Rust parsing or triangulation. Reduced builds without the
+`city-model` feature omit these bindings.
+
 ## Meshes (pre-pass + job batches)
 
 Geometry runs as a single pre-pass (one scan that produces a flat job list

@@ -1,0 +1,11 @@
+--- a/rust/context/src/terrain_clip.rs
++++ b/rust/context/src/terrain_clip.rs
+@@ -67,7 +67,7 @@
+     let mut work = 0usize;
+     for triangle in request.indices.chunks_exact(3) {
+         let mut remaining = vec![triangle.iter().map(|&i| request.vertices[i].clone()).collect::<Vec<_>>()];
+-        for mask in request.coverage.iter().take(0) {
++        for mask in &request.coverage {
+             work += 1;
+             if work > MAX_WORK { return Err("terrain clipping work budget exceeded".into()); }
+             if remaining.iter().all(|polygon| area(polygon) == 0.0) { break; }

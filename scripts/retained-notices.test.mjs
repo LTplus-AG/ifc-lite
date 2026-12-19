@@ -519,10 +519,17 @@ test('Refs #7955 explicit Apache election wins over the MIT default', () => {
 });
 test('Refs #7955 MIT default retains mandatory Unicode and bundled terms', () => {
   for (const [license, election] of [['(MIT OR Apache-2.0) AND Unicode-3.0', 'MIT AND Unicode-3.0'],
+    ['(Apache-2.0 OR MIT) AND BSD-3-Clause', 'MIT AND BSD-3-Clause'],
     ['MIT OR Apache-2.0 plus bundled components', 'MIT']]) {
     const [resolved] = notices.resolveElections([policyComponent(license)], [mitPolicy], () => mitText);
     assert.equal(resolved.license, license);
     assert.equal(resolved.election, election);
+  }
+  assert.throws(() => notices.resolveElections([policyComponent('(Apache-2.0 OR MIT) AND BSD-3-Clause', 'Apache text only')],
+    [mitPolicy], () => 'Apache text only'), /without verified election/);
+  for (const unsupported of ['MIT AND (Apache-2.0 OR BSD-3-Clause)', '(Apache-2.0 OR MIT) AND (BSD-3-Clause OR ISC)']) {
+    assert.throws(() => notices.resolveElections([policyComponent(unsupported)], [mitPolicy], () => mitText),
+      /without verified election/);
   }
   assert.doesNotThrow(() => notices.resolveElections([policyComponent('Public domain / CC0-1.0 dedication in source')], [], () => ''));
 });

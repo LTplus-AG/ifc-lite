@@ -67,6 +67,16 @@ export function applySupplemental(components, supplements) {
     }
   }
 }
+function defaultMitElection(license) {
+  const conjunctive = license.match(/^\(([^()]+)\)\s+AND\s+([A-Za-z0-9.-]+)$/);
+  if (conjunctive) {
+    const choices = conjunctive[1].split(/\s+OR\s+/).map(choice => choice.trim());
+    return choices.includes('MIT') ? `MIT AND ${conjunctive[2]}` : null;
+  }
+  if (/\bAND\b/.test(license)) return null;
+  const choices = license.split(/\s+OR\s+/).map(choice => choice.trim());
+  return choices.includes('MIT') ? 'MIT' : null;
+}
 // A filename or a licence declaration alone does not prove an MIT text was retained.
 export function resolveElections(components, supplements, readText) {
   const policies = supplements.filter(s => s.policy);
@@ -80,8 +90,8 @@ export function resolveElections(components, supplements, readText) {
     const explicit = supplements.find(s => !s.policy && s.name === component.name &&
       s.version === component.version && s.election);
     if (explicit && component.election === explicit.election) return component;
-    const mitOffered = component.license.split(/\bOR\b/).some(choice => choice.trim().replace(/^\(/, '') === 'MIT');
-    const mitText = policies.length && mitOffered && component.notices.some(notice => {
+    const defaultElection = defaultMitElection(component.license);
+    const mitText = policies.length && defaultElection && component.notices.some(notice => {
       const text = readText(notice.file);
       if (hash(text) !== notice.sha256) throw new Error(`Notice input hash mismatch: ${notice.file}`);
       // Rust's preserved copyright inventory is HTML; normalise markup and whitespace only.
@@ -94,7 +104,7 @@ export function resolveElections(components, supplements, readText) {
       unresolved.push(`${component.name} ${component.version}: ${component.license}`);
       return component;
     }
-    component.election = component.license === '(MIT OR Apache-2.0) AND Unicode-3.0' ? 'MIT AND Unicode-3.0' : 'MIT';
+    component.election = defaultElection;
     component.attribution = `${component.name} ${component.version}, licensed under ${component.election} by maintainer default from ${component.license}`;
     return component;
   });

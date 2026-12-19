@@ -1,0 +1,387 @@
+{
+  "purpose": "Bounded feasibility snapshot, not a production performance baseline or worker-pool throughput benchmark",
+  "environment": {
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "node": "22.23.2",
+    "proj": "9.9.0",
+    "proj4js": "2.23.0",
+    "geotiff": "3.0.5",
+    "filesystemCache": "not flushed",
+    "hostIsolation": "not controlled; concurrent integration may affect results",
+    "network": "OFF"
+  },
+  "iterations": 5,
+  "startup": {
+    "southern": {
+      "geoFreshNodeProcesses": [
+        {
+          "importMs": 60.205291,
+          "resolveAndOnePointMs": 36.129042,
+          "result": [
+            151.21529370353974,
+            -33.856806697948315,
+            22
+          ],
+          "processWallMs": 211.35179209522903
+        },
+        {
+          "importMs": 34.024791,
+          "resolveAndOnePointMs": 35.30625,
+          "result": [
+            151.21529370353974,
+            -33.856806697948315,
+            22
+          ],
+          "processWallMs": 95.10258305817842
+        },
+        {
+          "importMs": 33.926959000000004,
+          "resolveAndOnePointMs": 34.0305,
+          "result": [
+            151.21529370353974,
+            -33.856806697948315,
+            22
+          ],
+          "processWallMs": 95.91945901047438
+        },
+        {
+          "importMs": 33.6765,
+          "resolveAndOnePointMs": 34.20541600000001,
+          "result": [
+            151.21529370353974,
+            -33.856806697948315,
+            22
+          ],
+          "processWallMs": 95.19933303818107
+        },
+        {
+          "importMs": 33.688,
+          "resolveAndOnePointMs": 34.00745899999999,
+          "result": [
+            151.21529370353974,
+            -33.856806697948315,
+            22
+          ],
+          "processWallMs": 93.27775007113814
+        }
+      ],
+      "nativeFreshCs2csProcesses": [
+        {
+          "processWallMs": 51.5933750430122,
+          "result": [
+            151.21529370354,
+            -33.856806697948,
+            22.0
+          ]
+        },
+        {
+          "processWallMs": 11.481708032079041,
+          "result": [
+            151.21529370354,
+            -33.856806697948,
+            22.0
+          ]
+        },
+        {
+          "processWallMs": 11.779749998822808,
+          "result": [
+            151.21529370354,
+            -33.856806697948,
+            22.0
+          ]
+        },
+        {
+          "processWallMs": 12.073833029717207,
+          "result": [
+            151.21529370354,
+            -33.856806697948,
+            22.0
+          ]
+        },
+        {
+          "processWallMs": 12.12979108095169,
+          "result": [
+            151.21529370354,
+            -33.856806697948,
+            22.0
+          ]
+        }
+      ],
+      "geoMedianProcessWallMs": 95.19933303818107,
+      "nativeMedianProcessWallMs": 12.073833029717207
+    },
+    "grid": {
+      "geoFreshNodeProcesses": [
+        {
+          "importMs": 34.02095800000001,
+          "resolveAndOnePointMs": 129.35925,
+          "result": [
+            5.387203650017781,
+            52.15517288740075,
+            5
+          ],
+          "processWallMs": 190.1676249690354
+        },
+        {
+          "importMs": 33.956041,
+          "resolveAndOnePointMs": 100.77570899999999,
+          "result": [
+            5.387203650017781,
+            52.15517288740075,
+            5
+          ],
+          "processWallMs": 161.90025000832975
+        },
+        {
+          "importMs": 33.899,
+          "resolveAndOnePointMs": 100.66270800000001,
+          "result": [
+            5.387203650017781,
+            52.15517288740075,
+            5
+          ],
+          "processWallMs": 161.71487502288073
+        },
+        {
+          "importMs": 34.089125,
+          "resolveAndOnePointMs": 101.96291599999999,
+          "result": [
+            5.387203650017781,
+            52.15517288740075,
+            5
+          ],
+          "processWallMs": 161.6454169852659
+        },
+        {
+          "importMs": 33.798458,
+          "resolveAndOnePointMs": 100.782542,
+          "result": [
+            5.387203650017781,
+            52.15517288740075,
+            5
+          ],
+          "processWallMs": 160.04550002980977
+        }
+      ],
+      "nativeFreshCs2csProcesses": [
+        {
+          "processWallMs": 38.272042060270905,
+          "result": [
+            5.38720365002,
+            52.155172887408,
+            5.0
+          ]
+        },
+        {
+          "processWallMs": 26.462832931429148,
+          "result": [
+            5.38720365002,
+            52.155172887408,
+            5.0
+          ]
+        },
+        {
+          "processWallMs": 26.310959015972912,
+          "result": [
+            5.38720365002,
+            52.155172887408,
+            5.0
+          ]
+        },
+        {
+          "processWallMs": 26.732792030088603,
+          "result": [
+            5.38720365002,
+            52.155172887408,
+            5.0
+          ]
+        },
+        {
+          "processWallMs": 26.723042014054954,
+          "result": [
+            5.38720365002,
+            52.155172887408,
+            5.0
+          ]
+        }
+      ],
+      "geoMedianProcessWallMs": 161.71487502288073,
+      "nativeMedianProcessWallMs": 26.723042014054954
+    }
+  },
+  "payload": {
+    "browserBuildCommand": "node node_modules/.pnpm/node_modules/esbuild/bin/esbuild packages/geo/src/index.ts --bundle --platform=browser --format=esm --minify --splitting --outdir=/tmp/w03-geo-browser",
+    "esbuild": "0.28.2",
+    "browserBundleFiles": {
+      "attributes-IWGT4YYI.js": {
+        "bytes": 332999,
+        "gzipBytes": 60672
+      },
+      "chunk-2RQLGHZV.js": {
+        "bytes": 8010,
+        "gzipBytes": 2793
+      },
+      "chunk-4WUIDPAQ.js": {
+        "bytes": 378,
+        "gzipBytes": 269
+      },
+      "chunk-6VYJNK5D.js": {
+        "bytes": 17895,
+        "gzipBytes": 4142
+      },
+      "chunk-AXUEYCXF.js": {
+        "bytes": 120349,
+        "gzipBytes": 31973
+      },
+      "chunk-DVE6SEK2.js": {
+        "bytes": 108946,
+        "gzipBytes": 27423
+      },
+      "chunk-OOJM4CTU.js": {
+        "bytes": 638,
+        "gzipBytes": 385
+      },
+      "chunk-QYHM2CXC.js": {
+        "bytes": 1328,
+        "gzipBytes": 712
+      },
+      "chunk-SRIDVU3Z.js": {
+        "bytes": 47194,
+        "gzipBytes": 14993
+      },
+      "chunk-UDBFIDTD.js": {
+        "bytes": 80909,
+        "gzipBytes": 21497
+      },
+      "data-types-PDL6QO5Q.js": {
+        "bytes": 126,
+        "gzipBytes": 110
+      },
+      "deflate-Q7DALQIV.js": {
+        "bytes": 204,
+        "gzipBytes": 176
+      },
+      "entities-ifc2x3-JZHMSW6Q.js": {
+        "bytes": 128,
+        "gzipBytes": 112
+      },
+      "entities-ifc4-express-WFUUEC4W.js": {
+        "bytes": 133,
+        "gzipBytes": 117
+      },
+      "entities-ifc4x3-IQKDVVKX.js": {
+        "bytes": 128,
+        "gzipBytes": 112
+      },
+      "epsg-extents.generated-JR4EHKVV.js": {
+        "bytes": 200103,
+        "gzipBytes": 58216
+      },
+      "epsg-index.generated-Y74YRQSZ.js": {
+        "bytes": 4323207,
+        "gzipBytes": 442226
+      },
+      "geotiff-7QQ7LYE7.js": {
+        "bytes": 306384,
+        "gzipBytes": 110889
+      },
+      "index.js": {
+        "bytes": 350188,
+        "gzipBytes": 187565
+      },
+      "jpeg-6JBTHXFI.js": {
+        "bytes": 11023,
+        "gzipBytes": 4153
+      },
+      "lerc-L4ZRJZ3H.js": {
+        "bytes": 97472,
+        "gzipBytes": 37826
+      },
+      "lzw-ZHKAOLM2.js": {
+        "bytes": 1494,
+        "gzipBytes": 848
+      },
+      "packbits-UPOT6YJ3.js": {
+        "bytes": 370,
+        "gzipBytes": 275
+      },
+      "partof-relations-SWHF4F3B.js": {
+        "bytes": 1947,
+        "gzipBytes": 297
+      },
+      "psets-ifc2x3-WYIPGNHD.js": {
+        "bytes": 78610,
+        "gzipBytes": 22721
+      },
+      "psets-ifc4-XQVGUCHX.js": {
+        "bytes": 103617,
+        "gzipBytes": 29212
+      },
+      "psets-ifc4x3-5PQHVNON.js": {
+        "bytes": 194217,
+        "gzipBytes": 52849
+      },
+      "raw-JTRSJJYF.js": {
+        "bytes": 138,
+        "gzipBytes": 139
+      },
+      "webimage-G7QNT2GU.js": {
+        "bytes": 976,
+        "gzipBytes": 550
+      },
+      "zstd-TXXTZOB5.js": {
+        "bytes": 81076,
+        "gzipBytes": 32444
+      }
+    },
+    "totalEmittedBytes": 6470187,
+    "totalEmittedGzipBytes": 1145696,
+    "notes": [
+      "Emitted output includes all dynamic chunks reachable to esbuild, including some unrelated data package chunks; total is not initial download.",
+      "index.js excludes imported shared chunks; not a complete initial-download estimate.",
+      "Native sizes describe this installed macOS arm64 Homebrew build and exclude transitive dylibs; they are not a portable deployment image size."
+    ],
+    "nativeLibrary": {
+      "bytes": 4044688,
+      "sha256": "f03ca44c495680adb988c58c33e3c4d32b14e5e766cda945c1a6294cc5c79485"
+    },
+    "nativeDatabase": {
+      "bytes": 10567680,
+      "sha256": "d619e888645123f2ea197b48c7859ba6fc291ada87af7c63127f34914dd600cc"
+    },
+    "nativeCs2cs": {
+      "bytes": 83432,
+      "sha256": "cd65591b2de5234f097db3be7111813c4544c07990d2a7ff7e339a6bf987f3e1"
+    },
+    "grid": {
+      "bytes": 278218,
+      "sha256": "7653831191b424e715a906468962fc60071cfb71a3186b2a58f098bab8bf41de"
+    }
+  },
+  "missingGridNativeProbe": {
+    "command": "cs2cs --only-best=yes -s -f %.12f EPSG:28992 EPSG:4258",
+    "environment": {
+      "PROJ_NETWORK": "OFF",
+      "PROJ_DATA": "temporary directory containing only a symlink to pinned proj.db",
+      "PROJ_USER_WRITABLE_DIRECTORY": "same temporary directory"
+    },
+    "input": [
+      155000,
+      463000,
+      5
+    ],
+    "exitCode": 0,
+    "stdout": "*\t* inf",
+    "stderr": "Attempt to use coordinate operation Inverse of RD + Amersfoort to ETRS89 (9) failed. Grid nl_nsgi_rdtrans2018.tif is not available. Consult https://proj.org/resource_files.html for guidance."
+  },
+  "reproduceStartup": {
+    "nodeCommand": "node --input-type=module --eval <nodeProbeSource> southern (or grid)",
+    "nodeProbeSource": "const started = performance.now();\nconst geo = await import(new URL('packages/geo/dist/index.js', `file://${process.cwd()}/`).href);\nconst imported = performance.now();\nconst kind = process.argv[1];\nconst engine = geo.createCrsEngine({loaders:{gridFile:async filename=>{\n const {readFile}=await import('node:fs/promises');\n return Uint8Array.from(await readFile('/opt/homebrew/share/proj/'+filename)).buffer;\n}}});\nconst vertical={datum:'source-height',unitToMetres:1};\nconst grid=kind==='grid';\nconst op=await geo.resolveTransformOperation({source:{crs:{epsg:grid?28992:32756},vertical},target:{crs:{epsg:grid?4258:4326},vertical},requestedToleranceMetres:0.001,accuracyPolicy:'allow-unestablished'},engine);\nif(op.kind!=='supported')throw new Error(op.reason);\nconst result=op.transform(grid?[155000,463000,5]:[334900,6252288,22]);\nconsole.log(JSON.stringify({importMs:imported-started,resolveAndOnePointMs:performance.now()-imported,result}));",
+    "nativeCommands": {
+      "southern": "PROJ_NETWORK=OFF cs2cs --only-best=yes -f %.12f EPSG:32756 OGC:CRS84",
+      "grid": "PROJ_NETWORK=OFF cs2cs --only-best=yes -s -f %.12f EPSG:28992 EPSG:4258"
+    },
+    "order": "For each case: alternate one fresh Node process and one fresh cs2cs process, five pairs; record wall clock around process spawn/completion. Input coordinates are in the controls fixture."
+  }
+}

@@ -55,10 +55,10 @@ export function createClashFocus(options: {
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
     else {
-      const state = useViewerStore.getState();
-      state.clearIsolation();
-      state.clearGhost();
-      state.setClashVisibilityOwned(null);
+      // Highlight keeps the model as it is: release only an isolation or ghost
+      // clash itself installed, never a tree isolation or X-ray someone else
+      // owns (#13864).
+      releaseOwnedClashVisibility(useViewerStore.getState());
     }
   };
   /** `signal`: a capture that owns this focus; its cancellation drops the pending framing. */
@@ -125,11 +125,22 @@ export function createClashFocus(options: {
           if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
           const s = useViewerStore.getState();
           if (result.isSolid) {
-            s.setClashSolid({ positions: result.positions, indices: result.indices }, result.volumeM3);
-            const ghostExceptEntities = new Set<number>();
-            installClashGhost(ghostExceptEntities);
-            s.setClashHighlightColors(null);
-            s.setPendingColorUpdates(restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities));
+            // The solid sits inside the pair, so the pair must be see-through
+            // for it to read. Keep the chosen mode for everything else (#13864):
+            // Ghost ghosts the rest of the scene, as before; Isolate and
+            // Highlight leave their visibility alone. In every mode the pair is
+            // recorded so the frame draws it tinted and see-through.
+            const ghostAll = mode === 'ghost';
+            s.setClashSolid(
+              { positions: result.positions, indices: result.indices }, result.volumeM3,
+              new Set(globalIds),
+            );
+            const ghostExceptEntities = ghostAll ? new Set<number>() : null;
+            if (ghostExceptEntities) installClashGhost(ghostExceptEntities);
+            // Keep the pair's two clash colours: drawn see-through, they still
+            // tell which two elements clash, with the solid inside them.
+            s.setClashHighlightColors(colors);
+            s.setPendingColorUpdates(new Map([...restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities), ...colors]));
             s.setClashContactLines(null);
             s.setClashOverlapBox(null);
           } else {

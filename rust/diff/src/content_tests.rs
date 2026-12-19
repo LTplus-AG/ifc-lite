@@ -64,3 +64,23 @@ fn unchanged_bounds_with_different_hash_mean_reshape_issue_8042() {
     assert_eq!(tolerances.reshape_tolerance, 1e-3);
     assert_eq!(tolerances.max_move_distance, 0.0);
 }
+
+// A repeated geometry hash must retain the members in their source order.
+// The outer groups follow the head's first occurrence, even if base order differs.
+#[test]
+fn content_matching_preserves_group_and_member_order_14203() {
+    let base = [entity("a", "A", "g", 0.0), entity("z", "Z", "g", 1.0), entity("b", "Z", "g", 2.0), entity("x", "Z", "h", 3.0)];
+    let head = [entity("y", "Z", "g", 1.0), entity("d", "A", "g", 0.0), entity("c", "Z", "g", 2.0), entity("w", "Z", "h", 3.0)];
+    let result = apply_content_matching(diff_by_key(&base, &head, &KeyDiffOptions::default()), GeometryTolerances::default());
+    assert!(result.core.by_key.is_empty());
+    assert!(result.core.entries.is_empty());
+    let groups = &result.content_matches;
+    assert_eq!(groups.len(), 3);
+    let keys = |rows: &[&EntityFingerprint]| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
+    assert_eq!(keys(&groups[0].base), ["z", "b"]);
+    assert_eq!(keys(&groups[0].head), ["y", "c"]);
+    assert_eq!(keys(&groups[1].base), ["x"]);
+    assert_eq!(keys(&groups[1].head), ["w"]);
+    assert_eq!(keys(&groups[2].base), ["a"]);
+    assert_eq!(keys(&groups[2].head), ["d"]);
+}

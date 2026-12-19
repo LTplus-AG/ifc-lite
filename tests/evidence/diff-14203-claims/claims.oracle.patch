@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/diff/src/sidecar_document/claims.rs b/rust/diff/src/sidecar_document/claims.rs
+--- a/rust/diff/src/sidecar_document/claims.rs
++++ b/rust/diff/src/sidecar_document/claims.rs
+@@ -23,5 +23,3 @@
+         // keys, including delimiter code units (#8088). Provenance is first-wins.
+-        let empty = Value::Array(vec![]);
+-        let base = if matches!(entry["base"], Value::Null) { &empty } else { &entry["base"] };
+-        let tuple = if lineage { signature(&[&entry["relation"], base, &entry["head"]]) }
++        let tuple = if lineage { signature(&[&entry["relation"], &entry["base"], &entry["head"]]) }
+             else { signature(&[&entry["base"], &entry["here"]]) };

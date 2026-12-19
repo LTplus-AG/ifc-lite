@@ -22,6 +22,30 @@ fn references(entity: &DecodedEntity, index: usize) -> Option<Vec<u32>> {
         .collect::<Option<Vec<_>>>().filter(|ids| !ids.is_empty())
 }
 
+// Check the whole list before traversal. Finding one valid child cannot
+// excuse a malformed sibling or an empty nested representation (#14110).
+fn representation_items(d: &mut EntityDecoder<'_>, rep: &DecodedEntity) -> Option<Vec<u32>> {
+    if !matches!(rep.ifc_type, IfcType::IfcShapeRepresentation | IfcType::IfcTopologyRepresentation) {
+        return None;
+    }
+    let items = references(rep, slot::IfcRepresentation::ITEMS.index())?;
+    for &id in &items {
+        let target = d.decode_by_id(id).ok()?;
+        if !target.ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) { return None; }
+    }
+    Some(items)
+}
+
+pub(super) fn mapped_representation(
+    d: &mut EntityDecoder<'_>, source: u32,
+) -> Option<(DecodedEntity, DecodedEntity, Vec<u32>)> {
+    let map = d.decode_by_id(source).ok()?;
+    if map.ifc_type != IfcType::IfcRepresentationMap { return None; }
+    let rep = d.decode_by_id(map.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION)?).ok()?;
+    let items = representation_items(d, &rep)?;
+    Some((map, rep, items))
+}
+
 /// The product's selected representations, as item ids to walk.
 pub(super) fn selected_items(d:&mut EntityDecoder<'_>,id:u32) -> Result<Vec<u32>,String> {
     let unavailable=|what:&str| format!("{what} of #{id} unavailable");
@@ -46,15 +70,7 @@ pub(super) fn selected_items(d:&mut EntityDecoder<'_>,id:u32) -> Result<Vec<u32>
         shape.representations().to_vec()
     };
     for rep in &reps {
-        if !matches!(rep.ifc_type, IfcType::IfcShapeRepresentation | IfcType::IfcTopologyRepresentation) {
-            return Err(unavailable("representation"));
-        }
-        for item in references(rep, slot::IfcRepresentation::ITEMS.index()).ok_or_else(|| unavailable("representation items"))? {
-            let target = d.decode_by_id(item).map_err(|_| unavailable("representation item"))?;
-            if !target.ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) {
-                return Err(unavailable("representation item"));
-            }
-        }
+        representation_items(d, rep).ok_or_else(|| unavailable("representation or items"))?;
     }
     let mut items=Vec::new();
     // Use the retained selector's predicate: RepresentationType selects body

@@ -80,11 +80,10 @@ fn chain_with_reason(product:u32,decoder:&mut EntityDecoder,reason:&mut String)-
     while visited.insert(cursor) && visited.len()<=128 {
         let node=decoder.decode_by_id(cursor).ok()?;
         if node.ifc_type==IfcType::IfcMappedItem {
-            let map=decoder.decode_by_id(node.get_ref(slot::IfcMappedItem::MAPPING_SOURCE.index())?).ok()?;
-            let mapped_rep=decoder.decode_by_id(map.get_ref(slot::IfcRepresentationMap::MAPPED_REPRESENTATION.index())?).ok()?;
-            let children=mapped_rep.get(slot::IfcRepresentation::ITEMS.index())?.as_list()?;
+            let source = node.ref_at(slot::IfcMappedItem::MAPPING_SOURCE)?;
+            let (map, mapped_rep, children) = super::affine_classify::mapped_representation(decoder, source)?;
             if children.len()!=1{*reason=format!("multi-child map: {} items",children.len());return None;}
-            cursor=children[0].as_entity_ref()?;
+            cursor=children[0];
             let level=ifc_lite_geometry::representation::MappedLevel{item:node,map,mapped_rep};
             let local=level.local_transform(decoder).ok()?
                 .map(|m|m.as_slice().try_into().unwrap()).unwrap_or(IDENTITY);
@@ -243,11 +242,10 @@ pub(super) fn contains_bounded(product:u32,decoder:&mut EntityDecoder)->Result<b
             IfcType::IfcCsgSolid=>pending.push((node.get_ref(slot::IfcCsgSolid::TREE_ROOT_EXPRESSION.index()).ok_or("CSG root unavailable")?,depth)),
             IfcType::IfcMappedItem=> {
                 if depth>=ifc_lite_core::limits::MAX_MAPPED_ITEM_DEPTH{return Err("source map depth cap exceeded".into());}
-                let map=decoder.decode_by_id(node.get_ref(slot::IfcMappedItem::MAPPING_SOURCE.index()).ok_or("map source unavailable")?).map_err(|_|"map unavailable")?;
-                let rep=decoder.decode_by_id(map.get_ref(slot::IfcRepresentationMap::MAPPED_REPRESENTATION.index()).ok_or("mapped representation unavailable")?).map_err(|_|"mapped representation unavailable")?;
-                for child in rep.get(slot::IfcRepresentation::ITEMS.index()).and_then(|v|v.as_list()).ok_or("mapped items unavailable")? {
-                    pending.push((child.as_entity_ref().ok_or("mapped item unavailable")?,depth+1));
-                }
+                let source = node.ref_at(slot::IfcMappedItem::MAPPING_SOURCE).ok_or("map source unavailable")?;
+                let (_, _, children) = super::affine_classify::mapped_representation(decoder, source)
+                    .ok_or("mapped representation or items unavailable")?;
+                pending.extend(children.into_iter().map(|child| (child, depth + 1)));
             }
             _=>{},
         }

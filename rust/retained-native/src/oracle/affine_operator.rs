@@ -13,10 +13,8 @@ fn inverse_rigid(m:&Frame) -> Frame {
 /// The 2D operators have no Axis3 (their attribute 4 is Scale2); the plane normal
 /// is +Z and Z keeps the uniform Scale, as the production reader does.
 pub(super) fn mapping(d:&mut EntityDecoder<'_>, source:u32,target:u32) -> Option<(Frame,Vec<u32>)> {
-    let map=d.decode_by_id(source).ok()?;
+    let (map, _, items) = super::affine_classify::mapped_representation(d, source)?;
     let origin=axes(d,map.ref_at(slot::IfcRepresentationMap::MAPPING_ORIGIN))?;
-    let rep=d.decode_by_id(map.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION)?).ok()?;
-    let items=rep.ref_list_at(slot::IfcRepresentation::ITEMS)?;
     let op=d.decode_by_id(target).ok()?;
     use slot::IfcCartesianTransformationOperator as O;
     // Reject unsupported records before any typed-slot access (Axis3 is a 3D slot).

@@ -15,17 +15,19 @@ fn counts<'a>(edges: impl Iterator<Item = &'a Edge>) -> BTreeMap<Edge, usize> {
 fn open_of<'a>(edges: impl Iterator<Item = &'a Edge>) -> BTreeSet<Edge> {
     counts(edges).into_iter().filter(|(_, n)| *n != 2).map(|(edge, _)| edge).collect()
 }
+pub(super) fn mesh_corner(positions: &[f64], i: u32) -> Option<[u64; 3]> {
+    let at = (i as usize).checked_mul(3)?;
+    let p = positions.get(at..at.checked_add(3)?)?;
+    p.iter().all(|v| v.is_finite()).then(|| [p[0], p[1], p[2]].map(|x| (x + 0.).to_bits()))
+}
+
 /// How often each mesh edge is used in each direction (`[low -> high, high -> low]`), by exact
 /// coordinates; +0 and -0 are the same corner. An empty triangle stream, a ragged index list
 /// or a non-finite corner is no mesh: NaN corners would otherwise pair by their bits and read
 /// as closed, and nothing at all would read as a closed shell.
 pub(super) fn mesh_edge_counts(positions: &[f64], indices: &[u32]) -> Option<BTreeMap<Edge, [usize; 2]>> {
     if indices.is_empty() || !indices.len().is_multiple_of(3) { return None; }
-    let key = |i: u32| -> Option<[u64; 3]> {
-        let at = (i as usize).checked_mul(3)?;
-        let p = positions.get(at..at + 3)?;
-        p.iter().all(|v| v.is_finite()).then(|| [(p[0] + 0.).to_bits(), (p[1] + 0.).to_bits(), (p[2] + 0.).to_bits()])
-    };
+    let key = |i| mesh_corner(positions, i);
     let mut counts: BTreeMap<Edge, [usize; 2]> = BTreeMap::new();
     for triangle in indices.chunks_exact(3) {
         for (a, b) in [(0, 1), (1, 2), (2, 0)] {

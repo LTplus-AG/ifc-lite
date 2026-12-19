@@ -46,6 +46,12 @@ impl<'a> WriteTarget<'a> {
     pub(crate) fn lost(&self, id: u32) -> bool {
         self.deleted.and_then(|deleted| deleted.get(&id)).is_some_and(|&reason| reason != RemovalReason::Released)
     }
+
+    /// Whether the plan's deletes take `id` for any reason: deleted, or
+    /// released with whatever named it.
+    pub(crate) fn removed(&self, id: u32) -> bool {
+        self.deleted.is_some_and(|deleted| deleted.contains_key(&id))
+    }
 }
 
 /// The sets an object's property writes can land on.
@@ -84,6 +90,11 @@ pub(crate) struct ResolvedWrite<'w> {
     /// replaces: the one targeted, else the first of the write's name in the
     /// first type set of the write's name.
     pub(crate) overrides: Option<u32>,
+    /// Where `write` stands in the caller's list of writes.
+    pub(crate) index: usize,
+    /// With no unit of `write`'s own, the unit of the earlier write it
+    /// displaced (see [`ResolvedWrite::unit`]).
+    pub(crate) inherited_unit: Option<&'w str>,
 }
 
 impl<'w> ResolvedWrite<'w> {
@@ -91,20 +102,28 @@ impl<'w> ResolvedWrite<'w> {
     /// to the set they land on, so the last of them wins. An override with
     /// no record of the object's own adds the member whichever type record
     /// it overrides: two overrides of one property are one member.
-    pub(crate) fn dedupe_key(&self) -> (Option<u32>, Option<&str>) {
+    pub(crate) fn dedupe_key(&self) -> (Option<u32>, Option<&'w str>) {
         (self.record, self.record.is_none().then_some(self.write.prop.as_str()))
     }
 
+    /// The unit the write sets: its own, else the one an earlier write to
+    /// the same record set, as resolving them one after the other would
+    /// leave it.
+    pub(crate) fn unit(&self) -> Option<&'w str> {
+        self.write.unit.as_deref().or(self.inherited_unit)
+    }
+
     /// The write a NEW value record is built from: its literal canonical in
-    /// `family` and, when the caller named no unit, the unit of the record it
+    /// `family` and, when the caller named no unit, the one an earlier write
+    /// set (see [`ResolvedWrite::unit`]), else the unit of the record it
     /// replaces (`record`, else `overrides`). Borrowed when neither changes
-    /// it. An in-place edit uses `self.write` as given, which leaves the
-    /// record's unit slot alone when it names none.
+    /// it. An in-place edit leaves the record's unit slot alone when
+    /// [`ResolvedWrite::unit`] is none.
     pub(crate) fn for_new_record(&self, target: &WriteTarget<'_>) -> Cow<'w, PropWrite> {
         let literal = crate::step_log::canonical_literal(target.family, &self.write.measure_type, &self.write.literal);
         let unit = match self.write.unit {
             Some(_) => None,
-            None => self.record.or(self.overrides).and_then(|old| unit_of(target, self.write, old)),
+            None => self.inherited_unit.map(str::to_string).or_else(|| self.record.or(self.overrides).and_then(|old| unit_of(target, self.write, old))),
         };
         if literal == self.write.literal && unit.is_none() {
             return Cow::Borrowed(self.write);
@@ -170,7 +189,7 @@ pub(crate) fn resolve_write<'w>(target: &WriteTarget<'_>, write: &'w PropWrite) 
             return Err(format!("target #{target_id} is named {}, not {}", member_name.unwrap_or_default(), write.prop));
         }
         if own().any(|&set| set == holder) || !occurrence {
-            return Ok(ResolvedWrite { write, set: Some(holder), record: Some(target_id), overrides: None });
+            return Ok(ResolvedWrite { write, set: Some(holder), record: Some(target_id), overrides: None, index: 0, inherited_unit: None });
         }
         overrides = Some(target_id);
     }
@@ -182,11 +201,11 @@ pub(crate) fn resolve_write<'w>(target: &WriteTarget<'_>, write: &'w PropWrite) 
     let set = found.as_ref().map(|&(set, ..)| set);
     let record = found.and_then(|(_, _, members)| find_member(index, schema, &members, &write.prop));
     if record.is_some() {
-        return Ok(ResolvedWrite { write, set, record, overrides: None });
+        return Ok(ResolvedWrite { write, set, record, overrides: None, index: 0, inherited_unit: None });
     }
     if occurrence && overrides.is_none() {
         overrides = find_set(index, schema, typed.iter(), write.kind, &write.pset, None)
             .and_then(|(_, _, members)| find_member(index, schema, &members, &write.prop));
     }
-    Ok(ResolvedWrite { write, set, record: None, overrides })
+    Ok(ResolvedWrite { write, set, record: None, overrides, index: 0, inherited_unit: None })
 }

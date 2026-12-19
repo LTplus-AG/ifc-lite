@@ -21,6 +21,9 @@
 //! renamed `Description` to `Specification` there — see `attrs.rs`'s tests)
 //! is handled the same way a same-order schema is.
 
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+
 use ifc_lite_core::SchemaFamily;
 
 use crate::step_ids::IdAllocator;
@@ -115,11 +118,11 @@ fn other_kind(index: &FileIndex, write: &PropWrite, old: u32) -> Result<(), Stri
 }
 
 /// The slot edits that overwrite an existing, unshared value record: its
-/// value, and its unit when the caller named one. [`other_kind`] has already
+/// value, and its unit when the write sets one ([`ResolvedWrite::unit`]). [`other_kind`] has already
 /// matched the record's kind to the write; a value slot the schema still
 /// lacks is refused rather than reported as a write that changed nothing.
-fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -> Result<Vec<(u32, usize, String)>, String> {
-    let (index, schema) = (target.index, target.schema);
+fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, resolved: &ResolvedWrite<'_>) -> Result<Vec<(u32, usize, String)>, String> {
+    let (index, schema, write) = (target.index, target.schema, resolved.write);
     let value_type = index.type_of(member_id).unwrap_or_default();
     let value_slot = match write.kind {
         PsetKind::Property => "NominalValue",
@@ -128,9 +131,9 @@ fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -
     let i = attribute_index(schema, &value_type, value_slot)
         .ok_or_else(|| format!("existing value #{member_id} is {value_type}, which has no {value_slot} to write"))?;
     let mut edits = vec![(member_id, i, in_place_value(target.family, write))];
-    if let Some(unit) = &write.unit {
+    if let Some(unit) = resolved.unit() {
         if let Some(i) = attribute_index(schema, &value_type, "Unit") {
-            edits.push((member_id, i, unit.clone()));
+            edits.push((member_id, i, unit.to_string()));
         }
     }
     Ok(edits)
@@ -141,7 +144,7 @@ fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -
 #[derive(Debug, Default)]
 pub(crate) struct SetWrites<'w> {
     pub(crate) outcomes: Vec<PropOutcome>,
-    pub(crate) refused: Vec<(&'w PropWrite, String)>,
+    pub(crate) refused: Vec<(ResolvedWrite<'w>, String)>,
     /// The owner history a written set and relationship took, for the
     /// caller to commit.
     pub(crate) history: Option<Settles>,
@@ -200,26 +203,38 @@ pub(crate) fn resolve_set_writes<'w>(
     // Last valid write per record it reaches, in the order first reached: a
     // write refused for its value, or for the kind of record it would
     // replace, does not displace an earlier one.
+    // A later write naming no unit keeps the unit the write it displaces
+    // set, as resolving the two one after the other would.
     let mut group: Vec<ResolvedWrite<'w>> = Vec::new();
-    let mut displaced: Vec<(&'w PropWrite, usize)> = Vec::new();
+    let mut slots: HashMap<(Option<u32>, Option<&'w str>), usize> = HashMap::new();
+    let mut displaced: Vec<(ResolvedWrite<'w>, usize)> = Vec::new();
     for &write in writes {
         let valid = props_synth::check_value(target.family, write.write)
             .and_then(|_| write.record.map_or(Ok(()), |old| other_kind(target.index, write.write, old)));
         if let Err(reason) = valid {
-            result.refused.push((write.write, reason));
+            result.refused.push((write, reason));
             continue;
         }
-        match group.iter().position(|w| w.dedupe_key() == write.dedupe_key()) {
-            Some(slot) => displaced.push((std::mem::replace(&mut group[slot], write).write, slot)),
-            None => group.push(write),
+        match slots.entry(write.dedupe_key()) {
+            Entry::Occupied(slot) => {
+                let earlier = group[*slot.get()];
+                group[*slot.get()] = ResolvedWrite { inherited_unit: write.unit().or(earlier.unit()), ..write };
+                displaced.push((earlier, *slot.get()));
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(group.len());
+                group.push(write);
+            }
         }
     }
     write_group(target, &group, ids, history, &mut result);
+    if displaced.is_empty() {
+        return result;
+    }
+    let refused: HashMap<*const PropWrite, String> = result.refused.iter().map(|(w, reason)| (std::ptr::from_ref(w.write), reason.clone())).collect();
     for (write, slot) in displaced {
-        let winner = group[slot].write;
-        if let Some((_, reason)) = result.refused.iter().find(|(w, _)| std::ptr::eq(*w, winner)) {
-            let reason = reason.clone();
-            result.refused.push((write, reason));
+        if let Some(reason) = refused.get(&std::ptr::from_ref(group[slot].write)) {
+            result.refused.push((write, reason.clone()));
         }
     }
     result
@@ -237,7 +252,7 @@ fn write_group<'w>(
     let (index, schema, object_id) = (target.index, target.schema, target.object_id);
     let Some(first) = group.first().copied() else { return };
     let refuse_all = |result: &mut SetWrites<'w>, reason: &str| {
-        result.refused.extend(group.iter().map(|w| (w.write, reason.to_string())));
+        result.refused.extend(group.iter().map(|&w| (w, reason.to_string())));
     };
     let (container_type, member_attr) = container_names(first.write.kind);
     let set = first.set.and_then(|set| Some((set, set_members(index, schema, set, first.write.kind)?)));
@@ -347,7 +362,7 @@ fn clone_shared_set<'w>(
     );
     match written {
         Ok(outcome) => result.push_with_history(outcome, taken),
-        Err(reason) => result.refused.extend(group.iter().map(|w| (w.write, reason.clone()))),
+        Err(reason) => result.refused.extend(group.iter().map(|&w| (w, reason.clone()))),
     }
 }
 
@@ -363,17 +378,16 @@ fn write_unshared_set<'w>(
 ) {
     let (index, schema) = (target.index, target.schema);
     for resolved in group {
-        let write = resolved.write;
         let outcome = match resolved.record {
-            Some(member_id) if leaf_is_shared(index, schema, member_id, pset_id, |r| target.lost(r)) => {
+            Some(member_id) if leaf_is_shared(index, schema, member_id, pset_id, |r| target.removed(r)) => {
                 props_synth::leaf_copy_on_write(schema, &resolved.for_new_record(target), ids, pset_id, member_idx, member_id)
             }
-            Some(member_id) => in_place_edits(target, member_id, write).map(PropOutcome::InPlace),
+            Some(member_id) => in_place_edits(target, member_id, resolved).map(PropOutcome::InPlace),
             None => props_synth::fold_new_value(schema, &resolved.for_new_record(target), ids, pset_id, member_idx),
         };
         match outcome {
             Ok(outcome) => result.outcomes.push(outcome),
-            Err(reason) => result.refused.push((write, reason)),
+            Err(reason) => result.refused.push((*resolved, reason)),
         }
     }
 }

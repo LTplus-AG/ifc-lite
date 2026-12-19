@@ -11,7 +11,7 @@ use crate::step_text::quoted;
 use super::attribution::Histories;
 use super::index::FileIndex;
 use super::removal::RemovalReason;
-use super::types::{Disposition, DroppedRepresentation, ObjectRef, Patch, PropScope, PropWrite, Refusal};
+use super::types::{Disposition, DroppedRepresentation, ObjectRef, Patch, PropScope, PropWrite, PsetKind, Refusal};
 use super::{attrs, geometry, placement, props, props_target};
 
 pub(super) struct PatchOutput<'a, 'h> {
@@ -276,47 +276,43 @@ fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[&PropW
     let target = props_target::WriteTarget::read(index, schema, object_id).with_deletes(out.deleted);
     let mut landed = vec![true; writes.len()];
     let mut groups: Vec<Vec<props_target::ResolvedWrite<'_>>> = Vec::new();
+    // One set can be both the object's and its type's: an occurrence and a
+    // type-scoped write to it stay apart.
+    // Keyed by set, else by (name, is a property set), and by whether the
+    // write is occurrence-scoped.
+    let mut group_of: HashMap<(Option<u32>, Option<(&str, bool)>, bool), usize> = HashMap::new();
     for (i, &w) in writes.iter().enumerate() {
         let resolved = match props_target::resolve_write(&target, w) {
-            Ok(resolved) => resolved,
+            Ok(resolved) => props_target::ResolvedWrite { index: i, ..resolved },
             Err(reason) => {
                 landed[i] = false;
                 out.refusals.push(Refusal { object: ObjectRef::Id(object_id), reason: format!("{}.{}: {reason}", w.pset, w.prop) });
                 continue;
             }
         };
-        let same_set = |g: &&mut Vec<props_target::ResolvedWrite<'_>>| {
-            g.first().is_some_and(|f| match (f.set, resolved.set) {
-                // One set can be both the object's and its type's: an
-                // occurrence and a type-scoped write to it stay apart.
-                (Some(a), Some(b)) => a == b && f.write.scope == w.scope,
-                (None, None) => f.write.pset == w.pset && f.write.kind == w.kind && f.write.scope == w.scope,
-                _ => false,
-            })
-        };
-        match groups.iter_mut().find(same_set) {
-            Some(group) => group.push(resolved),
-            None => groups.push(vec![resolved]),
-        }
+        let key = (resolved.set, resolved.set.is_none().then_some((w.pset.as_str(), w.kind == PsetKind::Property)), occurrence(&w));
+        let g = *group_of.entry(key).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[g].push(resolved);
     }
     for group in &groups {
         for refused in apply_set_writes(&target, group, ids, out) {
-            if let Some(i) = writes.iter().position(|&w| std::ptr::eq(w, refused)) {
-                landed[i] = false;
-            }
+            landed[refused] = false;
         }
     }
     landed
 }
 
-/// The outcomes of resolving one set's writes, recorded on `out`; the
-/// writes refused.
+/// The outcomes of resolving one set's writes, recorded on `out`; where
+/// each write refused stands in the caller's list.
 fn apply_set_writes<'w>(
     target: &props_target::WriteTarget<'_>,
     group: &[props_target::ResolvedWrite<'w>],
     ids: &mut IdAllocator,
     out: &mut PatchOutput<'_, '_>,
-) -> Vec<&'w PropWrite> {
+) -> Vec<usize> {
     let (history, removed) = (&*out.history, &*out.removed);
     let result = props::resolve_set_writes(target, group, ids, &|ids: &mut IdAllocator| history.take(ids, removed));
     if let Some(settles) = result.history {
@@ -352,9 +348,10 @@ fn apply_set_writes<'w>(
         }
     }
     let mut refused = Vec::with_capacity(result.refused.len());
-    for (write, reason) in result.refused {
+    for (resolved, reason) in result.refused {
+        let write = resolved.write;
         out.refusals.push(Refusal { object: ObjectRef::Id(target.object_id), reason: format!("{}.{}: {reason}", write.pset, write.prop) });
-        refused.push(write);
+        refused.push(resolved.index);
     }
     refused
 }

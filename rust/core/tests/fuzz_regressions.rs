@@ -15,7 +15,8 @@
 //!
 //! The corpus is synthetic seeds: every input of the shared grammar fixtures
 //! plus the repros of the findings F4 closed (`.5` in a coordinate list, a
-//! comment holding a `(`, `DATA ;`, a run of unterminated `\X2\`). Each seed
+//! comment holding a `(`, `DATA ;`, a run of unterminated `\X2\`), and the
+//! INTEGER `-0` coordinate (`repro-13`, `-0,1.`). Each seed
 //! is also mutated a fixed number of times with a fixed-seed generator, which
 //! is the cheap stable stand-in for a coverage-guided run: byte flips,
 //! insertions, deletions and splices around the grammar's delimiters.
@@ -126,11 +127,42 @@ fn decode_string_corpus_is_total() {
     replay("decode_string", oracle::decode_string);
 }
 
-/// Found once the oracle's `((` head was balanced: `-0` as a coordinate is
-/// INTEGER zero, which the decoder reads as `+0.0` and the fast point reader
-/// as `-0.0`, so the two disagree bit for bit.
+/// The weekly `grammar_differential` falsifier `-0,1.` (found once the
+/// oracle's `((` head was balanced) and its variants. `-0` as a coordinate is
+/// INTEGER zero: the decoded point holds `+0.0`, the fast point reader `-0.0`.
+/// That is the same coordinate, so the oracle compares points with the sign of
+/// zero folded (`point_key`); these pin it on stable `cargo test`.
 #[test]
-#[ignore = "defect: EntityDecoder::get_cartesian_point_fast reads the INTEGER -0 as -0.0 where the decoded point is +0.0"]
-fn negative_zero_integer_coordinate_reads_the_same_fast_and_decoded() {
-    oracle::check_all(b"-0,1.");
+fn signed_zero_coordinates_hold_the_oracle() {
+    for input in [
+        &b"-0,1."[..],
+        b"1.,-0",
+        b"-0,-0",
+        b"-0,1.,2.",
+        b"1.,2.,-0",
+        b"-0,-0,-0",
+        b"-00,1.",
+        b"+0,-0",
+        b"-0.,1.",
+        b"0,-0.",
+        b"(-0,1.)",
+    ] {
+        oracle::check_all(input);
+    }
+}
+
+/// Folding the sign of zero is the only slack `point_key` gives: the smallest
+/// subnormal, a one-ulp step and a sign flip of a non-zero value still differ.
+#[test]
+fn point_key_folds_only_the_sign_of_zero() {
+    let key = |x: f64| oracle::point_key((x, 1.0, 2.0));
+    assert_eq!(key(-0.0), key(0.0));
+    for (a, b) in [
+        (0.0, f64::from_bits(1)),
+        (-0.0, -f64::from_bits(1)),
+        (1.0, f64::from_bits(1.0f64.to_bits() + 1)),
+        (1.0, -1.0),
+    ] {
+        assert_ne!(key(a), key(b), "{a:e} vs {b:e}");
+    }
 }

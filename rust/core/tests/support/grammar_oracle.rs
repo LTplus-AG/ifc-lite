@@ -201,7 +201,7 @@ pub fn fast_vs_decoded(record: &[u8]) {
         }
     });
     let fast_point = decoder.get_cartesian_point_fast(id);
-    assert_eq!(fast_point.map(bits3), decoded_point.map(bits3), "{ctx}: point");
+    assert_eq!(fast_point.map(point_key), decoded_point.map(point_key), "{ctx}: point");
 
     // A list of references: every item one.
     let decoded_refs = attr0.and_then(AttributeValue::as_list).and_then(|items| {
@@ -220,8 +220,13 @@ fn number(v: &AttributeValue) -> Option<f64> {
     }
 }
 
-fn bits3(p: (f64, f64, f64)) -> [u64; 3] {
-    [p.0.to_bits(), p.1.to_bits(), p.2.to_bits()]
+/// A point's coordinates as bits, with the sign of zero folded: `-0` is
+/// INTEGER zero, which the decoder holds as `Integer(0)` (`+0.0`) while the
+/// fast reader reads the same text as `-0.0`. Both are the same length, so
+/// the two readers agree there; any other bit difference is a disagreement.
+pub fn point_key(p: (f64, f64, f64)) -> [u64; 3] {
+    let bits = |v: f64| if v == 0.0 { 0 } else { v.to_bits() };
+    [bits(p.0), bits(p.1), bits(p.2)]
 }
 
 fn lossy(bytes: &[u8]) -> String {

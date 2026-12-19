@@ -39,6 +39,52 @@ pub(crate) fn triple(text: &str, context: &str) -> Result<[f64; 3]> {
     Ok([values[0], values[1], values[2]])
 }
 
+pub(crate) struct PlanCoordinate {
+    pub(crate) northing: f64,
+    pub(crate) easting: f64,
+    pub(crate) elevation: Option<f64>,
+}
+
+pub(crate) fn finite(value: &str, context: &str) -> Result<f64> {
+    let parsed = value.parse::<f64>().map_err(|_| {
+        error(
+            Code::InvalidSemantic,
+            format!("{context} has invalid numeric value"),
+        )
+    })?;
+    if parsed.is_finite() {
+        Ok(parsed)
+    } else {
+        Err(error(
+            Code::InvalidSemantic,
+            format!("{context} requires a finite numeric value"),
+        ))
+    }
+}
+
+pub(crate) fn plan_coordinate(text: &str) -> Result<PlanCoordinate> {
+    let values: Vec<f64> = text
+        .split_ascii_whitespace()
+        .map(|value| finite(value, "coordinate"))
+        .collect::<Result<_>>()?;
+    match values.as_slice() {
+        [northing, easting] => Ok(PlanCoordinate {
+            northing: *northing,
+            easting: *easting,
+            elevation: None,
+        }),
+        [northing, easting, elevation] => Ok(PlanCoordinate {
+            northing: *northing,
+            easting: *easting,
+            elevation: Some(*elevation),
+        }),
+        _ => Err(error(
+            Code::InvalidSemantic,
+            "coordinate requires northing easting [elevation]",
+        )),
+    }
+}
+
 pub(crate) fn references(text: &str) -> Result<[String; 3]> {
     let values: Vec<String> = text
         .split_ascii_whitespace()

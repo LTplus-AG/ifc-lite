@@ -7,6 +7,7 @@
 //! surface-style rendering semantics — the coordinate/colour analogue of the
 //! single default-colour table (#913).
 
+use super::SpecularMaterial;
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 const _: () = assert!(
@@ -136,22 +137,6 @@ pub fn extract_surface_style_colors(
 // here too would be a second, independently-tunable copy of the same guard
 // (and did briefly disagree with it, review of #5582).
 // ---------------------------------------------------------------------------
-
-/// Metallic/roughness evidence read from one `IfcSurfaceStyleRendering`.
-/// Either field is `None` when the file carries no evidence for it; the
-/// renderer's `packMeshMaterial` then falls back to its own default
-/// (`DEFAULT_MATERIAL_METALLIC` / `DEFAULT_MATERIAL_ROUGHNESS`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct SpecularMaterial {
-    pub metallic: Option<f32>,
-    pub roughness: Option<f32>,
-}
-
-impl SpecularMaterial {
-    pub(super) fn has_finish(&self) -> bool {
-        self.metallic.is_some() || self.roughness.is_some()
-    }
-}
 
 /// `ReflectanceMethod` values the IFC spec models as a conductor: a metal or
 /// mirror surface reflects via a coloured Fresnel term with no diffuse

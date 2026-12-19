@@ -21,10 +21,12 @@
  * (`property-definition-refs.parity.test.ts`).
  *
  * Semantics, identical to Rust:
- *  - A typed value `NAME(a, b)` is the list `[NAME, a, b]`. It is unwrapped to
- *    its set only when NAME is exactly `IFCPROPERTYSETDEFINITIONSET`
- *    (case-insensitive) and it has ONE argument that is itself a list. Every
- *    other shape keeps its direct arguments as the members.
+ *  - A typed value `NAME(a, b)` names references only when NAME is exactly
+ *    `IFCPROPERTYSETDEFINITIONSET` (case-insensitive). With ONE argument that
+ *    is itself a list it is unwrapped to that set; otherwise its direct
+ *    arguments are the members (`IFCPROPERTYSETDEFINITIONSET(#20)`). Any
+ *    other typed value names none, whether it wraps a set (`IFCOTHERSET((#20))`)
+ *    or one reference (`IFCLABEL(#20)`, #14169).
  *  - Members that are not entity references are skipped; nothing is read out
  *    of a nested list, a typed value or a string literal.
  *  - No references at all, or a record that does not tokenize (unbalanced
@@ -44,6 +46,8 @@ import type { EntityRef } from './types.js';
 const MAX_NESTING_DEPTH = 256;
 
 const KEYWORD = 'IFCPROPERTYSETDEFINITIONSET';
+/** A decoded typed value's name, as `EntityExtractor`'s typed-value pattern reads it. */
+const TYPE_NAME = /^[A-Z][A-Z0-9_]*$/i;
 /** A member that is not an entity reference: a string, number, enum, `*`. */
 const OTHER = -1;
 /** An empty `$` member: no reference, and no decoder reads one as a reference. */
@@ -181,8 +185,9 @@ export function readPropertyDefinitionValue(
     } else if (Array.isArray(value)) {
         members = value;
     } else {
+        // Only the definition set is unwrapped; any other typed value names no reference (#14169).
         const only = value.args.length === 1 ? itemsOf(value.args[0]) : null;
-        members = value.definitionSet && only ? only : value.args;
+        members = !value.definitionSet ? [] : only ?? value.args;
     }
     const ids: number[] = [];
     // A typed value other than a definition set (`IFCLABEL(#24,#25)`) is no reference list:
@@ -203,9 +208,11 @@ function numericRef(value: unknown): number | null {
 /**
  * The same read over an already DECODED attribute value, for the readers that
  * hold `entity.attributes[5]` rather than record bytes. A decoded typed value
- * is `[NAME, ...args]` (`EntityExtractor` mirrors the Rust tokenizer), so the
- * rule is the byte reader's: unwrap `[IFCPROPERTYSETDEFINITIONSET, [set]]`,
- * otherwise keep the direct members; skip anything that is not a reference.
+ * is `[NAME, value]` (`EntityExtractor` mirrors the Rust tokenizer), so the
+ * rule is the byte reader's: unwrap `[IFCPROPERTYSETDEFINITIONSET, [set]]` to
+ * the set and `[IFCPROPERTYSETDEFINITIONSET, ref]` to the reference, read no
+ * reference from any other typed value (#14169), and otherwise keep the
+ * direct members; skip anything that is not a reference.
  *
  * `readRef` says what a reference looks like in the caller's values: the
  * default accepts the parsed numeric ids; a caller whose records also carry
@@ -215,7 +222,10 @@ function numericRef(value: unknown): number | null {
  * `readRef` cannot tell `#1500` from a stray `1500` (`(#20,1.5E3,#22)` reads
  * as `[20,1500,22]`; the byte reader and Rust give `[20,22]`). A caller whose
  * values may hold such scalars passes a `readRef` that also checks the number
- * names an entity, as `current-type-quantities.ts` does.
+ * names an entity, as `current-type-quantities.ts` does. Likewise a decoded
+ * two-item list whose first item is a string spelled like a type name
+ * (`('IFCX',#20)`) cannot be told from the typed value `IFCX(#20)`, and reads
+ * as that typed value.
  */
 export function propertyDefinitionRefsOfValue(
     value: unknown,
@@ -224,11 +234,12 @@ export function propertyDefinitionRefsOfValue(
     const single = readRef(value);
     if (single !== null) return [single];
     if (!Array.isArray(value)) return [];
-    const wrapped = value.length === 2
-        && typeof value[0] === 'string'
-        && value[0].toUpperCase() === KEYWORD
-        && Array.isArray(value[1]);
-    const members: unknown[] = wrapped ? value[1] : value;
+    let members: unknown[] = value;
+    if (value.length === 2 && typeof value[0] === 'string' && TYPE_NAME.test(value[0])) {
+        // A typed value: only the definition set names references (#14169).
+        if (value[0].toUpperCase() !== KEYWORD) return [];
+        members = Array.isArray(value[1]) ? value[1] : [value[1]];
+    }
     const ids: number[] = [];
     for (const member of members) {
         const id = readRef(member);

@@ -32,7 +32,7 @@ const DISCOVERABLE_DATASETS = WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset 
   dataset.rights.display === 'allow' && dataset.health !== 'unavailable' && dataset.status !== 'retired' &&
   dataset.coverage.confidence !== 'no-data' && dataset.layers.some(layer => layer === 'terrain' || layer === 'buildings'));
 
-const CITY_COVERAGE = CITY_STARTS.flatMap(({ name, lat, lon, epsg, providers }) => {
+export const CITY_COVERAGE = CITY_STARTS.flatMap(({ name, lat, lon, epsg, providers }) => {
   const datasets = DISCOVERABLE_DATASETS.filter(dataset =>
     providers.includes(dataset.providerId) &&
     dataset.coverage.bounds.some(([west, south, east, north]) =>

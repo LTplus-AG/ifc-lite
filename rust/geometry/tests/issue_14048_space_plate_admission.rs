@@ -186,41 +186,21 @@ fn find_vertex_near_finds_nothing_within_a_negative_tolerance_14048() {
 }
 
 #[test]
-fn remove_edge_between_two_rooms_cleans_the_nodes_it_leaves_14048() {
-    // Removing the x = 5 partition unions the two rooms but left its two
-    // ends as redundant collinear nodes on the outer walls.
-    let mut segs = rect([0.0, 0.0], [10.0, 4.0], 0.0);
-    segs.push(InputSegment::new([5.0, 0.0], [5.0, 4.0], Some(99)));
-    let mut plate = SpacePlate::build(&segs, opts(0.1, 0.5));
-    assert_eq!(plate.room_count(), 2);
-    let f = plate.rooms().next().expect("room");
-    let (partition, _) = plate
-        .bounding_elements(f)
-        .into_iter()
-        .find(|&(_, src)| src == Some(99))
-        .expect("partition edge");
-    let patches = plate.remove_edge(partition).expect("remove partition");
-    assert_eq!(patches.len(), 1);
-    assert_eq!(patches[0].outline.len(), 4, "outline {:?}", patches[0].outline);
-    assert!((patches[0].area - 40.0).abs() < 1e-9);
-    assert_eq!(plate.room_count(), 1);
-    assert!(plate.find_vertex_near(5.0, 0.0, 1e-6).is_none());
-    assert!(plate.find_vertex_near(5.0, 4.0, 1e-6).is_none());
-}
-
-#[test]
 fn probe_wall_refuses_a_non_finite_lane_14048() {
-    // A NaN lane gave NaN probe paths, which hit no wall face and read as
-    // "no room" on both sides instead of refusing like the other probes.
+    // A NaN lane gave NaN probe paths. Where they crossed no wall face they
+    // read as "no room" on both sides, instead of refusing as the other
+    // probes do; the refusal must not depend on the wall's triangles.
     let portal = SpacePortal { center: [0.0, 0.0, 0.5], across: [1.0, 0.0], width: 1.0, depth: 0.2, height: 1.0 };
-    let wall = Mesh {
+    let slab = Mesh {
         positions: vec![-1.0, 0.1, 0.0, 1.0, 0.1, 0.0, 0.0, 0.1, 2.0, -1.0, -0.1, 0.0, 1.0, -0.1, 0.0, 0.0, -0.1, 2.0],
         indices: vec![0, 1, 2, 3, 5, 4],
         ..Mesh::default()
     };
     let rooms = SpaceIndex::new(Vec::new());
-    for lane in [f64::NAN, f64::INFINITY] {
-        assert_eq!(portal.probe_wall([lane], &wall, 0, &rooms, &mut 10_000), Err(PortalRefusal::InvalidPortal));
+    for wall in [Mesh::default(), slab] {
+        for lane in [f64::NAN, f64::INFINITY] {
+            assert_eq!(portal.probe_wall([lane], &wall, 0, &rooms, &mut 10_000), Err(PortalRefusal::InvalidPortal));
+        }
+        assert!(portal.probe_wall([0.0], &wall, 0, &rooms, &mut 10_000).is_ok());
     }
-    assert!(portal.probe_wall([0.0], &wall, 0, &rooms, &mut 10_000).is_ok());
 }

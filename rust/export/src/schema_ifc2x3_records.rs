@@ -9,8 +9,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ifc_lite_core::parser::{skip_step_comment, skip_step_trivia};
-use ifc_lite_core::step_encoding::step_string_literal_end;
+use ifc_lite_core::parser::header::close_paren;
+use ifc_lite_core::parser::skip_step_trivia;
 
 use crate::step_log::format_step_real;
 use crate::step_record_frame::{record_frame, record_head};
@@ -103,9 +103,14 @@ pub(crate) fn num(token: &str) -> Option<f64> {
 }
 
 /// A list slot's items, STEP whitespace and comments around the list allowed
-/// (#14048), as the TypeScript `list` (`unwrapStepListSlot`) reads it.
+/// (#14048), as the TypeScript `list` (`unwrapStepListSlot`,
+/// `splitStepListBody`) reads it: a body of trivia alone is an empty list.
 pub(crate) fn list(token: Option<&str>) -> Option<Vec<&str>> {
-    slots_of(list_body(token?)?)
+    let body = list_body(token?)?;
+    if skip_step_trivia(body.as_bytes(), 0)? == body.len() {
+        return Some(Vec::new());
+    }
+    slots_of(body)
 }
 
 /// The text between a list slot's outer parentheses, or `None` when the slot
@@ -116,20 +121,8 @@ fn list_body(token: &str) -> Option<&str> {
     if b.get(open) != Some(&b'(') {
         return None;
     }
-    let (mut depth, mut i) = (0usize, open);
-    while i < b.len() {
-        match b[i] {
-            b'\'' => i = step_string_literal_end(b, i)?,
-            b'/' if b.get(i + 1) == Some(&b'*') => i = skip_step_comment(b, i)?,
-            b'(' => (depth, i) = (depth + 1, i + 1),
-            b')' if depth == 1 => {
-                return (skip_step_trivia(b, i + 1)? == b.len()).then(|| &token[open + 1..i]);
-            }
-            b')' => (depth, i) = (depth - 1, i + 1),
-            _ => i += 1,
-        }
-    }
-    None
+    let close = close_paren(b, open)?;
+    (skip_step_trivia(b, close + 1)? == b.len()).then(|| &token[open + 1..close])
 }
 
 pub(crate) fn numbers(token: Option<&str>, min: usize, max: usize) -> Option<Vec<f64>> {

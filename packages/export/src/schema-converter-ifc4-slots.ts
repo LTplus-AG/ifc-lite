@@ -4,6 +4,7 @@
 
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 import { IFC4_REQUIRED_SLOTS, IFC4X3_REQUIRED_SLOTS, type Ifc4RequiredSlot, type Ifc4RequiredSlotRow } from './generated/ifc4-required-slots.js';
 
 /** A target whose required slots are counted. */
@@ -14,8 +15,15 @@ const byType = (rows: readonly Ifc4RequiredSlotRow[]): ReadonlyMap<string, { ari
 /** The generated rows keyed by UPPERCASE entity type, built once per target. */
 const BY_TARGET: Record<RequiredSlotTarget, ReturnType<typeof byType>> = { IFC4: byType(IFC4_REQUIRED_SLOTS), IFC4X3: byType(IFC4X3_REQUIRED_SLOTS) };
 
-/** `$`, possibly wrapped in whitespace and STEP block comments. */
-const NULL_TOKEN = /^(?:\s|\/\*[\s\S]*?\*\/)*\$(?:\s|\/\*[\s\S]*?\*\/)*$/;
+/**
+ * `$`, possibly wrapped in STEP whitespace and block comments, read by the
+ * shared trivia reader in one linear pass: a literal is never taken for a
+ * comment, as Rust `is_null_token` (`slot_unset`) reads it (#14048).
+ */
+function isNullToken(slot: string): boolean {
+  const start = skipStepTrivia(slot, 0);
+  return start >= 0 && slot[start] === '$' && skipStepTrivia(slot, start + 1) === slot.length;
+}
 
 /**
  * Counts slots IFC4 requires a value in that a downgrade from IFC4X3 or IFC5
@@ -69,7 +77,7 @@ export class Ifc4SlotCheck {
     if (row === undefined) return line;
     const values = splitTopLevelStepArguments(frameArgs(line, frame));
     if (values === null || values.length !== row.arity) return line;
-    this.requiredUnfilled[target] += row.slots.filter(([index]) => NULL_TOKEN.test(values[index])).length;
+    this.requiredUnfilled[target] += row.slots.filter(([index]) => isNullToken(values[index])).length;
     return line;
   }
 }

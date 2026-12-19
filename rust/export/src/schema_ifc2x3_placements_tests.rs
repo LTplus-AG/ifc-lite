@@ -39,6 +39,12 @@ fn references_lists_and_numbers_read_comments_as_trivia_14048() {
     assert_eq!(list(Some("('a)',#3)")), Some(vec!["'a)'", "#3"]));
     assert_eq!(list(Some("(#1)(#2)")), None);
     assert_eq!(list(Some("(#1 /* unclosed")), None);
+    // As the TypeScript twin: a comment parts `#` from its digits (core's
+    // `parse_ref`), and a list holding only trivia is an empty list.
+    assert_eq!(ref_id(Some("#/*x*/50")), None);
+    assert_eq!(ref_id(Some("/*a*/ # 50 /*b*/")), Some(50));
+    assert_eq!(list(Some("(/*a*/)")), Some(vec![]));
+    assert_eq!(list(Some("( )")), Some(vec![]));
     assert_eq!(crate::schema_ifc2x3_records::numbers(Some("/*p*/(1.,/*y*/2.)"), 2, 3), Some(vec![1.0, 2.0]));
 }
 

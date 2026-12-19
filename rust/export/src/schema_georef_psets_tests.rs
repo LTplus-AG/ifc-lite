@@ -343,10 +343,13 @@ fn a_conversion_based_map_unit_with_an_escaped_name_is_read_back_at_its_scale_12
 /// #14048: a comment in the ConversionFactor's value is trivia, as the readers take it.
 #[test]
 fn a_commented_conversion_factor_is_read_as_the_readers_read_it_14048() {
-    let source = with_unit("FOOT", "0.3048").replace("IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048)", "IFCMEASUREWITHUNIT(/* ft */IFCLENGTHMEASURE(/* m */0.3048)");
-    let (out, _) = down(&model("IFC4", &source)).unwrap();
-    assert!(property(&out, "MapUnit").is_some_and(|l| l.contains("IFCLABEL('FOOT')")), "{out}");
-    assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048));
+    // On one line, and across LF and CRLF, as the TypeScript twin reads it.
+    for eol in ["", "\n", "\r\n"] {
+        let source = with_unit("FOOT", "0.3048").replace("IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048)", &format!("IFCMEASUREWITHUNIT(/* ft */IFCLENGTHMEASURE(/* m */{eol}0.3048)"));
+        let (out, _) = down(&model("IFC4", &source)).unwrap();
+        assert!(property(&out, "MapUnit").is_some_and(|l| l.contains("IFCLABEL('FOOT')")), "{eol:?}: {out}");
+        assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048), "{eol:?}");
+    }
 }
 
 #[test]

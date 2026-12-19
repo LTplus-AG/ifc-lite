@@ -111,25 +111,10 @@ impl Ifc4SlotCheck {
     }
 }
 
-/// `$`, possibly wrapped in whitespace and STEP `/* … */` comments.
+/// `$`, possibly wrapped in STEP whitespace and `/* … */` comments, read by
+/// the shared trivia reader as the TypeScript twin reads it (#14048).
 fn is_null_token(slot: &str) -> bool {
-    let mut rest = slot.trim_start();
-    let mut seen_dollar = false;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("/*") {
-            let Some(end) = after.find("*/") else { return false };
-            rest = after[end + 2..].trim_start();
-        } else if let Some(after) = rest.strip_prefix('$') {
-            if seen_dollar {
-                return false;
-            }
-            seen_dollar = true;
-            rest = after.trim_start();
-        } else {
-            return false;
-        }
-    }
-    seen_dollar
+    crate::schema_structural_links::slot_unset(slot)
 }
 
 /// `(total attribute count, required slots)` for an UPPERCASE entity type in
@@ -207,6 +192,19 @@ mod tests {
         check.count("#12/* ( = */=IFCPROJECTEDCRS($,$,$,$,$,$,$);", super::SlotTarget::Ifc4);
         check.count("#13 /* = */ = IFCPROJECTEDCRS(/* n */ $ ,$,$,$,$,$,$) /* ) */;", super::SlotTarget::Ifc4);
         assert_eq!(check.required_slots_unfilled(), 2);
+    }
+
+    /// #14048: a literal between comments is a value, and many adjacent
+    /// comments read in one pass, as the TypeScript twin now reads them.
+    #[test]
+    fn a_literal_between_comments_is_a_value_14048() {
+        let mut check = super::Ifc4SlotCheck::default();
+        check.count("#12/* ( = */=IFCPROJECTEDCRS(/**/'*/$/*'/**/,$,$,$,$,$,$);", super::SlotTarget::Ifc4);
+        assert_eq!(check.required_slots_unfilled(), 0);
+        let comments = "/**/".repeat(400);
+        check.count(&format!("#13=IFCPROJECTEDCRS({comments}$,$,$,$,$,$,$);"), super::SlotTarget::Ifc4);
+        assert_eq!(check.required_slots_unfilled(), 1);
+        assert!(!is_null_token("/**/'*/$/*'/**/"));
     }
 
     #[test]

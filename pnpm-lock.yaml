@@ -483,6 +483,9 @@ importers:
       '@ifc-lite/wasm-lifecycle':
         specifier: workspace:^
         version: link:../../packages/wasm-lifecycle
+      '@lezer/highlight':
+        specifier: ^1.2.5
+        version: 1.2.5
       '@meimu/mutracer':
         specifier: 0.4.0
         version: 0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)
@@ -9865,11 +9868,11 @@ snapshots:
 
   '@lezer/highlight@1.2.5':
     dependencies:
-      '@lezer/common': 1.5.3
+      '@lezer/common': 1.5.7
 
   '@lezer/javascript@1.5.4':
     dependencies:
-      '@lezer/common': 1.5.2
+      '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.11
 
@@ -9881,7 +9884,7 @@ snapshots:
 
   '@lezer/lr@1.4.11':
     dependencies:
-      '@lezer/common': 1.5.3
+      '@lezer/common': 1.5.7
 
   '@lit-labs/ssr-dom-shim@1.6.0': {}
 

@@ -96,6 +96,7 @@
     "@ifc-lite/tiles3d": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
     "@ifc-lite/wasm-lifecycle": "workspace:^",
+    "@lezer/highlight": "^1.2.5",
     "@meimu/mutracer": "0.4.0",
     "@photostructure/tz-lookup": "11.8.0",
     "@playcanvas/splat-transform": "3.12.0",

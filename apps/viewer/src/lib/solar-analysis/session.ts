@@ -159,7 +159,7 @@ export async function prepare(options: StudyOptions, selected: number[], models:
             send(keys);
           } });
         } else if ('progress' in data) patch({ progress: data.progress });
-        else resolve(data.results);
+        else if ('results' in data) resolve(data.results);
       },
     });
     if (!valid()) return;

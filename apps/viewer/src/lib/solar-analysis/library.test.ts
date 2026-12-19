@@ -9,6 +9,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { initSync } from '@ifc-lite/wasm/solar';
 import { IDBFactory } from 'fake-indexeddb';
 import { useViewerStore } from '@/store';
+import { installSolarWorker } from '@/test/solar-worker-fixture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { deleteStudy, listStudies, loadStudy, modelFingerprint, rebindStudy, saveStudy } from './library';
 import { normaliseOsm } from './surroundings';
@@ -16,14 +17,17 @@ import type { Study } from './types';
 
 initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
 const initial = useViewerStore.getInitialState();
+let restoreWorker: () => void;
 const originalIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
 
 beforeEach(() => {
+  restoreWorker = installSolarWorker();
   useViewerStore.setState(fixtureModels(roof('roof-original')));
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
 });
 
 afterEach(() => {
+  restoreWorker();
   if (originalIndexedDB) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDB);
   else Reflect.deleteProperty(globalThis, 'indexedDB');
   useViewerStore.setState(initial, true);
@@ -153,6 +157,7 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
       relation([['outer', [[0, 0], [0, 1], [1, 1]]], ['outer', [[0, 0], [1, 0], [1, 1]]]]).replace('"ref":2', '"ref":1'),
     ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
     coverage => { coverage.snapshot.latitude = 46; },
+    coverage => { coverage.snapshot.longitude = 9; },
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },
     coverage => { coverage.snapshot.terrain.far.heights.pop(); },
@@ -170,10 +175,11 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
     mutate(copy);
     await assert.rejects(saveStudy({ ...draft, context: copy }), /Invalid solar study/);
   }
-  // #14190 Opening asks the solver too, and passes on its reason.
+  // #14190 Saving and opening ask the solver, and pass on its reason.
   const unbuildable = structuredClone(draft);
   unbuildable.name = 'Unbuildable';
   unbuildable.context!.snapshot.osm = courtyard([[3, 3], [3, 4], [4, 4], [3, 3]]);
+  await assert.rejects(saveStudy(unbuildable), /Invalid solar study surroundings: \S/);
   await store(unbuildable);
   await assert.rejects(loadStudy(unbuildable.name), /Invalid saved solar study surroundings: \S/);
   // `out body; >; out skel qt;` repeats a tagged member way without its tags, so it is stored inline.
@@ -385,4 +391,28 @@ test('#14186 rejects studies with no roof faces while allowing empty active on n
 
   await store(empty);
   await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
+});
+
+test('#14190 a study worker that cannot start fails the save and stores nothing', async () => {
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    onerror: ((event: { message: string }) => void) | null = null;
+    postMessage() { queueMicrotask(() => this.onerror?.({ message: 'worker crashed' })); }
+    terminate() { /* nothing to stop */ }
+  } });
+  const draft = study();
+  await saveStudy(draft); // without surroundings there is nothing to ask
+  draft.name = 'With surroundings';
+  draft.context = {
+    snapshot: {
+      latitude: 47, longitude: 8, acquired: draft.created, osm: '{"elements":[]}', hash: 'f'.repeat(64),
+      settings: { radius: 100, terrainRadius: 5000, horizonRadius: 80_000, origin: [1, 2, 3], excluded: [], overrides: {} },
+      terrain: {
+        near: { size: 3, step: 10, heights: Array<number>(9).fill(0) },
+        far: { size: 3, step: 100, heights: Array<number>(9).fill(-1) }, elevation: 420, attribution: 'Terrain credits',
+      },
+    },
+    count: 0, estimated: 0, duplicates: 0, observerHeight: 10, horizon: Array<number>(720).fill(0),
+  };
+  await assert.rejects(saveStudy(draft), /worker crashed/);
+  assert.deepEqual(await listStudies(), ['Annual']);
 });

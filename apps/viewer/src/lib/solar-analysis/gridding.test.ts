@@ -71,12 +71,13 @@ it('joins a split edge at a roof T-junction (#13854)', () => {
 });
 
 it('excludes projected receiver triangles from grazing shadows and retains nearby blockers (#13854)', () => {
-  const a = [0, 4, 0], b = [0, 4, 1], c = [1, 4, 1], d = [1, 4.00015, 0];
+  const a = [0, 4, 0], b = [0, 4, 1], c = [1, 4, 1], d = [1, 4.000003, 0];
   const receiver = source([...a, ...b, ...c, ...a, ...c, ...d]);
   const [face, ...rest] = gridFaces([receiver], 0.5);
   assert.deepEqual(rest, []);
   const origin = cellOrigin(face, 0.75, 0.75);
-  const direction = [0, 0.001, -1] satisfies [number, number, number];
+  // Descends from 10 µm above the plane, so the ray meets the neighbouring receiver triangle.
+  const direction = [0, -0.0001, -1] satisfies [number, number, number];
   const blocker = { ...source([...a, ...c, ...d], false), id: 2 };
   assert.equal(new TriangleBvh([receiver]).blocked(origin, direction, face), false);
   assert.equal(new TriangleBvh([receiver, blocker]).blocked(origin, direction, face), true);
@@ -142,4 +143,30 @@ it('#13854 welds uneven seams and Float32 T-junctions in either order', () => {
   for (const [a, b] of [junction, [quad(0, 0), right]]) {
     for (const pair of [[a,b], [b,a]]) assert.equal(gridFaces([source(pair.flat())], 1).length, 1);
   }
+});
+
+it('#14190 splits triangles that leave the plane by more than the solver allows', () => {
+  const a = [0, 4, 0], b = [0, 4, 1], c = [1, 4, 1], d = [1, 4.00015, 0];
+  assert.equal(gridFaces([source([...a, ...b, ...c, ...a, ...c, ...d])], 0.5).length, 2);
+});
+
+it('#14190 samples beside an opening at the centre of a nearly full cell', () => {
+  const r = 2 ** -19, lo = 0.5 - r, hi = 0.5 + r;
+  const rectangle = (x0: number, y0: number, x1: number, y1: number) => [x0, y0, x1, y0, x1, y1, x0, y0, x1, y1, x0, y1];
+  const [whole] = gridFaces([source(quad(0, 0))], 1);
+  assert.deepEqual([...cellPoints(whole, 1)], [0.5, 0.5]);
+  const [x, y] = cellPoints({ ...whole, areas: [1 - 4 * r * r], triangles: [
+    ...rectangle(0, 0, 1, lo), ...rectangle(0, hi, 1, 1), ...rectangle(0, lo, lo, hi), ...rectangle(hi, lo, 1, hi),
+  ] }, 1);
+  assert.ok(x < lo || x > hi || y < lo || y > hi, `(${x}, ${y}) is in the opening`);
+});
+
+it('#14190 every cell with an area has a sample point, however thin the sliver', () => {
+  const [face] = gridFaces([source([0, 4, 0, 0.40000004651428755, 4, 0.40000002599551865, 0.4480741667342386, 4, 4.6715445023437496e-7,
+    0.40000001813190844, 4, 0.39999999204435144, 0.5358660793304444, 4, 0.5, 0.4947629308700562, 4, 0.29999977100992514])], 0.1);
+  assert.ok(face.areas.some(area => area > 0 && area < 1e-30), 'the fixture holds a sliver');
+  const points = cellPoints(face, 0.1);
+  face.areas.forEach((area, i) => {
+    if (area > 0) assert.ok(Number.isFinite(points[i * 2]) && Number.isFinite(points[i * 2 + 1]), `cell ${i}`);
+  });
 });

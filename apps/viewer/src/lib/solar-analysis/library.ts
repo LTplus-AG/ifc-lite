@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
-import { compute, ready } from './engine';
+import { oneShotWorkerRun } from '../workers/one-shot-worker';
+import type { Job, Update } from './run';
 import { modelFingerprint, parseBinding, rebindStudy } from './study-binding';
 import { validStudy, validStudyName } from './study-schema';
 import type { Study } from './types';
@@ -58,19 +59,24 @@ function validStoredStudy(study: unknown): study is Study {
 }
 
 /**
- * Ask the solver itself whether it can build these surroundings again, with the worker's input but
+ * Ask the solver itself whether it can build these surroundings again, with the study's input but
  * without the model's roofs, which a saved study does not hold. Returns its reason if it cannot.
+ * A large extract takes about half a second, so this runs in the study worker.
  */
 async function unsolvable({ context, options }: Study): Promise<string | null> {
   if (!context) return null;
   const { osm, terrain, settings, latitude, longitude } = context.snapshot;
-  await ready();
-  try {
-    compute<null>('surroundings', { ...options.site, ...settings, latitude, longitude, osm: JSON.parse(osm), ground: terrain.near });
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+  return oneShotWorkerRun<Worker, Update, string | null>({
+    createWorker: () => new Worker(new URL('../../workers/solar.worker.ts', import.meta.url), { type: 'module' }),
+    createStartError: error => error, createCrashError: event => new Error(event.message),
+    post: worker => worker.postMessage({
+      check: { site: options.site, settings, latitude, longitude, osm, ground: terrain.near },
+    } satisfies Job),
+    onMessage(data, { resolve, reject }) {
+      if ('refused' in data) resolve(data.refused);
+      else if ('error' in data) reject(new Error(data.error));
+    },
+  });
 }
 
 export async function saveStudy(study: Study): Promise<void> {

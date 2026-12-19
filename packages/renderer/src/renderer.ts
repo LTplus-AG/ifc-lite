@@ -85,7 +85,8 @@ import type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from 
 import { PickingManager } from './picking-manager.js';
 import { RaycastEngine } from './raycast-engine.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
-import { RenderDegradationMonitor, type RenderDegradationInfo } from './render-degradation.js';
+import type { RenderDegradationInfo } from './render-degradation.js';
+import { RendererFrameFailures } from './renderer-frame-failures.js';
 import { PostPassChain } from './post-pass-chain.js';
 import { buildSelectionOutlineFrame, hoverSources } from './selection-outline-frame.js';
 import { HoverMeshCache } from './hover-mesh-cache.js';
@@ -352,53 +353,9 @@ export class Renderer {
     private pickingManager: PickingManager;
     private raycastEngine: RaycastEngine;
 
-    // Error rate limiting (log at most once per second). -Infinity, not 0:
-    // performance.now() is below 1000 during the first second of page life, so
-    // a 0 start would silently suppress the FIRST render/device-loss error —
-    // exactly the evidence worth keeping.
-    private lastRenderErrorTime: number = -Infinity;
-    private readonly RENDER_ERROR_THROTTLE_MS = 1000;
-    /**
-     * Consecutive frames that threw a non-device error and were degraded.
-     * Reset by any frame that completes. Gates the self-retry in `render()`'s
-     * catch — see there for why it is a retry budget and not a latch — and,
-     * since #2417, the persistent-degradation report as well. Both readings
-     * depend on the reset: this is the length of the CURRENT unbroken run of
-     * failures, never a session total (`_renderErrorCount` is that, and using
-     * it for either purpose would count failures the viewport recovered from).
-     */
-    private consecutiveDegradedFrames = 0;
-    /**
-     * How many consecutive degraded frames may re-request themselves. Three is
-     * a blink at 60 Hz — enough for a transient host-memory spike to clear
-     * without the user touching anything, far too few to matter as wasted work
-     * if it does not. Beyond it the viewport goes quiet rather than spinning,
-     * and the next interaction/stream/animation drives it as normal.
-     */
-    private readonly MAX_DEGRADED_SELF_RETRIES = 3;
-    /**
-     * Decides when degrading has stopped being transient (issue #2417). The
-     * non-latching branch is correct per occurrence and blind in aggregate: a
-     * failure that never clears leaves a wedged viewport that looks, from
-     * outside, exactly like one that recovered. Fires once per session.
-     */
-    private readonly renderDegradation = new RenderDegradationMonitor();
-    private persistentDegradationListeners = new Set<(info: RenderDegradationInfo) => void>();
-    /**
-     * Set by `containFrameThrow` for the frame currently in flight, cleared by
-     * `render()` before each one.
-     *
-     * Needed because the encode region's catch is INSIDE `renderFrame()`, and
-     * it swallows its throw: a frame that failed there returns to `render()`
-     * perfectly normally, so "did not throw" is not the same question as "did
-     * not fail". Without this flag `render()` reads it as a completed frame and
-     * resets `consecutiveDegradedFrames` on the very next line — which makes
-     * `++count <= MAX_DEGRADED_SELF_RETRIES` true on EVERY encode failure, so
-     * the retry budget never exhausts and a persistently failing encode path
-     * re-requests one throwing frame per rAF forever. It also caps the run
-     * length at 1, so no persistent-degradation report could ever fire for the
-     * region this PR exists to cover.
-     */
+    private readonly frameFailures = new RendererFrameFailures();
+    // An encode failure returns normally from renderFrame. Keep the retry streak
+    // intact in that case, just as for an outer frame failure (#2417).
     private frameContainedThrow = false;
 
     // Diagnostic counters for mobile debugging
@@ -408,8 +365,6 @@ export class Renderer {
     private _lastFrameStats: FrameStats | null = null;
     /** Flat-batch draw stream (draw-stream.ts): takes the plain opaque batches once the batch set settles. */
     private readonly drawStream = new RendererDrawStream(); private externalTileLayer: ExternalTileLayer | null = null;
-    private _renderErrorCount: number = 0;
-    private _lastRenderError: string = '';
     // Dirty flag: set by requestRender(), consumed by the animation loop.
     // Centralises all render scheduling — callers never call render() directly.
     private _renderRequested: boolean = false;
@@ -680,8 +635,7 @@ export class Renderer {
      * `init()` resolved and the host subscribed.
      */
     onPersistentRenderDegradation(listener: (info: RenderDegradationInfo) => void): () => void {
-        this.persistentDegradationListeners.add(listener);
-        return () => this.persistentDegradationListeners.delete(listener);
+        return this.frameFailures.subscribe(listener);
     }
 
     /** True once the GPU device has been lost for a non-intentional reason. */
@@ -756,9 +710,7 @@ export class Renderer {
         // the encode region is about to return normally either way, and
         // `render()` must not mistake that for a frame that succeeded.
         this.frameContainedThrow = true;
-        this._renderErrorCount++;
-        const message = error instanceof Error ? error.message : String(error);
-        this._lastRenderError = message;
+        const message = this.frameFailures.record(error);
 
         if (isDeviceLossThrow(error)) {
             // Reached at most once per device: the `deviceLost` early return in
@@ -775,80 +727,15 @@ export class Renderer {
             return;
         }
 
-        // Not a device signal — cost this FRAME, never the session. Both
-        // regions really do have such a source on a HEALTHY device: the outer
-        // one runs `scene.restoreAllEvicted()` for capture frames, the encode
-        // one builds visibility sub-batches through
-        // `scene.getOrCreatePartialBatch()`, and both merge geometry into
-        // fresh typed arrays, whose allocation throws a plain `RangeError`
-        // ("Array buffer allocation failed") under host memory pressure.
-        // (Before #5429 the GPU upload itself added a second source, the
-        // mapped-at-creation `createBuffer` RangeError; uploads now go through
-        // `createStaticGpuBuffer`, which cannot raise it.) Latching there
-        // would kill the viewport for a failure whose blast radius should be one frame, and
-        // would raise a false "graphics device was lost" toast plus false
-        // `device_lost` telemetry on top.
-        //
-        // Invalidate the swap-chain configuration so the next frame
-        // reconfigures.
+        // A host allocation can fail on a healthy GPU. Reconfigure the context
+        // on retry and leave the session available for later frames.
         this.device.invalidateContext();
-        // ...and ask for that next frame. The host loop CONSUMES the dirty flag
-        // before calling render(), so a frame that fails has already spent its
-        // request: on an idle viewer (no animation, no streaming, no
-        // interaction) nothing would re-dirty it and the failed frame would be
-        // the last one drawn until the user happened to touch something.
-        // "Degrade and continue" has to mean the next frame actually comes, or
-        // it is only "degrade and hope".
-        //
-        // Bounded, and reset by any successful frame, so a persistently failing
-        // path cannot self-perpetuate one throwing frame per rAF forever. NOTE
-        // this is a RETRY budget, not a latch threshold: exhausting it stops us
-        // re-requesting, leaving the app's own dirty signals (interaction,
-        // streaming, animation) to drive — it never disables the renderer.
-        // Worst case is a stale viewport that any interaction revives, not a
-        // dead session.
-        if (++this.consecutiveDegradedFrames <= this.MAX_DEGRADED_SELF_RETRIES) {
-            this.requestRender();
-        }
-        // Per-frame degradation is the right call and an aggregate blind spot:
-        // report the session once it is clear the failure is not clearing.
-        this.notePersistentDegradation(message, origin);
-
-        const now = performance.now();
-        if (now - this.lastRenderErrorTime > this.RENDER_ERROR_THROTTLE_MS) {
-            this.lastRenderErrorTime = now;
+        this.frameFailures.degraded(message, origin, this);
+        if (this.frameFailures.shouldWarn()) {
             console.warn(
                 `[Renderer] Frame threw in ${origin} (device assumed alive; context will be reconfigured):`,
                 error,
             );
-        }
-    }
-
-    /**
-     * Fan out the once-per-session "this viewport is not recovering" report.
-     * The renderer files no telemetry itself (it is host-agnostic and must stay
-     * PostHog-free); the host subscribes and routes it through whatever it
-     * already uses for device loss.
-     */
-    private notePersistentDegradation(detail: string, origin: 'frame' | 'encode'): void {
-        // `consecutiveDegradedFrames`, NOT `_renderErrorCount`. The latter is a
-        // renderer-LIFETIME total that no successful frame ever resets, so it
-        // would turn the threshold into "the 16th failure ever" — reached by a
-        // long healthy session that hit four isolated spikes an hour apart and
-        // recovered from every one of them. The signal is meant to mean "this
-        // viewport has stopped", and only an unbroken run means that. The
-        // reset lives in `render()`, on the path where a frame completes.
-        const info = this.renderDegradation.note(this.consecutiveDegradedFrames, detail, origin);
-        if (!info) return;
-        console.warn(
-            `[Renderer] ${info.consecutiveDegradedFrames} consecutive frames degraded without one completing — the viewport is not updating.`,
-        );
-        for (const listener of this.persistentDegradationListeners) {
-            try {
-                listener(info);
-            } catch (e) {
-                console.error('[Renderer] onPersistentRenderDegradation listener threw:', e);
-            }
         }
     }
 
@@ -1174,9 +1061,7 @@ export class Renderer {
             // surface as an unhandled rejection. Treat it like any other device
             // loss: invalidate the context so it reconfigures next frame.
             this.device.invalidateContext();
-            const now = performance.now();
-            if (now - this.lastRenderErrorTime > this.RENDER_ERROR_THROTTLE_MS) {
-                this.lastRenderErrorTime = now;
+            if (this.frameFailures.shouldWarn()) {
                 console.warn('[WebGPU] popErrorScope rejected (device likely lost):', error);
             }
         });
@@ -1195,8 +1080,8 @@ export class Renderer {
         return {
             calls: this._renderCallCount,
             skips: this._renderSkipCount,
-            errors: this._renderErrorCount,
-            lastError: this._lastRenderError,
+            errors: this.frameFailures.count,
+            lastError: this.frameFailures.lastError,
             batches: this.scene.getBatchedMeshes().length,
             meshes: this.scene.getMeshes().length,
             contextOk: this.device.isInitialized(),
@@ -1328,7 +1213,7 @@ export class Renderer {
             // the ENCODE catch contained returns here normally (that catch is
             // inside renderFrame), so "did not throw" is not the same question
             // as "did not fail" — see `frameContainedThrow`.
-            if (!this.frameContainedThrow) this.consecutiveDegradedFrames = 0;
+            if (!this.frameContainedThrow) this.frameFailures.completed();
             retryRendererColorFrame(this, () => this.requestRender());
             if (submitted && ((this.getFrameStats()?.drawCalls ?? 0) > 0 || this.scene.hasQueuedMeshes())) flushDeferredQuantizedProbe(this.recoveryHost());
             return submitted;

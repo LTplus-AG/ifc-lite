@@ -1,0 +1,7 @@
+--- a/packages/renderer/src/renderer-frame-failures.ts
++++ b/packages/renderer/src/renderer-frame-failures.ts
+@@ -56,3 +56,3 @@
+             } catch (e) {
+-                console.error('[Renderer] onPersistentRenderDegradation listener threw:', e); return;
++                console.error('[Renderer] onPersistentRenderDegradation listener threw:', e);
+             }

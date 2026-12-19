@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/clash/useClashPanelActions.ts
++++ b/apps/viewer/src/components/viewer/clash/useClashPanelActions.ts
+@@ -62,7 +62,7 @@ export function useClashPanelActions({
+       s.floatingPanels.some((panel) => panel.id === 'clash') || s.poppedOutIds.includes('clash')) return;
+     s.clearEntitySelection();
+     releaseOwnedClashVisibility(s);
+-    // mutation: skip s.clearClashFocus();
++    s.clearClashFocus();
+     s.setPendingColorUpdates(s.lensAppliedColors ?? new Map());
+     invalidateSolidCompute();
+   }, [invalidateSolidCompute]);

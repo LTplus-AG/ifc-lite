@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/clash/useClashPanelDerived.ts",
+  "mutation": "tests/evidence/viewer-clash-panel-derived/group-by-rule-name.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/ClashPanel.part2.test.tsx",
+  "why": "useClashPanelDerived extraction preserves rule-name section labels when groupBy='rule'; surgical mutation drops the ruleNames lookup so the ClashPanel DOM witness observes the regression."
+}

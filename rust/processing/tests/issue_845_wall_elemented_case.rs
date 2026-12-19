@@ -24,8 +24,8 @@
 //! with their surface unchanged. The hosts-with-openings diagnostic shows
 //! only that the openings were propagated, not that they cut anything.
 //!
-//! So the test stretches one forward board down into the door: its gross
-//! volume grows and the door must remove exactly the overlap.
+//! So the test stretches one forward board up into the window: its gross
+//! volume grows and the window must remove exactly the overlap.
 
 use ifc_lite_processing::{process_geometry, MeshData};
 

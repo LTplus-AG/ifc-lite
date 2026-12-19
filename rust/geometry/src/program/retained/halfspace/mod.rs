@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Shared dispatch; M5 owns plain planes and M6 owns bounded/boxed semantics.
 mod plane;
-mod boxed;
 mod bounded;
 #[cfg(feature = "retained-runtime")]
 mod bounded_projection;
 pub(in crate::program) mod plane_source;
 use super::{cutter::CutterStep, failure::{FailureHandle, FailureSite, OriginCause}, LogicalRetainedValue};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
-#[allow(dead_code)] // #7955: inputs consumed when M5/M6 replace the stubs.
 pub(in crate::program) struct Context<'a, 'b> {
     pub host: &'a LogicalRetainedValue,
     pub second: &'a DecodedEntity,
@@ -18,8 +16,11 @@ pub(in crate::program) struct Context<'a, 'b> {
 }
 pub(in crate::program) fn step(ctx: Context<'_, '_>) -> crate::Result<CutterStep> {
     match ctx.second.ifc_type {
-        IfcType::IfcHalfSpaceSolid => plane::step(ctx),
-        IfcType::IfcBoxedHalfSpace => boxed::step(ctx),
+        // A boxed half-space's Enclosure is a computation hint, never geometry
+        // (#7955, #7688): the Round 2 sequencing ruling delegates the whole
+        // outcome to the plane path, including CUT-0's refusal until M5
+        // qualifies plain-plane clipping.
+        IfcType::IfcHalfSpaceSolid | IfcType::IfcBoxedHalfSpace => plane::step(ctx),
         IfcType::IfcPolygonalBoundedHalfSpace => bounded::step(ctx),
         _ => refuse(ctx),
     }

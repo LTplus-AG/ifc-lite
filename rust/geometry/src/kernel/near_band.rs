@@ -84,10 +84,16 @@ impl NearBand {
     }
 
     /// Fold one point's coordinates into the per-axis extents.
+    ///
+    /// A non-finite coordinate has no f32 rounding step to size a band from,
+    /// so it is not folded in (NaN already fails the comparison). An infinite
+    /// extent would poison every plane: [`Self::scaled_band2`] would read
+    /// `0 * inf = NaN` for a normal orthogonal to that axis, and `f64::max`
+    /// then drops the projected term and returns the bare floor (#14048).
     pub(crate) fn observe_point(&mut self, p: &[f64; 3]) {
         for k in 0..3 {
             let a = p[k].abs();
-            if a > self.axis_extent[k] {
+            if a > self.axis_extent[k] && a != f64::INFINITY {
                 self.axis_extent[k] = a;
             }
         }
@@ -173,20 +179,15 @@ impl NearBand {
 /// The legacy SCALAR near-coplanar band: `max(8*SNAP_GRID, extent * 2^-22)`
 /// from a single max-over-axes `extent`.
 ///
-/// Retained ONLY for consumers that are not testing a distance along a plane
+/// Retained ONLY for a consumer that is not testing a distance along a plane
 /// normal, where the collapse to a scalar is therefore not the defect
-/// described in this module's header:
-///
-/// - `kernel/arrangement/classify.rs` (`BComponents::new`) pads an AABB in
-///   every axis. An isotropic pad is what an axis-aligned box wants, and it is
-///   sized from `operand_extent` (`2 * hi + 1`) with a further 4x factor, so it
-///   stays a comfortable superset of every projected band inside it.
-/// - `clash_solid.rs` gates the trust threshold for `intersection_solid`. That
-///   caller IS in the defect class (its own known-failing corpus case,
-///   `clash_solid_world_frame_tests.rs::a_5mm_overlap_10km_out_in_x_must_still_be_a_solid`,
-///   pins it) but it measures a mesh THICKNESS, not a plane distance, so its
-///   fix is a different change with its own evidence and is deliberately not
-///   folded in here.
+/// described in this module's header: `kernel/arrangement/classify.rs`
+/// (`BComponents::new`) pads an AABB in every axis. An isotropic pad is what
+/// an axis-aligned box wants, and it is sized from `operand_extent`
+/// (`2 * hi + 1`) with a further 4x factor, so it stays a comfortable superset
+/// of every projected band inside it. (`clash_solid.rs`'s trust threshold
+/// used to be a second consumer; it now projects through
+/// [`NearBand::scaled_band2`].)
 pub(crate) fn near_band_from_extent(extent: f64) -> f64 {
     NEAR_BAND_FLOOR.max(extent * F32_ULP_SCALE)
 }

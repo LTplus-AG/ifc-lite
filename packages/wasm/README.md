@@ -634,5 +634,6 @@ and call `review` to generate receiving surfaces. Add context blockers with
 reserved model IDs `@osm` and `@terrain` before calling `calculate` once with
 selected face keys, the civil-day intervals and study inputs. Free the scene
 in a `finally` block. The separate `solarInput` function accepts JSON for
-`weather`, `buildings`, `terrain` and `layout` operations. The viewer's
+`weather`, `buildings`, `terrain` and `layout` operations. `surroundings` takes
+the `buildings` input and only reports whether it can be built. The viewer's
 `lib/solar-analysis/scene.ts` demonstrates the worker boundary.

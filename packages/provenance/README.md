@@ -84,6 +84,9 @@ WASM, or a renderer. Callers supply node payloads and an async
   merge model.
 - `merge-model.ts` / `merge-battery.ts` / `commutation.ts` - the
   certified-merge soundness model and its test battery.
+  `merge-model-hosting.ts` owns hosted-opening containment and void re-cutting.
+  `merge-model-footprint.ts` computes merge-op footprints and states the scope
+  of the soundness argument.
 - `merge-battery-workload.ts` generates the models and operations.
   `merge-battery-schedules.ts` shares the seeded schedule stream between the
   baseline battery and `merge-battery-ablation.ts`.

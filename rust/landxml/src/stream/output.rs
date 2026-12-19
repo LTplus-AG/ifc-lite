@@ -107,14 +107,12 @@ impl LandXmlTinStreamSession {
     }
 
     pub(super) fn push_event(&mut self, event: LandXmlStreamEvent) -> Result<(), LandXmlError> {
-        let serialized_bytes = serde_json::to_vec(&event)
-            .map_err(|value| {
-                error(
-                    Code::InvalidSemantic,
-                    format!("stream serialization failed: {value}"),
-                )
-            })?
-            .len();
+        let serialized_bytes = super::json::json_len(&event).map_err(|value| {
+            error(
+                Code::InvalidSemantic,
+                format!("stream serialization failed: {value}"),
+            )
+        })?;
         if serialized_bytes > MAX_LANDXML_STREAM_EVENT_BYTES {
             return Err(error(
                 Code::LimitExceeded,

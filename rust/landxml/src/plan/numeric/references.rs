@@ -20,13 +20,53 @@ pub struct LandXmlPlanResolver<'a> {
     work: usize,
     max_work: usize,
 }
+/// A resolver's cache and work count without the document borrow, so a
+/// cursor that owns its document can keep one resolver across records.
+#[derive(Default)]
+pub(crate) struct LandXmlPlanResolverState {
+    cache: HashMap<(Option<crate::LandXmlSourceId>, String), Option<LandXmlPlanPoint>>,
+    work: usize,
+    max_work: usize,
+}
+
+impl LandXmlPlanResolverState {
+    pub(crate) fn new(max_work: usize) -> Self {
+        Self {
+            max_work,
+            ..Self::default()
+        }
+    }
+}
+
 impl<'a> LandXmlPlanResolver<'a> {
     pub fn new(document: &'a LandXmlPlanDocument, max_work: usize) -> Self {
+        Self::resume(document, LandXmlPlanResolverState::new(max_work))
+    }
+
+    /// Continue the resolver that [`Self::suspend`] detached. `state` must
+    /// come from a resolver over the same document.
+    pub(crate) fn resume(
+        document: &'a LandXmlPlanDocument,
+        state: LandXmlPlanResolverState,
+    ) -> Self {
+        let LandXmlPlanResolverState {
+            cache,
+            work,
+            max_work,
+        } = state;
         Self {
             document,
-            cache: HashMap::new(),
-            work: 0,
+            cache,
+            work,
             max_work,
+        }
+    }
+
+    pub(crate) fn suspend(self) -> LandXmlPlanResolverState {
+        LandXmlPlanResolverState {
+            cache: self.cache,
+            work: self.work,
+            max_work: self.max_work,
         }
     }
     pub fn resolve(

@@ -17,6 +17,8 @@
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { resolve } from '@/i18n/registry';
 
@@ -60,24 +62,21 @@ export function ShadowControls() {
           <div className="flex flex-col gap-0.5">
             <span className="flex justify-between text-xs uppercase tracking-wider text-muted-foreground">
               <span>{t('viewportLighting.shadowControls.softnessLabel')}</span>
-              <button
-                type="button"
+              <PlainButton
                 onClick={() => setSunAngle(0.53)}
                 title={t('viewportLighting.shadowControls.softnessResetTitle')}
-                className={cn('tabular-nums transition-colors', Math.abs(sunAngle - 0.53) > 1e-3 && 'text-foreground hover:text-primary')}
+                className={cn('tabular-nums', Math.abs(sunAngle - 0.53) > 1e-3 && 'text-foreground hover:text-primary')}
               >
                 {sunAngle.toFixed(2)}°
-              </button>
+              </PlainButton>
             </span>
-            <input
-              type="range"
+            <RangeInput
               aria-label={t('viewportLighting.shadowControls.softnessLabel')}
               min={0.1}
               max={5}
               step={0.05}
               value={sunAngle}
               onChange={(e) => setSunAngle(Number(e.target.value))}
-              className="w-full accent-primary"
             />
           </div>
 

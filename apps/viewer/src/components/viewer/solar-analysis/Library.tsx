@@ -10,7 +10,7 @@ import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { captureAnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { Button } from '@/components/ui/button';
 import { deleteStudy, listStudies, loadStudy, rebindStudy, saveStudy } from '@/lib/solar-analysis/library';
-import { current, display, fail, patch, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
+import { clearRevision, current, display, fail, patch, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Study } from '@/lib/solar-analysis/types';
 
 export function Library({stale}:{stale:boolean}) {
@@ -30,12 +30,16 @@ export function Library({stale}:{stale:boolean}) {
     void fn().catch(fail).finally(()=>setPending(false));
   }
   async function open(name:string, compare:boolean) {
-    const saved = await loadStudy(name);
+    const started = clearRevision();
+    // Clear withdraws the request to open, so its failure is no longer news. Failed saves and deletes still are.
+    const saved = await loadStudy(name).catch(error => { if (started === clearRevision()) throw error; });
+    if (!saved || started !== clearRevision()) return;
     if (compare) {
       patch({compare:saved,tab:'results'});
       return;
     }
-    if (saved.weather) await ready();
+    if (saved.weather) await ready().catch(error => { if (started === clearRevision()) throw error; });
+    if (started !== clearRevision()) return;
     const attached = rebindStudy(saved);
     display(attached ?? saved,attached ? captureAnalysisStamp(true) : null);
     if (attached?.viewpoint) useViewerStore.getState().cameraCallbacks.applyViewpoint?.(attached.viewpoint);

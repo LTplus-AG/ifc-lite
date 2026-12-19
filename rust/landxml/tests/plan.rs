@@ -1176,3 +1176,118 @@ fn issue_5046_does_not_adopt_nested_parcels_through_foreign_wrappers() {
     assert_eq!(parsed.parcels[0].name.as_deref(), Some("inner"));
     assert_eq!(parsed.parcels[1].name.as_deref(), Some("safe"));
 }
+
+/// #14048 guard: alignment and plan coordinates share one parser in
+/// `semantics`. Axis order and every refusal message stay as they were.
+#[test]
+fn single_coordinate_rule_preserves_axis_order_and_exact_diagnostics() {
+    let parsed = parse(&document(
+        r#"<CgPoints><CgPoint name="p2d">111.25 999.75</CgPoint><CgPoint name="p3d">1234.5 6789.25 42.75</CgPoint></CgPoints>
+        <Monuments><Monument name="m1">-12.5 34.75 8.5</Monument></Monuments>
+        <PlanFeatures><PlanFeature name="pf"><Feature><Location>321.5 654.25 7.5</Location></Feature><CoordGeom><Line><Start>111.25 999.75</Start><End>1234.5 6789.25 42.75</End></Line></CoordGeom></PlanFeature></PlanFeatures>"#,
+    ));
+    let p2d = parsed.cogo_points()[0].point.expect("2d cogo");
+    assert_eq!(
+        (p2d.northing, p2d.easting, p2d.elevation),
+        (111.25, 999.75, None)
+    );
+    let p3d = parsed.cogo_points()[1].point.expect("3d cogo");
+    assert_eq!(
+        (p3d.northing, p3d.easting, p3d.elevation),
+        (1234.5, 6789.25, Some(42.75))
+    );
+    let monument = parsed.monuments[0].point.expect("monument");
+    assert_eq!(
+        (monument.northing, monument.easting, monument.elevation),
+        (-12.5, 34.75, Some(8.5))
+    );
+    let feature = &parsed.plan_features[0];
+    let location = parsed
+        .resolve_point(None, &feature.locations[0])
+        .expect("feature location");
+    assert_eq!(
+        (location.northing, location.easting, location.elevation),
+        (321.5, 654.25, Some(7.5))
+    );
+    let line = &feature.geometry[0];
+    let start = parsed
+        .resolve_point(line.point_scope_id.as_ref(), &line.start)
+        .expect("line start");
+    assert_eq!(
+        (start.northing, start.easting, start.elevation),
+        (111.25, 999.75, None)
+    );
+    let end = parsed
+        .resolve_point(line.point_scope_id.as_ref(), &line.end)
+        .expect("line end");
+    assert_eq!(
+        (end.northing, end.easting, end.elevation),
+        (1234.5, 6789.25, Some(42.75))
+    );
+
+    for (coord, expected_message) in [
+        ("123.45", "coordinate requires northing easting [elevation]"),
+        (
+            "10 20 30 40",
+            "coordinate requires northing easting [elevation]",
+        ),
+        ("10\u{a0}20", "coordinate has invalid numeric value"),
+        ("10 20 30 bad", "coordinate has invalid numeric value"),
+        ("10 20 30 NaN", "coordinate requires a finite numeric value"),
+        (
+            "10 20 30 NaN bad",
+            "coordinate requires a finite numeric value",
+        ),
+        ("10 20 30 bad inf", "coordinate has invalid numeric value"),
+    ] {
+        let cogo = document(&format!(
+            r#"<CgPoints><CgPoint name="bad">{coord}</CgPoint></CgPoints>"#
+        ));
+        let error =
+            parse_landxml_plan_with_cancel(cogo.as_bytes(), &LandXmlPlanLimits::default(), None)
+                .expect_err(&format!("CgPoint must refuse {coord:?}"));
+        assert_eq!(
+            error.code,
+            LandXmlDiagnosticCode::InvalidSemantic,
+            "{coord:?}"
+        );
+        assert_eq!(error.message, expected_message, "{coord:?}");
+
+        let feature_xml = document(&format!(
+            r#"<PlanFeatures><PlanFeature><CoordGeom><Line><Start>{coord}</Start><End>1 2</End></Line></CoordGeom></PlanFeature></PlanFeatures>"#
+        ));
+        let error = parse_landxml_plan_with_cancel(
+            feature_xml.as_bytes(),
+            &LandXmlPlanLimits::default(),
+            None,
+        )
+        .expect_err(&format!("PlanFeature must refuse {coord:?}"));
+        assert_eq!(
+            error.code,
+            LandXmlDiagnosticCode::InvalidSemantic,
+            "{coord:?}"
+        );
+        assert_eq!(error.message, expected_message, "{coord:?}");
+
+        let parcel_xml = document(&format!(
+            r#"<Parcels><Parcel name="bad"><CoordGeom><Line><Start>{coord}</Start><End>1 2</End></Line></CoordGeom></Parcel></Parcels>"#
+        ));
+        let parsed_parcel = parse(&parcel_xml);
+        assert_eq!(
+            parsed_parcel.probe_parcel(&parsed_parcel.parcels[0]).state,
+            LandXmlParcelState::PreservedOnly {
+                reason: expected_message.to_owned(),
+            },
+            "{coord:?}"
+        );
+    }
+
+    let missing = document(
+        r#"<PlanFeatures><PlanFeature><CoordGeom><Line><Start/><End>1 2</End></Line></CoordGeom></PlanFeature></PlanFeatures>"#,
+    );
+    let error =
+        parse_landxml_plan_with_cancel(missing.as_bytes(), &LandXmlPlanLimits::default(), None)
+            .expect_err("empty feature point without pntRef");
+    assert_eq!(error.code, LandXmlDiagnosticCode::InvalidSemantic);
+    assert_eq!(error.message, "point is missing coordinates and pntRef");
+}

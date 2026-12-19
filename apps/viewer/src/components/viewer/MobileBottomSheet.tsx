@@ -14,6 +14,7 @@ import { useTranslation } from '@/i18n';
 import { capturePointer } from '@/lib/pointer-capture';
 import { useViewerStore } from '@/store';
 import { mobileCommandPlacement } from '@/lib/layout/form-factor';
+import { PlainButton } from '@/components/ui/plain-button';
 
 /**
  * Tracks the gap between the layout viewport (innerHeight) and the visual
@@ -224,8 +225,7 @@ export function MobileBottomSheet({
       }}
     >
       {/* Drag affordance — generously sized for touch */}
-      <button
-        type="button"
+      <PlainButton
         className={pane ? 'hidden' : 'grid w-full place-items-center pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none bg-transparent border-0'}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -235,7 +235,7 @@ export function MobileBottomSheet({
         aria-label={t('shellChrome.layout.dragToResizeAriaLabel')}
       >
         <span className="w-10 h-1.5 rounded-full bg-muted-foreground/40" aria-hidden="true" />
-      </button>
+      </PlainButton>
       <MobilePanelHeader title={title} onClose={onClose} className={pane ? 'pt-2 border-b' : undefined} />
       <div data-mobile-panel-scroll className="flex-1 min-h-0 overflow-auto overscroll-contain border-t">
         {children}
@@ -255,14 +255,14 @@ export function MobilePanelHeader({ title, onClose, className }: { title: ReactN
     <div className={`flex items-center justify-between px-4 pb-2 shrink-0 ${className ?? ''}`}>
       <span className="font-semibold text-sm">{title}</span>
       {onClose && (
-        <button
+        <PlainButton
           className="p-2 -mr-2 hover:bg-muted rounded-full active:bg-muted/80 touch-manipulation"
           onClick={onClose}
           aria-label={t('common.close')}
           data-panel-close=""
         >
           <X className="h-5 w-5" aria-hidden="true" />
-        </button>
+        </PlainButton>
       )}
     </div>
   );

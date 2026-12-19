@@ -25,6 +25,7 @@ import { entityOwnership } from '@/utils/entity-ownership';
 import { effectiveEntityCount } from '@/lib/effective-entity-count';
 import { mergeObjectCounts, summarizeObjects } from './objectCountSummary';
 import { appendOtherGroupNodes, type OtherBucketEntry } from './otherBucket';
+import { appendClassMemberRows, classGroupIds, classMemberParts, type ClassMember } from './classMemberRows';
 import { elementRowType, emitElementsWithOtherBucket, makeShapeTest, type ElementRowView } from './elementSubtree';
 import {
   makeAssemblyGeometry,
@@ -645,7 +646,7 @@ export function buildTypeTree(
   overlay?: TreeOverlay,
 ): TreeNode[] {
   // Collect entities grouped by IFC class across all models
-  const typeGroups = new Map<string, Array<{ expressId: number; globalId: number; name: string; modelId: string; parts?: number[] }>>();
+  const typeGroups = new Map<string, ClassMember[]>();
   // Physical elements with no shape (own or aggregated) — grayed out and
   // bucketed under one flat "Other" node rather than dropped or mixed into a
   // class group (#4764). Empty while geometry hasn't loaded for a model yet
@@ -684,7 +685,7 @@ export function buildTypeTree(
         globalId,
         name: entityName,
         modelId,
-        parts: assemblyGeometry.parts(expressId, typeName),
+        ...classMemberParts(assemblyGeometry, dataStore, view, modelId, models, expressId, typeName),
       });
     }
   };
@@ -726,12 +727,10 @@ export function buildTypeTree(
     // id, so isolating the class actually shows the assemblies in it. NOT
     // index-aligned with `expressIds` (a part-substituted, deduped list can be
     // a different length) — `memberGlobalIds` below is the aligned one.
-    const groupGlobalIds = partsOrOwnIds(entities);
-
     nodes.push({
       id: groupNodeId,
       expressIds: entities.map((e) => e.expressId),
-      globalIds: groupGlobalIds,
+      globalIds: classGroupIds(entities),
       // Index-aligned with `expressIds`: each entity's OWN globalId, never a
       // substituted part. Lets a click resolve "the first member of this
       // class" (e.g. to open it in the Properties panel) to the class's own
@@ -751,23 +750,7 @@ export function buildTypeTree(
     if (isExpanded) {
       // Sort elements by name within type group
       entities.sort((a, b) => a.name.localeCompare(b.name));
-      for (const entity of entities) {
-        nodes.push({
-          id: `element-${entity.modelId}-${entity.expressId}`,
-          expressIds: [entity.expressId],
-          globalIds: [entity.globalId],
-          modelIds: [entity.modelId],
-          modelId: entity.modelId,
-          name: entity.name,
-          type: 'element',
-          ifcType: typeName,
-          depth: 1,
-          hasChildren: false,
-          isExpanded: false,
-          isVisible: true,
-          assemblyChildGlobalIds: entity.parts,
-        });
-      }
+      for (const entity of entities) appendClassMemberRows(nodes, entity, typeName, expandedNodes);
     }
   }
 

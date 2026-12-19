@@ -94,6 +94,9 @@ export interface SceneContents {
     device: GPUDevice,
     pipeline: RenderPipeline,
     isStreaming?: boolean,
+    /** True when these meshes are not model geometry (an authoring preview) or are
+     * already counted: they neither join nor reset `getTriangleCounts` (#14111). */
+    sourceCounted?: boolean,
   ): void;
   hasPendingBatches(): boolean;
   rebuildPendingBatches(device: GPUDevice, pipeline: RenderPipeline): void;

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Leaving collabRoomId set on session-creation failure in bootstrapCollabSession leaves stale room state, failing collabSlice.session-failure.test.ts (#13379).",
+  "key": "apps/viewer/src/store/slices/collabSlice.session.ts",
+  "mutation": "tests/evidence/viewer-collab-slice-session/reset-failed-room-id.oracle.patch",
+  "test": "apps/viewer/src/store/slices/collabSlice.session-failure.test.ts"
+}

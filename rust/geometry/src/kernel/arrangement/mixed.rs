@@ -70,8 +70,12 @@ fn validate_one(t: &Tri, s: &Supported) -> Option<Validated> {
     };
     let valid = finite && defined(&c.a, &lambda.0) && defined(&c.b, &lambda.1)
         && projection_axis(t).is_some() && projection_axis(&s.support).is_some()
-        && on_plane(&c.a, t) && on_plane(&c.b, t)
-        && on_plane(&c.a, &s.support) && on_plane(&c.b, &s.support)
+        // The endpoint lambdas were just cached: the interval tier reads them
+        // instead of re-deriving each LPI/TPI lambda per plane (#14048). On a
+        // straddle `on_plane` reruns that same interval and then escalates, so
+        // the verdicts and the escalation count are unchanged.
+        && on_plane_cached(&c.a, &lambda.0, t) && on_plane_cached(&c.b, &lambda.1, t)
+        && on_plane_cached(&c.a, &lambda.0, &s.support) && on_plane_cached(&c.b, &lambda.1, &s.support)
         && t.iter().any(|p| !on_plane(&ImplicitPoint::Explicit(*p), &s.support));
     Some(Validated { lambda, valid })
 }
@@ -264,9 +268,12 @@ pub(super) fn propagate_prepared(tris: &[Tri], built: &mut Built, prepared: &Pre
         // Bounds use the actual seams, including raw-only seams. Carrier AABBs
         // cannot cull these points: finite cop clips can extend beyond them.
         // Unknown endpoint intervals keep all candidates and exact validation.
-        let candidates = broadphase::Candidates::unvalidated(&built.segments[i]);
-        let point_indices = prepared.candidates.overlapping(candidates.bounds());
+        // The seam tree is built only for a carrier some point can reach: a
+        // distant carrier used to build one per call and throw it away (#14048).
+        let boxes = broadphase::Candidates::segment_boxes(&built.segments[i]);
+        let point_indices = prepared.candidates.overlapping(broadphase::Candidates::bounds_of(&boxes));
         if point_indices.is_empty() { continue; }
+        let candidates = broadphase::Candidates::from_point_boxes(boxes);
         let Some((axis,_)) = projection_axis(t) else { continue; };
         let valid = built.validated[i].get_or_insert_with(||
             (0..built.segments[i].len()).map(|_| None).collect());

@@ -4,6 +4,7 @@
 
 /** Bounded Blob-to-WASM LandXML cursor driver. */
 
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { LandXmlStreamDocumentAssembler, LandXmlSurfaceFragmentAssembler, type LandXmlAssembledSurface } from './landXmlStreamAssembler.js';
 import { readLandXmlSourceDocument } from './landXmlWasm.js';
 import type { LandXmlTinDocument } from './landXmlSemantics.js';
@@ -91,8 +92,7 @@ export async function streamLandXmlSourceBlobWithApi(
     if (surface.hasPendingSurface) throw new Error('LandXML cursor ended with an incomplete surface');
   } finally {
     surface.abort();
-    session.abort();
-    session.free();
+    releaseSession(session);
   }
 }
 
@@ -110,6 +110,11 @@ export interface LandXmlCursorApi {
     maxBytes: number,
     options?: { assumedLinearUnit?: string } | null,
   ): LandXmlCursorSession;
+}
+
+/** After a trap `abort()` throws as well as `free()`, so neither may escape the caller's `finally` (#14132). */
+function releaseSession(session: LandXmlCursorSession): void {
+  freeWasmInstanceQuietly({ free: () => { session.abort(); session.free(); } });
 }
 
 function ensureCurrent(isCurrent: (() => boolean) | undefined): void {
@@ -178,7 +183,6 @@ export async function parseLandXmlSourceBlobWithApi(
     return document;
   } finally {
     assembler.abort();
-    session.abort();
-    session.free();
+    releaseSession(session);
   }
 }

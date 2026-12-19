@@ -288,3 +288,13 @@ fn storey_elevation_refuses_what_the_step_decoder_refuses() {
     let elevation = extract_storey_elevation_from_args(&args, 1.0).expect("-0. is an elevation");
     assert!(elevation == 0.0 && elevation.is_sign_negative());
 }
+
+/// #14048: a declared elevation is finite in file units but its product with
+/// the unit scale can overflow. `1.E308` miles is no storey elevation, and the
+/// overflowed value must not reach the bootstrap as infinity.
+#[test]
+fn storey_elevation_that_overflows_in_metres_is_none_14048() {
+    let args: Vec<&[u8]> = vec![b"$", b"$", b"$", b"$", b"$", b"$", b"$", b"$", b"$", b"1.E308"];
+    assert_eq!(extract_storey_elevation_from_args(&args, 1.0), Some(1.0e308));
+    assert_eq!(extract_storey_elevation_from_args(&args, 1609.344), None);
+}

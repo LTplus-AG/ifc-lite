@@ -23,6 +23,8 @@ const END: &str = "ENDSEC;END-ISO-10303-21;";
 const LAYERS: &str = "#80=IFCMATERIALLAYER($,0.1,$);#81=IFCMATERIALLAYER($,0.2,$);#82=IFCMATERIALLAYERSET((#80,#81),'layers');#83=IFCMATERIALLAYERSETUSAGE(#82,.AXIS2.,.POSITIVE.,0.);#84=IFCRELASSOCIATESMATERIAL('m',$,$,$,(#10),#83);";
 const OPENING: &str =
     "#30=IFCOPENINGELEMENT('o',$,$,$,$,#19,#21,$,$);#31=IFCRELVOIDSELEMENT('v',$,$,$,#10,#30);";
+/// The wall's IfcRelVoidsElement names an opening the file does not hold.
+const DANGLING_OPENING: (&str, &str) = ("#10,#30);", "#10,#999999);");
 /// #7955 M4: a three-point Axis is unsupported; straight layers admit.
 const UNSUPPORTED_AXIS: [(&str, &str); 2] = [("(#12));", "(#12,#9001));"),
     (END, "#9000=IFCPOLYLINE((#4,#8,#4));#9001=IFCSHAPEREPRESENTATION(#2,'Axis','Curve2D',(#9000));ENDSEC;END-ISO-10303-21;")];
@@ -67,15 +69,27 @@ fn issue_7955_supported_hosts_admit_without_a_numerical_worker() {
 #[test]
 fn layered_wall_refuses_before_execution() {
     let text = edit(SOURCE, &[(END, &format!("{LAYERS}{END}")), UNSUPPORTED_AXIS[0], UNSUPPORTED_AXIS[1]]);
-    assert_eq!(refusal(&text, 10), RetainedProductRefusal::MaterialLayerStrategy);
-    assert_eq!(refusal(&text, 10).code(), "material_layer_strategy");
+    let layered = refusal(&text, 10);
+    assert_eq!(layered, RetainedProductRefusal::MaterialLayerStrategy);
+    assert_eq!(layered.code(), "material_layer_strategy");
     let straight = edit(SOURCE, &[(END, &format!("{LAYERS}{END}"))]);
     admit_all(&straight, &[10]).expect("straight layers admit; only the three-point Axis refuses");
 }
 
 #[test]
 fn layers_precede_openings_on_the_same_wall() {
-    let text = edit(SOURCE, &[(END, &format!("{LAYERS}{OPENING}{END}")), UNSUPPORTED_AXIS[0], UNSUPPORTED_AXIS[1]]);
+    // The well-formed opening admits, so it cannot show which check runs first.
+    admit_all(&edit(SOURCE, &[(END, &format!("{OPENING}{END}"))]), &[10]).expect("opened plain wall");
+    // The dangling opening refuses the wall on its own, so the layered case
+    // below observes precedence: the layer refusal is reported before the
+    // malformed opening is read.
+    let opened = edit(SOURCE, &[(END, &format!("{OPENING}{END}")), DANGLING_OPENING]);
+    let opening = refusal(&opened, 10);
+    assert_eq!(opening.code(), "source_invalid", "{opening:?}");
+    let text = edit(
+        SOURCE,
+        &[(END, &format!("{LAYERS}{OPENING}{END}")), DANGLING_OPENING, UNSUPPORTED_AXIS[0], UNSUPPORTED_AXIS[1]],
+    );
     assert_eq!(refusal(&text, 10), RetainedProductRefusal::MaterialLayerStrategy);
 }
 

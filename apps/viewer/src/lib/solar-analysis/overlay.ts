@@ -10,7 +10,7 @@ import type { ModulePlacement, Study, Surface } from './types';
 type Draw = { face: Surface; first: number; count: number };
 const noDraw = { drawCalls: 0, triangles: 0 };
 
-function prepare(study: Study, range: [number, number], panels: boolean) {
+export function prepareOverlay(study: Study, range: [number, number], panels: boolean) {
   const placements = new Map<string, ModulePlacement[]>();
   if (panels) {
     for (const panel of study.placements) {
@@ -39,7 +39,7 @@ function prepare(study: Study, range: [number, number], panels: boolean) {
     const base = draws.length * FACE_WORDS;
     const first = vertex / 3;
     faceData.set(face.u, base + 4);
-    faceData[base + 7] = study.options.step;
+    faceData[base + 7] = face.cellSize ?? study.options.step;
     faceData.set(face.v, base + 8);
     faceData.set(face.normal, base + 12);
     faceFlags[base + 16] = cell;
@@ -78,7 +78,7 @@ export function overlayColourAttachment<T>(view: T, resolveTarget?: T) {
 }
 
 function createLayer(device: GPUDevice, study: Study, range: [number, number], panels: boolean): ExternalTileLayer {
-  const { vertices, cells, faceData, faceFlags, draws } = prepare(study, range, panels);
+  const { vertices, cells, faceData, faceFlags, draws } = prepareOverlay(study, range, panels);
   const frameData = new Float32Array(FRAME_WORDS);
   const frameFlags = new Uint32Array(frameData.buffer);
   const buffers: GPUBuffer[] = [];

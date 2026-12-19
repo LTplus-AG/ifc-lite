@@ -7282,6 +7282,7 @@
     "exportCityJson: function",
     "exportGeoParquet: function",
     "exportRhinoScene: function",
+    "freeWasmInstanceQuietly: function",
     "geometryAabbAt: function",
     "geometryVolumeAt: function",
     "getGeometryStreamWatchdogMs: function",

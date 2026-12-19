@@ -13,7 +13,7 @@ use super::material::{make_material, node_extras, push_occurrence_node, Dequant,
 use super::matrix::occurrence_node_matrix_composed;
 use super::nodes::scene_root;
 use super::options::{GltfOptions, GltfStats};
-use super::schema::{assemble_gltf_document, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
+use super::schema::{assemble_gltf_document, non_finite_part, Accessor, Attributes, Buffer, BufferView, Material, Mesh, Node, Primitive};
 use super::streaming::glb_container_size;
 use super::texture::GltfTextures;
 
@@ -90,6 +90,9 @@ pub(super) fn assemble_bounded_plan(
         scene_nodes, nodes, tables.meshes, tables.materials, tables.accessors,
         buffer_views, buffers, GltfTextures::default(),
     );
+    // A singleton baked past the f32 range, or an occurrence matrix that
+    // overflows it, would serialize as `null`; the caller refuses it.
+    let non_finite = non_finite_part(&gltf);
     let json = serde_json::to_vec(&gltf).expect("glTF JSON serializes");
 
     // Projected container size in u64 (see `glb_container_size`): this crate also
@@ -100,7 +103,7 @@ pub(super) fn assemble_bounded_plan(
     let retained = pass1.retention.finish(&pass1.metas);
     BoundedGlbPlan {
         metas: pass1.metas, json, pos_len: tables.pos_len, norm_len: tables.norm_len,
-        bin_total, total, stats: tables.stats, retained,
+        bin_total, total, stats: tables.stats, non_finite, retained,
     }
 }
 

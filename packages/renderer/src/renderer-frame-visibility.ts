@@ -12,6 +12,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { isEntityVisible } from './entity-visibility.js';
 import type { GpuUploadOutcome } from './gpu-upload-guard.js';
 import type { InteractionEffectsGovernor } from './interaction-effects-governor.js';
+import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { sourceFrustumFromRte } from './rte-frustum.js';
 import type { Scene } from './scene.js';
@@ -46,7 +47,6 @@ export interface RendererFrameVisibilityHost<
         ) => readonly Mesh[];
     };
     readonly raycastEngine: { readonly cornerMarkers: { set: (value: null) => void } };
-    readonly defaultGhostAlpha: number;
     readonly pipeline: TPipeline | null;
     visibilityVersion: number; lastColorOverrideGen: number; xrayVersion: number;
     partialBatchEpoch: number; lastHadPartialSources: boolean;
@@ -178,7 +178,7 @@ export function prepareRendererFrameVisibility<
     // X-Ray *context* mode (`ghostExceptIds`) feeds the same machinery, so it
     // routes through the transparent pipeline with no extra call sites — and
     // avoids building a Map over every element just to fade "the rest".
-    const ghostAlpha = options.ghostAlpha ?? host.defaultGhostAlpha;
+    const ghostAlpha = options.ghostAlpha ?? DEFAULT_GHOST_ALPHA;
     // X-Ray reaches the instanced pass too (#2606). Without this, ghosting
     // stopped at the flat geometry: on a model whose facade is instanced,
     // the user asked to fade the building and got a solid facade standing

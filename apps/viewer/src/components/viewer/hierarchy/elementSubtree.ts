@@ -20,6 +20,7 @@ import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-o
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store';
+import { gridAxisOwners } from '@/lib/grids/grid-axis-owners';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
 import { makeAssemblyGeometry, resolveTreeGlobalId } from './productTree';
 import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
@@ -165,12 +166,14 @@ export function emitElementSubtree(
 
   // All descendant parts carry the geometry — stash their global IDs so a click
   // on the (geometry-less) assembly can highlight / frame / isolate the whole
-  // thing at once, even while the row is collapsed.
-  const assemblyChildGlobalIds = hasChildren
-    ? collectAggregatedDescendants(relationships, elementId).map((id) =>
-        resolveTreeGlobalId(modelId, id, models),
-      )
-    : undefined;
+  // thing at once, even while the row is collapsed. A grid is drawn by its axes
+  // the same way, so its row acts on the ids its class row acts on (#14108).
+  const drawnBy = hasChildren
+    ? collectAggregatedDescendants(relationships, elementId)
+    : entityType === 'IfcGrid'
+      ? gridAxisOwners(dataStore, view).axesOf.get(elementId)?.map((axis) => axis.expressId)
+      : undefined;
+  const assemblyChildGlobalIds = drawnBy?.map((id) => resolveTreeGlobalId(modelId, id, models));
 
   nodes.push({
     id: nodeId,

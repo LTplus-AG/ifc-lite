@@ -21,6 +21,13 @@ impl TinHandler<'_> {
         surface: &SurfaceBuilder,
         terrain_diagnostic: Option<&LandXmlTerrainDiagnostic>,
     ) -> Result<LandXmlRenderState> {
+        if surface.definition_count > 1 {
+            self.warnings.push(format!(
+                "Surface \"{}\" has {} Definition elements; it was preserved without rendering, with the first Definition's properties, because they do not describe one surface",
+                surface.name, surface.definition_count
+            ));
+            return Ok(LandXmlRenderState::Unsupported);
+        }
         match surface.kind {
             LandXmlSurfaceKind::Tin if surface.points.len() >= 3 && !surface.faces.is_empty() => {
                 let mut repeated_vertex_faces = 0_usize;
@@ -99,17 +106,20 @@ impl TinHandler<'_> {
         assign_polyline_source_ids(&mut surface.contours, &source_id.0, "contour");
         let authored_faces = !surface.faces.is_empty();
         // A refusal is source-preserving: do not retain a partial collection
-        // of synthetic vertices while marking the source preserved-only. An
-        // authored TIN cannot enter synthesis, so it never needs this second
-        // complete surface allocation on the streamed handoff path.
-        let source_surface = (!authored_faces).then(|| surface.clone());
+        // of synthetic vertices while marking the source preserved-only. Only
+        // a faceless TIN enters synthesis (`adapt_faceless_tin` returns at
+        // once for anything else), so only it needs this second complete
+        // surface allocation; a faceless GRID, volume or undefined surface
+        // with large source data no longer copies it for nothing (#14048).
+        let enters_synthesis = surface.kind == LandXmlSurfaceKind::Tin && !authored_faces;
+        let source_surface = enters_synthesis.then(|| surface.clone());
         let faces = self.faces_seen.used_mut();
         let references = self.references.used_mut();
         let terrain_diagnostic = self.meter.lend(|work| {
             crate::terrain::adapt_faceless_tin(&mut surface, &self.limits, self.cancelled, faces, references, work)
         })?;
-        if terrain_diagnostic.is_some() {
-            surface = source_surface.expect("only faceless TIN synthesis can refuse");
+        if let (Some(_), Some(source)) = (&terrain_diagnostic, source_surface) {
+            surface = source;
         }
         let topology_origin = if authored_faces {
             crate::LandXmlTopologyOrigin::AuthoredFaces

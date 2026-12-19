@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import init, { AlignmentAxisJs } from '@ifc-lite/wasm';
 import { safeUtf8Decode } from '@ifc-lite/data';
+import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { sourceBytesFromTransferable } from '@ifc-lite/parser';
 import type { AlignmentRequest, AlignmentResponse } from './alignment-contract';
 
 let axis: AlignmentAxisJs | undefined;
 let initialized: Promise<unknown> | undefined;
-const dispose = () => { axis?.free(); axis = undefined; };
+const dispose = () => { freeWasmInstanceQuietly(axis); axis = undefined; };
 
 // One tool-scoped realm owns one evaluator. Never pin a whole-source WASM
 // allocation on the render thread or in the always-on overlay worker (#2183).

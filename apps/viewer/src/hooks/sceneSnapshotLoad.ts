@@ -69,6 +69,9 @@ async function readSnapshotShards(entry: Blob, shards: SnapshotHostData['shards'
   return readInstancedShards(new BufferReader(await entry.slice(shards.offset, shards.offset + shards.size).arrayBuffer()));
 }
 
+/** How long a load waits for a cold viewport: it loads its chunk and starts WebGPU before the renderer exists (#14146). */
+export const RENDERER_START_MS = 30_000;
+
 /** A load mounts the viewport, so a first file can reach its hit while the renderer is still starting. */
 export async function waitRendererReady(isStale: (() => boolean) | undefined, timeoutMs = 3000): Promise<Renderer | null> {
   if (!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu) return null; // no WebGPU: no renderer is coming

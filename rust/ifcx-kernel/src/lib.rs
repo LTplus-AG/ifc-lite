@@ -10,8 +10,9 @@
 //!
 //! For `block` and `extrude` the spec fixes the mesh exactly (ifcx-param `spec/ops.md`,
 //! Solids) and the bake rejects any other, so the kernel returns the crate's rules mesh. ifc-lite
-//! still extrudes the outline first, and a solid it cannot build is rejected. Nothing here meters
-//! work, so no call is left pending.
+//! still extrudes the outline first, and a solid it cannot build is rejected. An outline its
+//! profile's own frame placed comes with its cap triangulated, which is never clipped again, so
+//! ifc-lite does not extrude that one. Nothing here meters work, so no call is left pending.
 
 use ifc_lite_geometry::{ensure_cw, extrude_profile, Point2, Profile2D};
 use ifcx_param::kernel::{spec_mesh, Kernel, KernelFailure, Mesh, Outline};
@@ -22,6 +23,9 @@ pub struct IfcLiteKernel;
 
 impl Kernel for IfcLiteKernel {
     fn extrude(&mut self, outline: &Outline, levels: [f64; 2]) -> Result<Mesh, KernelFailure> {
+        if matches!(outline, Outline::PlacedPolygon { .. }) {
+            return spec_mesh(outline, levels);
+        }
         let solid = extrude_profile(&profile(outline)?, levels[1] - levels[0], None)
             .map_err(|e| KernelFailure::Rejected(format!("ifc-lite extrusion: {e}")))?;
         if solid.indices.is_empty() {

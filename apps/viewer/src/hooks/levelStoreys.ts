@@ -4,46 +4,14 @@
 
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { LevelStorey } from '@ifc-lite/drawing-2d';
-import { resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { readEffectiveEntity, type EffectiveEntity } from '../lib/effective-entity.js';
 import { getIfcLengthUnitScale } from '../lib/geo/effective-georef.js';
 import { resolveProductPlacementMeters } from '../lib/geo/product-origin.js';
 
 /** What the level markers read off the model. */
 export type LevelSource = Pick<IfcDataStore, 'spatialHierarchy' | 'entities' | 'getEntity'> &
   Partial<Pick<IfcDataStore, 'entityIndex' | 'source' | 'lengthUnitScale' | 'sourceKind' | 'schemaVersion'>>;
-
-interface EffectiveEntity {
-  type: string;
-  attributes: unknown[];
-}
-
-function readEffectiveEntity(
-  source: LevelSource,
-  entityId: number,
-  view?: MutablePropertyView | null,
-): EffectiveEntity | null {
-  if (view?.isDeleted?.(entityId)) return null;
-  const created = view?.readNewEntity?.(entityId) ?? view?.getNewEntity?.(entityId) ?? null;
-  const base = created ?? source.getEntity(entityId);
-  if (!base) return null;
-  if (!view) return base;
-  const retype = view.getEntityTypeMutation?.(entityId)?.newType;
-  const named = view.getAttributeMutationsForEntity?.(entityId) ?? [];
-  const positional = view.getPositionalMutationsForEntity?.(entityId);
-  if (!retype && named.length === 0 && (!positional || positional.size === 0)) {
-    return base;
-  }
-  const resolved = resolveEffectiveEntityRecord(
-    base,
-    {
-      retype,
-      named: named.map(({ name, value }) => [name, value] as const),
-      positional: positional ?? [],
-    },
-    source.schemaVersion,
-  );
-  return { type: resolved.type, attributes: resolved.attributes };
-}
 
 function parseElevationValue(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;

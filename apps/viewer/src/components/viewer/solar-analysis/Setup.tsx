@@ -131,7 +131,7 @@ export function Setup() {
     {validWeather ? <div>
       <span>{validWeather.data.station} · {validWeather.data.distanceKm.toFixed(1)} {t('solarAnalysis.stationUnit')}{validWeather.data.offset>=0?'+':''}{validWeather.data.offset}</span>
       <Button variant="ghost" size="segment" onClick={()=>patch({weather:null})}>{t('solarAnalysis.remove')}</Button>
-      {new Date(Date.UTC(year,1,29)).getUTCDate()===29 && (month===0||month===2) && <p>{t('solarAnalysis.leap')}</p>}
+      {validWeather.data.dni.length===8760 && new Date(Date.UTC(year,1,29)).getUTCDate()===29 && (month===0||month===2) && <p>{t('solarAnalysis.leap')}</p>}
     </div> : <p className="text-muted-foreground">{t('solarAnalysis.optional')}</p>}
     <Button size="sm" disabled={!site||!snapshot||!sameLocation(site,snapshot)||loading||loadingSurroundings||!ids.length||(site.assumed && site!==confirmed)||(manual&&!selected.length)||!Number.isInteger(year)||year<1900||year>2100}
       onClick={()=>site && void prepare({ site,year,month,step,minutes,weather:validWeather?.data },manual?selected:[],ids,validWeather?.hash??'',t('solarAnalysis.empty'))}>

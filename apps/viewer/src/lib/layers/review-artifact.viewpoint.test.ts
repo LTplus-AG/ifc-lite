@@ -66,6 +66,35 @@ describe('layerReviewArtifact viewpoint validation', () => {
     assert.equal(decoded.components?.coloring?.[0]?.color, 'FFFF0000');
   });
 
+  it('round-trips a valid serialized orthogonal viewpoint', async () => {
+    const orthogonalCamera = {
+      cameraViewPoint: { x: 4, y: 5, z: 6 },
+      cameraDirection: { x: 0, y: -1, z: 0 },
+      cameraUpVector: { x: 0, y: 0, z: 1 },
+      viewToWorldScale: 12.5,
+    };
+    const { data } = await layerReviewArtifact(reviewWithViewpoint({ guid: '44444444-2222-4333-8444-555555555555', orthogonalCamera }));
+    const decoded = [...(await readBCF(data)).topics.values()][0]?.viewpoints[0];
+    assert.ok(decoded);
+    assert.equal(decoded.perspectiveCamera, undefined);
+    assert.deepEqual(decoded.orthogonalCamera, orthogonalCamera);
+  });
+
+  it('round-trips a valid serialized bitmap', async () => {
+    const bitmap = {
+      format: 'PNG',
+      reference: 'markup.png',
+      location: { x: 1, y: 2, z: 3 },
+      normal: { x: 0, y: 0, z: 1 },
+      up: { x: 0, y: 1, z: 0 },
+      height: 2.5,
+    };
+    const { data } = await layerReviewArtifact(reviewWithViewpoint({ guid: '55555555-2222-4333-8444-555555555555', bitmaps: [bitmap] }));
+    const decoded = [...(await readBCF(data)).topics.values()][0]?.viewpoints[0];
+    assert.ok(decoded);
+    assert.deepEqual(decoded.bitmaps, [bitmap]);
+  });
+
   it('treats a JSON-null optional topic viewpoint as absent', async () => {
     const base = reviewWithViewpoint({ guid: '11111111-2222-4333-8444-555555555555' });
     const serialized = JSON.stringify({

@@ -63,7 +63,6 @@ pub(crate) struct TinHandler<'a> {
     pub(super) extensions: Vec<LandXmlExtension>,
     pub(super) warnings: Vec<String>,
     pub(super) schema: String,
-    pub(super) target_namespace: Option<String>,
     pub(super) surface_ordinal: usize,
     pub(super) version: String,
     pub(super) alignment: Option<AlignmentBuilder>,
@@ -115,7 +114,6 @@ impl<'a> TinHandler<'a> {
             extensions: Vec::new(),
             warnings: Vec::new(),
             schema: String::new(),
-            target_namespace: None,
             surface_ordinal: 0,
             version: String::new(),
             alignment: None,
@@ -178,7 +176,9 @@ pub(super) struct Frame {
     /// One-based among same-name, same-namespace siblings. Source list paths
     /// retain this instead of repeating their leaf name (#5084).
     pub(super) sibling_ordinal: usize,
-    pub(super) child_ordinals: HashMap<(bool, String), usize>,
+    /// Keyed by [`super::path::ordinal_key`]; only target-namespace names
+    /// are counted.
+    pub(super) child_ordinals: HashMap<&'static str, usize>,
     pub(super) overlay_name: Option<String>,
     pub(super) overlay_kind: Option<String>,
     pub(super) overlay_properties: crate::LandXmlProperties,
@@ -200,12 +200,20 @@ pub(crate) struct SurfaceBuilder {
     pub(crate) contours: Vec<LandXmlPolyline>,
     pub(crate) properties: crate::LandXmlProperties,
     pub(crate) definition_properties: crate::LandXmlProperties,
+    /// `Definition` elements opened so far; more than one leaves the
+    /// surface unrendered (see `TinHandler::start_definition`).
+    pub(crate) definition_count: usize,
+    /// Whether the most recently opened `Definition` is `surfType="TIN"`.
+    pub(crate) definition_is_tin: bool,
 }
 
+/// Source attributes minus namespace declarations. Only `xmlns` and
+/// `xmlns:*` declare a namespace; an attribute that merely begins with those
+/// letters (`xmlnsTag`) is data and is kept (#14048).
 pub(super) fn retained_properties(attributes: &Attributes) -> crate::LandXmlProperties {
     attributes
         .iter()
-        .filter(|(name, _)| !name.starts_with("xmlns"))
+        .filter(|(name, _)| name != "xmlns" && !name.starts_with("xmlns:"))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
 }

@@ -26,7 +26,10 @@ impl GeometryRouter {
     }
 
     fn meshed_item_key(&self, structural: u128, rtc: (f64, f64, f64)) -> u128 {
-        let structural = super::content_hash::fold(structural, u64::from(self.local_frame_enabled()));
+        // Bit 0 is the frame policy; bit 1 the small-cut policy, which decides
+        // whether a Boolean item's cut runs. Default keys keep bit 1 clear.
+        let policy = u64::from(self.local_frame_enabled()) | (u64::from(self.skip_small_cuts()) << 1);
+        let structural = super::content_hash::fold(structural, policy);
         super::content_hash::key_with_params(structural, self.tessellation_quality().to_index(), self.unit_scale(), rtc)
     }
 
@@ -37,7 +40,8 @@ impl GeometryRouter {
     }
 
     /// Cache key for an item: its structural hash combined with the router params
-    /// that change the meshed output (tessellation quality / unit scale / RTC / frame policy), or
+    /// that change the meshed output (tessellation quality / unit scale / RTC / frame and
+    /// small-cut policy), or
     /// `None` when dedup is disabled (skips the hash walk so disabled = zero
     /// overhead). The quality fold is what keeps `setTessellationQuality` correct —
     /// the shared cache persists across quality changes on a worker, so the key

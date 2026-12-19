@@ -59,19 +59,11 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
-/// Control fixture: identical geometry, but the ambient placement is
-/// well-formed (identity, via #5). Establishes that the near-collinear
-/// chord is emitted normally when nothing is malformed, so the fix does
-/// not silently swallow legitimate near-collinear trimmed arcs.
-const WELL_FORMED_AMBIENT_PLACEMENT: &str = r#"
-#40=IFCLOCALPLACEMENT($,#5);
-#62=IFCANNOTATION('2xScRe4drECQ4DMSqUjd6f',$,'Note',$,$,#40,#61);
-ENDSEC;
-END-ISO-10303-21;
-"#;
-
-fn extract(body: &str) -> SymbolicData {
-    extract_symbolic_data_with_provenance_in_frame(&format!("{BOILERPLATE_HEADER}{body}"), MeshFrame::RawIfc)
+/// The poisoned fixture in the raw IFC frame, with each nested placement
+/// step set to `step` metres.
+fn extract(step: &str) -> SymbolicData {
+    let content = format!("{BOILERPLATE_HEADER}{POISONED_AMBIENT_PLACEMENT}").replace("2.E38", step);
+    extract_symbolic_data_with_provenance_in_frame(&content, MeshFrame::RawIfc)
         .expect("symbolic extraction must complete")
         .into_parts()
         .0
@@ -84,7 +76,7 @@ fn extract(body: &str) -> SymbolicData {
 /// symbolic primitives).
 #[test]
 fn near_collinear_trimmed_curve_with_non_finite_ambient_placement_is_dropped() {
-    let data = extract(POISONED_AMBIENT_PLACEMENT);
+    let data = extract("2.E38");
     assert!(
         data.polylines.is_empty(),
         "a near-collinear trimmed curve whose post-transform chord is non-finite must be \
@@ -93,28 +85,25 @@ fn near_collinear_trimmed_curve_with_non_finite_ambient_placement_is_dropped() {
     );
 }
 
-/// Sanity/no-regression check: the same near-collinear trimmed curve under
-/// a well-formed ambient placement must still be emitted as a two-point
-/// polyline with finite coordinates.
+/// Control: the same nested placement chain with 1 m steps. The chord is
+/// still emitted, two metres along x, so the drop above comes from the
+/// finiteness guard and not from a chain the extractor cannot resolve. The
+/// chord runs from angle 0 to 0.001 rad on the radius-10 circle, Y-flipped
+/// into plan: (12, 0) to (12 - 5e-6, -0.01).
 #[test]
 fn near_collinear_trimmed_curve_with_well_formed_placement_is_emitted() {
-    let data = extract(WELL_FORMED_AMBIENT_PLACEMENT);
+    let data = extract("1.");
     assert_eq!(
         data.polylines.len(),
         1,
         "a well-formed near-collinear trimmed curve must still be emitted, got {:?}",
         data.polylines
     );
-    let polyline = &data.polylines[0];
-    assert_eq!(
-        polyline.points.len(),
-        4,
-        "expected a two-point chord, got {:?}",
-        polyline.points
-    );
+    let points = &data.polylines[0].points;
+    let expected = [12.0_f32, 0.0, 12.0, -0.01];
+    assert_eq!(points.len(), expected.len(), "expected a two-point chord, got {points:?}");
     assert!(
-        polyline.points.iter().all(|v| v.is_finite()),
-        "all emitted points must be finite, got {:?}",
-        polyline.points
+        points.iter().zip(expected).all(|(actual, expected)| (actual - expected).abs() < 1e-4),
+        "expected the chord at {expected:?}, got {points:?}"
     );
 }

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::buildings;
+use super::{buildings, check};
 use serde_json::{json, Value};
 
 fn node(x: f64, y: f64) -> Value {
@@ -1948,4 +1948,40 @@ fn equal_base_elevations_do_not_split_relation_14157() {
     let rows = buildings(&missing_vs_zero).unwrap();
     let arr = rows.as_array().unwrap();
     assert_eq!(arr.len(), 2, "{rows}");
+}
+
+/// #14190: what a saved study may contain is decided by the code that builds it.
+#[test]
+fn check_refuses_what_buildings_refuses() {
+    let tags = || json!({"building": "yes", "height": "8"});
+    let closed = ring(0., 0., 10., 10.);
+    let cases = [
+        (vec![], true),
+        (vec![way(1, tags(), closed.clone())], true),
+        (vec![way(1, tags(), closed[..2].to_vec())], false),
+        (vec![way(1, json!({"building": "yes", "height": "8", "min_height": "9"}), closed)], true),
+    ];
+    for (elements, accepted) in cases {
+        let input = input(elements);
+        assert_eq!(buildings(&input).is_ok(), accepted);
+        assert_eq!(check(&input), buildings(&input).map(|_| Value::Null));
+    }
+    // Comparing large outlines with the model's own roofs costs as much in both.
+    let circle = |id, radius: f64| {
+        let points = (0..=1_999).map(|i| {
+            let (sin, cos) = (f64::from(i % 1_999) / 1_999.0 * std::f64::consts::TAU).sin_cos();
+            node(radius * cos, radius * sin)
+        });
+        way(id, tags(), points.collect())
+    };
+    let mut crowded = input(vec![circle(1, 50.), circle(2, 30.)]);
+    crowded["origin"] = json!([0, 10, 0]);
+    crowded["ground"]["heights"] = json!([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert!(check(&crowded).is_ok() && buildings(&crowded).is_ok());
+    crowded["footprints"] = json!([[-80., -80., 80., -80., 80., 80.], [-80., -80., 80., 80., -80., 80.]]);
+    crowded["footprintBases"] = json!([10., 10.]);
+    crowded["footprintTops"] = json!([20., 20.]);
+    let refused = Err("Building comparison budget exceeded".to_owned());
+    assert_eq!(check(&crowded), refused);
+    assert!(buildings(&crowded) == refused);
 }

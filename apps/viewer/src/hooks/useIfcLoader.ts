@@ -649,7 +649,7 @@ export function useIfcLoader() {
           schemaVersion,
           idOffset,
           maxExpressId,
-          loadState: patch?.loadState ?? 'complete',
+          loadState: patch?.loadState ?? 'complete', geometryLoadState: 'complete', // #14111: readiness gates (triangle counts) read this before loadState
           cacheState: patch?.cacheState ?? 'none',
           loadError: patch?.loadError ?? null,
           pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
@@ -720,7 +720,7 @@ export function useIfcLoader() {
           const { loadUnboundedIfc } = await import('./ingest/unboundedIfcLoad.js');
           if (isStale()) return;
           await loadUnboundedIfc({
-            file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError,
+            file, modelId, signal: metadataAbort.signal, isCurrent, onError: showLoadError, settle: () => settleLoadUi(),
             begin: () => initializeModel('unbounded'),
             publish: () => {
               activity.published = true; trace.finish({ loadPath: 'wasm' });

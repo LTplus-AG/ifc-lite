@@ -11,7 +11,7 @@ use crate::{
     LandXmlSourceId,
 };
 
-use super::super::{Capture, Code, PairListTarget, TinHandler};
+use super::super::{Code, PairListTarget, TinHandler};
 use super::references::{
     ambiguous_reference, missing_reference, unique_reference, ReferenceResolution,
 };
@@ -174,91 +174,90 @@ impl TinHandler<'_> {
                 .or_default()
                 .push(source_id.clone());
         }
-        // Temporarily move these bounded collections out so each inner loop
-        // can poll the parser cancellation hook without aliasing its output.
+        // Move these bounded collections out so each inner loop can poll the
+        // parser cancellation hook without aliasing its output. The only
+        // caller, `finish`, consumes the handler, so an early error has no
+        // one to restore them for.
         let mut roadways = std::mem::take(&mut self.roadways);
         let mut cross_section_surfaces = std::mem::take(&mut self.cross_section_surfaces);
-        let result = (|| -> Result<()> {
-            for roadway in &mut roadways {
-                for reference in &roadway.alignment_refs {
-                    self.check_cancel_and_work(1)?;
+        for roadway in &mut roadways {
+            for reference in &roadway.alignment_refs {
+                self.check_cancel_and_work(1)?;
+                match unique_reference(&alignment_ids, reference) {
+                    Ok(source_id) => roadway.alignment_source_ids.push(source_id),
+                    Err(ReferenceResolution::Missing) => {
+                        self.record_capability_diagnostic(missing_reference(
+                            &roadway.source_id,
+                            "LandXML/Roadways/Roadway/@alignmentRefs",
+                            "Roadway",
+                            "Alignment",
+                            reference,
+                        ))?
+                    }
+                    Err(ReferenceResolution::Ambiguous) => {
+                        self.record_capability_diagnostic(ambiguous_reference(
+                            &roadway.source_id,
+                            "LandXML/Roadways/Roadway/@alignmentRefs",
+                            "Roadway",
+                            "Alignment",
+                            reference,
+                        ))?
+                    }
+                }
+            }
+            for reference in &roadway.surface_refs {
+                self.check_cancel_and_work(1)?;
+                match unique_reference(&surface_ids, reference) {
+                    Ok(source_id) => roadway.surface_source_ids.push(source_id),
+                    Err(ReferenceResolution::Missing) => {
+                        self.record_capability_diagnostic(missing_reference(
+                            &roadway.source_id,
+                            "LandXML/Roadways/Roadway/@surfaceRefs",
+                            "Roadway",
+                            "Surface",
+                            reference,
+                        ))?
+                    }
+                    Err(ReferenceResolution::Ambiguous) => {
+                        self.record_capability_diagnostic(ambiguous_reference(
+                            &roadway.source_id,
+                            "LandXML/Roadways/Roadway/@surfaceRefs",
+                            "Roadway",
+                            "Surface",
+                            reference,
+                        ))?
+                    }
+                }
+            }
+            for reference in &roadway.grade_model_refs {
+                self.check_cancel_and_work(1)?;
+                self.record_capability_diagnostic(LandXmlCapabilityDiagnostic {
+                    code: LandXmlCapabilityDiagnosticCode::UnsupportedGradeModelReference,
+                    source_id: Some(roadway.source_id.clone()),
+                    source_path: "LandXML/Roadways/Roadway/@gradeModelRefs".to_owned(),
+                    message: format!("Roadway retains GradeModel reference \"{reference}\"; GradeModel source records are not supported"),
+                })?;
+            }
+        }
+        for surface in &mut cross_section_surfaces {
+            for point in &mut surface.points {
+                self.check_cancel_and_work(1)?;
+                if let Some(reference) = &point.alignment_ref {
                     match unique_reference(&alignment_ids, reference) {
-                        Ok(source_id) => roadway.alignment_source_ids.push(source_id),
-                        Err(ReferenceResolution::Missing) => {
-                            self.record_capability_diagnostic(missing_reference(
-                                &roadway.source_id,
-                                "LandXML/Roadways/Roadway/@alignmentRefs",
-                                "Roadway",
-                                "Alignment",
-                                reference,
-                            ))?
-                        }
-                        Err(ReferenceResolution::Ambiguous) => {
-                            self.record_capability_diagnostic(ambiguous_reference(
-                                &roadway.source_id,
-                                "LandXML/Roadways/Roadway/@alignmentRefs",
-                                "Roadway",
-                                "Alignment",
-                                reference,
-                            ))?
-                        }
-                    }
-                }
-                for reference in &roadway.surface_refs {
-                    self.check_cancel_and_work(1)?;
-                    match unique_reference(&surface_ids, reference) {
-                        Ok(source_id) => roadway.surface_source_ids.push(source_id),
-                        Err(ReferenceResolution::Missing) => {
-                            self.record_capability_diagnostic(missing_reference(
-                                &roadway.source_id,
-                                "LandXML/Roadways/Roadway/@surfaceRefs",
-                                "Roadway",
-                                "Surface",
-                                reference,
-                            ))?
-                        }
-                        Err(ReferenceResolution::Ambiguous) => {
-                            self.record_capability_diagnostic(ambiguous_reference(
-                                &roadway.source_id,
-                                "LandXML/Roadways/Roadway/@surfaceRefs",
-                                "Roadway",
-                                "Surface",
-                                reference,
-                            ))?
-                        }
-                    }
-                }
-                for reference in &roadway.grade_model_refs {
-                    self.check_cancel_and_work(1)?;
-                    self.record_capability_diagnostic(LandXmlCapabilityDiagnostic {
-                        code: LandXmlCapabilityDiagnosticCode::UnsupportedGradeModelReference,
-                        source_id: Some(roadway.source_id.clone()),
-                        source_path: "LandXML/Roadways/Roadway/@gradeModelRefs".to_owned(),
-                        message: format!("Roadway retains GradeModel reference \"{reference}\"; GradeModel source records are not supported"),
-                    })?;
-                }
-            }
-            for surface in &mut cross_section_surfaces {
-                for point in &mut surface.points {
-                    self.check_cancel_and_work(1)?;
-                    if let Some(reference) = &point.alignment_ref {
-                        match unique_reference(&alignment_ids, reference) {
-                            Ok(source_id) => point.alignment_source_id = Some(source_id),
-                            Err(ReferenceResolution::Missing) => self.record_capability_diagnostic(
-                                missing_reference(&point.source_id, "LandXML/Alignments/Alignment/CrossSects/CrossSect/DesignCrossSectSurf/CrossSectPnt/@alignRef", "CrossSectPnt", "Alignment", reference),
-                            )?,
-                            Err(ReferenceResolution::Ambiguous) => self.record_capability_diagnostic(
-                                ambiguous_reference(&point.source_id, "LandXML/Alignments/Alignment/CrossSects/CrossSect/DesignCrossSectSurf/CrossSectPnt/@alignRef", "CrossSectPnt", "Alignment", reference),
-                            )?,
-                        }
+                        Ok(source_id) => point.alignment_source_id = Some(source_id),
+                        Err(ReferenceResolution::Missing) => self.record_capability_diagnostic(
+                            missing_reference(&point.source_id, "LandXML/Alignments/Alignment/CrossSects/CrossSect/DesignCrossSectSurf/CrossSectPnt/@alignRef", "CrossSectPnt", "Alignment", reference),
+                        )?,
+                        Err(ReferenceResolution::Ambiguous) => self.record_capability_diagnostic(
+                            ambiguous_reference(&point.source_id, "LandXML/Alignments/Alignment/CrossSects/CrossSect/DesignCrossSectSurf/CrossSectPnt/@alignRef", "CrossSectPnt", "Alignment", reference),
+                        )?,
                     }
                 }
             }
-            Ok(())
-        })();
+        }
         self.roadways = roadways;
         self.cross_section_surfaces = cross_section_surfaces;
-        result
+        Ok(())
     }
 
     pub(in super::super) fn finish_road_element(&mut self) -> Result<()> {
@@ -296,27 +295,6 @@ impl TinHandler<'_> {
             self.active_roadway_source_id = None;
         }
         Ok(())
-    }
-
-    pub(in super::super) fn finish_road_capture(&mut self, capture: Capture) -> Result<bool> {
-        match capture {
-            Capture::ProfilePoint { text, curve, .. } => {
-                self.finish_profile_point(&text, curve)?;
-                Ok(true)
-            }
-            Capture::PairList { text, target, .. } => {
-                self.finish_pair_list(&text, target)?;
-                Ok(true)
-            }
-            Capture::CrossSectionPoint { text, point, .. } => {
-                self.finish_cross_section_point(&text, point)?;
-                Ok(true)
-            }
-            capture => {
-                self.capture = Some(capture);
-                Ok(false)
-            }
-        }
     }
 
     pub(in super::super) fn record_preserved_only(

@@ -15,9 +15,9 @@ import { InteractionEffectsGovernor } from './interaction-effects-governor.js';
 import { PickClipRevision } from './pick-clip-revision.js';
 import { SelectionSnapshot } from './selection-highlight.js';
 import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
-import { VisualEnhancementResolver, livePostEffects } from './visual-enhancement.js';
+import { VisualEnhancementResolver } from './visual-enhancement.js';
 import { XRayAlpha, XRayEpochTracker } from './xray-alpha.js';
-import { DEFAULT_GHOST_ALPHA, shouldRouteMeshTransparent } from './overlay-routing.js';
+import { DEFAULT_GHOST_ALPHA } from './overlay-routing.js';
 import type { Mesh, RenderOptions } from './types.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import type { sourceFrustumFromRte } from './rte-frustum.js';
@@ -36,33 +36,11 @@ function makeMesh(expressId: number, alpha = 1.0, transparency = 0.0): Mesh {
 }
 
 describe('renderer-frame-setup', () => {
-    it('normalizeFrameClearColor handles default, tuple, object, and repeated getter evaluation', () => {
+    it('normalizeFrameClearColor gives the default, converts a tuple, and passes an object through', () => {
         assert.deepEqual(normalizeFrameClearColor({}), { r: 0.1, g: 0.1, b: 0.1, a: 1 });
         assert.deepEqual(normalizeFrameClearColor({ clearColor: [0.2, 0.4, 0.6, 0.8] }), { r: 0.2, g: 0.4, b: 0.6, a: 0.8 });
         const literal = { r: 0.5, g: 0.25, b: 0.75, a: 1 };
         assert.equal(normalizeFrameClearColor({ clearColor: literal }), literal);
-
-        let reads = 0;
-        const dynamicTuple = {
-            get clearColor(): [number, number, number, number] {
-                reads++;
-                return [reads * 0.1, 0.2, 0.3, 1];
-            },
-        };
-        const resolved = normalizeFrameClearColor(dynamicTuple);
-        assert.equal(reads, 6);
-        assert.ok(Math.abs(resolved.r - 0.3) < 1e-12);
-
-        let throwReads = 0;
-        const throwingOnSecond = {
-            get clearColor(): [number, number, number, number] {
-                throwReads++;
-                if (throwReads === 2) throw new Error('second read boom');
-                return [0.1, 0.2, 0.3, 1];
-            },
-        };
-        assert.throws(() => normalizeFrameClearColor(throwingOnSecond), /second read boom/);
-        assert.equal(throwReads, 2);
     });
 
     /** Real trackers around a fake scene, pipeline and highlighter that log each call with its arguments. */
@@ -110,7 +88,6 @@ describe('renderer-frame-setup', () => {
                 },
             },
             raycastEngine: { cornerMarkers: { set: (value) => { calls.push(['cornerMarkers.set', value]); } } },
-            defaultGhostAlpha: DEFAULT_GHOST_ALPHA,
             visibilityVersion: 0, lastColorOverrideGen: 0, xrayVersion: 0, partialBatchEpoch: 0,
             lastHadPartialSources: false, xrayAlpha: null, xrayAlphaEpoch: -1,
             createMeshFromData: (piece) => { calls.push(['createMeshFromData', piece.expressId]); return { ok: false, reason: 'device-lost' } as never; },
@@ -363,8 +340,6 @@ describe('renderer-frame-setup', () => {
             getModelBounds: () => { modelBoundsReads++; return null; },
             shadowOccluderBatches: () => [],
             requestRender: () => {},
-            livePostEffects,
-            shouldRouteMeshTransparent,
             packIndividualMeshUniforms: (inp) => {
                 packedOrder = inp.meshes.map((m) => m.expressId);
                 return new Set();
@@ -456,13 +431,14 @@ describe('renderer-frame-setup', () => {
         const camera = { getProjectionMode: () => s.projection };
         const modelBounds = tag('model-bounds'), packed = new Set<Mesh>(), clip = tag('pick-clip');
         const textured: never[] = [], meshes = [makeMesh(10), makeMesh(5, 0.4)];
+        const sceneMeshes = [...meshes, makeMesh(20)]; // one more than the frame draws: it is culled or hidden, yet still casts a shadow
         let packInput: Record<string, unknown> = {}, shadowInput: Record<string, unknown> = {};
         const host: RendererFramePassesHost<typeof pipeline, typeof device, typeof pool, typeof exclusions, typeof camera> = {
             canvas: { width: 800, height: 600 }, device: { getFormat: () => 'bgra8unorm' }, camera, pipeline, pixelRatio: 2,
             scene: {
                 getInstancedTemplates: () => s.templates, getGpuInstancePool: () => (s.pooled ? pool : null),
                 setGpuPoolHover: (...a) => { calls.push(['setGpuPoolHover', ...a]); },
-                getTexturedMeshes: () => textured, getMeshes: () => meshes,
+                getTexturedMeshes: () => textured, getMeshes: () => sceneMeshes,
             },
             raycastEngine: { cornerMarkers: { set: (value) => { calls.push(['cornerMarkers.set', value]); } } },
             frameVisibility: { write: (...a) => { calls.push(['frameVisibility.write', ...a.slice(0, 4)]); a[4](); return true; } },
@@ -479,8 +455,6 @@ describe('renderer-frame-setup', () => {
             activePickClip: () => clip, getModelBounds: () => modelBounds,
             shadowOccluderBatches: (...a) => { calls.push(['shadowOccluderBatches', ...a]); return []; },
             requestRender: () => { calls.push(['requestRender']); },
-            livePostEffects: (enhancement, live) => { calls.push(['livePostEffects', live]); return { ...livePostEffects(enhancement, live), edges: false }; },
-            shouldRouteMeshTransparent,
             packIndividualMeshUniforms: (input) => { packInput = input as never; calls.push(['pack']); return packed; },
             traceColorFrameEncoder: (capture, encoder) => { calls.push(['trace', capture, encoder]); return tracedEncoder; },
             beginGpuTiming: (...a) => { calls.push(['beginGpuTiming', ...a]); },
@@ -490,7 +464,7 @@ describe('renderer-frame-setup', () => {
             getSectionExclusions: (d) => { assert.equal(d, device); return exclusions; },
         };
         const visibility = {
-            visualEnhancement: new VisualEnhancementResolver().resolve(undefined), interacting: true, governorEffectsLive: true,
+            visualEnhancement: new VisualEnhancementResolver().resolve({ separationLines: { enabled: false } }), interacting: true, governorEffectsLive: true,
             hasIsolatedFilter: false, hasVisibilityFiltering: false, selectedId: 5, selectedIds: new Set([5]), selectedModelIndex: 1,
             selectedExpressIds: new Set([5]), newVisibilityVersion: 3, colorOverrideGen: 0, partialEpochChanged: false, xrayActive: false,
             selectedMeshes: [], meshes, xray: new XRayAlpha({}, new Set()), colorOverrides: null,
@@ -506,7 +480,7 @@ describe('renderer-frame-setup', () => {
             return prepareRendererFramePasses(host, { ...input, ...extra, options });
         };
         const named = (name: string) => calls.filter((c) => c[0] === name).map((c) => c.slice(1));
-        return { host, s, calls, frame, named, views, input, device, pipeline, pool, exclusions, camera, clip, modelBounds, packed, meshes, textured, sectionNormal, mainEncoder, tracedEncoder, preEncoder, lead, packInput: () => packInput, shadowInput: () => shadowInput };
+        return { host, s, calls, frame, named, views, input, device, pipeline, pool, exclusions, camera, clip, modelBounds, packed, meshes, sceneMeshes, textured, sectionNormal, mainEncoder, tracedEncoder, preEncoder, lead, packInput: () => packInput, shadowInput: () => shadowInput };
     }
 
     it('prepareRendererFramePasses runs its steps in order and hands each the frame inputs', () => {
@@ -522,7 +496,7 @@ describe('renderer-frame-setup', () => {
         };
         const out = h.frame(options);
         assert.deepEqual(h.calls, [
-            ['livePostEffects', true], ['sceneView', 800, 600], ['resolveSectionFrame', options, true],
+            ['sceneView', 800, 600], ['resolveSectionFrame', options, true],
             ['exclusions.update', sectionExcludedIds],
             ['frameVisibility.write', h.exclusions, 3, hiddenIds, isolatedIds], ['requestRender'],
             ['pickClipRevision.note', h.clip, true], ['cornerMarkers.set', null], ['pack'],
@@ -544,7 +518,7 @@ describe('renderer-frame-setup', () => {
         assert.deepEqual(shadow, {
             device: h.device, encoder: h.tracedEncoder, pipeline: h.pipeline, camera: h.camera, canvasWidth: 800, canvasHeight: 600, options,
             bounds: h.modelBounds, relativeToEyeFrame, sectionPlaneData: out.sectionPlaneData, sectionExcludedIds, extraClipPlanes: h.s.extraPlanes,
-            instancePool: h.pool, directTemplates: [h.s.templates[1]], textured: h.textured, meshes: h.meshes,
+            instancePool: h.pool, directTemplates: [h.s.templates[1]], textured: h.textured, meshes: h.sceneMeshes,
         });
         getOccluderBatches();
         assert.deepEqual(h.named('shadowOccluderBatches'), [[options, h.device]]);
@@ -597,7 +571,7 @@ describe('renderer-frame-setup', () => {
 
     it('prepareRendererFramePasses defers post passes only outside a capture, and culls early only in orthographic', () => {
         const h = makePassesHarness();
-        assert.deepEqual([h.frame({ deferPostPasses: true }).deferPost, h.named('livePostEffects')], [true, [[false]]]);
+        assert.equal(h.frame({ deferPostPasses: true }).deferPost, true);
         const capture = {} as never;
         assert.equal(h.frame({ deferPostPasses: true }, { colorCapture: capture }).deferPost, false);
         assert.equal(h.named('trace')[0][0], capture);
@@ -610,5 +584,24 @@ describe('renderer-frame-setup', () => {
         assert.equal(h.frame({}).orthoPre, false);
         Object.assign(h.host, { rasterResolveOptions: { reflections: false } });
         assert.equal(h.frame({}).needsObjectIdPass, false);
+    });
+
+    it('prepareRendererFramePasses needs object ids for edge lines only while post effects are live', () => {
+        const h = makePassesHarness();
+        Object.assign(h.host, { rasterResolve: null }); // reflections need object ids too
+        const edges = { ...h.input.visibility, visualEnhancement: new VisualEnhancementResolver().resolve({ separationLines: { enabled: true, quality: 'low' } }) };
+        const needs = (options: RenderOptions, visibility: typeof edges) => h.frame(options, { visibility }).needsObjectIdPass;
+        assert.equal(needs({}, edges), true);
+        assert.equal(needs({ deferPostPasses: true }, edges), false, 'the frame defers its post passes');
+        assert.equal(needs({}, { ...edges, governorEffectsLive: false }), false, 'the governor switched effects off');
+        assert.equal(needs({}, h.input.visibility), false, 'edge lines are off');
+    });
+
+    it('prepareRendererFramePasses keeps a colour-overridden glass mesh opaque unless the user faded it (#677, #13179)', () => {
+        const h = makePassesHarness();
+        const colorOverrides = new Map<number, [number, number, number, number]>([[5, [1, 0, 0, 1]]]);
+        const routed = (visibility: typeof h.input.visibility) => ids(h.frame({}, { visibility }).transparentMeshes);
+        assert.deepEqual(routed({ ...h.input.visibility, colorOverrides }), []);
+        assert.deepEqual(routed({ ...h.input.visibility, colorOverrides, xray: new XRayAlpha({ transparencyOverrides: new Map([[5, 0.3]]) }, new Set()) }), [5]);
     });
 });

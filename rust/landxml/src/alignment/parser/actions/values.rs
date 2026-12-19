@@ -6,6 +6,7 @@ use super::super::super::{
     LandXmlPlanPoint, LandXmlRadius, LandXmlRotation, LandXmlSuperelevationEventKind,
 };
 use super::super::state::invalid;
+use crate::semantics::{finite, plan_coordinate};
 use crate::xml::{attr, required, Attributes, Result};
 
 pub(in crate::alignment::parser) fn superelevation_event(
@@ -38,19 +39,6 @@ pub(super) fn optional_finite_attr(
         .transpose()
 }
 
-fn finite(value: &str, context: &str) -> Result<f64> {
-    let parsed = value
-        .parse::<f64>()
-        .map_err(|_| invalid(format!("{context} has invalid numeric value")))?;
-    if parsed.is_finite() {
-        Ok(parsed)
-    } else {
-        Err(invalid(format!(
-            "{context} requires a finite numeric value"
-        )))
-    }
-}
-
 pub(super) fn radius(value: &str) -> Result<LandXmlRadius> {
     if value == "INF" {
         return Ok(LandXmlRadius::Infinite);
@@ -68,23 +56,12 @@ pub(super) fn rotation(value: &str) -> Result<LandXmlRotation> {
 }
 
 pub(super) fn plan_point(text: &str) -> Result<LandXmlPlanPoint> {
-    let values: Vec<f64> = text
-        .split_ascii_whitespace()
-        .map(|value| finite(value, "coordinate"))
-        .collect::<Result<_>>()?;
-    match values.as_slice() {
-        [northing, easting] => Ok(LandXmlPlanPoint {
-            northing: *northing,
-            easting: *easting,
-            elevation: None,
-        }),
-        [northing, easting, elevation] => Ok(LandXmlPlanPoint {
-            northing: *northing,
-            easting: *easting,
-            elevation: Some(*elevation),
-        }),
-        _ => Err(invalid("coordinate requires northing easting [elevation]")),
-    }
+    let coordinate = plan_coordinate(text)?;
+    Ok(LandXmlPlanPoint {
+        northing: coordinate.northing,
+        easting: coordinate.easting,
+        elevation: coordinate.elevation,
+    })
 }
 
 pub(super) fn point_list(text: &str, dimension: usize) -> Result<Vec<LandXmlPlanPoint>> {

@@ -125,13 +125,14 @@ pub(crate) struct NumericalOutcome {
 
 impl NumericalOutcome {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn complete_cut(&self) -> bool {
+    fn complete_cut(&self) -> bool {
         self.result.is_ok() && self.effects.complete_cut()
     }
 
-    /// Accept the geometry and publish once. A stop reached by the cut keeps
-    /// only its kernel failures; an unwind publishes what was reached, then
-    /// resumes the original panic payload.
+    /// Accept the geometry and publish once. Only accepted geometry publishes
+    /// its cut, rectangle and consumed effects and commits its route
+    /// telemetry: a stop reached by the cut keeps only its kernel failures,
+    /// and so does an unwind, which then resumes the original panic payload.
     pub(crate) fn publish(self, router: &GeometryRouter) -> Result<Mesh> {
         match self.result {
             Ok(mesh) => match crate::resource::check_current() {
@@ -146,11 +147,24 @@ impl NumericalOutcome {
                 }
             },
             Err(panic) => {
-                self.effects.publish(router);
-                self.telemetry.commit();
+                self.effects.publish_failures(router);
                 std::panic::resume_unwind(panic)
             }
         }
+    }
+
+    /// [`Self::publish`] host `id`'s part, then count it toward the host's
+    /// cut-cache observation: only an accepted part is observed, on the
+    /// synchronous and the stepped driver alike.
+    pub(crate) fn accept(self, router: &GeometryRouter, id: u32) -> Result<Mesh> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let complete = self.complete_cut();
+        let mesh = self.publish(router)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        router.observe_cut_part(id, || complete);
+        #[cfg(target_arch = "wasm32")]
+        let _ = id;
+        Ok(mesh)
     }
 }
 

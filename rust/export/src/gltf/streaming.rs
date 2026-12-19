@@ -44,6 +44,11 @@ pub struct GltfBuffer {
 /// `nodes` and `buffers` (glTF schema `minItems: 1`). Nothing reaches `sink`
 /// in that case, because an empty chunk is never flushed (#7695,
 /// EXPORT-GEOM-9).
+///
+/// A document carrying a non-finite number (placements about 1e39 m apart
+/// bake past the f32 range) is [`ExportError::Serialization`], and a single
+/// buffer past 4 GiB (one mesh larger than that) is [`ExportError::TooLarge`];
+/// buffers already handed to `sink` are then incomplete (#14048).
 pub fn export_gltf_streaming(
     content: &[u8],
     opts: &GltfOptions,
@@ -305,6 +310,9 @@ fn export_gltf_streaming_impl(
         buffers,
         GltfTextures::default(),
     );
+    // Buffers already handed to `sink` stay there; the error says not to use them.
+    acc.ch.refuse_oversize()?;
+    super::refuse_non_finite(&gltf)?;
     Ok(serde_json::to_vec(&gltf).expect("glTF JSON serializes"))
 }
 

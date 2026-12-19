@@ -20,6 +20,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 
 interface DataConnectorUploadSectionProps {
@@ -101,21 +103,18 @@ export function DataConnectorUploadSection({
       {/* File Upload - Drag and Drop Zone */}
       <div className="space-y-2">
         <Label className="text-sm font-medium">{t('dataConnector.csvFileLabel')}</Label>
-        <input
+        <HiddenFileInput
           ref={fileInputRef}
-          type="file"
           accept=".csv"
           onChange={onFileSelect}
-          className="hidden"
         />
         {!fileName ? (
-          <button
-            type="button"
+          <PlainButton
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-8 cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-8 cursor-pointer ${
               isDragging
                 ? 'border-primary bg-primary/5'
                 : 'border-muted-foreground/25 hover:border-muted-foreground/50 hover:bg-muted/50'
@@ -130,7 +129,7 @@ export function DataConnectorUploadSection({
                 {t('dataConnector.clickToBrowseText')}
               </span>
             </span>
-          </button>
+          </PlainButton>
         ) : (
           <div className="flex items-center gap-2">
             <Badge variant="secondary" className="gap-1.5">

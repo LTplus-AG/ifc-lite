@@ -19,39 +19,23 @@
  * story.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useChanged } from '@/hooks/useChanged';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { Play, AlertCircle, Download, ListPlus, Equal } from 'lucide-react';
+import { useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { useTranslation } from '@/i18n';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from '@/components/ui/dropdown-menu';
-import { cn } from '@/lib/utils';
-import { executeFilterEvaluation } from './search-filter-evaluation';
 import { totalRuleCount } from '@ifc-lite/rules';
-import { downloadResult } from '@/lib/search/result-export';
 import {
   collectFilterResultGlobalIds,
   expandFilterRowsThroughAggregation,
   scanFilterResultRows,
 } from '@/lib/search/isolate-filter-result';
-import { filterResultToSearchResults } from '@/lib/search/filter-result-to-search-results';
-import { selectionKeyColumnIndex } from '@/lib/search/selection-key-column';
-import type { ListDefinition } from '@/lib/lists';
 import { toast } from '@/components/ui/toast';
 import { SearchModalFilterBuilder } from './SearchModal.filter.builder';
-import { RuleSummary } from './SearchModal.filter.ruleSummary';
-
-/** Rows per virtualizer page — tuned for the result table row height. */
-const RESULT_ROW_HEIGHT = 28;
+import { FilterErrorBox, FilterResultTable } from './SearchModal.filter.resultTable';
+import { FilterRunBar } from './SearchModal.filter.runBar';
+import { useSearchFilterRunner } from './useSearchFilterRunner';
+import { useSearchFilterRowActions } from './useSearchFilterRowActions';
 
 export function SearchModalFilter() {
   const { t } = useTranslation();
@@ -112,175 +96,33 @@ export function SearchModalFilter() {
   const multiModel = models.size > 1;
   const filterRuleCount = totalRuleCount(searchFilter.groups);
 
-  // ── Run lifecycle: progress, cancel, limit-hit badge ──────────────────
-  const runController = useRef<AbortController | null>(null);
-  const willAutoRun = autoRunPending && filterRuleCount > 0 && !searchFilterRunning;
-  const [progress, setProgress] = useState<{ scanned: number; total: number } | null>(
-    () => (willAutoRun ? { scanned: 0, total: 0 } : null),
-  );
-  const [limitHit, setLimitHit] = useState<number | null>(null);
-
-  if (useChanged([autoRunPending]) && willAutoRun) {
-    setLimitHit(null);
-    setProgress({ scanned: 0, total: 0 });
-  }
-
-  const handleFilterSettled = useCallback((controller: AbortController) => {
-    if (runController.current === controller) {
-      runController.current = null;
-      useViewerStore.getState().setSearchFilterRunning(false);
-      setProgress(null);
-    }
-  }, []);
-
-  const runFilter = useCallback(async () => {
-    if (searchFilterRunning) return;
-    if (totalRuleCount(searchFilter.groups) === 0) {
-      setSearchFilterError(t('searchModal.filterRun.noRulesError'));
-      return;
-    }
-
-    runController.current?.abort();
-    const controller = new AbortController();
-    runController.current = controller;
-
-    setLimitHit(null);
-    setProgress({ scanned: 0, total: 0 });
-
-    await executeFilterEvaluation(controller, searchFilter, searchQuery, {
-      onProgress: (scanned, total) => setProgress({ scanned, total }),
-      onLimitHit: (limit) => setLimitHit(limit),
-      onSettled: handleFilterSettled,
-    });
-  }, [handleFilterSettled, searchFilter, searchFilterRunning, searchQuery, setSearchFilterError, t]);
-
-  const cancelFilter = useCallback(() => {
-    runController.current?.abort();
-  }, []);
-
-  // Auto-run when the Filter was populated from outside the modal (a
-  // Hierarchy node click arms `searchFilterAutoRunPending`). Because the
-  // panel only mounts when the modal is open, the flag survives a closed
-  // modal and fires on the next open — so the user sees results without
-  // pressing Run. Clear the flag first so a slow run can't re-trigger.
-  useEffect(() => {
-    if (!autoRunPending) return;
-    setAutoRunPending(false);
-    if (totalRuleCount(searchFilter.groups) === 0) {
-      // Hierarchy cleared the last rule — drop the stale table rather than
-      // run an empty filter (which the runner rejects anyway).
-      setSearchFilterResult(null);
-    } else if (!searchFilterRunning) {
-      runController.current?.abort();
-      const controller = new AbortController();
-      runController.current = controller;
-      void executeFilterEvaluation(controller, searchFilter, searchQuery, {
-        onProgress: (scanned, total) => setProgress({ scanned, total }),
-        onLimitHit: (limit) => setLimitHit(limit),
-        onSettled: handleFilterSettled,
-      });
-    }
-  }, [
-    autoRunPending,
-    handleFilterSettled,
+  const { progress, limitHit, runFilter, cancelFilter } = useSearchFilterRunner({
     searchFilter,
     searchFilterRunning,
     searchQuery,
+    filterRuleCount,
+    autoRunPending,
     setAutoRunPending,
     setSearchFilterResult,
-  ]);
+    setSearchFilterError,
+    noRulesErrorMessage: t('searchModal.filterRun.noRulesError'),
+  });
 
-  // Cancel any in-flight run when the modal unmounts so background
-  // chunked work doesn't keep ticking after close.
-  useEffect(() => () => {
-    runController.current?.abort();
-  }, []);
-
-  // Locate the model_id column (only present in federated runs) — same
-  // routing rule as before: known column → use that model's id space.
-  const modelIdColumnIndex = useMemo(() => {
-    const cols = searchFilterResult?.columns;
-    if (!cols) return -1;
-    return cols.indexOf('model_id');
-  }, [searchFilterResult]);
-
-  const selectionKeyIndex = useMemo(() => {
-    const cols = searchFilterResult?.columns;
-    if (!cols) return -1;
-    return selectionKeyColumnIndex(cols);
-  }, [searchFilterResult]);
-
-  // Frozen (per-run) conversion of the filter table into SearchResult-shaped
-  // entries so the existing vim-cycle machinery (enterVimCycle/stepVimCycle,
-  // stepped by SearchInline's n/N listener) can step through Filter-tab
-  // results the same way it steps through Search-tab results. Only recomputed
-  // when the result table itself changes, not per click, so the array identity
-  // stays stable across a run's clicks — the same 'frozen snapshot' semantics
-  // the Search tab's cycle documents (searchSlice.ts SearchVimCycleState).
-  const cycleResults = useMemo(
-    () => (searchFilterResult ? filterResultToSearchResults(searchFilterResult, activeModelId) : []),
-    [searchFilterResult, activeModelId],
-  );
-
-  const handleRowClick = useCallback((row: unknown[]) => {
-    if (selectionKeyIndex < 0) return;
-    const rowModelId = modelIdColumnIndex >= 0 && typeof row[modelIdColumnIndex] === 'string'
-      ? (row[modelIdColumnIndex] as string)
-      : activeModelId;
-    if (!rowModelId) return;
-    const raw = row[selectionKeyIndex];
-    const expressId = typeof raw === 'number'
-      ? raw
-      : typeof raw === 'string'
-        ? Number(raw)
-        : null;
-    // Kept in sync with filter-result-to-search-results.ts's identical
-    // guard: express ids are Uint32Array-backed integers, so a row must
-    // satisfy the same Number.isInteger check to be clickable as it does
-    // to enter the vim cycle (otherwise a row could be one but not the
-    // other).
-    if (expressId === null || !Number.isInteger(expressId) || expressId <= 0) return;
-    const globalId = toGlobalIdFromModels(models, rowModelId, expressId);
-    // Clear any live multi-selection FIRST. `frameSelection` prefers the
-    // numeric `selectedEntityIds` set over `selectedEntityId`
-    // (Viewport.tsx:935), so a stale set left over from a previous
-    // box/basket selection would frame the OLD elements instead of this row.
-    // Ordering is load-bearing: `setSelectedEntityIds([])` also resets
-    // `selectedEntityId`, so it has to run before the two setters below —
-    // same sequence HierarchyPanel uses (HierarchyPanel.tsx:410-411).
-    setSelectedEntityIds([]);
-    setSelectedEntityId(globalId);
-    setSelectedEntity({ modelId: rowModelId, expressId });
-    if (cameraCallbacks.frameSelection) {
-      window.setTimeout(() => cameraCallbacks.frameSelection?.(), 50);
-    }
-    // Enter the vim cycle so n/N steps through the rest of this run's
-    // matches, same as the Search tab. Index is found by (modelId, expressId)
-    // rather than by row position, since filterResultToSearchResults can skip
-    // unselectable rows and the two arrays needn't stay position-aligned.
-    const cycleIndex = cycleResults.findIndex(
-      (r) => r.modelId === rowModelId && r.expressId === expressId,
-    );
-    if (cycleIndex >= 0) {
-      enterVimCycle(`filter: ${filterRuleCount} rule${filterRuleCount === 1 ? '' : 's'}`, cycleResults, cycleIndex);
-    }
-    // Close the modal so the framing is actually visible. The dialog overlay
-    // is `fixed inset-0 bg-scrim/80` (ui/dialog.tsx), so without this the
-    // camera does fly to the element behind a full-screen scrim and the click
-    // reads as doing nothing. The Search tab (SearchModal.text.tsx) and the
-    // inline bar (SearchInline.tsx) both already close on commit; this is
-    // parity with them and with the modal's own documented commit semantics
-    // ("select + frame + ... + close", SearchModal.tsx:19).
-    // Results survive: `searchFilterResult` is only dropped on a model change
-    // (store/index.ts:544), never on close, so reopening shows the same table
-    // without re-running the filter.
-    setSearchModalOpen(false);
-  }, [activeModelId, cameraCallbacks, cycleResults, enterVimCycle, models, modelIdColumnIndex, filterRuleCount, selectionKeyIndex, setSearchModalOpen, setSelectedEntity, setSelectedEntityId, setSelectedEntityIds]);
-
-  const handleExport = useCallback((format: 'csv' | 'json') => {
-    if (!searchFilterResult || searchFilterResult.rows.length === 0) return;
-    downloadResult(searchFilterResult, format);
-  }, [searchFilterResult]);
+  const { selectionKeyIndex, handleRowClick, handleExport, handleCreateList } = useSearchFilterRowActions({
+    searchFilter,
+    searchFilterResult,
+    filterRuleCount,
+    models,
+    activeModelId,
+    setSelectedEntity,
+    setSelectedEntityId,
+    setSelectedEntityIds,
+    enterVimCycle,
+    cameraCallbacks,
+    setPendingListDraft,
+    setListPanelVisible,
+    setSearchModalOpen,
+  });
 
   /** Isolate the filter result's elements in the 3D view — same store
    *  channel (`isolateEntities` / `isolatedEntities`) HierarchyPanel uses
@@ -441,72 +283,8 @@ export function SearchModalFilter() {
     isolateEntities,
     cameraCallbacks,
     setSearchModalOpen,
+    t,
   ]);
-
-  /** Freeze the current filter result into a new list — a per-model snapshot
-   *  of the matched express IDs — and open the list builder to configure
-   *  columns. Keyed by model so federated results don't over-select when
-   *  local express IDs collide across files. */
-  const handleCreateList = useCallback(() => {
-    const result = searchFilterResult;
-    if (!result || result.rows.length === 0) return;
-
-    const byModel: Record<string, number[]> = {};
-    for (const row of scanFilterResultRows(result, activeModelId ?? 'default')) {
-      (byModel[row.modelId] ??= []).push(row.expressId);
-    }
-    const total = Object.values(byModel).reduce((n, ids) => n + ids.length, 0);
-    if (total === 0) return;
-
-    // Seed columns from the property / quantity rules the filter used, so a
-    // NetVolume (or any pset value) the user filtered on shows up as a column
-    // without re-adding it by hand. (#1462) Name + Class stay as the base set.
-    const columns: ListDefinition['columns'] = [
-      { id: 'attr-name', source: 'attribute', propertyName: 'Name', label: 'Name' },
-      { id: 'attr-class', source: 'attribute', propertyName: 'Class', label: 'Class' },
-    ];
-    const seenCol = new Set<string>();
-    for (const rule of searchFilter.groups.flatMap((g) => g.rules)) {
-      if (rule.kind === 'property' && rule.setName && rule.propertyName) {
-        const key = `property:${rule.setName}:${rule.propertyName}`;
-        if (seenCol.has(key)) continue;
-        seenCol.add(key);
-        columns.push({
-          id: `col-${columns.length}`,
-          source: 'property',
-          psetName: rule.setName,
-          propertyName: rule.propertyName,
-          label: rule.propertyName,
-        });
-      } else if (rule.kind === 'quantity' && rule.setName && rule.quantityName) {
-        const key = `quantity:${rule.setName}:${rule.quantityName}`;
-        if (seenCol.has(key)) continue;
-        seenCol.add(key);
-        columns.push({
-          id: `col-${columns.length}`,
-          source: 'quantity',
-          psetName: rule.setName,
-          propertyName: rule.quantityName,
-          label: rule.quantityName,
-        });
-      }
-    }
-
-    const now = Date.now();
-    const draft: ListDefinition = {
-      id: crypto.randomUUID(),
-      name: 'Filter result',
-      createdAt: now,
-      updatedAt: now,
-      entityTypes: [],
-      expressIdsByModel: byModel,
-      groups: [],
-      columns,
-    };
-    setPendingListDraft(draft);
-    setListPanelVisible(true);
-    setSearchModalOpen(false);
-  }, [searchFilterResult, searchFilter.groups, activeModelId, setPendingListDraft, setListPanelVisible, setSearchModalOpen]);
 
   if (!activeStore) {
     return (
@@ -528,120 +306,22 @@ export function SearchModalFilter() {
       </div>
 
       {/* ── Run bar: status · run/cancel · export ──────────────────────── */}
-      <div className="flex items-center gap-2 border-b px-3 py-2 text-2xs">
-        <RuleSummary
-          ruleCount={filterRuleCount}
-          groupCount={searchFilter.groups.length}
-          combinator={searchFilter.groups[0]?.combinator ?? 'AND'}
-          limit={searchFilter.limit}
-        />
-
-        {progress && progress.total > 0 && (
-          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            <span className="relative h-1.5 w-32 overflow-hidden rounded bg-border">
-              <span
-                className="absolute left-0 top-0 h-full bg-primary transition-[width] duration-100"
-                style={{
-                  width: `${Math.min(100, Math.round((progress.scanned / progress.total) * 100))}%`,
-                }}
-              />
-            </span>
-            <span className="font-mono">
-              {progress.scanned.toLocaleString()} / {progress.total.toLocaleString()}
-            </span>
-          </span>
-        )}
-        {progress && progress.total <= 0 && (
-          <span className="font-mono text-muted-foreground">
-            {t('searchModal.filterRun.scannedCount', { count: progress.scanned.toLocaleString() })}
-          </span>
-        )}
-
-        {!searchFilterRunning && limitHit !== null && (
-          <span
-            className="rounded bg-muted px-1.5 py-0.5 text-2xs font-semibold text-foreground"
-            title={t('searchModal.filterRun.limitedToTitle')}
-          >
-            {t('searchModal.filterRun.limitedToBadge', { limit: limitHit.toLocaleString() })}
-          </span>
-        )}
-
-        {searchFilterResult && !searchFilterRunning && (
-          <span className="text-muted-foreground">
-            {t('searchModal.filterRun.timingSummary', {
-              runMs: searchFilterResult.runMs,
-              rows: searchFilterResult.rows.length.toLocaleString(),
-            })}
-          </span>
-        )}
-
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!searchFilterResult || searchFilterResult.rows.length === 0}
-            onClick={handleCreateList}
-            className="h-7 gap-1 text-xs"
-            title={t('searchModal.filterRun.createListTitle')}
-          >
-            <ListPlus className="h-3 w-3" /> {t('searchModal.filterRun.createListLabel')}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={!searchFilterResult || searchFilterResult.rows.length === 0}
-            onClick={handleIsolateResult}
-            className="h-7 gap-1 text-xs"
-            title={t('searchModal.filterRun.isolateTitle')}
-          >
-            <Equal className="h-3 w-3" /> {t('searchModal.filterRun.isolateLabel')}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!searchFilterResult || searchFilterResult.rows.length === 0}
-                className="h-7 gap-1 text-xs"
-                title={t('searchModal.filterRun.exportTitle')}
-              >
-                <Download className="h-3 w-3" /> {t('searchModal.filterRun.exportLabel')}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => handleExport('csv')}>
-                {t('searchModal.filterRun.downloadCsv')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => handleExport('json')}>
-                {t('searchModal.filterRun.downloadJson')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {searchFilterRunning ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={cancelFilter}
-              className="h-7 gap-1 text-xs"
-            >
-              {t('common.cancel')}
-            </Button>
-          ) : (
-            <Button
-              variant="default"
-              size="sm"
-              onClick={runFilter}
-              disabled={!canRun}
-              className="h-7 gap-1 text-xs"
-              title={t(canRun ? 'searchModal.filterRun.runTitleReady' : 'searchModal.filterRun.runTitleDisabled')}
-            >
-              <Play className="h-3 w-3" />
-              {t('common.run')}
-            </Button>
-          )}
-        </div>
-      </div>
+      <FilterRunBar
+        ruleCount={filterRuleCount}
+        groupCount={searchFilter.groups.length}
+        combinator={searchFilter.groups[0]?.combinator ?? 'AND'}
+        limit={searchFilter.limit}
+        running={searchFilterRunning}
+        canRun={canRun}
+        progress={progress}
+        limitHit={limitHit}
+        result={searchFilterResult}
+        onCreateList={handleCreateList}
+        onIsolateResult={handleIsolateResult}
+        onExport={handleExport}
+        onRun={runFilter}
+        onCancel={cancelFilter}
+      />
 
       {multiModel && (
         <div className="border-b bg-muted/50 px-3 py-1.5 text-2xs text-muted-foreground">
@@ -658,106 +338,4 @@ export function SearchModalFilter() {
       />
     </div>
   );
-}
-
-// ── Sub-components ────────────────────────────────────────────────────
-
-function FilterErrorBox({ raw }: { raw: string }) {
-  const { t } = useTranslation();
-  return (
-    <div className="border-b bg-danger-surface px-4 py-3">
-      <div className="flex items-start gap-2">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-        <div className="min-w-0 flex-1 text-xs">
-          <div className="font-semibold text-danger">{t('searchModal.filterRun.filterFailed')}</div>
-          <div className="mt-1 break-words text-danger">{raw}</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-interface FilterResultTableProps {
-  result: { columns: string[]; rows: unknown[][] } | null;
-  selectionKeyIndex: number;
-  onRowClick: (row: unknown[]) => void;
-}
-
-function FilterResultTable({ result, selectionKeyIndex, onRowClick }: FilterResultTableProps) {
-  const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const virtualizer = useVirtualizer({
-    count: result?.rows.length ?? 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => RESULT_ROW_HEIGHT,
-    overscan: 20,
-  });
-
-  if (!result) {
-    return (
-      <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-        {t('searchModal.filterRun.addRulesPrompt')}
-      </div>
-    );
-  }
-
-  if (result.rows.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
-        {t('searchModal.filterRun.noMatches')}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-1 min-h-0 flex-col">
-      <div className="flex items-center border-b bg-muted/50 px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-        {result.columns.map((c) => (
-          <div key={c} className="flex-1 truncate px-2 font-mono">
-            {c}
-          </div>
-        ))}
-      </div>
-      <div ref={scrollRef} className="flex-1 overflow-auto">
-        <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
-          {virtualizer.getVirtualItems().map((vRow) => {
-            const row = result.rows[vRow.index];
-            const clickable = selectionKeyIndex >= 0;
-            return (
-              <button type="button" disabled={!clickable}
-                key={vRow.key}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  height: vRow.size,
-                  transform: `translateY(${vRow.start}px)`,
-                }}
-                className={cn(
-                  'flex w-full items-center border-b border-border px-3 text-left text-2xs focus-visible:ring-2 focus-visible:ring-ring',
-                  clickable && 'cursor-pointer hover:bg-muted',
-                )}
-                onClick={() => onRowClick(row)}
-              >
-                {result.columns.map((_, i) => (
-                  <span key={i} className="flex-1 truncate px-2 font-mono">
-                    {formatCell(row[i])}
-                  </span>
-                ))}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function formatCell(v: unknown): string {
-  if (v === null || v === undefined) return '';
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (typeof v === 'bigint') return v.toString();
-  if (typeof v === 'object') return JSON.stringify(v);
-  return String(v);
 }

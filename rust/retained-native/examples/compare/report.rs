@@ -62,7 +62,7 @@ pub struct Report {
     pub source_area: Option<f64>,
 }
 #[path = "unverified.rs"]
-mod unverified;
+pub(crate) mod unverified;
 use unverified::{face_set_closure_summary, says_unverified, unverified_summary};
 impl Report {
     // One comparison row combines both independently measured sides and source expectations.
@@ -109,6 +109,7 @@ impl Report {
         self.source_area = self.area_authorities.get(model, shape.product_id).or_else(|| (shape.cuts == 0 && bands == 0)
             .then(|| ifc_lite_retained_native::oracle::faces::uncut(sources.analytic, shape.product_id)).flatten()
             .map(|faces| faces.values().map(|face| face.area_m2).sum()));
+        let source_volume = authority.map(|a| (a.volume, a.bbox)).or(if opening.is_some() { None } else { source });
         let [source_rel, vol, area, bbox, source_bbox] = self.check_measurements(
             open,
             &format!("{model}:{}", shape.product_id),
@@ -117,7 +118,7 @@ impl Report {
             actual,
             compared,
             exact,
-            authority.map(|a| (a.volume, a.bbox)).or(if opening.is_some() { None } else { source }),
+            source_volume,
             tolerances,
             exact_report_only,
         );
@@ -143,6 +144,9 @@ impl Report {
                 _ => {}
             }
         }
+        // Every measurement check above still ran; only the missing source is added.
+        let source_checked = source_volume.is_some() || opening.is_some() || bounded.is_some();
+        self.record_analytic_omission(&product_label, sources.analytic, shape.product_id, source_checked);
         for result in results.iter().filter(|r| says_unverified(r.family, &results)) {
             self.unverified.push(json!({"product": product_label, "family": result.family, "gated": result.gated, "reason": result.reason}));
         }

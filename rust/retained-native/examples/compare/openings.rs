@@ -15,17 +15,19 @@ pub fn expectations(
     bytes: &[u8],
     sources: &AnalyticQuantitySources,
 ) -> Result<BTreeMap<u32, Option<OpeningExpectation>>, String> {
-    expectations_and_gaps(bytes, sources).map(|(expected, _)| expected)
+    let bundle = SourceBundle::new(bytes.to_vec());
+    expectations_and_gaps(&super::checks::ModelSource::new(bytes, &bundle), sources).map(|(expected, _)| expected)
 }
-/// [`expectations`], plus why each host without a complete one lacks it.
+/// [`expectations`], plus why each host without a complete one lacks it. Reads the
+/// model's shared bundle and index rather than copying the bytes and rescanning them.
 #[allow(clippy::type_complexity)]
 pub fn expectations_and_gaps(
-    bytes: &[u8],
+    model: &super::checks::ModelSource<'_>,
     sources: &AnalyticQuantitySources,
 ) -> Result<(BTreeMap<u32, Option<OpeningExpectation>>, BTreeMap<u32, String>), String> {
-    let source = SourceBundle::new(bytes.to_vec());
-    let mut decoder = source.decoder();
-    let mut scanner = EntityScanner::new(bytes);
+    let source = model.bundle;
+    let mut decoder = model.decoder();
+    let mut scanner = EntityScanner::new(model.bytes);
     let mut spans = PrepassSpans::default();
     while let Some((id, name, start, end)) = scanner.next_entity() {
         spans.stash(name, id, start, end);
@@ -46,12 +48,12 @@ pub fn expectations_and_gaps(
         }
         if !cuts.is_empty() {
             // A face set in the host or a cutter: nominal extrusion quantities miss it.
-            let any_face_set = std::iter::once(&host).chain(&cuts).any(|id| face_set_host::authors_face_set(&source, *id));
+            let any_face_set = std::iter::once(&host).chain(&cuts).any(|id| face_set_host::authors_face_set(source, *id));
             let mut gap = None;
             let expected = if any_face_set {
-                face_set_host::expected(&source, sources, host, &cuts).map_err(|reason| gap = Some(reason)).ok()
+                face_set_host::expected(source, sources, host, &cuts).map_err(|reason| gap = Some(reason)).ok()
             } else {
-                openings::expected(sources, host, &cuts).or_else(|| ifc_lite_retained_native::oracle::mapped::opened_in(&source, host, &cuts))
+                openings::expected(sources, host, &cuts).or_else(|| ifc_lite_retained_native::oracle::mapped::opened_in(source, host, &cuts))
             };
             if expected.as_ref().is_none_or(|e| e.result_volume.is_none()) { gaps.insert(host, gap.map_or_else(|| gap_reason(sources, host, &cuts), str::to_owned)); }
             result.insert(host, expected);

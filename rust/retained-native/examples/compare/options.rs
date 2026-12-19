@@ -6,6 +6,8 @@ pub struct Options {
     pub models: Vec<PathBuf>,
     pub gate: bool,
     pub bless: bool,
+    /// The committed universe, whose every preregistered authority must be compared.
+    pub committed: bool,
 }
 pub fn options() -> Result<Options, Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -24,26 +26,10 @@ pub fn options() -> Result<Options, Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument {arg}").into()),
         }
     }
-    if committed == manifest.is_some() {
-        return Err("choose exactly one of --committed or --manifest".into());
-    }
-    if bless && std::env::var_os("CI").is_some() {
-        return Err("--bless is forbidden in CI".into());
-    }
-    if bless && !committed {
-        return Err("only committed coverage may be blessed".into());
-    }
+    modes(committed, manifest.is_some(), gate, bless, std::env::var_os("CI").is_some())?;
     let models: BTreeSet<PathBuf> = if let Some(path) = manifest {
         let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-        let parent = path.parent().ok_or("manifest has no parent")?;
-        json["files"]
-            .as_array()
-            .ok_or("manifest files missing")?
-            .iter()
-            .filter_map(|f| f["path"].as_str())
-            .filter(|p| p.to_ascii_lowercase().ends_with(".ifc"))
-            .map(|p| parent.join(p))
-            .collect()
+        manifest_models(&json, path.parent().ok_or("manifest has no parent")?)?
     } else {
         committed_models(Path::new("."))?.into_iter().map(PathBuf::from).collect()
     };
@@ -53,7 +39,37 @@ pub fn options() -> Result<Options, Box<dyn std::error::Error>> {
         models: models.into_iter().collect(),
         gate,
         bless,
+        committed,
     })
+}
+/// Mode combinations the comparison can honour.
+pub fn modes(committed: bool, manifest: bool, gate: bool, bless: bool, ci: bool) -> Result<(), &'static str> {
+    if committed == manifest {
+        return Err("choose exactly one of --committed or --manifest");
+    }
+    if bless && ci {
+        return Err("--bless is forbidden in CI");
+    }
+    if bless && !committed {
+        return Err("only committed coverage may be blessed");
+    }
+    // The coverage gate compares against every committed slice, so a manifest
+    // shard could never pass it: reject the run instead of failing it later.
+    if gate && !committed {
+        return Err("--gate needs --committed; judge a --manifest run's summary.json");
+    }
+    Ok(())
+}
+/// The `.ifc` models a fixture manifest lists. An entry without a path is a
+/// malformed manifest, never a model silently left out of the comparison.
+pub fn manifest_models(json: &serde_json::Value, parent: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn std::error::Error>> {
+    let mut models = BTreeSet::new();
+    for (index, file) in json["files"].as_array().ok_or("manifest files missing")?.iter().enumerate() {
+        let path = file["path"].as_str().ok_or_else(|| format!("manifest file {index} has no string path"))?;
+        if path.to_ascii_lowercase().ends_with(".ifc") { models.insert(parent.join(path)); }
+    }
+    if models.is_empty() { return Err("manifest lists no .ifc model".into()); }
+    Ok(models)
 }
 pub fn base_models() -> [&'static str; 15] {
     [
@@ -74,9 +90,16 @@ pub fn base_models() -> [&'static str; 15] {
         "rust/geometry/tests/fixtures/bath_csg_solid.ifc",
     ]
 }
+/// The committed universe under the repository `root`. A missing slice directory
+/// means `root` is not the repository (a run from another directory), never an
+/// empty universe holding only the base models.
 pub fn committed_models(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let mut models: BTreeSet<String> = base_models().into_iter().map(String::from).collect();
-    for path in super::registry::fragments(root.join("tests/fixtures/cli-retained/universe.d"), "txt")? {
+    let universe = root.join("tests/fixtures/cli-retained/universe.d");
+    if !universe.is_dir() {
+        return Err(format!("{} is missing; run from the repository root", universe.display()).into());
+    }
+    for path in super::registry::fragments(universe, "txt")? {
         for line in std::fs::read_to_string(path)?.lines().map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('#')) {
             if !models.insert(line.to_owned()) { return Err(format!("duplicate universe model {line}").into()); }
         }

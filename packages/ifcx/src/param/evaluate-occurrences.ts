@@ -6,12 +6,12 @@ import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
 import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js';
 import { generatedUseMembers } from './generated-use.js';
-import { checkBakedNodes } from './baked-nodes.js';
+import { checkBakedNodes, hasBakedChildren, matchesStoredOutputs } from './baked-nodes.js';
 import { carrier, compareStamp, matchesProfile, ownKeys, type BakeProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord, sha256Digest } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
-import { typeNodePaths } from './type-node.js';
+import { typeNodes } from './type-node.js';
 
 const DEFINITION = 'ifcxparam::definition';
 const PROFILE = 'ifcxparam::bakeProfile';
@@ -106,33 +106,37 @@ function* staleOccurrences(
   pathToId: Map<string, number>,
   { onParamDiagnostic, evaluator }: IfcxParseOptions,
 ) {
-  const stamped = [];
-  for (const node of composed.values()) {
-    const expressId = pathToId.get(node.path);
-    const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
-    // A null opinion can remove the inherited pin. Validate ownership even if the stamp also lacks a hash.
-    if (expressId !== undefined && node.attributes.has(PARAM_DERIVED)) {
-      stamped.push({ node, expressId, stamp });
-    }
-  }
-  if (stamped.length === 0) return;
-
-  const { documents, profiles } = projectContext(composed);
   const bakes = checkBakedNodes(composed);
-  const types = typeNodePaths(composed);
+  if (bakes.size === 0) return;
+  const { documents, profiles } = projectContext(composed);
+  const types = typeNodes(composed);
   const definitions = new Map<string, ReturnType<typeof readDefinition>>();
-  for (const { node, expressId, stamp } of stamped) {
+  for (const [node, bake] of bakes) {
     const path = node.path;
+    const expressId = pathToId.get(path);
+    const recorded = node.attributes.has(PARAM_DERIVED);
+    if (recorded && expressId === undefined) continue;
     const invalid = (error: unknown) => {
       const code = error instanceof CarrierError ? error.code : undefined;
       onParamDiagnostic?.({ path, status: code && UNFINISHED.has(code) ? 'unverified' : 'invalid',
         message: errorMessage(error), ...(code ? { code } : {}) });
     };
-    if (types.has(path) && ownKeys(node).has(PARAM_DERIVED)) {
-      onParamDiagnostic?.({ path, status: 'invalid', message: 'A type node cannot carry a derived record' });
+    // A known mismatch comes first: whatever else is wrong, this geometry is not what its stamps say.
+    if (bake.error?.code === 'outputDigest') {
+      invalid(bake.error);
       continue;
     }
-    const bake = bakes.get(node)!;
+    if (types.has(path) && (ownKeys(node).has(PARAM_DERIVED) || hasBakedChildren(node))) {
+      invalid(new Error('A type node cannot carry a derived record or baked geometry'));
+      continue;
+    }
+    if (!recorded || expressId === undefined) {
+      if (node.attributes.has(PARAM_REF)) invalid(new Error('Baked parametric geometry has no derived record'));
+      else if (bake.error) invalid(bake.error);
+      continue;
+    }
+    // A null opinion can remove the inherited pin. Validate ownership even if the stamp also lacks a hash.
+    const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
     let projected: ReturnType<typeof carrier>;
     try {
       projected = carrier(node, composed);
@@ -147,11 +151,6 @@ function* staleOccurrences(
     }
     const definitionJson = documents.get(pin.digest);
     if (definitionJson === undefined) {
-      // The bake is all this reader can show, and its digests need no definition.
-      if (bake.error?.code === 'outputDigest') {
-        invalid(bake.error);
-        continue;
-      }
       onParamDiagnostic?.({ path, status: 'unresolved', message: 'Pinned parametric definition is unavailable' });
       continue;
     }
@@ -268,6 +267,11 @@ async function evaluateStale(
         } else {
           result = { status: 'failed', code: 'profile', message: 'Evaluated outputs do not match the effective bake profile' };
         }
+      } else if (result.status === 'ok' && !matchesStoredOutputs(node, stamp.outputDigest, result.meshes)) {
+        // The stamps say nothing has to be rebaked, so the stored geometry stays. It is not `current`, and
+        // not `stale` or `invalid` either: a boolean's mesh may differ between two correct kernels.
+        onParamDiagnostic?.({ path, status: 'unverified', code: 'outputDigest',
+          message: 'Evaluated geometry differs from the stored bake' });
       }
     } catch (error) {
       result = { status: 'failed', message: errorMessage(error) };

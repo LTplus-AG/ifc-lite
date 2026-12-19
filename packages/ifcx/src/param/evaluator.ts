@@ -60,7 +60,8 @@ export interface ParamDiagnostic {
   /**
    * The instance status this reader computed, at most one per occurrence. An occurrence the
    * evaluator refreshed is current and has none. `unverified` was not evaluated here: its
-   * stamps and digests match, or, when `code` is set, a check could not finish.
+   * stamps and digests match, or, when `code` is set, a check could not finish. With code
+   * `outputDigest` it was evaluated, and the result differs from the stored geometry.
    */
   status: 'stale' | 'unresolved' | 'invalid' | 'failed' | 'pending' | 'unverified';
   message: string;

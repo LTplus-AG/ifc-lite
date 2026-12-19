@@ -138,12 +138,15 @@ export function carrier(node: ComposedNode, scene: ReadonlyMap<string, ComposedN
   return { attributes: node.attributes, typedOwn: type ? keys : undefined, unsupported };
 }
 
-export function bakedIdentity(payload: {
+export function bakedDigest(payload: {
   attributes: Record<string, unknown>;
   inherits: Record<string, string>;
 }) {
-  const digest = sha256Digest(jcsCanonicalBytes(payload));
-  return { digest, path: uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest) };
+  return sha256Digest(jcsCanonicalBytes(payload));
+}
+
+export function bakedPath(digest: string) {
+  return uuidV5(IDENTITY_NAMESPACE, 'baked/' + digest);
 }
 
 function verifiedDependencies(dependencies: Record<string, unknown> | undefined) {

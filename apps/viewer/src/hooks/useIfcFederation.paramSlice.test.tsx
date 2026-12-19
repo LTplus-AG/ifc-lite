@@ -217,14 +217,14 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
       assert.equal(warn.mock.calls.length, 1, 'unresolved is logged');
       assert.equal(info.mock.calls.length, 0, 'replaced and unresolved show no toast');
 
-      for (const status of ['failed', 'pending', 'invalid'] as const) {
+      for (const status of ['failed', 'pending', 'stale', 'invalid'] as const) {
         await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
           onParamDiagnostic({ path: 'p', status, message: status });
           onParamDiagnostic({ path: 'q', status, message: status });
         });
       }
-      assert.equal(info.mock.calls.length, 3, 'failed, pending and invalid toast');
-      assert.equal(warn.mock.calls.length, 4, 'one console line per status, not per occurrence');
+      assert.equal(info.mock.calls.length, 4, 'failed, pending, stale and invalid toast');
+      assert.equal(warn.mock.calls.length, 5, 'one console line per status, not per occurrence');
       assert.match(String(warn.mock.calls.at(-1)?.arguments[0]), /invalid, 2 occurrences:\n {2}p: invalid\n {2}q: invalid/);
 
       // ifcx-param#34: a matching bake is normal, a check that could not finish is not.
@@ -233,11 +233,11 @@ describe('#13035 viewer diagnostics for parametric IFCX', () => {
         onParamDiagnostic({ path: 'p', status: 'unverified', message: 'matches' });
         onParamDiagnostic({ path: 'q', status: 'unverified', message: 'matches' });
       });
-      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 4, 3]);
+      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 5, 4]);
       await withIfcxParamEvaluation(async ({ onParamDiagnostic }) => {
         onParamDiagnostic({ path: 'p', status: 'unverified', code: 'unverified', message: 'unchecked' });
       });
-      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 5, 4]);
+      assert.deepEqual([log.mock.calls.length, warn.mock.calls.length, info.mock.calls.length], [1, 6, 5]);
       log.mock.restore();
 
       // Replaced while the evaluator chunk was loading: no request reaches the worker.

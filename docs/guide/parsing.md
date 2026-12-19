@@ -582,14 +582,24 @@ digests match its inputs reports `unverified` without a code, because matching
 stamps do not show that the geometry follows from the inputs. With a code, a
 check could not finish: `unverified` for the cases above, or `limitMesh` for a
 baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
-the evaluator refreshed is current and reports nothing. A bake whose digests do
-not match is `invalid`, also when the file does not hold its definition.
+the evaluator refreshed is current and reports nothing. If the evaluator finds
+the same source hash but other geometry, the stored geometry stays and the
+occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
+not match is `invalid`, also when the file does not hold its definition or
+another check could not finish. Baked geometry without a derived record is
+checked against its own marker, and is `invalid` on a node with a pin.
 
-Type nodes are not placed objects. The reader does not draw geometry on a node
-that an occurrence inherits through a `*Type` edge, nor on a node without such
-an edge that has a `*Type` class, `ifcxparam::row` or `ifcxparam::catalog`. This
-holds for files without `ifcxparam::` keys too. Occurrences still draw the
-geometry they inherit. A type node that carries a derived record is `invalid`.
+`checkBakedNodes` runs the digest checks alone on a composed file. It returns
+the result for each node that shows baked geometry.
+
+Type nodes are not placed objects, so the reader does not draw their geometry.
+A type node is a node with an IFC type class (`IfcValveType`), a node that an
+occurrence inherits through the edge named after its class (`valveType` for
+`IfcValve`), or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
+no `*Type` edge. An element whose class has no type class in IFC stays an
+element. This holds for files without `ifcxparam::` keys too. Occurrences still
+draw the geometry they inherit, also when only their type lists them. A type node
+that carries a derived record or baked children is `invalid`.
 
 ### IFC5 Features
 

@@ -11,6 +11,7 @@ import { uuidV5 } from '@ifc-lite/encoding';
 import { composeIfcx } from '../composition.js';
 import { parseFederatedIfcx, parseIfcx } from '../index.js';
 import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
+import { checkBakedNodes, POINT_LIMITS } from './baked-nodes.js';
 import { evaluateOccurrences } from './evaluate-occurrences.js';
 
 const sha = (text: string) => 'sha256-' + createHash('sha256').update(text).digest('hex');
@@ -111,6 +112,11 @@ it('ifcx-param#34 a tampered bake is invalid, also when its definition is not in
     marker.body.attributes = { ...bake(triangle(1.5)).attributes };
     assert.deepEqual(await report([marker.nodes], never), [['valve', 'invalid', 'outputDigest']]);
 
+    // Only the marker disagrees.
+    const stamped = sample({ embed });
+    stamped.body.attributes['ifcxparam::baked'] = { outputDigest: digestOf(bake(triangle(1.5))) };
+    assert.deepEqual(await report([stamped.nodes], never), [['valve', 'invalid', 'outputDigest']]);
+
     // Everything agrees except the content path.
     const moved = sample({ embed });
     moved.body.path = 'elsewhere';
@@ -123,21 +129,94 @@ it('ifcx-param#34 a tampered bake is invalid, also when its definition is not in
   }
 });
 
-it('ifcx-param#34 a baked mesh over the point limit is left unchecked', () => {
-  const points = Array.from({ length: 1_000_001 }, (_, i) => [i % 2, i % 3, 0]);
-  const { nodes } = sample({ body: bake({ faceVertexIndices: [0, 1, 2], points }) });
-  // Below the parser entry: importing a million points as geometry takes over a minute.
+function compose(nodes: IfcxNode[]) {
   const header = { id: 'limit', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: '' };
-  const scene = composeIfcx({ header, imports: [], schemas: {}, data: nodes });
+  return composeIfcx({ header, imports: [], schemas: {}, data: nodes });
+}
+/** Evaluate below the parser entry: importing a million points as geometry takes over a minute. */
+function reportScene(nodes: IfcxNode[]) {
+  const scene = compose(nodes);
   const ids = new Map([...scene.keys()].map((path, i) => [path, i + 1]));
   const diagnostics: ParamDiagnostic[] = [];
   evaluateOccurrences(scene, ids, { onParamDiagnostic: d => diagnostics.push(d) });
-  assert.deepEqual(diagnostics.map(d => [d.status, d.code]), [['unverified', 'limitMesh']]);
+  return diagnostics.map(d => [d.path, d.status, d.code]);
+}
+
+it('ifcx-param#34 a baked mesh over the point limit is left unchecked, and hides no mismatch', () => {
+  const points = Array.from({ length: 1_000_001 }, (_, i) => [i % 2, i % 3, 0]);
+  const large = bake({ faceVertexIndices: [0, 1, 2], points });
+  const { nodes } = sample({ body: large });
+  assert.deepEqual(reportScene(nodes), [['valve', 'unverified', 'limitMesh']]);
+
+  // The next output of the same occurrence is tampered with.
+  const { nodes: both, derived } = sample({ body: large });
+  const part = bake(triangle());
+  both.push(part);
+  both[3].children = { Body: large.path, 'Body.frame': part.path };
+  Object.assign(derived.outputDigest, { 'Body.frame': digestOf(part) });
+  part.attributes['usd::usdgeom::mesh'] = triangle(1.5);
+  assert.deepEqual(reportScene(both), [['valve', 'invalid', 'outputDigest']]);
+});
+
+it('ifcx-param#34 the point limit of a file counts each baked node once', () => {
+  assert.deepEqual(POINT_LIMITS, { node: 1_000_000, file: 50_000_000 });
+  const first = bake(triangle());
+  const second = bake(triangle(2));
+  const { nodes, derived } = sample({ body: first });
+  nodes.push(second, { ...nodes[3], path: 'shared' }, { ...nodes[3], path: 'last', children: { Body: second.path },
+    attributes: { ...nodes[3].attributes, 'ifcxparam::derived': { ...derived, outputDigest: { Body: digestOf(second) } } } });
+  const codes = (file: number) => [...checkBakedNodes(compose(nodes), { node: 3, file })].map(([node, { error }]) => [node.path, error?.code]);
+  assert.deepEqual(codes(6), [['valve', undefined], ['shared', undefined], ['last', undefined]]);
+  assert.deepEqual(codes(5), [['valve', undefined], ['shared', undefined], ['last', 'limitMesh']]);
+});
+
+it('ifcx-param#34 a mismatch is reported although another check cannot finish', async () => {
+  const { nodes, body } = sample();
+  nodes[3].inherits = { ...nodes[3].inherits, material: 'missing' };
+  assert.deepEqual(await report([nodes]), [['valve', 'unverified', 'unverified']]);
+  body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
+  assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'outputDigest']]);
+});
+
+it('ifcx-param#34 an evaluation that differs from the stored bake under the same source hash is reported', async () => {
+  const evaluator = (mesh: Mesh, name = 'Body', invisible?: boolean): IfcxParseOptions['evaluator'] => ({ evaluate: async () => ({
+    status: 'ok', sourceHash: sha('source'), records: {},
+    meshes: [{ name, invisible, positions: new Float64Array(mesh.points.flat()), indices: new Uint32Array(mesh.faceVertexIndices) }],
+  }) });
+  const { nodes } = sample({ n: 5 });
+  assert.deepEqual(await report([nodes], evaluator(triangle())), []);
+  const differs = [['valve', 'unverified', 'outputDigest']];
+  assert.deepEqual(await report([nodes], evaluator(triangle(1.5))), differs);
+  assert.deepEqual(await report([nodes], evaluator({ ...triangle(), faceVertexIndices: [0, 2, 1] })), differs);
+  assert.deepEqual(await report([nodes], evaluator(triangle(), 'Body.frame')), differs);
+  assert.deepEqual(await report([nodes], evaluator(triangle(), 'Body', true)), differs);
+});
+
+it('ifcx-param#34 baked geometry without a derived record is checked against its own marker', async () => {
+  const { nodes, body } = sample();
+  delete nodes[3].attributes!['ifcxparam::derived'];
+  // A pinned node that has baked children needs a record.
+  assert.deepEqual(await report([nodes]), [['valve', 'invalid']]);
+  // Without a pin nothing is known to be wrong.
+  nodes[3].inherits = {};
+  assert.deepEqual(await report([nodes]), []);
+  body.attributes['usd::usdgeom::mesh'] = triangle(1.5);
+  assert.deepEqual(await report([nodes]), [['valve', 'invalid', 'outputDigest']]);
+  // A group without a class inside the object can hold the bake.
+  nodes[3].children = { Parts: 'parts' };
+  nodes.push({ path: 'parts', children: { Body: body.path } });
+  assert.deepEqual(await report([nodes]), [['parts', 'invalid', 'outputDigest']]);
 });
 
 it('ifcx-param#34 a type node with a derived record is invalid and never evaluated', async () => {
   const { nodes, type, derived, body } = sample();
   type.children = { Body: body.path };
   type.attributes!['ifcxparam::derived'] = { ...derived, inputsHash: sha('old inputs') };
+  assert.deepEqual(await report([nodes], never), [['type', 'invalid'], ['valve', 'unverified']]);
+});
+
+it('ifcx-param#34 a type node with baked children and no record is invalid', async () => {
+  const { nodes, type, body } = sample();
+  type.children = { Body: body.path };
   assert.deepEqual(await report([nodes], never), [['type', 'invalid'], ['valve', 'unverified']]);
 });

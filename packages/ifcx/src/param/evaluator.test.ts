@@ -141,6 +141,8 @@ it('#13035 keeps the baked body on evaluator rejection, pending output, or uncha
   assert.deepEqual(diagnostics.filter(d => d.code !== 'unverified'), [
     { path: 'changed', status: 'failed', message: 'worker timeout' },
     { path: 'changed', status: 'pending', message: 'missing material' },
+    // ifcx-param#34: the source did not change, but the evaluated geometry is not the stored one.
+    { path: 'changed', status: 'unverified', code: 'outputDigest', message: 'Evaluated geometry differs from the stored bake' },
   ]);
 });
 

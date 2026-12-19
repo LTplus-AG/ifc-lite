@@ -82,6 +82,79 @@ it('ifcx-param#34 an occurrence that composes its type’s row and catalog is dr
   assert.deepEqual(drawn(await parseIfcx(buffer(data))), ['valve@0']);
 });
 
+/** Both readers, which have to agree. */
+async function read(data: IfcxNode[]) {
+  const single = await parseIfcx(buffer(data));
+  const federated = await parseFederatedIfcx([{ name: 'a.ifcx', buffer: buffer(data) }]);
+  assert.deepEqual(drawn(single), drawn(federated));
+  return drawn(single);
+}
+const node = (path: string, code?: string, rest: Partial<IfcxNode> = {}): IfcxNode =>
+  ({ path, ...rest, attributes: { ...(code ? { [CLASS]: { code } } : {}), ...rest.attributes } });
+const at5 = { attributes: at(5) };
+const MESHED = { attributes: { [MESH]: triangle } };
+
+it('ifcx-param#34 a type class is a type also with a type edge of its own', async () => {
+  for (const code of ['IfcValveType', 'IfcDoorStyle', 'IfcTypeProduct']) {
+    assert.deepEqual(await read([node('base', 'IfcValveType'), node('type', code, { ...MESHED, inherits: { valveType: 'base' } })]), [], code);
+  }
+});
+
+it('ifcx-param#34 only the edge named after the occurrence’s class makes its target a type', async () => {
+  const wall = node('wall', 'IfcWall', MESHED);
+  const project = node('project', 'IfcProject', { children: { wall: 'wall' } });
+  assert.deepEqual(await read([project, wall, node('other', 'IfcWall', { ...at5, inherits: { prototypeType: 'wall' } })]), ['other@5', 'wall@0']);
+  assert.deepEqual(await read([project, wall, node('other', 'IfcDoor', { ...at5, inherits: { wallType: 'wall' } })]), ['other@5', 'wall@0']);
+  assert.deepEqual(await read([project, wall, node('other', 'IfcWall', { ...at5, inherits: { wallType: 'wall' } })]), ['other@5']);
+  // A node without a class is no occurrence, so what it inherits is no type.
+  assert.deepEqual(await read([
+    node('host', 'IfcWall', { children: { part: 'part', shape: 'shape' } }), node('shape', undefined, MESHED),
+    node('part', undefined, { inherits: { undefinedType: 'shape', wallType: 'shape' } }),
+  ]), ['host@0', 'host@0']);
+});
+
+it('ifcx-param#34 an element whose class has no type class keeps its geometry', async () => {
+  for (const attributes of [{ 'ifcxparam::row': 'B600' }, {}]) {
+    assert.deepEqual(await read([
+      node('a', 'IfcAnnotation', { attributes: { [MESH]: triangle, ...attributes } }),
+      node('b', 'IfcAnnotation', { ...at5, inherits: { annotationType: 'a' } }),
+    ]), ['a@0', 'b@5']);
+  }
+});
+
+it('ifcx-param#34 an occurrence with a row of its own beside its type edge is drawn', async () => {
+  assert.deepEqual(await read([
+    node('type', 'IfcValve'),
+    node('valve', undefined, { inherits: { valveType: 'type' }, attributes: { [MESH]: triangle, 'ifcxparam::row': 'DN25' } }),
+  ]), ['valve@0']);
+});
+
+it('ifcx-param#34 a key copied from a template does not make an element a type', async () => {
+  assert.deepEqual(await read([
+    node('template', 'IfcValve', { attributes: { 'ifcxparam::row': 'DN25', [MESH]: triangle } }),
+    node('valve', 'IfcValve', { ...at5, inherits: { template: 'template' } }),
+  ]), ['valve@5']);
+});
+
+it('ifcx-param#34 an occurrence listed only under its type is drawn there, the type and its parts are not', async () => {
+  const move = (x: number) => at(x)['usd::xformop'];
+  const data = [
+    node('project', 'IfcProject', { children: { Types: 'type' } }),
+    node('type', 'IfcValve', { children: { Body: 'body', Part: 'part', Item: 'item' }, attributes: { [MESH]: triangle, 'usd::xformop': move(3) } }),
+    node('body', undefined, MESHED),
+    node('part', 'IfcDiscreteAccessory', MESHED),
+    node('item', 'IfcValve', { inherits: { valveType: 'type' }, children: { Own: 'own' }, attributes: { 'usd::xformop': move(5) } }),
+    node('own', undefined, MESHED),
+  ];
+  // The type and its occurrence name each other. The readers break that cycle in different places,
+  // so they draw the inherited parts of the occurrence a different number of times, as before.
+  for (const model of [await parseIfcx(buffer(data)), await parseFederatedIfcx([{ name: 'a.ifcx', buffer: buffer(data) }])]) {
+    const paths = drawn(model);
+    assert.ok(paths.includes('item@8'), paths.join());
+    assert.ok(!paths.some(path => path.startsWith('type@') || path === 'part@3'), paths.join());
+  }
+});
+
 it('ifcx-param#34 files without ifcxparam keys keep every placed object', async () => {
   const data: IfcxNode[] = [
     { path: 'wall', inherits: { material: 'steel', prototype: 'model' }, attributes: { [CLASS]: { code: 'IfcWall' }, ...at(5) } },

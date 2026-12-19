@@ -5,9 +5,10 @@
 import { expandTypeNamesToDescendants } from '@ifc-lite/data';
 import { ATTR, type ComposedNode } from '../types.js';
 import {
-  bakedIdentity, MAX_CARRIER_WORK, missingReferences, ownOpinions, renderedAttributes, renderMasksOf,
+  bakedDigest, bakedPath, MAX_CARRIER_WORK, missingReferences, ownOpinions, renderedAttributes, renderMasksOf,
 } from './carrier.js';
 import { representationName } from './evaluated-meshes.js';
+import type { EvaluationMesh } from './evaluator.js';
 import { CarrierError, PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 
 let products: ReadonlySet<string> | undefined;
@@ -106,18 +107,33 @@ function completeBakeTemplates(child: ComposedNode, scene: ReadonlyMap<string, C
   return true;
 }
 
+export interface PointLimits {
+  node: number;
+  file: number;
+}
 /** `limitMesh` of the ifcx-param resource profile: the points of one baked node, and of one file. */
-const MAX_NODE_POINTS = 1_000_000;
-const MAX_FILE_POINTS = 50_000_000;
+export const POINT_LIMITS: PointLimits = { node: 1_000_000, file: 50_000_000 };
 
 interface VerifiedChild {
   digest: string;
-  path: string;
   topology: ReturnType<typeof storedTopology>;
-  templatesComplete: boolean;
+  /** Part of what is drawn comes from a template, which the digest names but does not cover. */
+  inheritedOutput: boolean;
 }
 
-function childVerifier(scene: ReadonlyMap<string, ComposedNode>) {
+/** What the digest of a baked node covers: its own attributes without the marker, and its own `inherits`. */
+function digestPayload(child: ComposedNode): { attributes: Record<string, unknown>; inherits: Record<string, string> } {
+  const own = ownOpinions(child);
+  // Composition omits authored nulls from the visible map. Recreate
+  // only own opinions so an inherited mask never enters the digest.
+  const attributes = Object.fromEntries(
+    [...(own?.keys ?? child.attributes.keys())].filter(key => key !== PARAM_BAKED)
+      .map(key => [key, child.attributes.get(key) ?? null]),
+  );
+  return { attributes, inherits: own?.inherits ?? {} };
+}
+
+function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits) {
   const cache = new Map<ComposedNode, VerifiedChild>();
   let filePoints = 0;
   return (child: ComposedNode): VerifiedChild => {
@@ -126,21 +142,15 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>) {
     // Count before hashing, so an oversized payload is never canonicalised.
     const points = paramRecord(child.attributes.get(ATTR.MESH))?.points;
     const count = Array.isArray(points) ? points.length : 0;
-    if (count > MAX_NODE_POINTS || filePoints + count > MAX_FILE_POINTS) throw new CarrierError('limitMesh', child.path);
+    if (count > limits.node || filePoints + count > limits.file) throw new CarrierError('limitMesh', child.path);
     filePoints += count;
-    const opinions = ownOpinions(child);
-    const keys = opinions?.keys;
+    const keys = ownOpinions(child)?.keys;
     if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
-    // Composition omits authored nulls from the visible map. Recreate
-    // only own opinions so an inherited mask never enters the digest.
-    const attributes = Object.fromEntries(
-      [...(keys ?? child.attributes.keys())].filter(key => key !== PARAM_BAKED)
-        .map(key => [key, child.attributes.get(key) ?? null]),
-    );
     const verified = {
-      ...bakedIdentity({ attributes, inherits: opinions?.inherits ?? {} }),
+      digest: bakedDigest(digestPayload(child)),
       topology: storedTopology(child.attributes.get(ATTR.MESH)),
-      templatesComplete: completeBakeTemplates(child, scene),
+      inheritedOutput: !completeBakeTemplates(child, scene)
+        || (!!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))),
     };
     cache.set(child, verified);
     return verified;
@@ -154,7 +164,12 @@ export interface BakedNodeCheck {
   emptyOutput: boolean;
 }
 
-function checkNode(node: ComposedNode, verifyChild: ReturnType<typeof childVerifier>): BakedNodeCheck {
+/** The digests a node's baked children have to match: the record's, or without a record their own markers. */
+function expectedOutputs(node: ComposedNode, defer: (check: () => void) => void): Record<string, unknown> {
+  if (!node.attributes.has(PARAM_DERIVED)) {
+    return Object.fromEntries([...node.children].filter(([, child]) => child.attributes.has(PARAM_BAKED))
+      .map(([name, child]) => [name, paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest]));
+  }
   const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
   if (!stamp) throw new CarrierError('invalidStamp', node.path);
   // Legacy stamps omitted the language. An explicit unknown version cannot
@@ -163,40 +178,65 @@ function checkNode(node: ComposedNode, verifyChild: ReturnType<typeof childVerif
   if (!legacy && stamp.language !== 'ifcx-param/1.0') throw new CarrierError('unverified', node.path);
   const outputs = paramRecord(stamp.outputDigest);
   if (!outputs) throw new CarrierError('outputDigest', node.path);
-  checkOutputEdges(node, outputs, legacy);
+  defer(() => checkOutputEdges(node, outputs, legacy));
+  return outputs;
+}
+
+function checkNode(node: ComposedNode, verifyChild: ReturnType<typeof childVerifier>): BakedNodeCheck {
+  let unfinished: CarrierError | undefined;
+  // A mismatch ends the check. A check that cannot finish waits, so it never hides a mismatch in a later output.
+  const defer = (check: () => void): void => {
+    try {
+      check();
+    } catch (error) {
+      if (!(error instanceof CarrierError) || error.code === 'outputDigest') throw error;
+      unfinished ??= error;
+    }
+  };
   let emptyOutput = false;
   let inheritedOutput = false;
-  for (const [name, expected] of Object.entries(outputs)) {
+  for (const [name, expected] of Object.entries(expectedOutputs(node, defer))) {
     const child = node.children.get(name);
-    if (!child || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected) {
+    // The marker and the path name the digest, so a wrong one shows without hashing the mesh.
+    if (!child || typeof expected !== 'string' || paramRecord(child.attributes.get(PARAM_BAKED))?.outputDigest !== expected
+        || child.path !== bakedPath(expected)) {
       throw new CarrierError('outputDigest', name);
     }
-    const { digest, path, topology, templatesComplete } = verifyChild(child);
-    // A template path does not pin the values it contributes to extraction.
-    // Check all digests before reporting incomplete verification.
-    const keys = ownOpinions(child)?.keys;
-    if (!templatesComplete
-        || (child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key)))) {
-      inheritedOutput = true;
-    }
-    if (topology === 'invalid' || (topology === 'empty' && representationName(name) !== 'Body')) emptyOutput = true;
-    if (digest !== expected || path !== child.path) throw new CarrierError('outputDigest', name);
+    defer(() => {
+      const verified = verifyChild(child);
+      if (verified.digest !== expected) throw new CarrierError('outputDigest', name);
+      if (verified.inheritedOutput) inheritedOutput = true;
+      if (verified.topology === 'invalid' || (verified.topology === 'empty' && representationName(name) !== 'Body')) emptyOutput = true;
+    });
   }
+  if (unfinished) throw unfinished;
   if (inheritedOutput) throw new CarrierError('unverified', node.path);
   return { emptyOutput };
 }
 
 /**
- * The one baked-node verifier. For every node with a derived record, recompute
- * each baked child's digest and compare it with the child's path, its marker
- * and the record. This shows that the stored bytes agree with their stamps, not
- * that the geometry follows from the inputs: only an evaluator can tell.
+ * The one baked-node verifier. For every node with a derived record or baked children, recompute
+ * each baked child's digest and compare it with the child's path, its marker and the record, if
+ * there is one. This shows that the stored bytes agree with their stamps, not that the geometry
+ * follows from the inputs: only an evaluator can tell. The result is keyed by the node that shows
+ * the geometry, in scene order.
  */
-export function checkBakedNodes(scene: ReadonlyMap<string, ComposedNode>): Map<ComposedNode, BakedNodeCheck> {
-  const verifyChild = childVerifier(scene);
+export function checkBakedNodes(
+  scene: ReadonlyMap<string, ComposedNode>,
+  limits: PointLimits = POINT_LIMITS,
+): Map<ComposedNode, BakedNodeCheck> {
+  const verifyChild = childVerifier(scene, limits);
   const checks = new Map<ComposedNode, BakedNodeCheck>();
+  const recorded = new Set<ComposedNode>();
   for (const node of scene.values()) {
-    if (!node.attributes.has(PARAM_DERIVED)) continue;
+    if (node.attributes.has(PARAM_DERIVED)) for (const child of node.children.values()) recorded.add(child);
+  }
+  for (const node of scene.values()) {
+    if (!node.attributes.has(PARAM_DERIVED)) {
+      // A node without a class that only holds bakes for the occurrences elsewhere adds nothing to their checks.
+      const known = node.attributes.has(ATTR.CLASS) ? undefined : recorded;
+      if (![...node.children.values()].some(child => child.attributes.has(PARAM_BAKED) && !known?.has(child))) continue;
+    }
     try {
       checks.set(node, checkNode(node, verifyChild));
     } catch (error) {
@@ -205,4 +245,33 @@ export function checkBakedNodes(scene: ReadonlyMap<string, ComposedNode>): Map<C
     }
   }
   return checks;
+}
+
+export function hasBakedChildren(node: ComposedNode): boolean {
+  for (const child of node.children.values()) if (child.attributes.has(PARAM_BAKED)) return true;
+  return false;
+}
+
+/**
+ * Whether the evaluated meshes have the output digests of the verified bake: the digest of each stored node with
+ * the evaluated mesh and visibility in it. An evaluator may leave out an empty output, so those do not count.
+ */
+export function matchesStoredOutputs(owner: ComposedNode, outputDigest: unknown, meshes: readonly EvaluationMesh[]): boolean {
+  const stored = new Map(Object.entries(paramRecord(outputDigest) ?? {}));
+  for (const { name, positions, indices, invisible } of meshes) {
+    if (!positions.length) continue;
+    const child = owner.children.get(name);
+    if (!child || !stored.has(name)) return false;
+    const { attributes, inherits } = digestPayload(child);
+    const points = Array.from({ length: positions.length / 3 }, (_, i) => [...positions.subarray(i * 3, i * 3 + 3)]);
+    attributes[ATTR.MESH] = { ...paramRecord(attributes[ATTR.MESH]), points, faceVertexIndices: [...indices] };
+    if (invisible) attributes[ATTR.VISIBILITY] = { visibility: 'invisible' };
+    else if (invisible === false && paramRecord(attributes[ATTR.VISIBILITY])?.visibility === 'invisible') delete attributes[ATTR.VISIBILITY];
+    if (bakedDigest({ attributes, inherits }) !== stored.get(name)) return false;
+    stored.delete(name);
+  }
+  return [...stored.keys()].every(name => {
+    const points = paramRecord(owner.children.get(name)?.attributes.get(ATTR.MESH))?.points;
+    return Array.isArray(points) && !points.length;
+  });
 }

@@ -199,29 +199,41 @@ fn ellipse_trim_keeps_authored_bounds_and_clockwise_sweep_13373() {
     }
 }
 
-/// #13373. A missing coordinate must not fabricate an origin. A malformed
-/// orientation triggers the line sampler's whole-vector +X fallback.
-#[test]
-fn bare_line_uses_counted_leaves_before_recovery_13373() {
-    let sample = |coords: &str, ratios: &str| {
-        let data = format!(
-            "#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
-             #3=IFCVECTOR(#2,2.);\n#4=IFCLINE(#1,#3);"
-        );
-        let mut decoder = EntityDecoder::new(&data);
-        let line = decoder.decode_by_id(4).unwrap();
-        let sample = ProfileProcessor::new(IfcSchema::new())
-            .get_line_points_3d(&line, &mut decoder, 0., 1.);
-        (sample, decoder.refused_record_ids())
-    };
-    let (invalid, refused) = sample("4.", "0.,1.");
-    assert!(invalid.is_err());
-    assert_eq!(refused, [1]);
+// Both public sampling paths must preserve each usable component (#13373).
+fn assert_mesh_line_samples(coords: &str, ratios: &str, expected: [Point3<f64>; 2]) {
+    let data = format!(
+        "#1=IFCCARTESIANPOINT(({coords}));\n#2=IFCDIRECTION(({ratios}));\n\
+         #3=IFCVECTOR(#2,2.);\n#4=IFCLINE(#1,#3);\n\
+         #5=IFCTRIMMEDCURVE(#4,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.)),.T.,.PARAMETER.);"
+    );
+    let mut decoder = EntityDecoder::new(&data);
+    let sampler = ProfileProcessor::new(IfcSchema::new());
+    let line = decoder.decode_by_id(4).unwrap();
+    let bare = sampler.get_line_points_3d(&line, &mut decoder, 0., 1.).unwrap();
+    assert_eq!(bare, expected);
 
-    let (valid, refused) = sample("4.,3.", "0.,1.");
-    assert_eq!(valid.unwrap()[1], Point3::new(4., 5., 0.));
-    assert!(refused.is_empty());
-    let (fallback, refused) = sample("4.,3.", "0.,1.,$");
-    assert_eq!(fallback.unwrap()[1], Point3::new(6., 3., 0.));
-    assert_eq!(refused, [2]);
+    let trimmed = decoder.decode_by_id(5).unwrap();
+    let points = sampler
+        .get_curve_points(&trimmed, &mut decoder, TessellationQuality::Medium)
+        .unwrap();
+    assert_eq!(points, expected);
+    assert_eq!(decoder.refused_records(), 0);
+}
+
+#[test]
+fn missing_line_y_preserves_the_authored_x_13373() {
+    assert_mesh_line_samples(
+        "4.,$",
+        "0.,1.",
+        [Point3::new(4., 0., 0.), Point3::new(4., 2., 0.)],
+    );
+}
+
+#[test]
+fn missing_direction_z_preserves_the_y_axis_13373() {
+    assert_mesh_line_samples(
+        "4.,3.",
+        "0.,1.,$",
+        [Point3::new(4., 3., 0.), Point3::new(4., 5., 0.)],
+    );
 }

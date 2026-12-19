@@ -149,25 +149,35 @@ pub(crate) fn line_basis(
     Ok((origin, (direction * magnitude).into()))
 }
 
-/// Mesh sampling needs a valid origin. An unusable orientation recovers
-/// as a whole vector after the decoder records the malformed leaf.
+/// Preserve the mesh sampler's component-wise recovery on incomplete lines.
+/// The analytic reader [`line_basis`] rejects missing coordinates instead.
 pub(crate) fn mesh_line_basis(
     line: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<([f64; 3], [f64; 3])> {
-    // get_line_points_3d is public and may receive the wrong record type.
-    let origin = decoder
-        .point3_at(line, slot::IfcLine::PNT.index())?
-        .ok_or_else(|| invalid("Line missing Pnt"))?;
+    fn components(values: &[AttributeValue]) -> [f64; 3] {
+        std::array::from_fn(|i| values.get(i).and_then(AttributeValue::as_float).unwrap_or(0.0))
+    }
+
+    // The public sampler accepts unchecked records and follows unchecked refs.
+    let point = resolve(line.attr(slot::IfcLine::PNT.index()), decoder)?;
+    let origin = components(
+        point
+            .list_at(slot::IfcCartesianPoint::COORDINATES.index())
+            .ok_or_else(|| invalid("Line Pnt missing coordinates"))?,
+    );
 
     let vector = resolve(line.attr(slot::IfcLine::DIR.index()), decoder)?;
     let magnitude = vector
         .real_at(slot::IfcVector::MAGNITUDE.index())
         .unwrap_or(1.0);
-    let orientation = decoder
-        .direction3_at(&vector, slot::IfcVector::ORIENTATION.index())
-        .ok()
-        .flatten()
+    let orientation = vector
+        .attr(slot::IfcVector::ORIENTATION.index())
+        .and_then(|a| decoder.resolve_ref(a).ok().flatten())
+        .and_then(|d| {
+            d.list_at(slot::IfcDirection::DIRECTION_RATIOS.index())
+                .map(components)
+        })
         .map(Vector3::from)
         .and_then(|v| v.try_normalize(tol::DIRECTION_MIN_LEN))
         .unwrap_or_else(Vector3::x);

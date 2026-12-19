@@ -78,6 +78,11 @@ describe('Scene ephemeral finish, CPU release, color updates, and batch creation
     assert.ok(destBatch, 'rebuilt destination batch must be published in batchedMeshes');
     assert.deepEqual([...destBatch.color], [0, 0, 1, 1]);
     assert.equal(destBatch.expressIds.includes(42), true);
+    assert.equal(
+      scene.getBatchedMeshes().some((batch) => batch.colorKey === oldBucketKey),
+      false,
+      'emptied old bucket must not stay published in batchedMeshes',
+    );
   });
 
   it('releases CPU geometry, caches AABBs, notifies eviction listeners, and guards pending work', () => {
@@ -92,6 +97,16 @@ describe('Scene ephemeral finish, CPU release, color updates, and batch creation
     assert.equal(scene.isGeometryDataReleased(), false);
     scene.pendingBatchKeys.clear();
 
+    // Guard: active retained streaming fragments also block release even when pendingBatchKeys is empty.
+    scene.appendToBatches([makeMesh(12, [0.7, 0.2, 0.2, 1])], device, pipeline, true);
+    assert.equal(scene.pendingBatchKeys.size, 0);
+    assert.equal(scene.streamingFragments.length > 0, true);
+    scene.releaseGeometryData();
+    assert.equal(scene.isGeometryDataReleased(), false);
+    assert.ok(scene.getMeshData(12), 'fragment CPU mesh must remain intact while streaming fragments are active');
+    scene.finalizeStreaming(device, pipeline);
+    assert.equal(scene.streamingFragments.length, 0);
+
     let notified = 0;
     scene.hostEvictionListeners.add(() => { notified += 1; });
     scene.releaseGeometryData();
@@ -102,6 +117,7 @@ describe('Scene ephemeral finish, CPU release, color updates, and batch creation
     const box = scene.boundingBoxes.get(11);
     assert.ok(box);
     assert.deepEqual(box.max, { x: 2, y: 3, z: 0 });
+    assert.ok(scene.boundingBoxes.get(12));
   });
 
   it('handles ephemeral streaming finish both when empty and when fragments exist', () => {
@@ -113,19 +129,27 @@ describe('Scene ephemeral finish, CPU release, color updates, and batch creation
 
     const device = makeDevice();
     const pipeline = makePipeline();
-    const mesh = makeMesh(77, [0.2, 0.8, 0.2, 1]);
-    scene.addMeshData(mesh);
-    const batch = scene.createBatchedMesh([mesh], mesh.color, device, pipeline);
-    assert.equal(batch.id, 0);
+    const retainedMesh = makeMesh(77, [0.2, 0.8, 0.2, 1]);
+    scene.addMeshData(retainedMesh);
+    scene.setEphemeralStreamingMode(true);
+    scene.appendToBatches([makeMesh(78, [0.2, 0.8, 0.2, 1])], device, pipeline, true);
+
+    const batchesBefore = scene.getBatchedMeshes();
+    assert.equal(batchesBefore.length, 1);
+    const publishedBatch = batchesBefore[0];
+    assert.equal(publishedBatch.id, 0);
     assert.equal(scene.nextBatchId, 1);
     assert.equal(scene.sharedFrameOrigins.has(0), true);
+    assert.equal(scene.streamingFragments.length, 1);
 
-    scene.ephemeralStreamingMode = true;
-    scene.streamingFragments.push(batch);
     scene.finishEphemeralStreaming();
     assert.equal(scene.ephemeralStreamingMode, false);
     assert.equal(scene.isGeometryDataReleased(), true);
     assert.equal(scene.streamingFragments.length, 0);
+    assert.equal(scene.getBatchedMeshes().length, 1);
+    assert.equal(scene.getBatchedMeshes()[0], publishedBatch);
+    assert.equal(scene.meshDataMap.size, 0);
     assert.ok(scene.boundingBoxes.get(77));
+    assert.ok(scene.boundingBoxes.get(78));
   });
 });

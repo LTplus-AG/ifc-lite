@@ -73,8 +73,9 @@ pub(crate) fn faces(recipe: &RetainedRecipe, payload: &SweepPayload) -> Result<(
 pub(crate) fn is_face_set(recipe: &RetainedRecipe) -> bool { matches!(recipe, RetainedRecipe::FaceSet(_)) }
 
 /// One plane per authored row, from the Newell normal of the row's triangles. A
-/// row whose triangles all dropped keeps its slot so roles index authored rows;
-/// no published triangle can reach it.
+/// row with no Newell normal (all its triangles dropped, or only zero-area slivers,
+/// which lowering's plane gate exempts) keeps its slot so roles index authored rows,
+/// but gets no plane: a made-up one would let the cross-check attribute to it (#14048).
 fn face_set(reader: &mut Reader<'_>) -> Option<Vec<SourceFace>> {
     let [format, vertices, triangles, row_count] = [reader.u32()?, reader.u32()?, reader.u32()?, reader.u32()?];
     let (vertices, triangles, row_count) = (vertices as usize, triangles as usize, row_count as usize);
@@ -97,7 +98,7 @@ fn face_set(reader: &mut Reader<'_>) -> Option<Vec<SourceFace>> {
     }
     sums.into_iter().enumerate().map(|(row, (sum, origin, triangles, indices))| Some(SourceFace {
         role: Role::FaceSetRow { row: row as u32 }, extent: Extent::Row { triangles, indices },
-        support: Support::Plane { origin, normal: unit(sum).unwrap_or([0., 0., 1.]) },
+        support: unit(sum).map_or(Support::NoPlane, |normal| Support::Plane { origin, normal }),
     })).collect()
 }
 

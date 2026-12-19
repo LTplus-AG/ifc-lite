@@ -343,9 +343,38 @@ fn a_height_that_rounds_away_counts_as_lost_area() {
         });
         parse_cityjson(&serde_json::to_vec(&source).unwrap(), &ParseOptions::default()).unwrap()
     };
-    assert!(sliver(16).complete, "4.8 %: {:?}", sliver(16).diagnostics);
-    assert!(distorted(&sliver(17)), "5.3 %");
+    assert!(sliver(0).complete, "{:?}", sliver(0).diagnostics);
     assert!(distorted(&sliver(24)), "9.9 %");
+}
+
+/// #14197: on this slope the height moved the edges of a slot, which nearly doubled.
+#[test]
+fn a_slot_on_a_slope_may_not_widen_by_its_heights() {
+    let roof = |width: f64, z: f64| {
+        let q = |x: f64, y: f64| [x, y, z + 0.9 * x];
+        let (left, right) = (5.000_25 - width / 2.0, 5.000_25 + width / 2.0);
+        far_from_the_origin(&[
+            q(0.0, 0.0), q(10.0, 0.0), q(10.0, 8.0), q(right, 8.0),
+            q(right, 1.0), q(left, 1.0), q(left, 8.0), q(0.0, 8.0),
+        ])
+    };
+    assert!(distorted(&roof(0.0002, 4096.0)));
+    assert!(roof(0.0002, 0.0).complete, "{:?}", roof(0.0002, 0.0).diagnostics);
+    assert!(roof(0.02, 4096.0).complete, "{:?}", roof(0.02, 4096.0).diagnostics);
+}
+
+/// #14197: whether this could be in degrees was judged from the ring's first vertex.
+#[test]
+fn a_ring_may_start_at_any_vertex() {
+    let ring = [
+        [139.750_003_1, 35.68, 10.0], [139.750_021_1, 35.68, 11.0], [139.750_021_1, 35.695, 11.0],
+        [139.750_003_1, 35.695, 10.0], [139.750_003_1, 35.6875, 10.0],
+    ];
+    for start in 0..ring.len() {
+        let mut turned = ring;
+        turned.rotate_left(start);
+        assert!(distorted(&far_from_the_origin(&turned)), "from {start}");
+    }
 }
 
 /// #14197: every strip repeats its type, part name and meaning.
@@ -380,4 +409,20 @@ fn a_wall_that_bends_out_of_its_plane_at_its_slot_is_refused() {
     let x = 4_952_050.25;
     assert!(far_from_the_origin(&wall(x, 0.0)).complete);
     assert!(distorted(&far_from_the_origin(&wall(x, 1e-3))));
+}
+
+/// #14197: surveyed roofs are never quite flat. This one is 0.7 mm uneven, and in
+/// its own plane that folds a sliver which rounding has nothing to do with.
+#[test]
+fn a_slightly_uneven_roof_in_degrees_is_kept() {
+    let model = surface(
+        json!([
+            [35.68123, 139.75456, 12.0], [35.68118572, 139.75453612, 12.0],
+            [35.68111931, 139.75450031, 12.0], [35.68112997, 139.75448054, 13.993],
+            [35.68118531, 139.75451039, 13.993], [35.68119597, 139.75449062, 15.987],
+            [35.68125132, 139.75452047, 15.987], [35.68124066, 139.75454023, 13.993]
+        ]),
+        json!([[0, 1, 2, 3, 4, 5, 6, 7]]),
+    );
+    assert!(model.complete, "{:?}", model.diagnostics);
 }

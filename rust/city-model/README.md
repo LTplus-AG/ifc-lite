@@ -37,7 +37,7 @@ rounding moved the vertices. A surface is refused if:
 - rounding moves a vertex up or down by more than 0.001.
 
 The slope of a surface depends on the unit of the horizontal axes, which a source
-need not state. A surface within 0.01 units, whose coordinates fit degrees, has to
+need not state. A surface within 0.02 units, whose coordinates fit degrees, has to
 pass both in metres and in degrees (as about 111 km each).
 
 A detail whose outline is shorter than 0.001 % of its ring along each axis, such

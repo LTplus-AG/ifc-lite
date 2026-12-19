@@ -6,8 +6,9 @@
 //! feature-local vertices, shared by surfaces, height grids and grid seams.
 //! Every check is made on the vertices as they are emitted.
 
-use crate::plan_check::{first_overlap, rings_hold, units, TooLarge, P2};
+use crate::plan_check::{bounds, first_overlap, rings_hold, units, TooLarge, P2};
 use crate::CityError;
+use ifc_lite_geometry::cmp_f64_nan_last;
 use ifc_lite_geometry::math::v3::{add, cross, dot, norm, normalize, sub, tri_normal, V3};
 
 /// Narrowest grid triangle that rounding leaves true, in units of the movement.
@@ -66,8 +67,8 @@ pub(crate) fn too_large(_: TooLarge) -> CityError {
 const METRES_PER_DEGREE: f64 = 111_320.0;
 
 /// A surface that extends less far along x and y could be one in degrees, where
-/// this is a kilometre. In metres it is a splinter of a centimetre.
-const SMALL_IN_DEGREES: f64 = 1e-2;
+/// this is two kilometres. In metres it is a piece of two centimetres.
+const SMALL_IN_DEGREES: f64 = 2e-2;
 
 /// Refuse a planar surface that rounding changed visibly. `rings` are open source
 /// rings, `rounded` their emitted vertices around `frame` in the same order,
@@ -90,7 +91,8 @@ pub(crate) fn check_surface(
         return Err(distorted());
     }
     let anchor = rings[0][0];
-    let degrees = rings.iter().flatten().all(|p| (0..2).all(|k| p[k].abs() <= 360.0 && (p[k] - anchor[k]).abs() < SMALL_IN_DEGREES));
+    let [x0, y0, x1, y1] = bounds(rings.iter().flatten().map(|p| [p[0], p[1]]));
+    let degrees = [x0, y0, x1, y1].iter().all(|v| v.abs() <= 360.0) && (x1 - x0).max(y1 - y0) < SMALL_IN_DEGREES;
     for scale in [Some(1.0), degrees.then_some(METRES_PER_DEGREE)].into_iter().flatten() {
         let metres = |p: V3| [p[0] * scale, p[1] * scale, p[2]];
         let source: Vec<Vec<V3>> = rings.iter().map(|r| r.iter().map(|&p| metres(sub(p, anchor))).collect()).collect();
@@ -122,17 +124,28 @@ pub(crate) fn check_surface(
         if !rings_hold(&before, &after, moved, max_bytes).map_err(too_large)? {
             return Err(distorted());
         }
-        // In units of the movement, which may differ much between the two axes.
-        let unit = units(before.iter().flatten().copied(), moved);
-        let after: Vec<P2> = after.into_iter().flatten().map(|p| [p[0] / unit[0], p[1] / unit[1]]).collect();
-        if first_overlap(triangles.len(), |t| triangles[t].map(|i| after[i]), OVERLAP_TOLERANCE, max_bytes)
-            .map_err(too_large)?
-            .is_some()
-        {
-            return Err(invalid("surface lies on top of itself".into()));
-        }
     }
-    Ok(())
+    // Overlaps are looked for in the view that the triangles were cut in: a source
+    // that is not quite flat may fold a sliver in any other.
+    let axes = widest_view(normal);
+    let moved: P2 = axes.map(|k| moved.0[k]);
+    // In units of the movement, because the two axes may have different units.
+    let unit = units(rings.iter().flatten().map(|&p| sub(p, anchor)).map(|p| axes.map(|k| p[k])), moved);
+    let corner = |i: usize| [0, 1].map(|k| rounded[i][axes[k]] / unit[k]);
+    let tolerance = if moved != [0.0; 2] { OVERLAP_TOLERANCE } else { 0.0 };
+    match first_overlap(triangles.len(), |t| triangles[t].map(corner), tolerance, max_bytes) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(invalid("surface lies on top of itself".into())),
+        Err(error) => Err(too_large(error)),
+    }
+}
+
+/// The two axes, in right-handed order, that show most of a surface.
+pub(crate) fn widest_view(normal: V3) -> [usize; 2] {
+    let axis = (0..3)
+        .max_by(|&a, &b| cmp_f64_nan_last(normal[a].abs(), normal[b].abs()))
+        .unwrap_or(2);
+    [[1, 2], [2, 0], [0, 1]][axis]
 }
 
 /// The plane of a surface, seen straight on. Only here is a gap as wide as it is
@@ -141,8 +154,6 @@ struct Plane {
     normal: V3,
     /// Level if the surface is steep, along x if it is flat; then up the slope.
     axes: [V3; 2],
-    /// Closer to level than to upright. Its heights are limited on their own.
-    level: bool,
 }
 
 impl Plane {
@@ -151,17 +162,17 @@ impl Plane {
         let level = n[2].abs() >= n[0].abs().max(n[1].abs());
         let first = if level { sub([1.0, 0.0, 0.0], n.map(|v| v * n[0])) } else { [-n[1], n[0], 0.0] };
         let first = normalize(first, f64::MIN_POSITIVE)?;
-        Some(Self { normal: n, axes: [first, cross(n, first)], level })
+        Some(Self { normal: n, axes: [first, cross(n, first)] })
     }
 
     fn flat(&self, p: V3) -> P2 {
         self.axes.map(|axis| dot(p, axis))
     }
 
-    /// How far a vertex that rounding moved by `by` went within the plane and out of it.
+    /// How far a vertex that rounding moved by `by` went within the plane, and
+    /// out of it sideways. `VERTICAL_TOLERANCE` limits how far heights bend it.
     fn shift(&self, by: V3) -> (P2, f64) {
-        let by = [by[0], by[1], if self.level { 0.0 } else { by[2] }];
-        (self.flat(by), dot(by, self.normal))
+        (self.flat(by), dot([by[0], by[1], 0.0], self.normal))
     }
 }
 

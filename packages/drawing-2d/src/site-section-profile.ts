@@ -16,7 +16,7 @@ const SAME_POINT_METRES = 2e-6;
 export function chainTerrainSegments(segments: readonly { start: Point2D; end: Point2D }[]): Point2D[][] {
   const active = segments
     .filter((s) => Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) >= 1e-6)
-    .sort((a, b) => a.start.x - b.start.x || a.start.y - b.start.y || a.end.x - b.end.x);
+    .sort((a, b) => a.start.x - b.start.x || a.start.y - b.start.y || a.end.x - b.end.x || a.end.y - b.end.y);
   const used = new Uint8Array(active.length);
   const chains: Point2D[][] = [];
   // Segments by the cell of each end, so that an anchor only looks next to itself.

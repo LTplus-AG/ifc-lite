@@ -94,6 +94,7 @@ fn coordinates(tree: &Tree, budget: &mut Budget<'_>) -> Result<Value, CityError>
     // The shared labels are copied once more, beside the declarations charged above.
     let mut metadata = json!({"format":"CityGML","referenceSystem":crs.first(),"axisLabels":axes.first(),"uomLabels":units.first(),"coordinateDeclarations":[]});
     budget.metadata(&metadata)?;
+    budget.text(declarations.len())?; // the commas between them
     metadata["coordinateDeclarations"] = Value::Array(declarations);
     Ok(metadata)
 }

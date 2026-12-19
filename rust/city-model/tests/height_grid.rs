@@ -195,13 +195,6 @@ fn generated_attributes_count_towards_the_metadata_limit() {
     let build = |max_output_metadata_bytes| build_height_grid(&source, &Limits { max_output_metadata_bytes, ..Limits::default() });
     assert!(matches!(build(2), Err(CityError::Limit(_))));
     assert!(build(1000).is_ok());
-    // Its type, its part's name and the part's meaning count like any other text.
-    let model = build(1000).unwrap();
-    let written = |value: &serde_json::Value| serde_json::to_string(value).unwrap().len();
-    let feature = &model.features[0];
-    let part = &feature.mesh.parts[0];
-    let copied = written(&feature.attributes) + feature.object_type.len() + part.name.len() + written(part.semantic.as_ref().unwrap());
-    assert!(matches!(build(copied), Err(CityError::Limit(_))));
 }
 #[test]
 fn issue_13091_height_grid_dimension_overflow_nonfinite_degenerate_and_span_refuse() {

@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::limits::{check, Budget};
-use crate::quantize::{check_surface, localize, Movement};
+use crate::quantize::{check_surface, localize, widest_view, Movement};
 use crate::{CityError, CityMesh};
 use ifc_lite_geometry::math::v2::signed_area_by;
 use ifc_lite_geometry::math::v3::{dot, tri_normal};
@@ -145,14 +145,7 @@ pub(crate) fn append_surface(
 ) -> Result<usize, CityError> {
     let rings = surface_rings(surface, vertices, budget)?;
     let n = normal(&rings[0])?;
-    let axis = (0..3)
-        .max_by(|&a, &b| ifc_lite_geometry::cmp_f64_nan_last(n[a].abs(), n[b].abs()))
-        .unwrap_or(2);
-    let axes = match axis {
-        0 => [1, 2],
-        1 => [2, 0],
-        _ => [0, 1],
-    };
+    let axes = widest_view(n);
     let anchor = rings[0][0];
     let points: Vec<_> = rings.iter().flatten().copied().collect();
     let span = points

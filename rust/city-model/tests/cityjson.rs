@@ -460,4 +460,13 @@ fn a_null_stands_for_every_surface_below_it() {
         assert!(model.features[0].mesh.parts.iter().all(|p| p.semantic.is_none()));
         assert_eq!(model.features[0].mesh.parts.len(), 2);
     }
+    // Semantics that miss a required member are malformed, not absent.
+    for semantics in [json!({}), json!("oops"), json!(null), json!({"surfaces": []}), json!({"values": null}), json!({"surfaces": 1, "values": null})] {
+        for version in ["1.1", "2.0"] {
+            v["version"] = json!(version);
+            v["CityObjects"]["building"]["geometry"][0]["semantics"] = semantics.clone();
+            let refused = parse_cityjson(&serde_json::to_vec(&v).unwrap(), &ParseOptions::default()).is_err();
+            assert!(refused, "{version} {semantics}");
+        }
+    }
 }

@@ -211,6 +211,18 @@ describe('generateSiteContextSection', () => {
     expect(section(1, 1).existingGroundProfile).toEqual([[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 1 }]]);
   });
 
+  it('draws a branching profile the same in either input order (#14197)', () => {
+    const profiles = (indices: number[]) => generateSiteContextSection({
+      plane: { origin: [0, 0], direction: [1, 0] },
+      existingTerrain: {
+        positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 1, 2, 1, 1, 2, 0, 2, 2, 1, 2]),
+        indices: new Uint32Array(indices),
+      },
+    }).existingGroundProfile;
+    const [trunk, low, high] = [[0, 1, 2], [1, 3, 4], [1, 5, 6]] as const;
+    expect(profiles([...trunk, ...low, ...high])).toEqual(profiles([...trunk, ...high, ...low]));
+  });
+
   it('scales parcel vertical tick markers proportionally to the section vertical span', () => {
     const tall = generateSiteContextSection({
       plane: { origin: [0, 0], direction: [1, 0], depthMetres: 30, verticalAxis: 'z' },

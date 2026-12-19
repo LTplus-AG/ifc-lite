@@ -304,7 +304,11 @@ fn semantic<'a>(geometry: &'a Value, path: &[usize]) -> Result<Option<&'a Value>
     let Some(semantics) = geometry.get("semantics") else {
         return Ok(None);
     };
-    let mut value = &semantics["values"];
+    // Both members are required. Only then does a null say that there is nothing.
+    let mut value = semantics
+        .get("values")
+        .filter(|_| semantics["surfaces"].is_array())
+        .ok_or_else(|| invalid("semantics must have a surfaces array and values"))?;
     for &i in path {
         // One null stands for every surface below it.
         if value.is_null() {

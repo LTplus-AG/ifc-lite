@@ -19,10 +19,10 @@ import * as maplibre from 'maplibre-gl';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { resolve } from '@/i18n/registry';
 import { posthog } from '@/lib/analytics';
-import { cleanup, render, waitFor } from '@/test/render.js';
+import { cleanup, click, render, waitFor } from '@/test/render.js';
 import { getMapWebglVerdict, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support.js';
 import { useViewerStore } from '@/store';
-import { LocationMap } from './LocationMap.js';
+import { LocationMap, type PickedPosition } from './LocationMap.js';
 
 // UTM 32N, central Europe: resolves without fetching a projection definition.
 const conversion: MapConversion = { id: 50, sourceCRS: 10, targetCRS: 51, eastings: 500000, northings: 5500000, orthogonalHeight: 0 };
@@ -128,6 +128,36 @@ async function mountUntilFallback() {
   await new Promise<void>((done) => { setTimeout(done, 10); });
   return ui;
 }
+
+it('starts at world scale and applies a map click for a new CRS (#14151)', async () => {
+  stubMap();
+  mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const addMarker = mock.method(maplibre.Marker.prototype, 'addTo', function (this: maplibre.Marker) { return this; });
+  const instance: { map?: maplibre.Map } = {};
+  mock.method(maplibre.Map.prototype, 'addControl', function (this: maplibre.Map) {
+    instance.map = this;
+    return this;
+  });
+  const applied: PickedPosition[] = [];
+  const ui = render(<LocationMap mapConversion={{ ...conversion, eastings: 0, northings: 0 }}
+    projectedCRS={crs} editable startPicking onApplyPosition={(position) => applied.push(position)} />);
+
+  await waitFor(() => !!instance.map, 'the world map opens without a resolved origin');
+  const liveMap = instance.map;
+  assert.ok(liveMap);
+  assert.equal(liveMap.getZoom(), 0);
+  assert.equal(addMarker.mock.callCount(), 0, 'the draft does not create an origin marker');
+  const lon = 8.5417;
+  act(() => { liveMap.fire('click', { lngLat: new maplibre.LngLat(lon + 360, 47.3769) }); });
+  const applyButton = () => Array.from(ui.querySelectorAll('button'))
+    .find(button => button.textContent?.includes(resolve('properties.locationMap.applyToEastingsNorthings')));
+  await waitFor(() => applyButton()?.disabled === false, 'the picked point has valid projected coordinates');
+  const apply = applyButton();
+  assert.ok(apply);
+  click(apply);
+  assert.equal(applied.length, 1);
+  assert.ok(applied[0].easting > 400_000 && applied[0].northing > 5_000_000);
+});
 
 it('a map that fails after it is built is released: its context, painter and listeners come back (#13713)', async () => {
   const error = new TypeError('control failed');

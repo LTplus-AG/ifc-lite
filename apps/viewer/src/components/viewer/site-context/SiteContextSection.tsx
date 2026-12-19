@@ -79,10 +79,11 @@ export function useSiteContextAnchor(modelId: string): SiteContextAnchor | null 
 
 const importContextLoader = () => import('@/lib/site-context/site-context-fetch');
 
-export function SiteContextSection({ modelId, editable = false, loadContext = importContextLoader }: {
+export function SiteContextSection({ modelId, editable = false, loadContext = importContextLoader, onConfirmVerticalDatum }: {
   modelId: string;
   /** The Georeference panel above can add or change this model's georeferencing: refusals then point at it. */
   editable?: boolean;
+  onConfirmVerticalDatum?: (value: string) => void;
   loadContext?: () => Promise<Pick<Awaited<ReturnType<typeof importContextLoader>>, 'loadSiteContext'>>;
 }) {
   const { t, locale } = useTranslation();
@@ -143,7 +144,7 @@ export function SiteContextSection({ modelId, editable = false, loadContext = im
         <h3 id={`site-context-${modelId}`} className="text-xs font-semibold text-foreground">{t('siteContext.section.title')}</h3>
       </div>
       {!anchor.ok && anchor.reason === 'outside-switzerland' ? (
-        <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} />
+        <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={editable ? onConfirmVerticalDatum : undefined} />
       ) : !anchor.ok ? (
         <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
           <p className={`text-xs text-warn`}>

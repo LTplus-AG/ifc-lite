@@ -35,6 +35,7 @@ import { EditedQuantitiesSwitch, QuantitySetCard } from './properties/QuantitySe
 import { SweptDiskInspection } from './properties/SweptDiskInspection';
 import { ExtrusionInspection } from './properties/ExtrusionInspection';
 import { ModelMetadataPanel } from './properties/ModelMetadataPanel';
+import { HideContextBuilding } from './site-context/ContextBuildingVisibility';
 import { useInspectTiming } from './properties/useInspectTiming';
 import { useLandXmlSourceInspector } from './properties/useLandXmlSourceInspector';
 import { ClassificationCard } from './properties/ClassificationCard';
@@ -772,6 +773,7 @@ export function PropertiesPanel() {
         <SpatialLocationBadge spatialInfo={renderedSpatialInfo} />
         {selectedEntityId !== null && <TriangleCountRow modelId={model?.id ?? selectedEntity?.modelId ?? 'legacy'} globalId={selectedEntityId} />}
         {selectedEntity && <PresentationLayersSection entityRef={selectedEntity} />}
+        {selectedEntity && <HideContextBuilding modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} />}
         {/* Part of Assembly (#3620) */}
         <AssemblyBadge assembly={assemblyParent} onSelect={handleSelectAssembly} />
         {/* World coordinates + Georeferencing: one Position row with a disclosure */}

@@ -8,6 +8,7 @@ import type { IfcDataStore, ProjectUnits } from '@ifc-lite/parser';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { EmptyState } from '@/components/ui/empty-state';
 import type { EntityRef, FederatedModel } from '@/store/types';
+import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { ZoneVolumeBreakdown } from '../ZoneVolumeBreakdown';
 import { ModelMetadataPanel } from './ModelMetadataPanel';
@@ -31,10 +32,11 @@ export function PropertiesEmptyOrModelView({
   geometryResult: GeometryResult | null | undefined;
 }) {
   const { t } = useTranslation();
-  if (models.size === 1) {
-    const singleModel = models.values().next().value as FederatedModel;
-    return <ModelMetadataPanel model={singleModel} />;
-  }
+  // Terrain and buildings belong to the project that requested them.
+  // Keep its inspector unless another project requires an explicit selection.
+  const context = useViewerStore(s => s.siteContextModels);
+  const projects = [...models.values()].filter(model => models.size === 1 || !context.has(model.id));
+  if (projects.length === 1) return <ModelMetadataPanel model={projects[0]} />;
   if (ifcDataStore && models.size === 0 && geometryResult) {
     const legacyModel: FederatedModel = {
       id: '__legacy__',

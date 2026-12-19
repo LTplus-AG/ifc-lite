@@ -194,8 +194,8 @@ impl ScanSegmentationOptions {
             return fail("maxVoxels must be within 1,000..=8,000,000");
         }
         let rings = o.normal_neighbor_rings;
-        let neighbourhood = (2 * rings + 1).pow(3);
-        if !(1..=2).contains(&rings) || o.min_neighbors < 4 || o.min_neighbors > neighbourhood {
+        // Range first: the neighbourhood of an untrusted ring count overflows.
+        if !(1..=2).contains(&rings) || o.min_neighbors < 4 || o.min_neighbors > (2 * rings + 1).pow(3) {
             return fail("normalNeighborRings must be 1 or 2 and minNeighbors 4..=(2*rings+1)^3");
         }
         if !above(o.max_seed_curvature, 0., 1. / 3.) {

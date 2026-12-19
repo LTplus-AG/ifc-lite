@@ -28,7 +28,9 @@ pub(super) fn emit_cap(caps: &mut Vec<PTri>, a: V3, b: V3, c: V3, desired: V3, f
 }
 
 /// Shared cap CDT for a SINGLE-region face (side strips): domain ring +
-/// seams, keep = `region(centroid)` && host parity.
+/// seams, keep = `region(centroid)` && host parity. `lift3` maps the face's
+/// own 2D coordinates to 3D (a strip passes its `(s, w)` lift; the cap-plane
+/// `(u, v)` lift would teleport strip crossings off the strip plane).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cap_cdt(
     pf: &PrismFrame,
@@ -37,6 +39,7 @@ pub(super) fn cap_cdt(
     aux: &[&[V2]],
     seams: &[Seam],
     inject: &[(V2, V3)],
+    lift3: impl Fn(V2) -> V3,
     desired: V3,
     flip: bool,
     region: impl Fn(V2) -> bool,
@@ -44,7 +47,7 @@ pub(super) fn cap_cdt(
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
 ) -> bool {
-    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, host, aabbs, caps, |q| {
+    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, host, aabbs, caps, |q| {
         region(q).then_some((desired, flip))
     })
 }
@@ -60,7 +63,6 @@ pub(super) fn cap_cdt_xor(
     aux: &[&[V2]],
     seams: &[Seam],
     inject: &[(V2, V3)],
-    _wdepth: f64,
     in_lower: impl Fn(V2) -> bool,
     in_upper: impl Fn(V2) -> bool,
     host: &[PTri],
@@ -68,7 +70,10 @@ pub(super) fn cap_cdt_xor(
     caps: &mut Vec<PTri>,
 ) -> bool {
     let d = pf.d;
-    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, host, aabbs, caps, move |q| {
+    // Cap-plane `(u, v)` points lift at the plane depth of ring3[0] along d.
+    let wdepth = dot(ring3[0], d);
+    let lift3 = move |q: V2| pf.lift(q[0], q[1], wdepth);
+    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, host, aabbs, caps, move |q| {
         let lo = in_lower(q);
         let up = in_upper(q);
         if lo == up {
@@ -88,7 +93,8 @@ pub(super) fn cap_cdt_xor(
 /// The cap CDT core: pool the ring, aux-profile rings and seams; chain every
 /// straight constraint through the pooled points lying on it; run the
 /// conforming CDT; classify each sub-triangle by `classify(centroid)` (which
-/// returns the emit orientation) && host parity.
+/// returns the emit orientation) && host parity. `lift3` lifts the face's
+/// 2D coordinates (aux-ring vertices, seam crossings) onto the face plane.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cap_cdt_impl(
     pf: &PrismFrame,
@@ -97,6 +103,7 @@ pub(super) fn cap_cdt_impl(
     aux: &[&[V2]],
     seams: &[Seam],
     inject: &[(V2, V3)],
+    lift3: impl Fn(V2) -> V3,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
@@ -111,13 +118,11 @@ pub(super) fn cap_cdt_impl(
         .map(|(&q, &p3)| pool.intern(q, p3, placeholder_n))
         .collect();
     // Aux profile rings (cap planes only): 2D verts lifted on the face plane.
-    // Their 3D lift shares the plane depth of ring3[0] along d.
-    let wdepth = dot(ring3[0], pf.d);
     let mut aux_idx: Vec<Vec<usize>> = Vec::new();
     for prof in aux {
         aux_idx.push(
             prof.iter()
-                .map(|&[uu, vv]| pool.intern([uu, vv], pf.lift(uu, vv, wdepth), placeholder_n))
+                .map(|&q| pool.intern(q, lift3(q), placeholder_n))
                 .collect(),
         );
     }
@@ -188,7 +193,7 @@ pub(super) fn cap_cdt_impl(
     }
     seg_list.sort();
     seg_list.dedup();
-    resolve_crossings(&mut pool, |q| pf.lift(q[0], q[1], wdepth), &mut seg_list);
+    resolve_crossings(&mut pool, &lift3, &mut seg_list);
 
     let Some((pts2, idx2)) = triangulate_pslg(&pool.pts2, &seg_list) else {
         return false;
@@ -332,11 +337,16 @@ impl PointPool {
         }
     }
     pub(super) fn intern(&mut self, q: V2, p3: V3, n: V3) -> usize {
+        // `as i64` saturates far coordinates to i64::MIN/MAX, where `cx + dx`
+        // overflows (a debug panic). Wrap instead: a bucket is only a
+        // candidate filter and the exact distance test below decides, so a
+        // neighbour wrapped to the opposite grid end can never merge. This
+        // is also the code release builds already ran (no overflow checks).
         let cell = |x: f64| (x / (self.eps * 4.0)).floor() as i64;
         let (cx, cy) = (cell(q[0]), cell(q[1]));
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                if let Some(ids) = self.buckets.get(&(cx + dx, cy + dy)) {
+        for dx in -1i64..=1 {
+            for dy in -1i64..=1 {
+                if let Some(ids) = self.buckets.get(&(cx.wrapping_add(dx), cy.wrapping_add(dy))) {
                     for &i in ids {
                         let d0 = self.pts2[i].x - q[0];
                         let d1 = self.pts2[i].y - q[1];

@@ -5,26 +5,25 @@
 
 import type { Face, Vec3 } from '../types.js';
 
-import { clip, polygonArea, type UV } from './polygon-union.js';
+import { clipCell, polygonArea, type UV } from './polygon-union.js';
+
+function contains(a: UV, b: UV, c: UV, x: number, y: number): boolean {
+  let left = false, right = false;
+  for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+    const side = (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
+    // A centre on the seam between two triangles may round to the outside of both.
+    const rounding = 16 * Number.EPSILON * (Math.abs((q[0] - p[0]) * (y - p[1])) + Math.abs((q[1] - p[1]) * (x - p[0])));
+    left ||= side > rounding;
+    right ||= side < -rounding;
+  }
+  return !(left && right);
+}
 
 /** Choose a point on the face even for cells cut by holes or disconnected pieces. */
 export function cellPoints(face: Face, step: number): Float64Array {
   const { nx, ny, width, height, areas, triangles } = face;
   const points = new Float64Array(areas.length * 2).fill(NaN);
   const largest = new Float64Array(areas.length);
-  for (let row = 0; row < ny; row++) {
-    for (let col = 0; col < nx; col++) {
-      const cell = row * nx + col;
-      if (areas[cell] <= 0) continue;
-      const w = Math.min(step, width - col * step);
-      const h = Math.min(step, height - row * step);
-      if (areas[cell] >= w * h * (1 - 1e-10)) {
-        points[cell * 2] = col * step + w / 2;
-        points[cell * 2 + 1] = row * step + h / 2;
-        largest[cell] = Infinity;
-      }
-    }
-  }
 
   for (let i = 0; i < triangles.length; i += 6) {
     const a: UV = [triangles[i], triangles[i + 1]];
@@ -38,25 +37,22 @@ export function cellPoints(face: Face, step: number): Float64Array {
       for (let col = firstCol; col <= lastCol; col++) {
         const cell = row * nx + col;
         if (areas[cell] <= 0 || largest[cell] === Infinity) continue;
-        let polygon = clip([a, b, c], 0, col * step, 1);
-        polygon = clip(polygon, 0, Math.min(width, (col + 1) * step), -1);
-        polygon = clip(polygon, 1, row * step, 1);
-        polygon = clip(polygon, 1, Math.min(height, (row + 1) * step), -1);
-        if (polygon.length < 3) continue;
-
-        // The mean of the clipped polygon's vertices lies inside this convex piece.
+        const w = Math.min(step, width - col * step);
+        const h = Math.min(step, height - row * step);
+        // Prefer the centre of a covered cell, unless a small opening lies exactly there.
+        if (areas[cell] >= w * h * (1 - 1e-10) && contains(a, b, c, col * step + w / 2, row * step + h / 2)) {
+          points[cell * 2] = col * step + w / 2;
+          points[cell * 2 + 1] = row * step + h / 2;
+          largest[cell] = Infinity;
+          continue;
+        }
+        const polygon = clipCell([a, b, c], col, row, step);
         const area = polygonArea(polygon);
-        let x = 0;
-        let y = 0;
-        for (const point of polygon) {
-          x += point[0];
-          y += point[1];
-        }
-        if (area > largest[cell]) {
-          largest[cell] = area;
-          points[cell * 2] = x / polygon.length;
-          points[cell * 2 + 1] = y / polygon.length;
-        }
+        if (area <= largest[cell]) continue;
+        // The mean of the clipped polygon's vertices lies inside this convex piece.
+        largest[cell] = area;
+        points[cell * 2] = polygon.reduce((sum, point) => sum + point[0], 0) / polygon.length;
+        points[cell * 2 + 1] = polygon.reduce((sum, point) => sum + point[1], 0) / polygon.length;
       }
     }
   }

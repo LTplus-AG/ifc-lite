@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
-import { compute, ready } from './engine';
+import { oneShotWorkerRun } from '../workers/one-shot-worker';
+import { workerCrash, workerMessageError, type Job, type Update } from './run';
 import { modelFingerprint, parseBinding, rebindStudy } from './study-binding';
 import { validStudy, validStudyName } from './study-schema';
 import type { Study } from './types';
@@ -13,6 +14,8 @@ export { modelFingerprint, rebindStudy } from './study-binding';
 const DATABASE = 'ifc-lite-solar-analysis';
 const STORE = 'studies';
 const MAX_STUDIES = 32;
+// Far longer than any accepted extract needs, even on a slow phone.
+const CHECK_TIMEOUT_MS = 120_000;
 
 function request<T>(operation: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -58,19 +61,39 @@ function validStoredStudy(study: unknown): study is Study {
 }
 
 /**
- * Ask the solver itself whether it can build these surroundings again, with the worker's input but
+ * Ask the solver itself whether it can build these surroundings again, with the study's input but
  * without the model's roofs, which a saved study does not hold. Returns its reason if it cannot.
+ * A large extract takes about half a second, so this runs in the study worker.
  */
 async function unsolvable({ context, options }: Study): Promise<string | null> {
   if (!context) return null;
   const { osm, terrain, settings, latitude, longitude } = context.snapshot;
-  await ready();
-  try {
-    compute<null>('surroundings', { ...options.site, ...settings, latitude, longitude, osm: JSON.parse(osm), ground: terrain.near });
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+  return oneShotWorkerRun<Worker, Update, string | null>({
+    createWorker: () => new Worker(new URL('../../workers/solar.worker.ts', import.meta.url), { type: 'module' }),
+    timeoutMs: CHECK_TIMEOUT_MS,
+    createStartError: error => error,
+    createTimeoutError: () => new Error('The solar study worker stopped responding.'),
+    createCrashError: workerCrash,
+    createMessageError: workerMessageError,
+    post: worker => worker.postMessage({
+      check: { site: options.site, settings, latitude, longitude, osm, ground: terrain.near },
+    } satisfies Job),
+    onMessage(data, { resolve, reject }) {
+      if ('refused' in data) resolve(data.refused);
+      else if ('error' in data) reject(new Error(data.error));
+    },
+  });
+}
+
+let writes: Promise<unknown> = Promise.resolve();
+/**
+ * Saves and deletes take effect in the order they were asked for, however long each check
+ * takes. The order belongs to the library, because the panel can close and open in between.
+ */
+function inOrder<T>(write: () => Promise<T>): Promise<T> {
+  const result = writes.then(write);
+  writes = result.catch(() => {});
+  return result;
 }
 
 export async function saveStudy(study: Study): Promise<void> {
@@ -86,13 +109,15 @@ export async function saveStudy(study: Study): Promise<void> {
     }
   }
   const snapshot = structuredClone(study);
-  const reason = await unsolvable(snapshot);
-  if (reason) throw new Error(`Invalid solar study surroundings: ${reason}`);
-  await transaction('readwrite', async store => {
-    if (await request(store.count()) >= MAX_STUDIES && await request(store.getKey(snapshot.name)) === undefined) {
-      throw new Error('Solar study library is full. Delete a study before saving a new one.');
-    }
-    await request(store.put(snapshot, snapshot.name));
+  await inOrder(async () => {
+    const reason = await unsolvable(snapshot);
+    if (reason) throw new Error(`Invalid solar study surroundings: ${reason}`);
+    await transaction('readwrite', async store => {
+      if (await request(store.count()) >= MAX_STUDIES && await request(store.getKey(snapshot.name)) === undefined) {
+        throw new Error('Solar study library is full. Delete a study before saving a new one.');
+      }
+      await request(store.put(snapshot, snapshot.name));
+    });
   });
 }
 
@@ -106,6 +131,7 @@ export async function listStudies(): Promise<string[]> {
 
 export async function loadStudy(name: string): Promise<Study> {
   if (!validStudyName(name)) throw new Error('Invalid solar study name.');
+  await writes; // a save of this study may still be on its way
   const study = await transaction<unknown>('readonly', store => request(store.get(name)));
   if (study === undefined) throw new Error('Saved solar study was not found.');
   if (!validStoredStudy(study) || study.name !== name) throw new Error('Invalid saved solar study.');
@@ -116,7 +142,7 @@ export async function loadStudy(name: string): Promise<Study> {
 
 export async function deleteStudy(name: string): Promise<void> {
   if (!validStudyName(name)) throw new Error('Invalid solar study name.');
-  await transaction('readwrite', async store => {
+  await inOrder(() => transaction('readwrite', async store => {
     await request(store.delete(name));
-  });
+  }));
 }

@@ -63,12 +63,12 @@ fn p95(values: &[f64]) -> Option<f64> {
 
 /// Report-only inventory: read the canonical index once and independently fold
 /// sub-2 mm source layers, including products refused before band construction.
+/// Bytes, not text: a Latin-1 string literal must not empty the inventory, which
+/// also selects how exact's layered meshes are measured.
 pub fn candidates(bytes: &[u8]) -> BTreeSet<u32> {
-    let bundle = ifc_lite_core::SourceBundle::new(bytes.to_vec());
-    let mut decoder = bundle.decoder();
-    let Ok(text) = std::str::from_utf8(bytes) else { return BTreeSet::new(); };
-    let scale = ifc_lite_geometry::GeometryRouter::with_units(text, &mut decoder).unit_scale();
-    let index = ifc_lite_geometry::MaterialLayerIndex::from_content(text, &mut decoder).to_flat();
+    let mut decoder = ifc_lite_core::EntityDecoder::new(bytes);
+    let scale = ifc_lite_geometry::GeometryRouter::with_units(bytes, &mut decoder).unit_scale();
+    let index = ifc_lite_geometry::MaterialLayerIndex::from_content(bytes, &mut decoder).to_flat();
     let mut start = 0;
     let mut result = BTreeSet::new();
     for (&id, &count) in index.element_ids.iter().zip(&index.layer_counts) {

@@ -276,6 +276,7 @@ export const pack17Fr = {
   "gaussianCapture.error.shDegree": "Cette capture utilise des harmoniques sphériques de degré {degree}. Le degré maximal pris en charge est {limit}.",
   "gaussianCapture.error.sceneSplats": "Ouvrir cette capture porterait la scène à {total} splats, au-delà de la limite de {limit}. Retirez une capture, puis réessayez.",
   "gaussianCapture.error.deviceLost": "Le périphérique graphique a été perdu ; rechargez la page et rouvrez la capture.",
+  "gaussianCapture.error.rendererNotStarted": "La vue 3D WebGPU n’a pas pu démarrer ; cette capture gaussienne n’a donc pas pu être chargée.",
   "gaussianCapture.error.rendererUnavailable": "Le moteur de rendu ne peut pas accepter de captures gaussiennes actuellement ; la capture n’a pas été décodée.",
   "gaussianCapture.error.loadFailed": "Impossible de charger la capture gaussienne : {reason}",
   "gaussianCapture.error.webgpu": "Les captures gaussiennes nécessitent la vue 3D WebGPU, indisponible ici. La capture n’a pas été décodée.",

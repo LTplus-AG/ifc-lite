@@ -21,8 +21,10 @@ pub(super) fn layers(source: &mut Source<'_>, body: u32) -> Result<Vec<DecodedEn
         for index in [0,1,3] {
             match layer.get(index) {
                 Some(A::Null)=>{},
+                // One wire-token rule (#14048): JS trims U+FEFF where Rust's
+                // `str::trim` does not, and `#abc`/`.x` are ordinary labels.
                 Some(A::String(label)) if label.len()<=4096
-                    && !label.trim().starts_with(['#','.','$','*'])=>{},
+                    && super::wire_text::validate(label,"Layer label").is_ok()=>{},
                 _=>return Err("Layer label cannot be preserved by the appearance wire writer".into()),
             }
         }

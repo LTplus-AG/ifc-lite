@@ -9,8 +9,9 @@
 //! in the translucent overlay. Every opening renders the one overlay colour.
 //!
 //! #10 is styled by an indexed colour map (the tessellated Revit case), #20 by a
-//! styled item on its body, #30 carries no style (the control that was already
-//! right), #40 is an `IfcOpeningStandardCase` (a subtype, styled), and #50 is a
+//! styled item on its `IfcExtrudedAreaSolid` body (the extruded Revit case),
+//! #30 carries no style (the control that was already right), #40 is an
+//! `IfcOpeningStandardCase` (a subtype, styled), and #50 is a
 //! styled `IfcBuildingElementProxy`, which must keep its authored colour: the
 //! rule is about the opening class, not a blanket override.
 
@@ -44,10 +45,14 @@ DATA;
 #20=IFCOPENINGELEMENT('1StyledGreyOpening00',$,'O2',$,$,#21,#22,$,.OPENING.);
 #21=IFCLOCALPLACEMENT($,#5);
 #22=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
-#23=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#24));
-#24=IFCTRIANGULATEDFACESET(#25,$,.T.,((1,2,3),(1,2,4),(1,4,3),(2,3,4)),$);
-#25=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.),(2.,0.,1.)));
+#23=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#24));
+#24=IFCEXTRUDEDAREASOLID(#25,#28,#29,1.);
+#25=IFCRECTANGLEPROFILEDEF(.AREA.,$,#27,1.,1.);
 #26=IFCSTYLEDITEM(#24,(#9),$);
+#27=IFCAXIS2PLACEMENT2D(#18,$);
+#18=IFCCARTESIANPOINT((2.5,0.5));
+#28=IFCAXIS2PLACEMENT3D(#4,$,$);
+#29=IFCDIRECTION((0.,0.,1.));
 #30=IFCOPENINGELEMENT('1PlainOpening000000',$,'O3',$,$,#31,#32,$,.OPENING.);
 #31=IFCLOCALPLACEMENT($,#5);
 #32=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));
@@ -83,7 +88,7 @@ fn every_opening_renders_the_overlay_colour_whatever_its_authored_style() {
 
     for (id, how) in [
         (10, "indexed colour map"),
-        (20, "styled item"),
+        (20, "styled extruded solid"),
         (30, "no style"),
         (40, "IfcOpeningStandardCase styled item"),
     ] {

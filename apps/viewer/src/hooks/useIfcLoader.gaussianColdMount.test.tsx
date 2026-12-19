@@ -49,18 +49,25 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, 'gpu');
 });
 
+/** A load that hangs fails its test: the timer keeps node from cancelling the whole file instead. */
+async function ended<T>(load: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('the load never ended')), 10_000); });
+  try { return await Promise.race([load, hung]); } finally { clearTimeout(timer); }
+}
+
 /** The capture loader on its own, recording every call that reaches the load UI. */
 function start(signal = new AbortController().signal, onBegin = () => {}) {
   const codes: string[] = [], messages: string[] = [];
   const calls = { settled: 0, begun: 0 };
   const started = performance.now();
-  const outcome = loadGaussianCapture({
+  const outcome = ended(loadGaussianCapture({
     file: capture(), admission: { kind: 'capture', format: 'gaussian-ply', count: 2, shDegree: 0 },
     target: { kind: 'primary' }, modelId: 'cold', signal, isCurrent: () => !signal.aborted,
     begin: () => { calls.begun++; onBegin(); }, settleLoadUi: () => { calls.settled++; },
     showLoadError: (message, code) => { codes.push(code); messages.push(message); },
     finalize: async () => { assert.fail('no capture may be published'); },
-  });
+  }));
   return { outcome, codes, messages, calls, elapsed: () => performance.now() - started };
 }
 

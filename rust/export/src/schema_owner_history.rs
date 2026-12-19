@@ -13,7 +13,7 @@
 
 use ifc_lite_core::slot;
 
-use crate::step_slot::{slot_is, split_top_level_args};
+use crate::step_slot::slot_is;
 
 /// The owner history a downgrade writes into `$` OwnerHistory slots, and how
 /// many records it could not fill. One per export: the exporter resolves the
@@ -59,32 +59,17 @@ impl OwnerHistoryFill {
         })
     }
 
-    /// Fill slot 1 of an already-converted IFC2X3 line `#id=TYPE(attrs);` when
-    /// `TYPE` is an `IfcRoot` subtype and the slot is `$`. Every other byte of
-    /// the line is kept. A line that does not parse is returned unchanged:
-    /// the converter already passed it through for the same reason.
-    pub(crate) fn apply(&mut self, line: String) -> String {
-        self.fill(&line).unwrap_or(line)
-    }
-
-    fn fill(&mut self, line: &str) -> Option<String> {
-        let open = line.find('(')?;
-        let close = line.rfind(')').filter(|&c| c > open)?;
-        let eq = line.find('=').filter(|&e| e < open)?;
-        let entity_type = line[eq + 1..open].trim();
-        if !crate::rooted_type::is_rooted_type(entity_type) {
-            return None;
-        }
-        let mut slots = split_top_level_args(&line[open + 1..close])?;
-        let owner_history = slot::IfcRoot::OWNER_HISTORY.index();
-        if !slots.get(owner_history).is_some_and(|slot| slot_is(slot, "$")) {
-            return None;
+    /// Fill the inherited slot of an IfcRoot record, reporting whether it changed.
+    pub(crate) fn fill(&mut self, slots: &mut [String]) -> bool {
+        let Some(owner) = slots.get_mut(slot::IfcRoot::OWNER_HISTORY.index()) else { return false };
+        if !slot_is(owner, "$") {
+            return false;
         }
         let Some(reference) = self.reference else {
             self.unfilled += 1;
-            return None;
+            return false;
         };
-        slots[owner_history] = format!("#{reference}");
-        Some(format!("{}{}{}", &line[..=open], slots.join(","), &line[close..]))
+        *owner = format!("#{reference}");
+        true
     }
 }

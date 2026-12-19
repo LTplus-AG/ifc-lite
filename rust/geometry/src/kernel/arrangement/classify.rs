@@ -173,10 +173,14 @@ fn solid_side(c: [f64; 3], dir: [f64; 3], other: &[Tri], far_l: f64, other_aabb:
 /// arranged centroid is off the other boundary, DIFFERENCE uses solid occupancy
 /// symmetrically; the shared-normal table applies to actual boundary points.
 /// Co-oriented near faces retain their flush-cap policy (#1007, #7292).
+///
+/// `eligible` (only opposed near faces, both operands strictly closed) runs
+/// only for an opposed DIFFERENCE face, then `on_boundary` only if it holds.
 fn opposed_difference_uses_volume(
-    op: BoolOp, own: [f64; 3], other: [f64; 3], only_opposed: bool, on_boundary: impl FnOnce() -> bool,
+    op: BoolOp, own: [f64; 3], other: [f64; 3], eligible: impl FnOnce() -> bool,
+    on_boundary: impl FnOnce() -> bool,
 ) -> bool {
-    matches!(op, BoolOp::Difference) && dot3(own, other) < 0.0 && only_opposed && !on_boundary()
+    matches!(op, BoolOp::Difference) && dot3(own, other) < 0.0 && eligible() && !on_boundary()
 }
 
 /// The B operand as PAIRWISE-DISJOINT closed components (disjoint-cutter
@@ -200,6 +204,9 @@ pub(super) struct BComponents<'a> {
     /// Per-component ray BVH for [`Self::inside`], built on first use, with the
     /// largest coordinate magnitude its pad covers (see [`Self::inside`]).
     ray_bvhs: Vec<std::cell::OnceCell<(super::super::broadphase::Bvh, f64)>>,
+    /// Idle candidate buffer for [`Self::component_inside`], reused across rays
+    /// so a host face's probe allocates no list of its own (#14048).
+    ray_scratch: std::cell::Cell<Vec<u32>>,
 }
 
 impl<'a> BComponents<'a> {
@@ -238,7 +245,8 @@ impl<'a> BComponents<'a> {
             })
             .collect();
         Self { comps, aabbs, exts, closed: std::cell::OnceCell::new(), adjacency: (0..comps.len()).map(|_| std::cell::OnceCell::new()).collect(),
-            ray_bvhs: (0..comps.len()).map(|_| std::cell::OnceCell::new()).collect() }
+            ray_bvhs: (0..comps.len()).map(|_| std::cell::OnceCell::new()).collect(),
+            ray_scratch: std::cell::Cell::new(Vec::new()) }
     }
 
     /// Conservative "could the parity segment from `p` hit component `k`?" —
@@ -520,7 +528,7 @@ pub(super) fn boolean_vids_components(
         if let Some(n_other) = bc.surface_normal(c, n_own, &own_pts, own_exact, &arr.bands) {
             let co_oriented = dot3(n_own, n_other) > 0.0;
             let use_volume = opposed_difference_uses_volume(op, n_own, n_other,
-                matches!(op, BoolOp::Difference) && dot3(n_own, n_other) < 0.0 && bc.only_opposed(c, n_own, &own_pts, own_exact, &arr.bands)
+                || bc.only_opposed(c, n_own, &own_pts, own_exact, &arr.bands)
                     && *a_closed.get_or_init(|| strict_closed(a)) && bc.all_closed(),
                 || bc.on_boundary(arr, tri));
             if super::super::budget::tripped() { return (Vec::new(), true); }
@@ -570,8 +578,7 @@ pub(super) fn boolean_vids_components(
             c, n_own, &own_pts, own_exact, a, &bvh_a, &arr.bands[arr.component_b[i]], &mut scratch, &a_adjacency,
         ) {
             let use_volume = opposed_difference_uses_volume(op, n_own, n_other,
-                only_opposed && matches!(op, BoolOp::Difference) && dot3(n_own, n_other) < 0.0
-                    && *a_closed.get_or_init(|| strict_closed(a)) && bc.all_closed(), ||
+                || only_opposed && *a_closed.get_or_init(|| strict_closed(a)) && bc.all_closed(), ||
                 BoundaryCentroid::new(arr, tri).is_some_and(|centroid| centroid.on_surface(a)));
             if super::super::budget::tripped() { return (Vec::new(), true); }
             if !use_volume {

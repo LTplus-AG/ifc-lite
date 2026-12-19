@@ -276,3 +276,26 @@ fn boolean_manifest_is_pinned() {
     let m = super::boolean_manifest();
     assert_eq!(m, PINNED, "boolean topology manifest changed: 0x{m:016x}");
 }
+
+#[test]
+fn union_all_after_a_budget_trip_is_empty_and_not_conforming_14048() {
+    // #14048: `arrange_many` stops intersecting once the budget is spent, so the
+    // union classified unsplit operands and reported a torn result as
+    // conforming. Two overlapping boxes with the budget already spent: before,
+    // both whole boxes came back unsplit (24 triangles, overlap included) with
+    // `conforming == true`.
+    use crate::kernel::budget;
+    let _lock = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = budget::TestProfile::new();
+    profile.set_cap(Some(1));
+    profile.set_element_cap(Some(1_000));
+    let _element = budget::enter_element();
+    budget::begin();
+    budget::note_escalation();
+    assert!(budget::tripped(), "fixture: the budget is spent before the union");
+    let a = box_mesh([0., 0., 0.], [1., 1., 1.]);
+    let b = box_mesh([0.5, 0., 0.], [1.5, 1., 1.]);
+    let (u, conforming) = super::union_all(&[&a, &b]);
+    assert!(!conforming, "a union cut short by the budget is not conforming");
+    assert!(u.is_empty(), "no partial union is returned: got {} triangles", u.len());
+}

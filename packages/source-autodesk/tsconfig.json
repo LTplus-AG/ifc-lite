@@ -5,8 +5,7 @@
     "rootDir": "./src",
     "paths": {
       "@ifc-lite/plugin-api": ["../plugin-api/src"],
-      "@ifc-lite/oauth-pkce": ["../oauth-pkce/src"],
-      "@ifc-lite/source-fixture/conformance": ["../source-fixture/src/conformance/index.ts"]
+      "@ifc-lite/oauth-pkce": ["../oauth-pkce/src"]
     }
   },
   "include": ["src/**/*"]

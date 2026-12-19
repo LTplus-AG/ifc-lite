@@ -114,7 +114,7 @@ export const BUDGET_MS = 500;
  *
  * It self-adapts to the runner in both directions. A slower machine blows a
  * quadratic implementation at a lower rung; a faster one at a higher rung.
- * Either way some rung fails, so the negative controls in the consuming suites
+ * Either way some rung fails, so the negative controls in the consuming suite
  * need no hardware-tuned number -- the failure that a fixed `regexMs > 50`
  * floor could not survive.
  *

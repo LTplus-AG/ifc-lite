@@ -14,11 +14,13 @@ import { resetFeaturesForTest } from '@/lib/features';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useAnalysisHost, type ResolvedSite } from '@/lib/solar-analysis/host';
-import { useAnalysis } from '@/lib/solar-analysis/session';
+import { clearStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Study } from '@/lib/solar-analysis/types';
 import { toGlobalIdFromModels, useViewerStore } from '@/store';
 import { studyShadowsEnabled } from '@/store/slices/solarSlice';
+import { IDBFactory } from 'fake-indexeddb';
 import { cleanup, click, render, settle } from '@/test/render.js';
+import { saveStudy } from '@/lib/solar-analysis/library';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { SolarChunkBoundary } from '../SolarChunkBoundary';
 import { SolarToolbar } from '../solar/SolarToolbar';
@@ -566,4 +568,55 @@ test('#13857 a roof plan click supersedes a pending 3D pick', async () => {
   await pending;
   assert.equal(useAnalysis.getState().cell, 1);
   assert.deepEqual(applied, []);
+});
+
+test('#14190 Clear wins over an open or comparison that is still loading', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
+  const wait = () => act(async () => { for (let i = 0; i < 20; i++) await settle(); });
+  try {
+    const study = roofStudy();
+    study.faces[0].guid = 'roof-guid';
+    await saveStudy(study);
+    useAnalysis.setState({ study });
+    const root = render(<Library stale={false} />);
+    const list = root.querySelector('details')!;
+    act(() => { list.open = true; list.dispatchEvent(new Event('toggle')); });
+    await wait();
+    for (const label of ['Open', 'Compare']) {
+      act(() => useAnalysis.setState({ study, compare: null }));
+      click(button(root, label)!);
+      act(() => clearStudy());
+      await wait();
+      assert.equal(useAnalysis.getState().study, null);
+      assert.equal(useAnalysis.getState().compare, null);
+      assert.equal(useAnalysis.getState().tab, 'setup');
+    }
+    click(button(root, 'Open')!);
+    await wait();
+    assert.equal(useAnalysis.getState().study?.name, study.name, 'a later open still works');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('#14190 a click on a thin roof plan selects the cell drawn there', () => {
+  const study = roofStudy();
+  // 800 px / 100 m makes the 0.13 m height 1.04 px, drawn on a 2 px canvas.
+  Object.assign(study.faces[0], { width: 100, height: 0.13, nx: 1000, ny: 2, cellSize: 0.1, areas: Array(2000).fill(0.01),
+    triangles: [0, 0, 100, 0, 100, 0.13, 0, 0, 100, 0.13, 0, 0.13],
+    values: { hours: Array(2000).fill(1), shadow: Array(2000).fill(0) } });
+  useAnalysis.setState({ study, cell: null });
+  const root = render(<Results study={study} stale={false} />);
+  const canvas = root.querySelector('figure canvas');
+  assert.ok(canvas);
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 800, 200);
+  const pick = (clientY: number) => act(() => {
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 400.4, clientY }));
+  });
+  pick(50); // empty canvas above the roof
+  assert.equal(useAnalysis.getState().cell, null);
+  pick(110); // 0.1125 m up: second row
+  assert.equal(useAnalysis.getState().cell, 1500);
 });

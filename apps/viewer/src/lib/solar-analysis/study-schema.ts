@@ -4,6 +4,7 @@
 
 
 import { metricKeys, validAreas } from './report-data';
+import { normaliseOsm } from './surroundings';
 import type { Study } from './types';
 
 export const MAX_MODELS = 256;
@@ -48,7 +49,7 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function positive(value: unknown): boolean {
+function positive(value: unknown): value is number {
   return finite(value) && value > 0;
 }
 
@@ -140,11 +141,21 @@ function contextSettings(value: unknown): boolean {
     overrides(value.overrides);
 }
 
+/** Saved surroundings must still parse as the importer left them; no buildings is fine. */
+function osmExtract(value: string): boolean {
+  try {
+    normaliseOsm(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function contextSnapshot(value: unknown): boolean {
   return record(value, 'latitude longitude acquired osm terrain hash settings') && coordinates(value) &&
     text(value.acquired, 64) && Number.isFinite(Date.parse(value.acquired)) &&
     text(value.hash, 64) && /^[0-9a-f]{64}$/i.test(value.hash) &&
-    text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES &&
+    text(value.osm, MAX_OSM_BYTES) && new Blob([value.osm]).size <= MAX_OSM_BYTES && osmExtract(value.osm) &&
     contextSettings(value.settings) &&
     record(value.terrain, 'near far elevation attribution') && finite(value.terrain.elevation) &&
     text(value.terrain.attribution) && terrainGrid(value.terrain.near) && terrainGrid(value.terrain.far);
@@ -158,6 +169,11 @@ function coverage(value: unknown): boolean {
       grid(value.horizon, 720) && contextSnapshot(value.snapshot));
 }
 
+/** The producer's own rule, so a grid neither leaves the face nor stops short of it. */
+function cellCount(span: number, step: number): number {
+  return Math.ceil(span / step);
+}
+
 export function validStudy(value: unknown): value is Study {
   if (!record(value, 'version name created options faces models fingerprint spec placements excluded pinned metric active viewpoint', 'weather context') ||
       value.version !== 1 || !validStudyName(value.name) || !text(value.created, 64) ||
@@ -167,6 +183,7 @@ export function validStudy(value: unknown): value is Study {
       !array(value.faces, MAX_FACES) || !value.faces.length || !metricKeys.some(key => key === value.metric) ||
       !text(value.active)) return false;
 
+  const { step } = (value as unknown as Study).options;
   let cells = 0;
   let triangleCoordinates = 0;
   const keys = new Set<string>();
@@ -177,6 +194,8 @@ export function validStudy(value: unknown): value is Study {
         !vector(face.origin) || !vector(face.u) || !vector(face.v) || !vector(face.normal) ||
         !positive(face.width) || !positive(face.height) ||
         !integer(face.nx, 1, MAX_CELLS) || !integer(face.ny, 1, MAX_CELLS)) return false;
+    const cell = face.cellSize ?? step;
+    if (face.nx !== cellCount(face.width, cell) || face.ny !== cellCount(face.height, cell)) return false;
 
     const size = face.nx * face.ny;
     cells += size;

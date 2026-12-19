@@ -10,7 +10,7 @@ import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { captureAnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { Button } from '@/components/ui/button';
 import { deleteStudy, listStudies, loadStudy, rebindStudy, saveStudy } from '@/lib/solar-analysis/library';
-import { current, display, fail, patch, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
+import { clearRevision, current, display, fail, patch, updateStudy, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Study } from '@/lib/solar-analysis/types';
 
 export function Library({stale}:{stale:boolean}) {
@@ -30,12 +30,15 @@ export function Library({stale}:{stale:boolean}) {
     void fn().catch(fail).finally(()=>setPending(false));
   }
   async function open(name:string, compare:boolean) {
+    const started = clearRevision();
     const saved = await loadStudy(name);
+    if (started !== clearRevision()) return;
     if (compare) {
       patch({compare:saved,tab:'results'});
       return;
     }
     if (saved.weather) await ready();
+    if (started !== clearRevision()) return;
     const attached = rebindStudy(saved);
     display(attached ?? saved,attached ? captureAnalysisStamp(true) : null);
     if (attached?.viewpoint) useViewerStore.getState().cameraCallbacks.applyViewpoint?.(attached.viewpoint);

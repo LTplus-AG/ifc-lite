@@ -110,6 +110,10 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
   assert.deepEqual(await loadStudy(draft.name), draft);
   const invalid: ((coverage: typeof context) => void)[] = [
     coverage => { coverage.snapshot.osm = 'é'.repeat(8 * 1024 * 1024 + 1); },
+    // #14190 Surroundings that the study worker could not parse are not reusable.
+    ...['{', 'null', '[]', '{"elements":{}}', '{"elements":[null]}', '{"elements":[],"remark":"timeout"}',
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"nodes":[1,2,3]}]}',
+    ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },
     coverage => { coverage.snapshot.terrain.far.heights.pop(); },
@@ -131,6 +135,22 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
   badGrid.faces[0].values.buildingShadow = [];
   await assert.rejects(saveStudy(badGrid), /Invalid solar study/);
   assert.deepEqual(await loadStudy(draft.name), draft);
+});
+
+test('#14190 a saved grid must match its face as the solver sizes it', async () => {
+  const draft = study();
+  const sized = (width: number, cellSize: number, nx: number) => {
+    const copy = structuredClone(draft);
+    Object.assign(copy.faces[0], { width, cellSize, nx, height: cellSize, areas: Array<number>(nx).fill(cellSize ** 2),
+      values: { hours: Array<number>(nx).fill(1), shadow: Array<number>(nx).fill(0) } });
+    return copy;
+  };
+  for (const [width, cell, nx] of [[1, 1, 2], [1, 0.5, 1], [2, 0.5, 5]]) {
+    await assert.rejects(saveStudy(sized(width, cell, nx)), /Invalid solar study/);
+  }
+  await saveStudy(sized(1.2, 0.5, 3));
+  // Rounding gives this width a fourth, empty column in the solver too.
+  await saveStudy(sized(0.30000000000000004, 0.1, 4));
 });
 
 function roof(id: string, idOffset = 0, duplicate = false) {

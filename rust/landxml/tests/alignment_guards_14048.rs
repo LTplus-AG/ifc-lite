@@ -182,6 +182,90 @@ fn issue_14048_far_span_endpoint_does_not_hide_a_gap() {
 }
 
 #[test]
+fn issue_14048_overflowing_label_difference_is_a_gap_not_a_match() {
+    // `station - staAhead` overflows to +/-inf; an infinite candidate made
+    // both scaled endpoint tolerances infinite and resolved to the end.
+    for (ahead, label) in [(-1e308, 1e308), (1e308, -1e308)] {
+        let alignment = line_alignment(0.0, 100.0, equation(50.0, ahead));
+        assert!(
+            alignment
+                .distances_for_station(label)
+                .expect("inverse lookup")
+                .is_empty(),
+            "staAhead {ahead}"
+        );
+        assert_eq!(
+            alignment
+                .probe_at_station(label, 0.0)
+                .expect_err("overflow is a gap")
+                .code,
+            "LXMLA204"
+        );
+    }
+}
+
+#[test]
+fn issue_14048_far_sta_start_does_not_merge_two_real_matches() {
+    // 9.99975 is displayed twice, 5e-4 apart, around the equation at 10. A
+    // staStart at -1e9 must not widen the dedupe until they merge.
+    let mut with_reset = line_alignment(-1e9, 1e9 + 1000.0, equation(0.0, 0.0));
+    let mut second = equation(10.0, 9.9995);
+    second.source_id = id("eq:2");
+    with_reset.station_equations.push(second);
+    let single = line_alignment(-1e9, 1e9 + 1000.0, equation(10.0, 9.9995));
+    for alignment in [with_reset, single] {
+        let distances = alignment
+            .distances_for_station(9.99975)
+            .expect("inverse lookup");
+        assert_eq!(distances.len(), 2, "{distances:?}");
+        assert!(
+            (distances[1] - distances[0] - 5e-4).abs() < 1e-6,
+            "{distances:?}"
+        );
+        assert_eq!(
+            alignment
+                .probe_at_station(9.99975, 0.0)
+                .expect_err("duplicate label")
+                .code,
+            "LXMLA205"
+        );
+    }
+}
+
+#[test]
+fn issue_14048_staback_slack_is_what_the_inverse_lookup_round_trips() {
+    // A 1e9-sized previous station must not admit a staBack the inverse
+    // lookup at the 0 boundary then cannot find (it would report a gap).
+    let mut alignment = line_alignment(-1e9 - 10.0, 1e9 + 1000.0, equation(-1e9, -5e8));
+    let mut second = equation(0.0, 0.0);
+    second.source_id = id("eq:2");
+    second.sta_back = Some(5e8 + 9e-4);
+    alignment.station_equations.push(second);
+    assert_eq!(
+        alignment
+            .station_at_distance(10.0)
+            .expect_err("staBack off the derived axis")
+            .code,
+        "LXMLA227"
+    );
+}
+
+#[test]
+fn issue_14048_equation_just_past_the_end_tolerance_is_refused() {
+    // `end + tolerance` rounds up past 100000100.0001 while the signed
+    // difference from the end exceeds the tolerance: the equation is off
+    // the alignment.
+    let alignment = line_alignment(1e8, 100.0, equation(100_000_100.000_1, 500.0));
+    assert_eq!(
+        alignment
+            .station_at_distance(50.0)
+            .expect_err("equation beyond the end")
+            .code,
+        "LXMLA207"
+    );
+}
+
+#[test]
 fn issue_14048_point_just_before_an_equation_stays_on_the_back_axis() {
     // Astra repro: separately rounded `<` and `abs() <=` tests both failed at
     // distance 49.9999, mapping it onto the 500 ahead axis.

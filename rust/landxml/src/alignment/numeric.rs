@@ -197,11 +197,13 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
             direction * (equation.sta_internal - previous),
             "station equation derived station overflows",
         )?;
-        // expected_back inherits the rounding of the internal stations it
-        // was derived from, which can dwarf the label's own magnitude.
-        let derived = station_tolerance(equation.sta_internal, previous);
+        // Exactly the slack the inverse lookup grants a staBack label at this
+        // boundary (label vs. its span's display origin, candidate vs. the
+        // equation), so every accepted staBack round-trips. expected_back
+        // inherits the equation's rounding, which can dwarf the label itself.
+        let boundary = station_tolerance(equation.sta_internal, equation.sta_internal);
         if equation.sta_back.is_some_and(|back| {
-            (back - expected_back).abs() > station_tolerance(back, expected_back).max(derived)
+            (back - expected_back).abs() > station_tolerance(back, displayed).max(boundary)
         }) {
             return Err(diagnostic(
                 &equation.source_id,

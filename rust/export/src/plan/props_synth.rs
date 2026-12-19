@@ -239,7 +239,7 @@ pub(crate) fn append_new_occurrence_set(
 /// member list (an existing set nothing else shares).
 pub(crate) fn fold_new_value(schema: &str, write: &PropWrite, ids: &mut IdAllocator, pset_id: u32, member_idx: usize) -> Result<PropOutcome, String> {
     let (value_id, record) = new_value(schema, write, ids)?;
-    Ok(PropOutcome::Fold { new_records: vec![(value_id, record)], append: (pset_id, member_idx, value_id) })
+    Ok(PropOutcome::Fold { new_records: vec![(value_id, record)], append: (pset_id, member_idx, value_id), prop: write.prop.clone() })
 }
 
 /// Clone just a leaf value found shared with another set (see

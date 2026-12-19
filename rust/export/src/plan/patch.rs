@@ -11,7 +11,7 @@ use crate::step_text::quoted;
 use super::attribution::Histories;
 use super::index::FileIndex;
 use super::removal::RemovalReason;
-use super::types::{Disposition, DroppedRepresentation, ObjectRef, Patch, PropWrite, Refusal};
+use super::types::{Disposition, DroppedRepresentation, ObjectRef, Patch, PropScope, PropWrite, Refusal};
 use super::{attrs, geometry, placement, props, props_target};
 
 pub(super) struct PatchOutput<'a, 'h> {
@@ -43,21 +43,27 @@ pub(super) struct PatchOutput<'a, 'h> {
     pub(super) deleted: &'a HashMap<u32, RemovalReason>,
 }
 
-/// What the patches of one plan share as they run: the property writes of
-/// objects several patches write to, and the referrers placement moves and
-/// deletes have taken from each record.
+/// What the patches of one plan share as they run: the occurrence writes of
+/// objects several patches write to, the member each property was folded
+/// into a set as, and the referrers placement moves and deletes have taken
+/// from each record.
 pub(super) struct SoFar {
     batches: HashMap<u32, Batch>,
+    folded: HashMap<(u32, String), u32>,
     released: placement::Released,
 }
 
-/// The property writes of an object that more than one patch writes
-/// properties to, in plan order. The first of those patches to run resolves
-/// them all as one batch, so they meet on each set as one patch's writes do
-/// (one new set, one clone, one member per property) and a later write wins.
-/// Resolved patch by patch instead, each would read the file as if the
-/// others had not run: two new sets of one name, two clones of one shared
-/// set, one property folded in twice.
+/// The occurrence-scoped property writes of an object that more than one
+/// patch writes them to, in plan order. The first of those patches to run
+/// resolves them all as one batch, so they meet on each set as one patch's
+/// writes do (one new set, one clone, one member per property) and a later
+/// write wins. Resolved patch by patch instead, each would read the file as
+/// if the others had not run: two new sets of one name, two clones of one
+/// shared set, one property folded in twice.
+///
+/// A type-scoped write is not batched: it never starts a set or a clone,
+/// and the type's set is one other occurrences' patches write to as well,
+/// so it is resolved at its own patch's turn, in plan order.
 enum Batch {
     /// Every write, and how many each patch brought, not resolved yet.
     Pending { writes: Vec<PropWrite>, sizes: Vec<usize> },
@@ -65,17 +71,20 @@ enum Batch {
     Resolved { landed: Vec<bool>, next: usize },
 }
 
-/// What a patch's property writes come to: its own to resolve, the whole
-/// batch to resolve first, or whether its share of a resolved batch landed.
+/// What a patch's occurrence writes come to in a batch: the whole batch to
+/// resolve first, or whether its share of a resolved batch landed.
 enum Turn {
-    Alone,
     First { writes: Vec<PropWrite>, sizes: Vec<usize> },
     Later(bool),
 }
 
+fn occurrence(write: &&PropWrite) -> bool {
+    write.scope == PropScope::Occurrence
+}
+
 impl SoFar {
     pub(super) fn new(resolved: &[(u32, &Disposition)]) -> Self {
-        let writing = |d: &Disposition| matches!(d, Disposition::Patch(patch) if !patch.psets.is_empty());
+        let writing = |d: &Disposition| matches!(d, Disposition::Patch(patch) if patch.psets.iter().any(|w| occurrence(&w)));
         let mut patches: HashMap<u32, usize> = HashMap::new();
         for &(id, disposition) in resolved {
             if writing(disposition) {
@@ -85,28 +94,29 @@ impl SoFar {
         let mut batches: HashMap<u32, Batch> = HashMap::new();
         for &(id, disposition) in resolved {
             let Disposition::Patch(patch) = disposition else { continue };
-            if patch.psets.is_empty() || patches.get(&id).copied().unwrap_or(0) < 2 {
+            let mine: Vec<&PropWrite> = patch.psets.iter().filter(occurrence).collect();
+            if mine.is_empty() || patches.get(&id).copied().unwrap_or(0) < 2 {
                 continue;
             }
             if let Batch::Pending { writes, sizes } = batches.entry(id).or_insert_with(|| Batch::Pending { writes: Vec::new(), sizes: Vec::new() }) {
-                writes.extend(patch.psets.iter().cloned());
-                sizes.push(patch.psets.len());
+                sizes.push(mine.len());
+                writes.extend(mine.into_iter().cloned());
             }
         }
-        Self { batches, released: placement::Released::default() }
+        Self { batches, folded: HashMap::new(), released: placement::Released::default() }
     }
 
-    /// `object`'s turn to resolve property writes.
-    fn turn(&mut self, object: u32) -> Turn {
-        match self.batches.get_mut(&object) {
-            None => Turn::Alone,
-            Some(Batch::Pending { writes, sizes }) => Turn::First { writes: std::mem::take(writes), sizes: std::mem::take(sizes) },
-            Some(Batch::Resolved { landed, next }) => {
+    /// `object`'s turn to resolve its occurrence writes in its batch, or
+    /// `None` when it has no batch.
+    fn turn(&mut self, object: u32) -> Option<Turn> {
+        Some(match self.batches.get_mut(&object)? {
+            Batch::Pending { writes, sizes } => Turn::First { writes: std::mem::take(writes), sizes: std::mem::take(sizes) },
+            Batch::Resolved { landed, next } => {
                 let this = landed.get(*next).copied().unwrap_or(false);
                 *next += 1;
                 Turn::Later(this)
             }
-        }
+        })
     }
 
     /// Whether an earlier patch already resolved `object`'s writes.
@@ -144,7 +154,7 @@ pub(super) fn apply_patch(
 ) -> bool {
     let refused_before = out.refusals.len();
     // Writes an earlier patch's batch already wrote or refused were heard.
-    let heard = !patch.psets.is_empty() && out.so_far.resolved(object_id);
+    let heard = patch.psets.iter().any(|w| occurrence(&w)) && out.so_far.resolved(object_id);
     let wrote = write_patch(index, schema, object_id, patch, ids, out);
     if !wrote && !heard && out.refusals.len() == refused_before {
         out.refusals.push(Refusal { object: ObjectRef::Id(object_id), reason: "patch changes nothing".into() });
@@ -176,25 +186,7 @@ fn write_patch(
     }
 
     if !patch.psets.is_empty() {
-        wrote |= match out.so_far.turn(object_id) {
-            Turn::Alone => write_psets(index, schema, object_id, &patch.psets, ids, out).contains(&true),
-            Turn::First { writes, sizes } => {
-                let landed = write_psets(index, schema, object_id, &writes, ids, out);
-                let mut rest = landed.as_slice();
-                let landed: Vec<bool> = sizes
-                    .iter()
-                    .map(|&n| {
-                        let (mine, after) = rest.split_at(n.min(rest.len()));
-                        rest = after;
-                        mine.contains(&true)
-                    })
-                    .collect();
-                let first = landed.first().copied().unwrap_or(false);
-                out.so_far.batches.insert(object_id, Batch::Resolved { landed, next: 1 });
-                first
-            }
-            Turn::Later(landed) => landed,
-        };
+        wrote |= write_patch_psets(index, schema, object_id, patch, ids, out);
     }
 
     if let Some(placement_patch) = &patch.placement {
@@ -238,17 +230,53 @@ fn write_patch(
     wrote
 }
 
+/// `patch`'s property writes, returning whether any landed. With no batch
+/// they are resolved together; otherwise its type-scoped writes are, and its
+/// occurrence writes come to its share of the batch (see [`Batch`]).
+fn write_patch_psets(index: &FileIndex, schema: &str, object_id: u32, patch: &Patch, ids: &mut IdAllocator, out: &mut PatchOutput<'_, '_>) -> bool {
+    if !out.so_far.batches.contains_key(&object_id) {
+        let all: Vec<&PropWrite> = patch.psets.iter().collect();
+        return write_psets(index, schema, object_id, &all, ids, out).contains(&true);
+    }
+    let typed: Vec<&PropWrite> = patch.psets.iter().filter(|w| !occurrence(w)).collect();
+    let mut wrote = write_psets(index, schema, object_id, &typed, ids, out).contains(&true);
+    if !patch.psets.iter().any(|w| occurrence(&w)) {
+        return wrote;
+    }
+    wrote |= match out.so_far.turn(object_id) {
+        Some(Turn::First { writes, sizes }) => {
+            let writes: Vec<&PropWrite> = writes.iter().collect();
+            let landed = write_psets(index, schema, object_id, &writes, ids, out);
+            let mut rest = landed.as_slice();
+            let landed: Vec<bool> = sizes
+                .iter()
+                .map(|&n| {
+                    let (mine, after) = rest.split_at(n.min(rest.len()));
+                    rest = after;
+                    mine.contains(&true)
+                })
+                .collect();
+            let first = landed.first().copied().unwrap_or(false);
+            out.so_far.batches.insert(object_id, Batch::Resolved { landed, next: 1 });
+            first
+        }
+        Some(Turn::Later(landed)) => landed,
+        None => false,
+    };
+    wrote
+}
+
 /// `writes` to `object_id`'s sets, recorded on `out`; for each write,
 /// whether it landed (was not refused).
 /// Writes to one set are resolved together, in the order the set is first
 /// named. A write is grouped by the set it lands on, so two sets of one name
 /// stay apart and a targeted and an untargeted write to one set meet; writes
 /// that land on no set yet group by the set they will start.
-fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[PropWrite], ids: &mut IdAllocator, out: &mut PatchOutput<'_, '_>) -> Vec<bool> {
+fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[&PropWrite], ids: &mut IdAllocator, out: &mut PatchOutput<'_, '_>) -> Vec<bool> {
     let target = props_target::WriteTarget::read(index, schema, object_id).with_deletes(out.deleted);
     let mut landed = vec![true; writes.len()];
     let mut groups: Vec<Vec<props_target::ResolvedWrite<'_>>> = Vec::new();
-    for (i, w) in writes.iter().enumerate() {
+    for (i, &w) in writes.iter().enumerate() {
         let resolved = match props_target::resolve_write(&target, w) {
             Ok(resolved) => resolved,
             Err(reason) => {
@@ -273,7 +301,7 @@ fn write_psets(index: &FileIndex, schema: &str, object_id: u32, writes: &[PropWr
     }
     for group in &groups {
         for refused in apply_set_writes(&target, group, ids, out) {
-            if let Some(i) = writes.iter().position(|w| std::ptr::eq(w, refused)) {
+            if let Some(i) = writes.iter().position(|&w| std::ptr::eq(w, refused)) {
                 landed[i] = false;
             }
         }
@@ -298,8 +326,15 @@ fn apply_set_writes<'w>(
         match outcome {
             props::PropOutcome::InPlace(edits) => out.edit(edits),
             props::PropOutcome::Append { new_records } => out.appended.extend(new_records),
-            props::PropOutcome::Fold { new_records, append: (set, idx, value) } => {
+            props::PropOutcome::Fold { new_records, append: (set, idx, value), prop } => {
                 out.appended.extend(new_records);
+                // A later patch folding the same property into the same set
+                // (a type's, through another occurrence) replaces the
+                // earlier member, which then names nothing.
+                if let Some(earlier) = out.so_far.folded.insert((set, prop), value) {
+                    out.appended.retain(|(id, _)| *id != earlier);
+                    out.list_edit(set, idx).append.retain(|&v| v != earlier);
+                }
                 out.list_edit(set, idx).append.push(value);
             }
             props::PropOutcome::CopyOnWrite { new_records, detach } => {

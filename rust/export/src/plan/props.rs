@@ -49,8 +49,8 @@ pub(crate) enum PropOutcome {
     /// A new value record folded into an existing, unshared set. The member
     /// is named (`(set, member-list attribute index, new value)`) rather than
     /// rendered into the list here, so every change the plan makes to that
-    /// list lands in one rewrite.
-    Fold { new_records: Vec<(u32, String)>, append: (u32, usize, u32) },
+    /// list lands in one rewrite. `prop` is the property's name.
+    Fold { new_records: Vec<(u32, String)>, append: (u32, usize, u32), prop: String },
     /// A shared occurrence set: clone it (only the one diverging member is a
     /// new record; every other member id is reused, still shared, unedited),
     /// and relate the clone to this object with a new relationship. No other
@@ -115,19 +115,12 @@ fn other_kind(index: &FileIndex, write: &PropWrite, old: u32) -> Result<(), Stri
 }
 
 /// The slot edits that overwrite an existing, unshared value record: its
-/// value, and its unit when the caller named one.
-/// Refused when the record has no such value slot (an enumerated, list or
-/// bounded property value), rather than reporting a write that changed
-/// nothing.
+/// value, and its unit when the caller named one. [`other_kind`] has already
+/// matched the record's kind to the write; a value slot the schema still
+/// lacks is refused rather than reported as a write that changed nothing.
 fn in_place_edits(target: &WriteTarget<'_>, member_id: u32, write: &PropWrite) -> Result<Vec<(u32, usize, String)>, String> {
     let (index, schema) = (target.index, target.schema);
     let value_type = index.type_of(member_id).unwrap_or_default();
-    if write.kind == PsetKind::Quantity {
-        let wanted = props_synth::value_entity(write)?;
-        if wanted != value_type {
-            return Err(format!("existing quantity #{member_id} is {value_type}, but the write's measure makes it {wanted}"));
-        }
-    }
     let value_slot = match write.kind {
         PsetKind::Property => "NominalValue",
         PsetKind::Quantity => props_synth::value_slot_name(&value_type),

@@ -197,3 +197,43 @@ fn a_t_junction_wider_than_the_noise_radius_is_left_open() {
     assert_eq!(contours, partial_overlap([68e-6, 68e-6]));
     assert_eq!(union_contours_to_shapes(&contours).len(), 2);
 }
+
+/// #14136: skipping contours out of reach must not change a single bit. The
+/// lattice puts gaps on both sides of the radius next to shared corners, part
+/// overlaps and far neighbours, at the origin and far from it.
+#[test]
+fn skipping_contours_out_of_reach_changes_nothing() {
+    let tau = SNAP_GRID;
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut jitter = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 40) as f64 / (1u64 << 24) as f64 - 0.5) * 4.0 * SNAP_GRID
+    };
+    for origin in [0.0, 1.3e3, 2.6e6] {
+        let mut contours = Vec::new();
+        for i in 0..14 {
+            for j in 0..14 {
+                let (x, y) = (origin + f64::from(i) * 0.25, f64::from(j) * 0.25);
+                let width = if (i + j) % 3 == 0 { 0.5 } else { 0.25 };
+                contours.push(rect(x + jitter(), y + jitter(), x + width + jitter(), y + 0.25 + jitter()));
+            }
+        }
+        let mut full = contours.clone();
+        let mut moved = 0;
+        for i in 1..full.len() {
+            let (earlier, rest) = full.split_at_mut(i);
+            let everywhere = vec![[f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY]; i];
+            for p in rest[0].iter_mut() {
+                if let Some(q) = nearest_on(earlier, &everywhere, *p, tau).filter(|q| q != p) {
+                    *p = q;
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > 100, "the lattice exercises the snap, moved {moved}");
+        assert_eq!(snap_onto_earlier(&mut contours, tau), moved);
+        assert_eq!(contours, full, "origin {origin}");
+    }
+}

@@ -177,9 +177,7 @@ impl Execution {
                 hi: [ehi.x as f64 + PAD, ehi.y as f64 + PAD, ehi.z as f64 + PAD],
             });
         }
-        if cands.len() < 2 {
-            return;
-        }
+        if cands.len() < 2 { return; }
 
         // Union-find over the extended-AABB overlap graph (deterministic in
         // candidate/opening order).
@@ -258,12 +256,15 @@ impl Execution {
         // tilted DEFERS to the overlap-safe 3D `union_many` below (which unions the
         // ACTUAL cutter solids — no projection — so it is exact for any tilt).
         const COAXIAL_DOT_MIN: f64 = 1.0 - 1.0e-6;
+        let failures_before = clipper.failure_count();
         let ref_dir = cands[members[0]].dir;
         let coaxial = members
             .iter()
             .all(|&m| cands[m].dir.dot(&ref_dir).abs() >= COAXIAL_DOT_MIN);
 
         if coaxial {
+            // A refused attempt changed nothing and another cut replaces it, so
+            // that cut reports for these openings, not the attempt (#14136).
             if let Some((prisms, multi_slab, contributors, max_removed)) =
                 self.build_coaxial_prisms(result, cands, members, &ref_dir)
             {
@@ -277,6 +278,7 @@ impl Execution {
                     *host_mutated = true;
                     return true;
                 }
+                clipper.truncate_failures(failures_before);
             }
         }
 
@@ -286,13 +288,13 @@ impl Execution {
         // subtract the single union mesh. On failure the cluster is left unconsumed
         // for the sequential exact path.
         let cut = !budget::element_tripped() && union3d::subtract(result, cands, members, clipper);
-        if cut {
-            for &m in members {
-                consumed[cands[m].idx] = true;
-            }
-            *host_mutated = true;
+        if !cut {
+            clipper.truncate_failures(failures_before);
+            return false;
         }
-        cut
+        members.iter().for_each(|&m| consumed[cands[m].idx] = true);
+        *host_mutated = true;
+        true
     }
 
     /// Build the pairwise-disjoint re-extruded prisms for a COAXIAL cluster via
@@ -378,7 +380,11 @@ impl Execution {
             0.0, 0.0, 0.0, 1.0,
         );
 
-        let mut prisms: Vec<Mesh> = Vec::new();
+        // More than one slab: the prisms share coplanar boundary planes, so the
+        // subtract must FUSE them first (see `subtract_prisms`). A single slab
+        // yields footprint-disjoint prisms the N-ary subtract handles directly.
+        let multi_slab = coalesced.len() > 2;
+        let (mut prisms, mut prism_tris): (Vec<Mesh>, usize) = (Vec::new(), 0);
         // Which members (by fps/`members` position) contributed to ≥ 1 emitted slab.
         let mut contributed = vec![false; fps.len()];
         for w in coalesced.windows(2) {
@@ -396,9 +402,7 @@ impl Execution {
                     contributed[i] = true;
                 }
             }
-            if contours.is_empty() {
-                continue; // an empty slab (a gap between depth bands) removes nothing
-            }
+            if contours.is_empty() { continue; } // a gap between depth bands removes nothing
             // Flush footprints made to coincide first (#8190), then ONE i_overlay
             // union of the slab's footprints (overlaps merge exactly).
             snap::reconcile(&mut contours);
@@ -418,17 +422,12 @@ impl Execution {
                 if !mesh_is_closed_exact(&prism) {
                     return None;
                 }
+                prism_tris += prism.triangle_count();
                 prisms.push(prism);
+                if multi_slab && union3d::too_large_to_fuse(prisms.len(), prism_tris) { return None; } // #14136
             }
         }
-        if prisms.is_empty() {
-            return None;
-        }
-        // `multi_slab` when the depth axis was cut into more than one slab: those
-        // prisms share coplanar boundary planes, so the subtract must FUSE them
-        // first (see `subtract_prisms`). A single slab yields footprint-disjoint
-        // prisms that the N-ary subtract handles directly.
-        let multi_slab = coalesced.len() > 2;
+        if prisms.is_empty() { return None; }
         let contributors: Vec<usize> = (0..fps.len()).filter(|&i| contributed[i]).collect();
         // The reconstructed union cannot remove more than the sum of its
         // prepared cutters' volumes; retain the existing 2% f32 slack. Use the

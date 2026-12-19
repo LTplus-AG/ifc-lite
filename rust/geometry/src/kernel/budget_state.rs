@@ -38,8 +38,9 @@ impl Image {
         if self.count != 0 {
             PEAK.fetch_max(self.count, Ordering::Relaxed);
         }
-        if self.elem_count != 0 {
-            ELEM_PEAK.fetch_max(self.elem_count, Ordering::Relaxed);
+        let spent = self.elem_count + self.refunded;
+        if spent != 0 {
+            ELEM_PEAK.fetch_max(spent, Ordering::Relaxed);
         }
     }
 }

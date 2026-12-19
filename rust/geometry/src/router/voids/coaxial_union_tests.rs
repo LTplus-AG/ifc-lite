@@ -761,18 +761,26 @@ fn a_pier_wider_than_a_snap_cell_between_boxes_is_kept() {
 /// escalations of one boolean. Returns the consumed marks and the escalations
 /// of the boolean last begun, which a new boolean resets.
 fn prepass_after(spend: u64) -> (Vec<bool>, u64) {
+    let (consumed, count, _) = prepass_recording(spend, 0.2);
+    (consumed, count)
+}
+
+/// As above, the second opening ending at depth `back`, plus the failures the
+/// pass left on record.
+fn prepass_recording(spend: u64, back: f64) -> (Vec<bool>, u64, usize) {
     let first = box_opening_y([-0.6, -0.2, -0.5], [0.1, 0.2, 0.5]);
-    let second = box_opening_y([-0.1, -0.2, -0.3], [0.6, 0.2, 0.7]);
+    let second = box_opening_y([-0.1, -0.2, -0.3], [0.6, back, 0.7]);
+    let clipper = ClippingProcessor::new();
     let (mut host, mut consumed, mut mutated) = (host_wall(), vec![false; 2], false);
     let execution = Execution::new(GeometryRouter::new().tessellation_quality());
     budget::begin();
     (0..spend).for_each(|_| budget::note_escalation());
     super::set_enabled_override(Some(true));
     execution.coaxial_union_prepass(
-        &mut host, &[&first, &second], &mut consumed, &mut mutated, &ClippingProcessor::new(),
+        &mut host, &[&first, &second], &mut consumed, &mut mutated, &clipper,
     );
     super::set_enabled_override(None);
-    (consumed, budget::count())
+    (consumed, budget::count(), clipper.failure_count())
 }
 
 #[test]
@@ -792,4 +800,60 @@ fn issue_14136_one_tripped_boolean_does_not_end_the_union_pass() {
     let _element = budget::enter_element();
     let (consumed, _) = prepass_after(1_000);
     assert_eq!(consumed, vec![true; 2], "the element still had budget");
+}
+
+/// `n` through openings in a row, 1.5 mm apart so they cluster but never merge,
+/// every other one recessed so that the cluster needs two depth slabs.
+fn row_of_openings(n: usize) -> Vec<UnionCand> {
+    (0..n)
+        .map(|i| {
+            let x = i as f64 * 0.0515;
+            let back = if i % 2 == 0 { 0.3 } else { 0.1 };
+            let mesh = box_mesh([x, -0.2, 0.5], [x + 0.05, back, 0.55]);
+            let (lo, hi) = ([x, -0.2, 0.5], [x + 0.05, back, 0.55]);
+            UnionCand { idx: i, mesh, dir: Vector3::y(), lo, hi }
+        })
+        .collect()
+}
+
+#[test]
+fn issue_14136_a_cluster_too_large_to_align_is_left_to_the_exact_path() {
+    let host = box_mesh([-1.0, 0.0, 0.0], [12.0, 0.2, 1.0]);
+    let router = GeometryRouter::new();
+    let prisms = |n: usize| {
+        let members: Vec<usize> = (0..n).collect();
+        router.build_coaxial_prisms(&host, &row_of_openings(n), &members, &Vector3::y())
+    };
+    let (kept, multi_slab, ..) = prisms(8).expect("a small cluster is still fused");
+    assert!(multi_slab && kept.len() == 12, "8 front and 4 back prisms, got {}", kept.len());
+    assert!(prisms(160).is_none(), "240 prisms are not built for a fuse");
+
+    // The 3D union starts no boolean at all for such a cluster.
+    let (cands, members) = (row_of_openings(160), (0..160).collect::<Vec<_>>());
+    let (mut result, before) = (host.clone(), budget::op_sequence());
+    assert!(!union3d::subtract(&mut result, &cands, &members, &ClippingProcessor::new()));
+    assert_eq!(budget::op_sequence(), before);
+}
+
+/// The pass with a recessed second opening, so the prisms must be fused, and
+/// `left` escalations of the element budget still to spend.
+fn recessed_prepass_with(left: u64) -> (Vec<bool>, u64, usize) {
+    let profile = budget::TestProfile::new();
+    profile.set_cap(Some(1_000_000));
+    profile.set_element_cap(Some(100_000));
+    let _element = budget::enter_element();
+    prepass_recording(100_000 - left, 0.05)
+}
+
+#[test]
+fn issue_14136_no_3d_union_starts_once_the_prisms_spent_the_element_budget() {
+    let (consumed, last_boolean, _) = recessed_prepass_with(50);
+    assert_eq!(consumed, vec![false; 2], "the prisms trip the element");
+    assert!(last_boolean > 0, "no boolean began after the one that tripped");
+}
+
+#[test]
+fn issue_14136_a_refused_cluster_leaves_no_failure_on_record() {
+    let (consumed, _, failures) = recessed_prepass_with(200);
+    assert_eq!((consumed, failures), (vec![false; 2], 0), "the exact cuts report instead");
 }

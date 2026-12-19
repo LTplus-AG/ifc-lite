@@ -42,7 +42,9 @@ const literal = (inner: string): string => `'${inner}'`;
 
 /** The metres one unit of the `IfcMeasureWithUnit` a conversion based unit gives as its ConversionFactor makes, or null when it is not a length in a (prefixed) SI metre. */
 function conversionScale(source: SourceRecords, token: string | undefined): number | null {
-  const measure = source.slots(slotRef(token) ?? -1);
+  const measureId = slotRef(token);
+  if (measureId === null || source.type(measureId) !== 'IFCMEASUREWITHUNIT') return null;
+  const measure = source.slots(measureId);
   const unitId = measure?.length === 2 ? slotRef(measure[1]) : null;
   const unit = unitId === null ? undefined : source.slots(unitId);
   if (!measure || !unit || unit.length !== 4 || source.type(unitId) !== 'IFCSIUNIT' || enumName(unit[1]) !== 'LENGTHUNIT' || enumName(unit[3]) !== 'METRE') return null;

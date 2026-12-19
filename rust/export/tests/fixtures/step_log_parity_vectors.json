@@ -1173,6 +1173,31 @@
    "#24=IFCWALLTYPE('0WallTypeGlobalId00024',$,'Type',$,$,$,$,$,$,.NOTDEFINED.);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "complex-namesakes": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+   "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+   "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#11=IFCUNITASSIGNMENT((#10));",
+   "#12=IFCPROPERTYSINGLEVALUE('Part',$,IFCLABEL('red'),$);",
+   "#13=IFCPROPERTYSINGLEVALUE('Part',$,IFCLABEL('blue'),$);",
+   "#14=IFCCOMPLEXPROPERTY('C1',$,'Colour',(#12));",
+   "#15=IFCCOMPLEXPROPERTY('C2',$,'Colour',(#13));",
+   "#16=IFCPROPERTYSINGLEVALUE('X',$,IFCLABEL('old'),$);",
+   "#17=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('other'),$);",
+   "#22=IFCPROPERTYSET('0PsetGlobalId000000022',$,'P',$,(#14,#15,#16));",
+   "#23=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000023',$,$,$,(#1),#22);",
+   "#24=IFCPROPERTYSET('0PsetGlobalId000000024',$,'P',$,(#17));",
+   "#25=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000025',$,$,$,(#1),#24);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -10174,6 +10199,68 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "reorder-complex-namesakes",
+   "why": "#14048: Each complex member keeps its own value after reordering even when same-named sets preclude atom reuse.",
+   "source": "complex-namesakes",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "oldValue": null,
+      "attributeName": "@4",
+      "newValue": [
+       "#15",
+       "#14",
+       "#16"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 1,
+      "oldValue": null,
+      "psetName": "P",
+      "propName": "X",
+      "newValue": "new",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 9 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('0WallGlobalId000000001',$,'Wall',$,$,$,$,$,$);",
+    "#2=IFCPROJECT('0ProjectGlobalId000002',$,'Project',$,$,$,$,$,#11);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#11=IFCUNITASSIGNMENT((#10));",
+    "#12=IFCPROPERTYSINGLEVALUE('Part',$,IFCLABEL('red'),$);",
+    "#13=IFCPROPERTYSINGLEVALUE('Part',$,IFCLABEL('blue'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('C2',$,IFCLABEL('Part: blue'),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('C1',$,IFCLABEL('Part: red'),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('X',$,IFCLABEL('new'),$);",
+    "#29=IFCPROPERTYSET('<GUID>',$,'P',$,(#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('other'),$);",
+    "#32=IFCPROPERTYSET('<GUID>',$,'P',$,(#31));",
+    "#33=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#1),#32);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [
@@ -11318,6 +11405,40 @@
     "exportedAt": 0
    },
    "error": "Cannot edit \"Pset_DoorCommon\": it is a predefined property set"
+  },
+  {
+   "name": "type-ownership-unreadable",
+   "why": "#14048: A scalar reference cannot stand in for the edited HasPropertySets list.",
+   "source": "door-lining",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "attributeName": "HasPropertySets",
+      "newValue": "#32"
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 33,
+      "oldValue": null,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Keep",
+      "newValue": "changed",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Current native HasPropertySets references are unreadable"
   }
  ]
 }

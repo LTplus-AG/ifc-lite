@@ -187,3 +187,21 @@ fn issue_14048_bottom_paint_is_not_charged_for_an_unread_occlusion_union() {
     assert_eq!(plan.regions.len(), 1);
     assert!(plan.geometry_work <= 4_000_000);
 }
+
+#[test]
+fn issue_14048_returning_to_the_start_before_close_adds_no_ring_vertex() {
+    // `m a l b l c l d l a h` and `m a l b l c l d h` close the same ring. The
+    // explicit return used to stay in the ring as a zero-length edge and was
+    // charged in every quadratic budget term. Now the only extra work is the
+    // three command words every path pays for at intake.
+    let plan = |commands: Vec<f64>| {
+        let fill = page(Some("2.0"), vec![Op::Path { paint: PdfVectorPaint::Fill, commands }]);
+        plan_pdf_fill_annotation(IFC.as_bytes(), &request(fill)).unwrap()
+    };
+    let closed = plan(square());
+    let mut returning = square();
+    returning.splice(12..12, [1., 1., 1.]);
+    let returning = plan(returning);
+    assert_eq!(returning.regions.len(), closed.regions.len());
+    assert_eq!(returning.geometry_work, closed.geometry_work + 3);
+}

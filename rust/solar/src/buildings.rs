@@ -304,8 +304,7 @@ fn inside_radius(polygon: &Polygon, radius: f64) -> bool {
 }
 
 pub fn buildings(input: &Value) -> Result<Value, String> {
-    let mut input: Input = serde_json::from_value(input.clone())
-        .map_err(|e| format!("Invalid building input: {e}"))?;
+    let mut input = Input::deserialize(input).map_err(|e| format!("Invalid building input: {e}"))?;
     input.validate()?;
     let mut remaining = MAX_COMPARISONS;
     input.osm.expand_groups(&mut input.excluded, &mut input.overrides, &mut remaining)?;

@@ -625,3 +625,6 @@ fn assert_unshadowed_square(roof: Face) {
     let values = calculate(&[mesh], &[roof], &sun, &mut |_| {}).unwrap();
     close(value(&values, "hours"), 1.);
 }
+
+#[path = "receiver_edges_tests.rs"]
+mod receiver_edges_tests;

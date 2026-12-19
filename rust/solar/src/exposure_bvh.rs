@@ -5,8 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::types::{Face, Source};
+use crate::vec3::{cross, sub};
+pub(super) use crate::vec3::{dot, Vec3};
 
-pub(super) type Vec3 = [f64; 3];
 const RAY_EPSILON: f64 = 1e-5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,22 +15,6 @@ pub(super) enum Blocker {
     Ifc = 0,
     Building = 1,
     Terrain = 2,
-}
-
-pub(super) fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|axis| a[axis] - b[axis])
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 type TriangleKey = [[u32; 3]; 3];
@@ -91,7 +76,8 @@ fn surface_edges(key: TriangleKey, face: &Face) -> Option<[Edge; 3]> {
 // boundary until it closes, rejecting gaps, ambiguous edges and overlaps.
 fn retessellated(face: &Face, expected: &Counts, source: &Counts) -> Option<Vec<TriangleKey>> {
     let mut boundary = HashSet::new();
-    for &key in expected.keys().filter(|k| !source.contains_key(*k)) {
+    // Overlapping triangles make the edge toggle below order-sensitive.
+    for key in receiver_edges::sorted(expected.keys().filter(|k| !source.contains_key(*k))) {
         // Zero-area triangles add no boundary at source precision.
         if receiver_edges::collapsed(key) {
             continue;
@@ -103,10 +89,10 @@ fn retessellated(face: &Face, expected: &Counts, source: &Counts) -> Option<Vec<
         }
     }
     receiver_edges::simplify(&mut boundary, face)?;
-    let mut work: Vec<_> = boundary.iter().copied().collect();
+    let mut work = receiver_edges::sorted(&boundary);
     let mut owners = HashMap::new();
     let mut outgoing = HashMap::new();
-    for &key in source.keys().filter(|k| !expected.contains_key(*k)) {
+    for key in receiver_edges::sorted(source.keys().filter(|k| !expected.contains_key(*k))) {
         if let Some(edges) = surface_edges(key, face) {
             for edge in edges {
                 outgoing.entry(edge[0]).or_insert_with(Vec::new).push(edge[1]);
@@ -137,7 +123,7 @@ fn retessellated(face: &Face, expected: &Counts, source: &Counts) -> Option<Vec<
         }
     }
     let splits = receiver_edges::interior_splits(&mut owners, &outgoing, &mut budget)?;
-    work.extend(boundary.iter().copied());
+    work.extend(receiver_edges::sorted(&boundary));
     let mut matched = HashSet::new();
     while let Some(edge) = work.pop() {
         if !boundary.contains(&edge) { continue; }

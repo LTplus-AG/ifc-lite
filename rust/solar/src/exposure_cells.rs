@@ -3,9 +3,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::exposure_bvh::Vec3;
+use crate::grid::RAY_ORIGIN_OFFSET;
 use crate::types::Face;
 
 type Point = [f64; 2];
+
+// Rounding slack when incident angles at a subdivision vertex sum to a full turn.
+const FULL_TURN_SLACK: f64 = 1e-10;
 
 fn clip(polygon: &[Point], axis: usize, bound: f64, sign: f64) -> Vec<Point> {
     let mut result = Vec::new();
@@ -154,7 +158,7 @@ fn surrounded(polygons: &[Vec<Point>], [x, y]: Point) -> bool {
             angle += std::f64::consts::PI;
         }
     }
-    angle >= std::f64::consts::TAU - 1e-10
+    angle >= std::f64::consts::TAU - FULL_TURN_SLACK
 }
 
 pub(super) fn cell_points(face: &Face) -> Result<Vec<Option<Point>>, String> {
@@ -249,5 +253,5 @@ pub(super) fn cell_origin(face: &Face, [x, y]: Point) -> Vec3 {
     let point: Vec3 = std::array::from_fn(|i| face.origin[i] + face.u[i] * x + face.v[i] * y);
     // Keep the ray local even at georeferenced coordinates. The BVH
     // checks rounding against the receiver's own triangles only.
-    std::array::from_fn(|axis| point[axis] + face.normal[axis] * 1e-5)
+    std::array::from_fn(|axis| point[axis] + face.normal[axis] * RAY_ORIGIN_OFFSET)
 }

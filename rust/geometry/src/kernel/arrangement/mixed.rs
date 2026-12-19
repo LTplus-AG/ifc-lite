@@ -70,12 +70,12 @@ fn validate_one(t: &Tri, s: &Supported) -> Option<Validated> {
     };
     let valid = finite && defined(&c.a, &lambda.0) && defined(&c.b, &lambda.1)
         && projection_axis(t).is_some() && projection_axis(&s.support).is_some()
-        // The endpoint lambdas were just cached: the interval tier reads them
-        // instead of re-deriving each LPI/TPI lambda per plane (#14048). On a
-        // straddle `on_plane` reruns that same interval and then escalates, so
-        // the verdicts and the escalation count are unchanged.
-        && on_plane_cached(&c.a, &lambda.0, t) && on_plane_cached(&c.b, &lambda.1, t)
-        && on_plane_cached(&c.a, &lambda.0, &s.support) && on_plane_cached(&c.b, &lambda.1, &s.support)
+        // Not `on_plane_cached`: a valid endpoint IS on the plane, and an
+        // interval filter cannot certify a zero sign, so its tier only added
+        // work before this same `on_plane` (#14233). It pays off where most
+        // points are off the plane (`propagate_prepared`).
+        && on_plane(&c.a, t) && on_plane(&c.b, t)
+        && on_plane(&c.a, &s.support) && on_plane(&c.b, &s.support)
         && t.iter().any(|p| !on_plane(&ImplicitPoint::Explicit(*p), &s.support));
     Some(Validated { lambda, valid })
 }

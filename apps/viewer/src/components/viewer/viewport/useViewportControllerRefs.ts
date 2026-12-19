@@ -97,15 +97,9 @@ export function useViewportControllerRefs(p: UseViewportControllerRefsParams): V
   });
   const lastClickTimeRef = useRef<number>(0);
   const lastClickPosRef = useRef<{ x: number; y: number } | null>(null);
-  const keyboardHandlersRef = useRef<{
-    handleKeyDown: ((e: KeyboardEvent) => void) | null;
-    handleKeyUp: ((e: KeyboardEvent) => void) | null;
-  }>({ handleKeyDown: null, handleKeyUp: null });
+  const keyboardHandlersRef = useRef<{ handleKeyDown: ((e: KeyboardEvent) => void) | null; handleKeyUp: ((e: KeyboardEvent) => void) | null }>({ handleKeyDown: null, handleKeyUp: null });
   const firstPersonModeRef = useRef<boolean>(false);
-  const geometryBoundsRef = useRef<BoundingBox3D>({
-    min: { x: -100, y: -100, z: -100 }, max: { x: 100, y: 100, z: 100 },
-  });
-
+  const geometryBoundsRef = useRef<BoundingBox3D>({ min: { x: -100, y: -100, z: -100 }, max: { x: 100, y: 100, z: 100 } });
   const coordinateInfoRef = useLatestRef(p.coordinateInfo);
   const hiddenEntitiesRef = useLatestRef(p.hiddenEntities);
   const isolatedEntitiesRef = useLatestRef(p.isolatedEntities);
@@ -141,6 +135,12 @@ export function useViewportControllerRefs(p: UseViewportControllerRefsParams): V
   const isInteractingRef = useRef(false);
 
   const { activeTool, isInitialized, rendererRef } = p;
+  // activeTool has a side effect (first-person mode), so keep as useEffect.
+  // isInitialized is a dependency, not decoration: the camera now *refuses* to
+  // walk while first-person mode is off, so this is the only thing that turns
+  // walking on. Without the dep, selecting the walk tool before the renderer
+  // mounts would leave the flag unset with no later effect run to correct it,
+  // and walk mode would be silently dead for the session.
   useEffect(() => {
     activeToolRef.current = activeTool;
     const renderer = rendererRef.current;

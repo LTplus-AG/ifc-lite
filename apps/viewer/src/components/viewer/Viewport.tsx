@@ -171,6 +171,10 @@ export function Viewport({
 
   // Helper: get pick options with visibility filtering
   const getPickOptions = () => ({
+    // `isStreaming` gates picking off during an active load. It must stay
+    // false once a load has finished — a federated georef model leaves
+    // `progress` stuck at 90%, which would otherwise disable picking forever
+    // for every loaded model (#1570). See isGeometryLoadStreaming.
     isStreaming: isGeometryLoadStreaming(useViewerStore.getState()),
     hiddenIds: refs.hiddenEntitiesRef.current,
     isolatedIds: refs.isolatedEntitiesRef.current,
@@ -245,12 +249,15 @@ export function Viewport({
         getPickOptions,
       }));
 
+      // Without this subscriber, device loss (#2229) and render degradation
+      // (#2417) leave a viewer that silently stopped drawing.
       unsubscribeViewportHealth = subscribeViewportHealth(renderer, undefined, () => {
         if (aborted) return;
         reportRendererReady();
         setGpuRecoveryEpoch((epoch) => epoch + 1);
       }, () => (aborted ? undefined : captureRendererFailure()), () => !aborted && retirePrewarm());
 
+      // Re-render on resize; a resize also ends Point mode's Live (#8886).
       resizeObserver = observeViewportCanvas(canvas, refs.lastCameraStateRef, () => {
         if (!aborted) renderCurrent();
       });

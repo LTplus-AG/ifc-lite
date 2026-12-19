@@ -49,13 +49,7 @@ export function useViewportLighting({
   } = useThemeState();
 
   const clearColorRef = useRef<[number, number, number, number]>(getThemeClearColor('dark'));
-  const { realTime, draft } = useLiveRendering(
-    rendererRef,
-    isInitialized,
-    !!cesiumActive || isMobile || !!pointClouds?.some((asset) => asset.chunk.pointCount > 0),
-    gpuRecoveryEpoch,
-  );
-
+  const { realTime, draft } = useLiveRendering(rendererRef, isInitialized, !!cesiumActive || isMobile || !!pointClouds?.some((asset) => asset.chunk.pointCount > 0), gpuRecoveryEpoch);
   const visualEnhancement = useMemo<VisualEnhancementOptions>(() => ({
     enabled: !isMobile && (realTime || visualEnhancementsEnabled),
     contactShading: {
@@ -98,47 +92,30 @@ export function useViewportLighting({
       ambientIntensity: 0.38, fillIntensity: 0, rimIntensity: 0, sunSoftness: 0,
       sky: { zenith: [0.15, 0.42, 0.9], horizon: [1.45, 1.65, 1.9], ground: [0.65, 0.68, 0.71] },
     } : LIGHTING_PRESETS[envPreset].environment;
+    // Sun override precedence: real georeferenced solar study wins; else manual "time of day" arc (#2670); else preset sun.
     let solar: { sunDirection: [number, number, number]; altitudeDeg: number } | null = null;
     if (solarEnabledForEnv && solarSunDirection) {
-      solar = {
-        sunDirection: solarSunDirection,
-        altitudeDeg: solarSunAltitude
-          ?? Math.asin(Math.max(-1, Math.min(1, solarSunDirection[1]))) * (180 / Math.PI),
-      };
+      solar = { sunDirection: solarSunDirection, altitudeDeg: solarSunAltitude ?? Math.asin(Math.max(-1, Math.min(1, solarSunDirection[1]))) * (180 / Math.PI) };
     } else if (sunTimeEnabled) {
       solar = sunDirectionForTimeOfDay(sunTime);
     }
-    return composeLightingEnvironment(
-      preset,
-      { exposure: envExposure, hardness: envHardness, softness: envSoftness },
-      { cesiumActive: !!cesiumActive, solar },
-    );
-  }, [
-    realTime, envPreset, envExposure, envHardness, envSoftness, cesiumActive,
-    solarEnabledForEnv, solarSunDirection, solarSunAltitude, sunTimeEnabled, sunTime,
-  ]);
+    return composeLightingEnvironment(preset, { exposure: envExposure, hardness: envHardness, softness: envSoftness }, { cesiumActive: !!cesiumActive, solar });
+  }, [realTime, envPreset, envExposure, envHardness, envSoftness, cesiumActive, solarEnabledForEnv, solarSunDirection, solarSunAltitude, sunTimeEnabled, sunTime]);
 
   const lighting = useRasterLighting(rendererRef, realTime, baseEnvironment, gpuRecoveryEpoch);
-  const volume = useDaylight(
-    rendererRef,
-    realTime && isInitialized && !cesiumActive && !sectionPlaneEnabled,
-    hiddenEntities,
-    isolatedEntities,
-  );
+  const volume = useDaylight(rendererRef, realTime && isInitialized && !cesiumActive && !sectionPlaneEnabled, hiddenEntities, isolatedEntities);
   const environment = useMemo(() => (volume ? { ...lighting, daylightVolume: volume } : lighting), [lighting, volume]);
   const environmentRef = useLatestRef(environment);
   useEffect(() => { rendererRef.current?.requestRender(); }, [environment, rendererRef]);
 
+  // Sun cast shadows (#2670) — driven by the Environment panel. Standalone WebGPU only:
+  // in world-context Cesium casts its own shadows, so pass null (skips depth pre-pass).
   const shadowsEnabled = useViewerStore((s) => studyShadowsEnabled(s, realTime || s.envShadowsEnabled));
   const shadowSunAngle = useViewerStore((s) => s.envSunAngle);
   const shadowResolution = useViewerStore((s) => s.envShadowResolution);
   const sunShadows = useMemo<SunShadowSettings | null>(() => {
     if (cesiumActive || !shadowsEnabled) return null;
-    return {
-      enabled: true,
-      resolution: realTime && !shadowResolution ? (draft ? 1024 : 2048) : shadowResolution,
-      sunAngleDeg: shadowSunAngle,
-    };
+    return { enabled: true, resolution: realTime && !shadowResolution ? (draft ? 1024 : 2048) : shadowResolution, sunAngleDeg: shadowSunAngle };
   }, [realTime, draft, cesiumActive, shadowsEnabled, shadowResolution, shadowSunAngle]);
   const sunShadowsRef = useLatestRef(sunShadows);
   useEffect(() => { rendererRef.current?.requestRender(); }, [sunShadows, rendererRef]);
@@ -151,6 +128,10 @@ export function useViewportLighting({
     if (!scene) return;
     scene.setInstancedVisible(instancedPassDrawn({ hasTypeGeometry, typeViewMode }));
     rendererRef.current?.requestRender();
+    // Depend on isInitialized so the instanced-visibility state is applied once
+    // the renderer is ready, even if the view-mode inputs never change after the
+    // first (pre-init) run that bailed. Mirrors the annotation/grid effects.
+    // (#1238 review)
   }, [typeViewMode, hasTypeGeometry, isInitialized, rendererRef]);
 
   return { theme, clearColorRef, visualEnhancementRef, environmentRef, sunShadowsRef };

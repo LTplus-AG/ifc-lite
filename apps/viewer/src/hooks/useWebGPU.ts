@@ -68,6 +68,12 @@ export function getWebGPUStatus(): WebGPUStatus {
     : CHECKING_STATUS;
 }
 
+/** No renderer can come: the API is missing, or the probe settled without an adapter. A running probe is not an answer. */
+export function webGPUUnavailable(): boolean {
+  const status = getWebGPUStatus();
+  return !navigator.gpu || (!status.checking && !status.supported);
+}
+
 function probeWebGPU(force = false): Promise<WebGPUStatus> {
   const gpu = navigator.gpu;
   const secureContext = window.isSecureContext;

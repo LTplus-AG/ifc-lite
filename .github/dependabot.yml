@@ -39,7 +39,7 @@ updates:
       # types it by hand (apps/viewer/src/lib/spacemouse-driver/sdk.d.ts) and
       # CI cannot run it without the 3DxWare driver. A bump is checked on a
       # SpaceMouse in its own PR, not passed through inside the minor group.
-      3dconnexion:
+      spacemouse:
         patterns:
           - "@3dconnexion/*"
       npm-minor-and-patch:

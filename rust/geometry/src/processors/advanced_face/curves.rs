@@ -12,7 +12,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::expand_knots;
-use super::curve_breaks::{bend_test, span_depths, with_knot_breaks};
+use super::curve_breaks::{bend_test, chord_distance, span_depths, with_knot_breaks};
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
@@ -32,8 +32,9 @@ pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut Entity
 /// fallback in case a producer emits an extra attribute.
 ///
 /// A layout is matched on its RAW list lengths (one multiplicity per knot).
-/// An entry of the matched layout that is not a number refuses the curve
-/// (#7687): it used to be dropped, shifting every later knot.
+/// An entry of the matched layout that is not a finite number refuses the
+/// curve (#7687): it used to be dropped, shifting every later knot. So does
+/// a knot range whose length overflows f64, which no sampler can step over.
 pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64>, Vec<f64>)>, Refused> {
     use slot::IfcBSplineCurveWithKnots as Spline;
     for shift in 0..=1 {
@@ -47,7 +48,12 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
             continue;
         }
         let mults = mults.iter().map(|v| v.as_int()).collect::<Option<Vec<_>>>().ok_or(Refused)?;
-        let knots = knots.iter().map(|v| v.as_float()).collect::<Option<Vec<_>>>().ok_or(Refused)?;
+        let knots = knots.iter().map(|v| v.as_float().filter(|k| k.is_finite())).collect::<Option<Vec<_>>>();
+        let knots = knots.ok_or(Refused)?;
+        let (lo, hi) = knots.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &k| (lo.min(k), hi.max(k)));
+        if !(hi - lo).is_finite() {
+            return Err(Refused);
+        }
         return Ok(Some((mults, knots)));
     }
     Ok(None)
@@ -371,7 +377,7 @@ fn chord_samples(
         let mut pending = vec![(lo, p_lo, hi, parsed.at(hi), 0u32)];
         while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
             if depth < max_depth {
-                let mid = 0.5 * (lo + hi);
+                let mid = f64::midpoint(lo, hi);
                 let p_mid = parsed.at(mid);
                 if off_chord(&p_mid, &p_lo, &p_hi) {
                     pending.push((mid, p_mid, hi, p_hi, depth + 1));
@@ -383,14 +389,6 @@ fn chord_samples(
         }
     }
     samples
-}
-
-/// Distance from `p` to the segment `a`-`b`.
-fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
-    let ab = b - a;
-    let len_sq = ab.norm_squared();
-    let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
-    (p - (a + ab * s)).norm()
 }
 
 #[cfg(test)]

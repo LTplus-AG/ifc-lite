@@ -77,7 +77,7 @@ fn settle(
     for pair in distinct.windows(2) {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
         if holds(grid, a, b) && !holds(&merged, a, b) {
-            let mid = 0.5 * (a + b);
+            let mid = f64::midpoint(a, b);
             robbed.extend([a, b, mid].into_iter().filter(|&t| bends_within(t, &merged, bends)));
         }
     }
@@ -144,6 +144,14 @@ pub(super) fn bend_test(
     }
 }
 
+/// Distance from `p` to the segment `a`-`b`.
+pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
+    let ab = b - a;
+    let len_sq = ab.norm_squared();
+    let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
+    (p - (a + ab * s)).norm()
+}
+
 /// Distinct knot values with their multiplicities. Knots closer than the
 /// evaluator's zero denominator ([`tol::BASIS_EPS`]) are one knot, valued at
 /// the last of them: the evaluator gives every basis 0 inside such a sliver
@@ -194,7 +202,7 @@ fn skipped_span_ends(
     }
     let mut ends = Vec::new();
     for (a, b, before, after) in spans {
-        let mid = 0.5 * (a + b);
+        let mid = f64::midpoint(a, b);
         let bent_mid = bends(mid, before, after);
         if bent_mid || bends(a, before, after) || bends(b, before, after) {
             let picked = [a, b].into_iter().chain(bent_mid.then_some(mid));

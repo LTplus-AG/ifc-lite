@@ -20,6 +20,7 @@ import {
 import { DEFAULT_OVERLAY_THEME } from './overlay-theme.js';
 import { FrameDepthProbe } from './frame-depth-probe.js';
 import { Renderer } from './renderer.js';
+import type { ExternalTilePickInput, ExternalTilePickRectInput } from './external-tile-layer.js';
 import type { PickClipState, PickOptions, PickResult } from './types.js';
 import type { RasterResolveOptions } from './raster-resolve.js';
 
@@ -173,6 +174,19 @@ describe('renderer-live-hdr-and-picking', () => {
         await setRendererLiveRendering(host, true, () => { exited++; });
         await setRendererLiveRendering(host, false);
         assert.equal(exited, 1);
+    });
+
+    it('setRendererLiveRendering stores the parked pipeline and resolve before it activates, and drops a stale exit callback', async () => {
+        const { host, s, original } = makeLiveHarness();
+        s.exit = () => assert.fail('a callback from an earlier session must not fire');
+        const atActivation: unknown[] = [];
+        const observed: LiveHost = {
+            ...host,
+            activateRasterPipeline: (next) => { atActivation.push(s.parked, s.resolve !== null); host.activateRasterPipeline(next); },
+        };
+        assert.equal(await setRendererLiveRendering(observed, true), true);
+        assert.deepEqual(atActivation, [original, true]);
+        assert.equal(s.exit, undefined);
     });
 
     it('activateRendererRasterPipeline leaves unwired shadows alone and never sizes a target to zero', () => {
@@ -369,12 +383,15 @@ describe('Renderer host wiring', () => {
         const oldProbe = logged('probe');
         Object.assign(fields, { pipeline: original, shadowsWired: true, skyPass: logged('sky'), shadowPass: logged('shadow'), postPasses: logged('post'), depthProbe: oldProbe });
         (fields.shadowScratch as Float32Array)[17] = 1;
+        fields.overlayTheme = { ...DEFAULT_OVERLAY_THEME, selection: [0.1, 0.2, 0.3, 0.4] };
+        // The GPU half of the renderer's own draw stream, which destroy() must release.
+        (fields.drawStream as Record<string, unknown>).stream = logged('drawStream.gpu');
         renderer.consumeRenderRequest();
 
         (fields.activateRasterPipeline as (p: LivePipelineLike) => void).call(renderer, next);
 
         assert.deepEqual(events, [
-            'next.resize:800x600', `next.selectionColor:${DEFAULT_OVERLAY_THEME.selection.join()}`, 'sky.destroy',
+            'next.resize:800x600', 'next.selectionColor:0.1,0.2,0.3,0.4', 'drawStream.gpu.destroy', 'sky.destroy',
             'orig.updateShadowUniform:enabled=0', 'orig.setShadowDepthView:null', 'shadow.destroy', 'post.destroy', 'probe.destroy',
         ]);
         assert.deepEqual([fields.skyPass, fields.shadowPass, fields.postPasses, fields.shadowsWired], [null, null, null, false]);
@@ -400,6 +417,34 @@ describe('Renderer host wiring', () => {
         const { renderer, fields } = makeRenderer();
         fields.pipeline = makeLiveHarness().original;
         await assert.rejects(renderer.setLiveRendering(true));
+    });
+
+    it('setLiveRendering refuses while the renderer is not ready', async () => {
+        const { renderer, fields } = makeRenderer();
+        fields.pipeline = makeLiveHarness().original;
+        fields.ready = false;
+        assert.equal(await renderer.setLiveRendering(true), false);
+    });
+
+    it('a later setLiveRendering request cancels one that is still warming up', async () => {
+        const { renderer, fields } = makeRenderer();
+        const { original } = makeLiveHarness();
+        fields.pipeline = original;
+        // Uncancelled, the first request would go on to build a pipeline and reject for want of a GPU.
+        const superseded = renderer.setLiveRendering(true);
+        const latest = renderer.setLiveRendering(false);
+        assert.deepEqual(await Promise.all([superseded, latest]), [false, true]);
+        assert.equal(fields.pipeline, original);
+    });
+
+    it('setRasterResolveOptions updates the active resolve and asks for a frame', () => {
+        const { renderer, fields } = makeRenderer();
+        const applied: RasterResolveOptions[] = [];
+        fields.rasterResolve = { setOptions: (options: RasterResolveOptions) => { applied.push(options); } };
+        renderer.consumeRenderRequest();
+        renderer.setRasterResolveOptions({ exposureEv: 2 });
+        assert.deepEqual(applied, [{ exposureEv: 2 }]);
+        assert.equal(renderer.peekRenderRequest(), true);
     });
 
     it('setLiveRendering(false) restores the parked pipeline, unless the renderer itself is HDR', async () => {
@@ -430,6 +475,9 @@ describe('Renderer host wiring', () => {
                 pickRect: async (...args: unknown[]) => { calls.push(['pickRect', ...args]); return new Set(); },
             },
         });
+        // Read through the host before the device is replaced, so a host that remembers its first answer is caught.
+        const host = fields._pickingHost as RendererPickingHost;
+        assert.equal(host.device, fields.device);
         const clip = { sectionExcludedIds: excluded, sectionPlane: null, extraPlanes: null, clipBox: null };
         const pickAll = async () => { await renderer.pick(1, 2); await renderer.pickRect(1, 2, 3, 4); await renderer.probeSurface(5, 6); };
         await pickAll();
@@ -442,12 +490,42 @@ describe('Renderer host wiring', () => {
         // Recovery swaps the device object; the host built in the constructor must see the new one.
         const replacement = { id: 'replacement' };
         fields.device = { isInitialized: () => true, getDevice: () => replacement };
-        const host = fields._pickingHost as RendererPickingHost;
         assert.equal(host.device.getDevice(), replacement);
 
         calls.length = 0;
         fields.deviceLost = true;
         await pickAll();
         assert.deepEqual(calls, []);
+    });
+
+    it('pick and pickRect ask an external tile layer, with the live device, canvas and camera', async () => {
+        const { renderer, fields } = makeRenderer();
+        const gpu = (fields.device as { device: unknown }).device;
+        const hit: PickResult = { expressId: 42 };
+        const picks: ExternalTilePickInput[] = [];
+        const rects: ExternalTilePickRectInput[] = [];
+        Object.assign(fields, {
+            externalTileLayer: {
+                pick: async (input: ExternalTilePickInput) => { picks.push(input); return hit; },
+                pickRect: async (input: ExternalTilePickRectInput) => { rects.push(input); return new Set([42]); },
+            },
+            pickingManager: { pick: async () => null, pickRect: async () => new Set([7]) },
+        });
+        renderer.getCamera().setPosition(11, 12, 13);
+        const snapshot = renderer.getCamera().getRelativeToEyeFrame().snapshot();
+
+        assert.equal(await renderer.pick(1, 2), hit);
+        assert.deepEqual([...await renderer.pickRect(1, 2, 3, 4)].sort((a, b) => a - b), [7, 42], 'native and external ids are merged');
+
+        assert.equal(picks.length, 1);
+        assert.equal(rects.length, 1);
+        const [{ x, y }] = picks;
+        const [{ x0, y0, x1, y1 }] = rects;
+        assert.deepEqual([x, y, x0, y0, x1, y1], [1, 2, 1, 2, 3, 4]);
+        for (const input of [picks[0], rects[0]]) {
+            assert.equal(input.device, gpu);
+            assert.deepEqual([input.width, input.height], [400, 300], 'the canvas CSS size');
+            assert.deepEqual(input.snapshot, snapshot, 'the camera as it is now');
+        }
     });
 });

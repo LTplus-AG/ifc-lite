@@ -278,6 +278,54 @@ describe('renderer-init-lifecycle', () => {
         assert.deepEqual(unmeasured.canvas, { width: 512, height: 150 });
     });
 
+    it('never sizes the first pipeline below one pixel', async () => {
+        const unlaid = makePinHost();
+        unlaid.canvas.width = 0;
+        unlaid.canvas.height = 0;
+        await runRendererInitOnce(unlaid.host, 1);
+        assert.deepEqual(unlaid.sizes, [[1, 1]]);
+        assert.deepEqual(unlaid.canvas, { width: 1, height: 1 });
+    });
+
+    it('an HDR renderer draws its scene in rgba16float and resolves it to the canvas format', async () => {
+        for (const hdr of [true, false]) {
+            const formats: string[] = [];
+            const resolves: unknown[] = [];
+            class FakeResolve {
+                constructor(_device: GPUDevice, format: GPUTextureFormat) { formats.push(`resolve:${format}`); }
+            }
+            const { host } = makePinHost({
+                isRasterHdr: () => hdr,
+                loadRasterRuntime: async () => ({ RasterResolve: FakeResolve as unknown as typeof RasterResolve }),
+                setRasterResolve: (resolve) => { resolves.push(resolve); },
+                createPipeline: (_device, _width, _height, format) => {
+                    formats.push(`pipeline:${format}`);
+                    return { selectionColorUniform: { update: () => {} }, getSampleCount: () => 4 };
+                },
+                overlays: { init: (_device, format, samples) => { formats.push(`overlays:${format}:${samples}`); } },
+                referenceImages: { init: (_device, format, samples) => { formats.push(`referenceImages:${format}:${samples}`); } },
+            });
+            await runRendererInitOnce(host, 1);
+            const scene = hdr ? 'rgba16float' : 'bgra8unorm';
+            assert.deepEqual(formats, [
+                `pipeline:${scene}`, ...(hdr ? ['resolve:bgra8unorm'] : []), `overlays:${scene}:4`, `referenceImages:${scene}:4`,
+            ]);
+            assert.equal(resolves.length, 1);
+            assert.equal(resolves[0] instanceof FakeResolve, hdr);
+        }
+    });
+
+    it('reports a loss from the device it is initialising as coming from the device promise', async () => {
+        const reported: unknown[][] = [];
+        let lose!: (info: DeviceLostInfo) => void;
+        const { host } = makePinHost({ handleDeviceLost: (...args) => { reported.push(args); } });
+        host.getDevice().onDeviceLost = (listener) => { lose = listener; };
+        await runRendererInitOnce(host, 1);
+        const info: DeviceLostInfo = { message: 'reset', reason: 'unknown' };
+        lose(info);
+        assert.deepEqual(reported, [[info, { fromDevicePromise: true }]]);
+    });
+
     it('awaitRendererReady, markRendererReady, and rejectRendererReadyWaiters enforce precedence and generation fencing', async () => {
         const host: RendererReadinessHost = {
             initGeneration: 1,
@@ -320,6 +368,16 @@ describe('renderer-init-lifecycle', () => {
         rejectRendererReadyWaiters(host, new Error('aborted'));
         assert.equal(host.readyWaiters.length, 0);
         await assert.rejects(p2, /aborted/);
+    });
+
+    it('subscribeRendererDeviceLost does not replay a loss that a later init() recovered from', () => {
+        const listeners = new Set<(info: DeviceLostInfo) => void>();
+        const received: DeviceLostInfo[] = [];
+        const listener = (info: DeviceLostInfo) => { received.push(info); };
+        // init() clears the flag but keeps the last loss on record.
+        subscribeRendererDeviceLost({ deviceLostListeners: listeners, deviceLost: false, deviceLostInfo: { message: 'old', reason: 'unknown' } }, listener);
+        assert.deepEqual(received, []);
+        assert.deepEqual([...listeners], [listener], 'it still hears about the next loss');
     });
 
     it('subscribeRendererDeviceLost replays latched loss, isolates throwing listeners, and unsubscribes', () => {

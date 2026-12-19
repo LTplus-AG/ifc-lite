@@ -174,16 +174,16 @@ fn second_axis(
             let projected = projected - x_axis * projected.dot(x_axis);
             // Admit the projection as the unscaled Axis2 would have been
             // admitted: a rescaled huge Axis2 keeps its authored mirror. Its
-            // projection can be ~1e-200, whose squared norm underflows, so
-            // normalize it by its largest component first.
+            // projection can be ~1e-200, whose squared norm underflows, so it
+            // is brought to unit magnitude by an exact power of two first.
             let unit = if y_scale == 1.0 {
                 projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN)
             } else {
                 let pm = projected.amax();
-                (pm > 0.0)
-                    .then(|| projected / pm)
-                    .filter(|u| u.norm() * pm * y_scale > tol::COARSE_DIRECTION_MIN_LEN)
-                    .map(|u| u.normalize())
+                let e = binary_exponent(pm).clamp(-1022, 1022);
+                let u = projected * pow2(-e);
+                (pm > 0.0 && u.norm() * pow2(e) * y_scale > tol::COARSE_DIRECTION_MIN_LEN)
+                    .then(|| u.normalize())
             };
             match unit {
                 // Consistent with the right-handed frame (dot ≈ 1): keep the
@@ -217,15 +217,35 @@ fn base_axis_2d_x(
 /// An `IfcDirection` carries only a direction, but its ratios are any finite
 /// reals. Squaring a ratio beyond ~1e154 overflows the norm to +inf, so
 /// `try_normalize` returned a ZERO vector instead of refusing, and the frame
-/// built from it had a NaN or zero column. Rescale such a direction by its
-/// largest ratio; ordinary magnitudes keep their exact bits (frozen corpus).
-/// Tiny ratios are left alone: below the normalization threshold they take the
-/// canonical fallback axis, which the retained mapping path mirrors (#7955).
-/// Returns the rescaled direction and the factor it was divided by.
+/// built from it had a NaN or zero column. Rescale such a direction by the
+/// power of two at its largest ratio: that is exact, so every later product,
+/// sum and normalization carries the same bits as the unscaled direction
+/// would (a non-power-of-two divisor rounded each ratio and skewed a nearly
+/// parallel Axis2's projection). Ordinary magnitudes keep their exact bits
+/// (frozen corpus). Tiny ratios are left alone: below the normalization
+/// threshold they take the canonical fallback axis, which the retained mapping
+/// path mirrors (#7955). Returns the rescaled direction and its factor.
 #[inline]
 fn bounded_direction(v: Vector3<f64>) -> (Vector3<f64>, f64) {
     let m = v.amax();
-    if m > 1e100 { (v / m, m) } else { (v, 1.0) }
+    if m > 1e100 {
+        let e = binary_exponent(m).min(1022);
+        (v * pow2(-e), pow2(e))
+    } else {
+        (v, 1.0)
+    }
+}
+
+/// `floor(log2(m))` of a finite positive `m` (-1023 for a subnormal).
+#[inline]
+fn binary_exponent(m: f64) -> i32 {
+    ((m.to_bits() >> 52) & 0x7ff) as i32 - 1023
+}
+
+/// Exactly `2^k`, for `k` in `-1022..=1023`.
+#[inline]
+fn pow2(k: i32) -> f64 {
+    f64::from_bits(((1023 + k) as u64) << 52)
 }
 
 /// A per-axis scale attribute, falling back to `default` when absent or non-finite.

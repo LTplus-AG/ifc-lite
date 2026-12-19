@@ -24,7 +24,7 @@ import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
 import { openGaussianCaptureRows, type decodeGaussianInWorker } from './gaussianWorker.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
-import { webGPUUnavailable } from '../useWebGPU.js';
+import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
 
 const FORMAT_LABEL: Readonly<Record<GaussianSplatModel['format'], string>> = { splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' };
 
@@ -91,12 +91,13 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
     return refuse(ctx.admission.breach ? captureRefusal({ kind: 'limit', breach: ctx.admission.breach })
       : { message: ctx.admission.reason, code: 'gaussian_invalid_input' });
   }
-  const renderer = getGlobalRenderer() ?? await mountedRenderer(ctx);
+  const deadline = performance.now() + RENDERER_START_MS; // one limit for the mount and the start
+  const renderer = getGlobalRenderer() ?? await mountedRenderer(ctx, deadline);
   if (cancelled(ctx)) return 'cancelled';
   // The viewer has a renderer only on a WebGPU device; captures need nothing less.
   if (!renderer) return refuse(captureRefusal(webGPUUnavailable() ? { kind: 'webgpu' } : { kind: 'renderer', state: 'initializing' }));
-  const readiness = await settledReadiness(renderer);
-  if (!ctx.isCurrent()) return 'cancelled';
+  const readiness = await settledReadiness(ctx, renderer, deadline);
+  if (cancelled(ctx)) return 'cancelled';
   if (readiness.state !== 'blocked' || readiness.upstream === 'missing') {
     return refuse(captureRefusal({ kind: 'renderer', state: readiness.state }));
   }
@@ -195,17 +196,27 @@ const cancelled = (ctx: GaussianLoadContext) => !ctx.isCurrent() || ctx.signal.a
  * The load mounts the viewport, so on a cold viewer the renderer registers only after the load starts
  * (#14218). This waits for that registration; `settledReadiness` then judges the renderer's own state.
  */
-async function mountedRenderer(ctx: GaussianLoadContext): Promise<Renderer | null> {
+async function mountedRenderer(ctx: GaussianLoadContext, deadline: number): Promise<Renderer | null> {
+  if (webGPUUnavailable()) return null; // nothing to wait for, so nothing to fetch
   // Lazy, as everywhere else: the snapshot loader stays out of the startup bundle.
-  const { RENDERER_START_MS, waitRendererReady } = await import('../sceneSnapshotLoad.js');
-  await waitRendererReady(() => cancelled(ctx) || webGPUUnavailable() || getGlobalRenderer() !== null, RENDERER_START_MS);
+  const { waitRendererReady } = await import('../sceneSnapshotLoad.js');
+  await waitRendererReady(() => cancelled(ctx) || webGPUUnavailable() || getGlobalRenderer() !== null, deadline - performance.now());
   return getGlobalRenderer();
 }
 
-/** Wait out initialization only; loss and disposal are reported, not awaited. */
-async function settledReadiness(renderer: Renderer): Promise<GaussianReadiness> {
+/**
+ * Wait out initialization only; loss and disposal are reported, not awaited. A hung start ends with the
+ * load or at `deadline` (#14242), still reported as initializing.
+ */
+async function settledReadiness(ctx: GaussianLoadContext, renderer: Renderer, deadline: number): Promise<GaussianReadiness> {
   if (renderer.getGaussianReadiness().state === 'initializing') {
-    try { await renderer.whenReady(); } catch { /* swallow-ok: failure reported by getGaussianReadiness() below */ }
+    let settled = false;
+    const finish = () => { settled = true; }; // a failure is reported by getGaussianReadiness() below
+    const start = renderer.whenReady().then(finish, finish);
+    // Polled: a load can stop being current without its signal aborting.
+    while (!settled && !cancelled(ctx) && performance.now() < deadline) {
+      await Promise.race([start, new Promise<void>(resolve => { setTimeout(resolve, 50); })]);
+    }
   }
   return renderer.getGaussianReadiness();
 }

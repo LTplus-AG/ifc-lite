@@ -8,9 +8,12 @@
 //! Clipped terrain triangles whose vertical delta `z_terrain - z_pad` crosses
 //! zero are split along the exact `dz = 0` contour line so cut and fill prism
 //! volumes integrate with zero discretization error.
+//!
+//! Every pad must lie completely on the terrain. A pad over missing terrain is
+//! refused, because its unmeasured part would otherwise read as zero cut and fill.
 
 use crate::geom2d::{
-    clip_half_plane, poly_area_2d_3d, signed_area_2d, tri_area_2d, triangulate_ccw,
+    clip_half_plane, poly_area_2d_3d, signed_area_2d, tri_area_2d, triangulate_ccw, MAX_METRES,
 };
 use serde::{Deserialize, Serialize};
 #[path = "earthworks_mesh.rs"]
@@ -119,6 +122,8 @@ fn integrate_triangle(a: [f64; 3], b: [f64; 3], c: [f64; 3], z_pad: f64, acc: &m
         if d > acc.max_cut { acc.max_cut = d; }
         if -d > acc.max_fill { acc.max_fill = -d; }
     }
+    // Ground already at the target grade is neither cut nor fill.
+    if verts.iter().all(|&(_, d)| d == 0.0) { return; }
     if verts.iter().all(|&(_, d)| d >= 0.0) {
         acc.cut_area += area;
         acc.cut_vol += area * (verts[0].1 + verts[1].1 + verts[2].1) / 3.0;
@@ -174,7 +179,9 @@ fn validate_terrain(t: &TerrainMeshInput) -> Result<Vec<[f64; 3]>, String> {
     let mut world = Vec::with_capacity(vcount);
     for c in t.positions.chunks_exact(3) {
         if !c.iter().all(|v| v.is_finite()) { return Err("nonfinite terrain coordinate".into()); }
-        world.push([t.origin[0] + c[0], t.origin[1] + c[1], t.origin[2] + c[2]]);
+        let point = [t.origin[0] + c[0], t.origin[1] + c[1], t.origin[2] + c[2]];
+        if point.iter().any(|v| v.abs() > MAX_METRES) { return Err("terrain coordinate exceeds 1e9 metres".into()); }
+        world.push(point);
     }
     if t.indices.iter().any(|&i| (i as usize) >= vcount) { return Err("terrain index out of bounds".into()); }
     Ok(world)
@@ -198,8 +205,8 @@ fn validate_pad(pad: &GradingPadInput) -> Result<ValidatedPad<'_>, String> {
     if pad.polygon_xy.len() < 4 || pad.polygon_xy.len() > MAX_PAD_VERTICES || pad.polygon_xy.first() != pad.polygon_xy.last() {
         return Err("grading pad polygon_xy must be a closed ring of 4..4096 points".into());
     }
-    if pad.polygon_xy.iter().flatten().any(|v| !v.is_finite()) {
-        return Err("grading pad contains nonfinite coordinate".into());
+    if pad.polygon_xy.iter().flatten().chain([&pad.target_elevation_m]).any(|v| !v.is_finite() || v.abs() > MAX_METRES) {
+        return Err("grading pad contains a nonfinite coordinate or one beyond 1e9 metres".into());
     }
     let area = signed_area_2d(&pad.polygon_xy);
     if area.abs() < 1e-6 {
@@ -275,6 +282,7 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
 
     for vpad in validated {
         let pad = vpad.input;
+        let mut covered = 0.0f64;
         let mut acc = Accum { cut_vol: 0.0, fill_vol: 0.0, cut_area: 0.0, fill_area: 0.0, max_cut: 0.0, max_fill: 0.0 };
 
         for tri in req.terrain.indices.chunks_exact(3) {
@@ -284,13 +292,20 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
             for clip_t in &vpad.tris {
                 let poly = clip_tri_to_tri_xy([a, b, c], *clip_t);
                 if poly.len() < 3 { continue; }
+                covered += poly_area_2d_3d(&poly);
                 for k in 1..(poly.len() - 1) {
                     integrate_triangle(poly[0], poly[k], poly[k + 1], pad.target_elevation_m, &mut acc);
                 }
             }
         }
+        // Rounding allowance: a millionth of the area plus a micrometre of outline.
+        let pad_area = signed_area_2d(&vpad.closed_ccw);
+        if covered < pad_area - (pad_area + vpad.perimeter_m) * 1e-6 {
+            return Err(format!("grading pad '{}' is not completely on the terrain ({covered:.3} of {pad_area:.3} m2)", pad.id));
+        }
         let max_depth = acc.max_cut.max(acc.max_fill);
         let batter_width = pad.batter_slope_ratio.filter(|r| r.is_finite() && *r > 0.0).map_or(0.0, |r| max_depth * r);
+        if !batter_width.is_finite() { return Err("batter slope ratio is too large".into()); }
         tot_cut += acc.cut_vol;
         tot_fill += acc.fill_vol;
         tot_ca += acc.cut_area;
@@ -317,7 +332,7 @@ pub fn compute_earthworks(req: &EarthworksRequest) -> Result<EarthworksResult, S
     }
 
     let graded = if req.include_graded_mesh || req.include_landxml {
-        Some(build_graded_mesh(&world, &req.terrain.indices, req.terrain.origin, &parsed_pads))
+        Some(build_graded_mesh(&world, &req.terrain.indices, req.terrain.origin, &parsed_pads)?)
     } else {
         None
     };

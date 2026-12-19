@@ -3,11 +3,18 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use serde_json::Value;
-use crate::{index, obj, scalar, view, MAX_CELLS};
+use crate::{index, obj, scalar, view, MAX_BYTES, MAX_CELLS};
 
 fn charge(total: &mut usize, n: usize) -> Result<(), String> {
-    *total = total.checked_add(n).ok_or("metadata cell overflow")?;
-    if *total > MAX_CELLS { return Err("metadata value budget exceeded".into()); } Ok(())
+    let next = total.checked_add(n).filter(|v| *v <= MAX_CELLS).ok_or("metadata value budget exceeded")?;
+    *total = next; Ok(())
+}
+/// Charge text that will be copied into `rows` rows. A refused charge is not kept,
+/// so one oversized property cannot use up the budget of the properties after it.
+pub(crate) fn expand(total: &mut usize, bytes: usize, rows: usize, what: &str) -> Result<(), String> {
+    let next = bytes.checked_mul(rows).and_then(|n| total.checked_add(n)).filter(|v| *v <= MAX_BYTES)
+        .ok_or_else(|| format!("{what} expansion budget exceeded"))?;
+    *total = next; Ok(())
 }
 fn offsets(bytes: &[u8], count: usize, component: &str, maximum: usize) -> Result<Vec<usize>, String> {
     let count = count.checked_add(1).ok_or("offset count overflow")?;
@@ -27,11 +34,7 @@ pub(crate) fn decode(definition: &Value, storage: Option<&Value>, rows: usize, v
     let default = definition.get("default").cloned().unwrap_or(Value::Null);
     scalar::ensure_js_safe(&default)?;
     let default_bytes = serde_json::to_vec(&default).map_err(|e| e.to_string())?.len();
-    let expansion = default_bytes.checked_mul(rows).ok_or("default expansion overflow")?;
-    *expanded_bytes = expanded_bytes.checked_add(expansion).ok_or("default expansion overflow")?;
-    if *expanded_bytes > 32 * 1024 * 1024 {
-        return Err("default expansion budget exceeded".into());
-    }
+    expand(expanded_bytes, default_bytes, rows, "default")?;
     let kind = definition.get("type").and_then(Value::as_str).ok_or("property type missing")?;
     let components = match kind { "SCALAR" | "STRING" | "BOOLEAN" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" | "MAT2" => 4, "MAT3" => 9, "MAT4" => 16, _ => return Err(format!("unsupported property type {kind}")) };
     let Some(storage) = storage else {
@@ -52,10 +55,17 @@ pub(crate) fn decode(definition: &Value, storage: Option<&Value>, rows: usize, v
     let string_offsets = if kind == "STRING" {
         Some(offsets(view(views, storage.get("stringOffsets"))?, elements, storage.get("stringOffsetType").and_then(Value::as_str).unwrap_or("UINT32"), values.len())?)
     } else { None };
+    // Properties may share one bufferView, so every copy counts.
+    if let Some(copied) = string_offsets.as_ref().and_then(|o| o.last()) { expand(expanded_bytes, *copied, 1, "string")?; }
     let component = definition.get("componentType").and_then(Value::as_str).unwrap_or("");
     let normalized = definition.get("normalized").and_then(Value::as_bool).unwrap_or(false);
     let offset = storage.get("offset").or_else(|| definition.get("offset"));
     let scale = storage.get("scale").or_else(|| definition.get("scale"));
+    // A fixed-length array has one offset and scale per element, nested like its values.
+    if fixed_count.is_some() && components > 1 && [offset, scale].into_iter().flatten()
+        .any(|v| v.as_array().is_some_and(|a| a.iter().any(|e| !e.is_array()))) {
+        return Err("array offset/scale must be nested like the property".into());
+    }
     let zero = Value::from(0); let one = Value::from(1);
     let read_element = |element: usize| -> Result<Value, String> {
         if kind == "STRING" {
@@ -83,7 +93,7 @@ pub(crate) fn decode(definition: &Value, storage: Option<&Value>, rows: usize, v
           scalar::ensure_js_safe(&raw)?;
           if kind != "STRING" && kind != "BOOLEAN" && (normalized || offset.is_some() || scale.is_some()) {
             // noData comparison precedes normalization/scale/offset, and defaults are already final values.
-            if array {
+            if array && fixed_count.is_none() {
                 let entries = raw.as_array().ok_or("array property malformed")?;
                 raw = entries.iter().cloned().map(|v| scalar::transform(v, normalized, component, offset.unwrap_or(&zero), scale.unwrap_or(&one))).collect::<Result<Vec<_>, _>>().map(Value::Array)?;
             } else { raw = scalar::transform(raw, normalized, component, offset.unwrap_or(&zero), scale.unwrap_or(&one))?; }

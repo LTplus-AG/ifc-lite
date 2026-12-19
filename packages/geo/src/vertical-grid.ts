@@ -39,13 +39,11 @@ export interface VerticalShiftGrid {
   evaluate(lon: number, lat: number): number | null;
 }
 
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const buffer = bytes.buffer instanceof ArrayBuffer
-    && bytes.byteOffset === 0
-    && bytes.byteLength === bytes.buffer.byteLength
-    ? bytes.buffer
-    : bytes.slice().buffer;
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(buffer));
+async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  // Node 18 has Web Crypto, but not as a global.
+  const { subtle } = globalThis.crypto
+    ?? (await import(/* @vite-ignore */ /* webpackIgnore: true */ 'node:crypto')).webcrypto;
+  const digest = await subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -60,6 +58,9 @@ function validateHeader(header: GeoidGridHeader): void {
   }
   if (!Number.isFinite(header.accuracy_metres) || header.accuracy_metres < 0) {
     throw new RangeError('invalid geoid grid accuracy_metres');
+  }
+  if (!Number.isFinite(header.nodata)) {
+    throw new RangeError('geoid grid nodata must be a finite number');
   }
 }
 
@@ -95,11 +96,15 @@ export async function encodeIfcgGeoidGrid(
 
 /** Decode and verify an `IFCG` v1 binary geoid shift grid. Refuses digest mismatch or malformed payloads. */
 export async function decodeIfcgGeoidGrid(
-  bytes: Uint8Array,
+  source: Uint8Array,
   expectedSha256?: string,
 ): Promise<VerticalShiftGrid> {
-  if (bytes.byteLength < 12 || bytes.byteLength > MAX_GRID_BYTES
-    || bytes[0] !== MAGIC[0] || bytes[1] !== MAGIC[1] || bytes[2] !== MAGIC[2] || bytes[3] !== MAGIC[3]) {
+  if (source.byteLength < 12 || source.byteLength > MAX_GRID_BYTES) {
+    throw new Error('invalid IFCG geoid grid header or size');
+  }
+  // Own copy: the caller could change its buffer while the digest is computed.
+  const bytes = new Uint8Array(source);
+  if (bytes[0] !== MAGIC[0] || bytes[1] !== MAGIC[1] || bytes[2] !== MAGIC[2] || bytes[3] !== MAGIC[3]) {
     throw new Error('invalid IFCG geoid grid header or size');
   }
   const actualSha = await sha256Hex(bytes);

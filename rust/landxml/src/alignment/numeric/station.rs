@@ -20,7 +20,8 @@ impl LandXmlAlignment {
             distance += super::geometry::segment_length(segment)?;
             boundaries.push(distance.min(self.length));
         }
-        boundaries.extend(self.station_equations.iter().map(|e| e.sta_internal - self.sta_start));
+        // Subtracting a large station can round an end equation past either end.
+        boundaries.extend(self.station_equations.iter().map(|e| (e.sta_internal - self.sta_start).clamp(0.0, self.length)));
         boundaries.push(self.length);
         boundaries.sort_by(f64::total_cmp);
         boundaries.dedup();

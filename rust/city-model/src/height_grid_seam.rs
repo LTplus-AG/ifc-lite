@@ -8,8 +8,9 @@
 //! and where every corner sample is valid. Nodata holes and incompatible
 //! datums or resolutions are NEVER bridged or interpolated.
 
-use crate::height_grid::HeightGrid;
-use crate::quantize::{localize_upward, upward};
+use crate::height_grid::{feature_origin, HeightGrid};
+use crate::limits::Budget;
+use crate::quantize::{emitted, localize_upward, upward};
 use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Limits};
 use ifc_lite_geometry::math::v3::{dot, V3};
 use serde::{Deserialize, Serialize};
@@ -71,15 +72,28 @@ fn border<L: Iterator<Item = usize>>(grid: &HeightGrid, count: usize, line: impl
 /// other, and neither grid already lies on the side of its border that the
 /// seam fills. Reversed or overlapping borders disagree.
 fn continues_lattice(a: [BorderSample; 2], b: [BorderSample; 2], up: bool) -> bool {
-    let side = |p: V3, q: V3, r: V3| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
     let agrees = |v: f64| if up { v > 0.0 } else { v < 0.0 };
-    agrees(side(a[0].at, b[0].at, a[1].at))
-        && agrees(side(b[0].at, b[1].at, a[1].at))
-        && a.iter().filter_map(|s| s.inner).all(|inner| agrees(side(inner, a[0].at, a[1].at)))
-        && b.iter().filter_map(|s| s.inner).all(|inner| agrees(side(inner, b[1].at, b[0].at)))
+    agrees(turn(a[0].at, b[0].at, a[1].at))
+        && agrees(turn(b[0].at, b[1].at, a[1].at))
+        && a.iter().filter_map(|s| s.inner).all(|inner| agrees(turn(inner, a[0].at, a[1].at)))
+        && b.iter().filter_map(|s| s.inner).all(|inner| agrees(turn(inner, b[1].at, b[0].at)))
 }
 
-fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<(), CityError> {
+/// Planar cross product of `pq` and `pr`: positive when `p, q, r` turn left.
+fn turn(p: V3, q: V3, r: V3) -> f64 {
+    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+}
+
+/// Both borders step along the seam by the same vector, within 1 %. Grids of
+/// different resolution do not, even where their ends happen to be close.
+fn same_step(a: [BorderSample; 2], b: [BorderSample; 2]) -> bool {
+    let step = |[from, to]: [BorderSample; 2]| [to.at[0] - from.at[0], to.at[1] - from.at[1]];
+    let (a, b) = (step(a), step(b));
+    let longest = a[0].hypot(a[1]).max(b[0].hypot(b[1]));
+    (a[0] - b[0]).hypot(a[1] - b[1]) <= longest * 1e-2
+}
+
+fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<usize, CityError> {
     let count = grid
         .width
         .checked_mul(grid.height)
@@ -96,18 +110,24 @@ fn validate_seam_grid(grid: &HeightGrid, limits: &Limits) -> Result<(), CityErro
             "height-grid seam coordinates must be finite".into(),
         ));
     }
-    Ok(())
+    Ok(count)
 }
 
 /// Build a thin TINRelief strip bridging ONLY compatible, valid shared border edges.
 /// Returns `Ok(None)` when the two lattices are incompatible, which includes borders
-/// that run in opposite directions or overlap (caller retains open gap).
+/// that differ in spacing, run in opposite directions or overlap (caller retains open gap).
 pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Result<Option<CityModel>, CityError> {
     if !input.max_spacing_m.is_finite() || input.max_spacing_m <= 0.0 || input.max_spacing_m > 10_000.0 {
         return Err(CityError::Invalid("invalid seam max_spacing_m".into()));
     }
-    validate_seam_grid(&input.grid_a, limits)?;
-    validate_seam_grid(&input.grid_b, limits)?;
+    let samples = validate_seam_grid(&input.grid_a, limits)?
+        .saturating_add(validate_seam_grid(&input.grid_b, limits)?);
+    let source_bytes = samples.saturating_mul(size_of::<V3>() + size_of::<bool>());
+    crate::limits::check(source_bytes, limits.max_bytes, "height-grid seam source bytes")?;
+    crate::limits::check(1, limits.max_objects, "height-grid seam objects")?;
+    // Each border line may be walked to its far end to find a valid neighbour.
+    let mut budget = Budget::new(limits);
+    budget.references(samples)?;
     if input.key_a != input.key_b {
         return Ok(None);
     }
@@ -133,6 +153,10 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
         }
     };
     let n = edge_a.len();
+    // The two grids round to f32 around their own origins. The strip has to meet
+    // the vertices they draw, not the source samples behind them.
+    let drawn = |sample: V3, origin: Option<V3>| origin.map_or(Ok(sample), |frame| emitted(sample, frame));
+    let (origin_a, origin_b) = (feature_origin(a), feature_origin(b));
     let mut origin: Option<[f64; 3]> = None;
     // Every cell must wind the same way, or the strip folds back on itself.
     let mut winding: Option<bool> = None;
@@ -154,10 +178,13 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
         if d0 > input.max_spacing_m || d1 > input.max_spacing_m || d0 < 1e-6 || d1 < 1e-6 {
             return Ok(None);
         }
-        let (_, _, cell_up) = upward([pa0, pb0, pa1], "seam triangle")?;
-        if !continues_lattice(cell_a, cell_b, *winding.get_or_insert(cell_up)) {
+        // Borders that share a line leave no cell to fill: a zero turn never agrees.
+        let up = *winding.get_or_insert(turn(pa0, pb0, pa1) > 0.0);
+        if !same_step(cell_a, cell_b) || !continues_lattice(cell_a, cell_b, up) {
             return Ok(None);
         }
+        let (pa0, pa1) = (drawn(pa0, origin_a)?, drawn(pa1, origin_a)?);
+        let (pb0, pb1) = (drawn(pb0, origin_b)?, drawn(pb1, origin_b)?);
         let orig = *origin.get_or_insert(pa0);
         for tri_pts in [[pa0, pb0, pa1], [pb0, pb1, pa1]] {
             let (order, normal, _) = upward(tri_pts, "seam triangle")?;
@@ -197,14 +224,16 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
             semantic: Some(json!({"type": "GroundSurface", "seam": true})),
         }],
     };
-    Ok(Some(CityModel {
-        version: "1.0".into(),
-        metadata: Value::Object(serde_json::Map::from_iter([
+    let metadata = Value::Object(serde_json::Map::from_iter([
             ("format".into(), json!("HeightGridSeam")),
             ("referenceSystem".into(), json!(input.key_a.crs)),
             ("seamPolicy".into(), json!("qualified-same-lattice-border-bridge")),
             ("skippedNodataCells".into(), json!(skipped_nodata)),
-        ])),
+        ]));
+    budget.metadata(&metadata)?;
+    Ok(Some(CityModel {
+        version: "1.0".into(),
+        metadata,
         complete: skipped_nodata == 0,
         diagnostics: Vec::new(),
         features: vec![CityFeature {
@@ -215,7 +244,7 @@ pub fn build_height_grid_seam(input: &SeamBridgeInput, limits: &Limits) -> Resul
             attributes: json!({
                 "seamSide": input.side,
                 "skippedNodataCells": skipped_nodata,
-                "heightOperation": "none; original compatible border samples"
+                "heightOperation": "none; border samples as the two grids draw them"
             }),
             origin: origin.unwrap_or([0.0; 3]),
             mesh,

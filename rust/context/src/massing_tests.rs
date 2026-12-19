@@ -152,3 +152,56 @@ fn refuses_invalid_heights_and_degenerate_rings() {
         base_elevation_m: 0.0, foundation_depth_m: 0.0,
     }).is_err());
 }
+
+fn massing(ring: Vec<[f64; 2]>) -> Result<MassingMesh, String> {
+    extrude_footprint_massing(&MassingFeatureInput {
+        id: "b".into(),
+        rings: vec![ring],
+        height: MassingHeight::Estimated { height_m: 10.0 },
+        source_wkb_hex: "00".into(),
+        attributes: Value::Null,
+        base_elevation_m: 0.0,
+        foundation_depth_m: 0.0,
+    })
+}
+
+/// #14197: f32 closed a 28 micrometre bevel and left zero-area triangles; a
+/// footprint 100 000 km across lost a whole side.
+#[test]
+fn f32_collapse_is_dropped_when_invisible_and_refused_when_not() {
+    let bevel = [1000.0, 999.99998];
+    let mesh = massing(vec![[0.0, 0.0], [1000.0, 0.0], bevel, [bevel[1], bevel[0]], [0.0, 1000.0], [0.0, 0.0]]).unwrap();
+    for t in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
+            let k = i as usize * 3;
+            to_f64(&mesh.positions[k..k + 3])
+        });
+        let (u, v) = (sub(b, a), sub(c, a));
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        assert!(n.iter().any(|v| *v != 0.0), "zero-area triangle {t:?}");
+    }
+    assert!((roof_signed_area(&mesh) - 1_000_000.0).abs() < 0.1);
+    let huge = vec![[0.0, 0.0], [100_000_001.0, 100_000_000.0], [100_000_000.0, 100_000_000.0], [0.0, 0.0]];
+    assert!(massing(huge).unwrap_err().contains("f32"));
+}
+fn to_f64(p: &[f32]) -> [f64; 3] { [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])] }
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+
+/// #14197: glTF is Y-up, so untransformed Z-up buildings lay on their side.
+#[test]
+fn glb_scene_is_y_up_and_indices_are_checked() {
+    let mesh = massing(vec![[5.0, 7.0], [15.0, 7.0], [15.0, 17.0], [5.0, 17.0], [5.0, 7.0]]).unwrap();
+    let glb = encode_massing_glb(std::slice::from_ref(&mesh), json!({})).unwrap();
+    let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let doc: Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+    assert_eq!(doc["scenes"][0]["nodes"], json!([1]));
+    assert_eq!(doc["nodes"][1]["children"], json!([0]));
+    let m: Vec<f64> = doc["nodes"][1]["matrix"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    let apply = |p: [f64; 3]| -> [f64; 3] { std::array::from_fn(|r| p[0] * m[r] + p[1] * m[4 + r] + p[2] * m[8 + r] + m[12 + r]) };
+    assert_eq!(apply([0.0, 0.0, 1.0]), [0.0, 1.0, 0.0], "up stays up");
+    assert_eq!(apply([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+    assert_eq!(apply([0.0, 1.0, 0.0]), [0.0, 0.0, -1.0], "and nothing is mirrored");
+    let mut broken = mesh;
+    broken.indices[0] = (broken.positions.len() / 3) as u32;
+    assert!(encode_massing_glb(&[broken], json!({})).is_err());
+}

@@ -102,6 +102,19 @@ pub struct SolarShadowResult {
     pub total_possible_hours: f64,
 }
 
+/// `v` at unit length, or None when it is too short to have a direction.
+fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
+    let length = |v: [f64; 3]| (v[0].powi(2) + v[1].powi(2) + v[2].powi(2)).sqrt();
+    let mut v = v;
+    if !length(v).is_finite() {
+        // The squares overflowed, not the direction.
+        let largest = v.iter().fold(0.0f64, |m, c| m.max(c.abs()));
+        v = v.map(|c| c / largest);
+    }
+    let len = length(v);
+    (len >= 1e-6).then(|| v.map(|c| c / len))
+}
+
 fn hit_any_in_role(
     orig: [f64; 3],
     dir: [f64; 3],
@@ -171,9 +184,7 @@ pub fn analyze_solar_shadows(req: &SolarShadowRequest) -> Result<SolarShadowResu
         if !s.direction_enu.iter().all(|v| v.is_finite()) || !s.weight_hours.is_finite() || s.weight_hours <= 0.0 {
             return Err("invalid sun vector or weight_hours".into());
         }
-        let len = (s.direction_enu[0].powi(2) + s.direction_enu[1].powi(2) + s.direction_enu[2].powi(2)).sqrt();
-        if len < 1e-6 { return Err("zero-length sun vector".into()); }
-        let d = [s.direction_enu[0] / len, s.direction_enu[1] / len, s.direction_enu[2] / len];
+        let d = unit(s.direction_enu).ok_or("zero-length sun vector")?;
         if d[2] > 0.0 {
             total_possible += s.weight_hours;
             let inv = [
@@ -185,6 +196,11 @@ pub fn analyze_solar_shadows(req: &SolarShadowRequest) -> Result<SolarShadowResu
         }
     }
 
+    // Bounds every sum below: no sample exceeds it, no owner has more samples.
+    if !(total_possible * req.samples.len() as f64).is_finite() {
+        return Err("sun step weight_hours are too large to add up".into());
+    }
+
     let mut results = Vec::with_capacity(req.samples.len());
     let mut owner_order: Vec<(String, ShadowCasterRole)> = Vec::new();
     let mut owner_map: HashMap<(String, ShadowCasterRole), OwnerAccum> = HashMap::new();
@@ -193,9 +209,7 @@ pub fn analyze_solar_shadows(req: &SolarShadowRequest) -> Result<SolarShadowResu
         if !sample.position.iter().all(|v| v.is_finite()) || !sample.normal.iter().all(|v| v.is_finite()) {
             return Err("nonfinite solar sample position or normal".into());
         }
-        let nlen = (sample.normal[0].powi(2) + sample.normal[1].powi(2) + sample.normal[2].powi(2)).sqrt();
-        if nlen < 1e-6 { return Err("zero-length solar sample normal".into()); }
-        let n = [sample.normal[0] / nlen, sample.normal[1] / nlen, sample.normal[2] / nlen];
+        let n = unit(sample.normal).ok_or("zero-length solar sample normal")?;
         let orig = [sample.position[0] + n[0] * 1e-3, sample.position[1] + n[1] * 1e-3, sample.position[2] + n[2] * 1e-3];
 
         let (mut base_h, mut prop_h, mut terr_h, mut neigh_h, mut subj_h, mut poss_h) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);

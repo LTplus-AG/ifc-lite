@@ -5,7 +5,7 @@
 use crate::citygml_geometry;
 use crate::limits::{check, Budget};
 use crate::xml_tree::{self, invalid, Node, Tree, GML, XLINK};
-use crate::{CityError, CityFeature, CityMesh, CityModel, Diagnostic, ParseOptions};
+use crate::{CityError, CityFeature, CityMesh, CityModel, ParseOptions};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,25 +39,21 @@ pub(crate) fn city_namespace(ns: &str) -> bool {
 pub(crate) fn building(node: &Node) -> bool {
     matches!(node.name.as_str(), "Building" | "BuildingPart")
         && matches!(
-            node.namespace.as_str(),
+            &*node.namespace,
             "http://www.opengis.net/citygml/building/1.0"
                 | "http://www.opengis.net/citygml/building/2.0"
         )
 }
+/// Record a CityGML problem, capped in number and (by the budget) in size.
 pub(crate) fn report(
+    budget: &mut Budget<'_>,
     out: &mut CityModel,
     id: Option<&str>,
     code: &str,
     message: impl Into<String>,
 ) -> Result<(), CityError> {
     check(out.diagnostics.len() + 1, 1000, "CityGML diagnostics")?;
-    out.complete = false;
-    out.diagnostics.push(Diagnostic {
-        code: code.into(),
-        object_id: id.map(str::to_owned),
-        message: message.into(),
-    });
-    Ok(())
+    budget.diagnose(out, id, code, message)
 }
 fn coordinates(tree: &Tree, budget: &mut Budget<'_>) -> Result<Value, CityError> {
     let mut declarations = Vec::new();
@@ -101,15 +97,14 @@ fn coordinates(tree: &Tree, budget: &mut Budget<'_>) -> Result<Value, CityError>
 }
 fn attrs(tree: &Tree, root: usize) -> Value {
     let mut attributes = Map::new();
-    attributes.insert("sourceNode".into(), json!(root));
-    attributes.insert("sourceId".into(), json!(tree.nodes[root].attr(GML, "id")));
+    let mut generics = Map::new();
     for &child in &tree.nodes[root].children {
         let n = &tree.nodes[child];
         if n.children.is_empty()
-            && (city_namespace(&n.namespace) || n.namespace == GML)
+            && (city_namespace(&n.namespace) || *n.namespace == *GML)
             && !n.text.trim().is_empty()
         {
-            let value = json!({"value":n.text.trim(),"uom":n.attr("","uom"),"codeSpace":n.attr("","codeSpace"),"namespace":n.namespace});
+            let value = json!({"value":n.text.trim(),"uom":n.attr("","uom"),"codeSpace":n.attr("","codeSpace"),"namespace":&*n.namespace});
             attributes.insert(n.name.clone(), value);
         } else if n.namespace.contains("/generics/") && n.name.ends_with("Attribute") {
             if let Some(name) = n.attr("", "name") {
@@ -119,7 +114,7 @@ fn attrs(tree: &Tree, root: usize) -> Value {
                     .map(|&i| &tree.nodes[i])
                     .find(|v| v.name == "value" && v.namespace == n.namespace)
                 {
-                    attributes.insert(
+                    generics.insert(
                         name.into(),
                         json!({"value":value.text.trim(),"type":n.name}),
                     );
@@ -127,14 +122,26 @@ fn attrs(tree: &Tree, root: usize) -> Value {
             }
         }
     }
+    attributes.insert("sourceNode".into(), json!(root));
+    attributes.insert("sourceId".into(), json!(tree.nodes[root].attr(GML, "id")));
+    // Generic names are free text: one that repeats a modelled property or a
+    // source identity field is kept beside it, never instead of it.
+    for (name, value) in generics {
+        let mut key = name;
+        while attributes.contains_key(&key) {
+            key.insert_str(0, "generic:");
+        }
+        attributes.insert(key, value);
+    }
     Value::Object(attributes)
 }
-fn unsupported(tree: &Tree, out: &mut CityModel) -> Result<(), CityError> {
-    let mut seen = BTreeSet::new();
+fn unsupported(tree: &Tree, budget: &mut Budget<'_>, out: &mut CityModel) -> Result<(), CityError> {
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     for node in &tree.nodes {
         if node.namespace.contains("/appearance/") {
-            if seen.insert("appearance".to_owned()) {
+            if seen.insert("appearance") {
                 report(
+                    budget,
                     out,
                     None,
                     "unsupported_appearance",
@@ -143,12 +150,13 @@ fn unsupported(tree: &Tree, out: &mut CityModel) -> Result<(), CityError> {
             }
         } else if !city_namespace(&node.namespace)
             && !matches!(
-                node.namespace.as_str(),
+                &*node.namespace,
                 GML | "urn:oasis:names:tc:ciq:xsdschema:xAL:2.0"
             )
-            && seen.insert(node.namespace.clone())
+            && seen.insert(&node.namespace)
         {
             report(
+                budget,
                 out,
                 None,
                 "unsupported_ade",
@@ -158,6 +166,7 @@ fn unsupported(tree: &Tree, out: &mut CityModel) -> Result<(), CityError> {
         if city_namespace(&node.namespace) && node.name == "cityObjectMember" {
             if let Some(href) = node.attr(XLINK, "href") {
                 report(
+                    budget,
                     out,
                     None,
                     "unresolved_city_object_member",
@@ -168,6 +177,7 @@ fn unsupported(tree: &Tree, out: &mut CityModel) -> Result<(), CityError> {
                 let target = &tree.nodes[child];
                 if !building(target) {
                     report(
+                        budget,
                         out,
                         None,
                         "unsupported_city_object",
@@ -189,7 +199,7 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
     let root = &tree.nodes[0];
     if root.name != "CityModel"
         || !matches!(
-            root.namespace.as_str(),
+            &*root.namespace,
             "http://www.opengis.net/citygml/1.0" | "http://www.opengis.net/citygml/2.0"
         )
     {
@@ -210,7 +220,7 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
         complete: true,
         diagnostics: Vec::new(),
     };
-    unsupported(&tree, &mut out)?;
+    unsupported(&tree, &mut budget, &mut out)?;
     let mut identities = BTreeMap::new();
     // Explicit ids are unique (the reader refuses duplicates), so a generated
     // one only has to avoid them.
@@ -239,6 +249,8 @@ pub fn parse_citygml(bytes: &[u8], options: &ParseOptions) -> Result<CityModel, 
         let mut parent = tree.nodes[i].parent;
         while let Some(p) = parent {
             if let Some(id) = identities.get(&p) {
+                // Copied twice: as this feature's parent and that one's child.
+                budget.text(id.len().saturating_add(identities[&i].len()))?;
                 parents.push(id.clone());
                 break;
             }

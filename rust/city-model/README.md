@@ -25,10 +25,13 @@ emit `surface_refused` and set `complete = false`. Unsupported geometry types,
 GeometryInstance/templates, extensions, and appearance have explicit diagnostics.
 Nonplanar surfaces outside a relative tolerance of 1e-6 are refused. Output
 vertices are f32 relative to the feature origin. A surface is refused if any of
-its triangles collapses or turns over in f32, or if rounding moves a vertex by
-more than 1 % of the surface's extent. Height grids and seams apply the same rule
-to each triangle, and one failure rejects the whole grid or seam. Materials,
-textures, implicit geometry and streaming CityJSONSeq are unsupported.
+its triangles collapses or turns over in f32, if rounding moves a vertex up or
+down by more than 0.001, or if it moves one sideways by more than 2 % of the
+surface's narrowest part (a hole, a slit, a thin strip). Sideways movement under
+0.001 % of the surface's extent is always accepted. Height grids and seams apply
+the same rule to each triangle, and one failure rejects the whole grid or seam.
+A refused surface does not count towards the output or metadata limits. Copied
+ids and diagnostics count towards the metadata limit. Materials, textures, implicit geometry and streaming CityJSONSeq are unsupported.
 
 Native inspection:
 
@@ -57,12 +60,18 @@ boundaries, exterior/interior rings, `pos` and `posList`, numeric LoD selection,
 and local geometry XLinks. Solid references and boundedBy definitions of one
 source polygon produce one mesh part. Long local reference chains use an explicit
 stack, cycle tracking, visited source identities and a shared work budget.
-Attributes retain scalar properties, units, codeSpace and generic attributes;
+Geometry outside any `lodN` property has no LoD: it is emitted without one, and
+an explicit `preferred_lod` leaves it out with a `missing_lod` diagnostic.
+Attributes retain scalar properties, units, codeSpace and generic attributes; a
+generic attribute that repeats another property's name, `sourceId` or `sourceNode`
+is stored as `generic:<name>`;
 object hierarchy and polygon/source identities remain available.
 
 Metadata includes `format: "CityGML"`, raw `referenceSystem`, `axisLabels`,
 `uomLabels` and all explicit coordinate declarations with source XML node indices.
-Dimensions inherit through ancestors, with a CityModel envelope fallback.
+Dimensions inherit through ancestors, with a CityModel envelope fallback; without
+any `srsDimension` they are three, unless `axisLabels` says otherwise, which is
+refused.
 Coordinates remain in declared order and units; mixed CRS/axis/unit declarations
 reject admission. Missing declarations are never filled with an inferred CRS or
 vertical datum. XML 1.0 and quick-xml's supported input encodings are accepted;
@@ -100,7 +109,8 @@ A fixed cell diagonal generates only triangles whose three source samples are
 valid. No-data samples are never interpolated, inserted in the output or bridged
 by filling. Missing samples produce an explicit diagnostic and `complete=false`.
 All-missing grids produce an explicit empty mesh. Coordinate positions determine
-positive-Z winding for either raster row/column sign. Area-weighted normals use
+positive-Z winding for either raster row/column sign, but the whole grid must turn
+one way: a grid that folds back over itself is refused. Area-weighted normals use
 f64 source coordinates and shared nalgebra operations; output vertices use the
 existing f64 feature origin/local-f32 mesh contract. Only referenced samples are
 compacted into the mesh. Degenerate projected triangles, nonfinite coordinates

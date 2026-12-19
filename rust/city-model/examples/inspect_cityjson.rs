@@ -19,7 +19,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::File::open(path)?
         .take(options.limits.max_bytes as u64 + 1)
         .read_to_end(&mut bytes)?;
-    let xml = bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'<');
+    // Skip a UTF-8 byte order mark here only; the XML reader accepts it.
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let xml = text.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'<');
     let model = if xml {
         parse_citygml(&bytes, &options)?
     } else {
@@ -29,5 +31,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut writer = std::io::BufWriter::new(stdout.lock());
     serde_json::to_writer(&mut writer, &model)?;
     writer.write_all(b"\n")?;
+    writer.flush()?;
     Ok(())
 }

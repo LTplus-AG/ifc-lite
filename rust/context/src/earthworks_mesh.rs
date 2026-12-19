@@ -5,7 +5,7 @@
 //! Graded excavation mesh synthesis and LandXML 1.2 TIN export for earthworks.
 
 use crate::earthworks::GradedTerrainMesh;
-use crate::geom2d::{cross_2d, point_in_poly_xy, subtract_triangle_xy, tri_area_2d};
+use crate::geom2d::{cross_2d, point_in_poly_xy, subtract_triangle_xy, survives_f32, tri_area_2d};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -120,20 +120,24 @@ fn clip_edge_to_terrain(p0: [f64; 2], p1: [f64; 2], target_z: f64, terrain: &[Tr
     out
 }
 
+/// Most steps to take towards a batter toe. Flat ground needs one; each further
+/// step shrinks the error by `ratio * terrain slope`.
+const MAX_TOE_STEPS: usize = 32;
+
 /// Resolve outward batter daylight point on the terrain surface at `1V : ratio H`.
+/// The toe is only resolved where that slope really meets the ground; otherwise the
+/// caller gets the edge point itself and closes the step with a vertical face.
 fn resolve_batter_toe(
     s: [f64; 2], z_at_s: f64, out_n: [f64; 2], ratio: f64, pad: &ParsedPad, pads: &[ParsedPad], terrain: &[Tri3],
 ) -> ([f64; 3], bool) {
     let mut w = ratio * (z_at_s - pad.target_z).abs();
     if w < 1e-6 { return ([s[0], s[1], z_at_s], false); }
-    let mut best: Option<[f64; 3]> = None;
-    for _ in 0..4 {
+    for _ in 0..MAX_TOE_STEPS {
         let q = [s[0] + out_n[0] * w, s[1] + out_n[1] * w];
         if !pads.iter().any(|other| point_in_poly_xy(q, &other.closed_ccw)) {
             if let Some(zq) = sample_terrain_z(q, terrain) {
-                best = Some([q[0], q[1], zq]);
                 let w_next = ratio * (zq - pad.target_z).abs();
-                if (w_next - w).abs() < 1e-4 { break; }
+                if (w_next - w).abs() < 1e-4 { return ([q[0], q[1], zq], true); }
                 w = w_next;
                 continue;
             }
@@ -141,7 +145,7 @@ fn resolve_batter_toe(
         w *= 0.5;
         if w < 1e-4 { break; }
     }
-    best.map_or(([s[0], s[1], z_at_s], false), |toe| (toe, true))
+    ([s[0], s[1], z_at_s], false)
 }
 
 fn ccw_footprint(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<[[f64; 2]; 3]> {
@@ -239,6 +243,9 @@ fn synthesize_pad_tie_backs(pads: &[ParsedPad], terrain: &[Tri3]) -> TieBackGeom
                                 if let Some(fp) = ccw_footprint(tri[0], tri[1], tri[2]) {
                                     geom.up_tris.push(tri);
                                     geom.subtract_tris.push(fp);
+                                } else {
+                                    // Only one toe resolved, so this face stands vertical.
+                                    geom.wall_tris.push(tri);
                                 }
                             }
                         } else {
@@ -276,7 +283,7 @@ fn synthesize_pad_tie_backs(pads: &[ParsedPad], terrain: &[Tri3]) -> TieBackGeom
     geom
 }
 
-fn push_tri(mesh: &mut GradedTerrainMesh, tri: Tri3, force_up: bool) {
+fn push_tri(mesh: &mut GradedTerrainMesh, tri: Tri3, force_up: bool) -> Result<(), String> {
     let [a, b, c] = tri;
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -286,7 +293,7 @@ fn push_tri(mesh: &mut GradedTerrainMesh, tri: Tri3, force_up: bool) {
         ab[0] * ac[1] - ab[1] * ac[0],
     ];
     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-    if len < 1e-12 { return; }
+    if len < 1e-12 || !survives_f32(tri, mesh.origin)? { return Ok(()); }
     let (v1, v2) = if force_up && n[2] < 0.0 { n = [-n[0], -n[1], -n[2]]; (c, b) } else { (b, c) };
     let unit = [(n[0] / len) as f32, (n[1] / len) as f32, (n[2] / len) as f32];
     let base = (mesh.positions.len() / 3) as u32;
@@ -299,11 +306,12 @@ fn push_tri(mesh: &mut GradedTerrainMesh, tri: Tri3, force_up: bool) {
         mesh.normals.extend_from_slice(&unit);
     }
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    Ok(())
 }
 
 pub(crate) fn build_graded_mesh(
     world: &[[f64; 3]], indices: &[u32], origin: [f64; 3], pads: &[ParsedPad],
-) -> GradedTerrainMesh {
+) -> Result<GradedTerrainMesh, String> {
     let terrain_tris: Vec<Tri3> = indices
         .chunks_exact(3)
         .map(|tri| orient_ccw_xy([world[tri[0] as usize], world[tri[1] as usize], world[tri[2] as usize]]))
@@ -321,7 +329,7 @@ pub(crate) fn build_graded_mesh(
         for poly in remaining {
             for k in 1..(poly.len() - 1) {
                 if tri_area_2d(poly[0], poly[k], poly[k + 1]) > 1e-10 {
-                    push_tri(&mut mesh, [poly[0], poly[k], poly[k + 1]], true);
+                    push_tri(&mut mesh, [poly[0], poly[k], poly[k + 1]], true)?;
                 }
             }
         }
@@ -332,12 +340,12 @@ pub(crate) fn build_graded_mesh(
                 [t[0][0], t[0][1], pad.target_z],
                 [t[1][0], t[1][1], pad.target_z],
                 [t[2][0], t[2][1], pad.target_z],
-            ], true);
+            ], true)?;
         }
     }
-    for &tri in &tie.up_tris { push_tri(&mut mesh, tri, true); }
-    for &tri in &tie.wall_tris { push_tri(&mut mesh, tri, false); }
-    mesh
+    for &tri in &tie.up_tris { push_tri(&mut mesh, tri, true)?; }
+    for &tri in &tie.wall_tris { push_tri(&mut mesh, tri, false)?; }
+    Ok(mesh)
 }
 
 pub(crate) fn encode_landxml_tin(mesh: &GradedTerrainMesh) -> String {

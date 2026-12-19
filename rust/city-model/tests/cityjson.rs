@@ -92,6 +92,15 @@ fn issue_13091_transform_origin_and_vertical_winding() {
         .normals
         .chunks_exact(3)
         .all(|n| n == [0.0, -1.0, 0.0]));
+    // The index buffer has to wind that way too, not only the stored normals.
+    for t in f.mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
+            let k = i as usize * 3;
+            [f.mesh.positions[k], f.mesh.positions[k + 2]]
+        });
+        let y = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+        assert!(y < 0.0, "triangle {t:?} winds against its normal");
+    }
     assert_eq!(
         model.metadata["referenceSystem"],
         "https://www.opengis.net/def/crs/EPSG/0/7415"
@@ -102,6 +111,7 @@ fn issue_13091_lod_hierarchy_and_attributes() {
     let mut value = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
     let mut low = value["CityObjects"]["building"]["geometry"][0].clone();
     low["lod"] = json!(1.0);
+    low["boundaries"] = json!([[[0, 1, 2]]]);
     value["CityObjects"]["building"]["geometry"]
         .as_array_mut()
         .unwrap()
@@ -115,12 +125,14 @@ fn issue_13091_lod_hierarchy_and_attributes() {
     assert_eq!(model.features[0].children, ["part"]);
     assert_eq!(model.features[0].attributes["height"], 3);
     assert_eq!(model.features[0].mesh.parts[0].lod.as_deref(), Some("2.2"));
+    assert_eq!(area(&model), 100.0);
     let options = ParseOptions {
         preferred_lod: Some("1.0".into()),
         ..Default::default()
     };
     let model = parse_cityjson(&serde_json::to_vec(&value).unwrap(), &options).unwrap();
     assert_eq!(model.features[0].mesh.parts[0].lod.as_deref(), Some("1.0"));
+    assert_eq!(area(&model), 50.0);
 }
 #[test]
 fn issue_13091_refusals_are_explicit_and_negative_indices_never_alias() {
@@ -299,7 +311,7 @@ fn slivers_survive_sub_millimetre_f32_rounding() {
     assert_eq!(model.features[0].mesh.parts.len(), 2);
 }
 
-/// The limit is relative to each surface, so degrees are held to it as well:
+/// The sideways limit is relative to each surface, so it holds for degrees too:
 /// 1e-4 degrees is 11 m, and f32 moves it by a few percent at longitude 100.
 #[test]
 fn small_surfaces_in_degrees_far_from_the_feature_origin_are_refused() {
@@ -315,4 +327,111 @@ fn small_surfaces_in_degrees_far_from_the_feature_origin_are_refused() {
     let model = parse(&v);
     assert!(!model.complete);
     assert_eq!(model.features[0].mesh.parts.len(), 1);
+}
+
+/// #14197: heights are metres even where the plan is in degrees. Rounding a
+/// height must not be judged against a plan size, nor the other way round.
+#[test]
+fn plan_degrees_and_metre_heights_are_judged_separately() {
+    for k in 0..40 {
+        let z = 1.37 + 1.713 * f64::from(k);
+        let mut v = source(json!([[[0, 1, 2]], [[3, 4, 5]]]), "MultiSurface");
+        v["vertices"] = json!([
+            [8.5, 47.3, 0.0],
+            [8.50001, 47.3, 0.0],
+            [8.5, 47.30001, 0.0],
+            [8.50002, 47.30002, z],
+            [8.50003, 47.30002, z],
+            [8.50002, 47.30003, z]
+        ]);
+        let model = parse(&v);
+        assert!(model.complete, "z {z}: {:?}", model.diagnostics);
+    }
+    // A raised corner does not excuse a 0.3 m sideways shift.
+    let mut v = source(json!([[[0, 1, 2]], [[3, 4, 5]]]), "MultiSurface");
+    v["vertices"] = json!([
+        [0.0, 0.0, 0.0],
+        [0.0001, 0.0, 0.0],
+        [0.0, 0.0001, 0.0],
+        [100.000003, 0.0, 0.0],
+        [100.000103, 0.0, 0.0],
+        [100.000003, 0.0001, 1.0]
+    ]);
+    assert!(!parse(&v).complete);
+}
+
+/// #14197: far from the origin a narrow hole or slit can close although every
+/// triangle around it stays large.
+#[test]
+fn surfaces_whose_hole_or_slit_would_close_in_f32_are_refused() {
+    let far = |x0: f64, slit: bool| {
+        let boundaries = if slit {
+            json!([[[0, 1, 2]], [[3, 4, 5, 8, 9, 6]]])
+        } else {
+            json!([[[0, 1, 2]], [[3, 4, 5, 6], [7, 8, 9, 10]]])
+        };
+        let mut v = source(boundaries, "MultiSurface");
+        v["vertices"] = if slit {
+            json!([
+                [0, 0, 0], [1, 0, 0], [0, 1, 0],
+                [x0, 0.0, 0.0], [x0 + 10.0, 0.0, 0.0], [x0 + 10.0, 10.0, 0.0],
+                [x0, 10.0, 0.0], [0, 0, 0],
+                [x0 + 5.01, 10.0, 0.0], [x0 + 5.0, 1.0, 0.0]
+            ])
+        } else {
+            json!([
+                [0, 0, 0], [1, 0, 0], [0, 1, 0],
+                [x0, 0.0, 0.0], [x0 + 10.0, 0.0, 0.0], [x0 + 10.0, 10.0, 0.0], [x0, 10.0, 0.0],
+                [x0 + 4.99, 5.0, 0.0], [x0 + 5.0, 9.0, 0.0], [x0 + 5.01, 5.0, 0.0], [x0 + 5.0, 1.0, 0.0]
+            ])
+        };
+        parse(&v)
+    };
+    assert!(far(100.0, false).complete, "{:?}", far(100.0, false).diagnostics);
+    let hole = far(1_000_000.0, false);
+    assert!(!hole.complete);
+    assert_eq!(hole.features[0].mesh.parts.len(), 1);
+    assert!(far(100.0, true).complete, "{:?}", far(100.0, true).diagnostics);
+}
+
+/// #14197: a refused surface is not in the result, so it must not use up the
+/// limits of the surfaces that are.
+#[test]
+fn refused_surfaces_leave_the_output_limits_alone() {
+    let mut v = source(json!([[[0, 1, 2]], [[3, 4, 5]], [[0, 1, 2]]]), "MultiSurface");
+    v["vertices"] = json!([
+        [0, 0, 0], [1, 0, 0], [0, 1, 0],
+        [16777216, 0, 0], [16777217, 0, 0], [16777216, 1, 0]
+    ]);
+    v["CityObjects"]["building"]["geometry"][0]["semantics"] = json!({
+        "surfaces":[{"type":"RoofSurface"},{"type":"WallSurface","large":"x".repeat(5000)}],
+        "values":[0,1,0]
+    });
+    let mut options = ParseOptions::default();
+    options.limits.max_output_vertices = 6;
+    options.limits.max_output_indices = 6;
+    options.limits.max_output_metadata_bytes = 2000;
+    let model = parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options).unwrap();
+    assert!(!model.complete);
+    assert_eq!(model.features[0].mesh.parts.len(), 2);
+    assert_eq!(model.diagnostics.len(), 1);
+    // The index itself is still checked, whether or not the surface survives.
+    v["CityObjects"]["building"]["geometry"][0]["semantics"]["values"] = json!([0, 7, 0]);
+    assert!(parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options).is_err());
+}
+
+/// #14197: every refusal copies the object id into its diagnostic.
+#[test]
+fn diagnostics_count_towards_the_metadata_limit() {
+    let mut v = source(json!(vec![json!([[0, 0, 0]]); 100]), "MultiSurface");
+    let building = v["CityObjects"]["building"].take();
+    v["CityObjects"] = json!({ "b".repeat(1000): building });
+    let mut options = ParseOptions::default();
+    let bytes = serde_json::to_vec(&v).unwrap();
+    assert_eq!(parse_cityjson(&bytes, &options).unwrap().diagnostics.len(), 100);
+    options.limits.max_output_metadata_bytes = 50_000;
+    assert!(matches!(
+        parse_cityjson(&bytes, &options),
+        Err(ifc_lite_city_model::CityError::Limit(_))
+    ));
 }

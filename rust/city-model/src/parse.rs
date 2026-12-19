@@ -4,7 +4,7 @@
 
 use crate::limits::{check, preflight, Budget};
 use crate::tessellate::append_surface;
-use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, Diagnostic, ParseOptions};
+use crate::{CityError, CityFeature, CityMesh, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{Map, Value};
 
 fn invalid(message: &str) -> CityError {
@@ -26,14 +26,6 @@ fn triple(value: &Value) -> Result<[f64; 3], CityError> {
             .ok_or_else(|| invalid("coordinate must be finite"))?;
     }
     Ok(p)
-}
-fn diagnostic(out: &mut CityModel, id: Option<&str>, code: &str, message: impl Into<String>) {
-    out.complete = false;
-    out.diagnostics.push(Diagnostic {
-        code: code.into(),
-        object_id: id.map(str::to_owned),
-        message: message.into(),
-    });
 }
 fn strings(
     object: &Map<String, Value>,
@@ -116,6 +108,8 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
         }
         vertices.push(transformed);
     }
+    let mut budget = Budget::new(&options.limits);
+    budget.metadata(&root["metadata"])?;
     let mut out = CityModel {
         version: version.into(),
         metadata: root["metadata"].clone(),
@@ -124,34 +118,32 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
         diagnostics: Vec::new(),
     };
     if root.get("geometry-templates").is_some() {
-        diagnostic(
+        budget.diagnose(
             &mut out,
             None,
             "unsupported_templates",
             "Geometry templates/GeometryInstance are unsupported",
-        );
+        )?;
     }
     if let Some(extensions) = root
         .get("extensions")
         .filter(|e| !e.as_object().is_some_and(|m| m.is_empty()))
     {
-        diagnostic(
+        budget.diagnose(
             &mut out,
             None,
             "unsupported_extensions",
             format!("CityJSON extensions are unsupported: {extensions}"),
-        );
+        )?;
     }
     if root.get("appearance").is_some() {
-        diagnostic(
+        budget.diagnose(
             &mut out,
             None,
             "unsupported_appearance",
             "Materials and textures are retained neither as mesh appearance nor inferred colours",
-        );
+        )?;
     }
-    let mut budget = Budget::new(&options.limits);
-    budget.metadata(&root["metadata"])?;
     for (id, value) in objects {
         let object = value
             .as_object()
@@ -172,12 +164,12 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
         };
         for reference in feature.parents.iter().chain(&feature.children) {
             if !objects.contains_key(reference) {
-                diagnostic(
+                budget.diagnose(
                     &mut out,
                     Some(id),
                     "missing_hierarchy_reference",
                     format!("Missing CityObject {reference}"),
-                );
+                )?;
             }
         }
         let geometries = object
@@ -205,12 +197,12 @@ pub fn parse_cityjson(bytes: &[u8], options: &ParseOptions) -> Result<CityModel,
                 )?;
             }
             if !found && !geometries.is_empty() {
-                diagnostic(
+                budget.diagnose(
                     &mut out,
                     Some(id),
                     "missing_lod",
                     format!("Requested LoD {:?} is unavailable", selected),
-                );
+                )?;
             }
         }
         feature.origin = origin.unwrap_or([0.0; 3]);
@@ -238,12 +230,12 @@ fn process_geometry(
         "Solid" => 2,
         "MultiSolid" | "CompositeSolid" => 3,
         _ => {
-            diagnostic(
+            budget.diagnose(
                 out,
                 Some(id),
                 "unsupported_geometry",
                 format!("Unsupported geometry {kind} at index {geometry_index}"),
-            );
+            )?;
             return Ok(());
         }
     };
@@ -262,49 +254,50 @@ fn process_geometry(
             continue;
         }
         budget.surface()?;
-        let semantic = semantic(geometry, &path, budget)?;
+        let semantic = semantic(geometry, &path)?;
         let first_index = mesh.indices.len();
         match append_surface(node, vertices, origin, mesh, budget) {
-            Ok(index_count) => mesh.parts.push(CityMeshPart {
-                name: semantic
-                    .as_ref()
-                    .and_then(|v| v["type"].as_str())
-                    .unwrap_or(kind)
-                    .into(),
-                first_index,
-                index_count,
-                geometry_index,
-                surface_index: ordinal,
-                boundary_path: path,
-                lod: lod(&geometry["lod"]),
-                semantic,
-            }),
+            Ok(index_count) => {
+                if let Some(value) = semantic {
+                    budget.metadata(value)?;
+                }
+                mesh.parts.push(CityMeshPart {
+                    name: semantic
+                        .and_then(|v| v["type"].as_str())
+                        .unwrap_or(kind)
+                        .into(),
+                    first_index,
+                    index_count,
+                    geometry_index,
+                    surface_index: ordinal,
+                    boundary_path: path,
+                    lod: lod(&geometry["lod"]),
+                    semantic: semantic.cloned(),
+                });
+            }
             Err(CityError::Limit(name)) => return Err(CityError::Limit(name)),
-            Err(error) => diagnostic(
+            Err(error) => budget.diagnose(
                 out,
                 Some(id),
                 "surface_refused",
                 format!("Geometry {geometry_index} surface {ordinal}: {error}"),
-            ),
+            )?,
         }
         ordinal += 1;
     }
     if ordinal == 0 {
-        diagnostic(
+        budget.diagnose(
             out,
             Some(id),
             "empty_geometry",
             format!("Geometry {geometry_index} has no surfaces"),
-        );
+        )?;
     }
     Ok(())
 }
 
-fn semantic(
-    geometry: &Value,
-    path: &[usize],
-    budget: &mut Budget<'_>,
-) -> Result<Option<Value>, CityError> {
+/// The surface's semantic record. Only an accepted surface copies it.
+fn semantic<'a>(geometry: &'a Value, path: &[usize]) -> Result<Option<&'a Value>, CityError> {
     let Some(semantics) = geometry.get("semantics") else {
         return Ok(None);
     };
@@ -322,10 +315,9 @@ fn semantic(
         .as_u64()
         .and_then(|i| usize::try_from(i).ok())
         .ok_or_else(|| invalid("semantic index must be a nonnegative integer or null"))?;
-    let surface = semantics["surfaces"]
+    semantics["surfaces"]
         .as_array()
         .and_then(|a| a.get(index))
-        .ok_or_else(|| invalid("semantic surface index out of range"))?;
-    budget.metadata(surface)?;
-    Ok(Some(surface.clone()))
+        .map(Some)
+        .ok_or_else(|| invalid("semantic surface index out of range"))
 }

@@ -23,10 +23,12 @@ async function sampleSwissGeoidGrid() {
       accuracy_metres: 0.03,
       attribution: 'Synthetic test shift grid',
     },
+    // Shift = 1 + 2 * (lon - 8) + 4 * (lat - 47): unlike its transpose, so a
+    // swap of rows and columns shows.
     // Row 0 (south, lat=47): 1.0, 2.0, 3.0
-    // Row 1 (mid,   lat=47.5): 2.0, 3.0, 4.0
-    // Row 2 (north, lat=48): 3.0, 4.0, -9999 (nodata in NE corner)
-    [1.0, 2.0, 3.0, 2.0, 3.0, 4.0, 3.0, 4.0, -9999.0],
+    // Row 1 (mid,   lat=47.5): 3.0, 4.0, 5.0
+    // Row 2 (north, lat=48): 5.0, 6.0, -9999 (nodata in NE corner)
+    [1.0, 2.0, 3.0, 3.0, 4.0, 5.0, 5.0, 6.0, -9999.0],
   );
 }
 
@@ -35,8 +37,8 @@ describe('IFCG vertical datum shift grids', () => {
     const { bytes, sha256 } = await sampleSwissGeoidGrid();
     const grid = await decodeIfcgGeoidGrid(bytes, sha256);
     assert.equal(grid.sha256, sha256);
-    const mid = grid.evaluate(8.25, 47.25);
-    assert.ok(mid !== null && Math.abs(mid - 2.0) < 1e-6);
+    const mid = grid.evaluate(8.375, 47.125);
+    assert.ok(mid !== null && Math.abs(mid - 2.25) < 1e-6);
     assert.equal(grid.evaluate(8.75, 47.75), null);
     assert.equal(grid.evaluate(7.5, 47.5), null);
     const tampered = new Uint8Array(bytes);
@@ -49,6 +51,32 @@ describe('IFCG vertical datum shift grids', () => {
     const subView = padded.subarray(7, 7 + bytes.byteLength);
     const decodedSlice = await decodeIfcgGeoidGrid(subView, sha256);
     assert.equal(decodedSlice.sha256, sha256);
+  });
+
+  it('verifies and reads its own copy, so a caller cannot change the grid meanwhile (#14197)', async () => {
+    const { bytes, sha256 } = await sampleSwissGeoidGrid();
+    const pending = decodeIfcgGeoidGrid(bytes, sha256);
+    bytes.fill(0, bytes.byteLength - 36);
+    assert.equal((await pending).evaluate(8, 47), 1);
+  });
+
+  it('works where Web Crypto is not a global, as on Node 18 (#14197)', async () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    assert.ok(own?.configurable);
+    const expected = (await sampleSwissGeoidGrid()).sha256;
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+    try {
+      assert.equal((await sampleSwissGeoidGrid()).sha256, expected);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', own);
+    }
+  });
+
+  it('refuses a nodata value that JSON cannot carry (#14197)', async () => {
+    await assert.rejects(encodeIfcgGeoidGrid({
+      grid_id: 'nan', source_vertical_crs: 'EPSG:3855', target_vertical_crs: 'EPSG:5728',
+      bounds: [8, 47, 9, 48], cols: 2, rows: 2, nodata: Number.NaN, accuracy_metres: 0.03, attribution: 't',
+    }, [0, 0, 0, 0]), /nodata/);
   });
 
   it('refuses verticalGrid with malformed non-hex or wrong-length sha256', async () => {

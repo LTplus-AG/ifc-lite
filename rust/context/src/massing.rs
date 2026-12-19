@@ -8,7 +8,7 @@
 
 use crate::geom2d::{
     approx_eq_2d, in_cone_ccw, on_segment_2d, point_in_open_poly_xy, segments_intersect_closed,
-    signed_area_2d, triangulate_ccw,
+    signed_area_2d, survives_f32, triangulate_ccw, MAX_METRES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -186,7 +186,7 @@ fn normalize_open_ring(ring: &[[f64; 2]], want_ccw: bool) -> Result<Vec<[f64; 2]
     if ring.len() < 4 || ring.len() > MAX_RING_VERTICES || ring.first() != ring.last() {
         return Err("massing requires closed finite polygon rings".into());
     }
-    if ring.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1.0e9) {
+    if ring.iter().flatten().any(|v| !v.is_finite() || v.abs() > MAX_METRES) {
         return Err("massing coordinates must be finite metric XY".into());
     }
     let area = signed_area_2d(ring);
@@ -272,13 +272,16 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
         idx
     };
 
+    let cap_at = |tri: &[usize; 3], z: f64| tri.map(|i| [cap_poly[i][0], cap_poly[i][1], z]);
+
     // Roof cap (+Z)
     let roof_first = indices.len() as u32;
     let roof_base = (positions.len() / 3) as u32;
     for p in &cap_poly {
         push_v([p[0], p[1], z1], [0.0, 0.0, 1.0], &mut positions, &mut normals);
     }
-    for [a, b, c] in &cap_tris {
+    for tri @ [a, b, c] in &cap_tris {
+        if !survives_f32(cap_at(tri, z1), origin)? { continue; }
         indices.extend_from_slice(&[roof_base + *a as u32, roof_base + *b as u32, roof_base + *c as u32]);
     }
     let roof_count = indices.len() as u32 - roof_first;
@@ -296,11 +299,15 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
             if len < 1e-9 {
                 continue;
             }
+            let [b0, b1, t1, t0] = [[p0[0], p0[1], z0], [p1[0], p1[1], z0], [p1[0], p1[1], z1], [p0[0], p0[1], z1]];
+            if !survives_f32([b0, b1, t1], origin)? || !survives_f32([b0, t1, t0], origin)? {
+                continue;
+            }
             let wn = [(dy / len) as f32, (-dx / len) as f32, 0.0];
-            let v0 = push_v([p0[0], p0[1], z0], wn, &mut positions, &mut normals);
-            let v1 = push_v([p1[0], p1[1], z0], wn, &mut positions, &mut normals);
-            let v2 = push_v([p1[0], p1[1], z1], wn, &mut positions, &mut normals);
-            let v3 = push_v([p0[0], p0[1], z1], wn, &mut positions, &mut normals);
+            let v0 = push_v(b0, wn, &mut positions, &mut normals);
+            let v1 = push_v(b1, wn, &mut positions, &mut normals);
+            let v2 = push_v(t1, wn, &mut positions, &mut normals);
+            let v3 = push_v(t0, wn, &mut positions, &mut normals);
             indices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
         }
     }
@@ -308,7 +315,8 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
     for p in &cap_poly {
         push_v([p[0], p[1], z0], [0.0, 0.0, -1.0], &mut positions, &mut normals);
     }
-    for [a, b, c] in &cap_tris {
+    for tri @ [a, b, c] in &cap_tris {
+        if !survives_f32(cap_at(tri, z0), origin)? { continue; }
         indices.extend_from_slice(&[floor_base + *a as u32, floor_base + *c as u32, floor_base + *b as u32]);
     }
     let wall_count = indices.len() as u32 - wall_first;

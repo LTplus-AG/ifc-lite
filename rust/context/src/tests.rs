@@ -105,3 +105,44 @@ fn no_data_matches_numeric_value_in_the_stored_component_type() {
     assert_eq!(r.tables[0].rows[0]["v"], json!([0, 0]));
     assert_eq!(r.tables[0].rows[1]["v"], json!([-9999.0, 1.0]));
 }
+
+/// #14197: 64 properties may share one text view; every copy has to be paid for.
+#[test]
+fn shared_string_views_are_charged_for_every_copy() {
+    let text = vec![b'x'; 12 * 1024 * 1024];
+    let offsets: Vec<u8> = [0u32, text.len() as u32].into_iter().flat_map(u32::to_le_bytes).collect();
+    let schema: Value = (0..4).map(|i| (format!("s{i}"), json!({"type":"STRING"}))).collect::<serde_json::Map<_, _>>().into();
+    let storage: Value = (0..4).map(|i| (format!("s{i}"), json!({"values":0,"stringOffsets":1}))).collect::<serde_json::Map<_, _>>().into();
+    let r = decode(schema, storage, 1, &[&text, &offsets]);
+    assert!(!r.complete);
+    assert_eq!(r.tables[0].rows[0].len(), 2, "32 MiB hold two 12 MiB copies");
+    assert!(r.issues.iter().all(|i| i.contains("string expansion budget")));
+}
+
+/// #14197: the order of properties decided between a partial result and an error.
+#[test]
+fn a_refused_property_leaves_the_budget_to_the_next_one() {
+    let big = |c: &str| json!({"type":"STRING","default":c.repeat(1800)});
+    let r = decode(json!({"a":big("x"),"b":big("y"),"c":{"type":"STRING","default":"z"}}), json!({}), 10_000, &[]);
+    assert_eq!(r.issues.len(), 1);
+    assert_eq!(r.tables[0].rows[9_999]["c"], "z");
+    assert!(!r.tables[0].rows[0].contains_key("b"));
+}
+
+/// #14197: 3D Tiles nests offset and scale of a fixed-length array like its values.
+#[test]
+fn fixed_array_offset_and_scale_apply_per_element() {
+    let floats = |v: &[f32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+    let schema = |kind: &str, offset: Value, scale: Value| json!({"v":{"type":kind,"componentType":"FLOAT32","array":true,"count":2,"offset":offset,"scale":scale}});
+    let values = json!({"v":{"values":0}});
+    let r = decode(schema("SCALAR", json!([1, 2]), json!([2, 3])), values.clone(), 1, &[&floats(&[10.0, 20.0])]);
+    assert_eq!(r.tables[0].rows[0]["v"], json!([21.0, 62.0]), "{:?}", r.issues);
+    let vectors = floats(&[1.0, 2.0, 3.0, 4.0]);
+    let r = decode(schema("VEC2", json!([[0, 1], [2, 3]]), json!([[1, 1], [10, 100]])), values.clone(), 1, &[&vectors]);
+    assert_eq!(r.tables[0].rows[0]["v"], json!([[1.0, 3.0], [32.0, 403.0]]), "{:?}", r.issues);
+    let stored = json!({"v":{"values":0,"offset":[[0, 0], [5, 5]]}});
+    let r = decode(schema("VEC2", json!([[9, 9], [9, 9]]), json!([[1, 1], [1, 1]])), stored, 1, &[&vectors]);
+    assert_eq!(r.tables[0].rows[0]["v"], json!([[1.0, 2.0], [8.0, 9.0]]), "{:?}", r.issues);
+    let flat = decode(schema("VEC2", json!([1, 2]), json!([[1, 1], [1, 1]])), values, 1, &[&vectors]);
+    assert!(!flat.complete, "a flat offset does not say which element it belongs to");
+}

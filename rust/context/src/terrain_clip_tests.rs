@@ -4,7 +4,8 @@
 
 use super::*;
 fn request(coverage: Vec<[[f64; 2]; 3]>) -> TerrainClipRequest {
-    TerrainClipRequest { vertices: vec![vec![0., 0., 0., 0.], vec![2., 2., 0., 2.], vec![2., 4., 2., 4.], vec![0., 2., 2., 2.]],
+    // The fourth channel is 10 + 3x - 2z, so it cannot be mistaken for the elevation.
+    TerrainClipRequest { vertices: vec![vec![0., 0., 0., 10.], vec![2., 2., 0., 16.], vec![2., 4., 2., 12.], vec![0., 2., 2., 6.]],
         indices: vec![0, 1, 2, 0, 2, 3], coverage }
 }
 fn surface_area(result: &TerrainClipResult) -> f64 {
@@ -16,10 +17,12 @@ fn surface_area(result: &TerrainClipResult) -> f64 {
 fn received_triangle_does_not_erase_its_bounding_rectangle() {
     let result = clip_terrain(request(vec![[[0., 0.], [2., 0.], [0., 2.]]])).unwrap();
     assert!((surface_area(&result) - 2.).abs() < 1e-12);
-    for p in result.vertices { assert!((p[1] - p[0] - p[2]).abs() < 1e-12); assert_eq!(p[1], p[3]); }
+    for p in result.vertices { assert!((p[1] - p[0] - p[2]).abs() < 1e-12); assert!((p[3] - (10. + 3. * p[0] - 2. * p[2])).abs() < 1e-12); }
 }
 #[test]
 fn winding_and_overlapping_received_triangles_do_not_change_union() {
+    let clockwise = clip_terrain(request(vec![[[0., 2.], [2., 0.], [0., 0.]]])).unwrap();
+    assert!((surface_area(&clockwise) - 2.).abs() < 1e-12);
     let result = clip_terrain(request(vec![[[0., 2.], [2., 0.], [0., 0.]], [[0., 0.], [2., 0.], [0., 2.]]])).unwrap();
     assert!((surface_area(&result) - 2.).abs() < 1e-12);
 }

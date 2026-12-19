@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::CityError;
+use crate::{CityError, CityModel, Diagnostic};
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -151,13 +151,36 @@ impl<'a> Budget<'a> {
                 }
                 _ => 32,
             };
-            self.metadata_bytes = self.metadata_bytes.saturating_add(size);
-            check(
-                self.metadata_bytes,
-                self.limits.max_output_metadata_bytes,
-                "output metadata bytes",
-            )?;
+            self.text(size)?;
         }
+        Ok(())
+    }
+    /// Charge text copied into the result: metadata, repeated ids, diagnostics.
+    pub fn text(&mut self, bytes: usize) -> Result<(), CityError> {
+        self.metadata_bytes = self.metadata_bytes.saturating_add(bytes);
+        check(
+            self.metadata_bytes,
+            self.limits.max_output_metadata_bytes,
+            "output metadata bytes",
+        )
+    }
+    /// The one way to record a problem: marks the model incomplete and charges
+    /// the copied text, which a source can repeat once per refused surface.
+    pub fn diagnose(
+        &mut self,
+        out: &mut CityModel,
+        id: Option<&str>,
+        code: &str,
+        message: impl Into<String>,
+    ) -> Result<(), CityError> {
+        let message = message.into();
+        self.text(code.len() + id.map_or(0, str::len) + message.len())?;
+        out.complete = false;
+        out.diagnostics.push(Diagnostic {
+            code: code.into(),
+            object_id: id.map(str::to_owned),
+            message,
+        });
         Ok(())
     }
     pub fn output(&mut self, vertices: usize, indices: usize) -> Result<(), CityError> {

@@ -181,3 +181,37 @@ fn bvh_handles_many_triangles_and_owner_map_keys_by_id_and_role() {
     assert_eq!(res.samples[1].subject_blocked_hours, 0.0);
     assert_eq!(res.owners.len(), 2, "owner_map must separate (owner_id, owner_role)");
 }
+
+fn one_sample(meshes: Vec<ShadowMeshInput>, normal: [f64; 3], sun_steps: Vec<SunVectorStep>) -> SolarShadowRequest {
+    let sample = SolarSamplePoint { id: "s".into(), owner_id: "o".into(), owner_role: ShadowCasterRole::Neighbor, position: [0.0, 10.0, 2.0], normal };
+    SolarShadowRequest { meshes, samples: vec![sample], sun_steps, max_allowed_neighbor_loss_hours: None }
+}
+fn step(direction_enu: [f64; 3], weight_hours: f64) -> SunVectorStep {
+    SunVectorStep { label: "t".into(), direction_enu, weight_hours }
+}
+
+/// A neighbour's own building shades before and after the project: it lowers
+/// both totals and is no loss.
+#[test]
+fn neighbor_buildings_shade_the_baseline_as_well() {
+    let (positions, indices) = wall_quad(-5.0, 0.0, 5.0, 0.0, 0.0, 30.0);
+    let wall = ShadowMeshInput { id: "n".into(), role: ShadowCasterRole::Neighbor, positions, indices };
+    let steps = vec![step([0.0, -0.5, 0.866], 2.0), step([0.9, -0.3, 0.3], 1.0)];
+    let res = analyze_solar_shadows(&one_sample(vec![wall], [0.0, -1.0, 0.0], steps)).unwrap();
+    let s = &res.samples[0];
+    assert_eq!((s.possible_sun_hours, s.neighbor_blocked_hours), (3.0, 2.0));
+    assert_eq!((s.baseline_sun_hours, s.proposed_sun_hours, s.sun_hours_lost), (1.0, 1.0, 0.0));
+    assert_eq!((s.terrain_blocked_hours, s.subject_blocked_hours), (0.0, 0.0));
+}
+
+/// #14197: finite input gave infinite hours, and a long normal gave no sun at all.
+#[test]
+fn large_finite_input_neither_overflows_nor_loses_the_sun() {
+    let up = [0.0, 0.0, 1.0];
+    assert!(analyze_solar_shadows(&one_sample(vec![], up, vec![step(up, 1e308), step(up, 1e308)])).is_err());
+    let mut two = one_sample(vec![], up, vec![step(up, 1e308)]);
+    two.samples.push(two.samples[0].clone());
+    assert!(analyze_solar_shadows(&two).is_err(), "owner totals overflow too");
+    let long = one_sample(vec![], [0.0, 0.0, 1e200], vec![step([0.0, 0.0, 1e200], 2.0)]);
+    assert_eq!(analyze_solar_shadows(&long).unwrap().samples[0].proposed_sun_hours, 2.0);
+}

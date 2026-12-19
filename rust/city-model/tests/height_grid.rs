@@ -578,3 +578,120 @@ fn accepts_long_rotated_grids_with_harmless_f32_rounding() {
         assert_eq!(model.features[0].mesh.indices.len(), (width - 1) * 6);
     }
 }
+
+fn lattice(xs: &[f64], ys: &[f64]) -> HeightGrid {
+    HeightGrid {
+        width: xs.len(),
+        height: ys.len(),
+        positions: ys.iter().flat_map(|&y| xs.iter().map(move |&x| [x, y, 10.0])).collect(),
+        valid: vec![true; xs.len() * ys.len()],
+        metadata: json!({}),
+    }
+}
+
+/// #14197: each triangle was turned to face up on its own, which hid rows or
+/// columns that run back over themselves.
+#[test]
+fn refuses_height_grids_that_fold_back() {
+    let build = |grid: &HeightGrid| build_height_grid(grid, &Limits::default());
+    for (xs, ys) in [(&[0.0, 1.0][..], &[0.0, 1.0, 0.0][..]), (&[0.0, 2.0, 1.0], &[0.0, 1.0])] {
+        assert!(matches!(
+            build(&lattice(xs, ys)),
+            Err(CityError::Invalid(message)) if message.contains("folds")
+        ));
+    }
+    assert!(build(&lattice(&[0.0, 1.0, 2.0], &[2.0, 1.0, 0.0])).is_ok());
+}
+
+/// #14197: one millimetre between the last two rows became 62.5 mm. The wide
+/// columns must not excuse that.
+#[test]
+fn refuses_height_grids_with_a_stretched_row() {
+    let grid = lattice(&[0.0, 10.0], &[0.0, -1_000_000.031, -1_000_000.032]);
+    assert!(matches!(
+        build_height_grid(&grid, &Limits::default()),
+        Err(CityError::Invalid(message)) if message.contains("quantization")
+    ));
+}
+
+fn seam(
+    side: ifc_lite_city_model::SeamSide,
+    grid_a: HeightGrid,
+    grid_b: HeightGrid,
+    limits: &Limits,
+) -> Result<Option<ifc_lite_city_model::CityModel>, CityError> {
+    let key = ifc_lite_city_model::GridLatticeKey {
+        crs: "EPSG:32632".into(),
+        vertical_crs: "EPSG:3855".into(),
+        source_kind: "DSM".into(),
+        sampling: "pixel-center".into(),
+    };
+    let input = ifc_lite_city_model::SeamBridgeInput {
+        side,
+        key_a: key.clone(),
+        key_b: key,
+        max_spacing_m: 15.0,
+        grid_a,
+        grid_b,
+    };
+    ifc_lite_city_model::build_height_grid_seam(&input, limits)
+}
+
+/// #14197: short ends do not make two resolutions compatible, and borders that
+/// share a line are an overlap, not an error.
+#[test]
+fn seam_refuses_other_resolutions_and_borders_on_one_line() {
+    use ifc_lite_city_model::SeamSide::EastWest;
+    let limits = Limits::default();
+    let a = || lattice(&[0.0, 10.0], &[10.0, 0.0]);
+    assert!(seam(EastWest, a(), lattice(&[20.0, 30.0], &[10.0, -10.0]), &limits).unwrap().is_none());
+    assert!(seam(EastWest, a(), lattice(&[10.0, 20.0], &[5.0, -5.0]), &limits).unwrap().is_none());
+    assert!(seam(EastWest, a(), lattice(&[20.0, 30.0], &[10.0, 0.0]), &limits).unwrap().is_some());
+}
+
+/// #14197: the seam checked its output sizes only.
+#[test]
+fn seam_enforces_every_resource_limit() {
+    use ifc_lite_city_model::SeamSide::EastWest;
+    let run = |limits: &Limits| {
+        seam(EastWest, lattice(&[0.0, 10.0], &[10.0, 0.0]), lattice(&[20.0, 30.0], &[10.0, 0.0]), limits)
+    };
+    assert!(run(&Limits::default()).is_ok());
+    for limits in [
+        Limits { max_bytes: 1, ..Limits::default() },
+        Limits { max_objects: 0, ..Limits::default() },
+        Limits { max_references: 1, ..Limits::default() },
+        Limits { max_output_metadata_bytes: 10, ..Limits::default() },
+    ] {
+        assert!(matches!(run(&limits), Err(CityError::Limit(_))));
+    }
+}
+
+/// #14197: 100 km from its origin grid A draws its border 3 mm off the source
+/// samples. The seam has to start where A ends, not where the samples are.
+#[test]
+fn seam_meets_the_vertices_its_grids_draw() {
+    use ifc_lite_city_model::SeamSide::EastWest;
+    let width = 100_001;
+    let columns = |first: usize| {
+        (first..first + width).map(|i| 500_000.0 + i as f64 * 1.000_000_032).collect::<Vec<_>>()
+    };
+    let (a, b) = (lattice(&columns(0), &[10.0, 9.0]), lattice(&columns(width), &[10.0, 9.0]));
+    let drawn = |model: &ifc_lite_city_model::CityModel| {
+        let feature = &model.features[0];
+        let xs: Vec<f64> = feature
+            .mesh
+            .positions
+            .chunks_exact(3)
+            .map(|p| feature.origin[0] + f64::from(p[0]))
+            .collect();
+        (xs.iter().copied().fold(f64::INFINITY, f64::min), xs.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+    };
+    let limits = Limits::default();
+    let east_of_a = drawn(&build_height_grid(&a, &limits).unwrap()).1;
+    let west_of_b = drawn(&build_height_grid(&b, &limits).unwrap()).0;
+    assert!((east_of_a - a.positions[width - 1][0]).abs() > 1e-3, "rounding must be visible here");
+    let strip = drawn(&seam(EastWest, a, b, &limits).unwrap().unwrap());
+    assert!((strip.0 - east_of_a).abs() < 1e-6, "{} vs {east_of_a}", strip.0);
+    assert!((strip.1 - west_of_b).abs() < 1e-6, "{} vs {west_of_b}", strip.1);
+}

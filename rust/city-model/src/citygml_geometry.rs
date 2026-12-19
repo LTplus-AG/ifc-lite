@@ -10,7 +10,7 @@ use crate::{CityError, CityFeature, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-fn selected_lod(tree: &Tree, root: usize, options: &ParseOptions) -> (Option<String>, bool) {
+fn selected_lod(tree: &Tree, root: usize, options: &ParseOptions) -> (Option<String>, bool, bool) {
     let mut values = Vec::new();
     let mut stack = vec![root];
     while let Some(i) = stack.pop() {
@@ -26,13 +26,15 @@ fn selected_lod(tree: &Tree, root: usize, options: &ParseOptions) -> (Option<Str
     let available = options
         .preferred_lod
         .as_ref()
-        .is_none_or(|lod| values.is_empty() || values.contains(lod));
+        .is_none_or(|lod| values.contains(lod));
+    let has_lod = !values.is_empty();
     (
         options
             .preferred_lod
             .clone()
             .or_else(|| values.into_iter().max()),
         available,
+        has_lod,
     )
 }
 fn node_lod(tree: &Tree, mut i: usize) -> Option<String> {
@@ -67,12 +69,21 @@ fn positions(tree: &Tree, i: usize, budget: &mut Budget<'_>) -> Result<Vec<[f64;
     if !n.children.is_empty() {
         return Err(invalid("coordinate text contains child elements"));
     }
-    let dimension = tree
-        .inherited(i, "srsDimension")
-        .map(str::parse::<usize>)
-        .transpose()
-        .map_err(|_| invalid("invalid srsDimension"))?
-        .unwrap_or(3);
+    let dimension = match tree.inherited(i, "srsDimension") {
+        Some(declared) => declared
+            .parse::<usize>()
+            .map_err(|_| invalid("invalid srsDimension"))?,
+        // CityGML coordinates are 3D. Axis labels that say otherwise leave no
+        // safe way to group the numbers.
+        None => match tree.inherited(i, "axisLabels") {
+            Some(axes) if axes.split_whitespace().count() != 3 => {
+                return Err(invalid(
+                    "axisLabels are not three-dimensional and srsDimension is undeclared",
+                ))
+            }
+            _ => 3,
+        },
+    };
     if dimension != 2 && dimension != 3 {
         return Err(invalid(
             "only explicit two or three dimensional coordinates are supported",
@@ -189,20 +200,25 @@ pub(crate) fn mesh(
     budget: &mut Budget<'_>,
     out: &mut CityModel,
 ) -> Result<(), CityError> {
-    let (selected, available) = selected_lod(tree, root, options);
-    if !available {
+    let (selected, available, has_lod) = selected_lod(tree, root, options);
+    if !available && has_lod {
         report(
+            budget,
             out,
             Some(&feature.id),
             "missing_lod",
             format!("Requested LoD {selected:?} is unavailable"),
         )?;
     }
-    let mut stack = vec![(root, false)];
+    // The flag says whether this occurrence sits inside the selected LoD property.
+    // Geometry outside any LoD property has no LoD, so it must not be given one.
+    let mut stack = vec![(root, false, false)];
     let mut visited = HashSet::new();
+    let mut emitted = HashSet::new();
+    let mut undeclared = false;
     let mut path = HashSet::new();
     let mut origin = None;
-    while let Some((i, exit)) = stack.pop() {
+    while let Some((i, exit, in_lod)) = stack.pop() {
         if exit {
             path.remove(&i);
             continue;
@@ -210,6 +226,7 @@ pub(crate) fn mesh(
         budget.references(1)?;
         if path.contains(&i) {
             report(
+                budget,
                 out,
                 Some(&feature.id),
                 "cyclic_xlink",
@@ -219,26 +236,26 @@ pub(crate) fn mesh(
         }
         // A polygon id is a source identity; solid XLinks plus boundedBy
         // definitions describe the same surface, not two accumulated solids.
-        if !visited.insert(i) {
+        if !visited.insert((i, in_lod)) {
             continue;
         }
         let node = &tree.nodes[i];
         if i != root && building(node) {
             continue;
         }
-        if node.namespace != GML && !city_namespace(&node.namespace) {
+        if *node.namespace != *GML && !city_namespace(&node.namespace) {
             continue;
         }
         // LoD belongs to the referencing property. A referenced Polygon can
         // be defined under another LoD without changing this occurrence's LoD.
-        if city_namespace(&node.namespace)
-            && node.name.starts_with("lod")
-            && node_lod(tree, i).as_ref() != selected.as_ref()
-        {
+        let lod_property = city_namespace(&node.namespace) && node.name.starts_with("lod");
+        if lod_property && node_lod(tree, i).as_ref() != selected.as_ref() {
             continue;
         }
-        if node.namespace == GML && !supported_gml(&node.name) {
+        let in_lod = in_lod || lod_property;
+        if *node.namespace == *GML && !supported_gml(&node.name) {
             report(
+                budget,
                 out,
                 Some(&feature.id),
                 "unsupported_geometry",
@@ -248,6 +265,7 @@ pub(crate) fn mesh(
         }
         if city_namespace(&node.namespace) && node.name.contains("ImplicitRepresentation") {
             report(
+                budget,
                 out,
                 Some(&feature.id),
                 "unsupported_geometry",
@@ -256,16 +274,21 @@ pub(crate) fn mesh(
             continue;
         }
         if node.is(GML, "Polygon") {
-            emit_polygon(tree, i, feature, &mut origin, selected.clone(), budget, out)?;
+            if !in_lod && options.preferred_lod.is_some() {
+                undeclared = true;
+            } else if emitted.insert(i) {
+                let lod = selected.clone().filter(|_| in_lod);
+                emit_polygon(tree, i, feature, &mut origin, lod, budget, out)?;
+            }
             continue;
         }
         path.insert(i);
-        stack.push((i, true));
+        stack.push((i, true, in_lod));
         if let Some(href) = node.attr(XLINK, "href") {
             if let Some(id) = href.strip_prefix('#') {
                 if let Some(&target) = tree.ids.get(id) {
                     let n = &tree.nodes[target];
-                    if n.namespace == GML
+                    if *n.namespace == *GML
                         && matches!(
                             n.name.as_str(),
                             "Polygon"
@@ -275,9 +298,10 @@ pub(crate) fn mesh(
                                 | "surfaceMember"
                         )
                     {
-                        stack.push((target, false));
+                        stack.push((target, false, in_lod));
                     } else {
                         report(
+                            budget,
                             out,
                             Some(&feature.id),
                             "unsupported_xlink_target",
@@ -286,6 +310,7 @@ pub(crate) fn mesh(
                     }
                 } else {
                     report(
+                        budget,
                         out,
                         Some(&feature.id),
                         "missing_xlink_target",
@@ -294,6 +319,7 @@ pub(crate) fn mesh(
                 }
             } else {
                 report(
+                    budget,
                     out,
                     Some(&feature.id),
                     "remote_xlink",
@@ -302,11 +328,21 @@ pub(crate) fn mesh(
             }
         }
         for &child in node.children.iter().rev() {
-            stack.push((child, false));
+            stack.push((child, false, in_lod));
         }
+    }
+    if undeclared {
+        report(
+            budget,
+            out,
+            Some(&feature.id),
+            "missing_lod",
+            "Geometry without a declared LoD was left out of an exact LoD request",
+        )?;
     }
     if selected.is_some() && feature.mesh.parts.is_empty() {
         report(
+            budget,
             out,
             Some(&feature.id),
             "empty_geometry",
@@ -349,6 +385,7 @@ fn emit_polygon(
                 }
                 Err(CityError::Limit(n)) => return Err(CityError::Limit(n)),
                 Err(error) => report(
+                    budget,
                     out,
                     Some(&feature.id),
                     "surface_refused",
@@ -358,6 +395,7 @@ fn emit_polygon(
         }
         Err(CityError::Limit(n)) => return Err(CityError::Limit(n)),
         Err(error) => report(
+            budget,
             out,
             Some(&feature.id),
             "surface_refused",

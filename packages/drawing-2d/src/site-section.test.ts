@@ -74,6 +74,18 @@ describe('generateSiteContextSection', () => {
     expect(svg).toContain('SITE-PARCEL');
   });
 
+  it('marks every parcel that crosses at the same station, once each (#14197)', () => {
+    const result = generateSiteContextSection({
+      plane: { origin: [0, 0], direction: [1, 0], depthMetres: 30, verticalAxis: 'z' },
+      parcels: [
+        { ring: [[0, -5], [10, -5], [10, 5], [0, 5]] },
+        // Two of its corners lie on the plane: each is an end of two edges.
+        { ring: [[0, 0], [10, -5], [20, 0], [10, 5]] },
+      ],
+    });
+    expect(result.parcelMarkers.map((m) => m.x)).toEqual([0, 0, 10, 20]);
+  });
+
   it('rejects degenerate section plane direction', () => {
     expect(() => generateSiteContextSection({
       plane: { origin: [0, 0], direction: [0, 0] },

@@ -80,8 +80,16 @@ fn issue_13091_citygml_xlink_cycles_remote_missing_and_work_budget_report() {
 }
 #[test]
 fn issue_13091_citygml_namespaces_entities_depth_and_mixed_frames_reject() {
+    assert!(parse_citygml(document("").as_bytes(), &ParseOptions::default()).is_ok());
+    let dtd = format!(
+        "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]>{}",
+        document("")
+    );
+    assert!(matches!(
+        parse_citygml(dtd.as_bytes(), &ParseOptions::default()),
+        Err(CityError::Invalid(message)) if message.contains("DTD")
+    ));
     for source in [
-        "<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><x/>",
         "<CityModel/>",
         "<a:CityModel/>",
     ] {
@@ -272,4 +280,99 @@ fn generated_citygml_ids_never_collide_with_declared_ids() {
     assert_eq!(model.features[0].children, ["part"]);
     assert_eq!(model.features[1].parents, ["citygml-node-2_"]);
     assert!(model.features[2].children.is_empty());
+}
+
+/// #14197: XML compares namespace names after expanding character references.
+#[test]
+fn escaped_namespace_declarations_are_the_same_namespace() {
+    let source = document(r#"<g:name>Town hall</g:name>"#)
+        .replace("citygml/2.0\"", "citygml/2.&#48;\"")
+        .replace("opengis.net/gml\"", "opengis.net/&#x67;ml\"");
+    assert!(source.contains("&#48;") && source.contains("&#x67;"));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert_eq!(model.features[0].id, "building");
+    assert_eq!(model.features[0].attributes["name"]["value"], "Town hall");
+    let custom = document("").replace("citygml/2.0\"", "citygml/&x;\"");
+    assert!(parse_citygml(custom.as_bytes(), &ParseOptions::default()).is_err());
+}
+
+/// #14197: a generic attribute may have any name, including ours.
+#[test]
+fn generic_attributes_never_replace_identity_or_modelled_properties() {
+    let generic = |name: &str, value: &str| {
+        format!(r#"<n:stringAttribute name="{name}"><n:value>{value}</n:value></n:stringAttribute>"#)
+    };
+    let source = document(&format!(
+        "{}{}{}<g:name>Town hall</g:name>",
+        generic("sourceId", "other"),
+        generic("name", "nickname"),
+        generic("owner", "city")
+    ))
+    .replace("<c:CityModel ", r#"<c:CityModel xmlns:n="http://www.opengis.net/citygml/generics/2.0" "#);
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    let attributes = &model.features[0].attributes;
+    assert_eq!(attributes["sourceId"], "building");
+    assert_eq!(attributes["generic:sourceId"]["value"], "other");
+    assert_eq!(attributes["name"]["value"], "Town hall");
+    assert_eq!(attributes["generic:name"]["value"], "nickname");
+    assert_eq!(attributes["owner"]["value"], "city");
+}
+
+/// #14197: these twelve numbers close as four 3D points and as six 2D ones.
+#[test]
+fn undeclared_dimension_is_not_guessed_against_two_axis_labels() {
+    let ring = "<b:lod2MultiSurface><g:MultiSurface><g:surfaceMember><g:Polygon><g:exterior><g:LinearRing><g:posList>0 0 0 2 1 3 3 3 4 0 0 0</g:posList></g:LinearRing></g:exterior></g:Polygon></g:surfaceMember></g:MultiSurface></b:lod2MultiSurface>";
+    let undeclared = document(ring).replace(r#" srsDimension="3""#, "");
+    let parts = |source: &str| {
+        let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+        (model.features[0].mesh.parts.len(), model.complete)
+    };
+    assert_eq!(parts(&undeclared), (1, true));
+    assert_eq!(parts(&undeclared.replace("E N h", "Lat Long")), (0, false));
+}
+
+/// #14197: geometry without a LoD was reported as whichever LoD was asked for.
+#[test]
+fn geometry_without_a_lod_is_never_given_one() {
+    let source = document(&format!(
+        "<g:MultiSurface><g:surfaceMember>{}</g:surfaceMember></g:MultiSurface>",
+        polygon("bare")
+    ));
+    let model = parse_citygml(source.as_bytes(), &ParseOptions::default()).unwrap();
+    assert_eq!(model.features[0].mesh.parts[0].lod, None);
+    let exact = ParseOptions {
+        preferred_lod: Some("4".into()),
+        ..Default::default()
+    };
+    let model = parse_citygml(source.as_bytes(), &exact).unwrap();
+    assert!(model.features[0].mesh.parts.is_empty());
+    assert!(!model.complete);
+    assert!(model.diagnostics.iter().any(|d| d.code == "missing_lod"));
+}
+
+/// #14197: a child list repeats ids, so a long one multiplies.
+#[test]
+fn hierarchy_ids_and_diagnostics_count_towards_the_metadata_limit() {
+    let mut options = ParseOptions::default();
+    options.limits.max_output_metadata_bytes = 30_000;
+    let part = "<b:consistsOfBuildingPart><b:BuildingPart/></b:consistsOfBuildingPart>";
+    let hierarchy = document(&part.repeat(20)).replace(
+        r#"g:id="building""#,
+        &format!(r#"g:id="{}""#, "b".repeat(2000)),
+    );
+    assert!(parse_citygml(hierarchy.as_bytes(), &ParseOptions::default()).is_ok());
+    assert!(matches!(
+        parse_citygml(hierarchy.as_bytes(), &options),
+        Err(CityError::Limit(_))
+    ));
+    let missing = r##"<g:surfaceMember x:href="#missing"/>"##.repeat(40);
+    let refused = document(&format!(
+        "<b:lod2MultiSurface><g:MultiSurface>{missing}</g:MultiSurface></b:lod2MultiSurface>"
+    ))
+    .replace(r#"g:id="building""#, &format!(r#"g:id="{}""#, "b".repeat(2000)));
+    assert!(parse_citygml(refused.as_bytes(), &ParseOptions::default()).is_ok());
+    assert!(matches!(
+        parse_citygml(refused.as_bytes(), &options),
+        Err(CityError::Limit(_))
+    ));
 }

@@ -343,6 +343,18 @@ fn issue_13888_emits_single_step_wall_between_adjacent_pads_of_different_heights
         })
         .collect();
     assert_eq!(seam_tris.len(), 2, "expected single step-wall quad (2 tris) between 99m and 97m pads");
+    // The two triangles have to be the two halves of one wall, on either diagonal.
+    let halves: Vec<Vec<(i64, i64)>> = mesh
+        .indices
+        .chunks_exact(3)
+        .map(|tri| tri.iter().map(|&i| world_pt(&mesh, i)).collect::<Vec<_>>())
+        .filter(|tri| tri.iter().all(|p| (p[0] - 500_020.0).abs() < 1e-4))
+        .map(|tri| tri.iter().map(|p| ((p[1] - 5_200_000.0).round() as i64, p[2].round() as i64)).collect())
+        .collect();
+    let corners = [(10, 97), (10, 99), (20, 97), (20, 99)];
+    let missing = |half: &Vec<(i64, i64)>| corners.iter().position(|c| !half.contains(c)).unwrap();
+    assert!(halves.iter().flatten().all(|c| corners.contains(c)));
+    assert_eq!(missing(&halves[0]) + missing(&halves[1]), 3, "opposite corners, not one half twice");
     for [min_z, max_z] in seam_tris {
         assert!((min_z - 97.0).abs() < 1e-4 && (max_z - 99.0).abs() < 1e-4, "step wall must span [97, 99], got [{min_z}, {max_z}]");
     }
@@ -368,4 +380,100 @@ fn issue_13888_rejects_small_identical_overlapping_squares() {
     })
     .unwrap_err();
     assert!(err.contains("overlap"), "unexpected error: {err}");
+}
+
+fn one_pad(terrain: TerrainMeshInput, ring: &[[f64; 2]], z: f64, ratio: Option<f64>) -> Result<EarthworksResult, String> {
+    let mut polygon_xy = ring.to_vec();
+    polygon_xy.push(ring[0]);
+    compute_earthworks(&EarthworksRequest {
+        terrain,
+        pads: vec![GradingPadInput { id: "pad".into(), polygon_xy, target_elevation_m: z, batter_slope_ratio: ratio }],
+        include_graded_mesh: true,
+        include_landxml: false,
+    })
+}
+/// Rectangular terrain strips: `columns` are (x, z), each spanning `y0..y1`.
+fn strips(columns: &[(f64, f64)], y0: f64, y1: f64) -> TerrainMeshInput {
+    TerrainMeshInput {
+        origin: [0.0; 3],
+        positions: columns.iter().flat_map(|&(x, z)| [x, y0, z, x, y1, z]).collect(),
+        indices: (0..columns.len() as u32 - 1).flat_map(|i| [2 * i, 2 * i + 2, 2 * i + 3, 2 * i, 2 * i + 3, 2 * i + 1]).collect(),
+    }
+}
+fn has_vertex(mesh: &GradedTerrainMesh, p: [f64; 3]) -> bool {
+    (0..mesh.positions.len() / 3).any(|i| world_pt(mesh, i as u32).iter().zip(p).all(|(a, b)| (a - b).abs() < 1e-3))
+}
+const SQUARE: [[f64; 2]; 4] = [[20.0, 20.0], [30.0, 20.0], [30.0, 30.0], [20.0, 30.0]];
+
+/// #14197: ground already at grade was reported as 100 m2 of cut.
+#[test]
+fn ground_at_grade_is_neither_cut_nor_fill() {
+    let res = one_pad(strips(&[(0.0, 5.0), (100.0, 5.0)], 0.0, 100.0), &SQUARE, 5.0, None).unwrap();
+    assert_eq!((res.total_cut_area_m2, res.total_fill_area_m2), (0.0, 0.0));
+    assert_eq!((res.total_cut_volume_m3, res.total_fill_volume_m3), (0.0, 0.0));
+}
+
+/// #14197: a pad beside the terrain was a measured zero.
+#[test]
+fn pads_must_lie_completely_on_the_terrain() {
+    let terrain = || strips(&[(0.0, 5.0), (25.0, 5.0)], 0.0, 100.0);
+    assert!(one_pad(terrain(), &SQUARE, 4.0, None).unwrap_err().contains("50.000 of 100.000"));
+    let beside = SQUARE.map(|p| [p[0] + 100.0, p[1]]);
+    assert!(one_pad(terrain(), &beside, 4.0, None).is_err());
+    let on_the_edge = SQUARE.map(|p| [p[0] - 5.0, p[1]]);
+    assert!(one_pad(terrain(), &on_the_edge, 4.0, None).is_ok());
+}
+
+/// #14197: finite input gave infinite volumes.
+#[test]
+fn coordinates_that_would_overflow_are_refused() {
+    let mut terrain = strips(&[(0.0, 1e308), (100.0, 1e308)], 0.0, 100.0);
+    terrain.origin[2] = 1e308;
+    assert!(one_pad(terrain, &SQUARE, 0.0, None).is_err());
+    let flat = || strips(&[(0.0, 5.0), (100.0, 5.0)], 0.0, 100.0);
+    assert!(one_pad(flat(), &SQUARE, -1e308, None).is_err());
+    assert!(one_pad(flat(), &SQUARE, 0.0, Some(1e308)).is_err());
+}
+
+/// #14197: the toe search stopped after four steps and called that the toe.
+#[test]
+fn batter_toes_meet_the_ground_at_the_requested_slope() {
+    // Pad at 0 under ground that rises from 1 at x = 30 by half a metre per metre:
+    // a 1:1 batter daylights where 1 + w / 2 = w.
+    let rising = |slope: f64| strips(&[(0.0, 1.0), (30.0, 1.0), (80.0, 1.0 + 50.0 * slope)], 0.0, 100.0);
+    let mesh = one_pad(rising(0.5), &SQUARE, 0.0, Some(1.0)).unwrap().graded_mesh.unwrap();
+    assert!(has_vertex(&mesh, [32.0, 20.0, 2.0]) && has_vertex(&mesh, [32.0, 30.0, 2.0]));
+    // Ground as steep as the batter is never met: that edge stands vertical.
+    let mesh = one_pad(rising(1.0), &SQUARE, 0.0, Some(1.0)).unwrap().graded_mesh.unwrap();
+    let vertical = mesh.indices.chunks_exact(3).any(|t| {
+        let p: Vec<_> = t.iter().map(|&i| world_pt(&mesh, i)).collect();
+        p.iter().all(|p| (p[0] - 30.0).abs() < 1e-3) && p.iter().any(|p| p[2] == 0.0) && p.iter().any(|p| p[2] == 1.0)
+    });
+    assert!(vertical);
+}
+
+/// #14197: with one toe off the terrain, the face between the two was left out.
+#[test]
+fn one_resolved_toe_leaves_no_hole() {
+    let pad = [[2.0, 0.0], [6.0, 2.0], [2.0, 6.0]];
+    let mesh = one_pad(strips(&[(0.0, 0.0), (10.0, 0.0)], 0.0, 10.0), &pad, 1.0, Some(1.0)).unwrap().graded_mesh.unwrap();
+    let closing = mesh.indices.chunks_exact(3).any(|t| {
+        let p: Vec<_> = t.iter().map(|&i| world_pt(&mesh, i)).collect();
+        let near = |q: [f64; 3]| p.iter().any(|p| p.iter().zip(q).all(|(a, b)| (a - b).abs() < 1e-3));
+        near([2.0, 0.0, 1.0]) && near([2.0, 0.0, 0.0]) && near([6.0 + 1.0 / 5f64.sqrt(), 2.0 - 2.0 / 5f64.sqrt(), 0.0])
+    });
+    assert!(closing);
+}
+
+/// #14197: a 0.1 m pad 5 200 km from the origin lost its width in f32.
+#[test]
+fn graded_mesh_refuses_detail_that_f32_cannot_hold() {
+    let y = 5_200_000.0;
+    let pad = [[20.0, y], [30.0, y], [30.0, y + 0.1], [20.0, y + 0.1]];
+    let terrain = || strips(&[(0.0, 5.0), (100.0, 5.0)], y - 100.0, y + 100.0);
+    assert!(one_pad(terrain(), &pad, 4.0, None).unwrap_err().contains("f32"));
+    let mut local = terrain();
+    local.origin = [0.0, y, 0.0];
+    for p in local.positions.chunks_exact_mut(3) { p[1] -= y; }
+    assert!(one_pad(local, &pad, 4.0, None).is_ok());
 }

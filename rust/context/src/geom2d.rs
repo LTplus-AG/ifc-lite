@@ -36,6 +36,34 @@ pub(crate) fn tri_area_2d(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     cross_2d([a[0], a[1]], [b[0], b[1]], [c[0], c[1]]).abs() * 0.5
 }
 
+/// Largest coordinate, elevation or height difference in metres that the context
+/// solvers accept. It keeps every derived area and volume finite.
+pub(crate) const MAX_METRES: f64 = 1.0e9;
+
+/// Thinnest triangle in metres whose loss to f32 rounding matters. Clipping and
+/// ear cutting leave thinner slivers, whose loss opens no visible gap.
+const MIN_TRIANGLE_HEIGHT: f64 = 1e-3;
+
+/// Whether a triangle survives as f32 vertices relative to `origin`. `Ok(false)`
+/// is a negligible sliver to leave out; a triangle that matters is refused when
+/// rounding would collapse it or turn it over.
+pub(crate) fn survives_f32(tri: [[f64; 3]; 3], origin: [f64; 3]) -> Result<bool, String> {
+    let normal = |[a, b, c]: [[f64; 3]; 3]| {
+        let ab: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+        let ac: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
+        [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let exact = normal(tri);
+    let rounded = normal(tri.map(|p| std::array::from_fn(|k| f64::from((p[k] - origin[k]) as f32))));
+    if dot(rounded, exact) > 0.0 { return Ok(true); }
+    let longest = (0..3)
+        .map(|i| { let e: [f64; 3] = std::array::from_fn(|k| tri[(i + 1) % 3][k] - tri[i][k]); dot(e, e).sqrt() })
+        .fold(0.0, f64::max);
+    if dot(exact, exact).sqrt() <= longest * MIN_TRIANGLE_HEIGHT { return Ok(false); }
+    Err("geometry is too far from its origin for its detail to survive f32 coordinates".into())
+}
+
 /// Unsigned XY area of a 3D convex/simple polygon.
 pub(crate) fn poly_area_2d_3d(poly: &[[f64; 3]]) -> f64 {
     if poly.len() < 3 {

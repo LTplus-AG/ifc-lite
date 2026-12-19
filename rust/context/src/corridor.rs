@@ -165,7 +165,8 @@ pub fn plan_corridor(axis: &impl CorridorAxis, request: &CorridorRequest, cancel
             let mut points = Vec::with_capacity(5);
             for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 if cancelled() { plan.stop = CorridorStop::Cancelled; break 'intervals; }
-                let distance = start + (end-start)*t;
+                // The end is used as given: start + (end-start) can round past it.
+                let distance = if t == 1.0 { end } else { start + (end-start)*t };
                 let p = axis.evaluate(distance)?;
                 plan.evaluations += 1;
                 plan.work_units += work;

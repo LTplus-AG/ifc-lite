@@ -5,27 +5,43 @@
 use crate::limits::{check, Budget};
 use crate::{CityError, ParseOptions};
 use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 pub(crate) const GML: &str = "http://www.opengis.net/gml";
 pub(crate) const XLINK: &str = "http://www.w3.org/1999/xlink";
 pub(crate) fn invalid(message: impl Into<String>) -> CityError {
     CityError::Invalid(message.into())
 }
-fn namespace(value: ResolveResult<'_>) -> Result<String, CityError> {
-    match value {
-        ResolveResult::Bound(ns) => Ok(ns.as_ref().to_owned()),
-        ResolveResult::Unbound => Ok(String::new()),
-        ResolveResult::Unknown(prefix) => {
-            Err(invalid(format!("undeclared XML namespace: {}", prefix)))
+/// Namespace names by their spelling in the source. Each is stored once, however
+/// many elements use it, in the normalized form that XML compares.
+#[derive(Default)]
+struct Namespaces(HashMap<String, Rc<str>>);
+impl Namespaces {
+    fn resolve(&mut self, value: ResolveResult<'_>) -> Result<Rc<str>, CityError> {
+        let raw = match value {
+            ResolveResult::Bound(ns) => ns.into_inner(),
+            ResolveResult::Unbound => "",
+            ResolveResult::Unknown(prefix) => {
+                return Err(invalid(format!("undeclared XML namespace: {prefix}")))
+            }
+        };
+        if let Some(known) = self.0.get(raw) {
+            return Ok(known.clone());
         }
+        let spaced = raw.replace(['\t', '\n', '\r'], " ");
+        let name: Rc<str> = quick_xml::escape::unescape(&spaced)
+            .map_err(|e| invalid(e.to_string()))?
+            .into();
+        self.0.insert(raw.to_owned(), name.clone());
+        Ok(name)
     }
 }
 #[derive(Debug)]
 pub(crate) struct Node {
-    pub namespace: String,
+    pub namespace: Rc<str>,
     pub name: String,
-    pub attrs: BTreeMap<(String, String), String>,
+    pub attrs: BTreeMap<(Rc<str>, String), String>,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
     pub text: String,
@@ -33,11 +49,12 @@ pub(crate) struct Node {
 impl Node {
     pub fn attr(&self, namespace: &str, name: &str) -> Option<&str> {
         self.attrs
-            .get(&(namespace.into(), name.into()))
-            .map(String::as_str)
+            .iter()
+            .find(|((ns, local), _)| **ns == *namespace && local == name)
+            .map(|(_, value)| value.as_str())
     }
     pub fn is(&self, namespace: &str, name: &str) -> bool {
-        self.namespace == namespace && self.name == name
+        *self.namespace == *namespace && self.name == name
     }
 }
 pub(crate) struct Tree {
@@ -75,6 +92,7 @@ pub(crate) fn read(
         ids: BTreeMap::new(),
         envelope: None,
     };
+    let mut namespaces = Namespaces::default();
     let mut stack = Vec::new();
     let mut closed = false;
     let mut events = 0usize;
@@ -96,7 +114,7 @@ pub(crate) fn read(
                 )?;
                 let (ns, local) = reader.resolver().resolve_element(start.name());
                 let mut node = Node {
-                    namespace: namespace(ns)?,
+                    namespace: namespaces.resolve(ns)?,
                     name: local.as_ref().to_owned(),
                     attrs: BTreeMap::new(),
                     parent: stack.last().copied(),
@@ -109,7 +127,7 @@ pub(crate) fn read(
                         continue;
                     }
                     let (ns, local) = reader.resolver().resolve_attribute(attr.key);
-                    let key = (namespace(ns)?, local.as_ref().to_owned());
+                    let key = (namespaces.resolve(ns)?, local.as_ref().to_owned());
                     let value = attr
                         .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         .map_err(|e| invalid(e.to_string()))?

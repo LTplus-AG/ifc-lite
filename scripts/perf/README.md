@@ -8920,9 +8920,8 @@ Peak memory dropped on every IFC2X3 output measured, each one the pass leaves al
 Performance verdict: unmeasured, with no IFC throughput or neutrality claim.
 CityJSON/CityGML/height-grid decode lives in a feature-gated Rust module and adds
 to the full WASM artifact; metadata property-table decode has a separate tiny
-WASM boundary for standalone tiles users. Viewer surface display ranges coalesce
-adjacent equal styles while retaining every source semantic row, avoiding a full
-vertex upload for each source polygon. Context admission accounts known buffers
+WASM boundary for standalone tiles users. Extruded massing has one roof range and
+one wall range per building, and both index the same vertex array. Context admission accounts known buffers
 and conservative upload allowances, not worker RSS or derived renderer caches.
 End-to-end base/branch IFC worker-pool measurement and fixed-device context limits
 remain release gates; native decode timing is not a substitute.

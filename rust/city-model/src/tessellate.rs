@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::limits::{check, Budget};
-use crate::quantize::{keeps_shape, localize};
+use crate::quantize::{keeps_shape, localize, Movement};
 use crate::{CityError, CityMesh};
 use ifc_lite_geometry::math::v2::signed_area_by;
 use ifc_lite_geometry::math::v3::{dot, tri_normal};
@@ -91,6 +91,7 @@ fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -
 }
 
 fn quantize_and_validate_triangles(
+    rings: &[Vec<Point>],
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
@@ -98,11 +99,11 @@ fn quantize_and_validate_triangles(
     base: u32,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
     let mut local = Vec::with_capacity(points.len());
-    let mut moved = 0.0f64;
+    let mut moved = Movement::default();
     for &p in points {
         let (point, shift) = localize(p, frame)?;
         local.push(point);
-        moved = moved.max(shift);
+        moved.include(shift);
     }
     let mut indices = Vec::with_capacity(triangle_indices.len());
     for t in triangle_indices.chunks_exact(3) {
@@ -127,7 +128,8 @@ fn quantize_and_validate_triangles(
             );
         }
     }
-    if !keeps_shape(points, moved) {
+    let rings: Vec<&[Point]> = rings.iter().map(Vec::as_slice).collect();
+    if !keeps_shape(&rings, moved) {
         return Err(CityError::Invalid(
             "f32 coordinate quantization distorted tessellated surface".into(),
         ));
@@ -200,17 +202,19 @@ pub(crate) fn append_surface(
             "tessellation does not cover polygon area".into(),
         ));
     }
-    budget.output(points.len(), triangles.indices.len())?;
     let frame = origin.unwrap_or(anchor);
     let base = u32::try_from(mesh.positions.len() / 3)
         .map_err(|_| CityError::Limit("u32 mesh indices".into()))?;
     let (local, indices) = quantize_and_validate_triangles(
+        &rings,
         &points,
         &triangles.indices,
         frame,
         n,
         base,
     )?;
+    // Charged only now: a refused surface adds nothing to the output.
+    budget.output(points.len(), indices.len())?;
     *origin = Some(frame);
     mesh.positions.extend(local);
     for _ in &points {

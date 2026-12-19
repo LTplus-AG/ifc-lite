@@ -97,9 +97,8 @@ pub fn decode_property_tables(extension_json: &str, views: &[&[u8]]) -> Result<M
         };
         let mut rows: Vec<Map<String, Value>> = (0..count).map(|_| Map::new()).collect();
         for (name, definition) in schema {
-            expanded_bytes = expanded_bytes.checked_add(name.len().checked_mul(count).ok_or("property name expansion overflow")?).ok_or("property name expansion overflow")?;
-            if expanded_bytes > MAX_BYTES { return Err("metadata property/default expansion budget exceeded".into()); }
-            let result = property::decode(definition, properties.and_then(|p| p.get(name)), count, views, &mut cells_used, &mut expanded_bytes);
+            let result = property::expand(&mut expanded_bytes, name.len(), count, "property name")
+                .and_then(|()| property::decode(definition, properties.and_then(|p| p.get(name)), count, views, &mut cells_used, &mut expanded_bytes));
             match result {
                 Ok(values) => for (row, value) in rows.iter_mut().zip(values) { row.insert(name.clone(), value); },
                 Err(error) => issues.push(format!("table {table_index} property {name}: {error}")),
@@ -185,6 +184,7 @@ pub fn evaluate_geoid_grid_points(grid_bytes: &[u8], expected_sha256: Option<Str
 #[cfg(feature = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn certify_geodetic_controls(input_json: &str) -> Result<String, wasm_bindgen::JsValue> {
+    if input_json.len() > MAX_JSON { return Err(wasm_bindgen::JsValue::from_str("geodetic control input exceeds 4 MiB")); }
     let req: geoid::ControlCertificationRequest = serde_json::from_str(input_json).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
     let receipt = geoid::certify_control_points(&req).map_err(|e| wasm_bindgen::JsValue::from_str(&e))?;
     serde_json::to_string(&receipt).map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))

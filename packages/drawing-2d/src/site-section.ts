@@ -316,6 +316,9 @@ export function generateSiteContextSection(input: SiteSectionInput): SiteSection
   for (const parcel of input.parcels ?? []) {
     const ring = parcel.ring;
     if (ring.length < 2) continue;
+    // A vertex on the plane is hit by both of its edges. Per parcel, because
+    // parcels without an id may cross at the same station.
+    const crossings: number[] = [];
     for (let i = 0; i < ring.length; i += 1) {
       const p = ring[i]!;
       const q = ring[(i + 1) % ring.length]!;
@@ -324,7 +327,8 @@ export function generateSiteContextSection(input: SiteSectionInput): SiteSection
       if ((wp > 0 && wq > 0) || (wp < 0 && wq < 0) || Math.abs(wp - wq) < 1e-12) continue;
       const t = wp / (wp - wq);
       const u = (p[0] + (q[0] - p[0]) * t - basis.ox) * basis.ux + (p[1] + (q[1] - p[1]) * t - basis.oy) * basis.uy;
-      if (parcelMarkers.some((m) => m.parcelId === parcel.id && Math.abs(m.x - u) < 1e-4)) continue;
+      if (crossings.some((x) => Math.abs(x - u) < 1e-4)) continue;
+      crossings.push(u);
       const groundElevation = sampleElevationAt(gradedGroundProfile, u) ?? sampleElevationAt(existingGroundProfile, u);
       parcelMarkers.push({ x: u, groundElevation, parcelId: parcel.id, label: parcel.label });
       const baseY = groundElevation ?? (Number.isFinite(minGeomY) ? minGeomY : 0);

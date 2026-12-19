@@ -11,6 +11,7 @@ const MAX_FEATURES: usize = 50_000;
 const MAX_GLB_BYTES: usize = 32 * 1024 * 1024;
 
 /// Encode extruded massing meshes into a standards-compliant glTF 2.0 binary (.glb).
+/// Meshes stay Z-up; one parent node turns the scene to glTF's Y-up.
 pub fn encode_massing_glb(meshes: &[MassingMesh], asset_extras: Value) -> Result<Vec<u8>, String> {
     if meshes.is_empty() || meshes.len() > MAX_FEATURES {
         return Err("massing GLB requires 1..50000 meshes".into());
@@ -20,11 +21,16 @@ pub fn encode_massing_glb(meshes: &[MassingMesh], asset_extras: Value) -> Result
     let mut accessors = Vec::<Value>::new();
     let mut gltf_meshes = Vec::<Value>::new();
     let mut nodes = Vec::<Value>::new();
-    let mut scene_nodes = Vec::<usize>::new();
 
     for (idx, mesh) in meshes.iter().enumerate() {
         if mesh.positions.is_empty() || mesh.indices.is_empty() || mesh.positions.len() != mesh.normals.len() {
             return Err("massing mesh has empty or mismatched vertex arrays".into());
+        }
+        let vcount = mesh.positions.len() / 3;
+        if !mesh.positions.len().is_multiple_of(3) || !mesh.indices.len().is_multiple_of(3)
+            || mesh.indices.iter().any(|&i| i as usize >= vcount)
+        {
+            return Err("massing mesh is misaligned or has an index out of range".into());
         }
         let pos_offset = bin.len();
         let mut min = [f32::INFINITY; 3];
@@ -59,7 +65,6 @@ pub fn encode_massing_glb(meshes: &[MassingMesh], asset_extras: Value) -> Result
         buffer_views.push(json!({"buffer":0,"byteOffset":idx_offset,"byteLength":idx_len,"target":34963}));
 
         let acc_base = accessors.len();
-        let vcount = mesh.positions.len() / 3;
         accessors.push(json!({"bufferView":bv_base,"componentType":5126,"count":vcount,"type":"VEC3","min":min,"max":max}));
         accessors.push(json!({"bufferView":bv_base+1,"componentType":5126,"count":vcount,"type":"VEC3"}));
         accessors.push(json!({"bufferView":bv_base+2,"componentType":5125,"count":mesh.indices.len(),"type":"SCALAR"}));
@@ -77,8 +82,15 @@ pub fn encode_massing_glb(meshes: &[MassingMesh], asset_extras: Value) -> Result
                 "min_height_m": mesh.min_height_m,
             }
         }));
-        scene_nodes.push(idx);
     }
+
+    let root = nodes.len();
+    nodes.push(json!({
+        "name": "massing",
+        // Column-major (x, y, z) -> (x, z, -y).
+        "matrix": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1],
+        "children": (0..root).collect::<Vec<_>>(),
+    }));
 
     while !bin.len().is_multiple_of(4) {
         bin.push(0);
@@ -86,7 +98,7 @@ pub fn encode_massing_glb(meshes: &[MassingMesh], asset_extras: Value) -> Result
     let gltf = json!({
         "asset": { "version": "2.0", "generator": "ifc-lite-context", "extras": asset_extras },
         "scene": 0,
-        "scenes": [{ "nodes": scene_nodes }],
+        "scenes": [{ "nodes": [root] }],
         "nodes": nodes,
         "meshes": gltf_meshes,
         "buffers": [{ "byteLength": bin.len() }],

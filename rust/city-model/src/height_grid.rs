@@ -106,12 +106,20 @@ fn triangles(width: usize, height: usize) -> impl Iterator<Item = [usize; 3]> {
         })
     })
 }
-fn oriented(grid: &HeightGrid, triangle: [usize; 3]) -> Result<([usize; 3], V3), CityError> {
-    let (order, normal, _) = upward(
+/// The feature origin: the first sample that any complete triangle uses. None
+/// when there is no such triangle, so nothing is emitted.
+pub(crate) fn feature_origin(grid: &HeightGrid) -> Option<V3> {
+    triangles(grid.width, grid.height)
+        .find(|t| t.iter().all(|&i| grid.valid[i]))
+        .and_then(|t| t.into_iter().min())
+        .map(|i| grid.positions[i])
+}
+fn oriented(grid: &HeightGrid, triangle: [usize; 3]) -> Result<([usize; 3], V3, bool), CityError> {
+    let (order, normal, already_up) = upward(
         triangle.map(|i| grid.positions[i]),
         "height-grid triangle",
     )?;
-    Ok((order.map(|k| triangle[k]), normal))
+    Ok((order.map(|k| triangle[k]), normal, already_up))
 }
 
 fn validate(grid: &HeightGrid, limits: &Limits) -> Result<(usize, usize), CityError> {
@@ -169,11 +177,17 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
     )?;
     let mut mapping = vec![u32::MAX; count];
     let mut triangle_count = 0usize;
+    let mut winding = None;
     for triangle in triangles(grid.width, grid.height) {
         if !triangle.iter().all(|&i| grid.valid[i]) {
             continue;
         }
-        let (triangle, _) = oriented(grid, triangle)?;
+        let (triangle, _, turn) = oriented(grid, triangle)?;
+        // One lattice turns one way. Where it does not, rows or columns run back
+        // over themselves and cells would lie on top of each other.
+        if *winding.get_or_insert(turn) != turn {
+            return Err(invalid("height grid folds back over itself"));
+        }
         triangle_count = add(triangle_count, 1)?;
         check(triangle_count, limits.max_surfaces, "height-grid triangles")?;
         check(
@@ -198,11 +212,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         limits.max_bytes,
         "height-grid aggregate buffer bytes",
     )?;
-    let origin = mapping
-        .iter()
-        .position(|&i| i != u32::MAX)
-        .map(|i| grid.positions[i])
-        .unwrap_or([0.0; 3]);
+    let origin = feature_origin(grid).unwrap_or([0.0; 3]);
     let mut mesh = CityMesh {
         positions: Vec::with_capacity(vertices * 3),
         normals: Vec::with_capacity(vertices * 3),
@@ -228,7 +238,7 @@ pub fn build_height_grid(grid: &HeightGrid, limits: &Limits) -> Result<CityModel
         if !triangle.iter().all(|&i| grid.valid[i]) {
             continue;
         }
-        let (triangle, normal) = oriented(grid, triangle)?;
+        let (triangle, normal, _) = oriented(grid, triangle)?;
         let points = triangle.map(|i| grid.positions[i]);
         localize_upward(points, origin, normal, "height-grid triangle")?;
         for index in triangle.map(|i| mapping[i]) {

@@ -211,3 +211,24 @@ fn p5_evaluator_complexity_charges_aggregate_work() {
     assert_eq!(p.work_units,50);
     assert_eq!(p.omitted_distance_range_m,Some([0.0,100.0]));
 }
+
+/// #14197: 0.3 + (0.9 - 0.3) is larger than 0.9, so the last sample lay past the axis.
+#[test]
+fn endpoint_samples_never_round_past_the_axis() {
+    struct Short;
+    impl CorridorAxis for Short {
+        fn length_m(&self) -> f64 { 0.9 }
+        fn boundaries_m(&self) -> Result<Vec<f64>, String> { Ok(vec![0.0, 0.3, 0.9]) }
+        fn evaluate(&self, distance_m: f64) -> Result<CorridorPoint, String> {
+            if distance_m > 0.9 { return Err("past the end".into()); }
+            Ok(CorridorPoint { distance_m, xy_m: [distance_m, 0.0], station_m: None })
+        }
+    }
+    let (start, end) = std::hint::black_box((0.3, 0.9));
+    assert!(start + (end - start) > end, "the fixture must round up");
+    let mut r = request();
+    r.distance_range_m = [0.0, 0.9];
+    r.partitions.truncate(1);
+    r.partitions[0].distance_range_m = [0.0, 0.9];
+    assert_eq!(plan_corridor(&Short, &r, || false).unwrap().stop, CorridorStop::Complete);
+}

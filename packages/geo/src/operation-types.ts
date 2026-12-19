@@ -83,6 +83,6 @@ export type TransformOperationResult =
   | {
     kind: 'supported';
     operation: TransformOperationMetadata;
-    /** Null for non-finite input, declared-area/grid rejection or invalid projection. Z never changes. */
+    /** Null for non-finite input, declared-area/grid rejection or invalid projection. Z changes only where a vertical grid is applied. */
     transform(coordinate: Coordinate): [number, number] | [number, number, number] | null;
   };

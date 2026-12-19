@@ -18,15 +18,11 @@ fn buffer_limit() -> u64 {
 }
 
 // Test seam (#14048): a test lowers the limit for its own thread, so the
-// over-4-GiB refusal runs end to end on a model of a few bytes.
-#[cfg(test)]
-thread_local! {
-    pub(super) static BUFFER_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u32::MAX as u64) };
-}
-
+// over-4-GiB refusal runs end to end on a model of a few bytes. The cell lives
+// in the tests, which then still build against a chunker without the seam.
 #[cfg(test)]
 fn buffer_limit() -> u64 {
-    BUFFER_LIMIT.with(std::cell::Cell::get)
+    super::tests::BUFFER_LIMIT.with(std::cell::Cell::get)
 }
 
 /// Written binary offsets and bounds returned by [`Chunker::write_mesh_f32`].

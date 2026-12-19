@@ -3398,19 +3398,25 @@ fn far_apart_elements_are_refused_on_the_bounded_path() {
     assert_eq!(glb_nulls(&glb), Vec::<String>::new());
 }
 
+thread_local! {
+    /// The chunker's buffer limit on this thread (its test seam): the glTF
+    /// 32-bit maximum unless a test lowers it with [`BufferLimit`].
+    pub(super) static BUFFER_LIMIT: std::cell::Cell<u64> = const { std::cell::Cell::new(u32::MAX as u64) };
+}
+
 /// Lowers the chunker's buffer limit for this thread, restoring it on drop.
 struct BufferLimit;
 
 impl BufferLimit {
     fn lower_to(bytes: u64) -> Self {
-        chunker::BUFFER_LIMIT.with(|l| l.set(bytes));
+        BUFFER_LIMIT.with(|l| l.set(bytes));
         BufferLimit
     }
 }
 
 impl Drop for BufferLimit {
     fn drop(&mut self) {
-        chunker::BUFFER_LIMIT.with(|l| l.set(u32::MAX as u64));
+        BUFFER_LIMIT.with(|l| l.set(u32::MAX as u64));
     }
 }
 
@@ -3441,15 +3447,35 @@ fn bin_past_the_buffer_limit_is_too_large_not_a_panic() {
     assert!(matches!(streamed, Err(ExportError::TooLarge { .. })), "multi-buffer: {streamed:?}");
 }
 
-/// An embedded image that carries the single buffer past the limit is
-/// recorded the same way, not asserted.
+/// `Chunker::embed_image` asserted the same 4 GiB bound after the flush, so
+/// a textured in-memory GLB whose geometry fits but whose embedded image does
+/// not panicked too (#14048). The limit is set to exactly the geometry runs.
+#[cfg(feature = "gltf-textures")]
 #[test]
-fn embedded_image_past_the_buffer_limit_is_recorded_not_a_panic() {
-    let _limit = BufferLimit::lower_to(16);
-    let mut ch = Chunker::new(12, usize::MAX, None);
-    ch.flush();
-    ch.embed_image(&[0u8; 8]);
-    assert_eq!(ch.refuse_oversize(), Ok(()), "8 bytes fit");
-    ch.embed_image(&[0u8; 9]);
-    assert_eq!(ch.refuse_oversize(), Err(ExportError::TooLarge { bytes: 17 }));
+fn embedded_image_past_the_buffer_limit_is_too_large_not_a_panic() {
+    let fixture = far_apart_fixture("10.", false);
+    let textured = || {
+        let mut result = process_geometry(fixture.as_bytes());
+        let mesh = &mut result.meshes[0];
+        mesh.uvs = Some(vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        mesh.texture = Some(ifc_lite_processing::MeshTextureData {
+            texture_id: 1,
+            rgba: Some(Arc::new(vec![5, 7, 11, 255])),
+            width: 1,
+            height: 1,
+            url: None,
+            repeat_s: true,
+            repeat_t: true,
+        });
+        result
+    };
+    let opts = GltfOptions::default().with_textures(true);
+    let (glb, _) = try_export_glb_from_result(textured(), &opts, &[]).expect("textured export");
+    let (json, _) = parse_glb(&glb);
+    let image_view = json["images"][0]["bufferView"].as_u64().expect("an embedded image") as usize;
+    // The runs are 4-byte aligned, so the first image starts right after them.
+    let runs = json["bufferViews"][image_view]["byteOffset"].as_u64().expect("image offset");
+    let _limit = BufferLimit::lower_to(runs);
+    let err = try_export_glb_from_result(textured(), &opts, &[]).expect_err("the image passes the limit");
+    assert!(matches!(err, ExportError::TooLarge { bytes } if bytes > runs), "{err:?}");
 }

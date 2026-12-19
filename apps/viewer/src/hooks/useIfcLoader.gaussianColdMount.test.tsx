@@ -8,7 +8,7 @@
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, beforeEach, it, type TestContext } from 'node:test';
+import { afterEach, beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -18,6 +18,7 @@ import { useViewerStore } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { gaussianPly, gaussianTestRenderer, installInThreadGaussianWorker, setGaussianBuild } from '@/test/gaussian-loader-harness';
+import { hungRenderer, movableClock } from '@/test/hung-renderer';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { retryWebGPU } from './useWebGPU.js';
@@ -137,29 +138,6 @@ it('ends a cancelled wait without a refusal', async () => {
   assert.deepEqual(run.codes, []);
   assert.deepEqual(run.calls, { settled: 0, begun: 0 });
 });
-
-/** A real renderer whose real `init()` hangs: the browser never answers `requestDevice` (#14242). */
-function hungRenderer() {
-  setGpu({
-    getPreferredCanvasFormat: () => 'bgra8unorm',
-    requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: () => new Promise(() => {}) }),
-  });
-  const { renderer } = gaussianTestRenderer();
-  // The harness stubs readiness because it never runs `init()`; here the renderer's own applies.
-  Reflect.deleteProperty(renderer, 'isReady');
-  Reflect.deleteProperty(renderer, 'whenReady');
-  void renderer.init().catch(() => { /* swallow-ok: teardown may end the hung init */ });
-  assert.equal(renderer.getGaussianReadiness().state, 'initializing');
-  return renderer as Renderer;
-}
-
-/** The real clock, which a test can move forward. */
-function movableClock(t: TestContext) {
-  const real = performance.now.bind(performance);
-  let offset = 0;
-  t.mock.method(performance, 'now', () => real() + offset);
-  return { advance: (ms: number) => { offset += ms; }, real };
-}
 
 it('refuses when a registered renderer never finishes starting', { timeout: 20_000 }, async (t) => {
   const clock = movableClock(t);

@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/scene-entity-removal.ts
++++ b/packages/renderer/src/scene-entity-removal.ts
+@@ -112,7 +112,7 @@
+         // `resolveActiveBucket` may force unnecessary splits on
+         // subsequent inserts.
+         const bytes = meshData.positions.byteLength + meshData.normals.byteLength;
+-        bucket.vertexBytes = Math.max(0, bucket.vertexBytes);
++        bucket.vertexBytes = Math.max(0, bucket.vertexBytes - bytes);
+       }
+       affectedKeys.add(bucket.key);
+       // Entity removal diverges the bucket from the cache entry.

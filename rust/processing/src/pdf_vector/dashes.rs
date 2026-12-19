@@ -100,15 +100,38 @@ fn has_coincident_caps(
                 (b[0] - a[0]).hypot(b[1] - a[1])
             })
             .sum::<f64>();
-        // Twice the envelope inside which expansion snaps a dash boundary onto
-        // the closing vertex: its scale includes the cycle, and the sequential
-        // subtraction there rounds differently from this sum.
-        let error = 64.
-            * f64::EPSILON
-            * perimeter.abs().max(first_on_left.abs()).max(cycle.abs())
-            * points.len() as f64;
-        let on_seam = (perimeter - first_on_left).abs() <= error;
-        perimeter.is_finite() && (on_seam || (!joined && perimeter <= first_on_left))
+        if !perimeter.is_finite() {
+            return false;
+        }
+        let scale = perimeter.abs().max(first_on_left.abs());
+        let n = points.len() as f64;
+        // PDF 1.x keeps its long-standing verdict: a first on interval that
+        // covers or reaches the perimeter has coincident capped ends.
+        if !joined
+            && (perimeter <= first_on_left
+                || (perimeter - first_on_left).abs() <= 32. * f64::EPSILON * scale * n)
+        {
+            return true;
+        }
+        // Expansion snaps a dash boundary onto the closing vertex inside an
+        // envelope that also scales with the cycle. Twice that envelope is
+        // only a prefilter: inside it, the expansion itself decides. A dash
+        // that runs past the seam joins (PDF 2.0) into one closed outline,
+        // one that ends on the seam leaves a single open run whose ends meet.
+        let band = 64. * f64::EPSILON * scale.max(cycle.abs()) * n;
+        if (perimeter - first_on_left).abs() > band {
+            return false;
+        }
+        let mut scratch = 4_000_000;
+        match subpath(points, true, joined, &effective, phase, &mut scratch) {
+            Ok(runs) => matches!(
+                runs.as_slice(),
+                [run] if !run.closed && run.points.first() == run.points.last()
+            ),
+            // Expansion cannot resolve this seam; report it rather than
+            // leave the refusal to the planner.
+            Err(_) => true,
+        }
     };
     let mut points = Vec::new();
     let mut cursor = 0;

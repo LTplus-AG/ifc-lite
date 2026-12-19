@@ -144,6 +144,21 @@ fn issue_14048_seam_check_covers_the_expansion_snap_envelope_of_a_long_cycle() {
     }
 }
 
+#[test]
+fn issue_14048_pdf_2_dash_just_past_the_seam_stays_exact_and_plans() {
+    // The outer side of the seam band. These dashes run past the seam by more
+    // than expansion's snap envelope but less than twice it, so expansion
+    // joins them into one valid closed outline. A tolerance-only check called
+    // them `dashTopology` and lost pages that plan (review of #14202).
+    for lengths in [vec![16.00000000000091, 4.], vec![16.000000029802322, 1e6]] {
+        let past = page(Some("2.0"), dashed_square(lengths.clone()));
+        let prepared = prepare_pdf_vector_page(&past).unwrap();
+        assert!(prepared.fidelity.exact, "{lengths:?}: {:?}", prepared.fidelity.summary);
+        let plan = plan_pdf_fill_annotation(IFC.as_bytes(), &request(past)).unwrap();
+        assert_eq!(plan.regions.len(), 1, "{lengths:?}");
+    }
+}
+
 /// A regular `sides`-gon fill centred on the page.
 fn polygon(sides: usize) -> Vec<f64> {
     let mut commands = Vec::with_capacity(sides * 3 + 1);

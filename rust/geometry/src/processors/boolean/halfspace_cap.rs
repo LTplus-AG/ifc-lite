@@ -10,7 +10,7 @@ use crate::mesh_check::EdgeLedger;
 use crate::{Mesh, Point3, Vector3};
 
 // Test-only seam for the `filled == attempted` accounting
-// (`cap_half_space_clip`, below): forces `triangulate_polygon_with_holes_refined`
+// (`cap_half_space_clip`, below): forces `triangulate_polygon_with_holes_refined_bounded`
 // to fail for one specific OUTER ring index, so a "partial cap" (some outer
 // regions triangulate, one CDT-fails) is reproducible without needing to
 // construct real degenerate geometry that trips earcutr/CDT internals — the
@@ -88,11 +88,13 @@ pub(crate) fn cap_half_space_clip(
         None => return false,
     };
 
+    // A non-finite vertex has no place on the weld grid (a NaN coordinate
+    // quantises to cell 0) and no section through it is closed.
+    if mesh.positions.iter().any(|c| !c.is_finite()) {
+        return false;
+    }
     // Diagonal-relative tolerance for "lies on the cut plane".
-    let (mn, mx) = mesh.bounds();
-    let diag =
-        ((mx.x - mn.x).powi(2) + (mx.y - mn.y).powi(2) + (mx.z - mn.z).powi(2)).sqrt() as f64;
-    let on_plane_eps = (diag * 1.0e-5).max(1.0e-6);
+    let on_plane_eps = (bounds_diagonal(mesh) * 1.0e-5).max(1.0e-6);
 
     // Weld coincident vertices on a spatial grid tied to the on-plane tolerance,
     // NOT exact f32 bits. Exact-bit welding is too strict for the layer path: the
@@ -120,6 +122,22 @@ pub(crate) fn cap_half_space_clip(
         snap_to_section(mesh, plane_point, n, (&pos, &on_plane, &welded));
     }
     capped
+}
+
+/// The bounding-box diagonal of `mesh`, whose positions are all finite.
+///
+/// It is taken in f32 as it always was, so every existing weld grid stays bit
+/// for bit, unless that overflows: a span past ~1.8e19 squares to infinity in
+/// f32, and an infinite tolerance quantised every vertex into one weld cell.
+/// Then it is taken in f64, where no finite f32 span overflows.
+fn bounds_diagonal(mesh: &Mesh) -> f64 {
+    let (mn, mx) = mesh.bounds();
+    let narrow = ((mx.x - mn.x).powi(2) + (mx.y - mn.y).powi(2) + (mx.z - mn.z).powi(2)).sqrt();
+    if narrow.is_finite() {
+        return f64::from(narrow);
+    }
+    let span = |lo: f32, hi: f32| f64::from(hi) - f64::from(lo);
+    (span(mn.x, mx.x).powi(2) + span(mn.y, mx.y).powi(2) + span(mn.z, mx.z).powi(2)).sqrt()
 }
 
 struct Boundary {

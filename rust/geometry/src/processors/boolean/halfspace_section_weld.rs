@@ -27,7 +27,9 @@ fn point(c: &[f32; 3]) -> Point3<f64> {
 /// plane, per mesh vertex id). The first vertex in a cell stands for it,
 /// unless it is off the plane ([`lies_on_plane`]) and a later one in the cell
 /// is on it: then that one does, so neither the cap nor the welded section
-/// is built at a corner that only lies near the plane.
+/// is built at a corner that only lies near the plane. Likewise a vertex
+/// within `weld_eps` of the plane takes over a cell whose first vertex is
+/// not, so the cell's on-plane verdict does not depend on vertex order.
 pub(super) fn weld_section(
     mesh: &Mesh,
     plane_point: Point3<f64>,
@@ -51,14 +53,24 @@ pub(super) fn weld_section(
                 if let (Some(exact), Some(on), Some(at)) = cell {
                     if !*exact && lies_on_plane(p, plane_point, n) {
                         (*exact, *on, *at) = (true, true, p);
+                    } else if !*exact && !*on && (p - plane_point).dot(&n).abs() <= weld_eps {
+                        // Whether a cell is on the plane must not hang on
+                        // which of its vertices came first: a near one
+                        // after a far one stands for the cell, as the
+                        // near one would have had it come first.
+                        (*on, *at) = (true, p);
                     }
                 }
                 id
             }
             None => {
                 let id = pos.len() as u32;
-                on_plane.push((p - plane_point).dot(&n).abs() <= weld_eps);
-                exact.push(lies_on_plane(p, plane_point, n));
+                // A vertex on the plane to f32 rounding admits its cell
+                // whether it comes first or later: that rounding can exceed
+                // `weld_eps`, and a later one already sets the cell on it.
+                let on = lies_on_plane(p, plane_point, n);
+                on_plane.push(on || (p - plane_point).dot(&n).abs() <= weld_eps);
+                exact.push(on);
                 pos.push(p);
                 weld.insert(key, id);
                 id

@@ -5,6 +5,7 @@
 //! Source admission for planar boundaries and cylindrical patches.
 
 use super::analytic_plan::{CylinderPlan, PlanarPlan};
+use super::bounds::noting_refusal;
 use super::edge_loop::extract_edge_loop_points_for_bounds;
 use super::plan::FaceGeometry;
 use crate::math::tol;
@@ -74,17 +75,22 @@ pub(super) fn lower_cylindrical(
     quality: TessellationQuality,
     rtc: (f64, f64, f64),
 ) -> Result<Option<CylinderPlan>> {
-    // Get the radius from IfcCylindricalSurface (attribute 1)
-    let radius = surface
+    // Radius (attribute 1) is an IfcPositiveLengthMeasure. A zero one divides
+    // the height-segment count by zero and a negative one mirrors the patch
+    // to the far side of the axis from its bounds, so either refuses the
+    // face, counted (D3) like every other refusal here: the brep skips a
+    // refused face, and uncounted it vanished without a trace.
+    let radius = noting_refusal(face, surface
         .attr(slot::IfcCylindricalSurface::RADIUS)
         .and_then(|v| v.as_float())
-        .ok_or_else(|| Error::geometry("CylindricalSurface missing Radius".to_string()))?;
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .ok_or_else(|| Error::geometry("CylindricalSurface Radius is missing or not a positive length".to_string())))?;
 
     // Get position/axis from IfcCylindricalSurface (attribute 0)
     let position_attr = surface.attr(slot::IfcCylindricalSurface::POSITION);
     let axis_transform = if let Some(attr) = position_attr {
         if let Some(pos_id) = attr.as_entity_ref() {
-            Axis2Placement::read_id(pos_id, decoder)?.matrix()
+            noting_refusal(face, Axis2Placement::read_id(pos_id, decoder).map_err(Into::into))?.matrix()
         } else {
             Matrix4::identity()
         }

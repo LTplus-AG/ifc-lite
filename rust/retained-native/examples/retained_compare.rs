@@ -34,6 +34,9 @@ mod bounded_tests;
 #[cfg(test)]
 #[path = "compare/checks/face_sets_tests.rs"]
 mod face_sets_tests;
+#[cfg(test)]
+#[path = "compare/harness_tests.rs"]
+mod harness_tests;
 use ifc_lite_core::SourceBundle;
 use ifc_lite_processing::element::retained_runtime::{canonical_element_jobs, canonical_type_maps};
 use ifc_lite_processing::element::retained_runtime::RetainedProductRefusal;
@@ -71,13 +74,14 @@ fn main() -> Result<(), Error> {
         compare(path, &mut driver, &tolerances, &mut report, &mut hand)?;
         write_report(&options, &mut report, false)?;
     }
-    if let Err(error) = hand.finish() { report.violations.push(error); }
+    let finished = if options.committed { hand.finish_committed() } else { hand.finish() };
+    if let Err(error) = finished { report.violations.push(error); }
     report.rows.sort();
     report.coverage.sort();
     if options.bless && (!report.violations.is_empty() || !report.universe_mismatch.is_empty() || !report.skipped.is_empty()) {
         return Err("refusing to bless a run with violations, universe mismatch or missing fixtures".into());
     }
-    registry::coverage(&report.coverage, options.bless, options.gate, &mut report.violations)?;
+    registry::coverage(std::path::Path::new("."), &report.coverage, options.bless, options.gate, &mut report.violations)?;
     write_report(&options, &mut report, true)?;
     if options.gate
         && (!report.violations.is_empty()
@@ -167,7 +171,7 @@ fn compare(
         ifc_lite_retained_native::oracle::type_maps::expected_with(model_source.decoder(), &sources, maps).map(|value| (id, value))
     }).collect::<Result<_, _>>()?;
     let retraced = source::retraced(path, &sources, &mut source.decoder(), tolerances)?;
-    let (mut opening_expectations, opening_gaps) = openings::expectations_and_gaps(&bytes, &sources)?;
+    let (mut opening_expectations, opening_gaps) = openings::expectations_and_gaps(&model_source, &sources)?;
     report.opening_gaps = opening_gaps;
     let retraced_opening = source::retraced_opening(path, &sources, &mut source.decoder(), tolerances)?;
     let has_retraced_opening = retraced_opening.is_some();

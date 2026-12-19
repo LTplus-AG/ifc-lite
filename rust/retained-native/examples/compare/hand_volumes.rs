@@ -48,11 +48,22 @@ impl HandVolumes {
         }
         Ok(Self { remaining, visited: BTreeSet::new() })
     }
+    /// The registered fixture a model path names: a manifest can spell it absolutely
+    /// or with `./`, and a row must not silently miss its product either way.
+    fn key(&self, path: &str) -> String {
+        let path = path.replace('\\', "/");
+        let mut path = path.as_str();
+        while let Some(rest) = path.strip_prefix("./") { path = rest; }
+        self.remaining.keys().map(|(fixture, _)| fixture).chain(&self.visited)
+            .find(|fixture| path == fixture.as_str() || path.ends_with(&format!("/{fixture}")))
+            .cloned().unwrap_or_else(|| path.to_owned())
+    }
     /// Marks a fixture as compared, so its unused rows are stale at `finish`.
-    pub fn visit(&mut self, path: &str) { self.visited.insert(path.to_owned()); }
+    pub fn visit(&mut self, path: &str) { let key = self.key(path); self.visited.insert(key); }
     pub fn take(&mut self, path: &str, id: u32) -> Option<f64> {
-        self.visit(path);
-        self.remaining.remove(&(path.to_owned(), id))
+        let key = self.key(path);
+        self.visited.insert(key.clone());
+        self.remaining.remove(&(key, id))
     }
     /// Rows of fixtures outside this run's universe (a `--manifest` corpus run)
     /// are not stale; rows of a compared fixture that no product consumed are.
@@ -60,5 +71,12 @@ impl HandVolumes {
         let stale = self.remaining.keys().filter(|(path, _)| self.visited.contains(path)).collect::<Vec<_>>();
         if stale.is_empty() { Ok(()) }
         else { Err(format!("stale/unseen hand-volume rows: {stale:?}")) }
+    }
+    /// `finish` for the committed universe, which must compare every registered
+    /// fixture: a row whose fixture left the universe is unconsumed, not out of scope.
+    pub fn finish_committed(&self) -> Result<(), String> {
+        let unconsumed = self.remaining.keys().collect::<Vec<_>>();
+        if unconsumed.is_empty() { Ok(()) }
+        else { Err(format!("stale/unseen hand-volume rows in the committed universe: {unconsumed:?}")) }
     }
 }

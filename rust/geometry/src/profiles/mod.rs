@@ -332,14 +332,15 @@ impl ProfileProcessor {
         Ok(result)
     }
 
-    /// Process any supported curve type into 2D points
+    /// Process an area profile's curve into 2D points; it may hold B-spline
+    /// segments (#14115).
     #[inline]
     fn process_curve(
         &self,
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point2<f64>>> {
-        self.process_curve_with_depth(curve, decoder, 0)
+        self.process_curve_with_depth(curve, decoder, 0, true)
     }
 
     /// Get 3D points from a curve (for swept disk solid, etc.) at the given
@@ -351,8 +352,7 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<Vec<Point3<f64>>> {
-        self.active_quality.set(quality);
-        self.curve_budget.set(MAX_CURVE_NODES);
+        self.set_tessellation_quality(quality);
         self.get_curve_points_with_depth(curve, decoder, 0)
     }
 }

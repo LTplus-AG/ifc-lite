@@ -93,7 +93,7 @@ impl BooleanMachine {
         // UNION (a real CSG union, overlap removed) and INTERSECTION (the
         // overlap volume) on the pure-Rust exact kernel: mesh the operand.
         let depth = steps.depth;
-        self.frames.push(Frame::AfterStep { steps, operator, host });
+        self.frames.push(Frame::AfterStep { steps, operator, host, mark: recorder.failure_mark() });
         self.frames.push(Frame::Operand { entity: second, operator, depth });
         Ok(())
     }

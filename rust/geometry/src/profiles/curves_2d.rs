@@ -5,7 +5,7 @@
 mod indexed;
 
 use super::{ProfileProcessor, TrimSelect};
-use crate::{Error, Point2, Result};
+use crate::{Error, Point2, Result, TessellationQuality};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::PI;
 
@@ -56,6 +56,25 @@ impl ProfileProcessor {
             (_, Some(p), None) => Some(TrimSelect::Cartesian(p)),
             _ => None,
         })
+    }
+
+    /// An untrimmed `IfcBSplineCurveWithKnots` /
+    /// `IfcRationalBSplineCurveWithKnots` segment of an area profile, such as
+    /// an arc authored as a NURBS inside an `IfcCompositeCurve` (#14115).
+    /// Like every profile arc it gets no finer above `Medium` (#976).
+    pub(super) fn process_bspline_curve(
+        &self,
+        curve: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+    ) -> Result<Vec<Point2<f64>>> {
+        let quality = match self.quality() {
+            TessellationQuality::High | TessellationQuality::Highest => TessellationQuality::Medium,
+            coarser => coarser,
+        };
+        Ok(crate::processors::sample_bspline_profile_curve(curve, decoder, quality)?
+            .into_iter()
+            .map(|p| Point2::new(p.x, p.y))
+            .collect())
     }
 
     /// Process trimmed conic (circle or ellipse arc)

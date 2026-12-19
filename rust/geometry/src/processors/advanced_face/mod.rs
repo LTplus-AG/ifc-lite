@@ -64,6 +64,25 @@ pub(crate) fn swept_surface_probe(
     Some((point.x, point.y, point.z))
 }
 
+/// A whole `IfcBSplineCurveWithKnots` / `IfcRationalBSplineCurveWithKnots`
+/// sampled for an area profile's curve, both ends included (#14115): the
+/// sampler the surface-of-revolution profile and composite edges use. A
+/// profile missing a segment encloses a different area, so a curve the
+/// sampler degrades (a capped degree or point count, reported through
+/// `take_curve_capped`, too few points, unusable knots) or whose data does
+/// not resolve refuses the profile rather than leaving a chord.
+pub(crate) fn sample_bspline_profile_curve(
+    curve: &ifc_lite_core::DecodedEntity,
+    decoder: &mut ifc_lite_core::EntityDecoder,
+    quality: crate::TessellationQuality,
+) -> crate::Result<Vec<crate::Point3<f64>>> {
+    match curves::sample_bspline_curve_polyline(curve, decoder, quality) {
+        Ok(points) if points.len() >= 2 => Ok(points),
+        Ok(_) => Err(crate::Error::geometry(format!("B-spline curve #{} could not be sampled", curve.id))),
+        Err(curves::Refused) => Err(crate::Error::geometry(format!("B-spline curve #{} does not resolve", curve.id))),
+    }
+}
+
 /// Restore reports captured by an owner between synchronous slices without
 /// discarding reports already pending for the caller on this thread.
 pub(crate) fn restore_reports(curve_capped: bool, face_types: &[ifc_lite_core::IfcType]) {

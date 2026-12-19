@@ -139,7 +139,8 @@ test('#14086 only the latest main refresh may version packages and it cannot pub
   assert.equal(action.with['github-token'], pat);
   assert.equal(quota.env.GH_TOKEN, pat);
   assert.equal(steps[0].with.ref, 'main');
-  assert.equal(steps[0].with.token, pat);
+  assert.equal(steps[0].with.token, undefined);
+  assert.equal(steps[0].with['persist-credentials'], false);
   assert.equal(action.with['publish-script'],
     `node -e "console.error('version-packages.yml must never publish'); process.exit(1)"`);
   const format = steps.find(s => s.name === 'Identify private version bumps in the release PR');

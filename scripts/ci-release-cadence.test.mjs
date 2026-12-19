@@ -12,7 +12,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,7 @@ import {
   redChecks,
   run,
 } from './ci-release-cadence.mjs';
+import { RECOVERY_TRAIN, recoveryFence } from './lib/release-recovery-fence.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
@@ -119,7 +120,16 @@ function fakeApi(routes) {
 }
 
 const prJson = (pr) => JSON.stringify(pr);
-const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on' };
+/** No recovery fence: TMP holds no train file. */
+const ENV = { REPO: 'o/r', CI_RELEASE_LANE: 'on', CI_RELEASE_CADENCE: 'on', RELEASE_RECOVERY_FENCE_DIR: TMP };
+
+/** A checkout whose train file holds `text`. */
+function fencedDir(name, text = JSON.stringify({ root: '17.1.0' })) {
+  const dir = join(TMP, name);
+  mkdirSync(join(dir, dirname(RECOVERY_TRAIN)), { recursive: true });
+  writeFileSync(join(dir, RECOVERY_TRAIN), text);
+  return dir;
+}
 
 /** 2026-12-02 09:15 UTC: inside the window that opened at 09:00. */
 const AT_0915 = new Date('2026-12-02T09:15:00Z');
@@ -340,12 +350,59 @@ test('WIRING: release-pr-cadence.yml runs every 15 minutes and by hand, and call
   assert.equal(wf.jobs['report-scheduled-failure'].if, "always() && github.event_name == 'schedule' && (needs.cadence.result == 'failure' || needs.cadence.result == 'cancelled')");
 });
 
-test('WIRING: version-packages.yml labels on regeneration only with the cadence off', () => {
+test('WIRING: version-packages.yml labels on regeneration only with the cadence off and no recovery fence', () => {
   const steps = workflow('version-packages.yml').jobs.refresh.steps;
-  const label = steps.find((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
-  assert.ok(label);
-  assert.deepEqual([...label.run.matchAll(/--add-label (\S+)/g)].map(match => match[1]), [QUEUE_LABEL]);
-  assert.equal(label.if, "steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
+  const label = steps.findIndex((s) => s.name === 'Queue the release PR (CI_RELEASE_LANE=on)');
+  const fence = steps.findIndex((s) => s.id === 'fence');
+  assert.ok(fence >= 0 && fence < label, 'the fence is read before the label step');
+  assert.equal(steps[fence].run, 'node scripts/lib/release-recovery-fence.mjs');
+  assert.deepEqual([...steps[label].run.matchAll(/--add-label (\S+)/g)].map(match => match[1]), [QUEUE_LABEL]);
+  assert.equal(steps[label].if, "steps.changesets.outputs.pr-number != '' && steps.fence.outputs.fenced == 'false' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'");
+});
+
+test('WIRING: version-packages.yml persists no credential and hands RELEASE_PAT only to the quota check and changesets/action', () => {
+  const steps = workflow('version-packages.yml').jobs.refresh.steps;
+  const checkout = steps.find((s) => String(s.uses).startsWith('actions/checkout@'));
+  assert.equal(checkout.with['persist-credentials'], false);
+  assert.equal(checkout.with.token, undefined, 'checkout uses the default token');
+  const pat = expr('secrets.RELEASE_PAT');
+  const holders = steps.filter((s) => JSON.stringify(s).includes(pat)).map((s) => s.name);
+  assert.deepEqual(holders, ['Check the release credential\'s API quota', 'Create or refresh the version PR']);
+  const changesets = steps.find((s) => s.name === 'Create or refresh the version PR');
+  assert.equal(changesets.with['github-token'], pat, 'changesets/action authenticates its push with github-token');
+  assert.ok(steps.indexOf(changesets) > steps.findIndex((s) => s.name === 'Install Dependencies'));
+});
+
+test('WIRING: release-pr-cadence.yml checks out the recovery train it reads', () => {
+  const checkout = workflow('release-pr-cadence.yml').jobs.cadence.steps.find((s) => String(s.uses).startsWith('actions/checkout@'));
+  const cone = checkout.with['sparse-checkout'].split('\n').map((l) => l.trim()).filter(Boolean);
+  assert.ok(cone.some((dir) => RECOVERY_TRAIN.startsWith(`${dir}/`)), cone.join(','));
+});
+
+test('FENCE (#13830): no train file is no fence; a train file fences, unreadable or not', () => {
+  assert.equal(recoveryFence(TMP), null);
+  assert.match(recoveryFence(fencedDir('fence-root')), /recovery fence holds main at 17\.1\.0/);
+  assert.match(recoveryFence(fencedDir('fence-garbled', '{')), /recovery fence holds main at an unreadable root/);
+});
+
+test('FENCE (#13830): a fence skips decisions that would otherwise queue or keep a label', () => {
+  const fence = recoveryFence(fencedDir('fence-decide'));
+  for (const pr of [PR, { ...PR, labels: [QUEUE_LABEL] }]) {
+    const d = decideScheduled({ ...ON, fence, pr, ...green });
+    assert.equal(d.action, 'skip');
+    assert.equal(d.warn, false);
+    assert.match(d.reason, /recovery fence/);
+  }
+});
+
+test('CLI FENCE (#13830): scheduled and manual runs skip with no API call while the fence holds', () => {
+  const dir = fencedDir('fence-cli');
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const { api, calls } = fakeApi(scheduledRoutes());
+    const { line } = run(['--scheduled'], { ...ENV, RELEASE_RECOVERY_FENCE_DIR: dir, GITHUB_EVENT_NAME: event }, api, AT_0915);
+    assert.match(line, /skipped: the #13830 recovery fence holds main at 17\.1\.0/);
+    assert.equal(calls.length, 0, event);
+  }
 });
 
 test('WIRING (#12205): no regeneration path runs the cadence script, so none takes queue off', () => {

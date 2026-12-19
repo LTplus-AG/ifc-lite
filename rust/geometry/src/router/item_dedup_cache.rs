@@ -33,8 +33,8 @@ pub(super) use mapped::MappedKey;
 /// untouched) and never gates mesh computation; it only lets two racing
 /// routers that both MISS the mesh cache agree on which ONE of them keeps the
 /// CSG diagnostic it independently recorded for that miss, so one logical
-/// operation is not counted twice. A non-empty result's operation is its
-/// content; an empty one's is its item (#14149).
+/// operation is not counted twice. An empty result from an untripped element
+/// is claimed per item; every other result by content (#14149).
 pub type ItemDedupCache = Arc<ItemDedupCacheState>;
 
 /// Backing state behind [`ItemDedupCache`]. Opaque outside this crate: every
@@ -63,16 +63,16 @@ impl ItemDedupCacheState {
     /// racing router already owns this logical operation's diagnostic). Never
     /// unclaims, so this is a per-pass latch, not a ref count.
     ///
-    /// `owner` is `None` for a non-empty result and the item's express id for
-    /// an empty one (#14149). A non-empty result is one operation per
-    /// content: later identical items hit the cache and record nothing, so
-    /// racing misses of them must collapse to one record too, whatever the
-    /// thread count. (A result left uncached because this element's CSG
-    /// budget tripped is still claimed by content: the trip is per-element
-    /// state, and racers with one content must agree on the claim.) An empty
-    /// result is never cached, so every identical item misses and records; a
-    /// content-only claim retracted all but the first, and two walls that
-    /// each dropped a boolean reported one.
+    /// `owner` is the item's express id for a result that is empty in an
+    /// element whose CSG budget has not tripped, and `None` otherwise
+    /// (#14149). Such an empty result is never cached, so every identical
+    /// item misses and records; a content-only claim retracted all but the
+    /// first, and two walls that each dropped a boolean reported one. Any
+    /// other result keeps the content claim it had before: identical items
+    /// hit the cache or lose the race, so one record survives whatever the
+    /// thread count. A tripped result keeps it too, because the trip is
+    /// per-element state that can change whether the result is empty, and
+    /// racers with one content must agree on the claim.
     pub(super) fn claim_diagnostic(&self, key: u128, owner: Option<u32>) -> bool {
         self.diagnostic_claimed
             .lock()

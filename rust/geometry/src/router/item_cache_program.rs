@@ -162,13 +162,20 @@ impl GeometryRouter {
         // copy of the same logical operation's record.
         //
         // The claim follows what later occurrences of the content see
-        // (#14149), so it may depend only on the content, never on this
-        // element's budget state. A non-empty result is claimed by content
-        // alone: identical items hit the cache (or, when this element's budget
-        // tripped, miss and lose the claim), so one record survives whatever
-        // the thread count or element order. An empty result is never cached:
-        // every identical item misses and records, sequential or raced, so it
-        // is claimed per item, and only re-runs of the SAME item collapse.
+        // (#14149). An item claims for itself only when its result is EMPTY
+        // in an UNTRIPPED element: such a result is never cached, so every
+        // identical item misses and records, sequential or raced, and only
+        // re-runs of the SAME item collapse. Every other result is claimed by
+        // content alone, as before #14149: a non-empty untripped result is
+        // cached, so identical items hit it (or race it) and one record
+        // survives. A result produced under a tripped element budget, empty
+        // or not, also stays on the content claim: the trip is per-element
+        // state (a tripped INTERSECTION comes back empty where the untripped
+        // one does not), and a per-item claim there would make the total
+        // depend on which element tripped first. What the trip itself still
+        // varies (whether the cache is filled, and so whether a later twin
+        // hits or misses) is unchanged from before #14149: with a tiny
+        // element budget the total can still depend on element order.
         //
         // Fixes ONLY the double-count half of #4083: two racing MISSES each
         // computing (and each initially recording) the same tear now collapse
@@ -177,7 +184,7 @@ impl GeometryRouter {
         // regardless of what the warm MISS recorded.
         if let Some(before) = failure_mark {
             if let Some(processor) = self.processor_for(&item.ifc_type) {
-                let owner = mesh.positions.is_empty().then_some(item.id);
+                let owner = (mesh.positions.is_empty() && !crate::kernel::budget::tripped()).then_some(item.id);
                 if processor.bool_failure_count() > before && !cache.claim_diagnostic(key, owner) {
                     processor.truncate_bool_failures_to(before);
                 }

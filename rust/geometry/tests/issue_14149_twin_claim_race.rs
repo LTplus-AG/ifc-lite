@@ -7,18 +7,20 @@
 //! order, or which element's CSG budget happened to trip.
 //!
 //! `publish_item_cache` claims each new diagnostic in the shared cache's
-//! `diagnostic_claimed` set, by content alone for a non-empty result and per
-//! item for an empty one:
+//! `diagnostic_claimed` set, per item for a result that is empty in an
+//! untripped element, and by content alone otherwise:
 //!
 //!  * A NON-EMPTY failing result (a torn union) is cached. Run in sequence,
 //!    the second twin HITS and records nothing: total 1. Raced, both miss;
 //!    claimed per item they would keep 2 (N at N threads), so the race must
 //!    collapse to the content claim and also total 1.
 //!  * The same holds when one twin's element has spent its CSG budget: its
-//!    result is not cached, but the trip is that element's state, not the
+//!    result is not cached, and may even come back EMPTY (a tripped
+//!    intersection), but the trip is that element's state, not the
 //!    content's, so its claim stays the content claim. Claimed per item, the
 //!    total became 1 or 2 by element order.
-//!  * An EMPTY failing result (an unsupported first operand) is never cached.
+//!  * An EMPTY failing result in an untripped element (an unsupported first
+//!    operand) is never cached.
 //!    Each twin misses and records, in sequence or raced: total 2. Claimed by
 //!    content alone, the second twin's record was retracted. Re-runs of the
 //!    SAME item still collapse to one.
@@ -119,6 +121,22 @@ const UNSUPPORTED_CUTTER: &str = r#"#14=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.0,0.
 #270=IFCBOOLEANRESULT(.DIFFERENCE.,#19,#17);
 "#;
 
+/// An INTERSECTION of the unsupported-cutter difference (#180) with a box:
+/// a non-empty result normally, but EMPTY once the element's CSG budget has
+/// tripped (a tripped intersection bails to nothing). Emptiness alone thus
+/// varies with the budget, so it cannot decide the claim on its own.
+const NESTED_INTERSECTION: &str = r#"#14=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.0,0.3);
+#15=IFCDIRECTION((0.,0.,1.));
+#16=IFCCOMPOSITECURVE((),$);
+#17=IFCSECTIONEDSPINE(#16,(#14),(#5));
+#19=IFCEXTRUDEDAREASOLID(#14,#5,#15,3.0);
+#180=IFCBOOLEANRESULT(.DIFFERENCE.,#19,#17);
+#181=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.0,1.0);
+#182=IFCEXTRUDEDAREASOLID(#181,#5,#15,1.0);
+#170=IFCBOOLEANRESULT(.INTERSECTION.,#180,#182);
+#270=IFCBOOLEANRESULT(.INTERSECTION.,#180,#182);
+"#;
+
 fn model(items: &str) -> String {
     format!("{HEADER}{items}{FOOTER}")
 }
@@ -142,6 +160,12 @@ const fn tripped(wall: u32) -> Job {
 /// The failures one router kept for its wall, by `counted`'s reasons.
 fn process_wall(content: &str, job: Job, cache: &ItemDedupCache, barrier: Option<&Barrier>,
                 counted: fn(&BoolFailureReason) -> bool) -> usize {
+    process_wall_mesh(content, job, cache, barrier, counted).0
+}
+
+/// [`process_wall`], also returning whether the wall's mesh came out empty.
+fn process_wall_mesh(content: &str, job: Job, cache: &ItemDedupCache, barrier: Option<&Barrier>,
+                     counted: fn(&BoolFailureReason) -> bool) -> (usize, bool) {
     let index = ifc_lite_core::build_entity_index(content.as_bytes());
     let mut decoder = EntityDecoder::with_index(content.as_bytes(), index);
     let mut router = GeometryRouter::with_units(content.as_bytes(), &mut decoder);
@@ -161,8 +185,8 @@ fn process_wall(content: &str, job: Job, cache: &ItemDedupCache, barrier: Option
     if let Some(barrier) = barrier {
         barrier.wait();
     }
-    let _ = router.process_element(&entity, &mut decoder);
-    router.take_csg_failures().values().flatten().filter(|f| counted(&f.reason)).count()
+    let empty = router.process_element(&entity, &mut decoder).map_or(true, |mesh| mesh.positions.is_empty());
+    (router.take_csg_failures().values().flatten().filter(|f| counted(&f.reason)).count(), empty)
 }
 
 fn is_tear(reason: &BoolFailureReason) -> bool {
@@ -257,6 +281,23 @@ fn a_tripped_twin_does_not_change_the_count() {
     assert_eq!(tripped_first, 1, "the second twin misses and loses the content claim");
     assert_eq!(tripped_last, tripped_first, "element order must not change the count");
     assert_races_match(content, [tripped(10), job(20)], ALL, tripped_first, "raced mixed twins");
+}
+
+/// The twin's result is non-empty untripped and EMPTY tripped. Tripped-first,
+/// tripped-last and raced must agree (base and the fix give 1); claimed per
+/// item whenever empty, the tripped twin kept a record of its own: 2 when it
+/// ran first or raced, 1 when it ran last.
+#[test]
+fn a_twin_emptied_by_its_tripped_budget_does_not_change_the_count() {
+    let content = &model(NESTED_INTERSECTION);
+    let fresh = GeometryRouter::new_dedup_cache;
+    assert!(!process_wall_mesh(content, job(10), &fresh(), None, any_failure).1, "precondition: untripped, non-empty");
+    assert!(process_wall_mesh(content, tripped(10), &fresh(), None, any_failure).1, "precondition: tripped, empty");
+    let tripped_first = sequential_total(content, [tripped(10), job(20)], ALL);
+    let tripped_last = sequential_total(content, [job(20), tripped(10)], ALL);
+    assert_eq!(tripped_first, 1, "the untripped twin misses and loses the content claim");
+    assert_eq!(tripped_last, tripped_first, "element order must not change the count");
+    assert_races_match(content, [tripped(10), job(20)], ALL, tripped_first, "raced emptied twins");
 }
 
 #[test]

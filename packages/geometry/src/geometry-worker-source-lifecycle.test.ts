@@ -174,11 +174,14 @@ it('#14144: a refused SAB view is reinstalled from a private copy before the ret
   expect(posted.map(({ type }) => type)).not.toContain('error');
 });
 
-it('#14144: an API rebuilt during the copy retry is given the copy, not the refused SAB view', async () => {
-  // Batch 1 traps: the worker drops its API and splits. Rebuilding the API for
-  // the first half then fails with an ordinary error, which takes the SAB copy
-  // fallback while no API exists, so the retry's fresh API installs whatever
-  // the pre-pass holds. It must hold the private copy.
+it('#14144 (fault injection): an API rebuilt during the copy retry is given the copy, not the refused SAB view', async () => {
+  // The SAB fallback hands the copy to prepass.invalidate(). While the API
+  // survives, that is redundant: the retry's install(api, localBytes) passes
+  // the copy itself. It matters only if the retry must rebuild the API, which
+  // installs prepass.bytes. Today nothing reaches that: wasm init is cached,
+  // IfcAPI::new() is infallible, and traps skip the fallback. So an ordinary
+  // construction failure after a trap split is injected here, to guard the
+  // invariant against a future fallible ensureInit().
   wasm.batches.mockImplementationOnce(() => {
     throw Object.assign(new Error('unreachable'), { name: 'RuntimeError' });
   });

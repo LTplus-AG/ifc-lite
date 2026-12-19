@@ -3,6 +3,11 @@
 //! can only name an exact-engine area defect, never excuse retained: see `Report`.
 use serde::Deserialize;
 use std::collections::BTreeMap;
+// Each harness module is also compiled on its own by integration tests, so the
+// shared helper is declared here rather than once at the example root.
+#[allow(clippy::duplicate_mod)]
+#[path = "paths.rs"]
+mod paths;
 pub const REGISTERED: &str = include_str!("../../../../tests/fixtures/cli-retained/exact-area-authorities.json");
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,9 +32,9 @@ impl ExactAreaAuthorities {
         Ok(Self { rows })
     }
     /// The corpus runs from any checkout, so a row matches the model path's repo suffix,
-    /// whole components only: `my-tests/models/x.ifc` is not `tests/models/x.ifc`.
+    /// whole components only (`my-tests/models/x.ifc` is not `tests/models/x.ifc`),
+    /// however the path is spelled.
     pub fn get(&self, model: &str, id: u32) -> Option<f64> {
-        let model = model.replace('\\', "/");
-        self.rows.iter().find(|(path, _)| model == **path || model.ends_with(&format!("/{path}")))?.1.get(&id).copied()
+        self.rows.iter().find(|(path, _)| paths::names(model, path))?.1.get(&id).copied()
     }
 }

@@ -44,7 +44,7 @@ fn a_key_repeated_within_one_file_is_rejected_14048() {
     for text in [r#"{"base":1,"base":2}"#, r#"{"base":{"linear":1,"linear":2}}"#, r#"{"base":[{"a":1,"a":1}]}"#] {
         std::fs::write(root.join("tolerances.json"), text).unwrap();
         let error = tolerances::load(&root).unwrap_err().to_string();
-        assert!(error.contains("Duplicate tolerance key") && error.contains("tolerances.json"), "{text}: {error}");
+        assert!(error.contains("Duplicate key") && error.contains("tolerances.json"), "{text}: {error}");
     }
     std::fs::write(root.join("tolerances.json"), r#"{"base":{"linear":1,"curved":[1,2.5,null,"x",true]}}"#).unwrap();
     assert_eq!(tolerances::load(&root).unwrap(), json!({"base":{"linear":1,"curved":[1,2.5,null,"x",true]}}));

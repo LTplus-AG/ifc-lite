@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 use serde_json::{Map, Value};
+// Each harness module is also compiled on its own by integration tests, so the
+// shared helper is declared here rather than once at the example root.
+#[allow(clippy::duplicate_mod)]
+#[path = "strict_json.rs"]
+mod strict_json;
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 type Error = Box<dyn std::error::Error>;
@@ -19,7 +24,7 @@ pub fn load(directory: &Path) -> Result<Value, Error> {
     let mut owners = BTreeMap::<String, PathBuf>::new();
     for file in files {
         let text = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let value = serde_json::from_slice::<Unique>(&text).map_err(|e| format!("{}: {e}", file.display()))?.0;
+        let value = strict_json::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         let values = value.as_object().ok_or_else(|| format!("{}: expected a tolerance object", file.display()))?;
         for (key, value) in values {
             if let Some(previous) = owners.get(key) {
@@ -30,43 +35,6 @@ pub fn load(directory: &Path) -> Result<Value, Error> {
         }
     }
     Ok(Value::Object(merged))
-}
-
-/// A JSON value whose objects, at every depth, name each key once. `Value` keeps the
-/// last of repeated keys, which would let a file silently redefine its own tolerance.
-struct Unique(Value);
-impl<'de> serde::Deserialize<'de> for Unique {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(UniqueVisitor)
-    }
-}
-struct UniqueVisitor;
-impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
-    type Value = Unique;
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("JSON without repeated object keys") }
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
-        let mut object = Map::new();
-        while let Some(key) = map.next_key::<String>()? {
-            if object.contains_key(&key) {
-                return Err(serde::de::Error::custom(format!("Duplicate tolerance key {key} within one file")));
-            }
-            let value = map.next_value::<Unique>()?.0;
-            object.insert(key, value);
-        }
-        Ok(Unique(Value::Object(object)))
-    }
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
-        let mut values = Vec::new();
-        while let Some(value) = seq.next_element::<Unique>()? { values.push(value.0); }
-        Ok(Unique(Value::Array(values)))
-    }
-    fn visit_bool<E>(self, v: bool) -> Result<Unique, E> { Ok(Unique(Value::Bool(v))) }
-    fn visit_i64<E>(self, v: i64) -> Result<Unique, E> { Ok(Unique(Value::from(v))) }
-    fn visit_u64<E>(self, v: u64) -> Result<Unique, E> { Ok(Unique(Value::from(v))) }
-    fn visit_f64<E>(self, v: f64) -> Result<Unique, E> { Ok(Unique(Value::from(v))) }
-    fn visit_str<E>(self, v: &str) -> Result<Unique, E> { Ok(Unique(Value::from(v))) }
-    fn visit_string<E>(self, v: String) -> Result<Unique, E> { Ok(Unique(Value::String(v))) }
-    fn visit_unit<E>(self) -> Result<Unique, E> { Ok(Unique(Value::Null)) }
 }
 
 pub fn registered() -> Result<Value, Error> {

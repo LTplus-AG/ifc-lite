@@ -46,7 +46,9 @@ pub fn coverage(root: &Path, actual: &[String], bless: bool, gate: bool, violati
         let mut blessed = BTreeSet::new();
         for row in &actual {
             let model = row.split('\t').next().ok_or("empty model")?;
-            let id = row.split('\t').nth(1).ok_or("coverage row has no id")?;
+            // As integers, like the reader: `7` and `07` are one product.
+            let id: u32 = row.split('\t').nth(1).ok_or("coverage row has no id")?.parse()
+                .map_err(|_| format!("coverage row for {model} has no integer id"))?;
             if !blessed.insert((model, id)) { return Err(format!("refusing to bless duplicate coverage {model}:{id}").into()); }
             let owner = owners.get(model).ok_or_else(|| format!("no coverage owner for {model}"))?;
             let output = outputs.get_mut(owner).ok_or("missing owner file")?;

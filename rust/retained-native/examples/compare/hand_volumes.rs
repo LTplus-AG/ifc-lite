@@ -2,6 +2,11 @@
 //! Preregistered closed-form authorities; unused rows of a compared fixture are errors.
 use serde::{Deserialize, Deserializer, de::{self, MapAccess, Visitor}};
 use std::{collections::{BTreeMap, BTreeSet}, fmt};
+// Each harness module is also compiled on its own by integration tests, so the
+// shared helper is declared here rather than once at the example root.
+#[allow(clippy::duplicate_mod)]
+#[path = "paths.rs"]
+mod paths;
 pub const REGISTERED: &str = include_str!("../../../../tests/fixtures/cli-retained/m6-hand-volumes.json");
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,15 +53,13 @@ impl HandVolumes {
         }
         Ok(Self { remaining, visited: BTreeSet::new() })
     }
-    /// The registered fixture a model path names: a manifest can spell it absolutely
-    /// or with `./`, and a row must not silently miss its product either way.
+    /// The registered fixture a model path names: a manifest can spell it absolutely,
+    /// with `./`, `a/./b`, `a//b` or backslashes, and a row must not silently miss its
+    /// product under any of them.
     fn key(&self, path: &str) -> String {
-        let path = path.replace('\\', "/");
-        let mut path = path.as_str();
-        while let Some(rest) = path.strip_prefix("./") { path = rest; }
         self.remaining.keys().map(|(fixture, _)| fixture).chain(&self.visited)
-            .find(|fixture| path == fixture.as_str() || path.ends_with(&format!("/{fixture}")))
-            .cloned().unwrap_or_else(|| path.to_owned())
+            .find(|fixture| paths::names(path, fixture))
+            .cloned().unwrap_or_else(|| paths::canonical(path))
     }
     /// Marks a fixture as compared, so its unused rows are stale at `finish`.
     pub fn visit(&mut self, path: &str) { let key = self.key(path); self.visited.insert(key); }

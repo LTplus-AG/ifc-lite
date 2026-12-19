@@ -20,8 +20,9 @@ const CLASSIFICATION_LOCATION: usize = slot::IfcClassification::SPECIFICATION.in
 
 /// The system name each `ReferencedSource` id walks up to, shared by every
 /// association one rayon split resolves: a chain is decoded once per split,
-/// however many associations (or chain members) point into it.
-type SystemMemo = HashMap<u32, Option<String>>;
+/// however many associations (or chain members) point into it. Each path
+/// entry shares the terminal allocation, even for very long system names.
+type SystemMemo = HashMap<u32, Option<Arc<str>>>;
 
 /// Resolve an `IfcClassificationReference` / `IfcClassification`, mirroring
 /// `decodeClassificationInfo` (`packages/parser/src/classification-resolver.ts`).
@@ -74,7 +75,7 @@ fn system_name(decoder: &mut EntityDecoder, memo: &mut SystemMemo, start: u32) -
         let Ok(src) = decoder.decode_by_id(id) else { break None };
         match src.ifc_type {
             IfcType::IfcClassification => {
-                break src.get_string(slot::IfcClassification::NAME.index()).map(str::to_string)
+                break src.get_string(slot::IfcClassification::NAME.index()).map(Arc::<str>::from)
             }
             IfcType::IfcClassificationReference => {
                 current = src.get_ref(slot::IfcClassificationReference::REFERENCED_SOURCE.index());
@@ -85,7 +86,7 @@ fn system_name(decoder: &mut EntityDecoder, memo: &mut SystemMemo, start: u32) -
     for id in path {
         memo.insert(id, result.clone());
     }
-    result
+    result.map(|name| name.to_string())
 }
 
 /// Extract classification associations (`IfcRelAssociatesClassification`).

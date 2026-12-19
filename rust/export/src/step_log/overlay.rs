@@ -175,10 +175,16 @@ impl Overlay {
         self.history.push(Touched { entity: e, set_name: set.to_string(), quantity });
     }
 
-    /// `getPropertyValue`.
-    fn property_value(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> Value {
+    /// Whether `set` is in `e`'s base and not masked by a `deletePropertySet`.
+    fn base_has_set(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
+        !self.deleted_psets.contains(&(e, set.to_string())) && base.psets(e).iter().any(|p| p.name == set)
+    }
+
+    /// `readPropertyValue`: `None` when the property is absent; a present
+    /// property may hold an explicit `null` (`$`, `.U.`).
+    fn property_value(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> Option<Value> {
         if let Some(m) = self.props.get(&(e, set.to_string(), name.to_string())) {
-            return if m.op == Op::Delete { Value::Null } else { m.value.clone() };
+            return (m.op != Op::Delete).then(|| m.value.clone());
         }
         if let Some(p) = self
             .new_psets
@@ -186,22 +192,22 @@ impl Overlay {
             .and_then(|s| s.iter().find(|p| p.name == set))
             .and_then(|p| p.properties.iter().find(|pr| pr.name == name))
         {
-            return p.value.clone();
+            return Some(p.value.clone());
         }
-        for pset in base.psets(e) {
-            if pset.name != set {
-                continue;
-            }
-            if let Some(p) = pset.properties.iter().find(|p| p.name == name) {
-                return p.value.clone();
-            }
+        if self.deleted_psets.contains(&(e, set.to_string())) {
+            return None;
         }
-        Value::Null
+        base.psets(e)
+            .into_iter()
+            .filter(|pset| pset.name == set)
+            .find_map(|pset| pset.properties.into_iter().find(|p| p.name == name))
+            .map(|p| p.value)
     }
 
     /// `setProperty(entity, set, name, value, valueType, …, dataType)` as the replay calls it.
     pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, prop: Prop) {
-        let in_base = base.psets(e).iter().any(|p| p.name == set);
+        // A set masked by `deletePropertySet` is re-created, not edited in place.
+        let in_base = self.base_has_set(base, e, set);
         let in_new = self.new_pset(e, set).is_some();
         if !in_base && !in_new {
             self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop.clone()] });
@@ -226,10 +232,11 @@ impl Overlay {
         let old = self.property_value(base, e, set, name);
         let in_new =
             self.new_pset(e, set).is_some_and(|p| p.properties.iter().any(|pr| pr.name == name));
-        if old.is_null() && !in_new {
+        if old.is_none() && !in_new {
             return;
         }
-        let in_base = base.psets(e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name));
+        let in_base = !self.deleted_psets.contains(&(e, set.to_string()))
+            && base.psets(e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name));
         if in_base {
             self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
         } else {

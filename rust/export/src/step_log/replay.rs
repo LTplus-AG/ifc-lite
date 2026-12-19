@@ -174,7 +174,8 @@ pub(crate) fn replay(
             MutationKind::CreateProperty | MutationKind::UpdateProperty => {
                 if let (Some(set), Some(name), Some(value)) = (set, name, m.new_value.as_ref()) {
                     let ty = m.value_type.map_or(pvt::STRING, |t| t as u8);
-                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: None, data_type: m.data_type.clone() };
+                    // `applyMutationsBatch` hands `mutation.unit` to `setProperty`.
+                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: m.unit.clone(), data_type: m.data_type.clone() };
                     o.set_property(base, e, set, prop);
                 }
             }

@@ -146,7 +146,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         if let Some(hit) = self.cache_p.get(&id) {
             return hit.clone();
         }
-        let is_type_object = self.src.type_of(id).is_some_and(|t| t.ends_with("TYPE"));
+        // Every `IfcTypeObject` subtype, `IfcDoorStyle`/`IfcWindowStyle` included,
+        // as the viewer's reader and `collect` decide it.
+        let is_type_object = self.src.type_of(id).is_some_and(|t| super::collect::is_type_class(&t));
         let sets = if is_type_object { self.type_own_psets(id) } else { self.occurrence_psets(id) };
         self.cache_p.insert(id, sets.clone());
         sets

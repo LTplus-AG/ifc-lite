@@ -176,11 +176,12 @@ struct CheckedOutput<'o, 's> {
 }
 
 impl<'s> CheckedOutput<'_, 's> {
-    /// Read the records in `tail`, all of it when `last`, otherwise only up to
-    /// the first record the scanner could not read whole (as the body cuts its
-    /// chunks): one cut off by the end of a write is read with the next.
-    fn read(validator: &mut StreamValidator<'s>, tail: &mut Vec<u8>, last: bool) {
-        let mut scanner = crate::step_text::data_scanner(tail.as_slice());
+    /// Read the records in `bytes`, all of them when `last`, otherwise only up
+    /// to the first record the scanner could not read whole (as the body cuts
+    /// its chunks): how many bytes were read. One cut off by the end of a write
+    /// is read with the next.
+    fn read(validator: &mut StreamValidator<'s>, bytes: &[u8], last: bool) -> usize {
+        let mut scanner = crate::step_text::data_scanner(bytes);
         let mut read = 0;
         let mut type_upper = String::new();
         while let Some((id, type_name, start, end)) = scanner.next_entity() {
@@ -190,15 +191,15 @@ impl<'s> CheckedOutput<'_, 's> {
             type_upper.clear();
             type_upper.push_str(type_name);
             type_upper.make_ascii_uppercase();
-            validator.record_in_order(id, &type_upper, &String::from_utf8_lossy(&tail[start..end]));
+            validator.record_in_order(id, &type_upper, &String::from_utf8_lossy(&bytes[start..end]));
             read = end;
         }
-        tail.drain(..if last { tail.len() } else { read });
+        if last { bytes.len() } else { read }
     }
 
     fn finish(self) -> Option<StreamValidator<'s>> {
-        let (mut validator, mut tail) = self.check?;
-        Self::read(&mut validator, &mut tail, true);
+        let (mut validator, tail) = self.check?;
+        Self::read(&mut validator, &tail, true);
         Some(validator)
     }
 }
@@ -207,8 +208,17 @@ impl Write for CheckedOutput<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.out.write_all(buf)?;
         if let Some((validator, tail)) = self.check.as_mut() {
-            tail.extend_from_slice(buf);
-            Self::read(validator, tail, false);
+            // A body chunk ends after a whole record, so it is read where it
+            // is; only a record a write cuts off is copied, to be read with
+            // the next write.
+            if tail.is_empty() {
+                let read = Self::read(validator, buf, false);
+                tail.extend_from_slice(&buf[read..]);
+            } else {
+                tail.extend_from_slice(buf);
+                let read = Self::read(validator, tail, false);
+                tail.drain(..read);
+            }
         }
         Ok(buf.len())
     }

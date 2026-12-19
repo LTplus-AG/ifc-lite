@@ -182,6 +182,8 @@ pub(crate) fn duplicate_pset_names(
     let mut findings = Vec::new();
     for (object_id, mut named) in names_by_object {
         named.sort();
+        // One set attached twice is not two sets.
+        named.dedup();
         for window in named.windows(2) {
             // Keyed by set entity and name: a property set and a quantity
             // set may share a name.

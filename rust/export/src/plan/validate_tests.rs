@@ -143,3 +143,10 @@ fn issue_14048_ifc2x3_placement_copies_are_validated_as_written() {
         }
     }
 }
+
+/// #14048: one set attached twice in one definition list is not two sets.
+#[test]
+fn issue_14048_a_set_listed_twice_is_not_a_duplicate_of_itself() {
+    let content = wall_with_two_psets("'Pset_WallCommon'", "'Pset_WallCommon'", Some("(#31,#31)"));
+    assert!(duplicate_name_findings(&content).is_empty(), "{:?}", duplicate_name_findings(&content));
+}

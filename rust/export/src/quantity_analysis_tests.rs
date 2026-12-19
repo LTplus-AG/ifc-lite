@@ -588,3 +588,102 @@ fn issue_14048_refused_leaf_bytes_keep_leaf_visits() {
     assert_eq!(result.products[&5].authored.iter().map(|q| q.quantity_id).collect::<Vec<_>>(), [20]);
     assert_eq!(result.diagnostics, ["quantity leaf decode bytes exceed work budget"]);
 }
+
+/// #14048 probe A: one relationship repeating a selected product does not
+/// re-walk its sets per repeat. Each repeat is one inspection, and a walk past
+/// the inspection budget (eight per link) is refused, keeping what came first.
+#[test]
+fn issue_14048_repeated_relationship_members_are_inspections_not_set_walks() {
+    let sets = concat!(
+        "#40=IFCQUANTITYAREA('SecondArea',$,$,2.,$);\n",
+        "#41=IFCELEMENTQUANTITY('Q2',$,'Qto_Second',$,$,(#40));\n",
+        "#30=IFCSIUNIT"
+    );
+    let repeats = |count: usize| IFC.replace("(#5),#14",
+        &format!("({}),(#14,#41)", vec!["#5"; count].join(","))).replace("#30=IFCSIUNIT", sets);
+    let limits = || AnalysisLimits { links: 4, ..Default::default() };
+
+    let few = analyze_with_limits(repeats(3).as_bytes(), None, limits());
+    assert_eq!(few.products[&5].authored.len(), 6);
+    assert!(few.diagnostics.is_empty(), "{:?}", few.diagnostics);
+
+    let many = analyze_with_limits(repeats(40).as_bytes(), None, limits());
+    assert_eq!(many.products[&5].authored.iter().map(|q| q.set_id).collect::<Vec<_>>(), [14, 14, 14, 14, 41],
+        "the pairs admitted before the refusal stay; the later type link does not");
+    assert_eq!(many.diagnostics, ["quantity relationship inspections exceed work budget"]);
+}
+
+/// #14048 probe D: a pair already admitted costs no link when a later
+/// relationship repeats it, but it is still an inspection, so repeating
+/// admitted relationships cannot walk without bound.
+#[test]
+fn issue_14048_repeated_admitted_pairs_spend_inspections() {
+    let repeats = (100..120).map(|id| format!("#{id}=IFCRELDEFINESBYPROPERTIES('R{id}',$,$,$,(#5),#14);\n"))
+        .collect::<String>();
+    let ifc = IFC.replace("#30=IFCSIUNIT", &format!("{repeats}#30=IFCSIUNIT"));
+    let result = analyze_with_limits(ifc.as_bytes(), None, AnalysisLimits { links: 2, ..Default::default() });
+    assert_eq!(result.products[&5].authored.len(), 5, "both links were admitted before the repeats");
+    assert_eq!(result.diagnostics, ["quantity relationship inspections exceed work budget"]);
+
+    let few = IFC.replace("#30=IFCSIUNIT", &format!("{}#30=IFCSIUNIT", &repeats[..repeats.len() / 4]));
+    let result = analyze_with_limits(few.as_bytes(), None, AnalysisLimits { links: 2, ..Default::default() });
+    assert_eq!(result.products[&5].authored.len(), 5);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+}
+
+/// #14048 probe C: a set's keyword is read within a fixed prefix of its head.
+/// A head that does not read there (a long comment) is not walked per
+/// relationship: the set is kept and visited, and charged, like a quantity set.
+#[test]
+fn issue_14048_unreadable_set_heads_are_charged_not_walked() {
+    let comment = "x".repeat(1024);
+    let ifc = IFC.replace("(#5),#14", "(#5),(#14,#43)").replace("#30=IFCSIUNIT", &format!(concat!(
+        "#42=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('A'),$);\n",
+        "#43=/* {} */IFCPROPERTYSET('P1',$,'Pset_Example',$,(#42));\n",
+        "#30=IFCSIUNIT"), comment));
+    let index = ifc_lite_processing::build_entity_index_parallel(ifc.as_bytes());
+    let span = |id: u32| index[&id].1 - index[&id].0;
+    let result = analyze_with_limits(ifc.as_bytes(), Some(&HashSet::from([5])),
+        AnalysisLimits { set_bytes: span(14) + span(21), ..Default::default() });
+    assert_eq!(result.products[&5].authored.len(), 5);
+    assert_eq!(result.diagnostics, ["quantity set decode bytes exceed work budget"]);
+}
+
+/// #14048: the bound the replaced #5787 test held. A type's sets are read
+/// once, a set it lists twice is one set, and each occurrence then spends one
+/// visit per quantity set; property sets on the type spend none.
+#[test]
+fn issue_14048_reused_type_sets_spend_one_visit_per_occurrence_and_set() {
+    let ifc = IFC.replace("(#21),$,$,$,.NOTDEFINED.", "(#21,#60,#21,#21),$,$,$,.NOTDEFINED.")
+        .replace("(#5),#22", "(#5,#6),#22")
+        .replace("#30=IFCSIUNIT", concat!(
+            "#42=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('A'),$);\n",
+            "#60=IFCPROPERTYSET('P0',$,'Pset_Zero',$,(#42));\n",
+            "#30=IFCSIUNIT"
+        ));
+    let exact = analyze_with_budgets(ifc.as_bytes(), None, MAX_AUTHORED_ROWS, 3, MAX_CONFLICT_COMPARISONS);
+    assert_eq!(exact.products[&5].authored.len(), 5);
+    assert_eq!(exact.products[&6].authored.iter().map(|q| q.quantity_id).collect::<Vec<_>>(), [20]);
+    assert!(exact.diagnostics.is_empty(), "{:?}", exact.diagnostics);
+
+    let short = analyze_with_budgets(ifc.as_bytes(), None, MAX_AUTHORED_ROWS, 2, MAX_CONFLICT_COMPARISONS);
+    assert_eq!(short.products[&5].authored.len(), 5);
+    assert!(short.products[&6].authored.is_empty());
+    assert_eq!(short.diagnostics, ["authored quantity set visits exceed work budget"]);
+}
+
+/// #14048: a repeated (product, type) pair is one link, even when the product
+/// already carries a conflicting type, so it cannot refuse a later link.
+#[test]
+fn issue_14048_repeated_type_pairs_spend_one_link() {
+    let ifc = IFC.replace("#30=IFCSIUNIT", concat!(
+        "#24=IFCWALLTYPE('0OTHER',$,'Other',$,$,(#21),$,$,$,.NOTDEFINED.);\n",
+        "#25=IFCRELDEFINESBYTYPE('0OTHERREL',$,$,$,(#5),#24);\n",
+        "#26=IFCRELDEFINESBYTYPE('0OTHERREL2',$,$,$,(#5),#24);\n",
+        "#27=IFCRELDEFINESBYPROPERTIES('0REL6',$,$,$,(#6),#14);\n",
+        "#30=IFCSIUNIT"
+    ));
+    let result = analyze_with_limits(ifc.as_bytes(), None, AnalysisLimits { links: 4, ..Default::default() });
+    assert_eq!(result.products[&6].authored.len(), 4, "the link after the repeated pair is admitted");
+    assert_eq!(result.diagnostics, ["product #5: conflicting IfcRelDefinesByType assignments"]);
+}

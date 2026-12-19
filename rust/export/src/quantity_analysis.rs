@@ -30,6 +30,11 @@ const MAX_LEAF_DECODE_BYTES: usize = 128_000_000;
 const MAX_SET_VISITS: usize = 100_000;
 const MAX_REL_LINKS: usize = 100_000;
 const MAX_CONFLICT_COMPARISONS: usize = 100_000;
+/// How often a link may be inspected, admitted or repeated, before the
+/// relationship walk is refused (#14048).
+const INSPECTIONS_PER_LINK: usize = 8;
+/// How much of a record's head is read for its keyword (#14048).
+const MAX_KEYWORD_PEEK_BYTES: usize = 256;
 
 fn report_once(diagnostics: &mut Diagnostics, message: &'static str) {
     diagnostics.report_once(message);
@@ -110,16 +115,16 @@ fn add_sets(
     budget: &mut ExpansionBudget, diagnostics: &mut Diagnostics,
 ) {
     // The row budget is refused only when a decoded record would be emitted:
-    // a set with no quantity rows loses nothing (#14048). A repeated reference
-    // is skipped before it is charged as a visit.
+    // a set with no quantity rows loses nothing (#14048). Every reference is a
+    // visit; the callers hand over each set once.
     let mut seen = HashSet::new();
     for &set_id in source_sets.ids {
-        if !seen.insert(set_id) { continue; }
         if budget.sets == 0 {
             report_once(diagnostics, "authored quantity set visits exceed work budget");
             return;
         }
         budget.sets -= 1;
+        if !seen.insert(set_id) { continue; }
         let record_bytes = index.get(&set_id).map_or(0, |(start, end)| end.saturating_sub(*start));
         if record_bytes > MAX_REF_RECORD_BYTES {
             diagnostics.push(format!("quantity set #{set_id}: record exceeds work budget"));
@@ -225,11 +230,13 @@ fn scan_sources(content: &[u8], index: &EntityIndex, ids: Option<&HashSet<u32>>)
 }
 
 /// Whether `id` may name an `IfcElementQuantity`: false only for a record the
-/// index holds whose keyword is something else. A missing or unreadable record
-/// stays in, so that its set lookup reports it.
+/// index holds whose keyword, read within its first [`MAX_KEYWORD_PEEK_BYTES`],
+/// is something else. A missing record, or one whose head does not read in
+/// that prefix (a long comment, say), stays in and is visited, and charged,
+/// like a quantity set.
 fn may_be_quantity_set(content: &[u8], index: &EntityIndex, id: u32) -> bool {
     let Some(&(start, end)) = index.get(&id) else { return true };
-    content.get(start..end)
+    content.get(start..end.min(start.saturating_add(MAX_KEYWORD_PEEK_BYTES)))
         .and_then(ifc_lite_core::parser::StepRecord::parse)
         .and_then(|record| record.keyword())
         .is_none_or(|keyword| ifc_lite_core::keyword_eq(keyword, "IFCELEMENTQUANTITY"))
@@ -355,9 +362,10 @@ fn analyze_with_limits(
                     };
                     refs.push(id);
                 }
-                // Read once per type: each occurrence then visits only the
-                // sets that can hold quantities (#14048).
-                refs.retain(|&id| may_be_quantity_set(content, &index, id));
+                // Read once per type: each occurrence then visits each set
+                // that can hold quantities once (#14048).
+                let mut unique = HashSet::with_capacity(refs.len());
+                refs.retain(|&id| unique.insert(id) && may_be_quantity_set(content, &index, id));
                 refs
             });
             add_sets(&mut decoder, &project_units, &index, product,

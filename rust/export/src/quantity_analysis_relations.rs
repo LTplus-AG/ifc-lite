@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, IfcType};
 use ifc_lite_processing::data_model::type_assignments::{Recorded, TypeAssignments};
-use super::{may_be_quantity_set, Diagnostics, ProductQuantities, MAX_REF_RECORD_BYTES,
-    MAX_REL_MEMBERS, report_once};
+use super::{may_be_quantity_set, Diagnostics, ProductQuantities, INSPECTIONS_PER_LINK,
+    MAX_REF_RECORD_BYTES, MAX_REL_MEMBERS, report_once};
 
 pub(super) struct SourceRelationships {
     pub direct: HashMap<u32, Vec<u32>>,
@@ -14,8 +14,12 @@ pub(super) struct SourceRelationships {
 
 /// `relationships` are the property/type relationship records in file order.
 /// A link is one new (product, quantity set) or (product, type) pair: property
-/// sets and repeated pairs cost nothing. The first link that does not fit stops
-/// admission, so what is admitted is always a file-order prefix (#14048).
+/// sets and repeated pairs cost no link. Every pair a selected product is
+/// checked for, new or repeated, and every repeat of a product within one
+/// relationship, is an inspection, and a link may be inspected at most
+/// [`INSPECTIONS_PER_LINK`] times over. The first link or inspection that does
+/// not fit stops admission, so what is admitted is always a file-order prefix
+/// (#14048).
 pub(super) fn collect_relationships(
     content: &[u8], decoder: &mut EntityDecoder, index: &EntityIndex,
     relationships: &[(u32, usize, usize)], products: &BTreeMap<u32, ProductQuantities>,
@@ -24,7 +28,9 @@ pub(super) fn collect_relationships(
     let mut direct: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut assignments = TypeAssignments::new();
     let mut linked: HashSet<(u32, u32)> = HashSet::new();
+    let mut typed: HashSet<(u32, u32)> = HashSet::new();
     let mut remaining_links = link_budget;
+    let mut remaining_inspections = link_budget.saturating_mul(INSPECTIONS_PER_LINK);
     'relationships: for &(id, start, end) in relationships {
         if end.saturating_sub(start) > MAX_REF_RECORD_BYTES {
             diagnostics.push(format!("relationship #{id}: record exceeds work budget"));
@@ -79,6 +85,7 @@ pub(super) fn collect_relationships(
             continue;
         }
         let mut reported_invalid_member = false;
+        let mut members_seen = HashSet::with_capacity(members.len().min(1024));
         for member in members {
             let Some(product_id) = member.as_entity_ref() else {
                 if !reported_invalid_member {
@@ -88,10 +95,18 @@ pub(super) fn collect_relationships(
                 continue;
             };
             if !products.contains_key(&product_id) { continue; }
+            let repeated = !members_seen.insert(product_id);
+            let inspections = if repeated || !by_properties { 1 } else { targets.len() };
+            if inspections > remaining_inspections {
+                report_once(diagnostics, "quantity relationship inspections exceed work budget");
+                break 'relationships;
+            }
+            remaining_inspections -= inspections;
+            if repeated { continue; }
             let cost = if by_properties {
                 targets.iter().filter(|&&set| !linked.contains(&(product_id, set))).count()
             } else {
-                usize::from(assignments.type_of(product_id) != Some(targets[0]))
+                usize::from(!typed.contains(&(product_id, targets[0])))
             };
             if cost == 0 { continue; }
             if cost > remaining_links {
@@ -103,6 +118,7 @@ pub(super) fn collect_relationships(
                 let sets = direct.entry(product_id).or_default();
                 sets.extend(targets.iter().filter(|&&set| linked.insert((product_id, set))));
             } else {
+                typed.insert((product_id, targets[0]));
                 // D42: first wins and conflicts are recorded; this view's policy
                 // is that a conflicted product has no type.
                 if assignments.record(product_id, targets[0]) == Recorded::NewConflict {

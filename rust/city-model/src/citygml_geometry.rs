@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::citygml::{building, city_namespace, report};
+use crate::citygml_lookup::{local_target, node_lod, selected_lod};
 use crate::limits::{check, Budget};
 use crate::tessellate::append_surface;
 use crate::xml_tree::{invalid, Tree, GML, XLINK};
@@ -10,47 +11,6 @@ use crate::{CityError, CityFeature, CityMeshPart, CityModel, ParseOptions};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-fn selected_lod(tree: &Tree, root: usize, options: &ParseOptions) -> (Option<String>, bool, bool) {
-    let mut values = Vec::new();
-    let mut stack = vec![root];
-    while let Some(i) = stack.pop() {
-        let n = &tree.nodes[i];
-        if i != root && building(n) {
-            continue;
-        }
-        if let Some(l) = node_lod(tree, i) {
-            values.push(l);
-        }
-        stack.extend(&n.children);
-    }
-    let available = options
-        .preferred_lod
-        .as_ref()
-        .is_none_or(|lod| values.contains(lod));
-    let has_lod = !values.is_empty();
-    (
-        options
-            .preferred_lod
-            .clone()
-            .or_else(|| values.into_iter().max()),
-        available,
-        has_lod,
-    )
-}
-fn node_lod(tree: &Tree, mut i: usize) -> Option<String> {
-    loop {
-        let n = &tree.nodes[i];
-        if city_namespace(&n.namespace) && n.name.starts_with("lod") {
-            if let Some(l) = n.name.as_bytes().get(3).filter(|b| b.is_ascii_digit()) { // not-an-attribute: lodN element name byte
-                return Some((*l as char).to_string());
-            }
-        }
-        match n.parent {
-            Some(parent) => i = parent,
-            None => return None,
-        }
-    }
-}
 fn semantic(tree: &Tree, mut i: usize) -> Value {
     loop {
         let n = &tree.nodes[i];
@@ -285,46 +245,12 @@ pub(crate) fn mesh(
         path.insert(i);
         stack.push((i, true, in_lod));
         if let Some(href) = node.attr(XLINK, "href") {
-            if let Some(id) = href.strip_prefix('#') {
-                if let Some(&target) = tree.ids.get(id) {
-                    let n = &tree.nodes[target];
-                    if *n.namespace == *GML
-                        && matches!(
-                            n.name.as_str(),
-                            "Polygon"
-                                | "MultiSurface"
-                                | "CompositeSurface"
-                                | "Solid"
-                                | "surfaceMember"
-                        )
-                    {
-                        stack.push((target, false, in_lod));
-                    } else {
-                        report(
-                            budget,
-                            out,
-                            Some(&feature.id),
-                            "unsupported_xlink_target",
-                            format!("Unsupported local target {href}"),
-                        )?;
-                    }
-                } else {
-                    report(
-                        budget,
-                        out,
-                        Some(&feature.id),
-                        "missing_xlink_target",
-                        format!("Missing local target {href}"),
-                    )?;
+            match local_target(tree, href) {
+                Ok(target) => stack.push((target, false, in_lod)),
+                Err((code, problem)) => {
+                    let message = format!("{problem}: {href}");
+                    report(budget, out, Some(&feature.id), code, message)?;
                 }
-            } else {
-                report(
-                    budget,
-                    out,
-                    Some(&feature.id),
-                    "remote_xlink",
-                    format!("External XLink is not fetched: {href}"),
-                )?;
             }
         }
         for &child in node.children.iter().rev() {

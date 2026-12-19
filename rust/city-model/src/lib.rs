@@ -6,6 +6,7 @@
 //! renderers add each feature's f64 origin before applying their axis/CRS frame.
 mod citygml;
 mod citygml_geometry;
+mod citygml_lookup;
 mod height_grid;
 mod height_grid_seam;
 mod limits;

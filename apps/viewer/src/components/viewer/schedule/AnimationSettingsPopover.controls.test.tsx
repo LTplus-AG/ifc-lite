@@ -102,8 +102,7 @@ it('updates palette colour via swatch while preserving alpha and resets entry ba
   const host = render(<AnimationSettingsPopover animationEnabled={true} onToggleAnimation={() => {}} />);
   await openPopover(host);
 
-  const swatchLabel = document.body.querySelector('label[aria-label="Change colour for CONSTRUCTION"]');
-  const colorInput = swatchLabel?.querySelector<HTMLInputElement>('input[type="color"]');
+  const colorInput = document.body.querySelector<HTMLInputElement>('input[type="color"][aria-label="Change colour for CONSTRUCTION"]');
   assert.ok(colorInput, 'CONSTRUCTION color swatch input renders');
 
   const originalAlpha = DEFAULT_PALETTE.CONSTRUCTION[3];

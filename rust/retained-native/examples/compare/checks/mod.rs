@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Per-slice source checks: shared reporting needs no feature-specific columns.
-mod layers;
-mod clips;
+pub(crate) mod layers;
+pub(crate) mod clips;
 pub(crate) mod bounded;
 pub mod faces;
 pub(crate) mod face_sets;
@@ -37,11 +37,11 @@ impl<'a> ModelSource<'a> {
         let index = self.index.get_or_init(|| Arc::new(build_entity_index(self.bytes)));
         EntityDecoder::with_arc_index(self.bytes, Arc::clone(index))
     }
-    /// The project length scale exactly as a fresh plain decoder resolves it.
+    /// The project length scale exactly as a fresh plain decoder resolves it, on
+    /// the shared index rather than a second whole-file scan.
     pub fn unit_scale(&self) -> f64 {
         *self.units.get_or_init(|| {
-            let mut decoder = EntityDecoder::new(self.bytes);
-            ifc_lite_geometry::GeometryRouter::with_units(self.bytes, &mut decoder).unit_scale()
+            ifc_lite_geometry::GeometryRouter::with_units(self.bytes, &mut self.decoder()).unit_scale()
         })
     }
     /// The colour and texture map spans every face-set surface check reads, scanned once.

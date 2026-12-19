@@ -26,11 +26,14 @@
 
 use ifc_lite_processing::{
     extract_symbolic_data_with_provenance_in_frame, process_geometry, MeshCoordinateSpace,
-    MeshFrame, ProcessingResult,
+    ProcessingResult,
 };
 
 /// Site placement translation for both fixtures (metres).
 const SITE_T: [f64; 2] = [500.0, 300.0];
+/// Site placement elevation (metres). Non-zero, so the frame's z component is
+/// observed rather than vacuously zero.
+const SITE_Z: f64 = 12.0;
 /// f32 mesh positions folded back to f64 at coordinate magnitude 500.
 const EPS: f32 = 2e-3;
 
@@ -95,16 +98,16 @@ END-ISO-10303-21;
     )
 }
 
-/// Site translated 500 m east / 300 m north AND rotated 30 degrees about Z
-/// (`RefDirection = (cos30, sin30, 0)`): the failing input from #4706.
-const ROTATED_SITE: &str = r##"#30=IFCCARTESIANPOINT((500.,300.,0.));
+/// Site translated 500 m east / 300 m north / 12 m up AND rotated 30 degrees
+/// about Z (`RefDirection = (cos30, sin30, 0)`): the failing input from #4706.
+const ROTATED_SITE: &str = r##"#30=IFCCARTESIANPOINT((500.,300.,12.));
 #31=IFCDIRECTION((0.,0.,1.));
 #32=IFCDIRECTION((0.866025403784439,0.5,0.));
 #33=IFCAXIS2PLACEMENT3D(#30,#31,#32);"##;
 
 /// Same translation, no rotation: the site tier with only a translation to
 /// remove.
-const TRANSLATED_SITE: &str = r##"#30=IFCCARTESIANPOINT((500.,300.,0.));
+const TRANSLATED_SITE: &str = r##"#30=IFCCARTESIANPOINT((500.,300.,12.));
 #33=IFCAXIS2PLACEMENT3D(#30,$,$);"##;
 
 /// Every box vertex in the frame the response declares: `origin + position`.
@@ -170,8 +173,8 @@ fn native_streams(ifc: &str) -> (ProcessingResult, ifc_lite_processing::Symbolic
     );
     assert_eq!(
         result.frame.rtc_offset(),
-        (SITE_T[0], SITE_T[1], 0.0),
-        "the site translation is what the meshes had subtracted"
+        (SITE_T[0], SITE_T[1], SITE_Z),
+        "the site translation, elevation included, is what the meshes had subtracted"
     );
     let symbolic = extract_symbolic_data_with_provenance_in_frame(ifc, result.frame)
         .expect("symbolic extraction must complete")
@@ -261,6 +264,15 @@ fn a_rotated_site_comes_out_of_the_text_baseline_too() {
 /// site tier, because the browser's meshes have none either
 /// (`stream_meta::resolve_stream_meta` passes no site). The native fix must
 /// not move that stream.
+///
+/// The overlay is held to the same shared-point standard as the native
+/// stream, against the meshes taken back to world coordinates through the
+/// response's own frame (`MeshFrame::to_world`, f64): world is the frame the
+/// browser's meshes are in for this model. Axis A's END is the discriminating
+/// endpoint: its start is the site origin, which every frame that keeps the
+/// translation maps to (500, 300) whether or not it also keeps the 30 degree
+/// rotation, while (4, 0) in the site frame lands at (500 + 4 cos30,
+/// 300 + 4 sin30) only if the rotation is kept too.
 #[test]
 fn the_overlay_entry_point_still_answers_in_the_browser_frame() {
     let ifc = model(ROTATED_SITE);
@@ -271,16 +283,46 @@ fn the_overlay_entry_point_still_answers_in_the_browser_frame() {
         .iter()
         .find(|a| a.tag == "A")
         .expect("axis A");
-    // World coordinates: the site translation is still in, and so is the
-    // 30 degree rotation.
+    let (cos30, sin30) = (30f32.to_radians().cos(), 30f32.to_radians().sin());
+    let want_end = (
+        SITE_T[0] as f32 + 4.0 * cos30,
+        -(SITE_T[1] as f32 + 4.0 * sin30),
+    );
     assert!(
-        (axis_a.endpoints[0] - 500.0).abs() < EPS && (axis_a.endpoints[1] - -300.0).abs() < EPS,
-        "browser frame keeps world coordinates: {:?}",
-        axis_a.endpoints
+        (axis_a.endpoints[2] - want_end.0).abs() < EPS && (axis_a.endpoints[3] - want_end.1).abs() < EPS,
+        "browser frame keeps the site translation AND rotation: axis A ends at {:?}, want {want_end:?}",
+        &axis_a.endpoints[2..4]
     );
-    assert_eq!(
-        MeshFrame::RawIfc.rtc_offset(),
-        (0.0, 0.0, 0.0),
-        "nothing is subtracted in that frame for this small model"
+
+    // Every overlay endpoint on a vertex of the box in WORLD coordinates
+    // (plan pair `(x, -y)`), and not on the site-local vertices the native
+    // response ships.
+    let (native, _) = native_streams(&ifc);
+    let local = mesh_vertices(&native);
+    let world: Vec<[f32; 3]> = local
+        .iter()
+        .map(|v| {
+            native
+                .frame
+                .to_world([v[0] as f64, v[1] as f64, v[2] as f64])
+                .map(|c| c as f32)
+        })
+        .collect();
+    let floor = world.iter().map(|v| v[2]).fold(f32::INFINITY, f32::min);
+    assert!(
+        (floor - SITE_Z as f32).abs() < EPS,
+        "the box stands on the site's elevation {SITE_Z} in world, got z = {floor}"
     );
+    for (tag, plan) in grid_endpoints(&overlay) {
+        let on_world = distance_to_nearest_vertex(plan, &world);
+        assert!(
+            on_world < EPS,
+            "overlay axis {tag} endpoint {plan:?} is {on_world} m from the world-frame box"
+        );
+        let on_local = distance_to_nearest_vertex(plan, &local);
+        assert!(
+            on_local > 100.0,
+            "overlay axis {tag} endpoint {plan:?} landed in the native site-local frame"
+        );
+    }
 }

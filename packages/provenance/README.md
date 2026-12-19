@@ -63,6 +63,12 @@ kinds against frozen v0 hashes. The [merge battery](./test/merge-battery.test.ts
 checks the certified merge model. Neither suite needs an application consumer
 or an external IFC fixture.
 
+Verified on `main` on 2026-12-19: no workspace package or app depends on this
+package. Beyond its own suites and that CI job, `rust/git` follows
+`SPEC.md` §3 (departing from it on entity keys), the ifc-git architecture notes
+(`docs/architecture/ifc-git/`) build on it, and revert-oracle evidence under
+`tests/evidence/` is keyed to its source paths.
+
 ## What it does
 
 Pure and store-agnostic (like `@ifc-lite/diff`): it never touches a parser,

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "apps/viewer/src/components/viewer/properties/PropertiesTabsContent.tsx",
+  "mutation": "tests/evidence/viewer-properties-tabs-content/properties-tabs-content.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/PropertiesPanel.part2.test.tsx",
+  "why": "Witnesses PropertiesTabsContent rendering occurrence quantities on the Quantities tab."
+}

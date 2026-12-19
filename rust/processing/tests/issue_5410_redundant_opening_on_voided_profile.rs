@@ -25,8 +25,9 @@
 //! leaves of the wall with the leaf-specific voids, and the Revit cutter's
 //! `IfcPolygonalFaceSet` verbatim.
 
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_processing::process_geometry;
-use std::collections::HashMap;
+use ifc_lite_testkit::mesh::signed_volume;
 
 const RUN: f64 = 5000.0;
 const HEIGHT: f64 = 2988.0;
@@ -131,73 +132,61 @@ fn wall_ifc(plan_deg: f64) -> String {
     )
 }
 
-/// The voided wall's volume in m^3. The opening lies wholly inside the
-/// profile voids or outside the wall, so it removes nothing.
-fn authored_volume() -> f64 {
-    LEAVES
-        .iter()
-        .map(|(y_lo, y_hi, [x0, x1, z0, z1])| (RUN * HEIGHT - (x1 - x0) * (z1 - z0)) * (y_hi - y_lo))
-        .sum::<f64>()
-        * 1e-9
+/// One leaf's authored volume in m^3: its full face minus its own window
+/// void, times its own thickness. The opening lies wholly inside the profile
+/// voids or outside the wall, so it removes nothing from either leaf.
+fn leaf_volume((y_lo, y_hi, [x0, x1, z0, z1]): (f64, f64, [f64; 4])) -> f64 {
+    (RUN * HEIGHT - (x1 - x0) * (z1 - z0)) * (y_hi - y_lo) * 1e-9
 }
 
-fn signed_volume(positions: &[f32], indices: &[u32]) -> f64 {
-    let p = |i: u32| {
-        let b = i as usize * 3;
-        [positions[b] as f64, positions[b + 1] as f64, positions[b + 2] as f64]
-    };
-    indices
-        .chunks_exact(3)
-        .map(|t| {
-            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
-            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                / 6.0
-        })
-        .sum()
+/// The leaf's `geometry_item_id`: its `IfcExtrudedAreaSolid`, `#(50 + 10 i + 7)`.
+fn leaf_item(i: usize) -> u32 {
+    57 + 10 * i as u32
 }
 
-/// Directed edges without their reverse, vertices welded at 10 µm: 0 iff the
-/// leaf is closed and consistently wound.
-fn unpaired_directed_edges(positions: &[f32], indices: &[u32]) -> usize {
-    let key = |i: u32| {
-        let b = i as usize * 3;
-        [0, 1, 2].map(|k| (positions[b + k] as f64 * 1e5).round() as i64)
-    };
-    let mut edges: HashMap<([i64; 3], [i64; 3]), i64> = HashMap::new();
-    for t in indices.chunks_exact(3) {
-        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            let (ka, kb) = (key(a), key(b));
-            if ka != kb {
-                *edges.entry((ka, kb)).or_insert(0) += 1;
-                *edges.entry((kb, ka)).or_insert(0) -= 1;
-            }
-        }
-    }
-    edges.values().filter(|&&c| c != 0).count()
+/// Every undirected edge used exactly once in each direction, vertices welded
+/// at 10 µm (`EdgeLedger::strictly_paired`, the #3397 rule). A net-flow count
+/// (uses one way minus uses the other) is blind to an edge used twice each
+/// way, which is exactly what a doubled or non-manifold shell produces; this
+/// is not.
+fn strictly_paired(positions: &[f32], indices: &[u32]) -> bool {
+    EdgeLedger::build_raw(
+        positions,
+        indices,
+        VertexKey::GridMul(1e5),
+        Degenerate::SkipEdge,
+    )
+    .strictly_paired()
 }
 
 fn assert_redundant_opening_leaves_wall_intact(plan_deg: f64) {
     let result = process_geometry(wall_ifc(plan_deg).as_bytes());
     let leaves: Vec<_> = result.meshes.iter().filter(|m| m.express_id == 100).collect();
     assert_eq!(leaves.len(), 2, "{plan_deg}°: one mesh per wall leaf");
-    let mut volume = 0.0;
-    for leaf in &leaves {
-        let open = unpaired_directed_edges(&leaf.positions, &leaf.indices);
-        assert_eq!(
-            open, 0,
-            "{plan_deg}°: leaf {:?} must stay closed and consistently wound ({} tris)",
-            leaf.geometry_item_id,
+    for (i, leaf_spec) in LEAVES.into_iter().enumerate() {
+        let leaf = leaves
+            .iter()
+            .find(|m| m.geometry_item_id == Some(leaf_item(i)))
+            .unwrap_or_else(|| panic!("{plan_deg}°: no mesh for leaf #{}", leaf_item(i)));
+        assert!(
+            strictly_paired(&leaf.positions, &leaf.indices),
+            "{plan_deg}°: leaf #{} must stay a closed, consistently wound 2-manifold ({} tris)",
+            leaf_item(i),
             leaf.indices.len() / 3
         );
-        volume += signed_volume(&leaf.positions, &leaf.indices);
+        let volume = signed_volume(&leaf.positions, &leaf.indices);
+        let expected = leaf_volume(leaf_spec);
+        // 5e-4, as `common::wall_frame_seams` uses: the vertices are f32 world
+        // positions 40-60 m out, and on the 70 mm leaf that quantum alone
+        // moves the volume by ~1e-4 relative. A missing face or wall strip
+        // above or below the window is several percent.
+        assert!(
+            (volume - expected).abs() / expected < 5e-4,
+            "{plan_deg}°: leaf #{} keeps its authored {expected:.6} m^3 (the opening only \
+             re-cuts the profile voids); got {volume:.6} m^3",
+            leaf_item(i)
+        );
     }
-    let expected = authored_volume();
-    assert!(
-        (volume - expected).abs() / expected < 1e-4,
-        "{plan_deg}°: the opening only re-cuts the profile voids, so the wall keeps its \
-         authored {expected:.6} m^3; got {volume:.6} m^3"
-    );
 }
 
 #[test]

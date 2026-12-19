@@ -9,7 +9,6 @@ pub struct Metrics {
     pub defects: usize,
     pub(crate) edges: BTreeMap<([u64;3],[u64;3]), [usize; 2]>,
     pub(crate) origin: Option<[f64;3]>,
-    pub(crate) signed_volume: f64,
     pub(crate) assembly: bool,
 }
 impl Default for Metrics {
@@ -26,7 +25,7 @@ impl Default for Metrics {
                 f64::NEG_INFINITY,
             ],
             defects: 0,
-            edges: BTreeMap::new(), origin: None, signed_volume: 0., assembly: false,
+            edges: BTreeMap::new(), origin: None, assembly: false,
         }
     }
 }
@@ -85,15 +84,12 @@ impl Metrics {
         }
         // Material bands are open. Accumulate signed contributions and coordinate
         // edges in one shared frame across the entire closed product skin.
+        // #14048: the volume is signed in both modes. An inside-out solid measures
+        // negative and fails every volume comparison; a correctly oriented cavity
+        // shell (inward-facing) subtracts, as it should.
         let defects = self.edges.values().filter(|&&n| n != [1, 1]).count();
-        if self.assembly {
-            self.signed_volume += volume;
-            self.volume = self.signed_volume.abs();
-            self.defects = defects;
-        } else {
-            self.volume += volume.abs();
-            self.defects += defects;
-        }
+        self.volume += volume;
+        if self.assembly { self.defects = defects; } else { self.defects += defects; }
         Ok(())
     }
 }

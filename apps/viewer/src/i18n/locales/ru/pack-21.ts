@@ -235,6 +235,7 @@ export const pack21Ru = {
   "gaussianCapture.error.shDegree": "Захват использует сферические гармоники степени {degree}. Поддерживается степень {limit} или ниже.",
   "gaussianCapture.error.sceneSplats": "После открытия захвата в сцене будет {total} сплатов, больше предела {limit}. Удалите захват и повторите попытку.",
   "gaussianCapture.error.deviceLost": "Графическое устройство потеряно; перезагрузите страницу и откройте захват снова.",
+  "gaussianCapture.error.rendererNotStarted": "3D-вид WebGPU не удалось запустить, поэтому этот гауссов захват не удалось загрузить.",
   "gaussianCapture.error.rendererUnavailable": "Рендерер просмотрщика сейчас не может принять гауссовы захваты; захват не был декодирован.",
   "gaussianCapture.error.loadFailed": "Не удалось загрузить гауссов захват: {reason}",
   "gaussianCapture.error.webgpu": "Для гауссовых захватов нужен 3D-вид WebGPU, который здесь недоступен. Захват не был декодирован.",

@@ -13,6 +13,7 @@ import { Copy, Crosshair, Pencil, X } from 'lucide-react';
 import type { Aggregation, ChartDataset, ChartSource, ChartSpec, PaletteAssignment } from '@ifc-lite/charts';
 import { buildEChartsOption } from '@ifc-lite/charts/render';
 import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { chartCardAggregation, chartCardDataset, chartCardSlice, chartClashRule, chartFilterSelector } from '@/lib/charts/card-aggregation';
@@ -192,7 +193,7 @@ export function ChartCard({ spec, dataset, filterState, link, renderer, onEdit, 
           <X className="h-3.5 w-3.5" />
         </Button>
       </div>
-      <div className="relative flex-1 min-h-[120px]">
+      <div className="relative flex-1 min-h-30">
         <div ref={ref} className="absolute inset-0" data-chart-host />
         {aggregation && aggregation.categories.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-muted-foreground" data-chart-empty>
@@ -214,9 +215,9 @@ export function ChartCard({ spec, dataset, filterState, link, renderer, onEdit, 
         <ul className="sr-only" data-chart-legend>
           {aggregation.categories.map((bucket, index) => (
             <li key={`${bucket.key}:${'isOther' in bucket && bucket.isOther === true ? 'other' : 'value'}`}>
-              <button type="button" disabled={recorded} onClick={() => { if (!recorded) link.selectItems(aggregation, [{ seriesIndex: 0, dataIndex: index }]); }}>
+              <PlainButton disabled={recorded} onClick={() => { if (!recorded) link.selectItems(aggregation, [{ seriesIndex: 0, dataIndex: index }]); }}>
                 {bucket.label}: {bucket.value}
-              </button>
+              </PlainButton>
             </li>
           ))}
         </ul>

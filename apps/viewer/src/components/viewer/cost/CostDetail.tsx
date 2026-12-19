@@ -17,6 +17,7 @@
 import { AlertTriangle, Crosshair } from 'lucide-react';
 import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { CostBackendMethods, CostGraphData } from '@ifc-lite/sdk';
 import {
@@ -40,7 +41,7 @@ function DiagnosticList({ diagnostics }: { diagnostics: CostGraphData['Diagnosti
       {diagnostics.map((d, i) => (
         // Diagnostics have no stable id of their own; index is fine — this
         // list is re-derived fresh from the evaluation on every render, never reordered in place.
-        <li key={i} className="flex items-start gap-1 text-2xs text-amber-700 dark:text-amber-400">
+        <li key={i} className="flex items-start gap-1 text-2xs text-warn">
           <AlertTriangle className="mt-0.5 h-2.5 w-2.5 shrink-0" />
           <span>{d.Message}</span>
         </li>
@@ -86,7 +87,7 @@ export function CostDetail({ graph, itemRef, backend, onSelectTargets }: CostDet
       <div className="mb-3 rounded border p-2">
         <div className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">{t('costPanel.resolvedValue')}</div>
         {unresolved ? (
-          <div className="mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-400">
+          <div className="mt-1 flex items-center gap-1 text-warn">
             <AlertTriangle className="h-3 w-3 shrink-0" />
             <span>{t('costPanel.unresolvedValue')}</span>
           </div>
@@ -138,14 +139,13 @@ export function CostDetail({ graph, itemRef, backend, onSelectTargets }: CostDet
           <div className="text-muted-foreground">{t('costPanel.noAssignedTargets')}</div>
         ) : (
           targets.map((t) => (
-            <button
-              type="button"
+            <PlainButton row
               key={`${t.modelId}:${t.expressId}`}
-              className="mt-0.5 block w-full truncate rounded px-1 py-0.5 text-left hover:bg-accent"
+              className="mt-0.5 block truncate rounded px-1 py-0.5 hover:bg-accent"
               onClick={() => onSelectTargets([t])}
             >
               #{t.expressId}
-            </button>
+            </PlainButton>
           ))
         )}
       </div>

@@ -146,14 +146,21 @@ function digestOf(child: ComposedNode): string {
 
 function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits) {
   const cache = new Map<ComposedNode, VerifiedChild>();
+  const counted = new Set<ComposedNode>();
   let filePoints = 0;
   return (child: ComposedNode): VerifiedChild => {
     const known = cache.get(child);
     if (known) return known;
     // Count before hashing, so an oversized payload is never canonicalised.
+    // Count a child once even if verification then fails, so a revisit cannot
+    // charge its points twice and a failed child still consumes the file budget.
     const points = paramRecord(child.attributes.get(ATTR.MESH))?.points;
     const count = Array.isArray(points) ? points.length : 0;
-    if (count > limits.node || filePoints + count > limits.file) throw new CarrierError('limitMesh', child.path);
+    if (!counted.has(child)) {
+      if (count > limits.node || filePoints + count > limits.file) throw new CarrierError('limitMesh', child.path);
+      filePoints += count;
+      counted.add(child);
+    }
     const keys = ownOpinions(child)?.keys;
     if (child.inherits && !keys) throw new CarrierError('unverified', child.path);
     const verified = {
@@ -162,8 +169,6 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLi
       inheritedOutput: !completeBakeTemplates(child, scene)
         || (!!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))),
     };
-    // Count only a child that finished, so a failed revisit cannot charge its points twice.
-    filePoints += count;
     cache.set(child, verified);
     return verified;
   };

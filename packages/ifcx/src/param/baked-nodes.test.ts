@@ -179,6 +179,12 @@ it('ifcx-param#34 a child that fails verification is counted once', () => {
   const codes = (file: number) => [...checkBakedNodes(compose(nodes), { node: 3, file })].map(([node, { error }]) => [node.path, error?.code]);
   // Two owners share one three-point child. Counting the failed child twice would trip a file limit of 5.
   assert.deepEqual(codes(5), [['valve', 'outputDigest'], ['shared', 'outputDigest']]);
+
+  // The failed child still consumes the file budget, so a later three-point bake trips the same limit.
+  const other = bake(triangle(2));
+  nodes.push(other, { ...nodes[3], path: 'last', children: { Body: other.path },
+    attributes: { ...nodes[3].attributes, 'ifcxparam::derived': { ...nodes[3].attributes!['ifcxparam::derived'] as object, outputDigest: { Body: digestOf(other) } } } });
+  assert.deepEqual(codes(5), [['valve', 'outputDigest'], ['shared', 'outputDigest'], ['last', 'limitMesh']]);
 });
 
 it('ifcx-param#34 a mismatch is reported although another check cannot finish', async () => {

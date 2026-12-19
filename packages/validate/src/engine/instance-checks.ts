@@ -49,7 +49,7 @@ function typeLabel(t: TypeRef): string {
     case 'simple': return t.name;
     case 'named': return t.name;
     case 'generic': return 'GENERIC';
-    case 'aggregate': return `${t.kind} [${t.low ?? '?'}:${t.high ?? '?'}] OF ${typeLabel(t.of)}`;
+    case 'aggregate': return `${t.kind} [${t.low ?? '?'}:${t.high ?? '?'}] OF ${t.unique ? 'UNIQUE ' : ''}${typeLabel(t.of)}`;
   }
 }
 

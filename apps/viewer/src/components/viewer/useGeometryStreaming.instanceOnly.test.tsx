@@ -256,3 +256,14 @@ it('#12979 fits a direct snapshot and a flat-only federated addition before and 
   assert.deepEqual(h.camera.getOrbitAnchorBounds(), snapshotFit);
   assert.equal(h.calls.filter(call => call === 'fit').length, 3);
 });
+
+it('defers the retained tail of a dense preview to finalize without discarding its queued geometry', async () => {
+  const { scene } = harness();
+  const geometry = [flat];
+  await step({ geometry, streaming: true });
+  const limit = mock.method(scene, 'limitStreamingFragments');
+  mock.method(scene, 'getBatchedMeshes', () => new Array(8192));
+  await act(async () => update({ geometry, streaming: false }));
+  assert.equal(scene.hasQueuedMeshes(), true);
+  assert.deepEqual(limit.mock.calls.map(call => call.arguments), [[0]]);
+});

@@ -519,6 +519,12 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       pendingFinalizeRef.current = pending;
       if (pending.running) return;
       const scene = renderer.getScene();
+      // A dense scene already has a preview. Stop making disposable GPU
+      // copies of the tail once the source has ended. Finalize uploads every
+      // retained mesh and resets this limit. Ephemeral streams draw regardless.
+      if (scene.hasQueuedMeshes() && scene.getBatchedMeshes().length >= 8192) {
+        scene.limitStreamingFragments(0);
+      }
       traceGeometrySync(
         `stream transition complete geometryLength=${geometry?.length ?? 0} queued=${scene.hasQueuedMeshes()} batches=${scene.getBatchedMeshes().length}`
       );

@@ -96,3 +96,13 @@ export class ContinuousRenderThrottle {
     return k === 1 ? 0 : k * this.refreshMs;
   }
 }
+
+/** Once the source is exhausted, let several short GPU upload slices run
+ * between expensive redraws of an unchanged camera. Always show the first
+ * and last frames, and let navigation use its own cadence. */
+export function deferDrainRedraw(
+  cpuMs: number, sinceSubmitMs: number, navigating: boolean, streaming: boolean, moreUploads: boolean,
+): boolean {
+  return moreUploads && !streaming && !navigating && cpuMs >= 50 &&
+    sinceSubmitMs >= 0 && sinceSubmitMs < Math.min(200, cpuMs);
+}

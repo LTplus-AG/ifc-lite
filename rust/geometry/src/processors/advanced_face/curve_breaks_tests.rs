@@ -195,3 +195,55 @@ fn an_overflowing_knot_range_keeps_its_grid() {
     let kept = with_knot_breaks(&grid, &knots, 1, 128, at_knots(&knots));
     assert_eq!(kept.len(), 3, "the grid stands: {kept:?}");
 }
+
+#[test]
+fn span_depths_do_not_overflow_on_a_huge_knot_range() {
+    // `cap * length` overflowed to infinity past 1e306 or so, so every span
+    // took depth 31 (a budget that overflows u32 on wasm32) and the trim
+    // left the long and short spans alike. The shares are scale-free.
+    let (cap, huge) = (128, span_depths(&[0.0, 1e307, 8e307], 128, 4, true));
+    assert_eq!(huge, span_depths(&[0.0, 1.0, 8.0], cap, 4, true));
+    assert_eq!(huge, vec![4, 6]);
+    assert!(huge.iter().all(|&depth| depth <= cap.ilog2()), "{huge:?}");
+}
+
+#[test]
+fn a_knot_span_robbed_of_its_only_sample_keeps_its_bending_middle() {
+    // Quadratic corners at 0.499 and 0.501 around a peak at 0.5, the grid's
+    // own sample there: 0.499 took its place, and the short span between the
+    // corners refines no further, so the peak was chorded away.
+    let grid = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let knots = [0.0, 0.0, 0.0, 0.499, 0.499, 0.501, 0.501, 1.0, 1.0, 1.0];
+    let peak = 0.5 * (0.499 + 0.501);
+    let bends = |t: f64, _, _| [0.499, peak, 0.501].contains(&t);
+    assert_eq!(with_knot_breaks(&grid, &knots, 2, 128, bends), vec![0.0, 0.25, 0.499, peak, 0.501, 0.75, 1.0]);
+}
+
+#[test]
+fn a_spike_between_corners_keeps_its_peak() {
+    // The robbed-span case above on a real curve: a peak at (0.5, 1).
+    let content = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((0.2495,0.,0.));\n\
+#3=IFCCARTESIANPOINT((0.499,0.,0.));\n#4=IFCCARTESIANPOINT((0.5,2.,0.));\n#5=IFCCARTESIANPOINT((0.501,0.,0.));\n\
+#6=IFCCARTESIANPOINT((0.7505,0.,0.));\n#7=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6,#7),.UNSPECIFIED.,.F.,.F.,(3,2,2,3),(0.,0.499,0.501,1.));\n";
+    let points = sample(content);
+    let peak = Point3::new(0.5, 1.0, 0.0);
+    assert!(points.iter().any(|p| (p - peak).norm() < 1e-9), "the peak {peak:?} is missing from {points:?}");
+}
+
+#[test]
+fn corners_a_hair_from_the_closing_knot_are_sampled_where_they_are() {
+    // Degree 1, a spike to (1, 1) between knots 0.9999996 and 0.9999998.
+    // The end clamp moved both onto 0.999999, so the spike vanished.
+    let content = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#3=IFCCARTESIANPOINT((1.,1.,0.));\n#4=IFCCARTESIANPOINT((2.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(0.,0.9999996,0.9999998,1.));\n";
+    let points = sample(content);
+    for corner in [[1.0, 0.0], [1.0, 1.0]] {
+        let corner = Point3::new(corner[0], corner[1], 0.0);
+        assert!(
+            points.iter().any(|p| (p - corner).norm() < 1e-9),
+            "the polygon corner {corner:?} is missing from {points:?}"
+        );
+    }
+}

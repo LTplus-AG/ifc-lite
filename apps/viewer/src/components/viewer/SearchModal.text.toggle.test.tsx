@@ -209,4 +209,40 @@ describe('SearchModalText additive toggle', () => {
     assert.deepStrictEqual([...state.selectedEntityIds].sort(), [1010, 1011]);
     assert.strictEqual(state.selectedEntityId, 1011);
   });
+
+  it('does not seed a stale single selection after the viewport was deselected', () => {
+    seed();
+    // Click Wall Alpha, then empty space: the deselect nulls the ids but keeps `selectedEntity`.
+    useViewerStore.setState({
+      selectedEntitiesSet: new Set(),
+      selectedEntity: { modelId: 'm1', expressId: 10 },
+      selectedEntityIds: new Set(),
+      selectedEntityId: null,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 1);
+    const state = useViewerStore.getState();
+    assert.deepStrictEqual([...state.selectedEntitiesSet], ['m1:11']);
+    assert.deepStrictEqual([...state.selectedEntityIds], [1011]);
+    assert.strictEqual(state.selectedEntityId, 1011);
+  });
+
+  it('keeps the single selection when its own row is ticked', () => {
+    seed();
+    // Wall Alpha is the single selection; its checkbox shows unticked because the set is empty.
+    useViewerStore.setState({
+      selectedEntitiesSet: new Set(),
+      selectedEntity: { modelId: 'm1', expressId: 10 },
+      selectedEntityIds: new Set([1010]),
+      selectedEntityId: 1010,
+    });
+    const container = render(<SearchModalText results={RESULTS} availableModelIds={['m1']} onClose={() => {}} />);
+
+    shiftToggle(container, 0);
+    const state = useViewerStore.getState();
+    assert.ok(state.isEntitySelected({ modelId: 'm1', expressId: 10 }));
+    assert.deepStrictEqual([...state.selectedEntityIds], [1010]);
+    assert.strictEqual(state.selectedEntityId, 1010);
+  });
 });

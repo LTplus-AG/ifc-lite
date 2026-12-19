@@ -15,14 +15,19 @@
  * except those another still-selected result also contributes.
  */
 
-import { useViewerStore, toGlobalIdForRef, stringToEntityRef, type EntityRef } from '@/store';
+import { useViewerStore, toGlobalIdForRef, stringToEntityRef, entityRefEquals, type EntityRef } from '@/store';
 
 export function toggleSearchResultSelection(ref: EntityRef): void {
   // The first additive toggle keeps the existing single selection (a row
   // click sets only `selectedEntity`), as the viewport's
   // toggleGlobalIdInSelection does, so its parts stay protected on removal.
+  // Not after a deselect (it nulls `selectedEntityId` but keeps
+  // `selectedEntity`), and not when that selection is the toggled result, or
+  // ticking the selected row would seed it and immediately toggle it off.
   const before = useViewerStore.getState();
-  const seed = before.selectedEntitiesSet.size === 0 ? before.selectedEntity : null;
+  const single = before.selectedEntity;
+  const seed = before.selectedEntitiesSet.size === 0 && before.selectedEntityId !== null
+    && single && !entityRefEquals(single, ref) ? single : null;
   if (seed) before.addEntityToSelection(seed);
   useViewerStore.getState().toggleEntitySelection(ref);
   const state = useViewerStore.getState();

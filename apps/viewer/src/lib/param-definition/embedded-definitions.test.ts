@@ -2,13 +2,22 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { before, describe, it } from 'node:test';
+import { before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as evaluator from 'ifcx-param';
-import { checkDefinition } from './check.js';
-import { editableCopy, embeddedDefinitions, pinnedDocuments } from './embedded-definitions.js';
+import { requiredModule } from '@/i18n/__tests__/required-module';
+
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let checkDefinition: typeof import('./check.js').checkDefinition;
+let editableCopy: typeof import('./embedded-definitions.js').editableCopy;
+let embeddedDefinitions: typeof import('./embedded-definitions.js').embeddedDefinitions;
+let pinnedDocuments: typeof import('./embedded-definitions.js').pinnedDocuments;
+beforeEach(async () => {
+  ({ checkDefinition } = await requiredModule(() => import('./check.js'), './check.js exists'));
+  ({ editableCopy, embeddedDefinitions, pinnedDocuments } = await requiredModule(() => import('./embedded-definitions.js'), './embedded-definitions.js exists'));
+});
 
 before(() => evaluator.initSync(readFileSync(createRequire(import.meta.url).resolve('ifcx-param/wasm'))));
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));

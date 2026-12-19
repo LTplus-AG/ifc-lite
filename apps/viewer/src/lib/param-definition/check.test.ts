@@ -2,13 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { before, describe, it } from 'node:test';
+import { before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import * as evaluator from 'ifcx-param';
-import { checkDefinition, DEFINITION_BYTE_LIMIT, exceedsDefinitionLimit } from './check.js';
-import { DEFINITION } from './test-definition.js';
+import { DEFINITION } from './__tests__/definition-source.js';
+import { requiredModule } from '@/i18n/__tests__/required-module';
+
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let checkDefinition: typeof import('./check.js').checkDefinition;
+let DEFINITION_BYTE_LIMIT: typeof import('./check.js').DEFINITION_BYTE_LIMIT;
+let exceedsDefinitionLimit: typeof import('./check.js').exceedsDefinitionLimit;
+beforeEach(async () => {
+  ({ checkDefinition, DEFINITION_BYTE_LIMIT, exceedsDefinitionLimit } = await requiredModule(() => import('./check.js'), './check.js exists'));
+});
 
 before(() => evaluator.initSync(readFileSync(createRequire(import.meta.url).resolve('ifcx-param/wasm'))));
 

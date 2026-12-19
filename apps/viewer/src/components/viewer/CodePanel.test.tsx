@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
-import { after, afterEach, it } from 'node:test';
+import { after, afterEach, beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createBimContext } from '@ifc-lite/sdk';
@@ -13,7 +13,13 @@ import { LocalBackend } from '@/sdk/local-backend';
 import { ExtensionHostService } from '@/services/extensions/host';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render, waitFor } from '@/test/render';
-import { CodePanel } from './CodePanel';
+import { requiredModule } from '@/i18n/__tests__/required-module';
+
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let CodePanel: typeof import('./CodePanel').CodePanel;
+beforeEach(async () => {
+  ({ CodePanel } = await requiredModule(() => import('./CodePanel'), './CodePanel exists'));
+});
 
 const original = useViewerStore.getState();
 const sdk = createBimContext({ backend: new LocalBackend(useViewerStore) });

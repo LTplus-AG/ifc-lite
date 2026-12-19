@@ -2,16 +2,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState } from '@codemirror/state';
 import type { DefinitionCheck } from './check.js';
-import { DEFINITION_BYTE_LIMIT } from './check.js';
-import { definitionLintSource } from './lint-source.js';
-import { openDefinition, setDefinitionText, useDefinitionSession } from './session.js';
+import { requiredModule } from '@/i18n/__tests__/required-module';
 
-const initial = useDefinitionSession.getState();
-afterEach(() => useDefinitionSession.setState(initial, true));
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let DEFINITION_BYTE_LIMIT: typeof import('./check.js').DEFINITION_BYTE_LIMIT;
+let definitionLintSource: typeof import('./lint-source.js').definitionLintSource;
+let openDefinition: typeof import('./session.js').openDefinition;
+let setDefinitionText: typeof import('./session.js').setDefinitionText;
+let useDefinitionSession: typeof import('./session.js').useDefinitionSession;
+beforeEach(async () => {
+  ({ DEFINITION_BYTE_LIMIT } = await requiredModule(() => import('./check.js'), './check.js exists'));
+  ({ definitionLintSource } = await requiredModule(() => import('./lint-source.js'), './lint-source.js exists'));
+  ({ openDefinition, setDefinitionText, useDefinitionSession } = await requiredModule(() => import('./session.js'), './session.js exists'));
+});
+
+afterEach(() => useDefinitionSession?.setState(useDefinitionSession.getInitialState(), true));
 
 const found = (message: string): DefinitionCheck => ({ messages: [{ severity: 'error', from: 0, to: 2, line: 1, column: 1, message }] });
 const viewOf = (doc: string) => ({ state: EditorState.create({ doc }) });

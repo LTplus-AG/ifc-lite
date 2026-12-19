@@ -28,7 +28,7 @@ export function locateEntry(text: string, root: JsonNode, entry: Located): TextR
   const hash = path.indexOf('#');
   // `site#/inputs/x`: the path is in a definition this one uses, so mark the use.
   // The evaluator cuts a long path, so the `#` can be missing; only a site starts without one.
-  if (hash !== 0) return markOf(useSite(text, root, hash < 0 ? path : path.slice(0, hash)) ?? root);
+  if (hash !== 0) return markOf(siteOp(text, root, hash < 0 ? path : path.slice(0, hash)) ?? root);
   return follow(root, path.slice(1)).mark;
 }
 
@@ -61,7 +61,7 @@ function markOf(node: JsonNode): TextRange {
 }
 
 /** The one `use` op a site names, by the outermost id without its repeat keys. */
-function useSite(text: string, root: JsonNode, site: string): JsonNode | undefined {
+function siteOp(text: string, root: JsonNode, site: string): JsonNode | undefined {
   const id = site.split(/[:/]/, 1)[0];
   const found: JsonNode[] = [];
   const stack = [root];

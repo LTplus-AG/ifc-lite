@@ -2,11 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DefinitionCheck } from './check.js';
-import { createDefinitionChecker, type DefinitionWorkerLike } from './check-client.js';
+import type { DefinitionWorkerLike } from './check-client.js';
 import type { DefinitionWorkerRequest, DefinitionWorkerResponse } from './definition-check-protocol.js';
+import { requiredModule } from '@/i18n/__tests__/required-module';
+
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let createDefinitionChecker: typeof import('./check-client.js').createDefinitionChecker;
+beforeEach(async () => {
+  ({ createDefinitionChecker } = await requiredModule(() => import('./check-client.js'), './check-client.js exists'));
+});
 
 class FakeWorker implements DefinitionWorkerLike {
   onmessage: DefinitionWorkerLike['onmessage'] = null;

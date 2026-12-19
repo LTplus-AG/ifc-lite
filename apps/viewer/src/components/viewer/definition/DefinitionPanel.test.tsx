@@ -2,21 +2,32 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import '@/test/setup-dom.js';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { EditorView } from '@codemirror/view';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { registerEnglish } from '@/i18n/registry';
-import { paramDefinitionEn } from '@/i18n/catalogues/param-definition.en';
-import { DEFINITION_BYTE_LIMIT } from '@/lib/param-definition/check';
-import { openDefinition, recordDefinitionCheck, setDefinitionText, useDefinitionSession } from '@/lib/param-definition/session';
 import { cleanup, click, render, waitFor } from '@/test/render';
-import { DefinitionPanel } from './DefinitionPanel';
+import { requiredModule } from '@/i18n/__tests__/required-module';
 
-registerEnglish(paramDefinitionEn);
-const initial = useDefinitionSession.getState();
-afterEach(() => { cleanup(); useDefinitionSession.setState(initial, true); });
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let paramDefinitionEn: typeof import('@/i18n/catalogues/param-definition.en').paramDefinitionEn;
+let DEFINITION_BYTE_LIMIT: typeof import('@/lib/param-definition/check').DEFINITION_BYTE_LIMIT;
+let openDefinition: typeof import('@/lib/param-definition/session').openDefinition;
+let recordDefinitionCheck: typeof import('@/lib/param-definition/session').recordDefinitionCheck;
+let setDefinitionText: typeof import('@/lib/param-definition/session').setDefinitionText;
+let useDefinitionSession: typeof import('@/lib/param-definition/session').useDefinitionSession;
+let DefinitionPanel: typeof import('./DefinitionPanel').DefinitionPanel;
+beforeEach(async () => {
+  ({ paramDefinitionEn } = await requiredModule(() => import('@/i18n/catalogues/param-definition.en'), '@/i18n/catalogues/param-definition.en exists'));
+  ({ DEFINITION_BYTE_LIMIT } = await requiredModule(() => import('@/lib/param-definition/check'), '@/lib/param-definition/check exists'));
+  ({ openDefinition, recordDefinitionCheck, setDefinitionText, useDefinitionSession } = await requiredModule(() => import('@/lib/param-definition/session'), '@/lib/param-definition/session exists'));
+  ({ DefinitionPanel } = await requiredModule(() => import('./DefinitionPanel'), './DefinitionPanel exists'));
+  registerEnglish(paramDefinitionEn);
+});
+
+afterEach(() => { cleanup(); useDefinitionSession?.setState(useDefinitionSession.getInitialState(), true); });
 
 const mount = () => render(<><DefinitionPanel /><ConfirmDialogHost /></>);
 const button = (root: ParentNode, text: string) => {
@@ -42,6 +53,12 @@ describe('definition panel (LTplus-AG/ifcx-param#34)', () => {
     await waitFor(() => ui.querySelector('.cm-content')?.textContent === '{"id":"a"}', 'the file text in the editor');
     assert.equal(ui.querySelector('.cm-content')?.getAttribute('aria-label'), 'Definition text');
     assert.match(ui.textContent ?? '', /shelf\.json/);
+  });
+
+  it('highlights the text', () => {
+    openDefinition('a.json', '{"id":"a"}');
+    const line = mount().querySelector('.cm-line');
+    assert.deepEqual([...line?.querySelectorAll('span') ?? []].map((span) => span.textContent), ['{', '"id"', '"a"', '}']);
   });
 
   it('refuses a file that is too large or not text, and says so', async () => {

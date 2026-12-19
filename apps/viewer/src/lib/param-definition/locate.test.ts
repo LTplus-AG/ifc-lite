@@ -2,10 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanJson, type JsonNode } from './json-scan.js';
-import { locateEntry } from './locate.js';
+import type { JsonNode } from './json-scan.js';
+import { requiredModule } from '@/i18n/__tests__/required-module';
+
+// Loaded per test, so a production revert fails an assertion, not the file load (#8890).
+let scanJson: typeof import('./json-scan.js').scanJson;
+let locateEntry: typeof import('./locate.js').locateEntry;
+beforeEach(async () => {
+  ({ scanJson } = await requiredModule(() => import('./json-scan.js'), './json-scan.js exists'));
+  ({ locateEntry } = await requiredModule(() => import('./locate.js'), './locate.js exists'));
+});
 
 function root(text: string): JsonNode {
   const scan = scanJson(text);

@@ -344,6 +344,7 @@ export default defineConfig(({ mode }) => {
       // Excluded, not included: the browser entry is one ESM file whose wasm the
       // worker locates by URL, as with the emscripten builds above.
       'rhino3dm',
+      'ifcx-param', // the same: one ESM file, only a worker imports it, wasm by URL
       // maplibre-gl v6 resolves its worker as a SIBLING FILE of its own module:
       //
       //   new URL(`./maplibre-gl-worker.mjs`, import.meta.url)

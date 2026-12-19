@@ -151,7 +151,7 @@ function GlobeContents(props: Props) {
             {t('properties.globe.coordinates', {
               lat: site.point.lat.toFixed(6), lon: site.point.lon.toFixed(6),
               east: site.draft.eastings.toFixed(3), north: site.draft.northings.toFixed(3),
-              height: site.draft.orthogonalHeight.toFixed(3), unit: project.crs.mapUnit,
+              height: site.draft.orthogonalHeight.toFixed(3), unit: project.crs.mapUnit ?? '',
             })} · {site.terrain === null
               ? t('properties.globe.noTerrain') : t('properties.globe.ground', { value: site.terrain })}
           </p>}

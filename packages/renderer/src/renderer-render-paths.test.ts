@@ -454,6 +454,43 @@ function seedBatches(h: Harness): { grey: BatchedMesh; red: BatchedMesh } {
     return { grey, red };
 }
 
+// The frame-setup helpers see Renderer only through host objects built in renderFrame; these are the members no other test notices.
+it('frame setup writes back to the real renderer and reaches it from its callbacks (#13378)', () => {
+    const h = makeHarness();
+    try {
+        assert.ok(h.renderer.loadGeometry([triangle(1, GREY), triangle(2, RED)]).ok);
+        const fields = h.renderer as unknown as Record<string, unknown>;
+        const merged: unknown[][] = [];
+        fields.createMergedMeshes = (...args: unknown[]) => { merged.push(args); return true; };
+        const woken: string[] = [];
+        const wakes = (name: string, call: () => void) => {
+            h.renderer.consumeRenderRequest();
+            call();
+            if (h.renderer.peekRenderRequest()) woken.push(name);
+        };
+        const pieces = [triangle(1, GREY)], coverage = {};
+        fields._selectionHighlight = {
+            clear() { /* destroy() */ },
+            resolve: (_scene: unknown, _input: unknown, _create: unknown, createMerged: (...args: unknown[]) => boolean, gpu: { onTableReady(): void }) => {
+                assert.equal(createMerged(pieces, coverage), true);
+                wakes('visibility', () => gpu.onTableReady());
+                return [];
+            },
+        };
+        fields._frameVisibility = { write: (...args: unknown[]) => { wakes('passes', args[4] as () => void); return false; } };
+
+        h.render({ hiddenIds: new Set([2]), sectionExcludedIds: new Set([42]), extraSectionPlanes: [{ axis: 'side', position: 50, enabled: true }] });
+
+        assert.deepEqual(merged, [[pieces, coverage]]);
+        assert.deepEqual(woken, ['visibility', 'passes']);
+        assert.equal(fields._lastHadPartialSources, true);
+        assert.deepEqual(fields._sectionExcludedIds, new Set([42]));
+        assert.equal((fields._activePickExtraPlanes as unknown[]).length, 1);
+    } finally {
+        h.renderer.destroy();
+    }
+});
+
 it('resolves reflections before TAA and discards reflected history on disable (#13207)', async () => {
     for (const samples of [1, 4]) {
         const h = makeHarness(true, samples);

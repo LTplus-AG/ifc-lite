@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "key": "packages/renderer/src/renderer-frame-visibility.ts",
+  "mutation": "tests/evidence/renderer-frame-setup/skip-partial-cache-drop.oracle.patch",
+  "test": "packages/renderer/src/renderer-frame-setup.test.ts",
+  "why": "The per-frame visibility step must release the partial sub-batch caches when the last hide, isolate or X-Ray source turns off; otherwise about a model's worth of VRAM stays pinned until the next reload."
+}

@@ -74,6 +74,17 @@ fn dedup_key(c: f64) -> i64 {
     (c / POSITION_DEDUP_GRID).round() as i64
 }
 
+/// Dedup cell of a vertex, or `None` for a non-finite one: `NaN as i64` is 0,
+/// so keying it would alias it into the origin cell and let it stand in for
+/// (or be replaced by) a finite vertex there. Such a vertex stays its own
+/// canonical vertex instead.
+#[inline]
+fn dedup_cell(p: [f64; 3]) -> Option<(i64, i64, i64)> {
+    p.iter()
+        .all(|c| c.is_finite())
+        .then(|| (dedup_key(p[0]), dedup_key(p[1]), dedup_key(p[2])))
+}
+
 #[inline]
 fn qnorm(c: f64) -> i64 {
     (c * NORMAL_QUANT).round() as i64
@@ -85,12 +96,10 @@ fn qnorm(c: f64) -> i64 {
 fn tri_normal(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<([f64; 3], f64)> {
     let n = v3::tri_normal(a, b, c);
     let len = v3::norm(n);
-    // Not `v3::normalize(n, 0.0)`: that also refuses a non-finite length, and
-    // this weld has always passed one through (`NaN <= 0.0` is false).
-    if len <= 0.0 {
-        return None;
-    }
-    Some(([n[0] / len, n[1] / len, n[2] / len], len))
+    // A non-finite length (a NaN / infinite corner) is refused too: passing it
+    // through bucketed NaN facets together and overwrote their finite shared
+    // corners with NaN (`NaN` comparisons never trip the move guards).
+    v3::normalize(n, 0.0).map(|unit| (unit, len))
 }
 
 /// Weld near-coplanar facets (same quantised normal, offsets within the jitter

@@ -33,7 +33,7 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
     transform: Option<Matrix4<S>>,
     mesh: &mut M,
 ) -> Result<()> {
-    if depth.value() <= 0.0 {
+    if !(depth.value() > 0.0) || depth.value().is_infinite() { // NaN, ±inf, <= 0
         return Err(Error::InvalidExtrusion(
             "Depth must be positive".to_string(),
         ));
@@ -191,16 +191,18 @@ pub(crate) enum Ring { Outer, Hole }
 /// THE orientation rule every side-wall builder shares: whether an edge's
 /// right-hand perpendicular (and the unmirrored quad) faces out of the solid.
 /// True for a CCW outer ring and a CW hole. Holes keyed off winding alone
-/// faced into the solid and corrupted void cuts (#5410).
+/// faced into the solid and corrupted void cuts (#5410). The shoelace is
+/// anchored at vertex 0: unanchored, a 0.1 m square at 1e8 m summed to -4.
 pub(crate) fn outward_is_right_hand<S: GeomScalar>(ring_pts: &[nalgebra::Point2<S>], ring: Ring) -> bool {
-    let n = ring_pts.len();
-    let signed_area2 = (0..n)
-        .map(|i| {
-            let (a, b) = (&ring_pts[i], &ring_pts[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .fold(S::from_f64(0.0), |acc, t| acc + t);
-    (signed_area2.value() >= 0.0) == (ring == Ring::Outer)
+    (ring_signed_area2(ring_pts).value() >= 0.0) == (ring == Ring::Outer)
+}
+/// Twice a ring's signed area (CCW positive), anchored at vertex 0; zero if empty.
+pub(crate) fn ring_signed_area2<S: GeomScalar>(ring_pts: &[nalgebra::Point2<S>]) -> S {
+    let (n, Some(o)) = (ring_pts.len(), ring_pts.first()) else { return S::from_f64(0.0) };
+    (0..n).map(|i| {
+        let (a, b) = (&ring_pts[i], &ring_pts[(i + 1) % n]);
+        (a.x - o.x) * (b.y - o.y) - (b.x - o.x) * (a.y - o.y)
+    }).fold(S::from_f64(0.0), |acc, t| acc + t)
 }
 
 /// Side walls for a profile ring between `z0` and `z1`, wound and shaded

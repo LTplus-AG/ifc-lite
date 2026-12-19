@@ -64,7 +64,8 @@ pub fn extrude_profile_watertight(
     depth: f64,
     transform: Option<Matrix4<f64>>,
 ) -> Result<Mesh> {
-    if depth <= 0.0 {
+    // `!(depth > 0.0)` also refuses NaN; an infinite depth is no extent either.
+    if !(depth > 0.0) || depth.is_infinite() {
         return Err(Error::InvalidExtrusion(
             "Depth must be positive".to_string(),
         ));
@@ -144,7 +145,8 @@ pub fn extrude_profile_with_voids(
     depth: f64,
     transform: Option<Matrix4<f64>>,
 ) -> Result<Mesh> {
-    if depth <= 0.0 {
+    // `!(depth > 0.0)` also refuses NaN; an infinite depth is no extent either.
+    if !(depth > 0.0) || depth.is_infinite() {
         return Err(Error::InvalidExtrusion(
             "Depth must be positive".to_string(),
         ));

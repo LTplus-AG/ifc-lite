@@ -14,7 +14,7 @@ use super::components;
 use super::eligibility;
 use super::fit::{self, Facet};
 use super::{
-    dedup_key, qnorm, snap_grid, tri_normal, MAX_OFFSET_JITTER, MAX_VERTEX_MOVE,
+    dedup_cell, qnorm, snap_grid, tri_normal, MAX_OFFSET_JITTER, MAX_VERTEX_MOVE,
 };
 
 /// Coordinates threshold above which the weld engages a local-frame bbox-min
@@ -23,26 +23,31 @@ const ANCHOR_ENGAGE_METERS: f64 = 100.0;
 
 /// Step 1: dedup vertices by snapped position so shared corners become one
 /// canonical vertex (watertight weld moves every incident facet together).
+/// Each cell keeps its FIRST raw position; the post-cut canonicalization
+/// shares this map.
 pub(super) fn dedup_canonical_vertices(
     mesh: &Mesh,
     vertex_count: usize,
 ) -> (Vec<usize>, Vec<[f64; 3]>) {
     let mut canon_of: Vec<usize> = vec![0; vertex_count];
     let mut canon_pos: Vec<[f64; 3]> = Vec::new();
-    let mut seen: BTreeMap<(i64, i64, i64), usize> = BTreeMap::new();
+    // FxHashMap: canonical ids are insertion-ordered via `canon_pos.len()` and
+    // the map is only queried by key, so output equals the BTreeMap's.
+    let mut seen: rustc_hash::FxHashMap<(i64, i64, i64), usize> = rustc_hash::FxHashMap::default();
     for (i, slot) in canon_of.iter_mut().enumerate() {
         let p = [
             mesh.positions[i * 3] as f64,
             mesh.positions[i * 3 + 1] as f64,
             mesh.positions[i * 3 + 2] as f64,
         ];
-        let key = (dedup_key(p[0]), dedup_key(p[1]), dedup_key(p[2]));
-        let id = *seen.entry(key).or_insert_with(|| {
-            let id = canon_pos.len();
+        let mut fresh = || {
             canon_pos.push(p);
-            id
-        });
-        *slot = id;
+            canon_pos.len() - 1
+        };
+        *slot = match dedup_cell(p) {
+            Some(key) => *seen.entry(key).or_insert_with(fresh),
+            None => fresh(),
+        };
     }
     (canon_of, canon_pos)
 }
@@ -188,7 +193,8 @@ pub(super) fn project_normal_buckets(
         };
 
         for i in 1..keyed.len() {
-            if keyed[i].0 - keyed[i - 1].0 > MAX_OFFSET_JITTER {
+            // `!(gap <= ..)`: a NaN gap splits the cluster instead of joining it.
+            if !(keyed[i].0 - keyed[i - 1].0 <= MAX_OFFSET_JITTER) {
                 process_cluster(&keyed[cluster_start..i]);
                 cluster_start = i;
             }
@@ -221,7 +227,8 @@ pub(super) fn average_and_snap_welds(
         let avg = [s[0] * inv, s[1] * inv, s[2] * inv];
         let p = canon_pos[cv];
         let d2 = (avg[0] - p[0]).powi(2) + (avg[1] - p[1]).powi(2) + (avg[2] - p[2]).powi(2);
-        if d2 > MAX_VERTEX_MOVE * MAX_VERTEX_MOVE {
+        // `!(d2 <= ..)`: a NaN average never replaces a vertex.
+        if !(d2 <= MAX_VERTEX_MOVE * MAX_VERTEX_MOVE) {
             continue;
         }
         welded[cv] = Some([

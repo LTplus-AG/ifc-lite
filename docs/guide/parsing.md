@@ -509,9 +509,10 @@ none, because IFC's temperature measure is absolute. Other `ifcxparam::` keys
 are not properties. The set is read-only: `MutablePropertyView` and the MCP
 draft layer tools refuse to change it, since a changed input needs the object to
 be evaluated again. If a layer states the same set itself, in any form, the
-stored inputs win. `IfcxWriter` writes every property set under a `user::`
-prefix and no parametric data, so its file reopens with an ordinary, editable
-`User IfcxParam_Values` set.
+stored inputs win. The IFCX exporters (`Ifc5Exporter` with
+`onlyKnownProperties: false`, and `IfcxWriter`) write no parametric data and put
+these values under a `user::` prefix, so their file reopens with an ordinary,
+editable `User IfcxParam_Values` set.
 
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:

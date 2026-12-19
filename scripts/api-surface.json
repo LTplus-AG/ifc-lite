@@ -8137,6 +8137,7 @@
     "ComposedNodeWithSources: interface",
     "DataType: type",
     "DivergentAttribute: interface",
+    "EXPORTED_VALUES_PREFIX: const",
     "EnumRestrictions: interface",
     "EvaluationMesh: interface",
     "EvaluationRequest: interface",

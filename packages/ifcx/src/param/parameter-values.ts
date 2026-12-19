@@ -19,6 +19,11 @@ import { definitionKeyOf, PARAM_REF, paramRecord, sha256Digest } from './inputs-
 
 export const PARAM_PREFIX = 'ifcxparam::';
 
+/**
+ * Where an export without parametric data puts the values, so that its file
+ * reopens with an ordinary set and does not claim the reserved name.
+ */
+export const EXPORTED_VALUES_PREFIX = `user::${PARAMETER_VALUES_SET}::`;
 const STATED_VALUES = `${V5A_ATTR_PREFIX}${PARAMETER_VALUES_SET}::`;
 const DEFINITION = `${PARAM_PREFIX}definition`;
 const INPUT_KEY = /^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/;

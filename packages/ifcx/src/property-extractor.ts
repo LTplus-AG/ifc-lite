@@ -11,7 +11,7 @@ import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
-import { PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
+import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
 export { mirroredFlatPropertyKeys };
 import {
@@ -332,7 +332,7 @@ function convertPropertyValue(value: unknown): {
  * legacy quantity-like-name heuristic.
  */
 export function routesToQuantityTable(key: string, value: unknown): boolean {
-  if (key.startsWith(PARAM_PREFIX)) return false;
+  if (key.startsWith(PARAM_PREFIX) || key.startsWith(EXPORTED_VALUES_PREFIX)) return false;
   const effective = isTypedPropertyValue(value) ? value.value : value;
   if (typeof effective !== 'number') return false;
   const v5a = parseV5aKey(key);

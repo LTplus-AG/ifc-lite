@@ -13,7 +13,7 @@ import type { WebGPUDevice } from './device.js';
 import type { poolCullParams } from './gpu-instance-cull.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import type { ModelBoundsBox } from './model-bounds-tracker.js';
-import type { shouldRouteMeshTransparent } from './overlay-routing.js';
+import { shouldRouteMeshTransparent } from './overlay-routing.js';
 import type { PickClipRevision } from './pick-clip-revision.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
@@ -28,7 +28,7 @@ import type { sectionExclusions } from './section-exclusions.js';
 import type { SectionFrameInput } from './section-plane-frames.js';
 import type { ShadowPass } from './shadow-pass.js';
 import type { BatchedMesh, ClipBox, ExtraClipPlane, Mesh, PickClipState, RenderOptions } from './types.js';
-import type { livePostEffects } from './visual-enhancement.js';
+import { livePostEffects } from './visual-enhancement.js';
 
 export interface RendererFramePassesHost<
     TPipeline extends Pick<RenderPipeline, 'getObjectIdTextureView' | 'getMultisampleTextureView'> = RenderPipeline,
@@ -61,8 +61,6 @@ export interface RendererFramePassesHost<
     activePickClip: () => PickClipState; getModelBounds: () => ModelBoundsBox | null;
     shadowOccluderBatches: (options: RenderOptions, device: TDevice) => BatchedMesh[];
     requestRender: () => void;
-    livePostEffects: typeof livePostEffects;
-    shouldRouteMeshTransparent: typeof shouldRouteMeshTransparent;
     packIndividualMeshUniforms: (input: Omit<Parameters<typeof packIndividualMeshUniforms>[0], 'device'> & { device: TDevice }) => Set<Mesh>;
     traceColorFrameEncoder: (capture: RendererColorFrameCapture | null, encoder: GPUCommandEncoder) => GPUCommandEncoder;
     beginGpuTiming: (device: TDevice, encoder: GPUCommandEncoder) => void;
@@ -120,7 +118,7 @@ export function prepareRendererFramePasses<
 
     const deferPost = options.deferPostPasses === true && colorCapture === null;
     const effectsLive = governorEffectsLive && !deferPost;
-    const needsObjectIdPass = host.livePostEffects(visualEnhancement, effectsLive).edges
+    const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges
         || (!!host.rasterResolve && host.rasterResolveOptions.reflections === true);
     const canvasView = currentTexture.createView();
     const sceneColorView = host.rasterResolve?.sceneView(host.canvas.width, host.canvas.height) ?? canvasView;
@@ -133,7 +131,7 @@ export function prepareRendererFramePasses<
     for (const mesh of meshes) {
         const alpha = alphaForMesh(mesh.expressId, mesh.color[3]);
         const transparency = mesh.material?.transparency ?? 0.0;
-        const isTransparent = host.shouldRouteMeshTransparent(alpha, transparency, mesh.expressId, colorOverrides, xray.fades);
+        const isTransparent = shouldRouteMeshTransparent(alpha, transparency, mesh.expressId, colorOverrides, xray.fades);
         if (isTransparent) { transparentMeshes.push(mesh); } else { opaqueMeshes.push(mesh); }
     }
     // Sort transparent meshes back-to-front for proper blending

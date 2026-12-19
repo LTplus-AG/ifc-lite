@@ -8,8 +8,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { it } from 'node:test';
 import { uuidV5 } from '@ifc-lite/encoding';
+import { composeIfcx } from '../composition.js';
 import { parseFederatedIfcx, parseIfcx } from '../index.js';
 import type { IfcxNode, IfcxParseOptions, ParamDiagnostic } from '../index.js';
+import { evaluateOccurrences } from './evaluate-occurrences.js';
 
 const sha = (text: string) => 'sha256-' + createHash('sha256').update(text).digest('hex');
 const definition = '{"id":"example.org/block","inputs":{"n":{"type":"integer"}},"version":"1.0.0"}';
@@ -121,11 +123,15 @@ it('ifcx-param#34 a tampered bake is invalid, also when its definition is not in
   }
 });
 
-it('ifcx-param#34 a baked mesh over the point limit is left unchecked', async () => {
+it('ifcx-param#34 a baked mesh over the point limit is left unchecked', () => {
   const points = Array.from({ length: 1_000_001 }, (_, i) => [i % 2, i % 3, 0]);
   const { nodes } = sample({ body: bake({ faceVertexIndices: [0, 1, 2], points }) });
+  // Below the parser entry: importing a million points as geometry takes over a minute.
+  const header = { id: 'limit', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: '' };
+  const scene = composeIfcx({ header, imports: [], schemas: {}, data: nodes });
+  const ids = new Map([...scene.keys()].map((path, i) => [path, i + 1]));
   const diagnostics: ParamDiagnostic[] = [];
-  await parseIfcx(buffer(nodes), { onParamDiagnostic: d => diagnostics.push(d) });
+  evaluateOccurrences(scene, ids, { onParamDiagnostic: d => diagnostics.push(d) });
   assert.deepEqual(diagnostics.map(d => [d.status, d.code]), [['unverified', 'limitMesh']]);
 });
 

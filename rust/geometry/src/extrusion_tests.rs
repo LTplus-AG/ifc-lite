@@ -488,6 +488,56 @@ fn lofted_output_beyond_the_f32_range_is_refused_14048() {
     assert!(matches!(result, Err(Error::InvalidProfile(_))), "{result:?}");
 }
 
+/// #14048. Depth and profile points must fit the f32 mesh. A unit square at
+/// depth 1e39 came back `Ok` with 12 infinite position components, and a NaN
+/// outer corner, which the aspect-ratio bounding box ignores, skipped the caps
+/// and came back with 4 NaN positions and 24 NaN normals.
+#[test]
+fn extrusion_beyond_the_f32_range_is_refused_14048() {
+    let with_voids = |p: &Profile2D| crate::profile::Profile2DWithVoids::from_profile(p.clone());
+    let square = create_rectangle(1.0, 1.0);
+    assert!(extrude_profile(&square, 1e39, None).is_err(), "extrude_profile");
+    assert!(extrude_profile_watertight(&square, 1e39, None).is_err(), "watertight");
+    assert!(extrude_profile_with_voids(&with_voids(&square), 1e39, None).is_err(), "with_voids");
+    assert!(extrude_profile_lofted(&square, &square, 1e39, None).is_err(), "lofted");
+
+    let nan_corner = Profile2D::new(vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(100000.0, 0.0),
+        Point2::new(100000.0, 1.0),
+        Point2::new(f64::NAN, 1.0),
+    ]);
+    let result = extrude_profile(&nan_corner, 2.0, None);
+    assert!(matches!(result, Err(Error::InvalidProfile(_))), "extrude_profile: {result:?}");
+    let result = extrude_profile_with_voids(&with_voids(&nan_corner), 2.0, None);
+    assert!(matches!(result, Err(Error::InvalidProfile(_))), "with_voids: {result:?}");
+}
+
+/// #14048. Lofting a unit square up to a point given as five copies keeps the
+/// whole square as its base: the collapsed loop takes the square's vertex
+/// count. The square was resampled by arc length up to five points instead,
+/// which cut three of its corners and left a base of area 0.8.
+#[test]
+fn lofted_square_to_a_longer_collapsed_loop_keeps_its_corners_14048() {
+    let square = Profile2D::new(vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(1.0, 1.0),
+        Point2::new(0.0, 1.0),
+    ]);
+    let apex = Profile2D::new(vec![Point2::new(0.5, 0.5); 5]);
+    let mesh = extrude_profile_lofted(&square, &apex, 1.0, None).unwrap();
+    let on_base = |i: u32| mesh.positions[i as usize * 3 + 2] == 0.0;
+    let base_area2: f32 = mesh
+        .indices
+        .chunks_exact(3)
+        .zip(triangle_area2s(&mesh))
+        .filter(|(t, _)| t.iter().all(|&i| on_base(i)))
+        .map(|(_, a)| a)
+        .sum();
+    assert!((base_area2 - 2.0).abs() < 1e-5, "base area {}", base_area2 / 2.0);
+}
+
 /// Twice the area of each triangle, from the mesh's f32 positions.
 fn triangle_area2s(mesh: &Mesh) -> Vec<f32> {
     let v = |i: u32| {

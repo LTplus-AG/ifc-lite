@@ -56,12 +56,26 @@ pub(super) fn dedup_canonical_vertices(
 ///
 /// Below [`ANCHOR_ENGAGE_METERS`], returns `[0.0; 3]` so ordinary building-scale
 /// meshes stay bit-identical to the un-anchored `n·v` formulation (#2611).
-pub(super) fn compute_local_anchor(canon_pos: &[[f64; 3]]) -> [f64; 3] {
-    let max_raw = canon_pos.iter().fold(0.0f64, |m, p| {
+///
+/// Only finite corners of in-range triangles count, the vertices a facet can
+/// be built from: one unreferenced `-inf` vertex dragged the anchor to `-inf`,
+/// every anchored facet went non-finite, and nothing welded (#14048).
+pub(super) fn compute_local_anchor(mesh: &Mesh, canon_of: &[usize], canon_pos: &[[f64; 3]]) -> [f64; 3] {
+    let mut used = vec![false; canon_pos.len()];
+    for c in mesh.indices.chunks_exact(3) {
+        let at = |k: usize| canon_of.get(c[k] as usize).copied();
+        if let (Some(a), Some(b), Some(d)) = (at(0), at(1), at(2)) {
+            (used[a], used[b], used[d]) = (true, true, true);
+        }
+    }
+    let corners = || {
+        canon_pos.iter().zip(&used).filter(|&(p, &u)| u && p.iter().all(|c| c.is_finite())).map(|(p, _)| p)
+    };
+    let max_raw = corners().fold(0.0f64, |m, p| {
         m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
     });
     if max_raw >= ANCHOR_ENGAGE_METERS {
-        canon_pos.iter().fold([f64::INFINITY; 3], |acc, p| {
+        corners().fold([f64::INFINITY; 3], |acc, p| {
             [acc[0].min(p[0]), acc[1].min(p[1]), acc[2].min(p[2])]
         })
     } else {

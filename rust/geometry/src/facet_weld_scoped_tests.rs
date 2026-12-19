@@ -668,6 +668,19 @@ fn nan_vertex_does_not_alias_into_the_origin_dedup_cell() {
     assert_eq!(bits(&out)[3..], bits(&welded)[..], "finite vertices weld as without the NaN");
 }
 
+/// #14048. An unreferenced `-inf` vertex does not poison the local-frame anchor.
+/// It dragged the anchor to `-inf`, every anchored facet went non-finite, and
+/// the finite square beside it stayed unwelded.
+#[test]
+fn unreferenced_infinite_vertex_does_not_poison_the_weld_anchor() {
+    let welded = weld_near_coplanar_facets(&jittered_square(0));
+    let mut mesh = jittered_square(0);
+    mesh.positions.extend_from_slice(&[f32::NEG_INFINITY, 0.0, 0.0]);
+    let out = weld_near_coplanar_facets(&mesh);
+    assert_eq!(bits(&out)[..12], bits(&welded)[..], "the square welds as without the stray vertex");
+    assert_eq!(out.positions[12], f32::NEG_INFINITY, "the stray vertex stays as authored");
+}
+
 /// #14048. The same cell aliasing in the post-cut canonicalization replaced the
 /// origin corner of every rebuilt triangle with NaN.
 #[test]

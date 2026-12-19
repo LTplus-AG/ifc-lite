@@ -10,7 +10,7 @@
 
 use crate::error::{Error, Result};
 use crate::extrusion::apply_transform;
-use crate::extrusion_generic::{create_cap_mesh, outward_is_right_hand, ring_signed_area2, Ring};
+use crate::extrusion_generic::{create_cap_mesh, outward_for_area2, ring_signed_area2, Ring};
 use crate::math::tol;
 use crate::mesh::Mesh;
 use crate::profile::Profile2D;
@@ -34,12 +34,8 @@ pub fn extrude_profile_lofted(
     depth: f64,
     transform: Option<Matrix4<f64>>,
 ) -> Result<Mesh> {
-    // `!(depth > 0.0)` also refuses NaN; an infinite depth is no extent either.
-    if !(depth > 0.0) || depth.is_infinite() {
-        return Err(Error::InvalidExtrusion(
-            "Depth must be positive".to_string(),
-        ));
-    }
+    let points = [start, end].into_iter().flat_map(|p| p.outer.iter().chain(p.holes.iter().flatten()));
+    crate::extrusion::validate_extrusion(depth, points)?;
     if start.outer.len() < 3 || end.outer.len() < 3 {
         return Err(Error::InvalidProfile(
             "Lofted extrusion requires both profiles to have ≥3 vertices".to_string(),
@@ -103,23 +99,30 @@ pub fn extrude_profile_lofted(
     Ok(mesh)
 }
 
-/// Resample the shorter loop to the longer one's vertex count via arc-length
-/// interpolation, returning owned copies of both loops at equal length, or
-/// `None` when EITHER loop has a non-finite perimeter (#14048: checking only
-/// the resampled one let two equal-length loops at ±5e307 through).
+/// Owned copies of two loops at one vertex count, or `None` when EITHER loop
+/// has a non-finite perimeter (#14048: checking only the resampled one let two
+/// equal-length loops at ±5e307 through). The shorter loop is resampled by arc
+/// length to the longer one's count, unless the longer loop is collapsed to a
+/// point: it has no corners to keep, so it takes the shorter loop's count
+/// instead (#14048: resampling a unit square up to five copies of its centre
+/// cut its corners and lost a fifth of the base).
 fn match_loop_lengths(
     a: &[Point2<f64>],
     b: &[Point2<f64>],
 ) -> Option<(Vec<Point2<f64>>, Vec<Point2<f64>>)> {
-    let (cum_a, cum_b) = (arc_lengths(a)?, arc_lengths(b)?);
-    if a.len() == b.len() {
-        return Some((a.to_vec(), b.to_vec()));
-    }
-    Some(if a.len() > b.len() {
-        (a.to_vec(), resample_by_arc_length(b, &cum_b, a.len()))
+    let swap = a.len() < b.len();
+    let (long, short) = if swap { (b, a) } else { (a, b) };
+    let long_perimeter = perimeter(long)?;
+    let (long, short) = if long.len() == short.len() {
+        perimeter(short)?;
+        (long.to_vec(), short.to_vec())
+    } else if long_perimeter > 0.0 {
+        (long.to_vec(), resample_by_arc_length(short, &arc_lengths(short)?, long.len()))
     } else {
-        (resample_by_arc_length(a, &cum_a, b.len()), b.to_vec())
-    })
+        perimeter(short)?;
+        (vec![long[0]; short.len()], short.to_vec())
+    };
+    Some(if swap { (short, long) } else { (long, short) })
 }
 
 /// [`resample_by_arc_length`] on its own, with an unparametrisable loop as no
@@ -129,6 +132,26 @@ pub(crate) fn resample_loop(loop_pts: &[Point2<f64>], target: usize) -> Vec<Poin
     arc_lengths(loop_pts).map_or_else(Vec::new, |cum| resample_by_arc_length(loop_pts, &cum, target))
 }
 
+/// Length of a closed loop's edge from vertex `i` to the next.
+fn edge_len(loop_pts: &[Point2<f64>], i: usize) -> f64 {
+    let (p0, p1) = (&loop_pts[i], &loop_pts[(i + 1) % loop_pts.len()]);
+    let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
+    let d = (dx.powi(2) + dy.powi(2)).sqrt();
+    if d.is_infinite() && dx.is_finite() && dy.is_finite() {
+        // The squares overflowed (|d| above ~1e154): rescale first.
+        let m = dx.abs().max(dy.abs());
+        return m * ((dx / m).powi(2) + (dy / m).powi(2)).sqrt();
+    }
+    d
+}
+
+/// A closed loop's perimeter (the last [`arc_lengths`] entry, without the
+/// allocation), or `None` when it is NaN or infinite.
+fn perimeter(loop_pts: &[Point2<f64>]) -> Option<f64> {
+    let total = (0..loop_pts.len()).fold(0.0, |t, i| t + edge_len(loop_pts, i));
+    total.is_finite().then_some(total)
+}
+
 /// Cumulative arc length around a closed loop (`n + 1` entries from 0), or
 /// `None` when its perimeter is NaN or infinite.
 fn arc_lengths(loop_pts: &[Point2<f64>]) -> Option<Vec<f64>> {
@@ -136,16 +159,7 @@ fn arc_lengths(loop_pts: &[Point2<f64>]) -> Option<Vec<f64>> {
     let mut cum = Vec::with_capacity(n + 1);
     cum.push(0.0);
     for i in 0..n {
-        let p0 = &loop_pts[i];
-        let p1 = &loop_pts[(i + 1) % n];
-        let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
-        let mut d = (dx.powi(2) + dy.powi(2)).sqrt();
-        if d.is_infinite() && dx.is_finite() && dy.is_finite() {
-            // The squares overflowed (|d| above ~1e154): rescale first.
-            let m = dx.abs().max(dy.abs());
-            d = m * ((dx / m).powi(2) + (dy / m).powi(2)).sqrt();
-        }
-        cum.push(cum[i] + d);
+        cum.push(cum[i] + edge_len(loop_pts, i));
     }
     // NaN corner, or an extent past ~1e308: no arc length.
     cum.last().is_some_and(|t| t.is_finite()).then_some(cum)
@@ -208,8 +222,8 @@ fn create_lofted_side_walls(
     }
     // The shared rule, on whichever loop has a winding: `edge_a × edge_b` and
     // the unmirrored quad face out of a CCW outer loop and a CW hole.
-    let winding = if has_winding(bottom) { bottom } else { top };
-    let outward_is_right_hand = outward_is_right_hand(winding, ring);
+    let area2 = winding_area2(bottom).unwrap_or_else(|| ring_signed_area2(top));
+    let outward_is_right_hand = outward_for_area2(area2, ring);
     let winding_sign = if outward_is_right_hand { 1.0 } else { -1.0 };
     let base_index = mesh.vertex_count() as u32;
     let mut quad_count = 0u32;
@@ -263,15 +277,16 @@ fn create_lofted_side_walls(
     }
 }
 
-/// Whether a loop's signed area is above the anchored shoelace's rounding
+/// A loop's twice-signed area when it is above the anchored shoelace's rounding
 /// noise (about `n · ε · extent²`), so its sign is a real winding. A collapsed
-/// or collinear loop's near-zero area has a sign of noise.
-fn has_winding(loop_pts: &[Point2<f64>]) -> bool {
+/// or collinear loop's near-zero area has a sign of noise: `None`.
+fn winding_area2(loop_pts: &[Point2<f64>]) -> Option<f64> {
     let (mut lo, mut hi) = (Point2::new(f64::INFINITY, f64::INFINITY), Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
     for p in loop_pts {
         (lo.x, lo.y, hi.x, hi.y) = (lo.x.min(p.x), lo.y.min(p.y), hi.x.max(p.x), hi.y.max(p.y));
     }
     let extent = (hi.x - lo.x).max(hi.y - lo.y);
     let noise = 4.0 * loop_pts.len() as f64 * f64::EPSILON * extent * extent;
-    ring_signed_area2(loop_pts).abs() > noise
+    let area2 = ring_signed_area2(loop_pts);
+    (area2.abs() > noise).then_some(area2)
 }

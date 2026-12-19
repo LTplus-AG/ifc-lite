@@ -99,7 +99,10 @@ fn tri_normal(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<([f64; 3], f64)> 
     // A non-finite length (a NaN / infinite corner) is refused too: passing it
     // through bucketed NaN facets together and overwrote their finite shared
     // corners with NaN (`NaN` comparisons never trip the move guards).
-    v3::normalize(n, 0.0).map(|unit| (unit, len))
+    if !len.is_finite() || len <= 0.0 {
+        return None;
+    }
+    Some(([n[0] / len, n[1] / len, n[2] / len], len))
 }
 
 /// Weld near-coplanar facets (same quantised normal, offsets within the jitter
@@ -122,7 +125,7 @@ pub fn weld_near_coplanar_facets(mesh: &Mesh) -> Mesh {
     }
 
     let (canon_of, canon_pos) = cluster::dedup_canonical_vertices(mesh, vertex_count);
-    let anchor = cluster::compute_local_anchor(&canon_pos);
+    let anchor = cluster::compute_local_anchor(mesh, &canon_of, &canon_pos);
     let facets = cluster::collect_anchored_facets(mesh, vertex_count, &canon_of, &canon_pos, anchor);
     if facets.len() < 2 {
         return mesh.clone();

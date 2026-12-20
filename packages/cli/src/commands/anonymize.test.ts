@@ -497,6 +497,8 @@ describe('selected IFC exports with shared type properties', () => {
           expect.objectContaining({ name: 'IsExternal', value: true }),
         );
       } else {
+        expect(hasType(store, 'IFCPROPERTYSINGLEVALUE')).toBe(false);
+        expect(content).not.toContain('IsExternal');
         expect(hasType(store, 'IFCPROPERTYSET')).toBe(false);
         expect(hasType(store, 'IFCRELDEFINESBYPROPERTIES')).toBe(false);
         expect(content).toMatch(/^#13=IFCWALLTYPE\('[^']+',\$,'[^']+',\$,\$,\$,\$,\$,\$,\.STANDARD\.\);$/m);

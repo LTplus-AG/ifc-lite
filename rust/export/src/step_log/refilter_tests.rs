@@ -111,12 +111,20 @@ fn type_object_narrowing_handles_surrounding_and_internal_step_comments() {
         ));
     }
 
-    // Malformed or multi-list slots are refused by unwrap_list_slot.
-    assert_eq!(unwrap_list_slot("(#7)(#11)"), None);
-    assert_eq!(unwrap_list_slot("/*c*/(#7)/*d*/(#11)"), None);
-    assert_eq!(unwrap_list_slot("/* unclosed (#7)"), None);
-    assert_eq!(unwrap_list_slot("(#7 /* unclosed)"), None);
-    assert_eq!(unwrap_list_slot("(#7) /* unclosed"), None);
+    // Never treat a prefix of a malformed slot as the full property list.
+    for slot in [
+        "(#7)(#11)",
+        "/*c*/(#7)/*d*/(#11)",
+        "/* unclosed (#7)",
+        "(#7 /* unclosed)",
+        "(#7) /* unclosed",
+    ] {
+        let line = format!("#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,{slot},(#15),$,$,.STANDARD.);");
+        assert!(matches!(
+            filter_source_line(&line, 5, "IFCWALLTYPE", "IFC4", &|id| id == 7, true),
+            Filtered::Keep
+        ), "unexpected rewrite of {slot}");
+    }
 
     // Relationship list slots share the same trivia-preserving unwrapper.
     let rel = "#20=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000020',$,$,$,/*c*/(#7,#11)/*d*/,#99);";

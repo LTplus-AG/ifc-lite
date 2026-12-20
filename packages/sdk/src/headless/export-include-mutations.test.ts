@@ -374,7 +374,8 @@ describe('headless bim.export.ifc includeMutations option', () => {
 
       const editedStep = await checkSelection(true, 'REI 120', null);
       expect(editedStep).toMatch(/^#30=IFCWALLTYPE\([^;]*,\(#\d+\),/m);
-      expect(editedStep).not.toMatch(/^#(?:21|31|33|34)=/m);
+      expect(editedStep).not.toMatch(/^#(?:21|31|32|33|34)=/m);
+      expect(editedStep).not.toContain('REI 60');
     });
   });
 

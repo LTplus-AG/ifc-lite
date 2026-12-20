@@ -31,7 +31,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { viewportRenderOptions } from './viewport-render-options';
 import { fieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { GpuFramePacer } from './gpuFramePacer';
-import { ContinuousRenderThrottle } from './continuousRenderThrottle';
+import { ContinuousRenderThrottle, deferDrainRedraw } from './continuousRenderThrottle';
 /** Sun cast-shadow render options, driven by the Environment panel (#2670). */
 export interface SunShadowSettings {
   enabled: boolean;
@@ -140,6 +140,8 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     let lastRotationUpdate = 0;
     let lastScaleUpdate = 0;
     let lastRenderTime = 0;
+    let lastSubmitTime = -Infinity;
+    let lastSubmitCost = 0;
     let wasInteracting = false;
     let residencyRestoreErrorLogged = false;
     let renderErrorLogged = false;
@@ -229,7 +231,10 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
       // preserve canvas contents between frames then show BLANK while orbiting
       // and only "reappear" on release — the reported bug. The large-model
       // interaction throttle still caps the cadence via `throttled`.
-      const wantsRender = (isAnimating || renderRequested || queueFlushed || isInteractingRef.current) && !throttled;
+      const draining = queueFlushed && deferDrainRedraw(lastSubmitCost, performance.now() - lastSubmitTime,
+        isContinuousRender, useViewerStore.getState().geometryStreamingActive, scene.hasQueuedMeshes());
+      if (draining) renderer.requestRender();
+      const wantsRender = !draining && (isAnimating || renderRequested || queueFlushed || isInteractingRef.current) && !throttled;
       const gpuBacklogged = wantsRender && framePacer.saturated(renderer.getGPUDevice(), performance.now());
       // A held-back frame keeps its request; queueFlushed is per-iteration only.
       if (gpuBacklogged && queueFlushed) renderer.requestRender();
@@ -286,7 +291,9 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
         throttle.noteRenderCost(stats && stats.timestamp >= renderStart ? stats.cpuMs : performance.now() - renderStart);
         // Only a frame that really reached the queue can owe the page a completion.
         if (submitted) {
-          framePacer.noteSubmit(renderer.getGPUDevice(), performance.now());
+          lastSubmitTime = performance.now();
+          lastSubmitCost = stats && stats.timestamp >= renderStart ? stats.cpuMs : 0;
+          framePacer.noteSubmit(renderer.getGPUDevice(), lastSubmitTime);
           noteLiveFrameSubmitted(renderer); // the measure pass below may compare picks again (#9031)
         } else if (!threw) {
           // The pickers still mirror a capture, and the measure pass waits on

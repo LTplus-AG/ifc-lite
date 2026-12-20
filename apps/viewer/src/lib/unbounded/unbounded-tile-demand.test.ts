@@ -26,13 +26,14 @@ function setup(
   read: (id: number) => Promise<ArrayBuffer | null>,
   missing = 0,
   meshBuffer = (id: number) => encoded(id, 1),
+  sharedAnchor = false,
 ) {
   const visible = new Set([0]);
   const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
   const controller = new AbortController();
   let peak = 0;
   const demand = new TileDemand(tiles, {
-    signal: controller.signal,
+    sharedAnchor, signal: controller.signal,
     cache: {
       readCachedTile: read,
       async readTileProducts(id) { return Uint32Array.of(id + 200); },
@@ -58,6 +59,33 @@ function setup(
 }
 
 describe('streaming demand (#13165)', () => {
+  it('refines a shared-placement city across the file even at fit-all distance', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES * 3;
+    const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 0));
+    for (const shared of [false, true]) {
+      const s = setup(tiles, async id => encoded(id, 1), 0, undefined, shared);
+      s.demand.update([0, 0, 30000], 800);
+      await setImmediate();
+      assert.equal(s.uploaded.length, shared ? DEFAULT_MAX_RESIDENT_TILES : 0);
+      if (shared) {
+        assert.ok(s.visible.has(1));
+        assert.ok(s.visible.has(n));
+        assert.ok(s.peak() <= DEFAULT_MAX_RESIDENT_TILES + 1);
+        // GPU byte pressure can evict a tile before the count cap. Orbiting
+        // changes no ranking here and must not start an eviction loop.
+        s.visible.delete(1);
+        s.demand.update([20, 0, 30000], 800, performance.now() + 200);
+        await setImmediate();
+        assert.equal(s.uploaded.length, DEFAULT_MAX_RESIDENT_TILES);
+        assert.equal(s.warnings.length, 1, 'warn once when the overview cannot include every tile');
+        s.demand.setProbeTile(tiles[0]);
+        await setImmediate();
+        assert.ok(s.visible.has(1), 'an explicit pick may still request an evicted tile');
+      }
+      s.controller.abort();
+    }
+  });
+
   it('lets a new view displace tiles at capacity and leaves a stationary view stable', async () => {
     const n = DEFAULT_MAX_RESIDENT_TILES;
     const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 0));

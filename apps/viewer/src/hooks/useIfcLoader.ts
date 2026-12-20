@@ -8,6 +8,7 @@
  * cache management, and server-side parsing delegation
  *
  */
+import { resetCityBatching, configureCityBatching } from '../utils/cityBatching.js';
 import { gpuOnlyRequested, installGpuOnlyResidency } from '@/lib/geometry-backing/gpu-only-mode';
 import { useCallback, useEffect, useRef } from 'react';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
@@ -427,7 +428,7 @@ export function useIfcLoader() {
           replacedScene ??= captureReplacedScene(st.models); clearModelLoadedSnapshot(); resetGlobalInstancingArm(); // the plan's telemetry arm starts at the default
           getGlobalRenderer()?.getScene()?.setColdGeometryProvider(null);
           resetViewerState({ preserveLoading: true });
-          clearAllModels(); resetOutOfCoreArm(); notifyPrimaryLoadReset(); // out-of-core telemetry + scout reset
+          clearAllModels(); resetOutOfCoreArm(); notifyPrimaryLoadReset(); resetCityBatching(getGlobalRenderer()); // out-of-core telemetry + scout reset
           options?.onPrimaryReset?.();
           const prevScene = getGlobalRenderer()?.isReady() ? getGlobalRenderer()!.getScene() : null;
           if (prevScene) for (const idx of prevScene.getInstancedModelIndices()) prevScene.removeInstancedTemplatesForModel(idx);
@@ -605,6 +606,7 @@ export function useIfcLoader() {
       const earlyReadPromise = !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
       earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
       beginLoad();
+      if (target.kind === 'primary' && headFormat === 'ifc' && !streamingFileOoc) configureCityBatching(getGlobalRenderer(), file.size, headBuf);
 
       if (landXmlCandidate && !pointCloudFormat) {
         // A .xml file is handed to the authoritative LandXML parser, which

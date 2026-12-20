@@ -21,6 +21,11 @@ import type { UnboundedTileMeta } from './tile-codec.js';
 const MAX_ACTIVE_CELLS = 40_000;
 const PRODUCT_HALF_EXTENT_M = 1.5;
 
+/** All resolved anchors coincide when the only extent is the binner padding. */
+export function hasSingleAnchor(min: readonly number[], max: readonly number[]): boolean {
+  return min.every((v, i) => max[i]! - v <= 2 * PRODUCT_HALF_EXTENT_M);
+}
+
 export class SpatialTileBinner {
   readonly tiles: UnboundedTileMeta[] = [];
   private activeCellToTile = new Map<string, UnboundedTileMeta | null>();

@@ -212,7 +212,7 @@ fn widest_gap(holes: &[(f64, f64)], span: f64) -> Option<f64> {
         let start = lo.rem_euclid(span);
         intervals.push((start, start + width));
     }
-    intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    crate::math::sort_spans_by_start(&mut intervals);
     let mut end = intervals.iter().map(|p| p.1).reduce(f64::max)? - span;
     let mut widest = 0.;
     let mut seam = None;

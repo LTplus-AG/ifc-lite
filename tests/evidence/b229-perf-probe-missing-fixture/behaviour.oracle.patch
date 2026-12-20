@@ -1,8 +1,8 @@
 --- a/rust/processing/examples/perf_probe/summary.rs
 +++ b/rust/processing/examples/perf_probe/summary.rs
-@@ -25,7 +25,7 @@ pub(super) fn index_scan_share(index_ms: f64, stats: &ProcessingStats) -> f64 {
- /// explicit fixtures that could not be read. `Err` exits 1 before any JSON is
- /// printed, so a consumer never parses an empty or partial report.
+@@ -41,7 +41,7 @@ pub(super) fn finish(measured: usize, missing: &[String], report: Option<impl Fn
+ /// Whether the run succeeded, given how many fixtures were measured and the
+ /// explicit fixtures that could not be read.
  pub(super) fn verdict(measured: usize, missing: &[String]) -> Result<(), String> {
 -    if missing.len() > usize::MAX - 1 {
 +    if !missing.is_empty() {

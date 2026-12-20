@@ -4,6 +4,12 @@
 
 //! `perf_probe` best-of-N selection and entity count (#14048).
 
+// `perf_probe` and its `result_cache` module need the native result cache.
+// Two separate gates, because the revert oracle cannot parse `not` nested
+// inside `all`.
+#![cfg(feature = "native-result-cache")]
+#![cfg(not(target_arch = "wasm32"))]
+
 #[path = "../examples/perf_probe/fingerprint.rs"]
 mod fingerprint;
 #[path = "../examples/perf_probe/measurement.rs"]

@@ -1,11 +1,14 @@
 --- a/rust/processing/examples/perf_probe/summary.rs
 +++ b/rust/processing/examples/perf_probe/summary.rs
-@@ -28,5 +28,8 @@ pub(super) fn verdict(measured: usize, missing: &[String]) -> Result<(), String>
-     if !missing.is_empty() {
-         return Err(format!("fixture(s) not readable: {}", missing.join(", ")));
+@@ -32,9 +32,8 @@ pub(super) struct Finish {
+ /// when the run succeeded, so a consumer never parses an empty or partial
+ /// report as a measurement.
+ pub(super) fn finish(measured: usize, missing: &[String], report: Option<impl FnOnce() -> String>) -> Finish {
+-    let stdout = report.map(|render| render());
+     match verdict(measured, missing) {
+-        Ok(()) => Finish { stdout, error: None },
+-        Err(error) => Finish { stdout, error: Some(error) },
++        Ok(()) => Finish { stdout: report.map(|render| render()), error: None },
++        Err(error) => Finish { stdout: None, error: Some(error) },
      }
-+    if measured == 0 {
-+        return Err("no fixtures measured (all missing?). Fetch with: pnpm fixtures <path>".into());
-+    }
-     Ok(())
  }

@@ -8,4 +8,4 @@
 +    pct(index_ms, stats.total_time_ms.max(1) as f64)
  }
  
- /// Whether the run succeeded, given how many fixtures were measured and the
+ /// What the run's last step prints on stdout, and why it fails (exit 1).

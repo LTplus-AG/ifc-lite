@@ -49,7 +49,8 @@
 //! be compared exactly.
 //!
 //! A missing `--suite` fixture is skipped; a missing fixture named on the
-//! command line fails the run (exit 1, no JSON).
+//! command line fails the run (exit 1, no JSON). Under `--precise-phases`
+//! any unreadable fixture, suite or not, exits 1 at once.
 //!
 //! `--single-thread` pins the rayon global pool to one worker, so the run is
 //! deterministic enough to count instructions. Built with
@@ -275,11 +276,13 @@ fn main() {
         }
     }
 
-    if let Err(message) = summary::verdict(probes.len(), &missing) {
+    let summary::Finish { stdout, error } =
+        summary::finish(probes.len(), &missing, json.then_some(|| report::json(&probes)));
+    if let Some(stdout) = stdout {
+        println!("{stdout}");
+    }
+    if let Some(message) = error {
         eprintln!("\n{message}");
         std::process::exit(1);
-    }
-    if json {
-        println!("{}", report::json(&probes));
     }
 }

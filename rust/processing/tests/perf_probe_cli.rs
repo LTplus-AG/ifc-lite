@@ -4,6 +4,12 @@
 
 //! `perf_probe` argument parsing and final verdict (#14048).
 
+// `perf_probe` and its `result_cache` module need the native result cache.
+// Two separate gates, because the revert oracle cannot parse `not` nested
+// inside `all`.
+#![cfg(feature = "native-result-cache")]
+#![cfg(not(target_arch = "wasm32"))]
+
 #[path = "../examples/perf_probe/cli.rs"]
 #[allow(dead_code)]
 mod cli;
@@ -15,7 +21,7 @@ mod result_cache;
 mod summary;
 
 use ifc_lite_processing::ProcessingStats;
-use summary::{index_scan_share, pct, verdict};
+use summary::{finish, index_scan_share, pct, verdict, Finish};
 
 fn parse(args: &[&str]) -> Result<cli::Options, String> {
     cli::parse(args.iter().map(|arg| arg.to_string()), &["suite.ifc"])
@@ -40,11 +46,21 @@ fn suite_fixtures_are_marked_optional() {
     assert!(parse(&[]).is_err());
 }
 
-/// With every fixture missing, `--json` printed `[\n]` before exiting 1.
+/// With every fixture missing, `--json --suite` printed `[\n]` on stdout and
+/// then exited 1. The run must fail with nothing on stdout, and the report
+/// must not even be rendered.
 #[test]
-fn nothing_measured_fails_the_run() {
-    assert!(verdict(0, &[]).is_err());
-    assert_eq!(verdict(2, &[]), Ok(()));
+fn nothing_measured_fails_the_run_with_empty_stdout() {
+    let failed = finish(0, &[], Some(|| -> String { panic!("rendered a failed run's report") }));
+    assert_eq!(failed.stdout, None, "a failed run prints no JSON");
+    assert!(failed.error.is_some(), "and exits 1");
+    let failed = finish(0, &[], Some(|| "[\n]".to_string()));
+    assert_eq!((failed.stdout.as_deref(), failed.error.is_some()), (None, true));
+    assert_eq!(
+        finish(2, &[], Some(|| "[report]".to_string())),
+        Finish { stdout: Some("[report]".into()), error: None }
+    );
+    assert_eq!(finish(2, &[], None::<fn() -> String>), Finish { stdout: None, error: None });
 }
 
 /// A missing fixture named on the command line was skipped with exit 0.
@@ -52,6 +68,8 @@ fn nothing_measured_fails_the_run() {
 fn a_missing_explicit_fixture_fails_the_run() {
     let error = verdict(1, &["b.ifc".into()]).unwrap_err();
     assert!(error.contains("b.ifc"), "{error}");
+    let failed = finish(1, &["b.ifc".into()], Some(|| "[report]".to_string()));
+    assert_eq!((failed.stdout, failed.error.is_some()), (None, true));
 }
 
 /// The scan share was computed from `index_ms as u64`, so 0.5 ms read as 0%.

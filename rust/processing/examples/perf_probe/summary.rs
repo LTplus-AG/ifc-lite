@@ -21,9 +21,25 @@ pub(super) fn index_scan_share(index_ms: f64, stats: &ProcessingStats) -> f64 {
     pct(index_ms, stats.total_time_ms.max(1) as f64)
 }
 
+/// What the run's last step prints on stdout, and why it fails (exit 1).
+#[derive(Debug, PartialEq)]
+pub(super) struct Finish {
+    pub(super) stdout: Option<String>,
+    pub(super) error: Option<String>,
+}
+
+/// The run's last step. `report` renders the `--json` output; it runs only
+/// when the run succeeded, so a consumer never parses an empty or partial
+/// report as a measurement.
+pub(super) fn finish(measured: usize, missing: &[String], report: Option<impl FnOnce() -> String>) -> Finish {
+    match verdict(measured, missing) {
+        Ok(()) => Finish { stdout: report.map(|render| render()), error: None },
+        Err(error) => Finish { stdout: None, error: Some(error) },
+    }
+}
+
 /// Whether the run succeeded, given how many fixtures were measured and the
-/// explicit fixtures that could not be read. `Err` exits 1 before any JSON is
-/// printed, so a consumer never parses an empty or partial report.
+/// explicit fixtures that could not be read.
 pub(super) fn verdict(measured: usize, missing: &[String]) -> Result<(), String> {
     if !missing.is_empty() {
         return Err(format!("fixture(s) not readable: {}", missing.join(", ")));

@@ -890,11 +890,12 @@ export function useIfcLoader() {
 
       const runMainThreadParser = async (): Promise<IfcDataStore> => {
         if (!geometryProcessor.getApi()) await geometryProcessor.init();
+        if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
         const parserWasmApi = geometryProcessor.getApi();
         const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(file) : buffer;
         if (metadataAbort.signal.aborted || isStale()) throw new DOMException('Metadata load cancelled', 'AbortError');
         return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(source, {
-          wasmApi: parserWasmApi ?? undefined,
+          wasmApi: parserWasmApi ?? undefined, preScannedEntityIndex: parserEntityIndexHandoff.getLatest(),
           onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
         }));
       };
@@ -955,7 +956,7 @@ export function useIfcLoader() {
             memoryAccounting.recordPhase({ phase: 'parser-failed' });
             modelCompletion?.failMetadata(err);
           })
-          .finally(() => { geometryHandle?.parseSettled(); });
+          .finally(() => { parserEntityIndexHandoff.clear(); geometryHandle?.parseSettled(); });
       };
 
       const fallbackIdentity = () => placementSourceIdentity(file, () => isStale());

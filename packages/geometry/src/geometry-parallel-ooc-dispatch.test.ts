@@ -1020,8 +1020,54 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     );
     expect(workerOf(10)).toBeGreaterThanOrEqual(0);
     expect(workerOf(10)).toBe(workerOf(12)); // affinity 77 stays sticky on one worker
+    expect(workerOf(13)).toBeGreaterThanOrEqual(0);
     expect(workerOf(13)).toBe(workerOf(15)); // affinity 88 stays sticky on one worker
     for (const uniqueId of [11, 14, 16, 17]) expect(workerOf(uniqueId)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('enforces <=2 in-flight backpressure across mixed sticky + small zero-affinity waves and delivers every job once', () => {
+    const inFlight = [0, 0];
+    const maxInFlight = [0, 0];
+    const delivered: number[] = [];
+    const pendingAck: Array<{ worker: number }> = [];
+    let drained = 0;
+    const queue = createSparseLocalityQueue(
+      2,
+      (worker, sub) => {
+        inFlight[worker]++;
+        maxInFlight[worker] = Math.max(maxInFlight[worker], inFlight[worker]);
+        for (let i = 0; i < sub.length; i += 3) delivered.push(sub[i]);
+        pendingAck.push({ worker });
+      },
+      () => { drained++; },
+    );
+    expect(typeof queue.enqueueForWorker).toBe('function');
+    // 1) Initial 1024-job wave -> 1 slice per worker.
+    queue.enqueue(makeJobs(1024, 1));
+    // 2) Three mixed waves combining 1,200 sticky mapped jobs per worker + 2 small 0-affinity jobs each, with acks withheld.
+    let nextId = 2000;
+    for (let wave = 0; wave < 3; wave++) {
+      queue.enqueueForWorker(0, makeJobs(1200, nextId)); nextId += 1200;
+      queue.enqueueForWorker(1, makeJobs(1200, nextId)); nextId += 1200;
+      queue.enqueue(makeJobs(2, nextId)); nextId += 2;
+    }
+    expect(maxInFlight[0]).toBeLessThanOrEqual(2);
+    expect(maxInFlight[1]).toBeLessThanOrEqual(2);
+    expect(queue.deferStreamEnd()).toBe(true);
+    expect(drained).toBe(0);
+
+    // Drain every ack and verify exactly-once delivery and single drain termination.
+    while (pendingAck.length > 0) {
+      const done = pendingAck.shift()!;
+      inFlight[done.worker]--;
+      queue.onSliceDone(done.worker);
+      expect(maxInFlight[0]).toBeLessThanOrEqual(2);
+      expect(maxInFlight[1]).toBeLessThanOrEqual(2);
+    }
+    expect(drained).toBe(1);
+    const expectedTotal = 1024 + 3 * (1200 + 1200 + 2);
+    expect(delivered.length).toBe(expectedTotal);
+    expect(new Set(delivered).size).toBe(expectedTotal);
   });
 
   it('enforces <=2 in-flight backpressure on sticky per-worker affinity queues and defers stream-end until drained', () => {

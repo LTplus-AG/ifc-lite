@@ -22,7 +22,9 @@ import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from '.
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import { restoreInstancedAppearance, type SceneRecoveryHost } from './scene-device-recovery.js';
-import type { InstanceUploadHost } from './scene-instance-upload.js';
+import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { createInstancedRteDeltaStream } from './instanced-rte.js';
+import { interleaveTemplateVertices, type InstanceUploadHost } from './scene-instance-upload.js';
 
 type Ids = ReadonlySet<number> | null | undefined;
 
@@ -59,6 +61,8 @@ export class SceneInstancePool {
    *  pool's device limits (`decline`): the pool does not engage until the scene is cleared. */
   private blocked = false;
   private current: GpuInstancePool | null = null;
+  private onRejected?: (device: GPUDevice) => void;
+  setOnPipelineRejected(cb: (device: GPUDevice) => void): void { this.onRejected = cb; }
   /** Hide/isolate inputs last applied (their own copies). */
   private hidden = new Set<number>();
   private hiddenModelPool = new Map<number, number>(); // poolIndex -> expressId hidden via direct snapshot model hide
@@ -172,10 +176,10 @@ export class SceneInstancePool {
   /** The pool, or null when the per-template path is active. */
   get pool(): GpuInstancePool | null { return this.current; }
 
-  /** The pool for a new upload, created on first use; null when disabled or not engaged yet. */
+  /** The pool for a new upload, created on first use; null when disabled, rejected, or not engaged yet. */
   ensure(device: GPUDevice): GpuInstancePool | null {
-    if (!this.on) return null;
-    return (this.current ??= new GpuInstancePool(device));
+    if (!this.on || GpuInstancePool.isDeviceRejected(device)) return null;
+    return (this.current ??= new GpuInstancePool(device, () => this.onRejected?.(device)));
   }
 
   /** Register a freshly uploaded template's occurrences at `base`; it shares its draw group's base mesh. */
@@ -293,7 +297,7 @@ export class SceneInstancePool {
   rebuild(device: GPUDevice, templates: readonly (InstancedTemplateGPU | undefined)[], cpu: readonly (InstancedTemplateCpu | undefined)[],
     occurrences: ReadonlyMap<number, readonly InstancedOccurrence[]>, radiiBySlot: ReadonlyMap<number, Float32Array>): void {
     this.clear();
-    const pool = new GpuInstancePool(device);
+    const pool = new GpuInstancePool(device, () => this.onRejected?.(device));
     this.current = pool;
     const bases = new Map<number, number>();
     for (let slot = 0; slot < templates.length; slot++) {
@@ -338,7 +342,7 @@ export class SceneInstancePool {
 
 /** The Scene state engaging the pool mid-load touches. */
 export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'instanceSuppression' | 'unionInstancedWorldAabb' | 'writeInstanceFlags'
-  | 'writeInstanceColor' | 'writeOriginalInstanceColors' | 'instancedGhosted' | 'refreshLiveInstancedTemplates'> & {
+  | 'writeInstanceColor' | 'writeOriginalInstanceColors' | 'instancedGhosted' | 'instancedDevice' | 'refreshLiveInstancedTemplates'> & {
   keyedInstancing: { seal(host: InstanceUploadHost): void };
   instancedHidden: Set<number>;
   instancedVisibilityDirty: boolean;
@@ -354,10 +358,31 @@ export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'insta
  * and ISOLATED bits, so the per-template hidden set is cleared before the
  * flags are re-written and the next visibility sync applies in full.
  */
+export function recoverGpuInstancePoolRejection(host: PoolEngageHost, device: GPUDevice): void {
+  if (!host.instancePool.pool || (host.instancedDevice && host.instancedDevice !== device)) return;
+  host.instancePool.disable();
+  const ownedBase = new Set<GPUBuffer>();
+  for (let slot = 0; slot < host.instancedTemplates.length; slot++) {
+    const t = host.instancedTemplates[slot], cpu = host.instancedTemplateCpu[slot];
+    if (!t || !cpu || t.poolGroup === undefined) continue;
+    t.poolGroup = undefined;
+    if (ownedBase.has(t.vertexBuffer) && cpu.positions.length > 0 && cpu.indices.length > 0) {
+      t.vertexBuffer = createStaticGpuBuffer(device, new Uint8Array(interleaveTemplateVertices(cpu.positions, cpu.normals)), GPUBufferUsage.VERTEX);
+      t.indexBuffer = createStaticGpuBuffer(device, cpu.indices, GPUBufferUsage.INDEX);
+    } else ownedBase.add(t.vertexBuffer);
+    t.instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(cpu.instanceData, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+    t.rteDeltas = createInstancedRteDeltaStream(device, t.instanceCount);
+  }
+  for (const list of host.instancedEntityMap.values()) for (const loc of list) loc.poolIndex = undefined;
+  restoreInstancedAppearance(host, device); host.instancedVisibilityDirty = true;
+  host.refreshLiveInstancedTemplates(); host.requestRenderAfterInstanceRecovery?.();
+}
+
 export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice): void {
   // Every live occurrence must fit the pool's tables: one left out would stop drawing once passes take the pool path.
   const limits = device.limits, fits = limits ? Math.floor(Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize) / INSTANCE_STRIDE_BYTES) : Infinity;
-  if (host.instancePool.allocatedOccurrences > fits) { host.instancePool.decline(); return; }
+  if (GpuInstancePool.isDeviceRejected(device) || host.instancePool.allocatedOccurrences > fits) { host.instancePool.decline(); return; }
+  host.instancePool.setOnPipelineRejected((rejectedDevice) => recoverGpuInstancePoolRejection(host, rejectedDevice));
   host.keyedInstancing.seal(host);
   const views = new Map<number, DataView>();
   host.instancePool.migrate(device, host.instancedTemplates, host.instancedTemplateCpu, host.instancedEntityMap, (eid, loc) => {

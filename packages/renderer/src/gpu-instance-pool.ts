@@ -75,8 +75,12 @@ export class GpuInstancePool {
   private readonly cullPipeline: GPUComputePipeline;
   private readonly resetPipeline: GPUComputePipeline;
   private isolationActive = false;
-
-  constructor(device: GPUDevice) {
+  private static readonly rejectedDevices = new WeakSet<GPUDevice>();
+  static isDeviceRejected(device: GPUDevice): boolean { return GpuInstancePool.rejectedDevices.has(device); }
+  private validated = false;
+  readonly validationDone: Promise<boolean>;
+  get isValidationPending(): boolean { return !this.validated; }
+  constructor(device: GPUDevice, onPipelineRejected?: (error: GPUError) => void) {
     this.device = device;
     const l = device.limits;
     this.maxOccurrences = l ? Math.floor(Math.min(l.maxBufferSize, l.maxStorageBufferBindingSize) / INSTANCE_STRIDE_BYTES) : Infinity;
@@ -95,8 +99,13 @@ export class GpuInstancePool {
     const module = device.createShaderModule({ label: 'gpu-instance-cull', code: gpuInstanceCullWgsl });
     this.cullPipeline = device.createComputePipeline({ label: 'gpu-instance-cull', layout: this.pipelineLayout, compute: { module, entryPoint: 'cull' } });
     this.resetPipeline = device.createComputePipeline({ label: 'gpu-instance-reset', layout: this.pipelineLayout, compute: { module, entryPoint: 'resetArgs' } });
-    // Reported, not recovered: once the pool owns instanced records there is no per-template copy to fall back to.
-    void device.popErrorScope().then((error) => { if (error) console.error('[GpuInstancePool] cull pipeline rejected:', error.message); });
+    this.validationDone = device.popErrorScope().then((error) => {
+      this.validated = true;
+      if (!error) return true;
+      GpuInstancePool.rejectedDevices.add(device);
+      console.error('[GpuInstancePool] cull pipeline rejected:', error.message);
+      onPipelineRejected?.(error); return false;
+    });
   }
 
   get occurrenceCount(): number { return this.count; }

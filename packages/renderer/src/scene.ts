@@ -1943,7 +1943,14 @@ export class Scene {
   }
 
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
-  releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry(); }
+  releaseInstancedCpuGeometry(): void {
+    const pool = this.instancePool.pool, epoch = this.clearEpoch;
+    if (pool?.isValidationPending) {
+      void pool.validationDone.then((ok) => { if (ok && epoch === this.clearEpoch && this.instancePool.pool === pool) { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry(); } });
+      return;
+    }
+    releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry();
+  }
   resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.gpuBatches.clear(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat, instanced, or GPU-tessellated piece, placements kept
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch

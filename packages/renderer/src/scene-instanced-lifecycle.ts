@@ -7,7 +7,7 @@ import { getGpuCodecFor } from './gpu-codec-loader.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { prepareInstancedRender } from './instanced-render.js';
 import { createInstancedRteDeltaStream } from './instanced-rte.js';
-import { engageGpuInstancePool } from './scene-gpu-instancing.js';
+import { engageGpuInstancePool, recoverGpuInstancePoolRejection } from './scene-gpu-instancing.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { destroyInstancedTemplateGpu, type InstancedOccurrence, type InstancedTemplateGPU } from './scene-instance-types.js';
 import { uploadInstancedTemplate } from './scene-instance-upload.js';
@@ -139,6 +139,7 @@ export function addInstancedShardIn(
   scene.instancedDevice = device; // cached for per-instance selection/overlay writeBuffer
   scene.bumpPickGeometryRevision();
   const prepared = prepareInstancedRender(shard);
+  scene.instancePool.setOnPipelineRejected((rejectedDevice) => recoverGpuInstancePoolRejection(scene, rejectedDevice));
   if (scene.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) {
     engageGpuInstancePool(scene, device); // a requested pool crossed its threshold
   }

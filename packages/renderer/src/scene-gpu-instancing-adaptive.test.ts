@@ -363,4 +363,48 @@ describe('GPU instance pool sizing', () => {
     assert.equal(groups.at(g)!.members[0]!.vertexBuffer, a.vertexBuffer, 'the survivor draws with the shared mesh');
     assert.equal(groups.leave(g, 1), true);
   });
+
+  it('recovers templates back to per-template buffers when compute-pipeline validation fails asynchronously', async () => {
+    let recoveredRedraws = 0;
+    const scene = new Scene(() => { recoveredRedraws++; });
+    const { device: base } = device();
+    let inComputeScope = false;
+    let resolveComputeScope!: (err: GPUError | null) => void;
+    const rejectingDevice = Object.assign(Object.create(base), {
+      createComputePipeline: () => { inComputeScope = true; return {}; },
+      popErrorScope: () => {
+        if (!inComputeScope) return Promise.resolve(null);
+        inComputeScope = false;
+        return new Promise<GPUError | null>((resolve) => { resolveComputeScope = resolve; });
+      },
+    }) as GPUDevice;
+    scene.setGpuInstancing(true, 6);
+    scene.addInstancedShard(rejectingDevice, shard(4, 100), 0);
+    scene.setInstancedSelection(new Set([101]));
+    scene.addInstancedShard(rejectingDevice, shard(4, 200), 0);
+    assert.ok(scene.getGpuInstancePool(), 'pool engaged before async validation resolves');
+    // Even if CPU vertex release is requested before popErrorScope settles, recovery keeps CPU vertices until validated.
+    scene.releaseInstancedCpuGeometry();
+
+    resolveComputeScope({ message: 'simulated compute pipeline rejection' } as GPUError);
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.ok(scene.getGpuInstancePool() === null, 'rejected pool must be disabled and destroyed');
+    assert.ok(recoveredRedraws >= 1, 'recovery must request a redraw');
+    const templates = (scene as unknown as Internals).instancedTemplates;
+    const t0 = templates[0]!, t1 = templates[1]!;
+    assert.equal((t0 as unknown as { poolGroup?: number }).poolGroup, undefined);
+    assert.equal((t1 as unknown as { poolGroup?: number }).poolGroup, undefined);
+    assert.equal(t0.instanceBuffer.size, 4 * 88, 'template 0 restored per-template instance buffer');
+    assert.equal(t1.instanceBuffer.size, 4 * 88, 'template 1 restored per-template instance buffer');
+    assert.equal(t0.instanceBuffer.destroyed, false);
+    assert.equal(t1.instanceBuffer.destroyed, false);
+    assert.notEqual(t0.vertexBuffer, t1.vertexBuffer, 'shared base mesh must be unshared for independent per-template lifecycle');
+
+    // Subsequent loads on the same rejected device stay on the per-template path.
+    scene.clear();
+    scene.setGpuInstancing(true, 2);
+    scene.addInstancedShard(rejectingDevice, shard(4, 300), 0);
+    assert.ok(scene.getGpuInstancePool() === null, 'previously rejected device must not re-engage broken pool');
+  });
 });

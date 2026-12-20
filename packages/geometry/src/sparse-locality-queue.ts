@@ -117,7 +117,17 @@ export function createSparseLocalityQueue(
     enqueue(jobs) {
       const totalSubJobs = Math.floor(jobs.length / 3);
       if (workerCount <= 0 || totalSubJobs === 0) return;
-      if (totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS || workerCount === 1) {
+      if (workerCount === 1) {
+        const q = workerPending[0];
+        for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {
+          const end = Math.min(totalSubJobs, start + LOCALITY_SLICE_JOBS);
+          q.push(start === 0 && end === totalSubJobs ? jobs : jobs.slice(start * 3, end * 3));
+          workerPendingCount++;
+        }
+        pumpWorker(0);
+        return;
+      }
+      if (totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS) {
         for (let i = 0; i < workerCount; i++) {
           const subJobs = Math.floor((totalSubJobs - i + workerCount - 1) / workerCount);
           if (subJobs === 0) continue;
@@ -127,9 +137,10 @@ export function createSparseLocalityQueue(
             sub[j + 1] = jobs[src + 1];
             sub[j + 2] = jobs[src + 2];
           }
-          inFlight[i]++;
-          postChunk(i, sub);
+          workerPending[i].push(sub);
+          workerPendingCount++;
         }
+        pumpAll();
         return;
       }
       for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {

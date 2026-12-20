@@ -25,13 +25,23 @@ const BYTE_COMMA = 44; // ','
 const BYTE_SLASH = 47; // '/'
 const BYTE_ZERO = 48; // '0'
 const BYTE_EQ = 61; // '='
+const BYTE_BACKSLASH = 92; // '\\'
+const BYTE_UPPER_S = 83; // 'S'
 const MAX_U32 = 0xffff_ffff;
+const MAX_SCRATCH_BYTES = 2 * 1024 * 1024;
+const MAX_RELATIONSHIP_PAIRS = 4_000_000;
 
-/** Skip a STEP `'...'` string (with `''` escapes); returns index of closing quote or `end`. */
+/** Within a STEP string literal, `\S\` (PAGE) consumes its next character, including `'`. */
+function isPageQuoteOperand(bytes: Uint8Array, i: number): boolean {
+  return i >= 3 && bytes[i - 1] === BYTE_BACKSLASH && bytes[i - 2] === BYTE_UPPER_S && bytes[i - 3] === BYTE_BACKSLASH;
+}
+
+/** Skip a STEP `'...'` string (with `\S\` PAGE and `''` escapes); returns index of closing quote or `end`. */
 function skipStepString(bytes: Uint8Array, i: number, end: number): number {
   i++;
   while (i < end) {
     if (bytes[i] === BYTE_QUOTE) {
+      if (isPageQuoteOperand(bytes, i)) { i++; continue; }
       if (i + 1 < end && bytes[i + 1] === BYTE_QUOTE) { i += 2; continue; }
       return i;
     }
@@ -154,15 +164,16 @@ function mixAffinityKey(prev: number, next: number): number {
 
 type AffinityByteSource = Pick<OutOfCoreByteSource, 'read' | 'readInto'>;
 
-function createRecordReader(source: AffinityByteSource) {
+function createRecordReader(source: AffinityByteSource, maxScratchBytes: number) {
   let scratch = new Uint8Array(4096);
   const readInto = source.readInto;
-  return (offset: number, length: number): { bytes: Uint8Array; len: number } => {
+  return (offset: number, length: number): { bytes: Uint8Array; len: number } | null => {
+    if (length > maxScratchBytes) return null;
     if (readInto) {
       if (length > scratch.byteLength) {
         let cap = scratch.byteLength;
-        while (cap < length) cap *= 2;
-        scratch = new Uint8Array(cap);
+        while (cap < length && cap < maxScratchBytes) cap *= 2;
+        scratch = new Uint8Array(Math.min(cap, maxScratchBytes));
       }
       const len = readInto(offset, length, scratch, 0);
       return { bytes: scratch, len };
@@ -172,13 +183,19 @@ function createRecordReader(source: AffinityByteSource) {
   };
 }
 
+export interface AffinityBudgets {
+  maxScratchBytes?: number;
+  maxRelationshipPairs?: number;
+}
+
 /**
  * Single-pass file-order mapped-item affinity computation for all post-first-wave
  * geometry jobs. Walks `mappedItemRows`, `shapeRepRows`, `pdsRows`, and
  * `geomJobRows[firstWave..]` via a 4-way monotonic merge so each compressed
  * source block is decompressed at most once, then resolves
  * `IfcMappedItem -> IfcShapeRepresentation -> IfcProductDefinitionShape -> Job`
- * in memory. Returns `null` when no post-first-wave job is mapped.
+ * in memory. Returns `null` when no post-first-wave job is mapped or when
+ * auxiliary memory budgets are exceeded (caller falls back to ordinary locality).
  */
 export function computeAllSparseJobAffinities(
   source: AffinityByteSource,
@@ -190,12 +207,15 @@ export function computeAllSparseJobAffinities(
   pdsRows: readonly number[],
   geomJobRows: readonly number[],
   firstWaveCount: number,
+  budgets?: AffinityBudgets,
 ): Uint32Array | null {
   const jobCount = geomJobRows.length - firstWaveCount;
   if (mappedItemRows.length === 0 || shapeRepRows.length === 0 || pdsRows.length === 0 || jobCount <= 0) {
     return null;
   }
-  const readRec = createRecordReader(source);
+  const maxScratchBytes = budgets?.maxScratchBytes ?? MAX_SCRATCH_BYTES;
+  const maxRelationshipPairs = budgets?.maxRelationshipPairs ?? MAX_RELATIONSHIP_PAIRS;
+  const readRec = createRecordReader(source, maxScratchBytes);
   const bounds = new Int32Array(2);
   const refs: number[] = [];
 
@@ -215,7 +235,9 @@ export function computeAllSparseJobAffinities(
     const rp = ip < np ? pdsRows[ip] : INF;
     const rg = ig < ng ? geomJobRows[ig] : INF;
     const row = Math.min(rm, rs, rp, rg);
-    const { bytes, len } = readRec(fileStarts[row], fileLengths[row]);
+    const rec = readRec(fileStarts[row], fileLengths[row]);
+    if (!rec) return null;
+    const { bytes, len } = rec;
     if (rm === row) {
       if (extractStepAttrBounds(bytes, 0, bounds, len)) {
         const repMapId = parseSingleStepRef(bytes, bounds[0], bounds[1]);
@@ -225,6 +247,7 @@ export function computeAllSparseJobAffinities(
     } else if (rs === row) {
       if (extractStepAttrBounds(bytes, 3, bounds, len)) {
         parseStepRefList(bytes, bounds[0], bounds[1], refs);
+        if (shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
         const owner = fileIds[row];
         for (let j = 0; j < refs.length; j++) { shapeOwners.push(owner); shapeItems.push(refs[j]); }
       }
@@ -232,6 +255,7 @@ export function computeAllSparseJobAffinities(
     } else if (rp === row) {
       if (extractStepAttrBounds(bytes, 2, bounds, len)) {
         parseStepRefList(bytes, bounds[0], bounds[1], refs);
+        if (shapeOwners.length + pdsOwners.length + refs.length > maxRelationshipPairs) return null;
         const owner = fileIds[row];
         for (let j = 0; j < refs.length; j++) { pdsOwners.push(owner); pdsReps.push(refs[j]); }
       }

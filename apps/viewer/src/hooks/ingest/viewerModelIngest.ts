@@ -9,7 +9,7 @@ import { type GeometryResult, type MeshData, type PointCloudAsset } from '@ifc-l
 import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/cache';
 import type { SchemaVersion } from '../../store/types.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
-import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor } from '../../utils/localParsingUtils.js';
+import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor, updateBoundsFromPositions } from '../../utils/localParsingUtils.js';
 import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
 
 export { buildIfcxDataStore };
@@ -170,10 +170,9 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
     throw new Error('overlay-only-ifcx');
   }
 
-  const trusted = calculateMeshBounds(meshes);
-  const bounds = meshes.length === 0 && displayOnlyMeshes.length > 0
-    ? calculateMeshBounds(displayOnlyMeshes).bounds : trusted.bounds;
-  const { stats } = trusted;
+  const { bounds, stats } = calculateMeshBounds(meshes);
+  // Fit every visible mesh without counting rejected bakes in model statistics.
+  for (const mesh of displayOnlyMeshes) updateBoundsFromPositions(bounds, mesh.positions);
   // Empty geometry (e.g. a collab recipient reconstructing before blob hydration
   // with `allowEmptyGeometry`): calculateMeshBounds returns ±Infinity sentinels,
   // which make coordinateInfo invalid. Collapse to a zero box; real bounds arrive

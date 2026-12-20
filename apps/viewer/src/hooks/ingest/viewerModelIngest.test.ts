@@ -162,6 +162,28 @@ it('#14289 keeps a rejected lever in the inspection channel and the intact basin
   assert.ok(geometryResult.meshes.every(mesh => mesh.expressId !== leverId));
 });
 
+it('#14289 fits separated trusted and inspection meshes but counts only trusted geometry', async () => {
+  const { parseIfcx } = await import('@ifc-lite/ifcx');
+  const bytes = new TextEncoder().encode(readFileSync(new URL('../../../public/samples/param-slice.ifcx', import.meta.url), 'utf8')).buffer;
+  const parsed = await parseIfcx(bytes);
+  const triangle = (expressId: number, x: number) => ({
+    expressId, positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]), normals: new Float32Array(9), color: parsed.meshes[0].color,
+  });
+  const { geometryResult } = ifcxViewerPayload({
+    ...parsed, meshes: [triangle(1, -20)], displayOnlyMeshes: [triangle(2, 100)],
+  }, bytes);
+  const { originalBounds, shiftedBounds } = geometryResult.coordinateInfo;
+  for (const bounds of [originalBounds, shiftedBounds]) {
+    assert.equal(bounds.min.x, -20);
+    assert.equal(bounds.max.x, 101);
+  }
+  assert.equal(geometryResult.totalVertices, 3);
+  assert.equal(geometryResult.totalTriangles, 1);
+  assert.deepEqual(geometryResult.meshes.map(mesh => mesh.expressId), [1]);
+  assert.deepEqual(geometryResult.displayOnlyMeshes?.map(mesh => mesh.expressId), [2]);
+});
+
 it('carries projected IFCX placement into the canonical store georeference consumer', async () => {
   const { parseIfcx, extractGeoreferencingOnDemand } = await import('@ifc-lite/parser');
   const bytes = new TextEncoder().encode(JSON.stringify({ header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {}, data: [{

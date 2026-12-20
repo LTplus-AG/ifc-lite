@@ -74,6 +74,32 @@ describe('Scene streaming queue, fragment creation, and entity bounds/transforms
     assert.ok(scene.getBatchedMeshes().length > 0);
   });
 
+  it('#14141 notifies observers before upload and forgets uploaded counts on removal', async () => {
+    const scene = new Scene();
+    let changes = 0;
+    const unsubscribe = scene.onGeometryChange(() => { changes++; });
+    scene.queueMeshes([makeMesh(10, 0)]);
+    await Promise.resolve();
+    unsubscribe();
+    assert.equal(changes, 1, 'source counts are available before the first frame');
+    assert.equal(scene.getTriangleCounts()?.get(10), 1);
+
+    scene.flushPending(makeDevice(), makePipeline(), 50);
+    assert.equal(scene.removeMeshesForEntity(10), true);
+    assert.equal(scene.getTriangleCounts()?.has(10), false, 'uploaded triangles are no longer pending');
+  });
+
+  it('#14141 invalidates picking when ephemeral streaming fragments arrive', () => {
+    const scene = new Scene();
+    // Retaining CPU meshes would independently invalidate the pick cache.
+    scene.setEphemeralStreamingMode(true);
+    scene.queueMeshes([makeMesh(10, 0)]);
+    const beforeUpload = scene.getPickGeometryRevision();
+    scene.flushPending(makeDevice(), makePipeline(), 50);
+    assert.ok(scene.hasStreamingFragments());
+    assert.ok(scene.getPickGeometryRevision() > beforeUpload, 'new fragments invalidate cached picks');
+  });
+
   it('computes scene bounds, entity bounding boxes, local bounds, transforms, and expressIds before and after release', () => {
     const scene = new Scene();
     const device = makeDevice();

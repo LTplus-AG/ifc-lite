@@ -4,13 +4,13 @@
 
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { operation, emptySchema, pointSchema, type OperationContext } from './contract';
+import { operation, schemaOperation, emptySchema, pointSchema, type OperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
 import { isFeatureEnabled } from '@/lib/features';
 import { mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { disabled, invalidInput, stale, unavailable } from './refusals';
 import { mutationRefusal } from './mutation-refusal';
-import { checkGeorefEditFields, georefEditSchema, type GeorefEditInput } from './georef-edit-fields';
+import { checkGeorefEditFields, georefEditSchema, parseGeorefEditInput, type GeorefEditInput } from './georef-edit-fields';
 
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
@@ -62,7 +62,7 @@ export const placementOperations = [
     const { getEffectiveGeoreference } = await import('@/lib/geo/effective-georef'); assertToolActive(c);
     const model = useViewerStore.getState().models.get(c.model.id); return out(getEffectiveGeoreference(c.model.store, model?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id)));
   }),
-  operation<GeorefEditInput>(meta('georeference.edit', 'Set a validated native georeferencing field batch as one native history operation. Exact current expected values are required. Existing field casing follows the georeference API.', true), georefEditSchema, async (i, c) => {
+  schemaOperation<GeorefEditInput>(meta('georeference.edit', 'Set a validated native georeferencing field batch as one native history operation. Exact current expected values are required. Existing field casing follows the georeference API.', true), georefEditSchema, parseGeorefEditInput, async (i, c) => {
     const [{ getEffectiveGeoreference, supportsStandardGeoreferencing }, { isReadOnlyCoordinateOperation }] = await Promise.all([import('@/lib/geo/effective-georef'), import('@/components/viewer/properties/georef-notices')]); assertToolActive(c);
     const effective = getEffectiveGeoreference(c.model.store, useViewerStore.getState().models.get(c.model.id)?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id));
     // Read-only by the file's own reading, as the panel judges it: the merged one drops `operation` once edited.

@@ -20,6 +20,19 @@ function xyz(point: Readonly<{ x: number; y: number; z: number }> | null | undef
   return point ? [point.x, point.y, point.z] : undefined;
 }
 
+function solarFrameState(state: ViewerState): ViewerState {
+  if (!state.siteContextModels.size) return state;
+  const models = new Map(state.models);
+  let clearPrimaryGeometry = false;
+  for (const id of state.siteContextModels.keys()) {
+    if (state.geometryResult && state.models.get(id)?.geometryResult === state.geometryResult) {
+      clearPrimaryGeometry = true;
+    }
+    models.delete(id);
+  }
+  return { ...state, models, ...(clearPrimaryGeometry ? { geometryResult: null } : {}) };
+}
+
 function workspaceIdentity(state: ViewerState) {
   if (state.modelPlacement.preview || state.pendingMeshTranslations?.size) return null;
   const models: ModelIdentity[] = [];
@@ -45,7 +58,7 @@ function workspaceIdentity(state: ViewerState) {
   }
   if (!models.length || models.length > MAX_MODELS) return null;
   models.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const frame = placementFrameKey(state);
+  const frame = placementFrameKey(solarFrameState(state));
   const fingerprint = JSON.stringify([frame, models.map(({ id, signature }) => [id, signature])]);
   return fingerprint.length <= MAX_FINGERPRINT ? { frame, models, fingerprint } : null;
 }

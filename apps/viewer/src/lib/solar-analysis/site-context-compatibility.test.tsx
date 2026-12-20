@@ -314,6 +314,197 @@ test('saved solar studies fingerprint and rebind cleanly when siteContextModels 
   assert.equal(reboundWithoutContext.faces[0].model, roof.id);
 });
 
+test('context-first georeferenced/RTC anchor removal rebinds saved solar study, while real frame/input changes reject', async () => {
+  const geoIfc = (crs: string, eastings: number, northings: number, height: number, entityLine: string) => `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${entityLine}
+#2=IFCPROJECT('0000000000000000000002',$,'Site',$,$,$,$,(#5),#3);
+#3=IFCUNITASSIGNMENT((#4));
+#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);
+#6=IFCAXIS2PLACEMENT3D(#7,$,$);
+#7=IFCCARTESIANPOINT((0.,0.,0.));
+#8=IFCPROJECTEDCRS('${crs}','${crs}','Datum',$,$,$,#4);
+#9=IFCMAPCONVERSION(#5,#8,${eastings}.,${northings}.,${height}.,1.,0.,1.);
+ENDSEC;
+END-ISO-10303-21;`;
+
+  const parser = new IfcParser();
+  const parseStore = (text: string) => parser.parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const ctxGeoStore = await parseStore(geoIfc('EPSG:2056', 2683100, 1247900, 410,
+    "#1=IFCBUILDINGELEMENTPROXY('0000000000000000000099',$,'Context neighbour',$,$,$,$,$,.NOTDEFINED.);"));
+  const roofGeoStore = await parseStore(geoIfc('EPSG:32632', 464900, 5246700, 405,
+    "#1=IFCROOF('0000000000000000000001',$,'Main roof',$,$,$,$,.FLAT_ROOF.);"));
+  const shiftedCrsStore = await parseStore(geoIfc('EPSG:32633', 464900, 5246700, 405,
+    "#1=IFCROOF('0000000000000000000001',$,'Main roof',$,$,$,$,.FLAT_ROOF.);"));
+
+  const { roof, contextBuildings } = await buildRoofAndContextModels();
+  const ctxFirst = {
+    ...contextBuildings,
+    id: 'ctx-first',
+    loadedAt: 1,
+    federationAlignmentStatus: 'anchor' as const,
+    ifcDataStore: ctxGeoStore,
+    geometryResult: {
+      ...contextBuildings.geometryResult,
+      coordinateInfo: {
+        ...contextBuildings.geometryResult.coordinateInfo,
+        originShift: { x: 100, y: 200, z: 300 },
+        wasmRtcOffset: { x: 99_000, y: 88_000, z: 77_000 },
+      },
+    },
+  };
+  const roofSecond = {
+    ...roof,
+    id: 'roof-second',
+    loadedAt: 2,
+    federationAlignmentStatus: 'reprojected' as const,
+    ifcDataStore: roofGeoStore,
+    geometryResult: {
+      ...roof.geometryResult,
+      coordinateInfo: {
+        ...roof.geometryResult.coordinateInfo,
+        originShift: { x: 10, y: 20, z: 30 },
+        wasmRtcOffset: { x: 1_000, y: 2_000, z: 300 },
+      },
+    },
+  };
+
+  // Context loaded first as anchor with distinct CRS, originShift, RTC, and primary geometryResult.
+  const siteContextModels = new Map([[ctxFirst.id, contextInfo('buildings')]]);
+  useViewerStore.setState({
+    ...fixtureModels(ctxFirst, roofSecond),
+    geometryResult: ctxFirst.geometryResult,
+    siteContextModels,
+  });
+  const fpContextFirst = modelFingerprint();
+  assert.ok(fpContextFirst.length > 0);
+
+  const study: Study = {
+    version: 1,
+    name: 'ContextFirstAnchorStudy',
+    created: '2026-06-21T00:00:00.000Z',
+    fingerprint: fpContextFirst,
+    options: { year: 2026, month: 6, step: 1, minutes: 30, site: SITE },
+    faces: [{
+      key: 'roof-face',
+      id: 1,
+      model: roofSecond.id,
+      guid: '0000000000000000000001',
+      name: 'Main roof',
+      origin: [0, 4, 0],
+      u: [1, 0, 0],
+      v: [0, 0, -1],
+      normal: [0, 1, 0],
+      width: 1,
+      height: 1,
+      nx: 1,
+      ny: 1,
+      areas: [1],
+      triangles: [0, 0, 1, 0, 0, 1],
+      values: { hours: [10], shadow: [2] },
+    }],
+    models: ['Building.ifc'],
+    spec: { width: 1, height: 1, watts: 430, count: 1, margin: 0, gap: 0 },
+    placements: [],
+    pinned: [],
+    excluded: [],
+    metric: 'hours',
+    active: 'roof-face',
+    viewpoint: null,
+    context: emptySurroundings(SITE),
+  };
+  await saveStudy(study);
+
+  // Remove the context-first model: IFC inputs are unchanged, so saved study MUST still rebind.
+  useViewerStore.setState({
+    ...fixtureModels(roofSecond),
+    geometryResult: roofSecond.geometryResult,
+    siteContextModels: new Map(),
+  });
+  assert.equal(modelFingerprint(), fpContextFirst, 'removing context-first anchor must not change solar frame key');
+  const loaded = await loadStudy('ContextFirstAnchorStudy');
+  assert.ok(loaded);
+  const rebound = rebindStudy(loaded);
+  assert.ok(rebound, 'saved study must rebind after removing context-first anchor');
+  assert.equal(rebound.faces[0].model, roofSecond.id);
+
+  // Also verify non-georeferenced context-first distinct RTC fallback (sharedRenderFrame / state.geometryResult).
+  const ctxRtcOnly = { ...ctxFirst, ifcDataStore: contextBuildings.ifcDataStore };
+  const roofRtcOnly = { ...roofSecond, ifcDataStore: roof.ifcDataStore };
+  useViewerStore.setState({
+    ...fixtureModels(ctxRtcOnly, roofRtcOnly),
+    geometryResult: ctxRtcOnly.geometryResult,
+    siteContextModels: new Map([[ctxRtcOnly.id, contextInfo('buildings')]]),
+  });
+  const fpNonGeoContextFirst = modelFingerprint();
+  useViewerStore.setState({
+    ...fixtureModels(roofRtcOnly),
+    geometryResult: roofRtcOnly.geometryResult,
+    siteContextModels: new Map(),
+  });
+  assert.equal(modelFingerprint(), fpNonGeoContextFirst, 'non-georef context-first RTC must not leak into solar frame');
+
+  // Real changing-frame controls: genuine participant changes MUST still reject rebind.
+  // 1. Participant transform changed.
+  useViewerStore.setState({
+    ...fixtureModels(roofSecond),
+    geometryResult: roofSecond.geometryResult,
+    siteContextModels: new Map(),
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([[roofSecond.id, { translation: [5, 0, 0], locked: false }]])),
+  });
+  assert.equal(rebindStudy(loaded), null, 'changed participant transform must reject rebind');
+
+  // 2. Participant CRS changed.
+  useViewerStore.setState({
+    ...fixtureModels({ ...roofSecond, ifcDataStore: shiftedCrsStore }),
+    geometryResult: roofSecond.geometryResult,
+    siteContextModels: new Map(),
+    modelPlacement: emptyPlacementState(),
+  });
+  assert.equal(rebindStudy(loaded), null, 'changed participant CRS must reject rebind');
+
+  // 3. Committed workspace realignment frame changed.
+  useViewerStore.setState({
+    ...fixtureModels(roofSecond),
+    geometryResult: roofSecond.geometryResult,
+    siteContextModels: new Map(),
+    modelPlacement: { ...emptyPlacementState(), realignedFrameKey: 'realigned:epsg:32633' },
+  });
+  assert.equal(rebindStudy(loaded), null, 'changed workspace realignment frame must reject rebind');
+
+  // 4. Participant RTC changed.
+  const shiftedRtcRoof = {
+    ...roofSecond,
+    geometryResult: {
+      ...roofSecond.geometryResult,
+      coordinateInfo: {
+        ...roofSecond.geometryResult.coordinateInfo,
+        wasmRtcOffset: { x: 1_500, y: 2_000, z: 300 },
+      },
+    },
+  };
+  useViewerStore.setState({
+    ...fixtureModels(shiftedRtcRoof),
+    geometryResult: shiftedRtcRoof.geometryResult,
+    siteContextModels: new Map(),
+    modelPlacement: emptyPlacementState(),
+  });
+  assert.equal(rebindStudy(loaded), null, 'changed participant RTC must reject rebind');
+
+  // 5. Participant geometry / source bytes changed.
+  useViewerStore.setState({
+    ...fixtureModels({ ...roofSecond, sourceContentHash: 'roof-hash-v2' }),
+    geometryResult: roofSecond.geometryResult,
+    siteContextModels: new Map(),
+    modelPlacement: emptyPlacementState(),
+  });
+  assert.equal(rebindStudy(loaded), null, 'changed participant geometry/source hash must reject rebind');
+});
+
 test('unsaved solar heatmap ignores siteContextModels add/remove, detects real IFC changes, and preserves Clash/Review staleness', async () => {
   const { roof, contextBuildings, contextTerrain } = await buildRoofAndContextModels();
   const extraIfc = { ...roof, id: 'tower', idOffset: 3_000_000, name: 'Tower.ifc', sourceContentHash: 'tower-hash-1' };

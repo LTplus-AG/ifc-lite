@@ -8,8 +8,8 @@
 
 use super::arrangement::ENDPOINT_TOLERANCE;
 use super::geom2d::{
-    is_simple_polygon, line_intersection, point_in_or_on_polygon, point_in_polygon, polygon_area,
-    representative_point,
+    edges_inside, is_simple_polygon, line_intersection, no_new_contacts, point_in_or_on_polygon,
+    point_in_polygon, polygon_area, representative_point,
 };
 use super::{FaceId, FacePatch, HalfEdgeId, SpacePlate, VertexId, EPS};
 
@@ -77,8 +77,7 @@ impl SpacePlate {
     /// An edge shared with another room is pinned to the centreline in
     /// **outward** mode so it can't push into the neighbour. Falls back to the
     /// unchanged centreline outline when no offset applies, a corner is
-    /// degenerate, or an inset would invert, cross itself or put a corner
-    /// outside the room.
+    /// degenerate, or an inset would invert, cross itself or leave the room.
     pub fn net_outline(&self, face: FaceId, inset: bool) -> Vec<[f64; 2]> {
         let centre = self.face_outline(face);
         let n = centre.len();
@@ -113,6 +112,7 @@ impl SpacePlate {
             [p[0] + t * d[0], p[1] + t * d[1]]
         }
         let mut verts: Vec<[f64; 2]> = Vec::with_capacity(n + 2);
+        let mut caps = Vec::new();
         for i in 0..n {
             let pj = (i + n - 1) % n;
             let (pp, pd) = lines[pj];
@@ -129,6 +129,8 @@ impl SpacePlate {
                     centre[i][1] + sign * half * pd[1],
                 ];
                 verts.push(project(tip, pp, pd));
+                // Both vertices came from the same centreline tip.
+                caps.push(verts.len());
                 verts.push(project(tip, cp, cd));
                 continue;
             }
@@ -139,7 +141,7 @@ impl SpacePlate {
         }
         // An inset deeper than the room's half-width turns it inside out
         // (#14048): mirrored on one axis it winds the other way, on both it
-        // keeps its winding but every edge runs backwards. A single reversed
+        // keeps its winding but every wall runs backwards. A single reversed
         // edge is no inversion: a jog between walls of different thickness
         // legitimately runs back between the two faces.
         let (got, want) = (polygon_area(&verts), polygon_area(&centre));
@@ -149,7 +151,7 @@ impl SpacePlate {
         if inset && got.abs() > want.abs() + 1e-6 {
             return centre;
         }
-        if inset && !inset_fits(&centre, &verts, &lines) {
+        if inset && !inset_fits(&centre, &verts, &lines, &caps) {
             return centre;
         }
         if !is_simple_polygon(&verts) {
@@ -220,7 +222,8 @@ impl SpacePlate {
             || off_area.abs() <= EPS
             || off_area * net_area < 0.0
             || off_area.abs() > 4.0 * net_area.abs() + 25.0
-            || (factor < 0.0 && (!inset_fits(&centre, &verts, &lines) || !is_simple_polygon(&verts)))
+            || (factor < 0.0
+                && (!inset_fits(&centre, &verts, &lines, &[]) || !is_simple_polygon(&verts)))
         {
             return None;
         }
@@ -304,34 +307,48 @@ fn shifted_line(a: [f64; 2], b: [f64; 2], left: f64) -> Option<Line> {
     Some(([a[0] - uy * left, a[1] + ux * left], [ux, uy]))
 }
 
-/// A short jog may run backwards, but even a simple, correctly wound ring
-/// can push a miter past the opposite wall. Spur caps add extra vertices,
-/// so only compare directions when each line still maps to one edge.
-fn inset_fits(centre: &[[f64; 2]], verts: &[[f64; 2]], lines: &[Line]) -> bool {
-    (verts.len() != lines.len() || !all_edges_reversed(verts, lines))
+/// Spur caps add extra vertices, so only compare directions when each
+/// line still maps to one edge. Containment and contact checks apply to both.
+fn inset_fits(centre: &[[f64; 2]], verts: &[[f64; 2]], lines: &[Line], caps: &[usize]) -> bool {
+    (!caps.is_empty() || !all_runs_reversed(verts, lines))
         && verts.iter().all(|&p| point_in_or_on_polygon(p, centre))
+        && no_new_contacts(centre, verts, caps)
+        && edges_inside(centre, verts)
 }
 
-/// Whether every edge `verts[i]`→`verts[i + 1]` runs against `lines[i]`, the
-/// line it was offset along: a ring inset past its half-width in both
-/// directions, point-mirrored with its winding intact. A collinear wall
-/// split may project just past a corner. A backtrack inside the neighbouring
-/// edge's endpoint window escapes the simplicity check and does not establish
-/// a forward edge. Use the same dimensionless tolerance at every scale.
-fn all_edges_reversed(verts: &[[f64; 2]], lines: &[Line]) -> bool {
+/// Compare the ends of each straight wall, including runs across the ring
+/// seam. A split at a thickness change can leave a forward fragment even
+/// when both corners have passed one another. A short jog may still reverse
+/// as long as another wall makes genuine forward progress.
+fn all_runs_reversed(verts: &[[f64; 2]], lines: &[Line]) -> bool {
     let n = verts.len();
-    (0..n).all(|i| {
-        let (p, q, d) = (verts[i], verts[(i + 1) % n], lines[i].1);
-        let along = (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1];
-        if along <= 0.0 {
-            return true;
+    let turn = |i: usize| {
+        let a = lines[(i + n - 1) % n].1;
+        let b = lines[i].1;
+        (a[0] - b[0]).hypot(a[1] - b[1]) > EPS
+    };
+    let Some(first) = (0..n).find(|&i| turn(i)) else {
+        return true;
+    };
+    let mut start = first;
+    for step in 1..=n {
+        let end = (first + step) % n;
+        if !turn(end) {
+            continue;
         }
-        let prev = verts[(i + n - 1) % n];
-        let next = verts[(i + 2) % n];
+        let (p, q, d) = (verts[start], verts[end], lines[start].1);
+        let along = (q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1];
+        // Ignore forward motion inside the adjoining edges' endpoint windows.
+        let prev = verts[(start + n - 1) % n];
+        let next = verts[(end + 1) % n];
         let before = (p[0] - prev[0]).hypot(p[1] - prev[1]);
         let after = (q[0] - next[0]).hypot(q[1] - next[1]);
-        along <= ENDPOINT_TOLERANCE * before.max(after)
-    })
+        if along > ENDPOINT_TOLERANCE * before.max(after) {
+            return false;
+        }
+        start = end;
+    }
+    true
 }
 
 /// Where two lines cross; `None` when parallel.

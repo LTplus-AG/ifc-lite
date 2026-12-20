@@ -128,3 +128,76 @@ fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
         && along >= -EPS * len
         && along <= len * len + EPS * len
 }
+
+type Point = [f64; 2];
+
+/// Intersect the room with the line through each inset edge. In that
+/// edge's frame consecutive pairs of crossings bound the interior, just
+/// as in representative_point. Include collinear boundary spans as well:
+/// a wall of zero thickness can coincide with the inset. A gap in this
+/// union is an exterior excursion, even if both corners are in the room.
+pub(super) fn edges_inside(centre: &[Point], verts: &[Point]) -> bool {
+    let mut hits = Vec::new();
+    let mut spans = Vec::new();
+    for (i, &a) in verts.iter().enumerate() {
+        let b = verts[(i + 1) % verts.len()];
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len <= EPS {
+            continue;
+        }
+        let (ux, uy) = (dx / len, dy / len);
+        let project = |p: Point| {
+            let (x, y) = (p[0] - a[0], p[1] - a[1]);
+            (ux * x + uy * y, ux * y - uy * x)
+        };
+        hits.clear();
+        spans.clear();
+        let (mut x, mut y) = project(centre[centre.len() - 1]);
+        for &p in centre {
+            let (u, v) = project(p);
+            if y.abs() <= EPS && v.abs() <= EPS {
+                spans.push((x.min(u), x.max(u)));
+            }
+            if (y > 0.0) != (v > 0.0) {
+                hits.push(x + (u - x) * (y / (y - v)));
+            }
+            (x, y) = (u, v);
+        }
+        hits.sort_unstable_by(|a, b| cmp_f64_nan_last(*a, *b));
+        spans.extend(hits.chunks_exact(2).map(|pair| (pair[0], pair[1])));
+        spans.sort_unstable_by(|a, b| cmp_f64_nan_last(a.0, b.0));
+        let mut covered = 0.0_f64;
+        for &(start, end) in &spans {
+            if start > covered + EPS {
+                break;
+            }
+            covered = covered.max(end);
+        }
+        if covered + EPS < len {
+            return false;
+        }
+    }
+    true
+}
+
+/// A flush jog can reduce to one point. Ignore consecutive duplicates
+/// while checking for pinches, backtracks and overlaps. Only vertices
+/// already shared in the source walk (a bridge) may coincide again.
+pub(super) fn no_new_contacts(centre: &[Point], verts: &[Point], caps: &[usize]) -> bool {
+    let origin = |i: usize| centre[i - caps.partition_point(|&cap| cap <= i)];
+    let coincident = |i: usize, j: usize| {
+        (verts[i][0] - verts[j][0]).hypot(verts[i][1] - verts[j][1]) <= EPS
+    };
+    let ring: Vec<_> = (0..verts.len())
+        .filter(|&i| !coincident(i, (i + 1) % verts.len()))
+        .collect();
+    ring.len() >= 3 && ring.iter().enumerate().all(|(edge, &i)| {
+        let j = ring[(edge + 1) % ring.len()];
+        ring.iter().all(|&k| {
+            k == i || k == j || !on_segment(verts[k], verts[i], verts[j])
+                || (coincident(i, k) && origin(i) == origin(k))
+                || (coincident(j, k) && origin(j) == origin(k))
+        })
+    })
+}

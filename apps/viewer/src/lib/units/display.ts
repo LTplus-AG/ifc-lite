@@ -20,7 +20,7 @@
  * number and symbol change.
  */
 
-import { QuantityType } from '@ifc-lite/data';
+import { type Quantity, QuantityType } from '@ifc-lite/data';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { measureUnit, quantitySiScale, type ProjectUnits } from '@ifc-lite/parser';
 import { alternativesForUnitType } from './alternatives.js';
@@ -128,7 +128,7 @@ export function resolveQuantityDisplay(
   quantityType: number,
   projectUnits: ProjectUnits,
   overrides: Record<string, string>,
-  quantity?: ReturnType<typeof import('@ifc-lite/parser').extractQuantitiesOnDemand>[number]['quantities'][number],
+  quantity?: Quantity,
   projectUnitsAvailable = true,
 ): UnitDisplay {
   if (quantity?.explicitUnitUnresolved) return { unit: null, converted: null };

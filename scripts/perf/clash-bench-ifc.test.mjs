@@ -16,6 +16,7 @@ describe('gen-clash-bench-ifc and clash probes', () => {
     const s2 = generateClashBenchIfc((s) => out2.push(s), { bays: 20, seed: 42, psetsPerFlat: 1 });
     const text1 = out1.join('');
     assert.equal(text1, out2.join(''));
+    assert.deepEqual(s1, s2);
     assert.equal(s1.flatElements, 80);
     assert.equal(s1.instancedElements, 181);
     assert.equal(s1.duplicateElements, 1);

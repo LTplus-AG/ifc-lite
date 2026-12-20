@@ -100,14 +100,23 @@ review, authorization and hold records. Never retry the prior run.
 1. **Land without publishing.** The consolidated version commit #14045
    `b9181251d0ca001bad60dc30d7e643141d33553d` (V) follows #14082
    `91ef7f0ddb1b88a28240ff40fdb11df95aa18e23`. Check the pinned tree
-   and sole parent. V remains the server tag target. The recovery base is
-   #14100 (`77673481c8441219a386a1fdfea6e6c8ccc861e3`, tree
-   `d51e4fccc1674315d1b6015704f789af1525e616`). Verify that V is its
-   ancestor and land the recovery change alone directly on this base.
-   Review fresh archives from the landing, including the intervening Rust
-   changes. Do not reuse earlier artifacts or approvals.
-   Only the four files listed in `recovery-authority.mjs` may change, with
-   unchanged modes. Before either phase, verify the server-v5.0.0 tag on V
+   and sole parent. V remains the server tag target. The package source F is
+   #14145 (`ddb1da6e8c6af63c79574c299dddcd3d74940921`, tree
+   `20f0e2f2485e2ac461904f32669afb3047b4451c`). Build and pack only from F,
+   including the manual param-runtime archive. Use F for crates and scaffold
+   verification too. F contains no pending changesets. Never rebuild the two
+   published versions for publication. Check their existing integrity pins.
+
+   The workflow landing H must be the sole child of
+   `4dbcf08ec078d028fb864b8af5cfb6df996de46d` (tree
+   `849433c38b5991b3d4b7ffdc57c250ad3ba9a72b`) with only the seven mode-preserving
+   edits in `recovery-authority.mjs`. Its push must be inert. The workflow
+   archives the scripts from F, overlays only `scripts/release-recovery.mjs`
+   and `scripts/lib/recovery-authority.mjs` from H, then detaches the worktree
+   at F. This keeps the newer city-model crate out of the frozen train.
+   GitHub provenance identifies the workflow commit H. Verify F and its tree
+   separately in the new receipt and compare the archive hashes. Do not reuse
+   old approvals or artifacts. Before either phase, verify the server-v5.0.0 tag on V
    and download all six archives. Check each against its checksum and GitHub
    digest. Both phases require the server assets and refuse any existing
    root or package tag.
@@ -144,6 +153,7 @@ review, authorization and hold records. Never retry the prior run.
    | Key | Value |
    | --- | --- |
    | head, tree, train, versionCommit | H, T, trainHash, V respectively |
+   | packageHead, packageTree | F and its full tree ID above |
    | phase, run | bootstrap or continue, execution run ID |
    | review, artifact, receipt | review run ID, artifact ID, receipt SHA-256 |
    | expires | expiry in integer Unix milliseconds |
@@ -172,7 +182,7 @@ review, authorization and hold records. Never retry the prior run.
    package), in that order. The metadata check complements independent
    attestation verification. Repeat steps 2–4 with phase `continue` and
    fresh approvals covering the remaining 41 approved archives, ten crates,
-   all 49 package tags on H (including the eight prerequisites), and the root
+   all 49 package tags on F (including the eight prerequisites), and the root
    release on the original 17.1.0 commit
    `e948ac6af24641e5466746d0f0eb865e8c458dd8`. Leave the server release intact. Obtain separate maintainer permission for the
    exact `ifc-lite-ifcx-kernel` 35.1.0 artifact before authorizing continuation.

@@ -226,7 +226,8 @@ it('ifcx-param#34 a bake that has no canonical form is invalid and does not stop
   const data = JSON.stringify({ header: { ifcxVersion: 'ifcx_alpha' }, data: nodes }).replace('1234567', '1e400');
   const diagnostics: ParamDiagnostic[] = [];
   const model = await parseIfcx(new TextEncoder().encode(data).buffer, { onParamDiagnostic: d => diagnostics.push(d) });
-  assert.equal(model.meshes.length, 1);
+  assert.equal(model.meshes.length, 0);
+  assert.equal(model.displayOnlyMeshes?.length, 1);
   assert.deepEqual(diagnostics.map(d => [d.path, d.status, d.code]), [['valve', 'invalid', 'outputDigest']]);
 });
 

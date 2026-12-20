@@ -1,7 +1,6 @@
 # RFC: Smooth 1 GB+ Clash Detection in Chromium & Firefox
 
-- **Status:** The implementation merged in #13203, #13222, #13223, #13226, #13263 and #13286. The probes and this RFC complete the stack in #13287.
-The targets for hardware Chromium and Firefox, including the non-isolated route, are at most 512 MiB additional process memory, at least 55 FPS during orbit, median callback below 4 ms, at most 15 seconds per dense scan and cancellation under 100 ms. Compare complete results and rule coverage with the sequential oracle. Keep eager viewer bytes flat and use the current [engine WASM budget](../../tests/perf-ratchets/bundle.json) for the lazy engine.
+**Status:** The implementation merged in #13203, #13222, #13223, #13226, #13263 and #13286. The probes and this RFC complete the stack in #13287. The targets for hardware Chromium and Firefox, including the non-isolated route, are at most 512 MiB additional process memory, at least 55 FPS during orbit, median callback below 4 ms, at most 15 seconds per dense scan and cancellation under 100 ms. Compare complete results and rule coverage with the sequential oracle. Keep eager viewer bytes flat and use the current [engine WASM budget](https://github.com/LTplus-AG/ifc-lite/blob/main/tests/perf-ratchets/bundle.json) for the lazy engine.
 
 ## 1. Root-Cause Diagnosis & Real-GPU Measurements
 

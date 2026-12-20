@@ -55,7 +55,6 @@
 # stays a note, and so does slack left on a row this change only lowered.
    701 apps/viewer/src/components/viewer/useGeometryStreaming.ts
   1637 apps/viewer/src/hooks/useIfcLoader.ts
-   664 apps/viewer/src/store/slices/mutationSlice.ts
    863 packages/geometry/src/geometry-parallel.ts
   2185 packages/renderer/src/renderer.ts
   2138 packages/renderer/src/scene.ts

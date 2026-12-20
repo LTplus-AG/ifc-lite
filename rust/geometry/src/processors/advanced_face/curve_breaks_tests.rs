@@ -145,6 +145,32 @@ fn consecutive_bend_tests_reuse_the_same_chord_endpoints() {
     assert_eq!(calls.get(), 5, "0.0 and 0.5 once each, plus the three tested");
 }
 
+// #14341: a straight degree-one edge rejects every proposed corner.
+// Counting only accepted bends let each knot trigger a full basis build.
+#[test]
+fn rejected_corner_probes_stay_within_the_edge_budget() {
+    let grid = [0.0, 0.5, 1.0];
+    let cap = 128;
+    let mut knots = vec![0.0];
+    knots.extend((0..=1023).map(|i| f64::from(i) / 1023.0));
+    knots.push(1.0);
+    let probes = std::cell::Cell::new(0);
+    let kept = with_knot_breaks(&grid, &knots, 1, cap, |_, _, _| {
+        probes.set(probes.get() + 1);
+        false
+    });
+    assert_eq!(kept, grid);
+    assert!(probes.get() <= cap, "{} probes for cap {cap}", probes.get());
+}
+
+#[test]
+fn knots_outside_the_trim_or_on_the_grid_do_not_spend_corner_probes() {
+    let grid = [0.25, 0.5, 0.75];
+    let knots = [0.0, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.9, 1.0, 1.0];
+    let kept = with_knot_breaks(&grid, &knots, 1, 3, |t, _, _| t == 0.6);
+    assert_eq!(kept, [0.25, 0.6, 0.75]);
+}
+
 #[test]
 fn the_corner_fallback_holds_the_cap_too() {
     // Two corners pushed beside the grid make 4 spans: within a cap of 4,

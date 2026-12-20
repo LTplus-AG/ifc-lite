@@ -24,6 +24,7 @@ import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-li
 import { EntityNode } from '@ifc-lite/query';
 import { fullScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
+import { ToolErrorCode } from '../errors.js';
 import { loadIfcModel } from '../loader.js';
 import { exportTools } from './export.js';
 import { mutationTools } from './mutate.js';
@@ -387,5 +388,239 @@ describe('serialized-overlay undo limitation and fail-closed raw replay', () => 
     expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'Reference')).toBe('W-02');
     const exported = new TextDecoder().decode(new StepExporter(store, restored).export({ schema: 'IFC4', applyMutations: true }).content);
     expect(exported).toContain("IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('W-02'),$)");
+  });
+
+  it('reverts restored raw UPDATE_PROPERTY with null oldValue under Real ($) and Logical (.U.) while keeping non-null refusal atomic (#14356)', async () => {
+    const { ctx, model } = await openSession(syntheticPath);
+    await call(ctx, 'entity_set_property', {
+      model_id: 'm', express_id: 10, pset: 'Pset_WallCommon', name: 'Reference', value: 'W-02',
+    });
+    // Incompatible non-null edit below valid null-prior edits (used to verify atomic multi-step refusal).
+    await call(ctx, 'entity_set_property', {
+      model_id: 'm', express_id: 10, pset: 'Pset_WallCommon', name: 'ThermalTransmittance', value: 1,
+    });
+    // Absent ($) base property updated to Real -> records UPDATE_PROPERTY with oldValue: null, valueType: Real.
+    await call(ctx, 'entity_set_property', {
+      model_id: 'm', express_id: 10, pset: 'Pset_WallCommon', name: 'UnsetProp', value: 1.5,
+    });
+    // Same-type Logical edit from IFCLOGICAL(.U.) (oldValue: null) -> true under Logical.
+    const liveView = model.backend.getMutationView()!;
+    liveView.setProperty(10, 'Pset_WallCommon', 'LogicalUnknown', true, PropertyValueType.Logical);
+
+    const snapshot = snapshotOverlay(liveView, { sourceContentHash: SNAPSHOT_HASH });
+    const store = await parseStep(SYNTHETIC_IFC);
+    const restored = new MutablePropertyView(store.properties, 'm');
+    restored.setOnDemandExtractor((id, current = restored, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+    restoreOverlay(restored, snapshot, { sourceContentHash: SNAPSHOT_HASH });
+
+    // Multi-step undo reaching the incompatible non-null ThermalTransmittance entry stays atomic:
+    // neither LogicalUnknown nor UnsetProp is popped or reverted.
+    const beforeAtomic = restored.getMutations();
+    expect(beforeAtomic).toHaveLength(4);
+    expect(beforeAtomic[2]).toMatchObject({
+      type: 'UPDATE_PROPERTY',
+      propName: 'UnsetProp',
+      oldValue: null,
+      newValue: 1.5,
+      valueType: PropertyValueType.Real,
+    });
+    expect(beforeAtomic[3]).toMatchObject({
+      type: 'UPDATE_PROPERTY',
+      propName: 'LogicalUnknown',
+      oldValue: null,
+      newValue: true,
+      valueType: PropertyValueType.Logical,
+    });
+    expect(() => undoPendingMutations(restored, 3)).toThrow(/cannot safely revert unrecorded type-changing property update/);
+    expect(restored.getMutations()).toEqual(beforeAtomic);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'LogicalUnknown')).toBe(true);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'UnsetProp')).toBe(1.5);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'ThermalTransmittance')).toBe(1);
+
+    // Undo LogicalUnknown (true -> null under Logical): consumes entry and preserves IFCLOGICAL(.U.).
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(restored.getMutations()).toHaveLength(3);
+    expect(restored.getMutations().some(m => m.propName === 'LogicalUnknown')).toBe(false);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'LogicalUnknown')).toBeNull();
+
+    // Undo UnsetProp (1.5 -> null under Real): consumes entry and exports absent ($).
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(restored.getMutations()).toHaveLength(2);
+    expect(restored.getMutations().some(m => m.propName === 'UnsetProp')).toBe(false);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'UnsetProp')).toBeNull();
+
+    const exported = new TextDecoder().decode(new StepExporter(store, restored).export({ schema: 'IFC4', applyMutations: true }).content);
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('UnsetProp',$,$,$)");
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('LogicalUnknown',$,IFCLOGICAL(.U.),$)");
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('W-02'),$)");
+
+    const reopened = await parseStep(exported);
+    expect(findProperty(reopened, 10, 'Pset_WallCommon', 'UnsetProp')).toMatchObject({
+      name: 'UnsetProp', value: null, type: PropertyValueType.String,
+    });
+    expect(findProperty(reopened, 10, 'Pset_WallCommon', 'LogicalUnknown')).toMatchObject({
+      name: 'LogicalUnknown', value: null, type: PropertyValueType.Logical, dataType: 'IFCLOGICAL',
+    });
+    expect(findProperty(reopened, 10, 'Pset_WallCommon', 'Reference')).toMatchObject({
+      name: 'Reference', value: 'W-02',
+    });
+
+    // Incompatible non-null ThermalTransmittance entry beneath them still refuses atomically with INVALID_INPUT.
+    const beforeFinalRefusal = restored.getMutations();
+    let refusalError: unknown;
+    try {
+      undoPendingMutations(restored, 1);
+    } catch (error) {
+      refusalError = error;
+    }
+    expect(refusalError).toMatchObject({
+      code: ToolErrorCode.INVALID_INPUT,
+      message: expect.stringMatching(/cannot safely revert unrecorded type-changing property update/),
+    });
+    expect(restored.getMutations()).toEqual(beforeFinalRefusal);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'ThermalTransmittance')).toBe(1);
+  });
+
+  it('reverts restored null-to-Real UPDATE_PROPERTY on real AC20-FZK-Haus.ifc and exports absent ($) cleanly (#14356)', async () => {
+    const fzkText = await readFile(FZK_FIXTURE, 'utf8');
+    const sourceStore = await parseStep(fzkText);
+    const view = new MutablePropertyView(sourceStore.properties, 'm');
+    view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(sourceStore, id, current, occ));
+
+    view.setProperty(14502, 'ArchiCADProperties', 'SiblingRewrite', 'keep', PropertyValueType.String);
+    view.setProperty(14502, 'ArchiCADProperties', 'Drehwinkel', null, PropertyValueType.Real);
+    view.setProperty(14502, 'ArchiCADProperties', 'Drehwinkel', 1.5, PropertyValueType.Real);
+
+    const snapshot = snapshotOverlay(view, { sourceContentHash: SNAPSHOT_HASH });
+    const restoredStore = await parseStep(fzkText);
+    const restored = new MutablePropertyView(restoredStore.properties, 'm');
+    restored.setOnDemandExtractor((id, current = restored, occ = id) => extractPropertiesOnDemand(restoredStore, id, current, occ));
+    restoreOverlay(restored, snapshot, { sourceContentHash: SNAPSHOT_HASH });
+
+    const beforeUndo = restored.getMutations();
+    expect(beforeUndo).toHaveLength(3);
+    expect(beforeUndo[2]).toMatchObject({
+      type: 'UPDATE_PROPERTY',
+      propName: 'Drehwinkel',
+      oldValue: null,
+      newValue: 1.5,
+      valueType: PropertyValueType.Real,
+    });
+    expect(undoPendingMutations(restored, 1)).toBe(1);
+    expect(restored.getMutations()).toEqual(beforeUndo.slice(0, 2));
+    expect(restored.getPropertyValue(14502, 'ArchiCADProperties', 'Drehwinkel')).toBeNull();
+
+    const exported = new TextDecoder().decode(new StepExporter(restoredStore, restored).export({ schema: 'IFC2X3', applyMutations: true }).content);
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('Drehwinkel',$,$,$)");
+    expect(exported).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Drehwinkel',\$,IFCREAL\(1\.5\),\$\)/);
+
+    const reopened = await parseStep(exported);
+    expect(findProperty(reopened, 14502, 'ArchiCADProperties', 'Drehwinkel')).toMatchObject({
+      name: 'Drehwinkel', value: null,
+    });
+    expect(findProperty(reopened, 14502, 'ArchiCADProperties', 'SiblingRewrite')).toMatchObject({
+      name: 'SiblingRewrite', value: 'keep',
+    });
+  });
+
+  it('refuses restored ±1e21 Real->Integer raw undo atomically while allowing adjacent ±1e20 under Integer and ±1e21 under Real (#14356)', async () => {
+    const bigRealIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('step-integer-bounds.ifc','2026-12-20T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);
+#10= IFCWALL('0000000000000000000010',$,'Wall A',$,$,$,$,$,$);
+#20= IFCPROPERTYSINGLEVALUE('BigPos',$,IFCREAL(1.E+21),$);
+#21= IFCPROPERTYSINGLEVALUE('BigNeg',$,IFCREAL(-1.E+21),$);
+#22= IFCPROPERTYSINGLEVALUE('AdjPos',$,IFCINTEGER(100000000000000000000),$);
+#23= IFCPROPERTYSINGLEVALUE('AdjNeg',$,IFCINTEGER(-100000000000000000000),$);
+#24= IFCPROPERTYSINGLEVALUE('SameRealPos',$,IFCREAL(1.E+21),$);
+#25= IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('W-01'),$);
+#26= IFCPROPERTYSET('0000000000000000000026',$,'Pset_WallCommon',$,(#20,#21,#22,#23,#24,#25));
+#27= IFCRELDEFINESBYPROPERTIES('0000000000000000000027',$,$,$,(#10),#26);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const sourceStore = await parseStep(bigRealIfc);
+    const view = new MutablePropertyView(sourceStore.properties, 'm');
+    view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(sourceStore, id, current, occ));
+
+    view.setProperty(10, 'Pset_WallCommon', 'Reference', 'W-02', PropertyValueType.String);
+    view.setProperty(10, 'Pset_WallCommon', 'BigPos', 1, PropertyValueType.Integer);
+    view.setProperty(10, 'Pset_WallCommon', 'BigNeg', 1, PropertyValueType.Integer);
+    view.setProperty(10, 'Pset_WallCommon', 'AdjPos', 2, PropertyValueType.Integer);
+    view.setProperty(10, 'Pset_WallCommon', 'AdjNeg', -2, PropertyValueType.Integer);
+    view.setProperty(10, 'Pset_WallCommon', 'SameRealPos', 2.5, PropertyValueType.Real);
+
+    const snapshot = snapshotOverlay(view, { sourceContentHash: SNAPSHOT_HASH });
+    const restoredStore = await parseStep(bigRealIfc);
+    const restored = new MutablePropertyView(restoredStore.properties, 'm');
+    restored.setOnDemandExtractor((id, current = restored, occ = id) => extractPropertiesOnDemand(restoredStore, id, current, occ));
+    restoreOverlay(restored, snapshot, { sourceContentHash: SNAPSHOT_HASH });
+
+    // Multi-step undo reaching BigNeg (-1e21 -> Integer) refuses atomically without popping top valid entries.
+    const beforeMulti = restored.getMutations();
+    expect(beforeMulti).toHaveLength(6);
+    let multiError: unknown;
+    try {
+      undoPendingMutations(restored, 4);
+    } catch (error) {
+      multiError = error;
+    }
+    expect(multiError).toMatchObject({
+      code: ToolErrorCode.INVALID_INPUT,
+      message: expect.stringMatching(/cannot safely revert unrecorded type-changing property update/),
+    });
+    expect(restored.getMutations()).toEqual(beforeMulti);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'SameRealPos')).toBe(2.5);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjNeg')).toBe(-2);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjPos')).toBe(2);
+
+    // Adjacent valid values undo cleanly: ±1e21 under Real and ±1e20 under Integer.
+    expect(undoPendingMutations(restored, 3)).toBe(3);
+    expect(restored.getMutations()).toEqual(beforeMulti.slice(0, 3));
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'SameRealPos')).toBe(1e21);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjPos')).toBe(1e20);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'AdjNeg')).toBe(-1e20);
+
+    const exported = new TextDecoder().decode(new StepExporter(restoredStore, restored).export({ schema: 'IFC4', applyMutations: true }).content);
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('AdjPos',$,IFCINTEGER(100000000000000000000),$)");
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('AdjNeg',$,IFCINTEGER(-100000000000000000000),$)");
+    expect(exported).toContain("IFCPROPERTYSINGLEVALUE('SameRealPos',$,IFCREAL(1.E+21),$)");
+
+    // Now BigNeg (-1e21 -> Integer) and BigPos (+1e21 -> Integer) refuse atomically.
+    const beforeNeg = restored.getMutations();
+    let negError: unknown;
+    try {
+      undoPendingMutations(restored, 1);
+    } catch (error) {
+      negError = error;
+    }
+    expect(negError).toMatchObject({ code: ToolErrorCode.INVALID_INPUT });
+    expect(restored.getMutations()).toEqual(beforeNeg);
+    expect(restored.getPropertyValue(10, 'Pset_WallCommon', 'BigNeg')).toBe(1);
+
+    // Also prove +1e21 directly as top-of-stack refuses atomically.
+    const posView = new MutablePropertyView(sourceStore.properties, 'm');
+    posView.setOnDemandExtractor((id, current = posView, occ = id) => extractPropertiesOnDemand(sourceStore, id, current, occ));
+    posView.setProperty(10, 'Pset_WallCommon', 'BigPos', 1, PropertyValueType.Integer);
+    const posSnap = snapshotOverlay(posView, { sourceContentHash: SNAPSHOT_HASH });
+    const posStore = await parseStep(bigRealIfc);
+    const posRestored = new MutablePropertyView(posStore.properties, 'm');
+    posRestored.setOnDemandExtractor((id, current = posRestored, occ = id) => extractPropertiesOnDemand(posStore, id, current, occ));
+    restoreOverlay(posRestored, posSnap, { sourceContentHash: SNAPSHOT_HASH });
+    const beforePos = posRestored.getMutations();
+    let posError: unknown;
+    try {
+      undoPendingMutations(posRestored, 1);
+    } catch (error) {
+      posError = error;
+    }
+    expect(posError).toMatchObject({ code: ToolErrorCode.INVALID_INPUT });
+    expect(posRestored.getMutations()).toEqual(beforePos);
+    expect(posRestored.getPropertyValue(10, 'Pset_WallCommon', 'BigPos')).toBe(1);
   });
 });

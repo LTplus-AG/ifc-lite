@@ -4,10 +4,20 @@
 
 /** Revert recorded compound commits and raw mutation operations (#6232 D5). */
 import { PropertyValueType } from '@ifc-lite/data';
+import { validatePropertyDataType } from '@ifc-lite/export';
 import { undoRecordedMutationOperations, type MutablePropertyView, type Mutation, type PropertyValue } from '@ifc-lite/mutations';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 
 type MutationView = MutablePropertyView;
+
+function numberFitsIfcScalar(value: number, dataType: 'IFCREAL' | 'IFCINTEGER'): boolean {
+  try {
+    validatePropertyDataType(value, dataType);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether a raw `UPDATE_PROPERTY` entry's `oldValue` fits `mutation.valueType`
@@ -20,24 +30,30 @@ type MutationView = MutablePropertyView;
  * under Integer becoming `$` or `IFCINTEGER(0)`). Refusing incompatible shapes
  * lets `undoRecordedMutationOperations` roll back atomically without corruption.
  *
+ * `null` fits every `PropertyValueType`: an absent STEP value (`$`) is valid
+ * for any property type, while `Logical` serializes `null` back to
+ * `IFCLOGICAL(.U.)`.
+ *
  * Existing limitation: raw or deserialized overlays whose `oldValue` still fits
  * the new `valueType` (e.g. integer-valued Real `2.` -> Integer `1`, or
- * `IFCLOGICAL(.U.)` -> String) cannot be distinguished until prior-type metadata
- * is persisted on `Mutation`. Live MCP property writes avoid raw replay via
+ * `IFCLOGICAL(.U.)` vs absent `$`, which both record `oldValue: null`) cannot
+ * be distinguished across a type change until prior-type metadata is persisted
+ * on `Mutation`. Live MCP property writes avoid raw replay via
  * `recordCompoundMutation`.
  */
 function rawOldValueFitsType(oldValue: PropertyValue, valueType: PropertyValueType | undefined): boolean {
   if (valueType === undefined) return true;
   if (Array.isArray(oldValue)) return valueType === PropertyValueType.List;
   if (oldValue === null) {
-    return valueType === PropertyValueType.String || valueType === PropertyValueType.Logical;
+    return true;
   }
   if (typeof oldValue === 'boolean') {
     return valueType === PropertyValueType.Boolean || valueType === PropertyValueType.Logical;
   }
   if (typeof oldValue === 'number') {
-    return valueType === PropertyValueType.Real
-      || (valueType === PropertyValueType.Integer && Number.isInteger(oldValue));
+    if (valueType === PropertyValueType.Real) return numberFitsIfcScalar(oldValue, 'IFCREAL');
+    if (valueType === PropertyValueType.Integer) return numberFitsIfcScalar(oldValue, 'IFCINTEGER');
+    return false;
   }
   if (typeof oldValue === 'string') {
     return valueType === PropertyValueType.String

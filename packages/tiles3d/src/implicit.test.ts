@@ -396,5 +396,79 @@ describe('3D Tiles 1.1 implicit tiling', () => {
     expect(cross.issues.length).toBeLessThanOrEqual(256);
     expect(cross.truncation?.reason).toBe('nodes');
     expect(cross.selected).toHaveLength(0);
+
+    // Node exhaustion on an explicit parent with unvisited implicit children records only bounded concrete subtree URLs.
+    const longPath = 'p'.repeat(1_000);
+    const parentWithManyImplicit = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        children: [
+          {
+            boundingVolume: { region: ROOT_REGION },
+            geometricError: 10,
+            contents: [{ uri: 'bad/{level}/{x}/{y}.glb' }],
+            implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 1, availableLevels: 1, subtrees: { uri: '{bad_var}.json' } },
+          },
+          ...Array.from({ length: 2_500 }, (_, i) => ({
+            boundingVolume: { region: ROOT_REGION },
+            geometricError: 10,
+            contents: [{ uri: `tpl-${i}/{level}/{x}/{y}.glb` }],
+            implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 1, availableLevels: 1, subtrees: { uri: `${longPath}/sub-${i}/{level}/{x}/{y}.json` } },
+          })),
+        ],
+      },
+    });
+    const nodeExhausted = await traverseTileset(
+      new BudgetedFetcher({ fetch: mapFetch({ [`${BASE}parent.json`]: parentWithManyImplicit }) }),
+      `${BASE}parent.json`, query, { maxNodes: 1, maxGeometricError: 0 },
+    );
+    expect(nodeExhausted.truncation?.reason).toBe('nodes');
+    const pendingUrls = nodeExhausted.truncation?.pendingUrls ?? [];
+    expect(pendingUrls.length).toBeGreaterThan(0);
+    expect(pendingUrls.every(u => !u.includes('{level}') && u.endsWith('/0/0/0.json'))).toBe(true);
+    const pendingBytes = pendingUrls.reduce((n, u) => n + new TextEncoder().encode(u).byteLength, 0);
+    expect(pendingBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(pendingUrls.length).toBeLessThan(2_500);
+
+    // Cumulative UTF-8 URI-byte budget (2 MiB) spans rounds independently of the 4,096 selection cap.
+    const wideSeg = 'x'.repeat(800);
+    const wideRoot = (prefix: string) => ({
+      boundingVolume: { region: ROOT_REGION },
+      geometricError: 100,
+      refine: 'ADD',
+      contents: Array.from({ length: 300 }, (_, i) => ({ uri: `${prefix}/${wideSeg}/${i}/{level}/{x}/{y}.glb` })),
+      implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: `ws-${prefix}/{level}/{x}/{y}.json` } },
+    });
+    const wideSub = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: Array.from({ length: 300 }, () => ({ constant: 1 })),
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const wideFetch = mapFetch({
+      [`${BASE}w1.json`]: JSON.stringify({ asset: { version: '1.1' }, geometricError: 100, root: wideRoot('r1') }),
+      [`${BASE}ws-r1/0/0/0.json`]: wideSub,
+      [`${BASE}ws-r2/0/0/0.json`]: wideSub,
+    });
+    const wideTrav = new Traverser(new BudgetedFetcher({ fetch: wideFetch }), query, { maxGeometricError: 0 });
+    await wideTrav.loadRoot(`${BASE}w1.json`);
+    const wRound1 = await wideTrav.run();
+    // 300 templates * 5 nodes = 1,500 selections (~1.26 MiB) -> complete under both 4,096 and 2 MiB caps.
+    expect(wRound1).toHaveLength(1_500);
+    expect(wideTrav.truncation()).toBeUndefined();
+    const wExtBytes = new TextEncoder().encode(JSON.stringify({ asset: { version: '1.1' }, geometricError: 100, root: wideRoot('r2') }));
+    wideTrav.addExternalTileset(`${BASE}w2.json`, wExtBytes, {
+      chain: [`${BASE}w1.json`], transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], depth: 1, refine: 'ADD',
+    });
+    const wRound2 = await wideTrav.run();
+    // External round partially consumes the remaining ~0.74 MiB, then truncates before reaching 4,096 selections.
+    expect(wRound2.length).toBeGreaterThan(0);
+    expect(wRound1.length + wRound2.length).toBeLessThan(3_000);
+    expect(wideTrav.truncation()?.reason).toBe('nodes');
+    const totalSelectedBytes = [...wRound1, ...wRound2].reduce((n, s) => n + new TextEncoder().encode(s.url).byteLength, 0);
+    expect(totalSelectedBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 });

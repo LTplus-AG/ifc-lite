@@ -10,6 +10,7 @@
 
 import { BudgetExhaustedError, type BudgetedFetcher } from './fetcher.js';
 import {
+  addBoundedPendingUrl,
   createImplicitSelectionBudget,
   type DecodedSubtree,
   decodeSubtree,
@@ -148,16 +149,9 @@ export async function traverseImplicitRoot(
   }
 
   const addPending = (url: string): boolean => {
-    if (ctx.pending.has(url)) return true;
-    const cost = utf8Encoder.encode(url).byteLength;
-    if (ctx.pending.size >= selectionBudget.maxPending || selectionBudget.uriBytes + cost > selectionBudget.maxUriBytes) {
-      selectionBudget.truncated = true;
-      ctx.onTruncate('nodes');
-      return false;
-    }
-    selectionBudget.uriBytes += cost;
-    ctx.pending.add(url);
-    return true;
+    const ok = addBoundedPendingUrl(ctx.pending, selectionBudget, url);
+    if (!ok) ctx.onTruncate('nodes');
+    return ok;
   };
 
   const scheme = spec.subdivisionScheme;

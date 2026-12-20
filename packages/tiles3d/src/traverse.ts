@@ -16,7 +16,7 @@ import { decodeUtf8 } from './bytes.js';
 import { limit, type ReaderIssueCode } from './limits.js';
 import { UrlPolicyError } from './url-policy.js';
 import { detectContentKind } from './content/decode.js';
-import { createImplicitSelectionBudget } from './implicit-subtree.js';
+import { addBoundedPendingUrl, createImplicitSelectionBudget, tryResolveImplicitRootSubtreeUrl } from './implicit-subtree.js';
 import { traverseImplicitRoot } from './implicit.js';
 
 /** Where a selected content came from. */
@@ -225,10 +225,15 @@ export class Traverser {
       }
       if (this.nodesVisited >= this.maxNodes) {
         this.truncationReason ??= 'nodes';
-        // The tile was never visited: what it would have fetched is its own content (its children are unknown).
-        for (const c of tileContents(tile)) {
-          const uri = contentUri(c);
-          if (uri) this.pending.add(resolveUri(uri, ctx.url));
+        if (tile.implicitTiling) {
+          const subtreeUrl = tryResolveImplicitRootSubtreeUrl(tile.implicitTiling, ctx.url);
+          if (subtreeUrl) addBoundedPendingUrl(this.pending, this.implicitBudget, subtreeUrl);
+        } else {
+          // The tile was never visited: what it would have fetched is its own content (its children are unknown).
+          for (const c of tileContents(tile)) {
+            const uri = contentUri(c);
+            if (uri) this.pending.add(resolveUri(uri, ctx.url));
+          }
         }
         continue;
       }

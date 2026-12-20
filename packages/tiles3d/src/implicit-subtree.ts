@@ -347,3 +347,34 @@ export function createImplicitSelectionBudget(): ImplicitSelectionBudget {
     truncated: false,
   };
 }
+
+const budgetUtf8Encoder = new TextEncoder();
+
+/** Record a pending URL under the shared pending-count and UTF-8 URI-byte caps. */
+export function addBoundedPendingUrl(
+  pending: Set<string>,
+  budget: ImplicitSelectionBudget,
+  url: string,
+): boolean {
+  if (pending.has(url)) return true;
+  const cost = budgetUtf8Encoder.encode(url).byteLength;
+  if (pending.size >= budget.maxPending || budget.uriBytes + cost > budget.maxUriBytes) {
+    budget.truncated = true;
+    return false;
+  }
+  budget.uriBytes += cost;
+  pending.add(url);
+  return true;
+}
+
+/** Resolve an unvisited implicit tile's root subtree URL without throwing on malformed templates/URIs. */
+export function tryResolveImplicitRootSubtreeUrl(implicitTiling: unknown, baseUrl: string): string | undefined {
+  try {
+    const spec = validateImplicitHeader(implicitTiling);
+    const expanded = expandTemplateUri(spec.subtrees.uri, spec.subdivisionScheme, 0, 0, 0, 0);
+    return resolveUri(expanded, baseUrl);
+  } catch {
+    // swallow-ok: used only while already truncated on node exhaustion to omit unresolvable pending markers.
+    return undefined;
+  }
+}

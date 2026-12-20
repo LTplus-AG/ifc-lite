@@ -197,4 +197,52 @@ describe('streaming demand (#13165)', () => {
       assert.equal(s.warnings.length, missing);
     }
   });
+
+  it('preserves HLOD fallback without uploading or evicting preview when an incomplete tile has zero geometry', async () => {
+    const visible = new Set([0]);
+    const meshed: number[] = [], uploaded: number[] = [], warnings: Error[] = [];
+    const controller = new AbortController();
+    const demand = new TileDemand([meta(1, 0)], {
+      signal: controller.signal,
+      cache: {
+        readCachedTile: async () => null,
+        readTileProducts: async () => Uint32Array.of(201),
+        writeCachedTile: async () => true,
+      },
+      layer: {
+        hasTile: id => visible.has(id),
+        evictTile: id => { visible.delete(id); },
+        uploadTile: tile => { visible.add(tile.tileId); return true; },
+      },
+      meshers: {
+        async mesh({ tileId }) {
+          meshed.push(tileId);
+          return {
+            buffer: encoded(tileId, 0),
+            missingDependencies: 0,
+            missingProducts: new Uint32Array(),
+            failedProducts: Uint32Array.of(201),
+          };
+        },
+      },
+      onWarning: err => warnings.push(err),
+      onUpload: tile => { uploaded.push(tile.tileId); },
+    });
+    try {
+      demand.update([1, 1, 1], 800, 0);
+      await setImmediate();
+      assert.deepEqual(meshed, [1]);
+      assert.deepEqual(uploaded, [], 'empty failed tile must not upload to GPU');
+      assert.equal(visible.has(1), false, 'empty failed tile must not become resident and suppress HLOD');
+      assert.equal(visible.has(0), true, 'preview tile 0 must not be evicted by an empty failed tile');
+      assert.equal(warnings.length, 1);
+
+      // Moving the camera later must not spin-retry the permanently empty failed tile.
+      demand.update([2, 1, 1], 800, 200);
+      await setImmediate();
+      assert.deepEqual(meshed, [1], 'failed empty tile must not spin-retry on camera movement');
+    } finally {
+      controller.abort();
+    }
+  });
 });

@@ -18,31 +18,40 @@ interface Candidate {
   exact: boolean;
   merging: boolean;
   overlays: boolean;
+  /** Disable optional < 2 GiB default streaming (e.g., when restoring a multi-model federation). */
+  allowOptional?: boolean;
 }
+
+export type LocalStreamingMode = 'off' | 'optional' | 'mandatory';
 
 /**
  * Standalone local STEP only.
- * - Default (unset / `null` / `'500mib'`): auto-routes at `>= 500 MiB` so 1 GB+
- *   models stay well below 2.5 GB RAM on 8 GB laptops while `< 500 MiB` keeps
- *   the full-edit loader.
- * - Explicit kill switch (`false` / `'false'` / `0` / `'0'`): keeps `500 MiB .. < 2 GiB`
- *   on the full-edit loader; `>= 2 GiB` (`WASM_SOURCE_BYTE_LIMIT`) remains mandatory.
- * - Explicit override (`true` / `'1'`): forces streaming at any size (e.g. `?perf.unbounded=1`).
+ * - `>= 2 GiB` (`WASM_SOURCE_BYTE_LIMIT`) or explicit `?perf.unbounded=1`: `'mandatory'`.
+ * - Default (unset / `null` / `'500mib'`) for `500 MiB .. < 2 GiB`: `'optional'` (falls back
+ *   to standard local admission when WebGPU/OPFS/quota is unavailable, and skipped during
+ *   multi-model federation restoration).
+ * - Explicit kill switch (`false` / `'false'` / `0` / `'0'`): `'off'` below 2 GiB.
  */
-export const wantsLocalStreaming = (
-  { file, primary, exact, merging, overlays }: Candidate,
+export const localStreamingMode = (
+  { file, primary, exact, merging, overlays, allowOptional = true }: Candidate,
   flag = readPerfFlag('unbounded'),
-): boolean => {
+): LocalStreamingMode => {
   if (!file?.size || !/\.ifc$/i.test(file.name) || !primary || !exact || merging || overlays) {
-    return false;
+    return 'off';
   }
   if (file.size >= WASM_SOURCE_BYTE_LIMIT || FORCE_ALL_VALUES.includes(flag)) {
-    return true;
+    return 'mandatory';
   }
+  if (!allowOptional) return 'off';
   const normalized = typeof flag === 'string' ? flag.trim().toLowerCase() : flag;
-  if (OPT_OUT_VALUES.includes(normalized)) return false;
+  if (OPT_OUT_VALUES.includes(normalized)) return 'off';
   if (normalized === undefined || normalized === null || normalized === '' || ROLLOUT_500MIB_VALUES.includes(normalized)) {
-    return file.size >= UNBOUNDED_POSTHOG_MIN_BYTES;
+    return file.size >= UNBOUNDED_POSTHOG_MIN_BYTES ? 'optional' : 'off';
   }
-  return false;
+  return 'off';
 };
+
+export const wantsLocalStreaming = (
+  candidate: Candidate,
+  flag = readPerfFlag('unbounded'),
+): boolean => localStreamingMode(candidate, flag) !== 'off';

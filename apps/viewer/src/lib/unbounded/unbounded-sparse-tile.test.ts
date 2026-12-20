@@ -140,4 +140,28 @@ describe('real scanner to sparse tile (#13165)', { skip }, () => {
     assert.deepEqual([...result.tile.productIds], [24], 'healthy sibling product #24 must still mesh');
     assert.deepEqual([...result.failedProducts], [900], 'oversized single product #900 must be isolated as failed');
   });
+
+  it('splits and isolates a product whose block span exceeds the 4 MiB record limit while meshing siblings', async () => {
+    const wasm = await import('@ifc-lite/wasm');
+    wasm.initSync({ module: readFileSync(wasmPath) });
+    const { scoutFile } = await import('./unbounded-file-scan.js');
+    const { meshSparseTile } = await import('./unbounded-sparse-tile.js');
+    const file = new File([header, geometry, '#33=IFCMATERIALLIST((#25));', end], 'oversized-record.ifc');
+    const scout = await scoutFile(file);
+    const index = EntityBlockIndex.fromSerialized(scout.blocks);
+    // Append a synthetic block for #900 exceeding MAX_INSTALL (4 MiB) to exercise the real planSparseReads throw.
+    index.appendBatch(
+      Uint32Array.of(900), Uint32Array.of(900),
+      Uint32Array.of(file.size >>> 0), Uint32Array.of(Math.floor(file.size / 2 ** 32)),
+      Uint32Array.of(5 * 1024 * 1024),
+    );
+    index.finalize();
+    const result = await meshSparseTile(
+      { file, index, lookup: scoutLookup(scout) },
+      scout,
+      { tileId: 8, productIds: Uint32Array.of(24, 900), originYup: [0, 0, 0] },
+    );
+    assert.deepEqual([...result.tile.productIds], [24], 'healthy sibling #24 must mesh after splitting around oversized #900');
+    assert.deepEqual([...result.failedProducts], [900], 'oversized 5 MiB record #900 must be isolated as failed');
+  });
 });

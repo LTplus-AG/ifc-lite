@@ -42,12 +42,14 @@ Lessons:
 
 ## Local STEP streaming (#13165)
 
-The exact engine streams standalone local STEP files at the whole-source
-WASM limit and above. The retained engine refuses oversized sources before
-loading and offers a retry with the exact engine. Only smaller files need `?perf.unbounded=1` or the
-`perf-unbounded` ramp. Keep the OPFS and WebGPU checks ahead of scene
-replacement and leave the File with the streaming session so subscribers
-cannot accidentally materialize it.
+The exact engine streams standalone local STEP files at 500 MiB and above by
+default (optional below 2 GiB with `?perf.unbounded=0` full-edit opt-out and
+automatic pre-admission fallback if WebGPU/OPFS prerequisites are unavailable;
+mandatory at 2 GiB and above). The retained engine refuses sources at 2 GiB
+and above before loading and offers a retry with the exact engine. Smaller
+files need `?perf.unbounded=1` to force streaming. Keep the OPFS and WebGPU
+checks ahead of scene replacement and leave the File with the streaming session
+so subscribers cannot accidentally materialize it.
 
 Use the gigabyte probe with a persistent Chromium profile. Test automatic
 routing without a flag above the threshold. Verify cold index readiness,
@@ -100,7 +102,7 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
   interactive orbit/zoom frame rates, late-offset pick and multi-angle verification,
   sub-second warm OPFS reopens, and active multi-level octree draw collapsing.
 - **500 MiB+ default local STEP streaming (`perf.unbounded=0` kill switch for full-edit < 2 GiB) + unbounded stability fixes:**
-  Fixed four production blockers on large real models: late renderer acquisition right before preview upload & attach (`UnboundedSessionCoordinator.createTileLayer`) so viewport remounts never orphan the tile layer, async `onTilesChanged` redraw wiring from `UnboundedTileLayer` (`onProductBufferVerified`/`onDrained`) eliminating blank preview stalls, a bounded per-tile `TileBlockCache` + `FileReaderSync` eliminating redundant disk re-reads across closure rounds, and raised closure/OPFS side-data limits with recursive batch half-splitting isolating dense B-rep closures. Promoted `wantsLocalStreaming` default to `>= 500 MiB` (`?perf.unbounded=0` opts out below the 2 GiB WASM limit), keeping smaller files unchanged on the full-edit loader while delivering bounded private memory, low VRAM, fast preview interactivity, and fast warm reopens across architectural, CSG, and million-element campus models.
+  Fixed four production blockers on large real models: late renderer acquisition right before synchronous preview upload & attach (`UnboundedSessionCoordinator`) so viewport remounts during storage/scout/preview preflight do not orphan the tile layer (with cancellation guards across awaits and post-attachment detachment detection before index install), guarded async `onTilesChanged` redraw wiring from `UnboundedTileLayer` (`onProductBufferVerified`/`onDrained`) eliminating blank preview stalls, a bounded per-tile `TileBlockCache` + `FileReaderSync` eliminating redundant disk re-reads across closure rounds, and raised closure/OPFS side-data limits with shared recoverable-limit classification, recursive batch half-splitting, and HLOD preservation when all products in a tile fail. Promoted `wantsLocalStreaming` default to `>= 500 MiB` (`?perf.unbounded=0` opts out below the 2 GiB WASM limit; optional `< 2 GiB` loads fall back to standard local admission if WebGPU/OPFS prerequisites are unavailable and skip streaming during multi-model federation restoration).
 
 ## Rust alignment decomposition (W1-03d)
 
@@ -773,8 +775,9 @@ hardware, here it loads with about 90 MiB to spare.
 CI: `.github/workflows/oom-load-probe.yml`, nightly and `workflow_dispatch`, not a PR gate (a
 viewer build plus two browser runs). It starts the runner user's systemd manager with
 `loginctl enable-linger` so `systemd-run --user` works on a hosted runner, then pins each case's
-outcome: dense 300 MB at a reported 4 GB / 3 GiB is `refused`, dense 1100 MB at a reported
-8 GB / 6 GiB is `awaiting-decision`. If the hosted runner does not delegate the memory controller
+outcome: dense 300 MB at a reported 4 GB / 3 GiB is `refused`, and dense 1100 MB at a reported
+8 GB / 6 GiB (with `--query perf.unbounded=0` so it exercises the full-edit admission dialog now
+that `>= 500 MiB` defaults to bounded local streaming) is `awaiting-decision`. If the hosted runner does not delegate the memory controller
 to the user manager, the probe's preflight exits 2 and the lane is red, never skipped. First
 hosted run (ubuntu-latest, 2026-11-19, run 44519558141): the user manager delegated
 `cpu memory pids`; 300 MB at 4 GB was `refused` before open after five source reads (the 4 KiB

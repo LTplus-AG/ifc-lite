@@ -149,6 +149,18 @@ function planSparseReads(
   return { cached, reads };
 }
 
+const CLOSURE_LIMIT_PATTERN = /^(?:IFC (?:tile (?:read|dependency|inverse edge|side-data)|block lookup|scout side-data) budget exceeded|IFC record span exceeds )/;
+
+/** Shared classifier for recoverable per-batch closure or record-size limit messages. */
+export function isRecoverableClosureLimitMessage(message: string): boolean {
+  return CLOSURE_LIMIT_PATTERN.test(message);
+}
+
+/** True when a batch failure hit a per-batch closure/record limit (safe to split and isolate). */
+export function isRecoverableClosureLimitError(error: unknown): boolean {
+  return error instanceof RangeError && isRecoverableClosureLimitMessage(error.message);
+}
+
 /** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
 export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
   return planSparseReads(index, ids, budget).reads.map(({ start, byteLength }) => ({ start, byteLength }));

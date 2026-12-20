@@ -4,7 +4,7 @@
 
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { IfcAPI } from '@ifc-lite/wasm';
-import { installTileClosure, TileBlockCache, type TileSource } from './sparse-tile-closure.js';
+import { installTileClosure, isRecoverableClosureLimitError, TileBlockCache, type TileSource } from './sparse-tile-closure.js';
 import type { UnboundedPrototypePayload, UnboundedTilePagePayload, UnboundedTilePayload } from './tile-codec.js';
 import type { ScanFrame } from './unbounded-scan-protocol.js';
 import {
@@ -94,10 +94,6 @@ export async function meshSparseTile(source: TileSource, frame: TileFrame, task:
     instanceCount += out.instanceCount;
   }
 
-  const isBatchClosureBudgetError = (err: unknown): boolean =>
-    err instanceof RangeError
-    && /IFC (?:tile (?:read|dependency|inverse edge|side-data)|block lookup|scout side-data) budget exceeded/.test(err.message);
-
   async function processBatch(batch: Uint32Array): Promise<void> {
     if (batch.length === 0) return;
     try {
@@ -108,7 +104,7 @@ export async function meshSparseTile(source: TileSource, frame: TileFrame, task:
         voids.keys, voids.counts, voids.values, [], [], frame.planeAngleToRadians, frame.repMapIds, hashes,
       ));
     } catch (err) {
-      if (!isBatchClosureBudgetError(err)) throw err;
+      if (!isRecoverableClosureLimitError(err)) throw err;
       if (batch.length === 1) {
         failed.push(batch[0]!);
         return;

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { SerializedEntityBlocks } from './entity-block-index.js';
-import type { LookupSides, SideData } from './sparse-tile-closure.js';
+import { isRecoverableClosureLimitMessage, type LookupSides, type SideData } from './sparse-tile-closure.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
 import type { MeshResult, TileFrame, TileTask } from './unbounded-sparse-tile.js';
 
@@ -92,7 +92,7 @@ export class RecyclingMesherPool {
           }).catch((err: unknown) => {
             if (slot.fail !== fail) return;
             const message = err instanceof Error ? err.message : String(err);
-            const isBudget = err instanceof RangeError || /IFC (?:tile (?:side-data|read|dependency|inverse edge)|block lookup|scout side-data) budget exceeded/.test(message);
+            const isBudget = isRecoverableClosureLimitMessage(message);
             if (isBudget) {
               worker.postMessage({ kind: 'lookupError', message, rangeError: true } satisfies MeshRequest);
             } else {

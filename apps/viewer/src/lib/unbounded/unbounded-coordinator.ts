@@ -39,6 +39,14 @@ function tileFrame(scout: ScoutResult): TileFrame {
   return { lengthScale, planeAngleToRadians, rtcZup, needsShift, preamble, repMapIds };
 }
 
+/** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
+export class UnboundedPreAdmissionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnboundedPreAdmissionError';
+  }
+}
+
 /** One local IFC file. The loader owns the session, including while the
  * background pass is still producing the searchable spatial index. */
 export class UnboundedSessionCoordinator {
@@ -77,14 +85,19 @@ export class UnboundedSessionCoordinator {
     return this.renderer.getGPUDevice() ?? null;
   }
 
-  private async ensureLiveRenderer(): Promise<GPUDevice> {
+  private async ensureLiveRenderer(preAdmission = false): Promise<GPUDevice> {
     const device = await this.tryResolveLiveRenderer();
-    if (!device) throw new Error('WebGPU is unavailable for local streaming');
+    this.signal.throwIfAborted();
+    if (!device) {
+      const msg = 'WebGPU is unavailable for local streaming';
+      throw preAdmission ? new UnboundedPreAdmissionError(msg) : new Error(msg);
+    }
     return device;
   }
 
-  private async createTileLayer(errorMessage = 'A free WebGPU tile layer is required'): Promise<UnboundedTileLayer> {
-    const device = await this.ensureLiveRenderer();
+  /** Synchronously allocate a tile layer on the already-verified live renderer. */
+  private createTileLayerSync(device: GPUDevice, errorMessage = 'A free WebGPU tile layer is required'): UnboundedTileLayer {
+    this.signal.throwIfAborted();
     if (this.renderer.getExternalTileLayer()) throw new Error(errorMessage);
     const layer = new UnboundedTileLayer(device, { onTilesChanged: () => this.renderer.requestRender() });
     this.layer = layer;
@@ -103,22 +116,27 @@ export class UnboundedSessionCoordinator {
       const support = await checkUnboundedStorageSupport(file.size,
         browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported));
       signal.throwIfAborted();
-      if (!support.supported) throw new Error(support.message ?? 'Insufficient local storage for streaming IFC');
+      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC');
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
-      await this.ensureLiveRenderer();
+      await this.ensureLiveRenderer(true);
+      signal.throwIfAborted();
+      if (this.renderer.getExternalTileLayer()) throw new UnboundedPreAdmissionError('A free WebGPU tile layer is required');
       callbacks.onAdmitted();
       signal.throwIfAborted();
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
       await this.ensureLiveRenderer();
+      signal.throwIfAborted();
       if (this.renderer.getExternalTileLayer()) throw new Error('A free WebGPU tile layer is required');
       if (index) {
         const { frame, result, schema } = index;
         const preview = await opfs.readCachedTile(0);
         signal.throwIfAborted();
-        const layer = await this.createTileLayer();
+        const device = await this.ensureLiveRenderer();
+        signal.throwIfAborted();
+        const layer = this.createTileLayerSync(device);
         const store = this.dataStore = new UnboundedDataStore(file, new EntityBlockIndex(64), opfs, schema, frame.lengthScale);
         const hasPreview = preview ? this.uploadPreview(layer, preview) : false;
         let verified = false;
@@ -163,9 +181,12 @@ export class UnboundedSessionCoordinator {
       const frame = tileFrame(scout);
       const preview = await this.meshPreview(scout, frame, callbacks);
       signal.throwIfAborted();
-      // Acquire the live renderer right before GPU upload + attach so a viewport
-      // remount during scout/preview meshing cannot orphan the tile layer.
-      const layer = await this.createTileLayer();
+      // Acquire the live renderer right before synchronous GPU upload + attach so a viewport
+      // remount during scout/preview meshing cannot orphan the tile layer, and cancellation
+      // cannot interleave between allocation and attachment.
+      const device = await this.ensureLiveRenderer();
+      signal.throwIfAborted();
+      const layer = this.createTileLayerSync(device);
       let blob: ArrayBuffer | null = null;
       if (preview && this.uploadPreview(layer, preview.buffer) && preview.complete) blob = preview.buffer;
       const store = this.dataStore = new UnboundedDataStore(
@@ -236,6 +257,9 @@ export class UnboundedSessionCoordinator {
     frame: TileFrame, result: ScanCompletePayload, layer: UnboundedTileLayer, store: UnboundedDataStore,
     opfs: OpfsStorageClient, cb: SessionCallbacks, started: number,
   ) {
+    if (this.signal.aborted || this.layer !== layer || this.renderer.getExternalTileLayer() !== layer) {
+      throw new Error('The active WebGPU tile layer was detached before indexing finished');
+    }
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup,
       totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount } = result;
     const scanMs = performance.now() - started;

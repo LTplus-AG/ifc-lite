@@ -61,6 +61,7 @@ export class TileDemand {
   private readonly resident = new Set<number>();
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
+  private readonly emptyFailed = new Set<number>();
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -170,7 +171,7 @@ export class TileDemand {
     for (const tile of this.targets) {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
-      if (this.running.has(id) || this.attempted.has(id) || layer.hasTile(id)) continue;
+      if (this.running.has(id) || this.attempted.has(id) || this.emptyFailed.has(id) || layer.hasTile(id)) continue;
       this.running.add(id);
       this.attempted.add(id);
       void this.load(tile).catch(error => {
@@ -206,9 +207,18 @@ export class TileDemand {
       payload = decodeTilePayload(result.buffer);
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
       if (completeTile(result)) save = result.buffer;
-      else onWarning(new Error('Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
-        ' missing references, ' + result.missingProducts.length + ' missing products, ' +
-        result.failedProducts.length + ' failed products)'));
+      else {
+        const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
+          ' missing references, ' + result.missingProducts.length + ' missing products, ' +
+          result.failedProducts.length + ' failed products)';
+        // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
+        if (!payload.flatTriangles && !payload.instanceCount) {
+          this.emptyFailed.add(id);
+          onWarning(new Error(message));
+          return;
+        }
+        onWarning(new Error(message));
+      }
     }
     if (!this.wanted(id)) return;
     for (const existing of this.resident) {

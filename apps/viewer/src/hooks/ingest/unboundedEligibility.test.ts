@@ -57,3 +57,20 @@ it('automatically streams standalone local STEP at >= 500 MiB by default and hon
     assert.equal(wantsLocalStreaming(input, undefined), false);
   }
 });
+
+it('skips optional 500 MiB..<2 GiB streaming when allowOptional is false (federated scene restoration) while keeping mandatory >=2 GiB', async () => {
+  const mod = await import('./unboundedEligibility.js');
+  assert.equal(typeof mod.localStreamingMode, 'function', 'localStreamingMode must be exported');
+  const file = new File(['ISO-10303-21;'], 'FirstInFederation.ifc');
+  const input = { file, primary: true, exact: true, merging: false, overlays: false };
+
+  Object.defineProperty(file, 'size', { configurable: true, value: 600 * 1024 * 1024 });
+  assert.equal(mod.localStreamingMode(input, undefined), 'optional');
+  assert.equal(mod.localStreamingMode({ ...input, allowOptional: false }, undefined), 'off');
+  assert.equal(wantsLocalStreaming({ ...input, allowOptional: false }, undefined), false);
+  assert.equal(mod.localStreamingMode({ ...input, allowOptional: false }, true), 'mandatory');
+
+  Object.defineProperty(file, 'size', { configurable: true, value: 2 ** 31 });
+  assert.equal(mod.localStreamingMode({ ...input, allowOptional: false }, undefined), 'mandatory');
+  assert.equal(wantsLocalStreaming({ ...input, allowOptional: false }, false), true);
+});

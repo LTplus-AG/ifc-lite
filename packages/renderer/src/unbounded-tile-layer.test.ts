@@ -3606,7 +3606,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     }
   });
 
-  it('invokes onTilesChanged when async product-buffer verification completes for an uploaded tile', async () => {
+  it('invokes onTilesChanged on async verification/drain, guards callback throws, and suppresses after destroy', async () => {
     const fake = createFakeGpuDevice();
     const scopeResolvers: Array<(err: GPUError | null) => void> = [];
     const devWithScope = Object.assign(Object.create(fake.device), {
@@ -3614,19 +3614,91 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       popErrorScope: () => new Promise<GPUError | null>((resolve) => { scopeResolvers.push(resolve); }),
     }) as GPUDevice;
     let notifications = 0;
+    let shouldThrow = false;
+    const errors: unknown[] = [];
+    const origError = console.error;
+    console.error = (...args: unknown[]) => { errors.push(args); };
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
     const layer = new UnboundedTileLayer(devWithScope, {
-      onTilesChanged: () => { notifications++; },
+      onTilesChanged: () => {
+        notifications++;
+        if (shouldThrow) throw new Error('host redraw failed');
+      },
     });
     try {
-      const ok = layer.uploadTile(makeTilePayload(42, { originYup: [0, 0, 0], productIds: [1001] }));
-      assert.equal(ok, true);
+      // 1. Positive verification notifies once resolved.
+      assert.equal(layer.uploadTile(makeTilePayload(42, { originYup: [0, 0, 0], productIds: [1001] })), true);
       assert.equal(notifications, 0, 'not notified before async popErrorScope resolves');
       assert.ok(scopeResolvers.length >= 1, 'uploadTile must register at least one async error scope');
-      for (const resolve of scopeResolvers) resolve(null);
+      for (const resolve of scopeResolvers.splice(0)) resolve(null);
       await new Promise((r) => setTimeout(r, 10));
       assert.ok(notifications >= 1, `onTilesChanged must fire once async verification finishes (got ${notifications})`);
+
+      // 2. Throwing host callback must be caught and never create an unhandledRejection.
+      shouldThrow = true;
+      const beforeThrow = notifications;
+      assert.equal(layer.uploadTile(makeTilePayload(43, { originYup: [0, 0, 0], productIds: [1002] })), true);
+      for (const resolve of scopeResolvers.splice(0)) resolve(null);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.ok(notifications > beforeThrow);
+      assert.equal(unhandled.length, 0, 'throwing onTilesChanged must not trigger unhandledRejection');
+      assert.ok(errors.length >= 1, 'callback failure should be logged');
+      shouldThrow = false;
+
+      // 3. Failed verification evicts the live tile and notifies host to redraw.
+      const beforeFail = notifications;
+      assert.equal(layer.uploadTile(makeTilePayload(44, { originYup: [0, 0, 0], productIds: [1003] })), true);
+      assert.equal(layer.hasTile(44), true);
+      for (const resolve of scopeResolvers.splice(0)) resolve({ message: 'oom' } as GPUError);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(layer.hasTile(44), false, 'failed verification must evict tile');
+      assert.ok(notifications > beforeFail, 'live eviction on failed verification must notify host');
+
+      // 4. Destroyed layer suppresses late async verification callbacks.
+      assert.equal(layer.uploadTile(makeTilePayload(45, { originYup: [0, 0, 0], productIds: [1004] })), true);
+      const pendingAfterDestroy = scopeResolvers.splice(0);
+      const beforeDestroy = notifications;
+      layer.destroy();
+      for (const resolve of pendingAfterDestroy) resolve(null);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(notifications, beforeDestroy, 'destroyed layer must never invoke onTilesChanged');
     } finally {
       layer.destroy();
+      console.error = origError;
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    // 5. Queued multi-chunk drain notifies host when large tile finishes draining via onSubmittedWorkDone.
+    const drainFake = createFakeGpuDevice();
+    let drainResolve!: () => void;
+    const origQueue = drainFake.device.queue;
+    const gatedQueue = Object.assign(Object.create(origQueue), {
+      onSubmittedWorkDone: () => new Promise<void>((r) => { drainResolve = r; }),
+    });
+    const drainDev = Object.assign(Object.create(drainFake.device), { queue: gatedQueue }) as GPUDevice;
+    let drainNotifies = 0;
+    const drainLayer = new UnboundedTileLayer(drainDev, {
+      tilePoolBytes: 64 * 1024 * 1024,
+      onTilesChanged: () => { drainNotifies++; },
+    });
+    try {
+      // >32 MiB vertex payload forces multi-chunk queued upload that drains via onSubmittedWorkDone.
+      const bigVerts = new Uint8Array(36 * 1024 * 1024);
+      const bigIdx = new Uint16Array([0, 1, 2]);
+      assert.equal(drainLayer.uploadTile({
+        tileId: 99, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
+        opaquePages: [{ vertices: bigVerts, indices: bigIdx, vertexCount: 3 }],
+        transparentPages: [], productIds: Uint32Array.of(9001), productColors: Uint32Array.of(0xffffffff),
+        prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+      }), true);
+      assert.equal(drainNotifies, 0, 'queued drain must not notify before onSubmittedWorkDone');
+      drainResolve();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.ok(drainNotifies >= 1, `queued drain must invoke onTilesChanged (got ${drainNotifies})`);
+    } finally {
+      drainLayer.destroy();
     }
   });
 });

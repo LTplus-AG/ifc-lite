@@ -175,11 +175,11 @@ it('re-acquires a replacement renderer if the viewport remounts during storage p
       settle: () => {},
       onError: (message, code, retry) => { errors.push({ message, code, retry }); },
     });
-    // Reaches the free-tile-layer guard on the replacement renderer, NOT "WebGPU is unavailable for local streaming".
+    // Reaches the free-tile-layer guard on the replacement renderer BEFORE calling begin().
     await assert.rejects(load, /free WebGPU tile layer/);
-    assert.equal(begun, 1);
+    assert.equal(begun, 0, 'pre-admission occupied layer must not replace the open scene');
     assert.equal(freshExternalLayerChecked, 1);
-    assert.deepEqual(errors, []);
+    assert.equal(errors.length, 0);
   } finally {
     useViewerStore.getState().clearAllModels();
   }
@@ -245,6 +245,158 @@ it('adopts a replacement renderer even when the old renderer still exposes a dev
       onError: () => {},
     }), /free WebGPU tile layer/);
     assert.equal(freshExternalLayerChecked, 1, 'must switch to current global renderer even while old device is still non-null');
+  } finally {
+    useViewerStore.getState().clearAllModels();
+  }
+});
+
+it('returns fallback without error or scene replacement when optional <2 GiB streaming lacks WebGPU or OPFS', async () => {
+  // 1. Missing WebGPU with fallbackAllowed=true falls back silently to standard local admission.
+  Reflect.deleteProperty(navigator, 'gpu');
+  setGlobalRendererRef(null);
+  const errors: unknown[] = [];
+  let begun = 0, settled = 0;
+  const noGpuOutcome = await loadUnboundedIfc({
+    file: new File(['ISO-10303-21;'], 'optional-600m.ifc'), modelId: 'opt-nogpu',
+    signal: new AbortController().signal, isCurrent: () => true, fallbackAllowed: true,
+    begin: () => { begun++; }, publish: () => {}, settle: () => { settled++; },
+    onError: (m, c) => { errors.push({ m, c }); },
+  });
+  assert.equal(noGpuOutcome, 'fallback');
+  assert.equal(begun, 0);
+  assert.equal(settled, 0);
+  assert.equal(errors.length, 0);
+
+  // 2. Missing OPFS with fallbackAllowed=true also returns fallback without calling begin/onError.
+  withWebGPU();
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: undefined });
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    onmessage?: (event: MessageEvent) => void;
+    postMessage({ id }: { id: number }) { this.onmessage?.(new MessageEvent('message', { data: { id, ok: true, supported: true } })); }
+    terminate() {}
+  } });
+  setGlobalRendererRef({ current: { getGPUDevice: () => ({}), getPipeline: () => ({}), getExternalTileLayer: () => null } as unknown as Renderer });
+  const noOpfsOutcome = await loadUnboundedIfc({
+    file: new File(['ISO-10303-21;'], 'optional-600m.ifc'), modelId: 'opt-noopfs',
+    signal: new AbortController().signal, isCurrent: () => true, fallbackAllowed: true,
+    begin: () => { begun++; }, publish: () => {}, settle: () => { settled++; },
+    onError: (m, c) => { errors.push({ m, c }); },
+  });
+  assert.equal(noOpfsOutcome, 'fallback');
+  assert.equal(begun, 0);
+  assert.equal(settled, 0);
+  assert.equal(errors.length, 0);
+});
+
+it('never orphans an external GPU tile layer when cancelled during renderer acquisition before attachment', async () => {
+  withWebGPU();
+  const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
+  let attachedLayer: unknown = null;
+  let attachCalls = 0;
+  let begun = 0;
+  let resolveCount = 0;
+  const renderer = {
+    getGPUDevice: () => ({ label: 'live-device' }),
+    getPipeline: () => ({}),
+    getExternalTileLayer: () => attachedLayer,
+    setExternalTileLayer: (layer: unknown) => { attachCalls++; attachedLayer = layer; },
+    requestRender: () => {},
+  } as unknown as Renderer;
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: {
+      getDirectory: async () => ({}),
+      estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }),
+      persist: async () => true,
+    },
+  });
+  Object.defineProperty(globalThis, 'Worker', {
+    configurable: true,
+    value: class {
+      onmessage?: (event: MessageEvent) => void;
+      postMessage(msg: { id: number; kind?: string }) {
+        queueMicrotask(() => {
+          if (msg.kind === 'probeSyncAccessHandle') {
+            this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+          } else {
+            this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false } }));
+          }
+        });
+      }
+      terminate() {}
+    },
+  });
+  const coordinator = new UnboundedSessionCoordinator(
+    new File(['ISO-10303-21;'], 'cancel-race.ifc'),
+    renderer,
+    async () => {
+      resolveCount++;
+      if (resolveCount === 1) {
+        // Cancel right after renderer resolves, before start() resumes to call onAdmitted().
+        queueMicrotask(() => coordinator.dispose());
+      }
+      return renderer;
+    },
+  );
+  await assert.rejects(coordinator.start({
+    onAdmitted: () => { begun++; },
+    onReady: () => { throw new Error('onReady must not run after abort'); },
+    onProgress: () => {},
+    onIndexComplete: () => {},
+    onWarning: () => {},
+    onError: () => {},
+  }), /AbortError|aborted/i);
+  assert.equal(begun, 0, 'onAdmitted must not run when dispose landed during renderer acquisition');
+  assert.equal(attachCalls, 0, 'cancelled coordinator must never attach a GPU tile layer');
+  assert.equal(attachedLayer, null, 'renderer must retain no orphaned tile layer after abort');
+});
+
+it('disables optional streaming on model 0 when restoring a multi-model federation so all members reopen', async () => {
+  const { planReplacedSceneRestore } = await import('./primaryReplacement.js');
+  const eligibility = await import('./unboundedEligibility.js');
+  assert.equal(typeof eligibility.localStreamingMode, 'function', 'localStreamingMode must be exported');
+  const { localStreamingMode } = eligibility;
+  const firstFile = new File(['ISO-10303-21;'], 'First600M.ifc');
+  Object.defineProperty(firstFile, 'size', { configurable: true, value: 600 * 1024 * 1024 });
+  const secondFile = new File(['ISO-10303-21;'], 'Second.ifc');
+  const reopened: Array<{ id: string; kind: string; disableOptionalStreaming?: boolean }> = [];
+  useViewerStore.getState().clearAllModels();
+  useViewerStore.getState().upsertModel({
+    id: 'failed-primary', name: 'bad.ifc', ifcDataStore: null, geometryResult: null,
+    visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 10,
+    idOffset: 0, maxExpressId: 10, loadState: 'error', loadError: 'boom',
+  });
+  try {
+    const restore = planReplacedSceneRestore(
+      [
+        { id: 'm1', name: 'First600M.ifc', visible: true, collapsed: false, loadedAt: 1, source: { file: firstFile }, options: {} },
+        { id: 'm2', name: 'Second.ifc', visible: true, collapsed: false, loadedAt: 2, source: { file: secondFile }, options: {} },
+      ],
+      { initialized: true, current: true, cancelled: false, modelId: 'failed-primary', file: undefined },
+      async (source, target, opts) => {
+        const file = 'file' in source ? source.file : undefined;
+        reopened.push({ id: target.modelId!, kind: target.kind, disableOptionalStreaming: opts?.disableOptionalStreaming });
+        assert.equal(
+          localStreamingMode({ file, primary: target.kind === 'primary', exact: true, merging: false, overlays: false, allowOptional: !opts?.disableOptionalStreaming }, undefined),
+          'off',
+          'multi-model federation restoration must not route model 0 into read-only streaming',
+        );
+        if (target.kind === 'primary') useViewerStore.getState().clearAllModels();
+        useViewerStore.getState().upsertModel({
+          id: target.modelId!, name: file?.name ?? target.modelId!, ifcDataStore: null, geometryResult: null,
+          visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: file?.size ?? 0,
+          idOffset: target.kind === 'primary' ? 0 : 1000, maxExpressId: 999, loadState: 'complete',
+        });
+      },
+    );
+    assert.ok(restore, 'restore plan must be created for a failed replacement');
+    useViewerStore.getState().removeModel('failed-primary');
+    await restore();
+    assert.deepEqual(reopened, [
+      { id: 'm1', kind: 'primary', disableOptionalStreaming: true },
+      { id: 'm2', kind: 'federated', disableOptionalStreaming: undefined },
+    ]);
+    assert.deepEqual([...useViewerStore.getState().models.keys()], ['m1', 'm2']);
   } finally {
     useViewerStore.getState().clearAllModels();
   }

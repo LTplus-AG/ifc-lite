@@ -371,7 +371,8 @@ for (const cancel of [false, true]) {
       sourceFile: held.file, idOffset: 0, maxExpressId: 0,
     };
     let posts = 0;
-    const release = fakeWasmReplyWith(oneMeasureFlat(), () => { posts++; });
+    let pending = false;
+    const release = fakeWasmReplyWith(oneMeasureFlat(), () => { posts++; pending = true; });
     useViewerStore.setState({ models: new Map([[model.id, model]]) });
     await mount();
     const reads = mock.method(store.source, 'slice');
@@ -388,10 +389,13 @@ for (const cancel of [false, true]) {
       } else {
         await waitFor(() => posts > 0, 'the tag crossing the block boundary requests a parse');
         assert.ok(reads.mock.callCount() >= 5);
-        await act(async () => { release(); });
+        await act(async () => { release(); pending = false; });
         await parseLanded(store);
       }
     } finally {
+      // A regression may start the worker before the first assertion.
+      // Release it even on failure so the test never waits for its timeout.
+      if (pending) await act(async () => { release(); });
       reads.mock.restore();
       await act(async () => { held.release(); });
     }

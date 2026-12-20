@@ -158,3 +158,29 @@ fn a_refused_property_gives_its_expansion_budget_back() {
     assert!(r.issues[0].contains(&long));
     assert_eq!(r.tables[0].rows[rows - 1]["b"], "y".repeat(100));
 }
+
+/// #14197: a refused MAT4 cannot consume 800,000 scalar slots in later tables.
+#[test]
+fn refused_matrix_releases_values_but_not_table_slots() {
+    let mut source = json!({
+        "schema":{"classes":{
+            "bad":{"properties":{"m":{"type":"MAT4","componentType":"UINT8"}}},
+            "good":{"properties":{"v":{"type":"SCALAR","componentType":"UINT8","array":true,"count":18}}}
+        }},
+        "propertyTables":[
+            {"class":"bad","count":50000,"properties":{"m":{"values":0}}},
+            {"class":"good","count":50000,"properties":{"v":{"values":1}}}
+        ]
+    });
+    // 100,000 table slots plus 900,000 scalar values exactly fill the budget.
+    let bytes = vec![42u8; 900_000];
+    let r = decode_property_tables(&source.to_string(), &[&[], &bytes]).unwrap();
+    assert_eq!(r.issues.len(), 1);
+    assert_eq!(r.tables[1].rows[49_999]["v"][17], 42);
+    drop(r);
+    // Refunding the first table's 50,000 slots would let this reach the
+    // empty values view instead of reporting the exhausted scalar budget.
+    source["schema"]["classes"]["good"]["properties"]["v"]["count"] = json!(19);
+    let over = decode_property_tables(&source.to_string(), &[&[], &[]]).unwrap();
+    assert!(over.issues.iter().any(|issue| issue.contains("property v: metadata value budget exceeded")));
+}

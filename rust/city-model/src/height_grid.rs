@@ -135,10 +135,29 @@ pub(crate) fn covers_once(
     if steps_forward(width, height, plan) {
         return Ok(true);
     }
-    let drawn: Vec<_> = triangles(width, height).filter(|t| t.iter().all(|&i| valid(i))).collect();
-    let spare = max_bytes.saturating_sub(drawn.capacity().saturating_mul(size_of::<[usize; 3]>()));
+    let visible = || triangles(width, height).filter(|t| t.iter().all(|&i| valid(i)));
+    let count = visible().count();
+    let spare = max_bytes.checked_sub(product(count, size_of::<[usize; 3]>())?)
+        .ok_or_else(|| CityError::Limit("height-grid triangle scratch bytes".into()))?;
+    let mut drawn = Vec::with_capacity(count);
+    drawn.extend(visible());
     let overlap = first_overlap(drawn.len(), |t| drawn[t].map(plan), 0.0, spare).map_err(too_large)?;
     Ok(overlap.is_none())
+}
+
+/// #14197: refuse during sizing, before allocating or filling the triangle list.
+#[test]
+fn skew_grid_reserves_triangle_scratch_before_collection() {
+    let points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [100., 1., 0.]];
+    let visits = std::cell::Cell::new(0);
+    let valid = |_| {
+        visits.set(visits.get() + 1);
+        true
+    };
+    let result = covers_once([2, 2], |i| points[i], valid, 0);
+    assert!(matches!(result, Err(CityError::Limit(reason)) if reason.contains("triangle scratch")));
+    assert_eq!(visits.get(), 6);
+    assert!(covers_once([2, 2], |i| points[i], |_| true, 1024).unwrap());
 }
 
 fn validate(grid: &HeightGrid, limits: &Limits) -> Result<(usize, usize), CityError> {

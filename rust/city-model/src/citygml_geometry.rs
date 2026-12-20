@@ -240,10 +240,12 @@ pub(crate) fn mesh(
                 continue;
             }
             let lod = selected.as_ref().filter(|_| in_lod);
+            // Refusals occupy a source ordinal, repeated XLinks do not.
+            let ordinal = emitted.len();
             match emitted.entry(i) {
                 Entry::Vacant(entry) => {
                     let part = feature.mesh.parts.len();
-                    emit_polygon(tree, i, feature, &mut origin, lod.cloned(), budget, out)?;
+                    emit_polygon(tree, (i, ordinal), feature, &mut origin, lod.cloned(), budget, out)?;
                     entry.insert((feature.mesh.parts.len() > part).then_some(part));
                 }
                 // Seen before without a LoD; this occurrence declares it.
@@ -298,7 +300,7 @@ pub(crate) fn mesh(
 
 fn emit_polygon(
     tree: &Tree,
-    i: usize,
+    (i, ordinal): (usize, usize),
     feature: &mut CityFeature,
     origin: &mut Option<[f64; 3]>,
     lod: Option<String>,
@@ -322,7 +324,7 @@ fn emit_polygon(
                         first_index,
                         index_count,
                         geometry_index: 0,
-                        surface_index: feature.mesh.parts.len(),
+                        surface_index: ordinal,
                         boundary_path: vec![i],
                         lod,
                         semantic: Some(semantic),

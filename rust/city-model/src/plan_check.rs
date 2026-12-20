@@ -60,6 +60,7 @@ pub(crate) struct Bins {
 
 impl Bins {
     pub(crate) fn new(count: usize, box_of: impl Fn(usize) -> [f64; 4], max_bytes: usize) -> Result<Self, TooLarge> {
+        u32::try_from(count).map_err(|_| TooLarge)?;
         let all = (0..count).map(&box_of).fold(bounds([]), |a, b| {
             [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
         });
@@ -69,12 +70,18 @@ impl Bins {
             if extent > 0.0 { size as f64 / extent } else { 0.0 }
         });
         let mut bins = Self { min: [all[0], all[1]], per_unit, size, start: Vec::new(), items: Vec::new() };
-        let entries = (0..count).map(|i| bins.cells(box_of(i)).count()).sum::<usize>();
-        let bytes = entries.saturating_add(size * size + 1).saturating_mul(size_of::<u32>());
-        if bytes > max_bytes || u32::try_from(entries.max(count)).is_err() {
-            return Err(TooLarge);
+        // Offsets are u32 even on native hosts. Budget in slots before summing
+        // so neither the entry count nor the byte conversion can wrap on wasm32.
+        let offsets = size * size + 1;
+        let capacity = (max_bytes / size_of::<u32>()).checked_sub(offsets).ok_or(TooLarge)?.min(u32::MAX as usize);
+        let mut entries = 0usize;
+        for i in 0..count {
+            entries = entries.checked_add(bins.cells(box_of(i)).count()).ok_or(TooLarge)?;
+            if entries > capacity {
+                return Err(TooLarge);
+            }
         }
-        let mut start = vec![0u32; size * size + 1];
+        let mut start = vec![0u32; offsets];
         for i in 0..count {
             for cell in bins.cells(box_of(i)) {
                 start[cell] += 1;
@@ -107,6 +114,16 @@ impl Bins {
 
     pub(crate) fn at(&self, cell: usize) -> &[u32] {
         &self.items[self.start[cell] as usize..self.start[cell + 1] as usize]
+    }
+
+    /// Charge the entire cell before either overlap walk compares any pair.
+    pub(crate) fn candidates(&self, cell: usize, remaining: &mut usize) -> Result<&[u32], TooLarge> {
+        let items = self.at(cell);
+        // Use the wasm32 width on every target. Overflow is already above MAX_TESTS.
+        let n = u32::try_from(items.len()).map_err(|_| TooLarge)?;
+        let cost = (n.checked_mul(n).ok_or(TooLarge)? / 2) as usize;
+        *remaining = remaining.checked_sub(cost).ok_or(TooLarge)?;
+        Ok(items)
     }
 }
 
@@ -143,13 +160,9 @@ pub(crate) fn first_overlap(
     let all = bounds((0..count).flat_map(&triangle));
     let tolerance = tolerance.max(NOISE * (all[2] - all[0]).max(all[3] - all[1]));
     let bins = Bins::new(count, |i| bounds(triangle(i)), max_bytes)?;
-    let mut tests = 0usize;
+    let mut remaining = MAX_TESTS;
     for cell in 0..bins.size * bins.size {
-        let items = bins.at(cell);
-        tests = tests.saturating_add(items.len() * items.len() / 2);
-        if tests > MAX_TESTS {
-            return Err(TooLarge);
-        }
+        let items = bins.candidates(cell, &mut remaining)?;
         for (k, &i) in items.iter().enumerate() {
             let a = triangle(i as usize);
             if narrow(&a, tolerance) {
@@ -287,6 +300,21 @@ mod tests {
     use super::*;
 
     const BYTES: usize = 1 << 26;
+
+    /// #14219: 65,536 full-grid boxes need 2^32 entries on a 256 by 256 grid.
+    /// Stop sizing at the memory limit, before the sum could wrap on wasm32.
+    #[test]
+    fn full_grid_stops_at_the_index_budget() {
+        const N: usize = 65_536;
+        let calls = std::cell::Cell::new(0);
+        let boxes = |_| {
+            calls.set(calls.get() + 1);
+            // One pass for the extent, then at most 256 boxes fill 64 MiB.
+            assert!(calls.get() <= N + 256, "continued after exhausting index budget");
+            [0.0, 0.0, 1.0, 1.0]
+        };
+        assert!(Bins::new(N, boxes, BYTES).is_err());
+    }
 
     #[test]
     fn triangles_that_only_touch_do_not_overlap() {

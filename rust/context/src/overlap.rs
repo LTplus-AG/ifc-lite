@@ -36,13 +36,9 @@ fn each_overlap(
     mut found: impl FnMut(&[P2]),
 ) -> Result<(), TooLarge> {
     let bins = Bins::new(count, |i| bounds(triangle(i)), max_bytes)?;
-    let mut tests = 0usize;
+    let mut remaining = MAX_TESTS;
     for cell in 0..bins.size * bins.size {
-        let items = bins.at(cell);
-        tests = tests.saturating_add(items.len() * items.len() / 2);
-        if tests > MAX_TESTS {
-            return Err(TooLarge);
-        }
+        let items = bins.candidates(cell, &mut remaining)?;
         for (k, &i) in items.iter().enumerate() {
             let a = triangle(i as usize);
             for &j in &items[k + 1..] {
@@ -90,6 +86,19 @@ mod tests {
     use super::*;
 
     const BYTES: usize = 1 << 26;
+
+    /// #14219: the square of a 65,536-item cell wraps to zero on wasm32.
+    /// An outlier keeps all the small triangles in the first cell.
+    #[test]
+    fn dense_cell_is_refused_before_comparing_pairs() {
+        let triangle = |i| {
+            let x = if i == 65_536 { 1000.0 } else { 0.0 };
+            [[x, x], [x + 1.0, x], [x, x + 1.0]]
+        };
+        let result = each_overlap(65_537, triangle, BYTES, |_| panic!("over-budget pair visited"));
+        assert!(result.is_err());
+        assert!(crate::plan_check::first_overlap(65_537, triangle, 0.0, BYTES).is_err());
+    }
 
     #[test]
     fn shared_ground_is_measured_once_per_pair() {

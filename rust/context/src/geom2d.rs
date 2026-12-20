@@ -37,7 +37,7 @@ pub(crate) const MAX_METRES: f64 = 1.0e9;
 /// Point-in-triangle test for a CCW 2D triangle `(a, b, c)` (inclusive of edges).
 #[inline]
 pub(crate) fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
-    cross_2d(a, b, p) >= -1e-10 && cross_2d(b, c, p) >= -1e-10 && cross_2d(c, a, p) >= -1e-10
+    cross_2d(a, b, p) >= -EPS && cross_2d(b, c, p) >= -EPS && cross_2d(c, a, p) >= -EPS
 }
 
 /// Even-odd point-in-polygon test for an open 2D ring.
@@ -130,6 +130,28 @@ pub(crate) fn in_cone_ccw(prev: [f64; 2], curr: [f64; 2], next: [f64; 2], target
 /// Safe deterministic ear-clipping triangulation of a CCW simple (or weakly-simple
 /// hole-bridged) 2D polygon given as an open ring. Never emits inverted fallback triangles.
 pub(crate) fn triangulate_ccw(pts: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, String> {
+    triangulate_with_budget(pts, 50_000_000)
+}
+
+// A strictly left-turning walk may still be a star. Its edge directions must
+// sweep past the positive X axis exactly once to certify a convex polygon.
+fn strictly_convex(pts: &[[f64; 2]], ring: &[usize]) -> bool {
+    let mut turns = 0;
+    for i in 0..ring.len() {
+        let a = pts[ring[i]];
+        let b = pts[ring[(i + 1) % ring.len()]];
+        let c = pts[ring[(i + 2) % ring.len()]];
+        if cross_2d(a, b, c) <= EPS {
+            return false;
+        }
+        if a[1] >= b[1] && b[1] < c[1] {
+            turns += 1;
+        }
+    }
+    turns == 1
+}
+
+fn triangulate_with_budget(pts: &[[f64; 2]], mut work: usize) -> Result<Vec<[usize; 3]>, String> {
     if pts.len() < 3 {
         return Err("polygon ring requires at least 3 distinct vertices".into());
     }
@@ -147,13 +169,29 @@ pub(crate) fn triangulate_ccw(pts: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, Strin
     }
 
     let mut tris = Vec::with_capacity(active.len().saturating_sub(2));
-    let mut guard = active.len().saturating_mul(active.len()).min(2_000_000);
-    while active.len() > 3 {
-        if guard == 0 {
-            return Err("polygon triangulation did not converge".into());
+    // Bisect long convex chains in linear work. A single fan instead
+    // concentrates all triangles at one vertex in the overlap index.
+    if active.len() > 1024 && strictly_convex(pts, &active) {
+        let mut spans = vec![(0, active.len() - 1)];
+        while let Some((lo, hi)) = spans.pop() {
+            if hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                tris.push([active[lo], active[mid], active[hi]]);
+                spans.extend([(lo, mid), (mid, hi)]);
+            }
         }
-        guard -= 1;
+        return Ok(tris);
+    }
+
+    let mut charge = |cost| {
+        work = work.checked_sub(cost).ok_or("polygon triangulation work budget exceeded")?;
+        Ok::<_, String>(())
+    };
+    while active.len() > 3 {
         let n = active.len();
+        // Every successful pass drops a vertex. Reserve both corner scans,
+        // including the collinear fallback, then charge each candidate's walks.
+        charge(n.saturating_mul(2))?;
         let mut clipped = false;
         for i in 0..n {
             let prev = active[(i + n - 1) % n];
@@ -163,6 +201,7 @@ pub(crate) fn triangulate_ccw(pts: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, Strin
             if cross_2d(a, b, c) <= EPS {
                 continue;
             }
+            charge(n)?;
             let contains = active.iter().any(|&k| {
                 k != prev
                     && k != curr
@@ -175,6 +214,7 @@ pub(crate) fn triangulate_ccw(pts: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, Strin
             if contains {
                 continue;
             }
+            charge(n.saturating_mul(3))?;
             let crosses_edge = (0..n).any(|j| {
                 let u = pts[active[j]];
                 let v = pts[active[(j + 1) % n]];
@@ -225,4 +265,41 @@ pub(crate) fn triangulate_ccw(pts: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, Strin
         return Err("polygon triangulation produced zero area".into());
     }
     Ok(tris)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #14197: corner scans alone fit, but the inner edge tests do not.
+    #[test]
+    fn ear_predicates_spend_the_work_budget() {
+        let square = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        for budget in [8, 12, 23] {
+            assert!(triangulate_with_budget(&square, budget).unwrap_err().contains("work budget"));
+        }
+        assert_eq!(triangulate_with_budget(&square, 24).unwrap().len(), 2);
+    }
+
+    /// #14197: the next point outside a small ear used to count as inside.
+    #[test]
+    fn dense_convex_rings_keep_their_area_without_quadratic_ear_scans() {
+        for (count, radius) in [(20_000, 1.), (60_000, 1000.)] {
+            let points: Vec<_> = (0..count).map(|i| {
+                let angle = std::f64::consts::TAU * i as f64 / count as f64;
+                [radius * angle.cos(), radius * angle.sin()]
+            }).collect();
+            assert!(!point_in_triangle_2d(points[3], points[0], points[1], points[2]));
+            let tris = triangulate_with_budget(&points, 0).unwrap();
+            assert_eq!(tris.len(), count - 2);
+            let area = tris.iter().map(|&[a, b, c]| {
+                let twice = cross_2d(points[a], points[b], points[c]);
+                assert!(twice > 0.);
+                twice * 0.5
+            }).sum::<f64>();
+            assert!((area / (radius * radius) - std::f64::consts::PI).abs() < 1e-7);
+        }
+        let star = [[0., 3.], [-2., -3.], [3., 1.], [-3., 1.], [2., -3.]];
+        assert!(!strictly_convex(&star, &[0, 1, 2, 3, 4]));
+    }
 }

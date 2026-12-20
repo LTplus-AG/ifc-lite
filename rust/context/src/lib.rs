@@ -102,12 +102,15 @@ pub fn decode_property_tables(extension_json: &str, views: &[&[u8]]) -> Result<M
         };
         let mut rows: Vec<Map<String, Value>> = (0..count).map(|_| Map::new()).collect();
         for (name, definition) in schema {
-            // A property that fails is not in the result, so it gives its bytes back.
+            // Commit property storage only on success. The schema slots for
+            // this table were reserved above and stay charged on refusal.
+            let mut cells = cells_used;
             let mut expanded = expanded_bytes;
             let result = property::expand(&mut expanded, name.len(), count, "property name")
-                .and_then(|()| property::decode(definition, properties.and_then(|p| p.get(name)), count, views, &mut cells_used, &mut expanded));
+                .and_then(|()| property::decode(definition, properties.and_then(|p| p.get(name)), count, views, &mut cells, &mut expanded));
             match result {
                 Ok(values) => {
+                    cells_used = cells;
                     expanded_bytes = expanded;
                     for (row, value) in rows.iter_mut().zip(values) { row.insert(name.clone(), value); }
                 }

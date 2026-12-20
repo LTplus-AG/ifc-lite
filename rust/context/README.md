@@ -39,8 +39,11 @@ original WKB and nullable source heights in a footprint intermediate.
 ## Massing
 
 `massing::extrude_footprint_massing` extrudes footprint rings into walls, a roof
-and a floor. Positions are f32 relative to the request's origin. A request whose
-shape would not survive that rounding is refused.
+and a floor. Add the returned `MassingMesh.origin` to each local f32 position to
+recover source coordinates. The origin uses the normalized exterior ring's first
+XY and `base_elevation_m`. A positive foundation depth extends walls down to at
+least that depth below the base. Zero preserves the source minimum height.
+The solver refuses shapes that would collapse during rounding.
 
 `src/plan_check.rs` of `ifc-lite-city-model` provides the ring checks and the spatial index.
 This crate compiles the same file, so that it stays free of the geometry crate.

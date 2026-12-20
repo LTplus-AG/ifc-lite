@@ -226,7 +226,7 @@ fn an_opening_that_f32_would_close_refuses_the_footprint() {
     let err = build(1000.0, 1000.0, diamond(990.0, 990.0, 2e-5, 4.0)).unwrap_err();
     assert!(err.contains("f32"), "{err}");
     let mesh = build(1000.0, 1000.0, diamond(990.0, 990.0, 0.01, 4.0)).unwrap();
-    assert!((roof_signed_area(&mesh) - 1_000_000.0 + 0.08).abs() < 1.0);
+    assert!((roof_signed_area(&mesh) - 1_000_000.0 + 0.08).abs() < 1e-3);
 }
 
 /// Real outlines have corners that are almost straight. One such corner refused
@@ -240,4 +240,30 @@ fn nearly_straight_corners_do_not_refuse_the_footprint() {
             assert!((roof_signed_area(&mesh) - 431.3 * 80.1).abs() < 1.0);
         }
     }
+}
+
+/// #14197: the skirt is measured from ground, independently of the source bottom.
+#[test]
+fn source_skirt_preserves_raised_floors_and_deeper_basements() {
+    let mut input = MassingFeatureInput {
+        id: "raised".into(),
+        rings: vec![vec![[0., 0.], [1., 0.], [1., 1.], [0., 0.]]],
+        height: MassingHeight::SourceAttribute { height_m: 10., min_height_m: 2. },
+        source_wkb_hex: "00".into(),
+        attributes: Value::Null,
+        base_elevation_m: 415.,
+        foundation_depth_m: 0.,
+    };
+    for (minimum, depth, expected) in [(2., 0., 417.), (2., 3.5, 411.5), (-5., 3.5, 410.)] {
+        input.height = MassingHeight::SourceAttribute { height_m: 10., min_height_m: minimum };
+        input.foundation_depth_m = depth;
+        let mesh = extrude_footprint_massing(&input).unwrap();
+        let bottom = mesh.positions.chunks_exact(3).map(|p| mesh.origin[2] + f64::from(p[2])).fold(f64::INFINITY, f64::min);
+        assert_eq!(bottom, expected);
+        assert_eq!(mesh.min_height_m, expected);
+    }
+    input.base_elevation_m = 1_000_000.;
+    input.foundation_depth_m = 0.;
+    input.height = MassingHeight::Estimated { height_m: 1e-12 };
+    assert!(extrude_footprint_massing(&input).is_err());
 }

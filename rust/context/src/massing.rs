@@ -225,7 +225,7 @@ fn cap_triangles(
     let rings: Vec<&[[f64; 2]]> = std::iter::once(exterior).chain(holes.iter().map(Vec::as_slice)).collect();
     rings_survive(&rings, origin)?;
     let drawn_height = rounded([0.0, 0.0, z1], origin)[2] - rounded([0.0, 0.0, z0], origin)[2];
-    if cap_tris.is_empty() || (drawn_height - (z1 - z0)).abs() > (z1 - z0) * 5e-2 {
+    if cap_tris.is_empty() || drawn_height <= 0.0 || (drawn_height - (z1 - z0)).abs() > (z1 - z0) * 5e-2 {
         return Err(TOO_FAR.into());
     }
     Ok((cap_poly, cap_tris))
@@ -258,8 +258,15 @@ pub fn extrude_footprint_massing(input: &MassingFeatureInput) -> Result<MassingM
             {
                 return Err("source height must be finite and greater than min_height".into());
             }
+            // An explicit skirt extends to a depth below ground. Never raise
+            // a basement, and preserve a raised bottom if no skirt was requested.
+            let bottom = if input.foundation_depth_m > 0.0 {
+                min_height_m.min(-input.foundation_depth_m)
+            } else {
+                min_height_m
+            };
             (
-                input.base_elevation_m + min_height_m - input.foundation_depth_m,
+                input.base_elevation_m + bottom,
                 input.base_elevation_m + height_m,
                 false,
                 "source-attribute-relative",

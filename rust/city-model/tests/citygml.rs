@@ -415,3 +415,20 @@ fn shared_coordinate_labels_count_each_time_they_are_copied() {
         assert!(parse(3000).unwrap().complete, "{label}");
     }
 }
+
+/// #14197: refusing a preceding surface must not renumber an XLinked roof.
+#[test]
+fn refused_surface_reserves_one_ordinal_even_when_referenced_twice() {
+    let inner = format!(r##"<g:MultiSurface>
+        <g:surfaceMember><g:Polygon g:id="empty"/></g:surfaceMember>
+        <g:surfaceMember x:href="#empty"/>
+        <g:surfaceMember>{}</g:surfaceMember>
+        </g:MultiSurface>
+        <b:lod2MultiSurface><g:MultiSurface><g:surfaceMember x:href="#roof"/></g:MultiSurface></b:lod2MultiSurface>"##, polygon("roof"));
+    let model = parse_citygml(document(&inner).as_bytes(), &ParseOptions::default()).unwrap();
+    assert!(!model.complete);
+    let parts = &model.features[0].mesh.parts;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].surface_index, 1);
+    assert_eq!(parts[0].lod.as_deref(), Some("2"));
+}

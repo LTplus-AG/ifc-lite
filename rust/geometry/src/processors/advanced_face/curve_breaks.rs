@@ -26,6 +26,7 @@ use crate::Point3;
 /// its grid parameter that way gets its ends and middle, where they bend.
 /// A curve with no bending corner and no bending knot span missing a grid
 /// parameter keeps its grid unchanged.
+/// More than `cap` candidate corners fall back to the grid before evaluation.
 /// More than `cap` spans fall back to the corners (with the spans they
 /// rob), and past that to the grid alone: the per-edge work bound holds.
 pub(super) fn with_knot_breaks(
@@ -45,9 +46,20 @@ pub(super) fn with_knot_breaks(
     // interval whose denominator vanishes in the basis evaluator.
     let bends = |t, a, b| valid_bend(knots, &bends, t, a, b);
     let distinct = distinct_knots(knots);
+    // A rejected bend costs a full curve evaluation too. Check the budget
+    // before probing so long straight runs cannot make this scan quadratic.
+    let candidates = distinct.iter().filter_map(|&(t, count)| {
+        if count < degree {
+            return None;
+        }
+        chord(t, grid).map(|(a, b)| (t, a, b))
+    });
+    if candidates.clone().nth(cap).is_some() {
+        return grid.to_vec();
+    }
     let mut corners = Vec::new();
-    for &(knot, count) in &distinct {
-        if count >= degree && bends_within(knot, grid, &bends) {
+    for (knot, a, b) in candidates {
+        if bends(knot, a, b) {
             corners.push(knot);
             if corners.len() >= cap {
                 return grid.to_vec();
@@ -86,7 +98,7 @@ fn settle(
         if holds(grid, a, b) && !holds(&merged[..original_len], a, b) {
             // Test against the same sorted prefix throughout this pass.
             for t in [a, b, f64::midpoint(a, b)] {
-                if bends_within(t, &merged[..original_len], bends) {
+                if chord(t, &merged[..original_len]).is_some_and(|(a, b)| bends(t, a, b)) {
                     merged.push(t);
                 }
             }
@@ -110,12 +122,12 @@ fn valid_bend(knots: &[f64], bends: &impl Fn(f64, f64, f64) -> bool, t: f64, a: 
     probe_valid(knots, t) && bends(t, a, b)
 }
 
-/// Whether the curve at `t`, strictly between two of the increasing
-/// `samples` (never on one), `bends` off the chord between those two.
+/// The chord strictly containing `t`. Grid points and trimmed-out knots
+/// need no probe.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn bends_within(t: f64, samples: &[f64], bends: &impl Fn(f64, f64, f64) -> bool) -> bool {
+fn chord(t: f64, samples: &[f64]) -> Option<(f64, f64)> {
     let i = samples.partition_point(|&s| s < t);
-    0 < i && i < samples.len() && samples[i] != t && bends(t, samples[i - 1], samples[i])
+    (0 < i && i < samples.len() && samples[i] != t).then(|| (samples[i - 1], samples[i]))
 }
 
 /// Whether increasing `samples` hold a parameter strictly between `a` and `b`.

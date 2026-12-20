@@ -155,6 +155,7 @@ export function ifcxLoadProgress(onProgress?: (progress: { phase: string; percen
  */
 export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuffer, opts?: ParseIfcxOptions): ViewerModelPayload {
   const meshes = convertIfcxMeshes(ifcxResult.meshes);
+  const displayOnlyMeshes = ifcxResult.displayOnlyMeshes ? convertIfcxMeshes(ifcxResult.displayOnlyMeshes) : [];
   const pointClouds = convertIfcxPointClouds(ifcxResult.pointClouds ?? []);
   // Treat as overlay-only ONLY when neither meshes nor pointclouds were extracted.
   // Files that carry just point cloud assets (the buildingSMART Point_Cloud
@@ -162,18 +163,22 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
   if (
     !opts?.allowEmptyGeometry &&
     meshes.length === 0 &&
+    displayOnlyMeshes.length === 0 &&
     pointClouds.length === 0 &&
     ifcxResult.entityCount > 0
   ) {
     throw new Error('overlay-only-ifcx');
   }
 
-  const { bounds, stats } = calculateMeshBounds(meshes);
+  const trusted = calculateMeshBounds(meshes);
+  const bounds = meshes.length === 0 && displayOnlyMeshes.length > 0
+    ? calculateMeshBounds(displayOnlyMeshes).bounds : trusted.bounds;
+  const { stats } = trusted;
   // Empty geometry (e.g. a collab recipient reconstructing before blob hydration
   // with `allowEmptyGeometry`): calculateMeshBounds returns ±Infinity sentinels,
   // which make coordinateInfo invalid. Collapse to a zero box; real bounds arrive
   // once meshes hydrate.
-  if (meshes.length === 0 && pointClouds.length === 0) {
+  if (meshes.length === 0 && displayOnlyMeshes.length === 0 && pointClouds.length === 0) {
     bounds.min = { x: 0, y: 0, z: 0 };
     bounds.max = { x: 0, y: 0, z: 0 };
   }
@@ -187,6 +192,7 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
     dataStore,
     geometryResult: {
       meshes,
+      ...(displayOnlyMeshes.length ? { displayOnlyMeshes } : {}),
       pointClouds,
       totalVertices: stats.totalVertices,
       totalTriangles: stats.totalTriangles,

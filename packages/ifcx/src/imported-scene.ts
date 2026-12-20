@@ -10,6 +10,7 @@ export function extractImportedScene(
   composed: Map<string, ComposedNode>,
   pathToId: Map<string, number>,
   evaluated?: EvaluatedScene,
+  invalidBakePaths?: ReadonlySet<string>,
 ) {
-  return executeImportedGraph(composed, pathToId, 3, evaluated);
+  return executeImportedGraph(composed, pathToId, 3, evaluated, invalidBakePaths);
 }

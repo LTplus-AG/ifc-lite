@@ -64,7 +64,7 @@ async function report(layers: IfcxNode[][], evaluator?: IfcxParseOptions['evalua
     const model = federated
       ? await parseFederatedIfcx(layers.map((data, i) => ({ name: `${i}.ifcx`, buffer: buffer(data) })), options)
       : await parseIfcx(buffer(layers.flat()), options);
-    assert.equal(model.meshes.length, meshes, 'the stored geometry stays visible');
+    assert.equal(model.meshes.length + (model.displayOnlyMeshes?.length ?? 0), meshes, 'the stored geometry stays visible');
     // The readers visit nodes in different orders.
     results.push(diagnostics.sort((a, b) => a.path.localeCompare(b.path)));
   }
@@ -79,6 +79,31 @@ it('ifcx-param#34 a matching bake that was not evaluated is unverified, with or 
   assert.deepEqual(await report([nodes], never), [['valve', 'unverified']]);
   // The bake and its project arrive in different layers.
   assert.deepEqual(await report([nodes.slice(2), nodes.slice(0, 2)]), [['valve', 'unverified']]);
+});
+
+it('#14289 identifies the mismatched mesh while retaining both visible bakes', async () => {
+  const { nodes, body, derived } = sample();
+  const intactBody = bake(triangle(2));
+  nodes[0].children = { ...nodes[0].children, intact: 'intact' };
+  nodes.push({
+    ...nodes[3],
+    path: 'intact',
+    children: { Body: intactBody.path },
+    attributes: { ...nodes[3].attributes, 'ifcxparam::derived': {
+      ...derived, outputDigest: { Body: digestOf(intactBody) },
+    } },
+  }, intactBody);
+  const overlay: IfcxNode[] = [{ path: body.path, attributes: { 'usd::usdgeom::mesh': triangle(1.5) } }];
+  for (const parsed of [
+    await parseIfcx(buffer([...nodes, ...overlay])),
+    await parseFederatedIfcx([{ name: 'base.ifcx', buffer: buffer(nodes) }, { name: 'patch.ifcx', buffer: buffer(overlay) }]),
+  ]) {
+    assert.deepEqual(parsed.meshes.map(mesh => mesh.expressId), [parsed.pathToId.get('intact')]);
+    assert.deepEqual(parsed.displayOnlyMeshes?.map(mesh => mesh.expressId), [parsed.pathToId.get('valve')]);
+    assert.deepEqual(parsed.paramDiagnostics?.map(d => [d.path, d.status, d.code]).sort(), [
+      ['intact', 'unverified', undefined], ['valve', 'invalid', 'outputDigest'],
+    ]);
+  }
 });
 
 it('ifcx-param#34 each occurrence has one status: stale before evaluation, none once evaluated here', async () => {

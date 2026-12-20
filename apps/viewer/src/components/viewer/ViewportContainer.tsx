@@ -6,7 +6,7 @@ import { usePlacementCoordinateInfo } from '@/hooks/usePlacementCoordinateInfo';
 import { useFederatedGeometry } from './useFederatedGeometry';
 import { useFilteredGeometry } from './useFilteredGeometry';
 import { withTypeHidden } from './type-hidden-index.js';
-import { modelIndices } from '@/lib/model-placement/model-indices';
+import { modelIndices, stampModelIndex } from '@/lib/model-placement/model-indices';
 import { Suspense, useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
@@ -174,8 +174,21 @@ function ViewportContainerLive() {
   // Check if any models are loaded (even if hidden) - used to show empty 3D vs starting UI
   const hasLoadedModels = storeModels.size > 0 || (geometryResult?.meshes && geometryResult.meshes.length > 0);
 
+  const renderGeometry = useMemo(() => {
+    if (!mergedGeometryResult) return null;
+    const displayOnly = storeModels.size > 0
+      ? [...storeModels.values()].flatMap(model => model.visible && model.geometryResult?.displayOnlyMeshes
+        ? stampModelIndex(model.geometryResult.displayOnlyMeshes, modelIdToIndex.get(model.id) ?? 0)
+        : [])
+      : geometryResult?.displayOnlyMeshes ?? [];
+    return displayOnly.length
+      ? { ...mergedGeometryResult, meshes: [...mergedGeometryResult.meshes, ...displayOnly] }
+      : mergedGeometryResult;
+    // In-place mesh appends bump the version even when the geometry reference is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mergedGeometryResult, storeModels, geometryResult, modelIdToIndex, geometryContentVersion]);
   const { hasTypeGeometry, sceneGeometry, geometryVersion, geometryReplacementVersion, typeHidden } = useFilteredGeometry(
-    mergedGeometryResult, geometryContentVersion, typeVisibility, typeViewMode, structuralViewMode, retypedClasses);
+    renderGeometry, geometryContentVersion, typeVisibility, typeViewMode, structuralViewMode, retypedClasses);
 
   // Publish to the store so the toolbar can hide the Model/Types switch when
   // there is no type geometry to reveal.

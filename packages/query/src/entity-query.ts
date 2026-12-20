@@ -46,6 +46,7 @@ export class EntityQuery {
   // FILTERING
   // ═══════════════════════════════════════════════════════════════
   
+  // Query 2.x accepts unknown inputs. Narrowing to PropertyValue broke callers with TS2345 (#13430, #13649).
   whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: any): this {
     this.propertyFilters.push({ pset: psetName, prop: propName, op: operator, value });
     return this;

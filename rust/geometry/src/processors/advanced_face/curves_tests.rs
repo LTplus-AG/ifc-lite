@@ -509,3 +509,85 @@ fn shifted_knots_keep_the_same_quadratic_and_reject_bad_members_13373() {
         assert!(parse_bspline_curve(&curve, &mut decoder).is_err());
     }
 }
+
+// #14115, #14341. Exercise the existing sampler entry point even when the
+// knot-break module is absent in the production revert.
+fn sample_knot_curve(content: &str) -> Vec<Point3<f64>> {
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).expect("the curve decodes");
+    sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).expect("the curve reads")
+}
+
+#[test]
+fn a_tiny_knot_range_still_samples_the_arc() {
+    // A rational quarter circle of radius 1 about (2, 2), from (1, 2) to
+    // (2, 1), over the knot range [0, 1e-6]. The end margin covered that
+    // whole range, so every interior sample collapsed onto the start and the
+    // arc came out as its chord.
+    let content = "#1=IFCCARTESIANPOINT((1.,2.,0.));\n#2=IFCCARTESIANPOINT((1.,1.,0.));\n\
+#3=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,0.000001),\
+.PIECEWISE_BEZIER_KNOTS.,(1.,0.707106781186548,1.));\n";
+    let points = sample_knot_curve(content);
+    assert!(points.len() > 4, "the arc must keep interior samples: {points:?}");
+    for p in &points {
+        let radius = (p - Point3::new(2.0, 2.0, 0.0)).norm();
+        assert!((radius - 1.0).abs() < 1e-9, "{p:?} is off the arc (radius {radius})");
+    }
+}
+
+#[test]
+fn collapsed_knot_intervals_do_not_pull_a_line_to_the_origin() {
+    // The last three interior knots coalesce. The midpoint from 0.3 to
+    // their representative falls in a span narrower than BASIS_EPS.
+    let points = sample_knot_curve(
+        "#1=IFCCARTESIANPOINT((1.,10.,0.));
+#2=IFCCARTESIANPOINT((2.,10.,0.));
+#3=IFCCARTESIANPOINT((3.,10.,0.));
+#4=IFCCARTESIANPOINT((4.,10.,0.));
+#5=IFCCARTESIANPOINT((5.,10.,0.));
+#6=IFCCARTESIANPOINT((6.,10.,0.));
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5,#6),.UNSPECIFIED.,.F.,.F.,
+(2,1,1,1,1,2),(0.,0.3,0.30000000011,0.30000000019,0.30000000027,1.));",
+    );
+    assert!(points.len() >= 2 && points.iter().all(|p| (p.y - 10.0).abs() < 1e-9), "{points:?}");
+}
+
+#[test]
+fn a_dip_on_the_grid_chord_survives_between_raised_knots() {
+    // The grid sees y=0 at 0.5 and 0.5625. The short quadratic Bezier
+    // between the two raised knots has y=(1 - 2 + 1)/4 at its midpoint.
+    let points = sample_knot_curve(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCCARTESIANPOINT((0.25,0.,0.));
+#3=IFCCARTESIANPOINT((0.5,0.,0.));
+#4=IFCCARTESIANPOINT((0.5005,0.5,0.));
+#5=IFCCARTESIANPOINT((0.501,1.,0.));
+#6=IFCCARTESIANPOINT((0.5015,-1.,0.));
+#7=IFCCARTESIANPOINT((0.502,1.,0.));
+#8=IFCCARTESIANPOINT((0.53225,0.5,0.));
+#9=IFCCARTESIANPOINT((0.5625,0.,0.));
+#11=IFCCARTESIANPOINT((0.78125,0.,0.));
+#12=IFCCARTESIANPOINT((1.,0.,0.));
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6,#7,#8,#9,#11,#12),.UNSPECIFIED.,.F.,.F.,
+(3,2,2,2,2,3),(0.,0.5,0.501,0.502,0.5625,1.));",
+    );
+    for (x, y) in [(0.501, 1.0), (0.5015, 0.0), (0.502, 1.0)] {
+        assert!(points.iter().any(|p| (p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9), "{points:?}");
+    }
+}
+
+#[test]
+fn closing_knots_survive_cancellation_in_the_grid_range() {
+    // -1e16 + (1 - -1e16) rounds to zero, before either corner.
+    let points = sample_knot_curve(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCCARTESIANPOINT((1.,1.,0.));
+#3=IFCCARTESIANPOINT((2.,1.,0.));
+#4=IFCCARTESIANPOINT((3.,0.,0.));
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(-1.E16,0.5,0.75,1.));",
+    );
+    for x in [1.0, 2.0] {
+        assert!(points.iter().any(|p| (p.x - x).abs() < 1e-9 && (p.y - 1.0).abs() < 1e-9), "{points:?}");
+    }
+}

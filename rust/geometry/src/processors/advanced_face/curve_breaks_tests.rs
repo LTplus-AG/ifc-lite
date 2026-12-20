@@ -24,24 +24,6 @@ fn sample(content: &str) -> Vec<Point3<f64>> {
 }
 
 #[test]
-fn a_tiny_knot_range_still_samples_the_arc() {
-    // A rational quarter circle of radius 1 about (2, 2), from (1, 2) to
-    // (2, 1), over the knot range [0, 1e-6]. The end margin covered that
-    // whole range, so every interior sample collapsed onto the start and the
-    // arc came out as its chord.
-    let content = "#1=IFCCARTESIANPOINT((1.,2.,0.));\n#2=IFCCARTESIANPOINT((1.,1.,0.));\n\
-#3=IFCCARTESIANPOINT((2.,1.,0.));\n\
-#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,0.000001),\
-.PIECEWISE_BEZIER_KNOTS.,(1.,0.707106781186548,1.));\n";
-    let points = sample(content);
-    assert!(points.len() > 4, "the arc must keep interior samples: {points:?}");
-    for p in &points {
-        let radius = (p - Point3::new(2.0, 2.0, 0.0)).norm();
-        assert!((radius - 1.0).abs() < 1e-9, "{p:?} is off the arc (radius {radius})");
-    }
-}
-
-#[test]
 fn a_short_knot_span_is_not_stepped_over() {
     // Degree 1: the curve is its control polygon, a corner at every knot.
     // The uniform grid stepped from 0.2 to 0.3 over the knots 0.21 and 0.22,
@@ -193,7 +175,7 @@ fn an_overflowing_knot_range_keeps_its_grid() {
     let grid = [f64::NAN, f64::INFINITY, f64::NAN];
     let knots = [-1e308, -1e308, 1e308, 1e308];
     let kept = with_knot_breaks(&grid, &knots, 1, 128, at_knots(&knots));
-    assert_eq!(kept.len(), 3, "the grid stands: {kept:?}");
+    assert!(kept.into_iter().map(f64::to_bits).eq(grid.map(f64::to_bits)));
 }
 
 #[test]

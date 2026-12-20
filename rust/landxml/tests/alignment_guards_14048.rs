@@ -291,6 +291,44 @@ fn issue_14048_slack_does_not_split_a_label_shown_once() {
 }
 
 #[test]
+fn issue_14104_authored_back_survives_an_exact_match_on_the_next_span() {
+    let back = 1e9 + 10.0005;
+    let mut alignment = line_alignment(1e9, 100.0, equation(1e9 + 10.0, 1e9));
+    alignment.station_equations[0].sta_back = Some(back);
+    let boundary = alignment.station_at_distance(10.0).expect("valid equation");
+    assert_eq!(boundary.displayed_back, back);
+    let hits = alignment.distances_for_station(back).expect("both matches");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert_eq!(hits[0], 10.0);
+    assert!((hits[1] - 20.0005).abs() < 1e-6);
+    assert_eq!(alignment.probe_at_station(back, 0.0).unwrap_err().code, "LXMLA205");
+    assert_eq!(alignment.probes_at_station(back, 0.0, 1).unwrap_err().code, "LXMLA230");
+
+    // Without the explicit label the first span only matches by slack.
+    alignment.station_equations[0].sta_back = None;
+    assert_eq!(alignment.distances_for_station(back).unwrap(), &hits[1..]);
+    // With identical labels on both sides the boundary still counts once.
+    alignment.station_equations[0].sta_back = Some(back);
+    alignment.station_equations[0].sta_ahead = back;
+    assert_eq!(alignment.distances_for_station(back).unwrap(), vec![10.0]);
+}
+
+#[test]
+fn issue_14104_intermediate_display_overflow_is_refused_without_a_back_label() {
+    let mut alignment = line_alignment(0.0, 1e308, equation(0.0, 1e308));
+    let mut reset = equation(9e307, 0.0);
+    reset.source_id = id("eq:2");
+    alignment.station_equations.push(reset);
+    // The reset leaves a finite trailing span but cannot repair the
+    // overflowing display axis on the preceding span.
+    assert_eq!(alignment.station_at_distance(8.5e307).unwrap_err().code, "LXMLA228");
+    assert_eq!(alignment.distances_for_station(0.0).unwrap_err().code, "LXMLA228");
+    alignment.station_equations[0].sta_ahead = 8e307;
+    let mapping = alignment.station_at_distance(8.5e307).expect("finite span");
+    assert_eq!(mapping.displayed_ahead, 8e307 + 8.5e307);
+}
+
+#[test]
 fn issue_14048_staback_at_the_tolerance_edge_uses_lookup_arithmetic() {
     // Forward `displayed + dir*(internal-previous)` accepts this staBack
     // (error 1.527e-9 vs slack 1.528e-9), but the inverse lookup candidate

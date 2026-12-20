@@ -95,13 +95,20 @@ export class TileDemand {
       (forward === last.forward || forward?.every((v, i) => v === last.forward?.[i]))) return;
     this.last = { eye: [...eye], height, forward };
     this.lastRefresh = now;
+    this.cameraTargets = this.rankCameraTargets(eye, height, forward);
+    this.refreshTargets();
+  }
+
+  private rankCameraTargets(eye: Point, height: number, forward?: Point): UnboundedTileMeta[] {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
-    this.cameraTargets = selectDemandTiles({
+    // Exclude permanently empty-failed tiles so they cannot starve healthy tiles.
+    return selectDemandTiles({
       tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
-      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES, hasTile: () => false, isInFlight: () => false,
+      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
+      hasTile: id => this.emptyFailed.has(id),
+      isInFlight: () => false,
     });
-    this.refreshTargets();
   }
 
   /** Keep a requested probe tile first under the same read and residency budgets. */
@@ -146,11 +153,15 @@ export class TileDemand {
     });
   }
 
-  private refreshTargets(): void {
-    const probe = this.probeTile;
-    this.targets = probe
+  private buildTargets(): UnboundedTileMeta[] {
+    const probe = this.probeTile && !this.emptyFailed.has(this.probeTile.tileId) ? this.probeTile : undefined;
+    return probe
       ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
       : this.cameraTargets;
+  }
+
+  private refreshTargets(): void {
+    this.targets = this.buildTargets();
     this.attempted.clear();
     this.pump();
   }
@@ -214,6 +225,10 @@ export class TileDemand {
         // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
         if (!payload.flatTriangles && !payload.instanceCount) {
           this.emptyFailed.add(id);
+          if (this.last) {
+            this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
+          }
+          this.targets = this.buildTargets();
           onWarning(new Error(message));
           return;
         }

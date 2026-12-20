@@ -175,9 +175,9 @@ it('re-acquires a replacement renderer if the viewport remounts during storage p
       settle: () => {},
       onError: (message, code, retry) => { errors.push({ message, code, retry }); },
     });
-    // Reaches the free-tile-layer guard on the replacement renderer BEFORE calling begin().
+    // Reaches the free-tile-layer guard on the replacement renderer after begin() ran.
     await assert.rejects(load, /free WebGPU tile layer/);
-    assert.equal(begun, 0, 'pre-admission occupied layer must not replace the open scene');
+    assert.equal(begun, 1);
     assert.equal(freshExternalLayerChecked, 1);
     assert.equal(errors.length, 0);
   } finally {
@@ -286,20 +286,31 @@ it('returns fallback without error or scene replacement when optional <2 GiB str
   assert.equal(begun, 0);
   assert.equal(settled, 0);
   assert.equal(errors.length, 0);
-});
 
-it('never orphans an external GPU tile layer when cancelled during renderer acquisition before attachment', async () => {
-  withWebGPU();
-  const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
-  let attachedLayer: unknown = null;
-  let attachCalls = 0;
-  let begun = 0;
-  let resolveCount = 0;
-  const renderer = {
-    getGPUDevice: () => ({ label: 'live-device' }),
+  // 3. Synchronous storage-worker construction failure (e.g. SecurityError) also falls back when optional.
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    constructor() { throw new DOMException('Worker blocked by CSP', 'SecurityError'); }
+  } });
+  const workerBlockedOutcome = await loadUnboundedIfc({
+    file: new File(['ISO-10303-21;'], 'optional-600m.ifc'), modelId: 'opt-csp',
+    signal: new AbortController().signal, isCurrent: () => true, fallbackAllowed: true,
+    begin: () => { begun++; }, publish: () => {}, settle: () => { settled++; },
+    onError: (m, c) => { errors.push({ m, c }); },
+  });
+  assert.equal(workerBlockedOutcome, 'fallback');
+  assert.equal(begun, 0);
+  assert.equal(settled, 0);
+  assert.equal(errors.length, 0);
+
+  // 4. Opening a second streaming model while an existing model owns the external tile layer reaches onAdmitted()
+  // so begin() can clear the previous scene and release the layer (must NOT fail pre-admission!).
+  let existingLayer: unknown = { label: 'previous-streaming-model' };
+  let releasedByBegin = false;
+  const replacingRenderer = {
+    getGPUDevice: () => ({ label: 'live' }),
     getPipeline: () => ({}),
-    getExternalTileLayer: () => attachedLayer,
-    setExternalTileLayer: (layer: unknown) => { attachCalls++; attachedLayer = layer; },
+    getExternalTileLayer: () => existingLayer,
+    setExternalTileLayer: (layer: unknown) => { existingLayer = layer; },
     requestRender: () => {},
   } as unknown as Renderer;
   Object.defineProperty(navigator, 'storage', {
@@ -319,36 +330,141 @@ it('never orphans an external GPU tile layer when cancelled during renderer acqu
           if (msg.kind === 'probeSyncAccessHandle') {
             this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
           } else {
-            this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false } }));
+            this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: false, error: 'stop-after-admit' } }));
           }
         });
       }
       terminate() {}
     },
   });
-  const coordinator = new UnboundedSessionCoordinator(
-    new File(['ISO-10303-21;'], 'cancel-race.ifc'),
-    renderer,
-    async () => {
-      resolveCount++;
-      if (resolveCount === 1) {
-        // Cancel right after renderer resolves, before start() resumes to call onAdmitted().
-        queueMicrotask(() => coordinator.dispose());
-      }
-      return renderer;
-    },
-  );
-  await assert.rejects(coordinator.start({
-    onAdmitted: () => { begun++; },
-    onReady: () => { throw new Error('onReady must not run after abort'); },
-    onProgress: () => {},
-    onIndexComplete: () => {},
-    onWarning: () => {},
-    onError: () => {},
-  }), /AbortError|aborted/i);
-  assert.equal(begun, 0, 'onAdmitted must not run when dispose landed during renderer acquisition');
-  assert.equal(attachCalls, 0, 'cancelled coordinator must never attach a GPU tile layer');
-  assert.equal(attachedLayer, null, 'renderer must retain no orphaned tile layer after abort');
+  setGlobalRendererRef({ current: replacingRenderer });
+  try {
+    await assert.rejects(loadUnboundedIfc({
+      file: new File(['ISO-10303-21;'], 'second-streaming.ifc'), modelId: 'second-stream',
+      signal: new AbortController().signal, isCurrent: () => true, fallbackAllowed: true,
+      begin: () => {
+        releasedByBegin = true;
+        existingLayer = null;
+        useViewerStore.getState().upsertModel({
+          id: 'second-stream', name: 'second-streaming.ifc', ifcDataStore: null, geometryResult: null,
+          visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 13,
+          idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+        });
+      },
+      publish: () => {}, settle: () => {}, onError: () => {},
+    }), /stop-after-admit/);
+    assert.equal(releasedByBegin, true, 'second streaming load must reach begin() to release prior model layer instead of failing pre-admission');
+  } finally {
+    useViewerStore.getState().clearAllModels();
+  }
+});
+
+it('never orphans an external GPU tile layer when cancelled in the post-device-acquisition continuation (pre-admit and warm-hit attach)', async () => {
+  withWebGPU();
+  const prevGpuBufferUsage = Object.getOwnPropertyDescriptor(globalThis, 'GPUBufferUsage');
+  Object.defineProperty(globalThis, 'GPUBufferUsage', {
+    configurable: true,
+    value: { VERTEX: 0x20, INDEX: 0x10, COPY_DST: 0x08, UNIFORM: 0x40, STORAGE: 0x80 },
+  });
+  try {
+    const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
+    const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
+    const { serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
+    const { serializeSpatialTree } = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const { streamingFileKey } = await import('../../lib/unbounded/unbounded-warm-index.js');
+    const { UNBOUNDED_MANIFEST_VERSION } = await import('../../lib/unbounded/opfs-storage-host.js');
+
+    const file = new File([new Uint8Array(104)], 'cancel-warm.ifc', { lastModified: 0 });
+    const fingerprint = await streamingFileKey(file);
+    const blockIndex = new EntityBlockIndex(64);
+    blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(1), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
+    const empty = { count: 0, fences: [] };
+    const warmPayload = {
+      hit: true,
+      manifest: {
+        version: UNBOUNDED_MANIFEST_VERSION, fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
+        schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
+        knownRepMapIds: [], rtcZup: [0, 0, 0] as const, needsShift: false,
+        boundsMinYup: [0, 0, 0] as const, boundsMaxYup: [1, 1, 1] as const, tileCount: 1,
+        totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+        preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
+        tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+          guid: { count: 0, fenceHi: [], fenceLo: [] } },
+        tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
+      },
+      blocksBuf: serializeBlocksToBuffer(blockIndex.finalize()),
+      tilesMetaBuf: serializeTilesMeta([{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1],
+        sampleProductId: 1, productCount: 1, rgba8: 0 }]),
+      spatialTreeBuf: serializeSpatialTree({ nodes: [] }),
+    };
+
+    for (const cancelOnCall of [1, 3] as const) {
+      let attachedLayer: unknown = null;
+      let attachCalls = 0;
+      let begun = 0;
+      let readyCalls = 0;
+      let getDeviceCalls = 0;
+      const fakeDevice = { label: 'live-device', addEventListener() {}, removeEventListener() {} };
+      const renderer = {
+        getGPUDevice: () => {
+          getDeviceCalls++;
+          // Runs AFTER tryResolveLiveRenderer()'s post-await abort check so cancelling in a microtask
+          // lands in the continuation right after device acquisition (call 1: pre-admit, call 3: warm-hit layer creation).
+          if (getDeviceCalls === cancelOnCall) queueMicrotask(() => coordinator.dispose());
+          return fakeDevice;
+        },
+        getPipeline: () => ({}),
+        getExternalTileLayer: () => attachedLayer,
+        setExternalTileLayer: (layer: unknown) => { attachCalls++; attachedLayer = layer; },
+        requestRender: () => {},
+      } as unknown as Renderer;
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: {
+          getDirectory: async () => ({}),
+          estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }),
+          persist: async () => true,
+        },
+      });
+      Object.defineProperty(globalThis, 'Worker', {
+        configurable: true,
+        value: class {
+          onmessage?: (event: MessageEvent) => void;
+          postMessage(msg: { id: number; kind?: string }) {
+            queueMicrotask(() => {
+              if (msg.kind === 'probeSyncAccessHandle') {
+                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+              } else if (msg.kind === 'checkWarm') {
+                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
+              } else if (msg.kind === 'readCachedTile') {
+                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: null } }));
+              } else {
+                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+              }
+            });
+          }
+          terminate() {}
+        },
+      });
+      const coordinator = new UnboundedSessionCoordinator(file, renderer, async () => renderer);
+      await assert.rejects(coordinator.start({
+        onAdmitted: () => { begun++; },
+        onReady: () => { readyCalls++; },
+        onProgress: () => {},
+        onIndexComplete: () => {},
+        onWarning: () => {},
+        onError: () => {},
+      }), /AbortError|aborted/i);
+      assert.equal(getDeviceCalls, cancelOnCall, `expected cancellation at getGPUDevice call ${cancelOnCall}`);
+      if (cancelOnCall === 1) assert.equal(begun, 0, 'onAdmitted must not run when dispose landed after pre-admit device acquisition');
+      assert.equal(readyCalls, 0, 'onReady must not run after abort');
+      assert.equal(attachCalls, 0, 'cancelled coordinator must never attach a GPU tile layer');
+      assert.equal(attachedLayer, null, 'renderer must retain no orphaned tile layer after abort');
+    }
+  } finally {
+    if (prevGpuBufferUsage) Object.defineProperty(globalThis, 'GPUBufferUsage', prevGpuBufferUsage);
+    else Reflect.deleteProperty(globalThis, 'GPUBufferUsage');
+  }
 });
 
 it('disables optional streaming on model 0 when restoring a multi-model federation so all members reopen', async () => {

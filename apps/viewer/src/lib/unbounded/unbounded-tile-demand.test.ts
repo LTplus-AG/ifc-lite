@@ -245,4 +245,57 @@ describe('streaming demand (#13165)', () => {
       controller.abort();
     }
   });
+
+  it('excludes permanently empty-failed tiles from target selection so they cannot starve healthy tiles beyond capacity', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES;
+    // n failed tiles close to origin + 1 healthy tile slightly farther away (would be displaced if failed tiles kept slots).
+    const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 1));
+    const healthyId = n + 1;
+    tiles.push(meta(healthyId, 50));
+    const visible = new Set([0]);
+    const uploaded: number[] = [];
+    const controller = new AbortController();
+    const demand = new TileDemand(tiles, {
+      signal: controller.signal,
+      cache: {
+        readCachedTile: async () => null,
+        readTileProducts: async id => Uint32Array.of(id + 200),
+        writeCachedTile: async () => true,
+      },
+      layer: {
+        hasTile: id => visible.has(id),
+        evictTile: id => { visible.delete(id); },
+        uploadTile: tile => { visible.add(tile.tileId); return true; },
+      },
+      meshers: {
+        async mesh({ tileId }) {
+          if (tileId !== healthyId) {
+            return {
+              buffer: encoded(tileId, 0),
+              missingDependencies: 0,
+              missingProducts: new Uint32Array(),
+              failedProducts: Uint32Array.of(tileId + 200),
+            };
+          }
+          return {
+            buffer: encoded(tileId, 2),
+            missingDependencies: 0,
+            missingProducts: new Uint32Array(),
+            failedProducts: new Uint32Array(),
+          };
+        },
+      },
+      onWarning: () => {},
+      onUpload: tile => { uploaded.push(tile.tileId); },
+    });
+    try {
+      demand.update([0, 0, 0], 800, 0);
+      // Drain microtask/immediate turns while failed tiles backfill into the healthy tile.
+      for (let i = 0; i < 12 && !visible.has(healthyId); i++) await setImmediate();
+      assert.equal(visible.has(healthyId), true, 'healthy tile beyond capacity must be backfilled once closer tiles permanently fail');
+      assert.deepEqual(uploaded, [healthyId]);
+    } finally {
+      controller.abort();
+    }
+  });
 });

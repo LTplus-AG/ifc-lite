@@ -110,7 +110,13 @@ export class UnboundedSessionCoordinator {
     if (this.opfs) throw new Error('IFC session has already started');
     const started = performance.now();
     // Share cancellation so a blocked write can yield to the scan driver’s bounded rollback.
-    const opfs = this.opfs = new OpfsStorageClient(signal);
+    let opfs: OpfsStorageClient;
+    try {
+      opfs = this.opfs = new OpfsStorageClient(signal);
+    } catch (error) {
+      this.dispose();
+      throw new UnboundedPreAdmissionError(error instanceof Error ? error.message : String(error));
+    }
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {
       const support = await checkUnboundedStorageSupport(file.size,
@@ -121,7 +127,6 @@ export class UnboundedSessionCoordinator {
       signal.throwIfAborted();
       await this.ensureLiveRenderer(true);
       signal.throwIfAborted();
-      if (this.renderer.getExternalTileLayer()) throw new UnboundedPreAdmissionError('A free WebGPU tile layer is required');
       callbacks.onAdmitted();
       signal.throwIfAborted();
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);

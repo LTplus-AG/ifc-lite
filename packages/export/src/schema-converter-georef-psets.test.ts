@@ -152,6 +152,11 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
 #15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'CUSTOM_UNIT',#17);`;
     expect(record(text(down(await parse(model('IFC4', withProjectUnit(positiveFactor))))), 'IFCPROPERTYSET')).toHaveLength(2);
 
+    // #14314. Identical component slots on a different record cannot establish a scale.
+    const wrongType = positiveFactor.replace('IFCMEASUREWITHUNIT', 'IFCVECTOR');
+    const invalid = await parse(model('IFC4', withProjectUnit(wrongType)));
+    expect(() => down(invalid)).toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+
     // Non-positive IFCPOSITIVELENGTHMEASURE factor is still refused.
     const zeroFactor = positiveFactor.replace('0.5', '0.');
     await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withProjectUnit(zeroFactor)))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
@@ -251,6 +256,16 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
       const out = text(down(await parse(model('IFC4', withUnit(name, '0.3048')))));
       expect(property(out, 'MapUnit')).toContain(`IFCLABEL('${name}')`);
       expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
+    });
+
+    it('requires an actual IfcMeasureWithUnit for the map unit (#14314)', async () => {
+      // #14 is the project's millimetre. 304.8 mm is exactly one FOOT.
+      const source = withUnit('FOOT', '304.8').replace('IFCLENGTHMEASURE(304.8),#7', 'IFCLENGTHMEASURE(304.8),#14');
+      const out = text(down(await parse(model('IFC4', source))));
+      expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
+
+      const invalid = await parse(model('IFC4', source.replace('IFCMEASUREWITHUNIT', 'IFCVECTOR')));
+      expect(() => down(invalid)).toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
     });
 
     it('is refused when the name is one the readers do not know, so the model is not placed at the wrong scale', async () => {

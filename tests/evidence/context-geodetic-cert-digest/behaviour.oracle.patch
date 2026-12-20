@@ -1,0 +1,10 @@
+--- a/packages/site-context/src/geodetic-cert.ts
++++ b/packages/site-context/src/geodetic-cert.ts
+@@ -71,6 +71,6 @@
+   pointsLonLat: readonly (readonly [number, number])[],
+   expectedSha256?: string,
+ ): Promise<GeoidGridEvaluationResult> {
+   const json = await evaluateGeoidGridPoints(gridBytes, expectedSha256, JSON.stringify(pointsLonLat));
+-  return { ...(JSON.parse(json) as GeoidGridEvaluationResult), shifts: [] };
++  return JSON.parse(json) as GeoidGridEvaluationResult;
+ }

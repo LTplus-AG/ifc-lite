@@ -1,0 +1,190 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import { BudgetedFetcher } from './fetcher.js';
+import { expandTemplateUri, morton2D, morton3D, subdivideVolume, tileAvailabilityIndex } from './implicit-subtree.js';
+import { traverseTileset } from './traverse.js';
+import { prepareRegion } from './volume.js';
+
+const BASE = 'https://example.test/implicit/';
+const DEG = Math.PI / 180;
+const ROOT_REGION = [8 * DEG, 47 * DEG, 9 * DEG, 48 * DEG, 0, 1000];
+
+function encodeBinarySubtree(jsonObj: object, binPayload?: Uint8Array): Uint8Array {
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(jsonObj));
+  const jsonPad = (8 - (jsonBytes.byteLength % 8)) % 8;
+  const jsonTotal = jsonBytes.byteLength + jsonPad;
+  const binLen = binPayload ? binPayload.byteLength : 0;
+  const binPad = (8 - (binLen % 8)) % 8;
+  const binTotal = binLen + binPad;
+  const out = new Uint8Array(24 + jsonTotal + binTotal);
+  const view = new DataView(out.buffer);
+  out.set([0x73, 0x75, 0x62, 0x74], 0); // 'subt'
+  view.setUint32(4, 1, true);
+  view.setUint32(8, jsonTotal, true);
+  view.setUint32(12, 0, true);
+  view.setUint32(16, binTotal, true);
+  view.setUint32(20, 0, true);
+  out.set(jsonBytes, 24);
+  for (let i = 0; i < jsonPad; i++) out[24 + jsonBytes.byteLength + i] = 0x20;
+  if (binPayload) out.set(binPayload, 24 + jsonTotal);
+  return out;
+}
+
+function mapFetch(entries: Record<string, string | Uint8Array>): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const hit = entries[url];
+    if (hit === undefined) return new Response('not found', { status: 404 });
+    const bytes = typeof hit === 'string' ? new TextEncoder().encode(hit) : hit;
+    return new Response(new Uint8Array(bytes), { status: 200 });
+  }) as typeof fetch;
+}
+
+describe('3D Tiles 1.1 implicit tiling', () => {
+  it('computes Morton indices, template URIs, and subdivided region/box volumes', () => {
+    expect(morton2D(0, 0)).toBe(0);
+    expect(morton2D(1, 0)).toBe(1);
+    expect(morton2D(0, 1)).toBe(2);
+    expect(morton2D(1, 1)).toBe(3);
+    expect(morton3D(1, 1, 1)).toBe(7);
+    expect(tileAvailabilityIndex('QUADTREE', 0, 0, 0, 0)).toBe(0);
+    expect(tileAvailabilityIndex('QUADTREE', 1, 1, 0, 0)).toBe(2);
+    expect(expandTemplateUri('{level}/{x}/{y}.glb', 'QUADTREE', 2, 3, 1, 0)).toBe('2/3/1.glb');
+    expect(expandTemplateUri('{level}/{x}/{y}/{z}.glb', 'OCTREE', 1, 0, 1, 1)).toBe('1/0/1/1.glb');
+    expect(() => expandTemplateUri('{level}/{z}.glb', 'QUADTREE', 1, 0, 0, 0)).toThrow();
+
+    const sub = subdivideVolume({ region: ROOT_REGION }, 'QUADTREE', 1, 1, 0, 0);
+    expect(sub.region![0]).toBeCloseTo(8.5 * DEG);
+    expect(sub.region![2]).toBeCloseTo(9.0 * DEG);
+    expect(sub.region![1]).toBeCloseTo(47 * DEG);
+    expect(sub.region![3]).toBeCloseTo(47.5 * DEG);
+  });
+
+  it('traverses binary QUADTREE subtrees with multiple contents, REPLACE vs ADD, and child subtrees', async () => {
+    // 2 levels per subtree (total 5 bits: level 0 = bit 0, level 1 = bits 1..4).
+    // Root subtree: tile 0 + all 4 children (bits 0..4 = 0b11111 = 0x1f).
+    // Content 0 available at root + child (1,0) [bit 2] => 0b00101 = 0x05.
+    // Content 1 available at child (1,0) [bit 2] => 0b00100 = 0x04.
+    // Child subtree at (2, 2, 0) [Morton(2,0) = 4] => bit 4 = 0x10 (16 child subtrees = 2 bytes).
+    const bin = new Uint8Array([0x1f, 0x05, 0x04, 0x10, 0x00]);
+    const rootSubtree = encodeBinarySubtree({
+      buffers: [{ byteLength: 5 }],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 1 },
+        { buffer: 0, byteOffset: 1, byteLength: 1 },
+        { buffer: 0, byteOffset: 2, byteLength: 1 },
+        { buffer: 0, byteOffset: 3, byteLength: 2 },
+      ],
+      tileAvailability: { bitstream: 0 },
+      contentAvailability: [{ bitstream: 1 }, { bitstream: 2 }],
+      childSubtreeAvailability: { bitstream: 3 },
+    }, bin);
+
+    // Child subtree at level 2, x=2, y=0: only its root tile (bit 0) and content 0 (bit 0).
+    const childSubtree = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: [{ constant: 1 }, { constant: 0 }],
+      childSubtreeAvailability: { constant: 0 },
+    });
+
+    const makeTileset = (refine: 'ADD' | 'REPLACE') => JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine,
+        contents: [{ uri: 'a/{level}/{x}/{y}.glb' }, { uri: 'b/{level}/{x}/{y}.glb' }],
+        implicitTiling: {
+          subdivisionScheme: 'QUADTREE',
+          subtreeLevels: 2,
+          availableLevels: 3,
+          subtrees: { uri: 'subtrees/{level}/{x}/{y}.subtree' },
+        },
+      },
+    });
+
+    const fetch = mapFetch({
+      [`${BASE}replace.json`]: makeTileset('REPLACE'),
+      [`${BASE}add.json`]: makeTileset('ADD'),
+      [`${BASE}subtrees/0/0/0.subtree`]: rootSubtree,
+      [`${BASE}subtrees/2/2/0.subtree`]: childSubtree,
+    });
+
+    // Query hits SE quadrant (lon 8.5..8.75, lat 47.0..47.25) -> level 1 (1,0) -> level 2 (2,0).
+    const query = prepareRegion({ west: 8.55, south: 47.05, east: 8.65, north: 47.15 });
+
+    const rep = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}replace.json`, query, { maxGeometricError: 0 });
+    expect(rep.issues).toEqual([]);
+    // REPLACE descends through root (0,0) and (1,0) into child subtree (2,2,0) leaf.
+    expect(rep.selected.map((s) => s.url.slice(BASE.length))).toEqual(['a/2/2/0.glb']);
+
+    const add = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}add.json`, query, { maxGeometricError: 0 });
+    expect(add.issues).toEqual([]);
+    // ADD emits root a/0/0/0, child (1,0) both a/1/1/0 and b/1/1/0, plus grandchild a/2/2/0.
+    expect(add.selected.map((s) => s.url.slice(BASE.length))).toEqual([
+      'a/0/0/0.glb', 'a/1/1/0.glb', 'b/1/1/0.glb', 'a/2/2/0.glb',
+    ]);
+  });
+
+  it('supports OCTREE external buffers and enforces global maxNodes truncation', async () => {
+    const extBuf = new Uint8Array([0xff, 0x03]); // 9 bits available (bits 0..8 -> level 0 + all 8 octants)
+    const subtreeJson = JSON.stringify({
+      buffers: [{ uri: 'avail.bin', byteLength: 2 }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 2 }],
+      tileAvailability: { bitstream: 0 },
+      contentAvailability: [{ constant: 1 }],
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const ts = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 50,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 50,
+        refine: 'ADD',
+        content: { uri: 'oct/{level}/{x}/{y}/{z}.glb' },
+        implicitTiling: {
+          subdivisionScheme: 'OCTREE',
+          subtreeLevels: 2,
+          availableLevels: 2,
+          subtrees: { uri: 'sub/{level}/{x}/{y}/{z}.json' },
+        },
+      },
+    });
+    const fetch = mapFetch({
+      [`${BASE}oct.json`]: ts,
+      [`${BASE}sub/0/0/0/0.json`]: subtreeJson,
+      [`${BASE}sub/0/0/0/avail.bin`]: extBuf,
+    });
+    // Query only the upper height band (600..900m) in SW quadrant -> z=1 only!
+    const query = prepareRegion({ west: 8.1, south: 47.1, east: 8.2, north: 47.2, minHeight: 600, maxHeight: 900 });
+    const full = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}oct.json`, query);
+    expect(full.issues).toEqual([]);
+    expect(full.selected.map((s) => s.url.slice(BASE.length))).toEqual(['oct/0/0/0/0.glb', 'oct/1/0/0/1.glb']);
+
+    // Enforce global maxNodes cap.
+    const capped = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}oct.json`, query, { maxNodes: 2 });
+    expect(capped.truncation?.reason).toBe('nodes');
+    expect(capped.truncation?.pendingUrls.length).toBeGreaterThan(0);
+  });
+
+  it('refuses sphere bounding volumes and truncated bitstreams cleanly', async () => {
+    const ts = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 10,
+      root: {
+        boundingVolume: { sphere: [6378137, 0, 0, 1000] },
+        geometricError: 10,
+        content: { uri: '{level}/{x}/{y}.glb' },
+        implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 1, availableLevels: 1, subtrees: { uri: 's.json' } },
+      },
+    });
+    const fetch = mapFetch({ [`${BASE}bad.json`]: ts });
+    const res = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}bad.json`, prepareRegion({ west: -1, south: -1, east: 1, north: 1 }));
+    expect(res.issues.some((i) => i.severity === 'error' && i.message.includes('region or box'))).toBe(true);
+  });
+});

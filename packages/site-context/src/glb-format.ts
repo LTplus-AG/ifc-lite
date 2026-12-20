@@ -18,7 +18,7 @@
  * not have to add anything.
  */
 
-import type { Attribution } from '@ifc-lite/geodata-ch';
+import type { SiteContextAttribution } from './attribution.js';
 import type { JsonValue, SiteContextIssue, SiteContextLayerKind, SiteContextOriginHeight } from './types.js';
 
 export const SITE_CONTEXT_FORMAT_VERSION = 1;
@@ -37,7 +37,7 @@ export const AXES_DESCRIPTION = 'site frame x=east y=north z=up (metres); glTF (
 
 interface SiteContextGlbLayerMeta {
   kind: SiteContextLayerKind;
-  attribution: Attribution[];
+  attribution: SiteContextAttribution[];
   issues: SiteContextIssue[];
   complete: boolean;
   /** Index of the layer's group node; its children are the feature nodes. */
@@ -99,8 +99,8 @@ export interface GltfNode {
   extras?: { [key: string]: unknown };
 }
 
-export interface GltfJson {
-  asset: { version: string; generator?: string; extras?: { [EXTRAS_KEY]?: SiteContextGlbMeta } };
+export interface GltfContainerJson {
+  asset: { version: string; generator?: string; extras?: Record<string, unknown> };
   scene?: number;
   scenes?: Array<{ name?: string; nodes: number[] }>;
   nodes?: GltfNode[];
@@ -111,6 +111,11 @@ export interface GltfJson {
   buffers?: Array<{ byteLength: number }>;
   /** Extensions a reader must understand; this reader understands none. */
   extensionsRequired?: string[];
+}
+
+/** A container whose metadata has passed the legacy Swiss frame validator. */
+export interface GltfJson extends GltfContainerJson {
+  asset: { version: string; generator?: string; extras?: { [EXTRAS_KEY]?: SiteContextGlbMeta } };
 }
 
 /** Plain colours so the file reads in any glTF viewer. */

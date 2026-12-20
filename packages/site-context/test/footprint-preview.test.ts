@@ -1,0 +1,176 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import * as context from '../src/index.js';
+import { encodeContextSnapshotGlb, decodeContextSnapshotGlb } from '../src/snapshot-glb.js';
+import type { CityModelData } from '../src/city-model.js';
+
+// #13091: prepared footprints are preview planes, never inferred building massing.
+const prepare = (...args: Parameters<typeof context.contextSnapshotFromFootprintIntermediate>) => context.contextSnapshotFromFootprintIntermediate(...args);
+
+function intermediate(): CityModelData {
+  return {
+    version: '2.0', complete: true, diagnostics: [],
+    metadata: { artifact_kind: 'context-footprint-intermediate-v1', horizontal_crs: 'OGC:CRS84', height_reference: 'unknown', massing: 'disabled', trusted_placement: false },
+    features: [{ id: 'building-1', object_type: 'Building', parents: [], children: [],
+      attributes: { source_wkb_hex: '010300000000000000', source_height: 12, source_min_height: null, sources: [{ dataset: 'real source declaration' }] },
+      origin: [8, 47, 0], mesh: { positions: [0, 0, 0, 0.001, 0, 0, 0, 0.001, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1], indices: [0, 1, 2],
+        parts: [{ name: 'GroundSurface', first_index: 0, index_count: 3, geometry_index: 0, surface_index: 0, boundary_path: [0], lod: '0', semantic: null }] } }],
+  };
+}
+const source = { id: 'prepared', name: 'prepared.json' };
+
+describe('prepared footprint visualization contract', () => {
+  it('projects horizontal geometry into metres and preserves unknown heights and source evidence through GLB', async () => {
+    const model = intermediate();
+    const snapshot = await prepare(model, source, 'EPSG:32632');
+    const replay = await decodeContextSnapshotGlb(await encodeContextSnapshotGlb(snapshot));
+    const feature = replay.layers[0].features[0];
+    expect(replay.frame.crs).toBe('EPSG:32632');
+    expect(replay.frame.verticalCrs).toBeNull();
+    expect(replay.originHeight?.terrainHeight).toBeNull();
+    expect(replay.sources[0].frame).toMatchObject({ crs: 'EPSG:4326', verticalCrs: null, horizontalUnitToMetres: null });
+    expect(replay.sources[0].operation).toMatchObject({ kind: 'converted', accuracyMetres: null });
+    expect(replay.sources[0].provenance.provider).toMatchObject({ originalMetadata: model.metadata });
+    expect(feature.attributes).toMatchObject({ FootprintPreview: { Attributes: { source: model.features[0].attributes, source_coordinates: { origin: [8, 47, 0], positions: model.features[0].mesh.positions } } } });
+    expect(feature.origin[0]).toBeGreaterThan(400_000);
+    expect(feature.mesh!.positions[3]).toBeGreaterThan(70);
+    expect(Array.from(feature.mesh!.positions).filter((_, index) => index % 3 === 2)).toEqual([0, 0, 0]);
+    expect(replay.layers[0].issues.some(issue => issue.message.includes('not ground height'))).toBe(true);
+    expect(model.features[0].origin).toEqual([8, 47, 0]);
+  });
+
+  it('retains references to parents outside the selection without inventing parent objects', async () => {
+    const model = intermediate();
+    model.features[0].parents = ['outside-parent'];
+    const snapshot = await prepare(model, source, 'EPSG:32632');
+    expect(snapshot.layers[0].features[0].parentSourceObjectIds).toEqual([]);
+    expect(snapshot.layers[0].features[0].attributes).toMatchObject({ FootprintPreview: { Attributes: { source_parents: ['outside-parent'] } } });
+    expect(snapshot.layers[0].issues.some(issue => issue.code === 'footprint-parent-outside-selection')).toBe(true);
+  });
+
+  it('refuses arbitrary, malformed, cyclic and nonplanar intermediates', async () => {
+    const cases: unknown[] = [null, {}, { ...intermediate(), metadata: {} }, { ...intermediate(), complete: false }];
+    const elevated = intermediate(); elevated.features[0].mesh.positions[2] = 12; cases.push(elevated);
+    const broken = intermediate(); broken.features[0].mesh.indices[0] = 100; cases.push(broken);
+    const missing = intermediate(); missing.features[0].attributes = {}; cases.push(missing);
+    const cyclic = intermediate(); cyclic.metadata.loop = cyclic.metadata; cases.push(cyclic);
+    for (const value of cases) await expect(prepare(value, source, 'EPSG:32632')).rejects.toThrow();
+  });
+
+  it('refuses excessive feature counts before traversing the first footprint (#13091)', async () => {
+    const model = intermediate();
+    const first = model.features[0];
+    first.attributes = {};
+    first.attributes.loop = first.attributes;
+    model.features = Array.from({ length: 50_001 }, () => first);
+    await expect(prepare(model, source, 'EPSG:32632')).rejects.toThrow(/^features must be an array with at most 50000 entries$/);
+  });
+
+  it.each(['', 'EPSG:4326', 'EPSG:2263', 'EPSG:99999999', 'some local CRS'])('refuses unsuitable target %s', async target => {
+    await expect(prepare(intermediate(), source, target)).rejects.toThrow();
+  });
+});
+
+it('keeps declared credits and release visible without treating licence text as permission', async () => {
+  const model = intermediate();
+  model.metadata.attribution = '© Control source';
+  model.metadata.release = 'pinned-release';
+  model.metadata.license = 'Declared source licence';
+  const snapshot = await context.contextSnapshotFromFootprintIntermediate(model, source, 'EPSG:32632');
+  expect(snapshot.layers[0].attribution[0]).toMatchObject({ text: '© Control source', licence: 'Declared source licence', termsVerifiedOn: null });
+  expect(snapshot.sources[0].release).toBe('pinned-release');
+  expect(Object.values(snapshot.sources[0].rights)).toEqual(Array(5).fill('unknown'));
+});
+
+function stubExtrude(inputJson: string): string {
+  const reqs = JSON.parse(inputJson) as Array<{ id: string; rings: Array<Array<[number, number]>>; height: { height_m: number; min_height_m?: number } }>;
+  return JSON.stringify(reqs.map((req) => {
+    const [x, y] = req.rings[0]![0]!;
+    const h = req.height.height_m;
+    const minH = req.height.min_height_m ?? 0;
+    return {
+      id: req.id,
+      origin: [x, y, 0],
+      positions: [0, 0, minH, 1, 0, minH, 0, 1, h],
+      normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+      indices: [0, 1, 2],
+      parts: [{ name: 'wall', first_index: 0, index_count: 3 }],
+      estimated: false,
+      height_provenance: 'source-attribute',
+      height_m: h,
+      min_height_m: minH,
+    };
+  }));
+}
+
+function multipartIntermediate(reversed: boolean): CityModelData {
+  const base = intermediate();
+  const west = [[[8.0, 47.0], [8.0005, 47.0], [8.0005, 47.0005], [8.0, 47.0005], [8.0, 47.0]]];
+  const east = [[[8.01, 47.0], [8.0105, 47.0], [8.0105, 47.0005], [8.01, 47.0005], [8.01, 47.0]]];
+  (base.features[0]!.attributes as Record<string, unknown>).polygons = reversed ? [east, west] : [west, east];
+  return base;
+}
+
+describe('multipart footprint grounding contract (#13908)', () => {
+  it('omits extrusion in both polygon orders when any part lacks finite ground elevation', async () => {
+    for (const reversed of [false, true]) {
+      let extrudeCalls = 0;
+      const snap = await prepare(multipartIntermediate(reversed), source, 'EPSG:32632', {
+        mode: 'source-heights',
+        foundationDepthMetres: 3,
+        sampleGroundElevation: (x) => (x < 424_400 ? 410 : null),
+        extrude: (json) => { extrudeCalls++; return stubExtrude(json); },
+      });
+      expect(extrudeCalls).toBe(0);
+      const fp = (snap.layers[0]!.features[0]!.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+      expect(fp.ground_elevation_m).toBeUndefined();
+      expect(fp.unplaced_ground_parts).toBe(1);
+    }
+  });
+
+  it('produces order-independent ground elevation and world Z spans for multi-elevation grounded parts', async () => {
+    const inspectOrder = async (reversed: boolean) => {
+      const snap = await prepare(multipartIntermediate(reversed), source, 'EPSG:32632', {
+        mode: 'source-heights',
+        foundationDepthMetres: 3,
+        sampleGroundElevation: (x) => (x < 424_400 ? 410 : 415),
+        extrude: stubExtrude,
+      });
+      const feat = snap.layers[0]!.features[0]!;
+      const fp = (feat.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+      const worldZs = Array.from(feat.mesh!.positions)
+        .filter((_, idx) => idx % 3 === 2)
+        .map((z) => feat.origin[2] + z)
+        .sort((a, b) => a - b);
+      return { groundElevation: fp.ground_elevation_m, worldZs };
+    };
+    const forward = await inspectOrder(false);
+    const backward = await inspectOrder(true);
+    expect(forward.groundElevation).toBe(410);
+    expect(backward.groundElevation).toBe(410);
+    expect(forward.worldZs).toEqual([407, 407, 412, 412, 422, 427]);
+    expect(backward.worldZs).toEqual([407, 407, 412, 412, 422, 427]);
+  });
+});
+
+it('keeps the other buildings when the massing engine refuses one', async () => {
+  const model = intermediate();
+  const attributes = model.features[0]!.attributes as Record<string, unknown>;
+  attributes.polygons = [[[[8.0, 47.0], [8.0005, 47.0], [8.0005, 47.0005], [8.0, 47.0005], [8.0, 47.0]]]];
+  model.features = ['first', 'refused', 'last'].map(id => ({ ...structuredClone(model.features[0]!), id, parents: [], children: [] }));
+  const refuse = (ids: string[]) => (json: string) => {
+    if (ids.some(id => json.includes(`"id":"${id}"`))) throw new Error('geometry is too far from its origin');
+    return stubExtrude(json);
+  };
+  const snapshot = await prepare(model, source, 'EPSG:32632', { mode: 'source-heights', extrude: refuse(['refused']) });
+  const layer = snapshot.layers[0]!;
+  const preview = layer.features.map(feature => (feature.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes);
+  expect(preview.map(entry => entry.height_provenance)).toEqual(['source-attribute', undefined, 'source-attribute']);
+  expect(preview.map(entry => entry.refused_massing_parts)).toEqual([undefined, 1, undefined]);
+  expect(layer.issues.filter(issue => issue.code === 'footprint-massing-refused').map(issue => issue.message).join()).toContain('too far from its origin');
+  // If none can be built, the engine is at fault and the import says so.
+  await expect(prepare(model, source, 'EPSG:32632', { mode: 'source-heights', extrude: refuse(['first', 'refused', 'last']) })).rejects.toThrow(/too far/);
+});

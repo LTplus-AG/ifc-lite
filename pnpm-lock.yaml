@@ -2965,6 +2965,9 @@ importers:
       '@ifc-lite/geodata-ch':
         specifier: workspace:^
         version: link:../geodata-ch
+      '@ifc-lite/solar':
+        specifier: workspace:^
+        version: link:../solar
       '@ifc-lite/tiles3d':
         specifier: workspace:^
         version: link:../tiles3d

@@ -216,3 +216,8 @@ extracts are issued by each canton; this package only builds their URLs.
 tiny tiled GeoTIFFs with internal overviews built in the test. There is no
 network access. `pnpm smoke:live` (after `pnpm build`) exercises the real
 services. It is opt-in and never runs in CI.
+
+`openCog(http, url, options?)` is the shared GeoTIFF HTTP bridge used by the Swiss
+terrain reader and the bounded elevation adapter in site-context. Its injected
+client owns request policy, cache and budgets; `openCog` supplies the existing
+64 KiB range-block integration without Swiss coordinate assumptions.

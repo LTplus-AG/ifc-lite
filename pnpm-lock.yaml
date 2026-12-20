@@ -41,15 +41,15 @@ overrides:
 packageExtensionsChecksum: sha256-LM9e1121wHlk+b2fEsPdhl89vi3DhRlX5kymYPR0Yyc=
 
 patchedDependencies:
-  '@a2ui/agent@0.2.1':
+  '@a2ui/agent@0.4.0':
     hash: b258121c5345a3a95c54d2caa546ccf839a534e07fa0095d00a6932cda442966
-    path: patches/@a2ui__agent@0.2.1.patch
-  '@a2ui/react@0.16.1':
-    hash: f0d8ea750e5edacf43a5797ba8f48d6a0872c722160d6fd209627a18bd408db1
-    path: patches/@a2ui__react@0.16.1.patch
-  '@a2ui/web_core@0.16.1':
-    hash: 58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1
-    path: patches/@a2ui__web_core@0.16.1.patch
+    path: patches/@a2ui__agent@0.4.0.patch
+  '@a2ui/react@0.17.1':
+    hash: d7cc692ee039af5bac7909b08db83e4864f36f38444c01f4cd17bfd7aad96eea
+    path: patches/@a2ui__react@0.17.1.patch
+  '@a2ui/web_core@0.18.0':
+    hash: 2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27
+    path: patches/@a2ui__web_core@0.18.0.patch
   '@luma.gl/splats@9.4.2':
     hash: 62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2
     path: patches/@luma.gl__splats@9.4.2.patch
@@ -256,11 +256,11 @@ importers:
         specifier: ^0.8.1
         version: 0.8.1
       '@a2ui/react':
-        specifier: 0.16.1
-        version: 0.16.1(patch_hash=f0d8ea750e5edacf43a5797ba8f48d6a0872c722160d6fd209627a18bd408db1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
+        specifier: 0.17.1
+        version: 0.17.1(patch_hash=d7cc692ee039af5bac7909b08db83e4864f36f38444c01f4cd17bfd7aad96eea)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
       '@a2ui/web_core':
-        specifier: 0.16.1
-        version: 0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)
+        specifier: 0.18.0
+        version: 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       '@anthropic-ai/sdk':
         specifier: ^1.8.0
         version: 1.14.0(zod@4.6.7)
@@ -1113,11 +1113,11 @@ importers:
   packages/a2ui:
     dependencies:
       '@a2ui/agent':
-        specifier: 0.2.1
-        version: 0.2.1(patch_hash=b258121c5345a3a95c54d2caa546ccf839a534e07fa0095d00a6932cda442966)
+        specifier: 0.4.0
+        version: 0.4.0(patch_hash=b258121c5345a3a95c54d2caa546ccf839a534e07fa0095d00a6932cda442966)
       '@a2ui/web_core':
-        specifier: 0.16.1
-        version: 0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)
+        specifier: 0.18.0
+        version: 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -2382,8 +2382,8 @@ importers:
         version: 13.6.33
     devDependencies:
       '@a2ui/web_core':
-        specifier: 0.16.1
-        version: 0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)
+        specifier: 0.18.0
+        version: 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       '@mergifyio/vitest':
         specifier: ^2026.11.8
         version: 2026.11.26(vitest@5.1.2(@edge-runtime/vm@3.2.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))
@@ -3269,24 +3269,24 @@ packages:
     resolution: {integrity: sha512-08K9ou5VNbheZFxM5tDWoqjA3ImC50DiuuJ2tj1yEPRfkp8lLLg6XAaJ4On+a0yAXor/8ay5gHnAIshRM44Kpw==}
     engines: {node: '>=12.17'}
 
-  '@a2ui/agent@0.2.1':
-    resolution: {integrity: sha512-iOOTPpNuMAfbXrLYR5pNkMSvYz8EV9m0ccyaJZgmUG1/pvr9HpNsSKCZSssRjsOJGyHVayRUO0FyTJ3pyYoOfA==}
+  '@a2ui/agent@0.4.0':
+    resolution: {integrity: sha512-KZ0uPXnsCUwpZpDDxAQIDZI6KnP2RKNogQjgn+jmYiHP8WN+pxgc8IjgxaoQW68pFtGd0Ft4tDVG3bCYkg0MCQ==}
 
-  '@a2ui/markdown-it@0.2.4':
-    resolution: {integrity: sha512-7gqKNyIxkFfkjtxXuDtJ0Lu07NFtf15x1JdyXC7VE0Q+tpk4LjD2RL+GRM19SyDFPc3dbN7bTQnD+wnsmMY/Sg==}
+  '@a2ui/markdown-it@0.2.6':
+    resolution: {integrity: sha512-kcvzmIcYJPpJ2srNEpvzR7IpNQomY0MbJfgFBCr4q+la+am9dtZ+HaSjqypsASihpzQ9P7TuoNCeOMI2TZY9AA==}
     peerDependencies:
-      '@a2ui/web_core': ^0.16.1
+      '@a2ui/web_core': ^0.18.0
 
-  '@a2ui/react@0.16.1':
-    resolution: {integrity: sha512-5KYlQn+3WAuYtmbXi1Wfv4C//YQqw8EsSs1dV2cVss3Ga9sl239Zj2XZ9gIXgqxsKtjANq5lgXDUPhU3GJRuSw==}
+  '@a2ui/react@0.17.1':
+    resolution: {integrity: sha512-5jCfSbI9sYo9vzNDnV7pP7giC+/jyZTLd4uXo1qttl7i7Vo950s4qrl1nkTybD/dL9JBPfoRlmM3Y08Ng4QWmA==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
       react: ^17.0.0 || ^18.0.0 || ^19.0.0
       react-dom: ^17.0.0 || ^18.0.0 || ^19.0.0
       zod: ^4.6.6
 
-  '@a2ui/web_core@0.16.1':
-    resolution: {integrity: sha512-sdQ8q4RNAaKla18AAXIGdAvfbzpE8+qay2vXMSPmgnBVUMZmi7ZwguzVsoCeRQSzvyAgNMjde/CcclARv7SzQw==}
+  '@a2ui/web_core@0.18.0':
+    resolution: {integrity: sha512-XI8RDE73v3y2PrIlJBbpwWEoi2tlqgrlsJpK0vt/OkK3YTnymerp42N/N47sXLU9S1nDWO/m02UK8npnr91ibQ==}
 
   '@adobe/spz@0.3.1':
     resolution: {integrity: sha512-3HVGFYny7rGrpPFvAApDLM9U0owm0wO1+ipcEC52JIy+Vj0p/Mmuuq95utVmdZ7FLAfWb4mvme+H0JBvpc3HFw==}
@@ -8846,28 +8846,28 @@ snapshots:
       lodash: 4.18.1
       typical: 7.3.0
 
-  '@a2ui/agent@0.2.1(patch_hash=b258121c5345a3a95c54d2caa546ccf839a534e07fa0095d00a6932cda442966)':
+  '@a2ui/agent@0.4.0(patch_hash=b258121c5345a3a95c54d2caa546ccf839a534e07fa0095d00a6932cda442966)':
     dependencies:
-      '@a2ui/web_core': 0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)
+      '@a2ui/web_core': 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       antlr4ng: 3.0.16
 
-  '@a2ui/markdown-it@0.2.4(@a2ui/web_core@0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1))':
+  '@a2ui/markdown-it@0.2.6(@a2ui/web_core@0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27))':
     dependencies:
-      '@a2ui/web_core': 0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)
+      '@a2ui/web_core': 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       dompurify: 3.5.0
       markdown-it: 14.3.3
 
-  '@a2ui/react@0.16.1(patch_hash=f0d8ea750e5edacf43a5797ba8f48d6a0872c722160d6fd209627a18bd408db1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
+  '@a2ui/react@0.17.1(patch_hash=d7cc692ee039af5bac7909b08db83e4864f36f38444c01f4cd17bfd7aad96eea)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
     dependencies:
-      '@a2ui/markdown-it': 0.2.4(@a2ui/web_core@0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1))
-      '@a2ui/web_core': 0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)
+      '@a2ui/markdown-it': 0.2.6(@a2ui/web_core@0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27))
+      '@a2ui/web_core': 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       clsx: 2.1.1
       markdown-it: 14.3.3
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       zod: 4.6.7
 
-  '@a2ui/web_core@0.16.1(patch_hash=58a269f7cd35870b59e649d312f81e86d0df52e91dd91520b61c754bd93ec6c1)':
+  '@a2ui/web_core@0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)':
     dependencies:
       '@lit/context': 1.1.6
       '@preact/signals-core': 1.14.5

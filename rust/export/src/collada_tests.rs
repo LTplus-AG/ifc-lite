@@ -401,3 +401,48 @@ fn centring_bounds_near_f64_max_does_not_overflow() {
     let verts = parse_positions(&xml);
     assert!(!verts.is_empty() && verts.iter().flatten().all(|c| c.is_finite() && c.abs() <= 1.0), "{verts:?}");
 }
+
+fn quads_at_heights(a: f64, b: f64) -> Result<Vec<u8>, ExportError> {
+    let (p, n, i, vc, ic, col, _) = one_quad();
+    try_export_collada_from_meshes(
+        &p.repeat(2), &n.repeat(2), &i.repeat(2), &vc.repeat(2), &ic.repeat(2),
+        &col.repeat(2), &[0., a, 0., 0., b, 0.],
+    )
+}
+
+#[test]
+fn dedup_cannot_hide_an_out_of_range_height_14123() {
+    for sign in [1., -1.] {
+        let (low, high) = (sign * 1e15, sign * 1e39);
+        for (a, b) in [(low, high), (high, low)] {
+            assert!(
+                matches!(quads_at_heights(a, b), Err(ExportError::MalformedMeshInput { .. })),
+                "expected refusal at heights {a} and {b}"
+            );
+        }
+    }
+}
+
+#[test]
+fn distinct_large_heights_keep_both_quads_14123() {
+    for sign in [1., -1.] {
+        let (a, b) = (sign * 1e15, sign * 2e15);
+        let xml = String::from_utf8(quads_at_heights(a, b).unwrap()).unwrap();
+        let vertices = parse_positions(&xml);
+        for z in [a, b] {
+            assert_eq!(vertices.iter().filter(|p| p[2] == z as f32).count(), 4);
+        }
+    }
+}
+
+#[test]
+fn large_horizontal_origin_preserves_the_centred_quad_14123() {
+    let (p, n, i, vc, ic, col, _) = one_quad();
+    for x in [1e15, -1e15] {
+        let dae = try_export_collada_from_meshes(&p, &n, &i, &vc, &ic, &col, &[x, 0., 0.]).unwrap();
+        let vertices = parse_positions(&String::from_utf8(dae).unwrap());
+        for edge in [-0.5, 0.5] {
+            assert_eq!(vertices.iter().filter(|v| v[0] == edge).count(), 2);
+        }
+    }
+}

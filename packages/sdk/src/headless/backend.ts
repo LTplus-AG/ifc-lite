@@ -353,6 +353,7 @@ export class HeadlessBackend implements BimBackend {
         const opts = (options ?? {}) as Record<string, unknown>;
         const target = validateStepTargetSchema(opts.schema);
         const schema = (target?.normalized ?? store.schemaVersion ?? 'IFC4') as StepExportOptions['schema'];
+        const includeMutations = opts.includeMutations !== false;
         const exportOpts: Partial<StepExportOptions> = { schema, ...(this.options.guidRandom ? { guidRandom: this.options.guidRandom } : {}) };
         // `undefined` is the only "no isolation filter": an empty list is a filter
         // that matched nothing, refused in `ExportNamespace.ifc` (#4738).
@@ -362,6 +363,7 @@ export class HeadlessBackend implements BimBackend {
           exportOpts.isolatedEntityIds = isolatedIds;
           exportOpts.hiddenEntityIds = new Set<number>();
         }
+        if (!includeMutations) return exportToStep(store, { ...exportOpts, applyMutations: false });
         const georefMutations = this.georefSession.exportMutations();
         if (this.mutationView || georefMutations) {
           const exporter = new StepExporter(store, this.mutationView ?? undefined);

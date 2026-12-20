@@ -9,8 +9,10 @@ import { openModel } from '../headless.js';
 
 const sampleIfc4 = new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url);
 const sampleIfc2x3 = new URL('../../../georef-check/fixtures/clean-ifc2x3-epset.ifc', import.meta.url);
+const stepText = (step: string | Uint8Array): string =>
+  typeof step === 'string' ? step : new TextDecoder().decode(step);
 const schemaLine = (step: string | Uint8Array): string =>
-  (typeof step === 'string' ? step : new TextDecoder().decode(step)).split('\n').find((l) => l.startsWith('FILE_SCHEMA(')) ?? '';
+  stepText(step).split('\n').find((l) => l.startsWith('FILE_SCHEMA(')) ?? '';
 
 describe('SDK bim.export.ifc runtime schema validation', () => {
   it('refuses invalid or blank explicit schemas before calling backend export or download', () => {
@@ -39,6 +41,8 @@ describe('SDK bim.export.ifc runtime schema validation', () => {
     try {
       const wallRefs = m4.bim.query().byType('IfcWall').toArray().map((e) => e.ref);
       for (const bad of ['BOGUS_SCHEMA', '', '   ', 'IFCX']) {
+        expect(() => m4.bim.export.ifc(wallRefs, { schema: bad as never, includeMutations: false }))
+          .toThrow(/unsupported target schema/);
         expect(() => m4.bim.export.ifc(undefined, { schema: bad as never })).toThrow(/unsupported target schema/);
         expect(() => m4.bim.export.ifc(wallRefs, { schema: bad as never })).toThrow(/unsupported target schema/);
         expect(() => m2x3.bim.export.ifc(undefined, { schema: bad as never })).toThrow(/unsupported target schema/);
@@ -49,6 +53,14 @@ describe('SDK bim.export.ifc runtime schema validation', () => {
       expect(schemaLine(m4.bim.export.ifc(wallRefs, { schema: 'IFC4X3_ADD2' as never }))).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
       expect(schemaLine(m4.bim.export.ifc(undefined, { schema: 'IFC2X3' }))).toBe("FILE_SCHEMA(('IFC2X3'));");
       expect(schemaLine(m4.bim.export.ifc(undefined, { schema: 'IFC5' as never }))).toBe("FILE_SCHEMA(('IFC5'));");
+
+      const [firstWall] = wallRefs;
+      expect(firstWall).toBeDefined();
+      m4.bim.mutate.setProperty(firstWall, 'Pset_ExportTest', 'Marker', 'PendingEdit14354');
+      const clean = m4.bim.export.ifc(wallRefs, { schema: 'IFC2X3', includeMutations: false });
+      expect(schemaLine(clean)).toBe("FILE_SCHEMA(('IFC2X3'));");
+      expect(stepText(clean)).not.toContain('PendingEdit14354');
+      expect(stepText(m4.bim.export.ifc())).toContain('PendingEdit14354');
     } finally {
       m4.close(); m2x3.close(); mDraft.close();
     }

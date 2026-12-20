@@ -24,7 +24,8 @@ use ifc_lite_diff::input::{
     DataFingerprintInput, PropertyEntryInput, PropertySetInput, PropertyValue, QuantitySetInput,
     TypeAssignmentInput,
 };
-use ifc_lite_diff::{build_component_fingerprints, build_data_fingerprint, stable_hash};
+use ifc_lite_diff::sidecar_document::parse_ordered_json;
+use ifc_lite_diff::{build_component_fingerprint_entries, build_component_fingerprints, build_data_fingerprint, stable_hash, DocumentValue};
 use serde_json::Value;
 
 const VECTORS: &str = include_str!("fingerprint_vectors.json");
@@ -196,7 +197,12 @@ fn fingerprints_match_the_typescript_engine() {
         .expect("fingerprint vectors missing");
     assert!(!cases.is_empty(), "fixture carries no fingerprint cases");
 
-    for case in cases {
+    // `serde_json::Value` sorts object keys; the ordered parse keeps the JS Map
+    // insertion order the generator wrote, which the wasm facade returns.
+    let ordered = parse_ordered_json(VECTORS).expect("fingerprint_vectors.json is not valid JSON");
+    let ordered_cases = ordered["fingerprints"].as_array().expect("fingerprint vectors missing");
+    assert_eq!(ordered_cases.len(), cases.len());
+    for (case, ordered_case) in cases.iter().zip(ordered_cases) {
         let id = case["id"].as_str().unwrap_or("<unnamed>");
         let input = parse_input(&case["input"]);
 
@@ -207,23 +213,13 @@ fn fingerprints_match_the_typescript_engine() {
             "dataHash disagreed for case {id:?}",
         );
 
-        let expected_components: BTreeMap<JsString, String> = case["components"]
-            .as_object()
-            .expect("components is not an object")
-            .iter()
-            .map(|(key, value)| {
-                (
-                    key.as_str().into(),
-                    value
-                        .as_str()
-                        .expect("component hash is not a string")
-                        .to_owned(),
-                )
-            })
+        let DocumentValue::Object(fields) = &ordered_case["components"] else { panic!("components is not an object") };
+        let expected_components: Vec<(JsString, String)> = fields.iter()
+            .map(|(key, value)| (key.clone(), value.as_str().expect("component hash is not a string").to_owned()))
             .collect();
 
         assert_eq!(
-            build_component_fingerprints(&input),
+            build_component_fingerprint_entries(&input),
             expected_components,
             "component fingerprints disagreed for case {id:?}",
         );
@@ -231,7 +227,23 @@ fn fingerprints_match_the_typescript_engine() {
         let (data, components) = ifc_lite_diff::fingerprint::build_fingerprint_pair_checked(
             &input, |_| Ok::<(), ()>(())).unwrap();
         assert_eq!(data, expected_data, "paired data {id}");
-        assert_eq!(components.into_iter().collect::<BTreeMap<_, _>>(), expected_components, "paired components {id}");
+        assert_eq!(components, expected_components, "paired components {id}");
+    }
+}
+
+/// Same-named quantity sets tie on name and break on content, in either input
+/// order; components follow the sorted sets, not key order. Digests are the TS
+/// oracle's (`packages/diff/test/oracle/fingerprint.ts`) for these inputs.
+#[test]
+fn same_named_quantity_sets_tiebreak_on_content_like_typescript() {
+    let set = |name: &str, area: Option<f64>| QuantitySetInput { name: name.into(),
+        quantities: area.map(|n| PropertyEntryInput { name: "Area".into(), value: PropertyValue::Number(n) }).into_iter().collect::<Vec<_>>().into() };
+    let expected: Vec<(JsString, String)> = [("attr:core", "331c518e34e9481b"), ("qset:B", "09612b07b5ecb5a5"),
+        ("qset:Q", "4312622d690e6db3"), ("qset#2:Q", "29bfeb2d5ae6e77e")].map(|(k, v)| (k.into(), v.into())).into();
+    for sets in [vec![set("Q", Some(2.0)), set("Q", Some(1.0)), set("B", None)], vec![set("B", None), set("Q", Some(1.0)), set("Q", Some(2.0))]] {
+        let input = DataFingerprintInput { ifc_type: "IfcSlab".into(), quantity_sets: sets.into(), ..Default::default() };
+        assert_eq!(build_data_fingerprint(&input), "40127c7b381d864a");
+        assert_eq!(build_component_fingerprint_entries(&input), expected);
     }
 }
 

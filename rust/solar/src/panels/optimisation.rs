@@ -6,6 +6,8 @@ use super::{analysed, fixed_placements, Faces, ModulePlacement, PanelSpec, Posit
 use super::search::{improve_small_layout, select};
 
 pub(super) const MAX_CANDIDATES: f64 = 100_000.0;
+// Admit offsets that miss the margin or far edge only by rounding.
+const RANGE_SLACK: f64 = 1e-9;
 
 use super::contact::{axis_grid, AxisGrid};
 use std::collections::HashSet;
@@ -29,11 +31,12 @@ fn offsets(
     work.spend(pinned.len())?;
     work.spend(surface.triangles.len() / 2)?;
     work.spend(surface.values.ac.as_ref().map_or(0, Vec::len))?;
+    let in_range = |x: f64| x >= spec.margin - RANGE_SLACK && x <= end + RANGE_SLACK;
     let mut seen = HashSet::new();
     let mut values = Vec::new();
     let mut add = |x: f64| -> Result<(), String> {
         work.spend(1)?;
-        if x >= spec.margin - 1e-9 && x <= end + 1e-9 && seen.insert(x.to_bits()) {
+        if in_range(x) && seen.insert(x.to_bits()) {
             values.push(x);
             if values.len() > MAX_CANDIDATES as usize {
                 return Err("Solar panel layout exceeds its candidate budget".into());
@@ -56,7 +59,7 @@ fn offsets(
         }
         for i in 0..count as usize {
             let x = start + sign * i as f64 * grid.stride;
-            if x < spec.margin - 1e-9 || x > end + 1e-9 {
+            if !in_range(x) {
                 break;
             }
             add(x)?;
@@ -160,8 +163,9 @@ fn collect_candidates(
                 return Err("Solar panel layout exceeds its candidate budget".into());
             }
             let mut try_position = |x, y, work: &mut WorkBudget| -> Result<bool, String> {
-                let position = Position {
-                    key: surface.key.clone(),
+                // Most attempts miss the footprint; name the roof only on acceptance.
+                let mut position = Position {
+                    key: String::new(),
                     x,
                     y,
                     width,
@@ -170,6 +174,7 @@ fn collect_candidates(
                 let bounds = position.bounds();
                 if face.footprint.contains(bounds, spec.margin, work)? {
                     if let Some(energy) = face.energy(bounds, spec, work)? {
+                        position.key.clone_from(&surface.key);
                         candidates.push(ModulePlacement { position, energy });
                         return Ok(energy >= peak);
                     }
@@ -250,17 +255,18 @@ pub(super) fn optimise(
     // Keep each roof together, starting with the best available yield.
     let mut peaks = std::collections::HashMap::new();
     for panel in &candidates {
-        peaks
-            .entry(panel.position.key.clone())
-            .or_insert(panel.energy);
+        peaks.entry(panel.position.key.as_str()).or_insert(panel.energy);
     }
-    candidates.sort_by(|a, b| {
-        peaks[&b.position.key]
-            .total_cmp(&peaks[&a.position.key])
+    let peak: Vec<f64> = candidates.iter().map(|p| peaks[p.position.key.as_str()]).collect();
+    let mut ranked: Vec<_> = peak.into_iter().zip(candidates.drain(..)).collect();
+    ranked.sort_by(|(peak_a, a), (peak_b, b)| {
+        peak_b
+            .total_cmp(peak_a)
             .then(a.position.key.cmp(&b.position.key))
             .then(a.position.y.total_cmp(&b.position.y))
             .then(a.position.x.total_cmp(&b.position.x))
     });
+    candidates.extend(ranked.into_iter().map(|(_, panel)| panel));
     let packed = select(&fixed, &candidates, orientations, spec, work)?;
     if packed.len() > best.len() || (packed.len() == best.len() && energy(&packed) > energy(&best))
     {

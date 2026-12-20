@@ -9,6 +9,25 @@ use super::{
 };
 
 impl LandXmlAlignment {
+    /// Geometric primitive and station-equation boundaries in declared linear
+    /// units. Uses the canonical length validator and refuses discontinuities;
+    /// consumers must convert units before buffering or partitioning a route.
+    pub fn geometric_boundaries(&self) -> Result<Vec<f64>> {
+        validate_numeric_alignment(self)?;
+        let mut boundaries = vec![0.0];
+        let mut distance = 0.0;
+        for segment in &self.segments {
+            distance += super::geometry::segment_length(segment)?;
+            boundaries.push(distance.min(self.length));
+        }
+        // Subtracting a large station can round an end equation past either end.
+        boundaries.extend(self.station_equations.iter().map(|e| (e.sta_internal - self.sta_start).clamp(0.0, self.length)));
+        boundaries.push(self.length);
+        boundaries.sort_by(f64::total_cmp);
+        boundaries.dedup();
+        Ok(boundaries)
+    }
+
     /// Maps physical distance to displayed station without conflating the two.
     pub fn station_at_distance(&self, distance: f64) -> Result<LandXmlStationMapping> {
         validate_numeric_alignment(self)?;

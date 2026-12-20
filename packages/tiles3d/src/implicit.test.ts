@@ -470,5 +470,37 @@ describe('3D Tiles 1.1 implicit tiling', () => {
     expect(wideTrav.truncation()?.reason).toBe('nodes');
     const totalSelectedBytes = [...wRound1, ...wRound2].reduce((n, s) => n + new TextEncoder().encode(s.url).byteLength, 0);
     expect(totalSelectedBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+
+    // Simultaneous node + request exhaustion in readTilesetRegion stays within the shared 4,096 pending-URL cap.
+    const { readTilesetRegion } = await import('./read.js');
+    const simTemplates = Array.from({ length: 1_024 }, (_, i) => ({ uri: `c${i}/{level}/{x}/{y}.glb` }));
+    const simAvail = Array.from({ length: 1_024 }, () => ({ constant: 1 }));
+    const simTs = JSON.stringify({
+      asset: { version: '1.1' },
+      geometricError: 100,
+      root: {
+        boundingVolume: { region: ROOT_REGION },
+        geometricError: 100,
+        refine: 'ADD',
+        contents: simTemplates,
+        implicitTiling: { subdivisionScheme: 'QUADTREE', subtreeLevels: 2, availableLevels: 2, subtrees: { uri: 's/{level}/{x}/{y}.json' } },
+      },
+    });
+    const simSub = JSON.stringify({
+      tileAvailability: { constant: 1 },
+      contentAvailability: simAvail,
+      childSubtreeAvailability: { constant: 0 },
+    });
+    const simResult = await readTilesetRegion({
+      url: `${BASE}sim.json`,
+      region: { west: 8.1, south: 47.1, east: 8.9, north: 47.9 },
+      fetch: mapFetch({ [`${BASE}sim.json`]: simTs, [`${BASE}s/0/0/0.json`]: simSub }),
+      maxNodes: 1,
+      maxRequests: 2,
+      maxGeometricError: 0,
+    });
+    expect(simResult.truncated).toBe(true);
+    expect(simResult.complete).toBe(false);
+    expect(simResult.truncation?.pendingUrls.length).toBeLessThanOrEqual(4_096);
   });
 });

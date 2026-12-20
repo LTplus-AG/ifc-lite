@@ -70,8 +70,8 @@ This package does not do DNS pinning.
 
 ## What it reads
 
-- **Traversal.** 3D Tiles 1.0 and 1.1 tileset JSON. External tilesets are followed and cycles are reported. A child is recognised as an external tileset by its content (tileset JSON), whatever its URL ends in. Relative and same-origin child URIs inherit the parent's query parameters as CesiumJS does, the child's own parameters winning on conflict; parameters are never carried to another origin. Bounding volumes `region`, `box` and `sphere` are culled against the region, with tile `transform`s composed parent times child. Regions ignore transforms, as the specification says. `ADD` refinement collects every intersecting content down to `maxGeometricError` (default 0, the leaves). `REPLACE` selects the level that meets it. Implicit tiling and unknown bounding-volume extensions are reported as unsupported.
-- **Content.** b3dm (including legacy headers), with the feature table (`BATCH_LENGTH`, `RTC_CENTER`), the batch table (JSON plus binary body) and the embedded glTF 2.0. glb and glTF JSON content (3D Tiles 1.1) is read too. Geometry may use `KHR_draco_mesh_compression` or `KHR_mesh_quantization`. Node transforms, the glTF y-up to z-up rotation, `RTC_CENTER` and `CESIUM_RTC` are all applied. Features are split by `_BATCHID`, or by `EXT_mesh_features` attribute feature ids. `EXT_structural_metadata` properties are not read, and a warning says so. i3dm, pnts, cmpt and implicit subtrees are reported as unsupported.
+- **Traversal.** 3D Tiles 1.0 and 1.1 tileset JSON. External tilesets are followed and cycles are reported. A child is recognised as an external tileset by its content (tileset JSON), whatever its URL ends in. Relative and same-origin child URIs inherit the parent's query parameters as CesiumJS does, the child's own parameters winning on conflict; parameters are never carried to another origin. Bounding volumes `region`, `box` and `sphere` are culled against the region, with tile `transform`s composed parent times child. Regions ignore transforms, as the specification says. `ADD` refinement collects every intersecting content down to `maxGeometricError` (default 0, the leaves). `REPLACE` selects the level that meets it. 3D Tiles 1.1 implicit tiling (`QUADTREE` and `OCTREE`, binary `.subtree` and JSON subtrees with external buffers, including antimeridian-crossing regions) is traversed under shared node, depth, selection (`4,096`), pending-URL (`4,096`), UTF-8 URI-byte (`2 MiB`), expansion-attempt (`8,192`) and diagnostic (`256`) limits; malformed availability or template cardinality fails closed as `invalid-content`. Unknown bounding-volume extensions are reported as unsupported.
+- **Content.** b3dm (including legacy headers), with the feature table (`BATCH_LENGTH`, `RTC_CENTER`), the batch table (JSON plus binary body) and the embedded glTF 2.0. glb and glTF JSON content (3D Tiles 1.1) is read too. Geometry may use `KHR_draco_mesh_compression` or `KHR_mesh_quantization`. Node transforms, the glTF y-up to z-up rotation, `RTC_CENTER` and `CESIUM_RTC` are all applied. Features are split by `_BATCHID`, or by `EXT_mesh_features` attribute feature ids. `EXT_structural_metadata` property tables are decoded via the shared Rust WASM runtime (see below). i3dm, pnts and cmpt are reported as unsupported.
 - **Output.** One `FeatureMesh` per feature. It holds float64 `positions` in the tileset root frame, `indices` and unit `normals`. `groups` holds one triangle range per glTF primitive, with its material index, name and base colour. `attributes` holds the batch table row, and `tile` its provenance: URL, tileset chain and versions.
 
 No height datum is interpreted. Positions are what the tileset encodes, so a
@@ -184,8 +184,11 @@ views/JSON contract. TypeScript transports bytes and joins rows; it does not
 implement a second property-table decoder. Bounds are aggregate: 64 tables,
 100,000 rows, 64 properties/class, 1,000,000 decoded values/cells, 32 MiB packed
 metadata buffers and 4 MiB metadata JSON. Source counts and offsets are checked
-before allocation. This slice adds no implicit quadtree/octree expansion;
-implicit-tiling sources still require a later bounded traversal implementation.
+before allocation. Implicit `QUADTREE`/`OCTREE` traversal is bounded across all
+implicit roots and external-tileset rounds by shared `maxNodes`, `maxDepth`,
+`4,096` selected contents, `4,096` pending URLs, `2 MiB` UTF-8 URI bytes,
+`8,192` expansion attempts and `256` implicit diagnostics; `sphere` implicit
+bounding volumes and malformed subtrees fail closed with `invalid-content`.
 
 `resolveContextCoverage(requestJson, wasmOptions?)` transports a bounded received-terrain
 coverage request to the shared Rust context WASM. It accepts WGS84 AOI bounds,

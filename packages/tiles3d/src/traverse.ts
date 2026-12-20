@@ -370,6 +370,11 @@ export class Traverser {
     return url;
   }
 
+  /** Record an unfetched or undecoded selected URL as pending under the shared pending-count cap. */
+  addPendingContent(url: string): void {
+    if (this.pending.size < this.implicitBudget.maxPending) this.pending.add(url);
+  }
+
   truncation(): Truncation | undefined {
     return this.truncationReason ? { reason: this.truncationReason, pendingUrls: [...this.pending] } : undefined;
   }

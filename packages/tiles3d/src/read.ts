@@ -148,7 +148,7 @@ export async function readTilesetRegionUsing(options: ReadTilesetRegionOptions, 
     contentsSelected++;
     if (budget.exhausted()) {
       budgetReason ??= 'decoded';
-      pending.add(sel.url);
+      traverser.addPendingContent(sel.url);
       return;
     }
     // After the budget runs out each get() still serves cache hits and throws for the rest.
@@ -159,7 +159,7 @@ export async function readTilesetRegionUsing(options: ReadTilesetRegionOptions, 
       } catch (err) {
         if (err instanceof BudgetExhaustedError) {
           budgetReason ??= err.reason;
-          pending.add(sel.url);
+          traverser.addPendingContent(sel.url);
         } else {
           fetcher.throwIfAborted();
           issues.push({ url: sel.url, severity: 'error', message: err instanceof Error ? err.message : String(err), code: err instanceof UrlPolicyError ? 'url-policy' : undefined });
@@ -194,7 +194,7 @@ export async function readTilesetRegionUsing(options: ReadTilesetRegionOptions, 
       if (err instanceof DecodeLimitError) {
         // A decode limit stops this content like a byte budget stops a request: truncation, URL pending.
         budgetReason ??= 'decoded';
-        pending.add(sel.url);
+        traverser.addPendingContent(sel.url);
         if (err.scope === 'content') issues.push({ url: sel.url, severity: 'error', message: `decode: ${msg}`, code: 'limit' });
       } else {
         const code = err instanceof ContentRejectedError ? err.code : err instanceof SyntaxError ? 'invalid-content' : undefined;

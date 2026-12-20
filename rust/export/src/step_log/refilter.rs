@@ -5,7 +5,9 @@
 //! list slot, or is withheld when the reference sits where no omitted spelling
 //! exists. This is the reference cleanup behind `DELETE_ENTITY`.
 
+use ifc_lite_core::parser::{parse_ref, skip_step_comment, skip_step_trivia};
 use ifc_lite_core::slot;
+use ifc_lite_core::step_encoding::step_string_literal_end;
 
 use crate::generated::step_log_tables::{NONREL_AGGREGATE_SLOTS, STYLE_SLOT_BOUNDS};
 
@@ -33,30 +35,22 @@ pub(crate) enum Filtered {
     Withhold(String),
 }
 
-/// Whitespace and `/* … */` comments off both ends.
-fn strip_trivia(mut s: &str) -> &str {
-    loop {
-        let t = s.trim();
-        if let Some(rest) = t.strip_prefix("/*") {
-            match rest.find("*/") {
-                Some(end) => s = &rest[end + 2..],
-                None => return t,
-            }
-        } else if let Some(rest) = t.strip_suffix("*/") {
-            match rest.rfind("/*") {
-                Some(start) => s = &rest[..start],
-                None => return t,
-            }
-        } else {
-            return t;
-        }
-    }
-}
-
-/// `BARE_REF_RE`: a list item that is exactly `#N`, trivia aside.
+/// `BARE_REF_RE`: a list item that is exactly `#N`, STEP trivia aside.
 fn bare_ref(item: &str) -> Option<u32> {
-    // Core's one reference rule: `#` and digits, nothing else.
-    ifc_lite_core::parser::parse_ref(strip_trivia(item).as_bytes())
+    // Core's one reference and trivia rules: `#` and digits, STEP trivia only.
+    let b = item.as_bytes();
+    let start = skip_step_trivia(b, 0)?;
+    if b.get(start) != Some(&b'#') {
+        return None;
+    }
+    let mut end = start + 1;
+    while b.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    if skip_step_trivia(b, end)? != b.len() {
+        return None;
+    }
+    parse_ref(&b[start..end])
 }
 
 /// `splitTopLevelListItems`.
@@ -69,15 +63,13 @@ fn list_items(text: &str) -> Vec<String> {
         match bytes[i] {
             // A comment moves on whole, its commas and parentheses with it.
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = (i + 2..bytes.len().saturating_sub(1))
-                    .find(|&k| bytes[k] == b'*' && bytes[k + 1] == b'/')
-                    .map_or(bytes.len(), |k| k + 2);
+                i = skip_step_comment(bytes, i).unwrap_or(bytes.len());
                 continue;
             }
             // A literal moves on whole; where it ends is the shared rule, so a
             // `\S\'` operand stays inside it (#7589). Unterminated: the rest.
             b'\'' => {
-                i = ifc_lite_core::step_encoding::step_string_literal_end(bytes, i).unwrap_or(bytes.len());
+                i = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
                 continue;
             }
             b'(' => depth += 1,
@@ -96,15 +88,57 @@ fn list_items(text: &str) -> Vec<String> {
     parts
 }
 
+/// `unwrapStepListSlot`: unwrap a single top-level STEP list slot `( ... )`,
+/// preserving surrounding STEP trivia (whitespace and `/* ... */` comments).
+/// Returns `(leading, body, trailing)` or `None` for non-lists and malformed slots.
+fn unwrap_list_slot(raw: &str) -> Option<(&str, &str, &str)> {
+    let b = raw.as_bytes();
+    let start = skip_step_trivia(b, 0)?;
+    if b.get(start) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = skip_step_comment(b, i)?;
+                continue;
+            }
+            b'\'' => {
+                i = step_string_literal_end(b, i)?;
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (skip_step_trivia(b, i + 1) == Some(b.len()))
+                        .then_some((&raw[..start], &raw[start + 1..i], &raw[i + 1..]));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `splitStepListBody`: split an unwrapped STEP list body, treating
+/// trivia-only bodies (`()`, `(/* empty */)`) as empty.
+fn split_list_body(body: &str) -> Vec<String> {
+    if skip_step_trivia(body.as_bytes(), 0) == Some(body.len()) {
+        Vec::new()
+    } else {
+        list_items(body)
+    }
+}
+
 /// A slot split into its leading whitespace, value, and trailing whitespace.
 fn framed(raw: &str) -> (&str, &str, &str) {
     let attr = raw.trim();
     let start = raw.find(attr).unwrap_or(0);
     (&raw[..start], attr, &raw[start + attr.len()..])
-}
-
-fn is_list(attr: &str) -> bool {
-    attr.len() >= 2 && attr.starts_with('(') && attr.ends_with(')')
 }
 
 fn rebuild(text: &str, args: &[String]) -> String {
@@ -132,10 +166,8 @@ fn relationship(text: &str, excluded: &dyn Fn(u32) -> bool, schema: Option<&str>
     let mut changed = false;
     let mut next = Vec::with_capacity(args.len());
     for (index, raw) in args.iter().enumerate() {
-        let (lead, attr, trail) = framed(raw);
-        if is_list(attr) {
-            let inner = &attr[1..attr.len() - 1];
-            let items = if inner.trim().is_empty() { Vec::new() } else { list_items(inner) };
+        if let Some((lead, body, trail)) = unwrap_list_slot(raw) {
+            let items = split_list_body(body);
             let survivors: Vec<&String> = items.iter().filter(|i| !bare_ref(i).is_some_and(excluded)).collect();
             if survivors.len() != items.len() {
                 if survivors.is_empty() {
@@ -159,6 +191,7 @@ fn relationship(text: &str, excluded: &dyn Fn(u32) -> bool, schema: Option<&str>
             next.push(raw.clone());
             continue;
         }
+        let (lead, attr, trail) = framed(raw);
         if bare_ref(attr).is_some_and(excluded) {
             if record_type == "IFCRELCONNECTSSTRUCTURALMEMBER" && args.len() == 10 && index == 9 {
                 changed = true;
@@ -178,13 +211,11 @@ fn narrow(text: &str, excluded: &dyn Fn(u32) -> bool, upper: &str, schema: &str)
     let mut changed = false;
     let mut next = Vec::with_capacity(args.len());
     for (index, raw) in args.iter().enumerate() {
-        let (lead, attr, trail) = framed(raw);
-        if !is_list(attr) {
+        let Some((lead, body, trail)) = unwrap_list_slot(raw) else {
             next.push(raw.clone());
             continue;
-        }
-        let inner = if attr.trim() == "()" { "" } else { &attr[1..attr.len() - 1] };
-        let items = if inner.trim().is_empty() { Vec::new() } else { list_items(inner) };
+        };
+        let items = split_list_body(body);
         let survivors: Vec<&String> = items.iter().filter(|i| !bare_ref(i).is_some_and(excluded)).collect();
         if survivors.len() == items.len() {
             next.push(raw.clone());
@@ -222,12 +253,8 @@ fn narrow_type_owned_pset_slot(text: &str, excluded: &dyn Fn(u32) -> bool) -> Fi
     let slot_idx = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
     let Some((_, mut args)) = read_slots(text) else { return Filtered::Keep };
     let Some(raw) = args.get(slot_idx) else { return Filtered::Keep };
-    let (lead, attr, trail) = framed(raw);
-    if !is_list(attr) {
-        return Filtered::Keep;
-    }
-    let inner = &attr[1..attr.len() - 1];
-    let items = if inner.trim().is_empty() { Vec::new() } else { list_items(inner) };
+    let Some((lead, body, trail)) = unwrap_list_slot(raw) else { return Filtered::Keep };
+    let items = split_list_body(body);
     let survivors: Vec<&String> = items.iter().filter(|i| !bare_ref(i).is_some_and(excluded)).collect();
     if survivors.len() == items.len() {
         return Filtered::Keep;

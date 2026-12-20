@@ -53,3 +53,77 @@ fn type_object_narrows_has_property_sets_without_touching_representation_maps() 
         _ => panic!("expected IFCDOORSTYLE HasPropertySets rewrite"),
     }
 }
+
+#[test]
+fn type_object_narrowing_handles_surrounding_and_internal_step_comments() {
+    let leading = "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,/*c*/(#7,#11),(#15),$,$,.STANDARD.);";
+    match filter_source_line(leading, 5, "IFCWALLTYPE", "IFC4", &|id| id == 7, true) {
+        Filtered::Rewrite(out) => {
+            assert_eq!(out, "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,/*c*/(#11),(#15),$,$,.STANDARD.);");
+        }
+        _ => panic!("expected commented HasPropertySets narrowing"),
+    }
+    match filter_source_line(leading, 5, "IFCWALLTYPE", "IFC4", &|id| id == 7 || id == 11, true) {
+        Filtered::Rewrite(out) => {
+            assert_eq!(out, "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,/*c*/$,(#15),$,$,.STANDARD.);");
+        }
+        _ => panic!("expected commented empty HasPropertySets collapse to $"),
+    }
+    assert!(matches!(
+        filter_source_line(leading, 5, "IFCWALLTYPE", "IFC4", &|id| id == 99, true),
+        Filtered::Keep
+    ));
+
+    // Surrounding and internal comments containing parens, commas, and `/*` stay trivia and preserve surviving bytes.
+    let rich = "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$, /* lead ( */ ( /* a,b */ #7 /* /* c) */ , /* keep */ #11 ) /* trail ) */ ,(#15),$,$,.STANDARD.);";
+    match filter_source_line(rich, 5, "IFCWALLTYPE", "IFC4", &|id| id == 7 || id == 15, true) {
+        Filtered::Rewrite(out) => {
+            assert_eq!(
+                out,
+                "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$, /* lead ( */ (/* keep */ #11) /* trail ) */ ,(#15),$,$,.STANDARD.);"
+            );
+        }
+        _ => panic!("expected rich commented HasPropertySets narrowing"),
+    }
+    match filter_source_line(rich, 5, "IFCWALLTYPE", "IFC4", &|id| id == 7 || id == 11, true) {
+        Filtered::Rewrite(out) => {
+            assert_eq!(
+                out,
+                "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$, /* lead ( */ $ /* trail ) */ ,(#15),$,$,.STANDARD.);"
+            );
+        }
+        _ => panic!("expected rich commented HasPropertySets collapse to $"),
+    }
+    assert!(matches!(
+        filter_source_line(rich, 5, "IFCWALLTYPE", "IFC4", &|id| id == 99, true),
+        Filtered::Keep
+    ));
+
+    // Commented empty lists and commented non-list slots are preserved untouched.
+    for untouched in [
+        "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,/*c*/(/* empty */),(#15),$,$,.STANDARD.);",
+        "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,/*c*/#7,(#15),$,$,.STANDARD.);",
+        "#5=IFCWALLTYPE('0WallType0000000000005',$,'W',$,$,/*c*/$,(#15),$,$,.STANDARD.);",
+    ] {
+        assert!(matches!(
+            filter_source_line(untouched, 5, "IFCWALLTYPE", "IFC4", &|id| id == 7, true),
+            Filtered::Keep
+        ));
+    }
+
+    // Malformed or multi-list slots are refused by unwrap_list_slot.
+    assert_eq!(unwrap_list_slot("(#7)(#11)"), None);
+    assert_eq!(unwrap_list_slot("/*c*/(#7)/*d*/(#11)"), None);
+    assert_eq!(unwrap_list_slot("/* unclosed (#7)"), None);
+    assert_eq!(unwrap_list_slot("(#7 /* unclosed)"), None);
+    assert_eq!(unwrap_list_slot("(#7) /* unclosed"), None);
+
+    // Relationship list slots share the same trivia-preserving unwrapper.
+    let rel = "#20=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000020',$,$,$,/*c*/(#7,#11)/*d*/,#99);";
+    match filter_source_line(rel, 20, "IFCRELDEFINESBYPROPERTIES", "IFC4", &|id| id == 7, true) {
+        Filtered::Rewrite(out) => {
+            assert_eq!(out, "#20=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000020',$,$,$,/*c*/(#11)/*d*/,#99);");
+        }
+        _ => panic!("expected commented relationship list narrowing"),
+    }
+}

@@ -222,3 +222,18 @@ fn measured_beam_near_apparent_sunrise_13849() {
         input["weather"]["longitude"] = Value::Null;
     }
 }
+
+#[test]
+fn rejects_more_civil_days_than_two_years_14048_s5c5() {
+    // Every span may expand to 2,880 samples, so the span count is capped
+    // well above the one calendar year the viewer sends.
+    let request = |count: usize| {
+        json!({
+            "site": site(), "year": 2024, "month": 0, "minutes": 60,
+            "days": vec![[0, 0]; count]
+        })
+    };
+    assert!(schedule(&request(732)).is_ok());
+    let error = schedule(&request(733)).unwrap_err();
+    assert!(error.contains("civil days"), "{error}");
+}

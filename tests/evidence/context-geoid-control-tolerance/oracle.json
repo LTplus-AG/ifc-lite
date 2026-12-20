@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Control point certification enforces horizontal and vertical residual tolerances.",
+  "key": "rust/context/src/geoid.rs",
+  "mutation": "tests/evidence/context-geoid-control-tolerance/behaviour.oracle.patch",
+  "test": "rust/context/src/geoid_tests.rs"
+}

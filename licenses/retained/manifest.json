@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "604ecccf0c1e7da58598cdb0d4c6836f311aecb1207e7b3176bd37d156533d5c",
+  "manifestSha256": "22398b8c298dc8a0c3f1734ef400f6e0c4303bc43f26f2a125e998470bb871e3",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -303,6 +303,12 @@
           "version": "1.15.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
           "checksum": "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
+        },
+        {
+          "name": "encoding_rs",
+          "version": "0.8.35",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
         },
         {
           "name": "equivalent",
@@ -4045,6 +4051,12 @@
           "checksum": "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
         },
         {
+          "name": "encoding_rs",
+          "version": "0.8.35",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+        },
+        {
           "name": "equivalent",
           "version": "1.0.2",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6299,6 +6311,35 @@
           "origin": "LICENSE-MIT",
           "file": "texts/7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545.txt",
           "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+        }
+      ]
+    },
+    {
+      "name": "encoding_rs",
+      "version": "0.8.35",
+      "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scope": "default pkg + pkg-retained; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)",
+      "notices": [
+        {
+          "origin": "COPYRIGHT",
+          "file": "texts/11789f45bb180841cd362a5eee6789c68ddb573a11105e30768c308a6add0190.txt",
+          "sha256": "11789f45bb180841cd362a5eee6789c68ddb573a11105e30768c308a6add0190"
+        },
+        {
+          "origin": "LICENSE-APACHE",
+          "file": "texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        },
+        {
+          "origin": "LICENSE-MIT",
+          "file": "texts/3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c.txt",
+          "sha256": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+        },
+        {
+          "origin": "LICENSE-WHATWG",
+          "file": "texts/838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50.txt",
+          "sha256": "838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50"
         }
       ]
     },

@@ -44,7 +44,9 @@ export function verifyManifestIntegrity(manifest) {
   }
 }
 export function inventoryInputs(root) {
-  return JSON.parse(execFileSync('python3', [join(ROOT, 'scripts/retained-notice-inputs.py'), root], { encoding: 'utf8' }));
+  // The CLI prints the command error, which already includes the helper's stderr.
+  return JSON.parse(execFileSync('python3', [join(ROOT, 'scripts/retained-notice-inputs.py'), root],
+    { encoding: 'utf8', stdio: 'pipe' }));
 }
 export function applySupplemental(components, supplements) {
   for (const supplement of supplements) {
@@ -67,6 +69,16 @@ export function applySupplemental(components, supplements) {
     }
   }
 }
+function defaultMitElection(license) {
+  const conjunctive = license.match(/^\(([^()]+)\)\s+AND\s+([A-Za-z0-9.-]+)$/);
+  if (conjunctive) {
+    const choices = conjunctive[1].split(/\s+OR\s+/).map(choice => choice.trim());
+    return choices.includes('MIT') ? `MIT AND ${conjunctive[2]}` : null;
+  }
+  if (/\bAND\b/.test(license)) return null;
+  const choices = license.split(/\s+OR\s+/).map(choice => choice.trim());
+  return choices.includes('MIT') ? 'MIT' : null;
+}
 // A filename or a licence declaration alone does not prove an MIT text was retained.
 export function resolveElections(components, supplements, readText) {
   const policies = supplements.filter(s => s.policy);
@@ -80,8 +92,8 @@ export function resolveElections(components, supplements, readText) {
     const explicit = supplements.find(s => !s.policy && s.name === component.name &&
       s.version === component.version && s.election);
     if (explicit && component.election === explicit.election) return component;
-    const mitOffered = component.license.split(/\bOR\b/).some(choice => choice.trim().replace(/^\(/, '') === 'MIT');
-    const mitText = policies.length && mitOffered && component.notices.some(notice => {
+    const defaultElection = defaultMitElection(component.license);
+    const mitText = policies.length && defaultElection && component.notices.some(notice => {
       const text = readText(notice.file);
       if (hash(text) !== notice.sha256) throw new Error(`Notice input hash mismatch: ${notice.file}`);
       // Rust's preserved copyright inventory is HTML; normalise markup and whitespace only.
@@ -94,7 +106,7 @@ export function resolveElections(components, supplements, readText) {
       unresolved.push(`${component.name} ${component.version}: ${component.license}`);
       return component;
     }
-    component.election = component.license === '(MIT OR Apache-2.0) AND Unicode-3.0' ? 'MIT AND Unicode-3.0' : 'MIT';
+    component.election = defaultElection;
     component.attribution = `${component.name} ${component.version}, licensed under ${component.election} by maintainer default from ${component.license}`;
     return component;
   });
@@ -136,8 +148,14 @@ export function renderNotices(manifest, readText) {
 // validate its result before writing anything. Returns the generated outputs.
 function validateManifest(manifest, root, readText) {
   verifyManifestIntegrity(manifest);
-  if (canonical(manifest.inputs) !== canonical(inventoryInputs(root))) {
-    throw new Error('Retained notice inventory inputs changed; refresh against pinned SDK, toolchain and Cargo metadata');
+  const { cargoClosures, ...otherInputs } = inventoryInputs(root);
+  const { cargoClosures: previousCargo, ...previousOther } = manifest.inputs;
+  if (canonical(otherInputs) !== canonical(previousOther)) {
+    throw new Error('Retained notice inventory inputs changed. Run node scripts/retained-notices.mjs --refresh '
+      + '--sdk /absolute/pinned-usd-brep --emscripten /absolute/emsdk/upstream/emscripten');
+  }
+  if (canonical(cargoClosures) !== canonical(previousCargo)) {
+    throw new Error('Retained notice inventory inputs changed. Run node scripts/retained-notices.mjs --refresh --cargo-only');
   }
   for (const closure of Object.values(manifest.inputs.cargoClosures)) {
     for (const pkg of closure) {

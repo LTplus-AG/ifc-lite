@@ -750,6 +750,14 @@ export class IfcAPI {
      */
     addGlobalKeyPlan(job_ids: Uint32Array | number[], plan_index: Uint32Array | number[]): void;
     /**
+     * Build bounded terrain geometry in the shared Rust context mesh representation.
+     */
+    buildHeightGridBytes(bytes: Uint8Array | number[]): string;
+    /**
+     * Build a qualified same-lattice border seam strip between two adjacent height grids.
+     */
+    buildHeightGridSeamBytes(bytes: Uint8Array | number[]): string | undefined;
+    /**
      * Run the pre-pass ONCE and return serialized results for worker distribution.
      * Takes raw bytes (&[u8]) to avoid TextDecoder overhead.
      */
@@ -1210,6 +1218,14 @@ export class IfcAPI {
      * resolved is omitted (#7779).
      */
     parseAlignmentLines(content: string): Float32Array;
+    /**
+     * CityGML uses the same mesh/metadata records and tessellator as CityJSON.
+     */
+    parseCityGmlBytes(bytes: Uint8Array | number[], lod?: string | null): string;
+    /**
+     * The same owned Rust parser used by native tools. No geometry is decoded in JS.
+     */
+    parseCityJsonBytes(bytes: Uint8Array | number[], lod?: string | null): string;
     /**
      * Parse structured grid axes in the exact frame selected by the mesh pre-pass.
      */
@@ -3239,6 +3255,8 @@ export interface InitOutput {
     readonly gridaxisjs_start: (a: number) => any;
     readonly gridaxisjs_tag: (a: number, b: number) => void;
     readonly ifcapi_addGlobalKeyPlan: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_buildHeightGridBytes: (a: number, b: number, c: number, d: number) => void;
+    readonly ifcapi_buildHeightGridSeamBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_buildPrePassOnce: (a: number, b: number, c: number) => any;
     readonly ifcapi_buildPrePassStreaming: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_buildPrePassStreamingSharded: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
@@ -3279,6 +3297,8 @@ export interface InitOutput {
     readonly ifcapi_new: () => number;
     readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => any;
     readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
+    readonly ifcapi_parseCityGmlBytes: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly ifcapi_parseCityJsonBytes: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_parseGridAxes: (a: number, b: number, c: number) => number;
     readonly ifcapi_parseGridAxesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseGridLines: (a: number, b: number, c: number) => any;

@@ -38,6 +38,41 @@ pub(super) fn between([a, b]: Edge, mid: [u32; 3]) -> bool {
     start <= end && start < 1. && end > 0.
 }
 
+// Walk hash collections in numeric coordinate order. The straightness test
+// is not transitive, so hash order would pick between valid outcomes, and raw
+// f32 bits order negative coordinates backwards, so the pick would change
+// when the model is translated (#14048 S5C5).
+pub(super) fn sorted<'k, T: Numeric + 'k>(items: impl IntoIterator<Item = &'k T>) -> Vec<T> {
+    let mut items: Vec<T> = items.into_iter().copied().collect();
+    items.sort_unstable_by_key(|&item| item.numeric());
+    items
+}
+
+pub(super) trait Numeric: Copy {
+    type Key: Ord;
+    fn numeric(self) -> Self::Key;
+}
+
+// The same total order as `f32::total_cmp`, on the key's stored bits.
+fn total_order(bits: u32) -> i32 {
+    let key = bits as i32;
+    key ^ (((key >> 31) as u32) >> 1) as i32
+}
+
+impl Numeric for [u32; 3] {
+    type Key = [i32; 3];
+    fn numeric(self) -> Self::Key {
+        self.map(total_order)
+    }
+}
+
+impl<const N: usize> Numeric for [[u32; 3]; N] {
+    type Key = [[i32; 3]; N];
+    fn numeric(self) -> Self::Key {
+        self.map(|vertex| vertex.map(total_order))
+    }
+}
+
 fn rounded(key: [u32; 3]) -> Vec3 {
     key.map(|bits| f64::from(f32::from_bits(bits)))
 }
@@ -96,7 +131,7 @@ pub(super) fn simplify(boundary: &mut HashSet<Edge>, face: &Face) -> Option<()> 
         neighbours.entry(a).or_insert_with(Vec::new).push(b);
     }
     let mut budget = boundary.len().saturating_mul(8);
-    for [a, b] in boundary.clone() {
+    for [a, b] in sorted(boundary.iter()) {
         if !boundary.contains(&[a, b]) { continue; }
         let chain = reverse_chain([a, b], &neighbours, &mut budget, |[from, to], mid| {
             straight(from, to, mid)
@@ -120,8 +155,7 @@ pub(super) fn simplify(boundary: &mut HashSet<Edge>, face: &Face) -> Option<()> 
             .and_modify(|v| *v = None)
             .or_insert(Some(b));
     }
-    let vertices: Vec<_> = outgoing.keys().copied().collect();
-    for mid in vertices {
+    for mid in sorted(outgoing.keys()) {
         let (Some(a), Some(b)) = (*incoming.get(&mid)?, *outgoing.get(&mid)?) else {
             continue;
         };
@@ -150,7 +184,7 @@ pub(super) fn interior_splits(
     budget: &mut usize,
 ) -> Option<HashMap<Edge, Vec<Edge>>> {
     let mut splits = HashMap::new();
-    for &[a, b] in owners.keys() {
+    for [a, b] in sorted(owners.keys()) {
         if owners.contains_key(&[b, a]) { continue; }
         let segments = reverse_chain([a, b], outgoing, budget, between)?;
         if !segments.is_empty() { splits.insert([a, b], segments); }

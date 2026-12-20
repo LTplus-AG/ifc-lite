@@ -271,8 +271,10 @@ pub fn cut(sources: &AnalyticQuantitySources, host: u32, openings: &[u32]) -> Op
                 let mut owner: Vec<usize> = (0..fresh.len()).collect();
                 for i in 0..fresh.len() {
                     for k in 0..i {
-                        let pair = region(&h, &[fresh[k], fresh[i]], &[], &mut work)?;
-                        let apart = region(&h, &[fresh[k]], &[], &mut work)? + region(&h, &[fresh[i]], &[], &mut work)?;
+                        // Overlap only joins caps where it survives: inside a cutter that stays
+                        // open across this level it is no face, and the caps may lie apart.
+                        let pair = region(&h, &[fresh[k], fresh[i]], closed, &mut work)?;
+                        let apart = region(&h, &[fresh[k]], closed, &mut work)? + region(&h, &[fresh[i]], closed, &mut work)?;
                         if apart - pair > 1e-12 || (!separated(fresh[k], fresh[i]) && abutting(&h, fresh[k], fresh[i], closed)?) {
                             let (root, old) = (owner[k], owner[i]);
                             owner.iter_mut().filter(|o| **o == old).for_each(|o| *o = root);

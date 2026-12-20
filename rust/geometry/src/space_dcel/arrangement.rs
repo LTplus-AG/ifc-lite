@@ -167,7 +167,6 @@ impl Arrangement {
                 continue;
             }
             reproject_cuts(&mut cuts[2..], &vertices, vertices[seeds[i].a], vertices[seeds[i].b]);
-            // Finite input (filtered above) gives finite params; NaN-last keeps it total.
             cuts.sort_by(|p, q| cmp_f64_nan_last(p.0, q.0));
             for w in cuts.windows(2) {
                 push_edge(&mut edges, &mut seen, w[0].1, w[1].1, source, ht);
@@ -210,10 +209,15 @@ fn admit(segments: &[InputSegment], snap: f64) -> (Vec<InputSegment>, f64) {
 fn reproject_cuts(cuts: &mut [(f64, usize)], vertices: &[[f64; 2]], pa: [f64; 2], pb: [f64; 2]) {
     let d = [pb[0] - pa[0], pb[1] - pa[1]];
     let len2 = d[0] * d[0] + d[1] * d[1];
-    if len2 > 0.0 {
+    // Keep the finite intersection parameters if the projection overflows.
+    // An infinite divisor can also collapse distinct cuts to the same zero.
+    if len2 > 0.0 && len2.is_finite() {
         for cut in cuts {
             let p = vertices[cut.1];
-            cut.0 = ((p[0] - pa[0]) * d[0] + (p[1] - pa[1]) * d[1]) / len2;
+            let t = ((p[0] - pa[0]) * d[0] + (p[1] - pa[1]) * d[1]) / len2;
+            if t.is_finite() {
+                cut.0 = t;
+            }
         }
     }
 }

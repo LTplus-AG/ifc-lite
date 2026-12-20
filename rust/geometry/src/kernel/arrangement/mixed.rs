@@ -52,6 +52,8 @@ fn on_plane(p: &ImplicitPoint, t: &Tri) -> bool {
         &ImplicitPoint::Explicit(t[2])) == Sign::Zero
 }
 fn on_plane_cached(p: &ImplicitPoint, lam: &interval::IvLam, t: &Tri) -> bool {
+    #[cfg(test)]
+    tests::CACHED_PLANE_CHECKS.set(tests::CACHED_PLANE_CHECKS.get() + 1);
     if let Some(s) = interval::indirect_orient3d(&lam.0, lam.1, t[0], t[1], t[2]) {
         return s == Sign::Zero;
     }

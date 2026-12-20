@@ -71,6 +71,8 @@ describe('parameter values as properties (ifcx-param#34)', () => {
       [value('length')]: 2, [value('angle')]: 1.5, [value('area')]: 0.25, [value('volume')]: 0.5,
       [value('mass')]: 3, [value('motor')]: 40, [value('drop')]: 5,
     }))));
+    // #14287 The viewer uses the generated set identity to distinguish a same-name user set.
+    assert.equal(sets(r, 'type').find(s => s.name === SET)?.globalId, SET);
     const read = params(r, 'type');
     assert.deepEqual(Object.fromEntries(Object.entries(read).map(([k, p]) => [k, [p.value, p.type, p.dataType]])), {
       length: [2, PropertyValueType.Real, 'IFCLENGTHMEASURE'],

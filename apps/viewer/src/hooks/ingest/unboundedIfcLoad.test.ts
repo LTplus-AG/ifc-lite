@@ -359,72 +359,85 @@ it('returns fallback without error or scene replacement when optional <2 GiB str
   }
 });
 
+async function makeWarmFixture(name: string) {
+  const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
+  const { serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
+  const { serializeSpatialTree } = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+  const { streamingFileKey } = await import('../../lib/unbounded/unbounded-warm-index.js');
+  const { UNBOUNDED_MANIFEST_VERSION } = await import('../../lib/unbounded/opfs-storage-host.js');
+  const file = new File([new Uint8Array(104)], name, { lastModified: 0 });
+  const fingerprint = await streamingFileKey(file);
+  const blockIndex = new EntityBlockIndex(64);
+  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(1), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
+  const blocks = blockIndex.finalize();
+  const empty = { count: 0, fences: [] };
+  const warmPayload = {
+    hit: true,
+    manifest: {
+      version: UNBOUNDED_MANIFEST_VERSION, fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
+      schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
+      knownRepMapIds: [], rtcZup: [0, 0, 0] as const, needsShift: false,
+      boundsMinYup: [0, 0, 0] as const, boundsMaxYup: [1, 1, 1] as const, tileCount: 1,
+      totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+      preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
+      tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+        guid: { count: 0, fenceHi: [], fenceLo: [] } },
+      tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
+    },
+    blocksBuf: serializeBlocksToBuffer(blocks),
+    tilesMetaBuf: serializeTilesMeta([{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }]),
+    spatialTreeBuf: serializeSpatialTree({ nodes: [] }),
+  };
+  return { file, blocks, warmPayload };
+}
+
+function withFakeGpuGlobals<T>(fn: (fakeDevice: GPUDevice) => Promise<T>): Promise<T> {
+  const keys = ['GPUBufferUsage', 'GPUTextureUsage', 'GPUShaderStage', 'GPUMapMode'] as const;
+  const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  Object.defineProperties(globalThis, {
+    GPUBufferUsage: { configurable: true, value: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 } },
+    GPUTextureUsage: { configurable: true, value: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 } },
+    GPUShaderStage: { configurable: true, value: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } },
+    GPUMapMode: { configurable: true, value: { READ: 1, WRITE: 2 } },
+  });
+  const fakeDevice = {
+    label: 'live-device',
+    limits: { maxBufferSize: 256 * 1024 * 1024, maxStorageBufferBindingSize: 128 * 1024 * 1024 },
+    createBuffer: ({ size }: { size: number }) => ({ size, destroy() {}, getMappedRange: () => new ArrayBuffer(size), unmap() {} }),
+    createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}), createShaderModule: () => ({}),
+    createRenderPipeline: () => ({}), createBindGroup: () => ({}),
+    pushErrorScope() {}, popErrorScope: async () => null,
+    queue: { writeBuffer() {}, onSubmittedWorkDone: async () => {} },
+    addEventListener() {}, removeEventListener() {},
+  } as unknown as GPUDevice;
+  return fn(fakeDevice).finally(() => {
+    for (const [k, desc] of saved) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else Reflect.deleteProperty(globalThis, k);
+    }
+  });
+}
+
 it('never orphans an external GPU tile layer when cancelled in the post-device-acquisition continuation (pre-admit and warm-hit attach)', async () => {
   withWebGPU();
-  const prevGpuBufferUsage = Object.getOwnPropertyDescriptor(globalThis, 'GPUBufferUsage');
-  Object.defineProperty(globalThis, 'GPUBufferUsage', {
-    configurable: true,
-    value: { VERTEX: 0x20, INDEX: 0x10, COPY_DST: 0x08, UNIFORM: 0x40, STORAGE: 0x80 },
-  });
-  try {
+  await withFakeGpuGlobals(async (fakeDevice) => {
     const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
-    const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
-    const { serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
-    const { serializeSpatialTree } = await import('../../lib/unbounded/unbounded-spatial-tree.js');
-    const { streamingFileKey } = await import('../../lib/unbounded/unbounded-warm-index.js');
-    const { UNBOUNDED_MANIFEST_VERSION } = await import('../../lib/unbounded/opfs-storage-host.js');
-
-    const file = new File([new Uint8Array(104)], 'cancel-warm.ifc', { lastModified: 0 });
-    const fingerprint = await streamingFileKey(file);
-    const blockIndex = new EntityBlockIndex(64);
-    blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(1), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
-    const empty = { count: 0, fences: [] };
-    const warmPayload = {
-      hit: true,
-      manifest: {
-        version: UNBOUNDED_MANIFEST_VERSION, fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
-        schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
-        knownRepMapIds: [], rtcZup: [0, 0, 0] as const, needsShift: false,
-        boundsMinYup: [0, 0, 0] as const, boundsMaxYup: [1, 1, 1] as const, tileCount: 1,
-        totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
-        preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
-        tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
-          guid: { count: 0, fenceHi: [], fenceLo: [] } },
-        tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
-      },
-      blocksBuf: serializeBlocksToBuffer(blockIndex.finalize()),
-      tilesMetaBuf: serializeTilesMeta([{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1],
-        sampleProductId: 1, productCount: 1, rgba8: 0 }]),
-      spatialTreeBuf: serializeSpatialTree({ nodes: [] }),
-    };
-
+    const { file, warmPayload } = await makeWarmFixture('cancel-warm.ifc');
     for (const cancelOnCall of [1, 3] as const) {
-      let attachedLayer: unknown = null;
-      let attachCalls = 0;
-      let begun = 0;
-      let readyCalls = 0;
-      let getDeviceCalls = 0;
-      const fakeDevice = { label: 'live-device', addEventListener() {}, removeEventListener() {} };
+      let attachedLayer: unknown = null, attachCalls = 0, begun = 0, readyCalls = 0, getDeviceCalls = 0;
       const renderer = {
         getGPUDevice: () => {
           getDeviceCalls++;
-          // Runs AFTER tryResolveLiveRenderer()'s post-await abort check so cancelling in a microtask
-          // lands in the continuation right after device acquisition (call 1: pre-admit, call 3: warm-hit layer creation).
           if (getDeviceCalls === cancelOnCall) queueMicrotask(() => coordinator.dispose());
           return fakeDevice;
         },
-        getPipeline: () => ({}),
-        getExternalTileLayer: () => attachedLayer,
+        getPipeline: () => ({}), getExternalTileLayer: () => attachedLayer,
         setExternalTileLayer: (layer: unknown) => { attachCalls++; attachedLayer = layer; },
         requestRender: () => {},
       } as unknown as Renderer;
       Object.defineProperty(navigator, 'storage', {
         configurable: true,
-        value: {
-          getDirectory: async () => ({}),
-          estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }),
-          persist: async () => true,
-        },
+        value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }), persist: async () => true },
       });
       Object.defineProperty(globalThis, 'Worker', {
         configurable: true,
@@ -432,15 +445,10 @@ it('never orphans an external GPU tile layer when cancelled in the post-device-a
           onmessage?: (event: MessageEvent) => void;
           postMessage(msg: { id: number; kind?: string }) {
             queueMicrotask(() => {
-              if (msg.kind === 'probeSyncAccessHandle') {
-                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
-              } else if (msg.kind === 'checkWarm') {
-                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
-              } else if (msg.kind === 'readCachedTile') {
-                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: null } }));
-              } else {
-                this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
-              }
+              if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+              else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
+              else if (msg.kind === 'readCachedTile') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: null } }));
+              else this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
             });
           }
           terminate() {}
@@ -448,12 +456,8 @@ it('never orphans an external GPU tile layer when cancelled in the post-device-a
       });
       const coordinator = new UnboundedSessionCoordinator(file, renderer, async () => renderer);
       await assert.rejects(coordinator.start({
-        onAdmitted: () => { begun++; },
-        onReady: () => { readyCalls++; },
-        onProgress: () => {},
-        onIndexComplete: () => {},
-        onWarning: () => {},
-        onError: () => {},
+        onAdmitted: () => { begun++; }, onReady: () => { readyCalls++; },
+        onProgress: () => {}, onIndexComplete: () => {}, onWarning: () => {}, onError: () => {},
       }), /AbortError|aborted/i);
       assert.equal(getDeviceCalls, cancelOnCall, `expected cancellation at getGPUDevice call ${cancelOnCall}`);
       if (cancelOnCall === 1) assert.equal(begun, 0, 'onAdmitted must not run when dispose landed after pre-admit device acquisition');
@@ -461,10 +465,82 @@ it('never orphans an external GPU tile layer when cancelled in the post-device-a
       assert.equal(attachCalls, 0, 'cancelled coordinator must never attach a GPU tile layer');
       assert.equal(attachedLayer, null, 'renderer must retain no orphaned tile layer after abort');
     }
-  } finally {
-    if (prevGpuBufferUsage) Object.defineProperty(globalThis, 'GPUBufferUsage', prevGpuBufferUsage);
-    else Reflect.deleteProperty(globalThis, 'GPUBufferUsage');
-  }
+  });
+});
+
+it('preserves stale warm-index cold rebuild after initial loader cleanup aborts the load signal', async () => {
+  withWebGPU();
+  let attachedLayer: unknown = null;
+  let coldScanStarted!: () => void;
+  const coldScanPromise = new Promise<void>((resolve) => { coldScanStarted = resolve; });
+  await withFakeGpuGlobals(async (fakeDevice) => {
+    const { file, blocks, warmPayload } = await makeWarmFixture('stale-warm.ifc');
+    const renderer = {
+      getGPUDevice: () => fakeDevice, getPipeline: () => ({}),
+      getExternalTileLayer: () => attachedLayer,
+      setExternalTileLayer: (layer: unknown) => { attachedLayer = layer; },
+      getCamera: () => ({ fitToBounds() {} }), requestRender: () => {},
+    } as unknown as Renderer;
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 * 1024 * 1024, usage: 0 }), persist: async () => true },
+    });
+    const emptyU32 = new Uint32Array(0);
+    const preamble = new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;");
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage(msg: { id?: number; kind?: string }) {
+          queueMicrotask(() => {
+            if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+            else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, ...warmPayload } }));
+            else if (msg.kind === 'readCachedTile') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, buffer: null } }));
+            else if (msg.kind === 'scout') {
+              this.onmessage?.(new MessageEvent('message', { data: { kind: 'scoutDone', scout: {
+                schema: 'IFC4', lengthScale: 0.001, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
+                preamble, blocks, firstProductIds: emptyU32, repMapIds: emptyU32,
+                voidKeys: emptyU32, voidVals: emptyU32, styleKeys: emptyU32, styleVals: emptyU32,
+                matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32,
+                window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
+              } } }));
+            } else if (msg.kind === 'scanFull') coldScanStarted();
+            else if (msg.id !== undefined) this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+          });
+        }
+        terminate() {}
+      },
+    });
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    try {
+      const controller = new AbortController();
+      let publishedCount = 0;
+      const outcome = await loadUnboundedIfc({
+        file, modelId: 'warm-stale', signal: controller.signal, isCurrent: () => !controller.signal.aborted,
+        begin: () => {
+          useViewerStore.getState().upsertModel({
+            id: 'warm-stale', name: file.name, ifcDataStore: null, geometryResult: null,
+            visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: file.size,
+            idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+          });
+        },
+        publish: () => { publishedCount++; }, settle: () => {}, onError: () => {},
+      });
+      assert.equal(outcome, 'handled');
+      assert.equal(publishedCount, 1);
+      // Simulate useIfcLoader.ts finally cleanup aborting the initial load signal right after publication.
+      controller.abort();
+      await Promise.race([coldScanPromise, new Promise((_, rej) => setTimeout(() => rej(new Error('cold rebuild never reached scanFull')), 2000))]);
+      assert.notEqual(attachedLayer, null, 'replacement GPU tile layer must stay attached across stale warm-cache rebuild');
+      assert.equal(useViewerStore.getState().models.get('warm-stale')?.cacheState, 'none', 'second onReady must publish cold replacement state');
+      // Removing the model from the store must still tear down the replacement session via ownership guard.
+      useViewerStore.getState().clearAllModels();
+      assert.equal(attachedLayer, null, 'clearing the model must still dispose the replacement session');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
 });
 
 it('disables optional streaming on model 0 when restoring a multi-model federation so all members reopen', async () => {

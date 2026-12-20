@@ -97,7 +97,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
       },
       onReady({ dataStore, boundsMinYup, boundsMaxYup, rtcZup, needsShift, warmHit, hasPreview }) {
-        if (!isCurrent() || signal.aborted || !owns()) return dispose();
+        if ((!published && (!isCurrent() || signal.aborted)) || !owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
         const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, streamingFrame(rtcZup, needsShift));

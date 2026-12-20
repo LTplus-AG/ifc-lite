@@ -14,16 +14,21 @@
  * - Reference integrity (#N references that point at no entity)
  * - Physical vs structural analysis model consistency (#9668)
  *
- * With `--express`, lazily loads `@ifc-lite/validate` and runs full EXPRESS
- * schema validation (WHERE, UNIQUE, INVERSE, global rules, header, attribute
- * types/cardinalities, record syntax, and duplicate STEP IDs).
+ * With `--express`, lazily loads `@ifc-lite/validate` and additionally runs
+ * compiled buildingSMART EXPRESS schema checks against the parsed model using
+ * the bundled schema tables (`IFC2X3_TC1`, `IFC4_ADD2_TC1`, and
+ * `IFC4X3_DEV_923b0514` for IFC4X3/IFC4X3_ADD2). Inputs must first pass the
+ * CLI STEP envelope and record pre-parse (`validateStepInput` /
+ * `assertParsedEntities`); malformed statements alongside at least one
+ * parseable record are reported by `@ifc-lite/validate` as `record-syntax`.
  *
  * Exit codes:
  * - `0` — valid
  * - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
  * - `2` — requested `--express` validation could not run or evaluate completely
- *         (unreadable/invalid input, unsupported/missing schema, unevaluated
- *         rules or `evaluation_error`, or runtime validator failure)
+ *         (unreadable/non-STEP/truncated/unparseable input, unsupported or
+ *         missing schema, unevaluated rules or `evaluation_error`, or runtime
+ *         validator failure)
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -37,7 +42,16 @@ export { computeValidationIssues, namedElementTypes, quantifiableTypes, NAMED_EL
 
 const USAGE = 'Usage: ifc-lite validate <file.ifc> [--express] [--json]';
 
+/** Cap on individual EXPRESS findings copied into `issues` (matching `validation-issues.ts`); `express.findings` stays complete. */
+const EXPRESS_ISSUE_CAP = 50;
+
 type ExpressValidationStatus = 'valid' | 'invalid' | 'unsupported' | 'not-evaluated' | 'error';
+
+const INCOMPLETE_EXPRESS_BANNERS: Partial<Record<ExpressValidationStatus, string>> = {
+  unsupported: 'UNSUPPORTED',
+  'not-evaluated': 'NOT EVALUATED',
+  error: 'ERROR',
+};
 
 interface ExpressValidationIssue extends ValidationIssue {
   source?: 'express';
@@ -147,18 +161,19 @@ async function runExpressValidation(
 }
 
 function formatFindingMessage(finding: ValidationFinding): string {
+  const attribute = finding.attribute && finding.attribute !== finding.rule ? finding.attribute : undefined;
   const location = finding.instance !== undefined && finding.entity
-    ? `#${finding.instance} ${finding.entity}${finding.attribute ? ` (${finding.attribute})` : ''}`
+    ? `#${finding.instance} ${finding.entity}${attribute ? ` (${attribute})` : ''}`
     : finding.instance !== undefined
-      ? (finding.message.includes(`#${finding.instance}`) ? '' : `#${finding.instance}`)
-      : finding.attribute && !finding.message.includes(finding.attribute)
-        ? finding.attribute
+      ? (new RegExp(`#${finding.instance}(?!\\d)`).test(finding.message) ? '' : `#${finding.instance}`)
+      : attribute && !finding.message.includes(attribute)
+        ? attribute
         : '';
   return location ? `${location}: ${finding.message}` : finding.message;
 }
 
-function expressSummaryToIssues(express: ExpressValidationSummary): ExpressValidationIssue[] {
-  const issues: ExpressValidationIssue[] = express.findings.map(finding => ({
+function findingToIssue(finding: ValidationFinding): ExpressValidationIssue {
+  return {
     severity: 'error',
     rule: finding.rule,
     message: formatFindingMessage(finding),
@@ -168,13 +183,43 @@ function expressSummaryToIssues(express: ExpressValidationSummary): ExpressValid
     ...(finding.entity !== undefined ? { entity: finding.entity } : {}),
     ...(finding.attribute !== undefined ? { attribute: finding.attribute } : {}),
     ...(finding.schema !== undefined ? { schema: finding.schema } : {}),
-  }));
+  };
+}
 
-  for (const entry of express.notEvaluated) {
+function expressSummaryToIssues(express: ExpressValidationSummary): ExpressValidationIssue[] {
+  // Prioritize evaluation_error findings before ordinary findings so the exit-2
+  // trigger is never hidden behind the 50-item summary cap while express.findings
+  // preserves every verbatim finding in full.
+  const orderedFindings = express.findings.length > EXPRESS_ISSUE_CAP
+    ? [
+        ...express.findings.filter(f => f.category === 'evaluation_error'),
+        ...express.findings.filter(f => f.category !== 'evaluation_error'),
+      ]
+    : express.findings;
+
+  const issues: ExpressValidationIssue[] = orderedFindings.slice(0, EXPRESS_ISSUE_CAP).map(findingToIssue);
+  if (orderedFindings.length > EXPRESS_ISSUE_CAP) {
+    issues.push({
+      severity: 'error',
+      rule: 'express-findings-summary',
+      message: `${orderedFindings.length - EXPRESS_ISSUE_CAP} more EXPRESS finding(s) not listed (${orderedFindings.length} total; see --json express.findings)`,
+      source: 'express',
+    });
+  }
+
+  for (const entry of express.notEvaluated.slice(0, EXPRESS_ISSUE_CAP)) {
     issues.push({
       severity: 'error',
       rule: 'express-not-evaluated',
       message: `${entry.owner}.${entry.label} (${entry.scope}) was not evaluated: ${entry.reason}`,
+      source: 'express',
+    });
+  }
+  if (express.notEvaluated.length > EXPRESS_ISSUE_CAP) {
+    issues.push({
+      severity: 'error',
+      rule: 'express-not-evaluated',
+      message: `${express.notEvaluated.length - EXPRESS_ISSUE_CAP} more unevaluated EXPRESS rule(s) not listed (${express.notEvaluated.length} total; see --json express.notEvaluated)`,
       source: 'express',
     });
   }
@@ -186,33 +231,16 @@ function expressSummaryToIssues(express: ExpressValidationSummary): ExpressValid
       message: `EXPRESS validation failed: ${express.error ?? 'unknown error'}`,
       source: 'express',
     });
-  } else if (express.status === 'unsupported' && issues.length === 0) {
+  } else if (express.status !== 'valid' && issues.length === 0) {
     issues.push({
       severity: 'error',
-      rule: 'schema-not-supported',
-      message: `No generated validator for FILE_SCHEMA ${express.schemaIdentifiers.join(', ') || '(missing)'}`,
-      source: 'express',
-      category: 'schema',
-    });
-  } else if (express.status === 'invalid' && issues.length === 0) {
-    issues.push({
-      severity: 'error',
-      rule: 'express-validation-failed',
-      message: 'EXPRESS schema validation reported an invalid model with no detailed findings',
+      rule: express.status === 'unsupported' ? 'schema-not-supported' : 'express-validation-failed',
+      message: `EXPRESS validation did not pass (${express.status})`,
       source: 'express',
     });
   }
 
   return issues;
-}
-
-function statusBanner(valid: boolean, express?: ExpressValidationSummary): string {
-  if (express) {
-    if (express.status === 'unsupported') return 'UNSUPPORTED';
-    if (express.status === 'not-evaluated') return 'NOT EVALUATED';
-    if (express.status === 'error') return 'ERROR';
-  }
-  return valid ? 'VALID' : 'INVALID';
 }
 
 function writeExpressTextHeader(express: ExpressValidationSummary): void {
@@ -282,10 +310,12 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
     ...(express ? { express } : {}),
   };
 
+  const incompleteBanner = express ? INCOMPLETE_EXPRESS_BANNERS[express.status] : undefined;
+
   if (jsonOutput) {
     printJson(summary);
   } else {
-    const status = statusBanner(summary.valid, express);
+    const status = incompleteBanner ?? (summary.valid ? 'VALID' : 'INVALID');
     process.stdout.write(`\n  ${status}: ${filePath}\n`);
     process.stdout.write(`  Schema: ${schema ?? 'unknown'}\n`);
     process.stdout.write(`  Entities: ${store.entityCount}\n`);
@@ -293,14 +323,11 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
     process.stdout.write('\n');
     for (const issue of issues) {
       const icon = issue.severity === 'error' ? 'ERR' : issue.severity === 'warning' ? 'WRN' : 'INF';
-      process.stdout.write(`  [${icon}] ${issue.rule}: ${issue.message}\n`);
+      const tag = issue.category === 'evaluation_error' ? ' [evaluation_error]' : '';
+      process.stdout.write(`  [${icon}] ${issue.rule}${tag}: ${issue.message}\n`);
     }
     process.stdout.write(`\n  ${summary.errors} error(s), ${summary.warnings} warning(s), ${summary.info} info\n\n`);
   }
 
-  if (express && (express.status === 'unsupported' || express.status === 'not-evaluated' || express.status === 'error')) {
-    process.exitCode = 2;
-  } else {
-    process.exitCode = summary.valid ? 0 : 1;
-  }
+  process.exitCode = incompleteBanner ? 2 : (summary.valid ? 0 : 1);
 }

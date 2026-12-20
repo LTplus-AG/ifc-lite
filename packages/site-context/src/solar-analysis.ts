@@ -74,6 +74,8 @@ export interface SolarShadowResult {
   total_possible_hours: number;
 }
 
+const MAX_DAILY_SUN_STEPS = 1440;
+
 /** Generate above-horizon ENU sun steps for a UTC date at `(latitude, longitude)` using `@ifc-lite/solar`. */
 export function buildSunVectorStepsForDay(
   date: Date,
@@ -82,6 +84,9 @@ export function buildSunVectorStepsForDay(
   stepMinutes = 30,
 ): SunVectorStep[] {
   if (!Number.isFinite(stepMinutes) || stepMinutes <= 0) return [];
+  if (Math.ceil(1440 / stepMinutes) > MAX_DAILY_SUN_STEPS) {
+    throw new RangeError(`stepMinutes (${stepMinutes}) exceeds maximum daily sample budget (${MAX_DAILY_SUN_STEPS} steps)`);
+  }
   const dayStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   const dayEnd = dayStart + 24 * 60 * 60_000;
   const samples = dayPath(date, latitude, longitude, { stepMinutes, aboveHorizonOnly: true });

@@ -13,12 +13,24 @@ import {
 const hasRuntime = existsSync(new URL('../metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url));
 
 describe('metadata-runtime cache recovery and byte limits', () => {
-  it.skipIf(!hasRuntime)('clears cached promise when WASM initialization rejects so subsequent calls recover', async () => {
+  it('clears cached promise when WASM initialization rejects so subsequent calls retry', async () => {
     // First attempt with invalid WASM bytes must reject.
-    await expect(loadContextRuntime({ bytes: new Uint8Array([0, 1, 2, 3]) })).rejects.toThrow();
-    // Subsequent default load must succeed rather than replaying the poisoned rejection.
-    const runtime = await loadContextRuntime();
-    expect(typeof runtime.certify_geodetic_controls).toBe('function');
+    const firstAttempt = loadContextRuntime({ bytes: new Uint8Array([0, 1, 2, 3]) });
+    const firstError = await firstAttempt.catch((error: unknown) => error);
+    expect(firstError).toBeInstanceOf(Error);
+
+    // A subsequent call must start a fresh attempt rather than replaying the poisoned promise.
+    const secondAttempt = loadContextRuntime({ bytes: new Uint8Array([0, 1, 2, 3]) });
+    expect(secondAttempt).not.toBe(firstAttempt);
+    const secondError = await secondAttempt.catch((error: unknown) => error);
+    expect(secondError).toBeInstanceOf(Error);
+    expect(secondError).not.toBe(firstError);
+
+    if (hasRuntime) {
+      // Subsequent default load succeeds when the compiled context WASM artifact is present.
+      const runtime = await loadContextRuntime();
+      expect(typeof runtime.certify_geodetic_controls).toBe('function');
+    }
   });
 
   it('enforces 32 MiB request limits aligned with Rust context core', async () => {

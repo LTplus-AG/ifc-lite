@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { encodeIfcgGeoidGrid } from '@ifc-lite/geo';
 import {
@@ -11,8 +12,11 @@ import {
   evaluateSiteGeoidGrid,
 } from '../src/index.js';
 
+const hasContextWasm = existsSync(new URL('../../tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url))
+  || existsSync(new URL('../../tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url));
+
 describe('site-context intelligence engines (Rust/WASM)', () => {
-  it('combines @ifc-lite/solar ephemeris sun steps with Rust WASM ray-triangle shadow occlusion', async () => {
+  it.skipIf(!hasContextWasm)('combines @ifc-lite/solar ephemeris sun steps with Rust WASM ray-triangle shadow occlusion', async () => {
     // Summer solstice in Zurich (47.3769 N, 8.5417 E)
     const steps = buildSunVectorStepsForDay(new Date('2026-06-21T12:00:00Z'), 47.3769, 8.5417, 60);
     expect(steps.length).toBeGreaterThan(10);
@@ -66,22 +70,55 @@ describe('site-context intelligence engines (Rust/WASM)', () => {
     expect(fiftyMin.at(-1)!.weight_hours).toBeCloseTo(40 / 60, 6);
     expect(fiftyMin.reduce((sum, s) => sum + s.weight_hours, 0)).toBeCloseTo(24.0, 6);
 
-    const result = await analyzeSiteSolarShadows({
-      meshes: [],
-      samples: [{
-        id: 'roof-point',
-        owner_id: 'polar-building',
-        owner_role: 'neighbor',
-        position: [0, 0, 10],
-        normal: [0, 0, 1],
-      }],
-      sun_steps: halfHour,
-    });
-    expect(result.total_sun_steps).toBe(48);
-    expect(result.total_possible_hours).toBeCloseTo(24.0, 6);
+    // Sub-minute intervals exceeding the daily sample budget must fail fast with RangeError.
+    expect(() => buildSunVectorStepsForDay(solstice, 47.37, 8.54, 0.000001)).toThrow(RangeError);
+    expect(() => buildSunVectorStepsForDay(solstice, 47.37, 8.54, 0.5)).toThrow(RangeError);
+    expect(buildSunVectorStepsForDay(solstice, 78, 15, 1)).toHaveLength(1440);
+
+    if (hasContextWasm) {
+      const result = await analyzeSiteSolarShadows({
+        meshes: [],
+        samples: [{
+          id: 'roof-point',
+          owner_id: 'polar-building',
+          owner_role: 'neighbor',
+          position: [0, 0, 10],
+          normal: [0, 0, 1],
+        }],
+        sun_steps: halfHour,
+      });
+      expect(result.total_sun_steps).toBe(48);
+      expect(result.total_possible_hours).toBeCloseTo(24.0, 6);
+    }
   });
 
-  it('evaluates IFCG binary geoid grid byte-identically in Rust WASM and emits deterministic control receipts', async () => {
+  it('refuses mismatched IFCG geoid grid SHA-256 digest pin before evaluation', async () => {
+    const { bytes, sha256 } = await encodeIfcgGeoidGrid(
+      {
+        grid_id: 'chgeo2004-test',
+        source_vertical_crs: 'EPSG:3855',
+        target_vertical_crs: 'EPSG:5728',
+        bounds: [8.0, 47.0, 9.0, 48.0],
+        cols: 2,
+        rows: 2,
+        nodata: -9999,
+        accuracy_metres: 0.02,
+        attribution: 'Synthetic test',
+      },
+      [1.0, 3.0, 3.0, 5.0],
+    );
+
+    const wrongSha256 = sha256.startsWith('0') ? `1${sha256.slice(1)}` : `0${sha256.slice(1)}`;
+    await expect(evaluateSiteGeoidGrid(bytes, [[8.5, 47.5]], wrongSha256)).rejects.toThrow(/SHA-256 digest mismatch/i);
+    // Pin comparison matches Rust (case-insensitive, no whitespace trimming).
+    await expect(evaluateSiteGeoidGrid(bytes, [[8.5, 47.5]], ` ${sha256} `)).rejects.toThrow(/SHA-256 digest mismatch/i);
+
+    // Oversize pinned inputs must fail early with RangeError before copying or hashing.
+    const oversizedGrid = new Uint8Array(32 * 1024 * 1024 + 1);
+    await expect(evaluateSiteGeoidGrid(oversizedGrid, [], '0'.repeat(64))).rejects.toThrow(RangeError);
+  });
+
+  it.skipIf(!hasContextWasm)('evaluates IFCG binary geoid grid byte-identically in Rust WASM and emits deterministic control receipts', async () => {
     const { bytes, sha256 } = await encodeIfcgGeoidGrid(
       {
         grid_id: 'chgeo2004-test',

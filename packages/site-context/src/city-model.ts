@@ -129,19 +129,27 @@ export async function contextSnapshotFromCityModel(
     };
     layer.features.push(entry);
   }
+  const hasDeclaredFrame = frame.crs !== null;
   const snapshot: ContextSnapshot = {
     frame: { ...frame, origin, axes: 'east-north-up', unit: 'metre' },
     requiredCapabilities: ['source-provenance', 'usage-policy', 'source-hierarchy'],
     sources: [{
       id: source.id, providerId: source.providerId ?? 'local-file', datasetId: source.datasetId ?? source.id, release: source.release ?? null,
-      frame: source.originalFrame ?? { ...frame, horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
-      operation: source.operation ?? { kind: 'identity', description: 'Decoded source coordinates retained; no horizontal or vertical transformation.', accuracyMetres: 0 },
+      frame: source.originalFrame ?? (hasDeclaredFrame
+        ? { ...frame, horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] }
+        : { ...frame, horizontalUnitToMetres: null, verticalUnitToMetres: null, axes: null }),
+      operation: source.operation ?? (hasDeclaredFrame
+        ? { kind: 'identity', description: 'Decoded source coordinates retained; no horizontal or vertical transformation.', accuracyMetres: 0 }
+        : { kind: 'unknown', description: 'Source CRS, linear units and axes were not declared; raw local coordinates retained without conversion or placement.', accuracyMetres: null }),
       rights: source.rights ? { ...source.rights } : { display: 'unknown', analysis: 'unknown', export: 'unknown', offline: 'unknown', cache: 'unknown' },
       provenance: { format, version: model.version, name: source.name, metadata: model.metadata, sourceAccuracyMetres: null, ...(source.provenance ? { provider: source.provenance } : {}) },
     }],
     layers: [...layers.values()],
   };
   for (const layer of snapshot.layers) {
+    if (!hasDeclaredFrame && !source.originalFrame) {
+      layer.issues.push({ code: 'source-frame-undeclared', severity: 'warning', message: 'Source CRS, linear units and axes were not declared; container coordinates retain raw local values without unit or axis conversion.' });
+    }
     if (!source.rights || Object.values(source.rights).includes('unknown')) {
       layer.issues.push({ code: 'source-terms-unknown', severity: 'warning', message: 'The source declaration does not establish all usage rights. Check the original source terms.' });
     }

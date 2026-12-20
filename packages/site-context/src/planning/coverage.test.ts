@@ -44,6 +44,23 @@ describe.skipIf(!hasRuntime)('P3 received terrain assembly (build context WASM t
     const result = await planReceivedTerrainCoverage(bounds, plan, 'different-vertical-operation', [evidence('regional', [bounds])]);
     expect(result.patches).toEqual([{ bounds, sourceId: null }]);
   });
+  it('clips received regional terrain regions to the dataset admitted patch footprint', async () => {
+    // Regional is admitted only in `east`; full-AOI evidence must not replace west-side baseline.
+    const result = await planReceivedTerrainCoverage(bounds, plan, key, [evidence('regional', [bounds])]);
+    expect(result.issues).toEqual([]);
+    expect(result.complete).toBe(false);
+    expect(result.patches).toEqual([
+      { bounds: [8.54, 47.37, 8.545, 47.38], sourceId: null },
+      { bounds: east, sourceId: 'regional@release-v1' },
+    ]);
+  });
+  it('rejects invalid raw received bounds before clipping and keeps whole-AOI baseline', async () => {
+    const result = await planReceivedTerrainCoverage(bounds, plan, key, [evidence('regional', [[-181, 47.37, 8.55, 47.38]])]);
+    expect(result.complete).toBe(false);
+    expect(result.patches).toEqual([{ bounds, sourceId: null }]);
+    expect(result.issues.length).toBeGreaterThan(0);
+    expect(result.issues[0]).toContain('received-terrain-coverage-unavailable');
+  });
   it('refuses invalid duplicate source evidence without masking any baseline', async () => {
     const received = evidence('regional', [east]);
     const result = await planReceivedTerrainCoverage(bounds, plan, key, [received, received]);

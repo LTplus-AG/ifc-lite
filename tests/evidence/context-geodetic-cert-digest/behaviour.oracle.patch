@@ -1,10 +1,21 @@
---- a/packages/site-context/src/geodetic-cert.ts
-+++ b/packages/site-context/src/geodetic-cert.ts
-@@ -71,6 +71,6 @@
-   pointsLonLat: readonly (readonly [number, number])[],
-   expectedSha256?: string,
- ): Promise<GeoidGridEvaluationResult> {
--  const json = await evaluateGeoidGridPoints(gridBytes, undefined, JSON.stringify(pointsLonLat));
-+  const json = await evaluateGeoidGridPoints(gridBytes, expectedSha256, JSON.stringify(pointsLonLat));
+diff --git b/packages/site-context/src/geodetic-cert.ts a/packages/site-context/src/geodetic-cert.ts
+index 187bef61ef..78ea44c1de 100644
+--- b/packages/site-context/src/geodetic-cert.ts
++++ a/packages/site-context/src/geodetic-cert.ts
+@@ -82,7 +82,7 @@ export async function evaluateSiteGeoidGrid(
+     throw new RangeError('geoid points request exceeds 8 MiB');
+   }
+   let payload = gridBytes;
+-  if (false && expectedSha256 !== undefined) {
++  if (expectedSha256 !== undefined) {
+     // Snapshot after the 32 MiB guard so the verified bytes and WASM input are identical.
+     const snapshot = new Uint8Array(gridBytes.byteLength);
+     snapshot.set(gridBytes);
+@@ -93,6 +93,6 @@ export async function evaluateSiteGeoidGrid(
+     }
+     payload = snapshot;
+   }
+-  const json = await evaluateGeoidGridPoints(payload, undefined, pointsJson);
++  const json = await evaluateGeoidGridPoints(payload, expectedSha256, pointsJson);
    return JSON.parse(json) as GeoidGridEvaluationResult;
  }

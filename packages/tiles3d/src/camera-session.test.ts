@@ -124,6 +124,48 @@ describe('bounded camera sessions', () => {
     ]);
   });
 
+  it('retains the displayed view when root refetch exhausts the session budget after cache eviction', async () => {
+    const rootJson = new TextEncoder().encode(JSON.stringify({
+      asset: { version: '1.0' }, geometricError: 100,
+      root: {
+        boundingVolume: { region: regionRad(region.west, region.south, region.east, region.north) },
+        geometricError: 100, refine: 'REPLACE', content: { uri: 'coarse.b3dm' },
+        children: [{
+          boundingVolume: { region: regionRad(region.west, region.south, region.east, region.north) },
+          geometricError: 0, content: { uri: 'fine.b3dm' },
+        }],
+      },
+    }));
+    const coarseTile = buildB3dm({ featureTable: { BATCH_LENGTH: 2 }, batchTable: { name: ['a', 'b'] }, glb: quadGlb() });
+    const fineTile = buildB3dm({ featureTable: { BATCH_LENGTH: 2 }, batchTable: { name: ['a', 'c'] }, glb: quadGlb() });
+    // Cache fits the coarse tile alone but not both root + coarse tile, so root gets evicted on update 1.
+    const tightCacheBytes = coarseTile.byteLength + 16;
+    expect(rootJson.byteLength + coarseTile.byteLength).toBeGreaterThan(tightCacheBytes);
+
+    let keys: string[] = [];
+    const session = new TilesetCameraSession(
+      {
+        url,
+        identityProperty: 'name',
+        fetch: mapFetch({
+          [url]: rootJson,
+          'https://tiles.example/coarse.b3dm': coarseTile,
+          'https://tiles.example/fine.b3dm': fineTile,
+        }),
+        featureFilter: 'tiles',
+        maxRequests: 2,
+        maxCacheBytes: tightCacheBytes,
+      },
+      { replace: next => { keys = next.map(item => item.key); } },
+    );
+    expect((await session.update(region, 101)).state).toBe('adopted');
+    expect(keys).toEqual(['["name","a"]', '["name","b"]']);
+    const second = await session.update(region, 0);
+    expect(second).toEqual({ state: 'retained', reason: 'requests' });
+    expect(keys).toEqual(['["name","a"]', '["name","b"]']);
+    session.dispose();
+  });
+
   it('does not burn IDs on host admission failure and supersedes queued views', async () => {
     let refuse = true;
     const session = new TilesetCameraSession({ url, identityProperty: 'name', fetch: source(), featureFilter: 'tiles' },

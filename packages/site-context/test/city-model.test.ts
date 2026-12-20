@@ -35,7 +35,11 @@ it('retains an undeclared local frame and preserves incomplete parser diagnostic
   raw.diagnostics = [{ code: 'surface_refused', object_id: 'building-1', message: 'Independent bad surface' }];
   const snapshot = await context.contextSnapshotFromCityModel(raw, { id: 'source', name: 'local.json' });
   expect(snapshot.frame.crs).toBeNull(); expect(snapshot.frame.verticalCrs).toBeNull();
+  expect(snapshot.sources[0].frame).toEqual({ crs: null, verticalCrs: null, horizontalUnitToMetres: null, verticalUnitToMetres: null, axes: null });
+  expect(snapshot.sources[0].operation.kind).toBe('unknown');
+  expect(snapshot.sources[0].operation.accuracyMetres).toBeNull();
   expect(snapshot.layers[0].complete).toBe(false);
+  expect(snapshot.layers[0].issues.some(issue => issue.code === 'source-frame-undeclared')).toBe(true);
   expect(snapshot.layers[0].issues.some(issue => issue.code === 'surface_refused')).toBe(true);
   expect(snapshot.layers[0].coverage.status).toBe('unknown');
 });

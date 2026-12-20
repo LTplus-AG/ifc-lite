@@ -60,8 +60,14 @@ export async function planReceivedTerrainCoverage(
   // would put a west-only baseline ahead of the preferred east-side source.
   const evidenceKeys = new Set(received.map(evidence => evidence.datasetKey));
   const predecessors = new Map<string, Set<string>>();
+  const admittedBoundsByKey = new Map<string, ContextBounds[]>();
   for (const patch of plan.patches) {
     const keys = [...new Set(patch.choices.map(choice => `${choice.providerId}/${choice.datasetId}`).filter(key => evidenceKeys.has(key)))];
+    for (const key of keys) {
+      let list = admittedBoundsByKey.get(key);
+      if (!list) { list = []; admittedBoundsByKey.set(key, list); }
+      list.push(patch.bounds);
+    }
     for (let i = 0; i < keys.length; i++) {
       const before = predecessors.get(keys[i]) ?? new Set<string>();
       for (let j = 0; j < i; j++) before.add(keys[j]);
@@ -77,9 +83,47 @@ export async function planReceivedTerrainCoverage(
     for (const before of predecessors.values()) before.delete(next);
   }
   const candidates: Omit<ReceivedTerrainCoverage, 'datasetKey'>[] = [];
-  for (const key of orderedKeys) for (const evidence of received) if (evidence.datasetKey === key) {
-    candidates.push({ sourceId: evidence.sourceId, compatibilityKey: evidence.compatibilityKey,
-      state: evidence.state, regions: evidence.regions });
+  let invalidRegionError: string | null = null;
+  let totalClippedRegions = 0;
+  for (const key of orderedKeys) {
+    const admitted = admittedBoundsByKey.get(key) ?? [];
+    for (const evidence of received) {
+      if (evidence.datasetKey !== key) continue;
+      const clipped: ContextBounds[] = [];
+      for (const region of evidence.regions) {
+        try {
+          assertContextBounds(region);
+        } catch (error) {
+          invalidRegionError ??= error instanceof Error ? error.message : String(error);
+          continue;
+        }
+        for (const patchBounds of admitted) {
+          const west = Math.max(region[0], patchBounds[0]);
+          const south = Math.max(region[1], patchBounds[1]);
+          const east = Math.min(region[2], patchBounds[2]);
+          const north = Math.min(region[3], patchBounds[3]);
+          if (west < east && south < north) {
+            clipped.push([west, south, east, north]);
+            if (++totalClippedRegions > 256) {
+              throw new RangeError('received terrain evidence identity/region budget exceeded');
+            }
+          }
+        }
+      }
+      candidates.push({
+        sourceId: evidence.sourceId,
+        compatibilityKey: evidence.compatibilityKey,
+        state: evidence.state,
+        regions: clipped,
+      });
+    }
+  }
+  if (invalidRegionError !== null) {
+    return {
+      patches: [{ bounds: [...bounds], sourceId: null }],
+      complete: false,
+      issues: [`received-terrain-coverage-unavailable: ${invalidRegionError}`],
+    };
   }
   try {
     const json = await resolveContextCoverage(JSON.stringify({ bounds, compatibilityKey, candidates }), wasm);

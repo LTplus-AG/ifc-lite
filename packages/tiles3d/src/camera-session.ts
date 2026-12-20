@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { FeatureMesh } from './content/features.js';
-import { BudgetedFetcher, type TilesCache } from './fetcher.js';
+import { BudgetExhaustedError, BudgetedFetcher, type TilesCache } from './fetcher.js';
 import { positiveInteger } from './limits.js';
 import { readTilesetRegionUsing, type ReadTilesetRegionOptions, type RegionReadResult } from './read.js';
 import { prepareRegion, type GeoRegion } from './volume.js';
@@ -127,6 +127,7 @@ export class TilesetCameraSession {
         maxDecodedVertices: maxVertices, maxDecodedIndices: maxIndices, signal: controller.signal }, this.fetcher.fork(controller.signal));
     } catch (cause) {
       if (controller.signal.aborted || this.disposed) return { state: 'superseded' };
+      if (cause instanceof BudgetExhaustedError) return { state: 'retained', reason: cause.reason };
       throw cause;
     }
     if (generation !== this.generation || this.disposed || controller.signal.aborted) return { state: 'superseded' };

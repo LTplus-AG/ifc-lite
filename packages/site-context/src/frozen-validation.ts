@@ -49,7 +49,7 @@ function refuseCredentialUrls(value: unknown): void {
       }
     } else if (current && typeof current === 'object') {
       for (const [key, child] of Object.entries(current)) {
-        check(!/^(?:authorization|cookie|password|access_token|refresh_token|api[-_]?key)$/i.test(key), 'frozen declarations cannot contain credential fields');
+        check(!/^(?:authorization|cookie|password|access_token|refresh_token|token|api[-_]?key|secret|signature|credential)$/i.test(key), 'frozen declarations cannot contain credential fields');
         pending.push(child);
       }
     }

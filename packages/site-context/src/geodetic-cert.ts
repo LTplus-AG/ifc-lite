@@ -65,12 +65,34 @@ export async function certifySiteControlPoints(
   return JSON.parse(json) as GeodeticPlacementReceipt;
 }
 
+const MAX_GEOID_GRID_BYTES = 32 * 1024 * 1024;
+const MAX_GEOID_POINTS_JSON_BYTES = 8 * 1024 * 1024;
+
 /** Verify an `IFCG` binary shift grid and evaluate vertical shifts at WGS84 `[lon, lat]` points in Rust/WASM. */
 export async function evaluateSiteGeoidGrid(
   gridBytes: Uint8Array,
   pointsLonLat: readonly (readonly [number, number])[],
   expectedSha256?: string,
 ): Promise<GeoidGridEvaluationResult> {
-  const json = await evaluateGeoidGridPoints(gridBytes, expectedSha256, JSON.stringify(pointsLonLat));
+  if (gridBytes.byteLength > MAX_GEOID_GRID_BYTES) {
+    throw new RangeError('geoid grid exceeds 32 MiB');
+  }
+  const pointsJson = JSON.stringify(pointsLonLat);
+  if (pointsJson.length > MAX_GEOID_POINTS_JSON_BYTES) {
+    throw new RangeError('geoid points request exceeds 8 MiB');
+  }
+  let payload = gridBytes;
+  if (expectedSha256 !== undefined) {
+    // Snapshot after the 32 MiB guard so the verified bytes and WASM input are identical.
+    const snapshot = new Uint8Array(gridBytes.byteLength);
+    snapshot.set(gridBytes);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', snapshot.buffer));
+    const actual = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (actual !== expectedSha256.toLowerCase()) {
+      throw new Error(`IFCG geoid grid SHA-256 digest mismatch: expected ${expectedSha256}, got ${actual}`);
+    }
+    payload = snapshot;
+  }
+  const json = await evaluateGeoidGridPoints(payload, expectedSha256, pointsJson);
   return JSON.parse(json) as GeoidGridEvaluationResult;
 }

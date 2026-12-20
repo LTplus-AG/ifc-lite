@@ -116,8 +116,10 @@ describe('#13091 frozen rendered context package', () => {
   it('rejects signed URLs and credentials already embedded in source metadata', async () => {
     const document=sample();document.sources[0].provenance.asset='https://fixture.test/model?X-Amz-Signature=secret';
     await expect(context.freezeContextSnapshot(await context.encodeContextSnapshotGlb(document))).rejects.toThrow(/signed URLs/);
-    document.sources[0].provenance={Authorization:'Bearer secret'};
-    await expect(context.freezeContextSnapshot(await context.encodeContextSnapshotGlb(document))).rejects.toThrow(/credential fields/);
+    for (const field of ['Authorization', 'token', 'secret', 'signature', 'credential']) {
+      document.sources[0].provenance = { [field]: 'secret-value' };
+      await expect(context.freezeContextSnapshot(await context.encodeContextSnapshotGlb(document))).rejects.toThrow(/credential fields/);
+    }
   });
   it('bounds oversized input, serialized manifests and nesting before parsing or copying', async () => {
     await expect(context.freezeContextSnapshot(new Uint8Array(128*1024*1024+1))).rejects.toThrow(/128 MiB/);

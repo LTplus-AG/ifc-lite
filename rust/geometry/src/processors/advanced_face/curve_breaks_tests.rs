@@ -132,7 +132,7 @@ fn a_bend_inside_a_short_knot_span_breaks_the_grid_at_its_ends() {
 }
 
 #[test]
-fn the_bend_test_evaluates_each_parameter_once() {
+fn consecutive_bend_tests_reuse_the_same_chord_endpoints() {
     let calls = std::cell::Cell::new(0);
     let at = |t: f64| {
         calls.set(calls.get() + 1);

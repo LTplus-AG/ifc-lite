@@ -12,7 +12,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::expand_knots;
-use super::curve_breaks::{bend_test, chord_distance, span_depths, with_knot_breaks};
+use super::curve_breaks::{bend_test, chord_distance, probe_valid, span_depths, with_knot_breaks};
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
@@ -359,7 +359,10 @@ fn chord_samples(
 ) -> Vec<(f64, Point3<f64>)> {
     let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
     let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
-    let grid: Vec<f64> = (0..=seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)).collect();
+    // Reconstructing the last parameter from the range can lose t_hi to cancellation.
+    let mut grid = vec![t_lo];
+    grid.extend((1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)));
+    grid.push(t_hi);
     let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
     let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
@@ -376,8 +379,8 @@ fn chord_samples(
         let (lo, p_lo) = samples[samples.len() - 1];
         let mut pending = vec![(lo, p_lo, hi, parsed.at(hi), 0u32)];
         while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
-            if depth < max_depth {
-                let mid = f64::midpoint(lo, hi);
+            let mid = f64::midpoint(lo, hi);
+            if depth < max_depth && probe_valid(&parsed.knots, mid) {
                 let p_mid = parsed.at(mid);
                 if off_chord(&p_mid, &p_lo, &p_hi) {
                     pending.push((mid, p_mid, hi, p_hi, depth + 1));

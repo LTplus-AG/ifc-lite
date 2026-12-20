@@ -5,8 +5,7 @@
 //! Knots a B-spline edge's uniform sample grid must not step over, and how
 //! deep each resulting span may be refined.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::Cell;
 
 use crate::math::tol;
 use crate::Point3;
@@ -42,12 +41,19 @@ pub(super) fn with_knot_breaks(
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
         return grid.to_vec();
     }
+    // Coalescing can put the midpoint of a merged span in an original
+    // interval whose denominator vanishes in the basis evaluator.
+    let bends = |t, a, b| probe_valid(knots, t) && bends(t, a, b);
     let distinct = distinct_knots(knots);
     let corners: Vec<f64> = distinct
         .iter()
         .filter(|&&(knot, multiplicity)| multiplicity >= degree && bends_within(knot, grid, &bends))
         .map(|&(knot, _)| knot)
+        .take(cap)
         .collect();
+    if corners.len() >= cap {
+        return grid.to_vec();
+    }
     let mut breaks = skipped_span_ends(&distinct, grid, cap, &bends);
     breaks.extend(&corners);
     if breaks.is_empty() {
@@ -82,7 +88,7 @@ fn settle(
         }
     }
     merged.extend(robbed);
-    merged.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    merged.sort_unstable_by(f64::total_cmp);
     merged.dedup();
     (merged.len() - 1 <= cap).then_some(merged)
 }
@@ -103,7 +109,7 @@ fn holds(samples: &[f64], a: f64, b: f64) -> bool {
 /// the place of its nearest interior grid parameter while that one is still
 /// the grid's, else joins beside it. `None` past `cap` spans.
 fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec<f64>> {
-    breaks.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    breaks.sort_unstable_by(f64::total_cmp);
     breaks.dedup();
     // Every break is a sample besides both ends.
     if breaks.len() + 1 > cap {
@@ -125,22 +131,30 @@ fn take_grid_slots(grid: &[f64], mut breaks: Vec<f64>, cap: usize) -> Option<Vec
             merged.push(knot);
         }
     }
-    merged.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
+    merged.sort_unstable_by(f64::total_cmp);
     merged.dedup();
     Some(merged)
 }
 
-/// [`with_knot_breaks`]'s `bends` for a curve: whether its point `at` one
-/// parameter lies `off_chord` between its points at two others. Each
-/// parameter is evaluated once, however many tests share it.
+/// Consecutive probes share chord endpoints. Cache just the last point in
+/// each role so memory stays constant even on a curve with thousands of knots.
 pub(super) fn bend_test(
     at: impl Fn(f64) -> Point3<f64>,
     off_chord: impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool,
 ) -> impl Fn(f64, f64, f64) -> bool {
-    let known = RefCell::new(HashMap::new());
+    let cache = [const { Cell::new(None) }; 3];
     move |t, a, b| {
-        let point = |s: f64| *known.borrow_mut().entry(s.to_bits()).or_insert_with(|| at(s));
-        off_chord(&point(t), &point(a), &point(b))
+        let point = |i: usize, s: f64| {
+            if let Some((key, p)) = cache[i].get() {
+                if key == s {
+                    return p;
+                }
+            }
+            let p = at(s);
+            cache[i].set(Some((s, p)));
+            p
+        };
+        off_chord(&point(0, t), &point(1, a), &point(2, b))
     }
 }
 
@@ -150,6 +164,13 @@ pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) 
     let len_sq = ab.norm_squared();
     let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
     (p - (a + ab * s)).norm()
+}
+
+/// Level zero uses half-open knot spans. At a repeated knot the interval
+/// on its right determines whether a probe can produce a nonzero basis.
+pub(super) fn probe_valid(knots: &[f64], t: f64) -> bool {
+    let i = knots.partition_point(|&k| k <= t);
+    i == 0 || i == knots.len() || knots[i] - knots[i - 1] >= tol::BASIS_EPS
 }
 
 /// Distinct knot values with their multiplicities. Knots closer than the
@@ -194,18 +215,21 @@ fn skipped_span_ends(
         let i = samples.partition_point(|&t| t <= a);
         let (before, after) = (samples[i - 1], samples[i]);
         if after >= b && (before, after) != (a, b) {
+            if spans.len() == cap {
+                return Vec::new();
+            }
             spans.push((a, b, before, after));
         }
-    }
-    if spans.len() > cap {
-        return Vec::new();
     }
     let mut ends = Vec::new();
     for (a, b, before, after) in spans {
         let mid = f64::midpoint(a, b);
         let bent_mid = bends(mid, before, after);
         if bent_mid || bends(a, before, after) || bends(b, before, after) {
-            let picked = [a, b].into_iter().chain(bent_mid.then_some(mid));
+            // The emitted chord now joins a and b. A dip on the old grid
+            // chord can lie far from this one and get no refinement budget.
+            let keep_mid = bent_mid || bends(mid, a, b);
+            let picked = [a, b].into_iter().chain(keep_mid.then_some(mid));
             ends.extend(picked.filter(|&t| t > lo && t < hi));
         }
     }

@@ -99,16 +99,8 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
   ladders (1 GiB, 4.5 GiB, and 10 GiB) with bounded OS private memory, steady
   interactive orbit/zoom frame rates, late-offset pick and multi-angle verification,
   sub-second warm OPFS reopens, and active multi-level octree draw collapsing.
-- **Optional 500 MiB to < 2 GiB rollout band (`perf-unbounded=500mib`, default unchanged):**
-  `wantsLocalStreaming` accepts the `'500mib'` PostHog variant (and
-  `?perf.unbounded=500mib`) to opt in standalone local STEP files between 500 MiB and
-  the 2 GiB WASM limit while leaving default `< 2 GiB` routing unchanged until field
-  measurements confirm memory, rendering, selection, and property parity across that
-  band. End-to-end comparison on the 1 GiB Holter fixture confirmed drastic private
-  RAM, VRAM, and time-to-interactive reductions plus full Tekla property hydration
-  and late-offset pick parity under `500mib`, while the default whole-file loader
-  remains necessary below 2 GiB for faster cold first-frame and full authoring
-  capabilities (edit, export, clash, federation).
+- **500 MiB+ default local STEP streaming (`perf.unbounded=0` kill switch for full-edit < 2 GiB) + unbounded stability fixes:**
+  Fixed four production blockers on large real models: late renderer acquisition right before preview upload & attach (`UnboundedSessionCoordinator.createTileLayer`) so viewport remounts never orphan the tile layer, async `onTilesChanged` redraw wiring from `UnboundedTileLayer` (`onProductBufferVerified`/`onDrained`) eliminating blank preview stalls, a bounded per-tile `TileBlockCache` + `FileReaderSync` eliminating redundant disk re-reads across closure rounds, and raised closure/OPFS side-data limits with recursive batch half-splitting isolating dense B-rep closures. Promoted `wantsLocalStreaming` default to `>= 500 MiB` (`?perf.unbounded=0` opts out below the 2 GiB WASM limit), keeping smaller files unchanged on the full-edit loader while delivering bounded private memory, low VRAM, fast preview interactivity, and fast warm reopens across architectural, CSG, and million-element campus models.
 
 ## Rust alignment decomposition (W1-03d)
 

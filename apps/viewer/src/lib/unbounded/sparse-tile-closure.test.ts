@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { scoutLookup, sparseReads } from './sparse-tile-closure.js';
+import { installTileClosure, scoutLookup, sparseReads } from './sparse-tile-closure.js';
 
 const MiB = 1024 * 1024;
 const base = 53 * 2 ** 30 + 17;
@@ -124,5 +124,55 @@ describe('sparse tile reads (#13165)', () => {
     assert.deepEqual(second.styleVals, Uint32Array.of(31, 32));
     assert.deepEqual(second.matKeys, Uint32Array.of(24));
     assert.deepEqual(second.voidVals, Uint32Array.of(48));
+  });
+
+  it('caches read blocks across closure rounds so repeated IDs in the same block do not re-read or blow budget', async () => {
+    const blockBytes = 256 * 1024;
+    const payload = new Uint8Array(blockBytes);
+    let slices = 0;
+    const rawBlob = new Blob([payload]);
+    const file = new Proxy(rawBlob, {
+      get(target, prop, receiver) {
+        if (prop === 'slice') {
+          return (start?: number, end?: number, contentType?: string) => {
+            slices++;
+            return target.slice(start, end, contentType);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const index = blocks([[1, 1000, 0, blockBytes]]);
+    const installed = new Set<number>();
+    const deps = new Map<number, number[]>([[1, [2]], [2, [3]], [3, [4]], [4, [5]]]);
+    const api = {
+      sparseExpand(ids: Uint32Array, depth: number) {
+        if (depth === 0) return Uint32Array.from(Array.from(ids).filter(id => !installed.has(id)));
+        const out: number[] = [];
+        for (const id of ids) {
+          for (const d of deps.get(id) ?? []) if (!installed.has(d)) out.push(d);
+        }
+        return Uint32Array.from(out);
+      },
+      sparseInstallFiltered(_bytes: Uint8Array, wanted: Uint32Array) {
+        for (const id of wanted) installed.add(id);
+      },
+      sparseMarkAbsent() {},
+    };
+    const emptySides = {
+      voidKeys: new Uint32Array(0), voidVals: new Uint32Array(0),
+      styleKeys: new Uint32Array(0), styleVals: new Uint32Array(0),
+      matKeys: new Uint32Array(0), matVals: new Uint32Array(0),
+      typeKeys: new Uint32Array(0), typeVals: new Uint32Array(0),
+    };
+    const res = await installTileClosure(
+      api as never,
+      { file, index, lookup: async () => emptySides },
+      Uint32Array.of(1),
+    );
+    assert.equal(res.missingCount, 0);
+    assert.equal(slices, 1, 'all 5 closure rounds in the same 256 KiB block must read the Blob once');
+    assert.deepEqual([...installed].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
   });
 });

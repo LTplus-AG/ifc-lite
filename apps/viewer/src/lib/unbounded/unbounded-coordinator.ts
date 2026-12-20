@@ -53,10 +53,46 @@ export class UnboundedSessionCoordinator {
   private background?: Promise<void>;
   private readonly onPageHide = () => this.dispose();
 
-  constructor(private readonly file: File, private readonly renderer: Renderer) {}
+  constructor(
+    private readonly file: File,
+    private renderer: Renderer,
+    private readonly resolveRenderer?: (signal: AbortSignal) => Promise<Renderer | null>,
+  ) {}
+
+  getRenderer(): Renderer {
+    return this.renderer;
+  }
+
+  private async tryResolveLiveRenderer(): Promise<GPUDevice | null> {
+    if (this.resolveRenderer) {
+      const current = await this.resolveRenderer(this.signal);
+      this.signal.throwIfAborted();
+      const device = current?.getGPUDevice() ?? null;
+      if (current && device) {
+        this.renderer = current;
+        return device;
+      }
+      return null;
+    }
+    return this.renderer.getGPUDevice() ?? null;
+  }
+
+  private async ensureLiveRenderer(): Promise<GPUDevice> {
+    const device = await this.tryResolveLiveRenderer();
+    if (!device) throw new Error('WebGPU is unavailable for local streaming');
+    return device;
+  }
+
+  private async createTileLayer(errorMessage = 'A free WebGPU tile layer is required'): Promise<UnboundedTileLayer> {
+    const device = await this.ensureLiveRenderer();
+    if (this.renderer.getExternalTileLayer()) throw new Error(errorMessage);
+    const layer = new UnboundedTileLayer(device, { onTilesChanged: () => this.renderer.requestRender() });
+    this.layer = layer;
+    return layer;
+  }
 
   async start(callbacks: SessionCallbacks): Promise<UnboundedDataStore> {
-    const { signal, renderer, file } = this;
+    const { signal, file } = this;
     signal.throwIfAborted();
     if (this.opfs) throw new Error('IFC session has already started');
     const started = performance.now();
@@ -70,19 +106,19 @@ export class UnboundedSessionCoordinator {
       if (!support.supported) throw new Error(support.message ?? 'Insufficient local storage for streaming IFC');
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
-      if (!renderer.getGPUDevice()) throw new Error('WebGPU is unavailable for local streaming');
+      await this.ensureLiveRenderer();
       callbacks.onAdmitted();
       signal.throwIfAborted();
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
-      const device = renderer.getGPUDevice();
-      if (!device || renderer.getExternalTileLayer()) throw new Error('A free WebGPU tile layer is required');
-      const layer = this.layer = new UnboundedTileLayer(device);
+      await this.ensureLiveRenderer();
+      if (this.renderer.getExternalTileLayer()) throw new Error('A free WebGPU tile layer is required');
       if (index) {
         const { frame, result, schema } = index;
         const preview = await opfs.readCachedTile(0);
         signal.throwIfAborted();
+        const layer = await this.createTileLayer();
         const store = this.dataStore = new UnboundedDataStore(file, new EntityBlockIndex(64), opfs, schema, frame.lengthScale);
         const hasPreview = preview ? this.uploadPreview(layer, preview) : false;
         let verified = false;
@@ -97,17 +133,17 @@ export class UnboundedSessionCoordinator {
           callbacks.onWarning(new Error('The local IFC file changed. Rebuilding the streaming index.'));
           await opfs.invalidate(fingerprint);
           signal.throwIfAborted();
-          const active = renderer.getGPUDevice();
-          if (!active || renderer.getExternalTileLayer()) throw new Error('Cannot replace the stale IFC tile layer');
+          const active = await this.tryResolveLiveRenderer();
+          signal.throwIfAborted();
+          if (!active || this.renderer.getExternalTileLayer()) throw new Error('Cannot replace the stale IFC tile layer');
           this.demand = new AbortController();
-          const replacement = this.layer = new UnboundedTileLayer(active);
-          await this.coldStart(callbacks, fingerprint, opfs, replacement, performance.now());
+          await this.coldStart(callbacks, fingerprint, opfs, performance.now());
         }, () => { verified = true; }), callbacks);
         return store;
       }
       if (warm.hit) await opfs.invalidate(fingerprint);
       signal.throwIfAborted();
-      return await this.coldStart(callbacks, fingerprint, opfs, layer, started);
+      return await this.coldStart(callbacks, fingerprint, opfs, started);
     } catch (error) {
       this.dispose();
       throw error;
@@ -115,7 +151,7 @@ export class UnboundedSessionCoordinator {
   }
 
   private async coldStart(
-    callbacks: SessionCallbacks, fingerprint: string, opfs: OpfsStorageClient, layer: UnboundedTileLayer, started: number,
+    callbacks: SessionCallbacks, fingerprint: string, opfs: OpfsStorageClient, started: number,
   ): Promise<UnboundedDataStore> {
     const { file, signal } = this;
     callbacks.onProgress('Reading the IFC header and first products…', 1);
@@ -125,8 +161,13 @@ export class UnboundedSessionCoordinator {
     try {
       signal.throwIfAborted();
       const frame = tileFrame(scout);
-      let blob = await this.preview(scout, frame, layer, callbacks);
+      const preview = await this.meshPreview(scout, frame, callbacks);
       signal.throwIfAborted();
+      // Acquire the live renderer right before GPU upload + attach so a viewport
+      // remount during scout/preview meshing cannot orphan the tile layer.
+      const layer = await this.createTileLayer();
+      let blob: ArrayBuffer | null = null;
+      if (preview && this.uploadPreview(layer, preview.buffer) && preview.complete) blob = preview.buffer;
       const store = this.dataStore = new UnboundedDataStore(
         file, EntityBlockIndex.fromSerialized(scout.blocks), opfs, scout.schema, frame.lengthScale,
       );
@@ -170,7 +211,7 @@ export class UnboundedSessionCoordinator {
     return !!payload && payload.tileId === 0 && !!(payload.flatTriangles || payload.instanceCount) && layer.uploadTile(payload);
   }
 
-  private async preview(scout: ScoutResult, frame: TileFrame, layer: UnboundedTileLayer, cb: SessionCallbacks) {
+  private async meshPreview(scout: ScoutResult, frame: TileFrame, cb: SessionCallbacks) {
     if (!scout.firstProductIds.length) return null;
     const { blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals } = scout;
     const meshers = new RecyclingMesherPool({ file: this.file, blocks, frame, wasmModule: null,
@@ -180,7 +221,7 @@ export class UnboundedSessionCoordinator {
         tileId: 0, productIds: scout.firstProductIds, originYup: center(scout.window0BoundsMin, scout.window0BoundsMax),
       }, this.signal);
       this.signal.throwIfAborted();
-      if (this.uploadPreview(layer, result.buffer) && completeTile(result)) return result.buffer;
+      return { buffer: result.buffer, complete: completeTile(result) };
     } catch (error) {
       this.signal.throwIfAborted();
       // A partial window can lack forward dependencies. Continue to the full scan.

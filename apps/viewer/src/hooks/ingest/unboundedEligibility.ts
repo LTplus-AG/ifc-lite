@@ -5,10 +5,11 @@
 import { WASM_SOURCE_BYTE_LIMIT } from '@ifc-lite/parser';
 import { readPerfFlag } from '../../lib/perf/flags.js';
 
-/** Minimum local STEP size eligible for the optional PostHog `perf-unbounded` rollout (`500mib`). */
+/** Minimum local STEP size streamed by default (and via `?perf.unbounded=500mib`). */
 export const UNBOUNDED_POSTHOG_MIN_BYTES = 500 * 1024 * 1024;
 
 const FORCE_ALL_VALUES: readonly unknown[] = [true, 'true', 1, '1'];
+const OPT_OUT_VALUES: readonly unknown[] = [false, 'false', 0, '0'];
 const ROLLOUT_500MIB_VALUES: readonly unknown[] = ['500mib', '500mb', '500m'];
 
 interface Candidate {
@@ -21,8 +22,11 @@ interface Candidate {
 
 /**
  * Standalone local STEP only.
- * - Default (`false` / unset): auto-routes only at `>= 2 GiB` (`WASM_SOURCE_BYTE_LIMIT`).
- * - PostHog variant `'500mib'` (or `'500mb'`): opts in `500 MiB .. < 2 GiB` while keeping `< 500 MiB` on the full-edit loader.
+ * - Default (unset / `null` / `'500mib'`): auto-routes at `>= 500 MiB` so 1 GB+
+ *   models stay well below 2.5 GB RAM on 8 GB laptops while `< 500 MiB` keeps
+ *   the full-edit loader.
+ * - Explicit kill switch (`false` / `'false'` / `0` / `'0'`): keeps `500 MiB .. < 2 GiB`
+ *   on the full-edit loader; `>= 2 GiB` (`WASM_SOURCE_BYTE_LIMIT`) remains mandatory.
  * - Explicit override (`true` / `'1'`): forces streaming at any size (e.g. `?perf.unbounded=1`).
  */
 export const wantsLocalStreaming = (
@@ -36,5 +40,9 @@ export const wantsLocalStreaming = (
     return true;
   }
   const normalized = typeof flag === 'string' ? flag.trim().toLowerCase() : flag;
-  return ROLLOUT_500MIB_VALUES.includes(normalized) && file.size >= UNBOUNDED_POSTHOG_MIN_BYTES;
+  if (OPT_OUT_VALUES.includes(normalized)) return false;
+  if (normalized === undefined || normalized === null || normalized === '' || ROLLOUT_500MIB_VALUES.includes(normalized)) {
+    return file.size >= UNBOUNDED_POSTHOG_MIN_BYTES;
+  }
+  return false;
 };

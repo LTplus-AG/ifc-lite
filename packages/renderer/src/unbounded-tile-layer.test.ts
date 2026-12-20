@@ -3605,4 +3605,28 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
       layer.destroy();
     }
   });
+
+  it('invokes onTilesChanged when async product-buffer verification completes for an uploaded tile', async () => {
+    const fake = createFakeGpuDevice();
+    const scopeResolvers: Array<(err: GPUError | null) => void> = [];
+    const devWithScope = Object.assign(Object.create(fake.device), {
+      pushErrorScope: () => {},
+      popErrorScope: () => new Promise<GPUError | null>((resolve) => { scopeResolvers.push(resolve); }),
+    }) as GPUDevice;
+    let notifications = 0;
+    const layer = new UnboundedTileLayer(devWithScope, {
+      onTilesChanged: () => { notifications++; },
+    });
+    try {
+      const ok = layer.uploadTile(makeTilePayload(42, { originYup: [0, 0, 0], productIds: [1001] }));
+      assert.equal(ok, true);
+      assert.equal(notifications, 0, 'not notified before async popErrorScope resolves');
+      assert.ok(scopeResolvers.length >= 1, 'uploadTile must register at least one async error scope');
+      for (const resolve of scopeResolvers) resolve(null);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.ok(notifications >= 1, `onTilesChanged must fire once async verification finishes (got ${notifications})`);
+    } finally {
+      layer.destroy();
+    }
+  });
 });

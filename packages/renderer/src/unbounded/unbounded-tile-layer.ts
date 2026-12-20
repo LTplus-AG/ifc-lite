@@ -84,20 +84,15 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   private gpuVisVersion = 0; private frameCounter = 0; private tileEpoch = 0; private evictions = 0;
   private lastVisibleTriangles = 0; private lastVisibleDraws = 0; private lastColorHlodDrawn = 0; private destroyed = false;
   private onCameraFrame: ((eye: readonly [number, number, number], fovY: number, vpH: number) => void) | null = null;
-  private readonly onUncapturedError = (ev: Event) => {
-    console.error('[unbounded][WebGPU]', (ev as GPUUncapturedErrorEvent).error?.message ?? String(ev));
-  };
+  private readonly onTilesChanged: (() => void) | null;
+  private readonly onUncapturedError = (ev: Event) => { console.error('[unbounded][WebGPU]', (ev as GPUUncapturedErrorEvent).error?.message ?? String(ev)); };
 
-  constructor(device: GPUDevice, opts?: { tilePoolBytes?: number; protoPoolBytes?: number; productBudgetBytes?: number; modelIndex?: number }) {
+  constructor(device: GPUDevice, opts?: { tilePoolBytes?: number; protoPoolBytes?: number; productBudgetBytes?: number; modelIndex?: number; onTilesChanged?: () => void }) {
     this.device = device;
     this.defaultModelIndex = (opts?.modelIndex ?? 0) >>> 0;
+    this.onTilesChanged = opts?.onTilesChanged ?? null;
     const poolUsage = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST;
-    const onDrained = () => {
-      if (this.destroyed) return;
-      this.promoteReadyStagedTiles();
-      this.hlodBoxes.markDirty();
-      this.tileEpoch++;
-    };
+    const onDrained = () => { if (!this.destroyed) { this.promoteReadyStagedTiles(); this.hlodBoxes.markDirty(); this.tileEpoch++; this.onTilesChanged?.(); } };
     this.tilePool = new UnboundedGpuPagePool(device, opts?.tilePoolBytes ?? DEFAULT_TILE_POOL_BYTES, poolUsage, 'unbounded-tiles', onDrained);
     this.protoPool = new UnboundedGpuPagePool(device, opts?.protoPoolBytes ?? DEFAULT_PROTO_POOL_BYTES, poolUsage, 'unbounded-protos', onDrained);
     this.protos = new UnboundedPrototypeRegistry(this.protoPool);
@@ -222,10 +217,11 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     if (this.destroyed) return;
     const isStaged = this.stagedTiles.get(tileId) === tile;
     if (!isStaged && this.tiles.get(tileId) !== tile) return;
-    if (!ok) { if (isStaged) this.discardStagedTile(tileId); else this.evictTile(tileId); return; }
+    if (!ok) { if (isStaged) this.discardStagedTile(tileId); else this.evictTile(tileId); this.onTilesChanged?.(); return; }
     tile.productBufferPending = false;
     if (isStaged) this.promoteReadyStagedTiles();
     else { this.hlodBoxes.markDirty(); this.tileEpoch++; }
+    this.onTilesChanged?.();
   }
 
   private evictToHighWater(protectTileId: number): void {

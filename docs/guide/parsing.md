@@ -11,10 +11,11 @@ of wrapping them. These checks do not raise the browser engine's capacity.
 ## Opening large IFC files in the web viewer
 
 With the default **exact geometry engine**, the web viewer automatically
-streams a standalone local STEP `.ifc` file at **2 GiB (2,147,483,648 bytes)
-or larger**. If you selected the experimental retained engine, it refuses
-files at this size before reading them. Choose **Retry** to reopen the file
-with the exact engine.
+streams a standalone local STEP `.ifc` file at **500 MiB (524,288,000 bytes)
+or larger** so 1 GiB+ models open quickly and stay well under 2.5 GB of total
+memory on 8 GB laptops. If you selected the experimental retained engine, it
+refuses files at or above 2 GiB before reading them. Choose **Retry** to reopen
+the file with the exact engine.
 
 A preview can appear while the viewer indexes
 the rest of the file. Reopening uses a cached index while the viewer checks
@@ -24,7 +25,7 @@ Use a regular browser window with WebGPU and allow persistent storage for
 the viewer site. The viewer checks the estimated quota and tests synchronous
 file access in the browser's origin private file system (OPFS) before
 replacing the current model. It also requires the browser to grant persistent
-storage for files at or above the threshold. A browser can deny this even in
+storage for files at or above 2 GiB. A browser can deny this even in
 a regular window. If that happens, check site permissions or use the native
 CLI. If space is low, clear unneeded cached models and free disk space.
 Quota estimates cannot guarantee that later writes will succeed.
@@ -36,12 +37,11 @@ measurement snapping, and adding federated models are unavailable.
 Open an extracted STEP file directly. Archives, IFCX overlays, and layer
 merges do not use this route.
 
-Smaller files keep their normal loading behavior. To try streaming a
-smaller standalone IFC, add `?perf.unbounded=1` to the viewer URL before
-opening it, or `?perf.unbounded=500mib` to enable streaming only for files
-at or above 500 MiB. The `perf-unbounded` rollout flag supports the same
-boolean and `500mib` variants. Neither flag changes the selected engine or
-disables automatic streaming at the threshold for the exact engine.
+Files smaller than 500 MiB keep the full-edit loading behavior. To force
+full-edit mode for a file between 500 MiB and 2 GiB, add `?perf.unbounded=0`
+to the viewer URL before opening it. To stream a smaller standalone IFC, add
+`?perf.unbounded=1`. Neither flag changes the selected engine or disables
+automatic streaming at or above 2 GiB for the exact engine.
 
 ## Overview
 
@@ -546,8 +546,8 @@ present but is not a JSON object reports `invalidStamp`. With a valid pin,
 an empty stamp (`ifcxparam::derived` set to `{}`) reports `outputDigest` because
 the digest map is missing. A valid stamp with `outputDigest: {}` can describe
 a conditional bake that emitted no children. Required envelopes still apply.
-An inheritance cycle or a truncated inherited input reports `unverified` with
-that code and keeps the stored geometry without dispatching an evaluator.
+An inheritance cycle or a truncated inherited input reports pending with code
+`unverified` and keeps the stored geometry without dispatching an evaluator.
 Two inheritance branches carrying a single ancestor’s input share one
 authored opinion. Separate authors conflict even when their values match.
 A forbidden type override or conflicting inherited
@@ -559,8 +559,8 @@ A baked child's digest covers its authored template reference and its own
 null attribute masks, even though those masks disappear from the visible
 attribute map. If the template
 supplies or masks the mesh, transform, visibility, diffuse color or opacity, the digest
-cannot verify those inherited values. The reader reports `unverified` with that
-code and keeps the stored geometry without evaluation.
+cannot verify those inherited values. The reader reports pending with
+code `unverified` and keeps the stored geometry without evaluation.
 The same applies to inherited USD removal masks and missing or cyclic
 baked templates, even when the child
 owns its mesh. The missing information could affect placement or visibility.
@@ -596,32 +596,16 @@ v1 or unversioned stamps. Evaluators can also express an empty Body or Body part
 and indices stays current on reopen. An empty mesh cannot satisfy a
 required clearance envelope. Non-type edges
 contribute to the stored input hash but cannot supply typed values for
-evaluation. A stale template-only value reports `stale` instead of dispatching
+evaluation. A stale template-only value reports pending instead of dispatching
 an incomplete request. An explicitly unsupported stamp language reports
 `unverified` and prevents evaluation. In both cases the reader keeps the
 stored geometry.
 
-Each occurrence reports at most one status. An occurrence whose stamps and
-digests match its inputs reports `unverified` without a code, because matching
-stamps do not show that the geometry follows from the inputs. With a code, a
-check could not finish: `unverified` for the cases above, or `limitMesh` for a
-baked mesh of more than 1,000,000 points (50,000,000 in one file). An occurrence
-the evaluator refreshed is current and reports nothing. If the evaluator finds
-the same source hash but other geometry, the stored geometry stays and the
-occurrence reports `unverified` with code `outputDigest`. A bake whose digests do
-not match is `invalid`, also when the file does not hold its definition or
-another check could not finish. Baked geometry without a derived record is
-checked against its own marker, and is `invalid` on a node with a pin.
-
-Type nodes are not placed objects, so the reader does not draw their geometry.
-A type node is a node with an IFC type class (`IfcValveType`), a node that an
-occurrence inherits through the edge named after its class (`valveType` for
-`IfcValve`), a classless node that another classless node inherits through a
-`*Type` edge, or a node with its own `ifcxparam::row` or `ifcxparam::catalog` and
-no `*Type` edge. An element whose class has no type class in IFC stays an
-element. This holds for files without `ifcxparam::` keys too. Occurrences still
-draw the geometry they inherit, also when only their type lists them. A type node
-that carries a derived record or baked children is `invalid`.
+When the input hash matches but the reader cannot fully verify the stored
+bake, it reports pending with code `unverified`. If a profile change triggers
+a successful refresh, the reader uses the refreshed meshes for extraction.
+The diagnostic still refers to the stored bake. Diagnostic silence alone
+cannot authorize a write or certify all transitive dependencies.
 
 ### IFC5 Features
 

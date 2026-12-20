@@ -64,11 +64,13 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
     args.settle();
     return;
   }
-  const session = new UnboundedSessionCoordinator(file, renderer);
   let unsubscribe: (() => void) | undefined;
   let published = false;
   let warned = false;
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
+  const session = new UnboundedSessionCoordinator(file, renderer, (sessionSignal) =>
+    waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
+  );
   const dispose = () => {
     unsubscribe?.();
     signal.removeEventListener('abort', dispose);
@@ -88,10 +90,11 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
       },
       onReady({ dataStore, boundsMinYup, boundsMaxYup, rtcZup, needsShift, warmHit, hasPreview }) {
         if (!isCurrent() || !owns()) return dispose();
+        const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
         const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, streamingFrame(rtcZup, needsShift));
         const geometryResult: GeometryResult = {
-          meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: renderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
+          meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
         state.setIfcDataStore(dataStore);
         state.setGeometryResult(geometryResult);
@@ -102,8 +105,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
           interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
         });
-        renderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
-        renderer.requestRender();
+        activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+        activeRenderer.requestRender();
         if (!published) {
           published = true;
           signal.removeEventListener('abort', dispose);
@@ -112,6 +115,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
       },
       onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount }) {
         if (!owns()) return dispose();
+        const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
         const current = state.models.get(modelId);
         if (current?.geometryResult) {
@@ -121,13 +125,13 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<void> {
           state.updateCoordinateInfo(coordinateInfo);
           state.updateModel(modelId, { geometryResult, metadataLoadState: 'lazy',
             interactiveReady: true, geometryLoadState: 'interactive' });
-          if (!current.interactiveReady) renderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+          if (!current.interactiveReady) activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         }
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info('Partial IFC index. ' + oversizedIdCount + ' oversized IDs and ' +
             truncatedRecordCount + ' records with incomplete data.');
         }
-        renderer.requestRender();
+        activeRenderer.requestRender();
       },
       onWarning(error) {
         if (!owns()) return;

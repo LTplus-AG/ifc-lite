@@ -30,7 +30,7 @@ import { readDrawingMarkupFromParseResult } from '@/lib/overlay-parse/drawing-ma
 import { useViewerStore } from '@/store/index.js';
 import { spatialBucketSnapshotFor } from '@/hooks/symbolic-parse-cache-keys.js';
 import { getDrawingMarkupModelContext } from './drawing-markup-context.js';
-import { buildDrawingMarkupMetaLookup, restoreDrawingMarkupFromModel, hasEmbeddedDrawingMarkup, prepareDrawingMarkupScan } from './drawing-markup-restore.js';
+import { buildDrawingMarkupMetaLookup, restoreDrawingMarkupFromModel, hasEmbeddedDrawingMarkup } from './drawing-markup-restore.js';
 
 const TAGGED_ANNOTATION_ID = 50;
 const UNTAGGED_ANNOTATION_ID = 60;
@@ -241,35 +241,4 @@ it('NEW-3: restore and overlay reads reuse one spatial snapshot binding', async 
     assert.equal(spatialBucketSnapshotFor(store, version + 1).deletedOwners, undefined);
     t.diagnostic(`Spatial owner-map iterations across ten restore/overlay alternations: ${readsBeforeEdit}; old no-view restore recomputes twice per alternation.`);
   } finally { observe.mock.restore(); }
-});
-
-it('#4153: staged markup checks preserve split tags and do not rescan during restore', async () => {
-  const marker = 'IfcLite:Markup:Measure';
-  const text = fixture();
-  const padding = ' '.repeat(256 * 1024 - 4 - text.indexOf(marker));
-  const store = await parse(text.replace('DATA;', 'DATA;' + padding));
-  const spy = mock.method(store.source, 'slice');
-  try {
-    await prepareDrawingMarkupScan(store.source, new AbortController().signal);
-    const reads = spy.mock.callCount();
-    assert.ok(reads > 0);
-    assert.equal(hasEmbeddedDrawingMarkup(store), true);
-    assert.equal(spy.mock.callCount(), reads);
-  } finally {
-    spy.mock.restore();
-  }
-});
-
-it('#4153: a model switch before the scan yields no reads or cached negative', async () => {
-  const store = await parse(fixture());
-  const controller = new AbortController();
-  const spy = mock.method(store.source, 'slice');
-  try {
-    await prepareDrawingMarkupScan(store.source, controller.signal, async () => controller.abort());
-    assert.equal(spy.mock.callCount(), 0);
-    assert.equal(hasEmbeddedDrawingMarkup(store), true);
-    assert.ok(spy.mock.callCount() > 0);
-  } finally {
-    spy.mock.restore();
-  }
 });

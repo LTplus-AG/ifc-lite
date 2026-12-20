@@ -286,11 +286,13 @@ export function useDrawingMarkupRestoreOnLoad(): void {
     };
     // The first parse notification must not trigger a synchronous whole-file
     // read while the scan is pending. start() reads the latest cache and edits.
-    if (dataStore.source?.byteLength > 1024 * 1024 && canReadDrawingAnnotations(dataStore)
+    const scan = dataStore.source?.byteLength > 1024 * 1024 && canReadDrawingAnnotations(dataStore)
       && markupFieldsEmpty()
       && hasPersistedMarkupEntryFor(activeModelId) !== true
-      && !useViewerStore.getState().getMutationView(activeModelId)?.hasPendingChanges()) {
-      void prepareDrawingMarkupScan(dataStore.source, controller.signal).then(start).catch((error: unknown) => {
+      && !useViewerStore.getState().getMutationView(activeModelId)?.hasPendingChanges()
+      ? prepareDrawingMarkupScan(dataStore.source, controller.signal) : undefined;
+    if (scan) {
+      void scan.then(start).catch((error: unknown) => {
         console.warn('[Drawing markup] Restore failed', error);
       });
     } else {

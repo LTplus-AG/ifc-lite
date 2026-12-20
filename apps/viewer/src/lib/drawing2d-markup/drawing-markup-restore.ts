@@ -118,13 +118,22 @@ function* scanEmbeddedMarkup(source: IfcDataStore['source']): Generator<void, bo
   return false;
 }
 
-export async function prepareDrawingMarkupScan(
-  source: IfcDataStore['source'], signal: AbortSignal, yieldTask = yieldForPaint,
-): Promise<void> {
+export function prepareDrawingMarkupScan(
+  source: IfcDataStore['source'], signal: AbortSignal,
+): Promise<void> | undefined {
   if (signal.aborted || !source.byteLength || embeddedMarkup.has(source)) return;
   const scan = scanEmbeddedMarkup(source);
+  // Authoring tools often put STEP escapes in the header. In that case the
+  // first bounded read decides the result and parsing can start immediately.
+  if (scan.next().done) return;
+  return finishDrawingMarkupScan(source, signal, scan);
+}
+
+async function finishDrawingMarkupScan(
+  source: IfcDataStore['source'], signal: AbortSignal, scan: Generator<void, boolean>,
+): Promise<void> {
   do {
-    await yieldTask();
+    await yieldForPaint();
     if (signal.aborted || embeddedMarkup.has(source)) return;
     const deadline = performance.now() + 4;
     do {

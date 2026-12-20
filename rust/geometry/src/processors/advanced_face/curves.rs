@@ -11,7 +11,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
-use super::bspline_parse::expand_knots;
+use super::bspline_parse::{expand_knots, numbers, point_row, weight_row};
 use super::curve_breaks::{bend_test, chord_distance, probe_valid, span_depths, with_knot_breaks};
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
@@ -47,9 +47,8 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
         if mults.is_empty() || mults.len() != knots.len() {
             continue;
         }
-        let mults = mults.iter().map(|v| v.as_int()).collect::<Option<Vec<_>>>().ok_or(Refused)?;
-        let knots = knots.iter().map(|v| v.as_float().filter(|k| k.is_finite())).collect::<Option<Vec<_>>>();
-        let knots = knots.ok_or(Refused)?;
+        let mults = numbers(mults, ifc_lite_core::AttributeValue::as_int).ok_or(Refused)?;
+        let knots = numbers(knots, |v| v.as_float().filter(|k| k.is_finite())).ok_or(Refused)?;
         let (lo, hi) = knots.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &k| (lo.min(k), hi.max(k)));
         if !(hi - lo).is_finite() {
             return Err(Refused);
@@ -64,18 +63,11 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
 /// path applies (#7687). A missing, short, non-numeric or non-positive entry
 /// refuses the curve (#7750): sampling it unweighted drew a different curve.
 fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<Vec<f64>, Refused> {
-    let weights = curve
+    curve
         .list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA)
-        .ok_or(Refused)?
-        .iter()
-        .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Refused)?;
-    if weights.len() == control_points {
-        Ok(weights)
-    } else {
-        Err(Refused)
-    }
+        .filter(|row| row.len() == control_points)
+        .and_then(weight_row)
+        .ok_or(Refused)
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -194,15 +186,7 @@ fn parse_bspline_curve(
         super::bspline_budget::note_curve_capped();
         return Ok(None);
     }
-    let control_points = cp_list
-        .iter()
-        .map(|ref_val| {
-            let id = ref_val.as_entity_ref()?;
-            let [x, y, z] = decoder.point3(id).ok()?;
-            Some(Point3::new(x, y, z))
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Refused)?;
+    let control_points = point_row(cp_list, decoder).map_err(|_| Refused)?;
     let weights = if curve.ifc_type == IfcType::IfcRationalBSplineCurveWithKnots {
         Some(parse_curve_weights(curve, control_points.len())?)
     } else {

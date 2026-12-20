@@ -107,9 +107,19 @@ function* staleOccurrences(
   { onParamDiagnostic, evaluator }: IfcxParseOptions,
 ) {
   const bakes = checkBakedNodes(composed);
+  // Validate ownership even for classless types whose baked children were
+  // already checked through an occurrence and thus omitted from bakes.
+  for (const path of typeNodes(composed).keys()) {
+    const node = composed.get(path);
+    if (!node || (!ownKeys(node).has(PARAM_DERIVED) && !hasBakedChildren(node))) continue;
+    const error = bakes.get(node)?.error;
+    onParamDiagnostic?.(error?.code === 'outputDigest'
+      ? { path, status: 'invalid', code: error.code, message: error.message }
+      : { path, status: 'invalid', message: 'A type node cannot carry a derived record or baked geometry' });
+    bakes.delete(node);
+  }
   if (bakes.size === 0) return;
   const { documents, profiles } = projectContext(composed);
-  const types = typeNodes(composed);
   const definitions = new Map<string, ReturnType<typeof readDefinition>>();
   for (const [node, bake] of bakes) {
     const path = node.path;
@@ -127,10 +137,6 @@ function* staleOccurrences(
       continue;
     }
     if (recorded && expressId === undefined) continue;
-    if (types.has(path) && (ownKeys(node).has(PARAM_DERIVED) || hasBakedChildren(node))) {
-      invalid(new Error('A type node cannot carry a derived record or baked geometry'));
-      continue;
-    }
     if (!recorded || expressId === undefined) {
       if (node.attributes.has(PARAM_REF)) invalid(new Error('Baked parametric geometry has no derived record'));
       else if (bake.error) invalid(bake.error);

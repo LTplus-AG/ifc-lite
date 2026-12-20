@@ -270,3 +270,18 @@ it('ifcx-param#34 a type node with baked children and no record is invalid', asy
   type.children = { Body: body.path };
   assert.deepEqual(await report([nodes], never), [['type', 'invalid'], ['valve', 'unverified']]);
 });
+
+it('ifcx-param#34 a classless row with its own valid derived record is invalid', async () => {
+  const { nodes, derived } = sample();
+  nodes.push({
+    path: 'row',
+    attributes: { 'ifcxparam::row': {}, 'ifcxparam::derived': { ...derived, outputDigest: {} } },
+  });
+  assert.deepEqual(await report([nodes], never), [['row', 'invalid'], ['valve', 'unverified']]);
+});
+
+it('ifcx-param#34 a classless row cannot own a baked child shared with a recorded occurrence', async () => {
+  const { nodes, body } = sample();
+  nodes.push({ path: 'row', attributes: { 'ifcxparam::row': {} }, children: { Body: body.path } });
+  assert.deepEqual(await report([nodes], never), [['row', 'invalid'], ['valve', 'unverified']]);
+});

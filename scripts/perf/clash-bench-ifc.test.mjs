@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { subdividedBox } from './clash-bench-meshes.mjs';
 import { generateClashBenchIfc } from './gen-clash-bench-ifc.mjs';
 import { memDelta, updatePeak, withPeakTracking } from './clash-1gb-probe-env.mjs';
-import { evaluateTargetChecks, publishedCompleteResult } from './clash-1gb-probe-scenarios.mjs';
+import { evaluateRenderer, evaluateTargetChecks, publishedCompleteResult } from './clash-1gb-probe-scenarios.mjs';
 import { diffClashLists } from './clash-parity-probe.mjs';
 
 describe('gen-clash-bench-ifc and clash probes', () => {
@@ -82,6 +82,8 @@ describe('gen-clash-bench-ifc and clash probes', () => {
     assert.equal(evaluateTargetChecks(passResult, {}).cancelLt100ms, false);
   });
 
+  it('#13287 bounds a stalled renderer read', () =>
+    assert.rejects(evaluateRenderer({ evaluate: () => new Promise(() => {}) }, () => 0, undefined, 5), /Renderer evaluation timed out/));
   it('#13287 requires fresh, complete publication even when both routes return no clashes', () => {
     const zero = { hasResult: true, seq: 2, clashCount: 0 };
     assert.equal(publishedCompleteResult(zero, 1), true);

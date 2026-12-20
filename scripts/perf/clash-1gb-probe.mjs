@@ -3,11 +3,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Real-browser (Chromium + Firefox, real GPU) clash detection benchmark probe
- * for 1 GB+ IFC models.
- */
-
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -26,7 +21,7 @@ import {
   CLASH_PROBE_INIT, launchWinChrome, memDelta, MiB, OOM_RE, snapMem,
   startClashViewerServer, startPidTreeMemoryMonitor, withPeakTracking,
 } from './clash-1gb-probe-env.mjs';
-import { evaluateTargetChecks, measurePostClashUx, runClashScenario } from './clash-1gb-probe-scenarios.mjs';
+import { evaluateRenderer, evaluateTargetChecks, measurePostClashUx, runClashScenario } from './clash-1gb-probe-scenarios.mjs';
 
 function loadPlaywright() {
   return createRequire(new URL('../../package.json', import.meta.url))('@playwright/test');
@@ -86,7 +81,7 @@ async function launchBrowserContext(opts, cleanups, result) {
 async function waitLateSettle(page, events, result) {
   let lastSettleDiag = null;
   for (const deadline = Date.now() + 90_000; Date.now() < deadline && !events.crashed && !events.closed;) {
-    const st = await page.evaluate(() => {
+    const st = await evaluateRenderer(page, () => {
       const s = globalThis.__ifc_lite_viewer_store__?.getState();
       const models = [...(s?.models?.values?.() ?? [])];
       const hook = globalThis.__ifc_lite_scene_settled__;
@@ -134,7 +129,7 @@ export async function runClashProbe(opts) {
     page.on('pageerror', (e) => events.pageErrors.push(String(e).slice(0, 800)));
     page.on('crash', () => { events.crashed = true; }); page.on('close', () => { events.closed = true; });
 
-    result.env = await page.evaluate(async () => {
+    result.env = await evaluateRenderer(page, async () => {
       const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
       return {
         crossOriginIsolated: globalThis.crossOriginIsolated ?? false, hasSAB: typeof SharedArrayBuffer !== 'undefined', cores: navigator.hardwareConcurrency,
@@ -149,7 +144,7 @@ export async function runClashProbe(opts) {
       cleanups.push({ name: 'pw-cdp', fn: () => withTimeout(pwCdp.detach(), 3000, () => {}) });
       const winFile = execFileSync('wslpath', ['-w', fixturePath], { encoding: 'utf8' }).trim();
       targetPage = {
-        evaluate: page.evaluate.bind(page), waitForFunction: page.waitForFunction.bind(page),
+        evaluate: evaluateRenderer.bind(null, page), waitForFunction: page.waitForFunction.bind(page),
         locator: (sel) => ({
           setInputFiles: async () => {
             const { result: obj } = await pwCdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(sel)})` });
@@ -185,19 +180,19 @@ export async function runClashProbe(opts) {
     if (!loadOutcome.ok) throw new Error(`Model load failed: ${loadOutcome.error}`);
 
     await page.waitForTimeout(1500);
-    result.scene = await page.evaluate(SCENE_STATS);
-    result.scene.instancedEntityCount = await page.evaluate(() => {
+    result.scene = await evaluateRenderer(page, SCENE_STATS);
+    result.scene.instancedEntityCount = await evaluateRenderer(page, () => {
       const models = [...(globalThis.__ifc_lite_viewer_store__?.getState()?.models?.values?.() ?? [])];
       let compact = 0, flat = 0;
       for (const m of models) for (const mesh of m?.geometryResult?.meshes ?? []) { if (mesh?.compact) compact++; else flat++; }
       return { compactMeshes: compact, f32Meshes: flat, instancedDrawn: globalThis.__ifc_lite_render_stats__?.()?.frame?.instancedDrawn ?? null };
     });
-    result.scene.compactBeforeClash = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null);
+    result.scene.compactBeforeClash = await evaluateRenderer(page, () => globalThis.__ifc_lite_compact_stats__?.() ?? null);
     result.loadedBaselineOs = snapMem(memMonitor);
 
-    await page.evaluate(() => globalThis.__clashOrbit?.start?.());
+    await evaluateRenderer(page, () => globalThis.__clashOrbit?.start?.());
     await page.waitForTimeout(1200);
-    result.idleOrbit = await page.evaluate(() => globalThis.__clashOrbit?.stop?.());
+    result.idleOrbit = await evaluateRenderer(page, () => globalThis.__clashOrbit?.stop?.());
 
     // After a diagnostic failure even a cleanup evaluation can hang. Teardown still runs in finally.
     const responsive = () => !events.crashed && !events.closed && !events.diagnosticsError;
@@ -210,7 +205,7 @@ export async function runClashProbe(opts) {
       }
       if (sc === 'all') {
         result.scenarios.all = await runClashScenario(page, memMonitor, events, { name: 'all', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, captureActiveScreenshot: !opts.scenarios.includes('leak3') });
-        if (responsive()) result.compactRightAfterAll = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null).catch(() => null);
+        if (responsive()) result.compactRightAfterAll = await evaluateRenderer(page, () => globalThis.__ifc_lite_compact_stats__?.() ?? null);
         if (result.scenarios.all.ok && (result.scenarios.all.summary?.clashCount ?? 0) > 0) result.postClashUx = await measurePostClashUx(page, outDir);
       } else if (sc === 'matrix') {
         result.scenarios.matrix = await runClashScenario(page, memMonitor, events, { name: 'matrix', buttonRegex: /Discipline matrix/i, timeoutSec: opts.timeoutSec, outDir });
@@ -226,8 +221,8 @@ export async function runClashProbe(opts) {
     }
 
     if (responsive()) {
-      result.compactAfterClash = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null);
-      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clearClash?.()).catch(() => {});
+      result.compactAfterClash = await evaluateRenderer(page, () => globalThis.__ifc_lite_compact_stats__?.() ?? null);
+      await evaluateRenderer(page, () => globalThis.__ifc_lite_viewer_store__?.getState()?.clearClash?.());
       await new Promise((r) => setTimeout(r, 1000));
       result.afterClearOs = snapMem(memMonitor);
       result.afterClearDeltaMiB = memDelta(result.afterClearOs, result.loadedBaselineOs);

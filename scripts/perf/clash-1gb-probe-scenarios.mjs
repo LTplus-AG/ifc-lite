@@ -2,18 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Clash scenario execution, IEEE-754 parity digest extraction, and post-clash
- * UX benchmarking helpers for `clash-1gb-probe.mjs`.
- */
-
 import { join } from 'node:path';
 import { withTimeout } from './oom-load-probe-lib.mjs';
 import { memDelta, OOM_RE, snapMem, updatePeak } from './clash-1gb-probe-env.mjs';
 
+// Playwright page.evaluate has no timeout. Allow the in-page cancellation loop its full 10 s.
+export function evaluateRenderer(page, fn, arg, ms = 15_000) {
+  return withTimeout(page.evaluate(fn, arg), ms, () => { throw new Error('Renderer evaluation timed out'); });
+}
+
 /** Collect bit-exact IEEE-754 clash result digest, per-rule coverage, and counts inside the page. */
 export async function readClashResultSummary(page) {
-  return page.evaluate(() => {
+  return evaluateRenderer(page, () => {
     const s = globalThis.__ifc_lite_viewer_store__?.getState();
     const res = s?.clashRawResult ?? s?.clashResult;
     if (!Array.isArray(res?.clashes)) return { hasResult: false, error: s?.clashError ?? null };
@@ -61,7 +61,7 @@ export async function readClashResultSummary(page) {
       ruleCoverage: coverageSummary, bySeverity: res.summary?.bySeverity ?? null, byRule: res.summary?.byRule ?? null,
       digest: `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`, truncated: res.truncated ?? null,
     };
-  });
+  }, undefined, 25_000);
 }
 
 export function publishedCompleteResult(summary, prevSeq) {
@@ -70,7 +70,7 @@ export function publishedCompleteResult(summary, prevSeq) {
 
 /** Ensure the Clash panel is open and its Detection controls are expanded. */
 export async function ensureClashControlsOpen(page) {
-  await page.evaluate(() => {
+  await evaluateRenderer(page, () => {
     const s = globalThis.__ifc_lite_viewer_store__?.getState();
     s?.setClashPanelVisible?.(true); s?.setClashMode?.('hard'); s?.setClashTolerance?.(0.002);
   });
@@ -92,14 +92,14 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   const baselineOs = snapMem(memMonitor);
   memMonitor.resetPeak?.(baselineOs);
   const peakOs = { ...baselineOs };
-  const prevSeq = await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunSeq ?? 0);
+  const prevSeq = await evaluateRenderer(page, () => globalThis.__ifc_lite_viewer_store__?.getState()?.clashRunSeq ?? 0);
   const prevErrCount = events.pageErrors.length;
-  const prevUnhandled = await page.evaluate(() => globalThis.__clashProbeErrors?.length ?? 0);
+  const prevUnhandled = await evaluateRenderer(page, () => globalThis.__clashProbeErrors?.length ?? 0);
 
   const btn = page.getByRole('button', { name: buttonRegex }).first();
   if ((await btn.count()) === 0) return { name, ok: false, reason: `button matching ${buttonRegex} not found` };
 
-  await page.evaluate(() => globalThis.__clashOrbit?.start?.());
+  await evaluateRenderer(page, () => globalThis.__clashOrbit?.start?.());
   const t0 = Date.now();
   await btn.evaluate((el) => { setTimeout(() => el.click(), 0); });
 
@@ -130,7 +130,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
       }
       if (cancelAfterMs !== null && !cancelled && st.running && (st.progress?.phase === 'narrow' || Date.now() - t0 >= cancelAfterMs)) {
         cancelled = true;
-        const cancelRes = await page.evaluate(async () => {
+        const cancelRes = await evaluateRenderer(page, async () => {
           const btnEl = [...document.querySelectorAll('button')].find((b) => /cancel/i.test(b.textContent ?? '') || /cancel/i.test(b.getAttribute('aria-label') ?? ''));
           if (!btnEl) return { cancelLatencyMs: null, cancelWorkerSettleMs: null };
           const clickT0 = performance.now();
@@ -144,7 +144,10 @@ export async function runClashScenario(page, memMonitor, events, opts) {
             await new Promise((r) => setTimeout(r, 4));
           }
           return { cancelLatencyMs: uiMs, cancelWorkerSettleMs: settleMsOut };
-        }).catch(() => ({ cancelLatencyMs: null, cancelWorkerSettleMs: null }));
+        }).catch(err => {
+          events.diagnosticsError = `Cancel evaluation failed: ${err}`;
+          return { cancelLatencyMs: null, cancelWorkerSettleMs: null };
+        });
         cancelLatencyMs = cancelRes.cancelLatencyMs;
         cancelWorkerSettleMs = cancelRes.cancelWorkerSettleMs;
         finished = true;
@@ -157,7 +160,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
 
   if (!finished && !events.crashed && !events.closed) timedOut = true;
   const wallMs = Date.now() - t0;
-  const alive = () => !events.crashed && !events.closed;
+  const alive = () => !events.crashed && !events.closed && !events.diagnosticsError;
   const orbit = alive() ? await withTimeout(page.evaluate(() => globalThis.__clashOrbit?.stop?.()).catch(() => null), 5000, () => null) : null;
 
   await new Promise((r) => setTimeout(r, settleMs));
@@ -165,7 +168,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   updatePeak(peakOs, afterOs);
   if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());
 
-  const summary = alive() ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 25_000, () => ({ hasResult: false })) : { hasResult: false };
+  const summary = alive() ? await readClashResultSummary(page).catch(() => ({ hasResult: false })) : { hasResult: false };
   const unavailable = reason => ({ profile: null, newUnhandled: [], diagnosticsError: reason });
   const readDiagnostics = () => page.evaluate((prev) => ({
     profile: globalThis.__ifc_lite_clash_last_profile__ ?? null,
@@ -173,7 +176,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   }), prevUnhandled).catch(err => unavailable(`Renderer diagnostics failed: ${err}`));
   const { profile, newUnhandled, diagnosticsError } = alive()
     ? await withTimeout(readDiagnostics(), 5000, () => unavailable('Renderer diagnostics timed out'))
-    : unavailable('Renderer closed');
+    : unavailable(events.diagnosticsError ?? 'Renderer closed');
   if (diagnosticsError) events.diagnosticsError = diagnosticsError;
   const newPageErrors = events.pageErrors.slice(prevErrCount);
   const oom = events.crashed || events.console.some((l) => OOM_RE.test(l)) || newPageErrors.some((e) => OOM_RE.test(e)) || Boolean(summary.error && OOM_RE.test(summary.error));
@@ -192,7 +195,7 @@ export async function runClashScenario(page, memMonitor, events, opts) {
 /** Measure post-clash UI smoothness: virtual list scroll, grouping switch, focus, highlight all. */
 export async function measurePostClashUx(page, outDir) {
   const result = { scroll: null, groupingSwitchMs: {}, focusMs: null, highlightAllMs: null };
-  result.scroll = await page.evaluate(async () => {
+  result.scroll = await evaluateRenderer(page, async () => {
     const scroller = [...document.querySelectorAll('div')].find((el) => {
       const style = getComputedStyle(el);
       return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 200;
@@ -222,7 +225,7 @@ export async function measurePostClashUx(page, outDir) {
   });
 
   for (const mode of ['typePair', 'rule', 'severity']) {
-    result.groupingSwitchMs[mode] = await page.evaluate(async (m) => {
+    result.groupingSwitchMs[mode] = await evaluateRenderer(page, async (m) => {
       const t0 = performance.now();
       globalThis.__ifc_lite_viewer_store__?.getState()?.setClashGroupBy?.(m);
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -231,7 +234,7 @@ export async function measurePostClashUx(page, outDir) {
   }
 
   const focusT0 = Date.now();
-  const clicked = await page.evaluate(() => {
+  const clicked = await evaluateRenderer(page, () => {
     const rowBtn = [...document.querySelectorAll('button')].find((b) => b.querySelector('[data-clash-side]') || (/Ifc[A-Z]/.test(b.textContent ?? '') && b.closest('[data-index]')));
     if (!rowBtn) return false;
     rowBtn.click();
@@ -243,10 +246,10 @@ export async function measurePostClashUx(page, outDir) {
   if ((await hlBtn.count()) > 0) {
     const hlT0 = Date.now();
     await hlBtn.click({ timeout: 5000 });
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await evaluateRenderer(page, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     result.highlightAllMs = Date.now() - hlT0;
   }
-  try { await page.screenshot({ path: join(outDir, 'screenshot-post-clash.png') }); } catch { /* swallow-ok: screenshot failure is non-fatal */ }
+  try { await page.screenshot({ timeout: 5000, path: join(outDir, 'screenshot-post-clash.png') }); } catch { /* swallow-ok: screenshot failure is non-fatal */ }
   const clearHlBtn = page.getByRole('button', { name: /^Clear$/i }).first();
   if ((await clearHlBtn.count()) > 0) {
     await clearHlBtn.click({ timeout: 5000 }).catch(() => { /* swallow-ok: clear highlight cleanup */ });

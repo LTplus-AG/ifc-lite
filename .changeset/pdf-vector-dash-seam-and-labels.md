@@ -1,5 +1,11 @@
 ---
-"@ifc-lite/wasm": patch
+"@ifc-lite/wasm": major
 ---
 
-PDF vector conversion: the fidelity sentence written to `IfcAnnotation.Description` and the provenance set now spells out closed dashed strokes with a missing or unrecognized PDF version and closed dashed strokes with coincident caps, where it printed the raw `dashVersion` / `dashTopology` tokens. Preparation expands closed dashes on selected paths and reports `dashTopology` when a capped run wraps the full perimeter and returns to its start within coordinate rounding. An unused gap cannot widen this comparison. Preparation skips seam checks outside the conversion clip and reports an error if the remaining checks exceed the page budget. This covers a PDF 2.0 dash ending exactly on its seam, and extends the PDF 1.x check to dashes that stop just short of the seam but meet it after expansion's boundary snapping or coordinate rounding. A degenerate closed dashed subpath under round caps, which PDF paints as a dot, is now reported instead of silently dropped. Planning no longer charges the shared work budget three times for each round stroke join, for an occlusion union after the bottom paint, or for vertices that repeat a ring's start before it closes, so `geometryWork` is lower and a page near the budget limit is no longer refused for that work.
+`IfcAPI.preparePdfVectorPage` can now throw an error on previously accepted pages when checking closed dashed strokes exceeds the shared page work budget. Catch the preparation error and stop before planning that page. Paints outside the conversion clip do not consume this seam-check budget.
+
+On successful preparation, review the new fidelity report before calling `IfcAPI.planPdfFillAnnotation`. Pages previously classified as exact can now report `dashTopology`. If the report lists visible omissions, obtain the user's acceptance and pass the new report digest when planning.
+
+Preparation now detects coincident caps when an expanded dash wraps a closed path and returns to its start, including PDF 2.0 seams and PDF 1.x endpoints that coincide after snapping or coordinate rounding. A long unused gap cannot close a real opening. Preparation also reports degenerate closed dashes that PDF draws as round dots. The annotation description and provenance now explain `dashVersion` and `dashTopology` in words.
+
+Planning charges round joins once and skips unnecessary occlusion work after the bottom paint and redundant closing vertices. This reduces `geometryWork` and can allow pages that previously exceeded the planning budget.

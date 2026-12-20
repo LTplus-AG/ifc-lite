@@ -150,6 +150,7 @@ impl BSplineCurve {
         (self.knots[self.degree], self.knots[self.knots.len() - self.degree - 1])
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn at(&self, t: f64) -> Point3<f64> {
         evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots)
     }
@@ -287,10 +288,8 @@ pub(super) fn sample_bspline_curve_polyline(
 /// `start` plus the interior samples of `parsed` over its domain, or over
 /// `trim_range` clamped to it; the end point is left to the caller.
 ///
-/// The parameters come from [`chord_samples`] and are always computed in
-/// the curve's own direction, then walked backwards when `curve_forward` is
-/// false, so two faces that share an edge in opposite senses get the same
-/// points bit for bit.
+/// Sample in curve order and reverse only the interior when walking
+/// backwards, so adjacent faces share bit-identical edge points.
 fn sample_between(
     parsed: &BSplineCurve,
     start: &Point3<f64>,
@@ -312,56 +311,16 @@ fn sample_between(
         None => (t_min, t_max),
     };
 
-    let samples = chord_samples(parsed, t_lo, t_hi, quality, tolerance);
-    // Interior samples in curve order, skipping one too close to the previous
-    // kept sample, and one whose parameter rounds onto the closing knot: that
-    // is the end, which the caller places. Any parameter short of it stays
-    // where it is, however close (a corner a hair from the end).
-    let mut interior: Vec<Point3<f64>> = Vec::with_capacity(samples.len());
-    let mut prev = samples[0].1;
-    for &(t, pt) in &samples[1..samples.len() - 1] {
-        if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
-            interior.push(pt);
-            prev = pt;
-        }
-    }
-    if !curve_forward {
-        interior.reverse();
-    }
-    let mut points = Vec::with_capacity(interior.len() + 1);
-    points.push(*start);
-    points.extend(interior);
-    points
-}
-
-/// Increasing `(parameter, point)` samples over `[t_lo, t_hi]`, both ends
-/// included.
-///
-/// The span starts as the historical uniform grid (twice the control-point
-/// count, 4..16 segments, scaled by `quality`), plus the knots that grid
-/// would step over ([`with_knot_breaks`]); without such knots a curve whose
-/// chords meet `tolerance` samples exactly as before. Each span between them
-/// is halved while the curve's midpoint lies further than `tolerance` (model
-/// units) from the chord AND the span turns by more than a circle edge's
-/// segment ([`tol::EDGE_SEGMENT_ANGLE`], read off the sagitta-to-chord ratio),
-/// so long gentle edges keep their grid, each to its own depth within
-/// [`MAX_BSPLINE_EDGE_SEGMENTS`] for the whole curve ([`span_depths`]).
-/// Every span is refined on its own, so the result depends only on the
-/// curve, the span and the quality, never on which face or direction asks.
-/// A span whose midpoint happens to sit on its chord (an S over one grid
-/// span) keeps its chord, as every span did before.
-fn chord_samples(
-    parsed: &BSplineCurve,
-    t_lo: f64,
-    t_hi: f64,
-    quality: TessellationQuality,
-    tolerance: f64,
-) -> Vec<(f64, Point3<f64>)> {
+    // Refine each span independently within its share of the edge budget.
+    // The uniform grid remains the seed when no bending knots intervene.
     let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
     let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
     // Reconstructing the last parameter from the range can lose t_hi to cancellation.
-    let mut grid = vec![t_lo];
-    grid.extend((1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)));
+    let mut grid = Vec::with_capacity(seeds + 1);
+    grid.push(t_lo);
+    for i in 1..seeds {
+        grid.push(t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64));
+    }
     grid.push(t_hi);
     let refine = tolerance.is_finite() && tolerance > 0.0;
     // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
@@ -374,24 +333,51 @@ fn chord_samples(
     let breaks = with_knot_breaks(&grid, &parsed.knots, parsed.degree, cap, |t, a, b| refine && bends(t, a, b));
     let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
-    let mut samples = vec![(t_lo, parsed.at(t_lo))];
-    for (&hi, &max_depth) in breaks[1..].iter().zip(&depths) {
-        let (lo, p_lo) = samples[samples.len() - 1];
-        let mut pending = vec![(lo, p_lo, hi, parsed.at(hi), 0u32)];
-        while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
-            let mid = f64::midpoint(lo, hi);
-            if depth < max_depth && probe_valid(&parsed.knots, mid) {
-                let p_mid = parsed.at(mid);
-                if off_chord(&p_mid, &p_lo, &p_hi) {
-                    pending.push((mid, p_mid, hi, p_hi, depth + 1));
-                    pending.push((lo, p_lo, mid, p_mid, depth + 1));
-                    continue;
-                }
+    // Keep the authored vertex separate from the evaluated start used for
+    // distance comparisons. The next edge supplies the closing vertex.
+    let mut points = Vec::with_capacity(breaks.len());
+    points.push(*start);
+    let mut lo = (t_lo, parsed.at(t_lo));
+    let mut prev = lo.1;
+    for (&t, &depth) in breaks[1..].iter().zip(&depths) {
+        let hi = (t, parsed.at(t));
+        refine_span(parsed, lo, hi, depth, &off_chord, &mut |t, pt| {
+            if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
+                points.push(pt);
+                prev = pt;
             }
-            samples.push((hi, p_hi));
+        });
+        lo = hi;
+    }
+    if !curve_forward {
+        points[1..].reverse();
+    }
+    points
+}
+
+/// Emit the right end of each accepted chord in increasing parameter order.
+/// Depth is bounded by log2(MAX_BSPLINE_EDGE_SEGMENTS * density), at most
+/// nine subdivisions on a path. No file references are followed here.
+fn refine_span(
+    curve: &BSplineCurve,
+    lo: (f64, Point3<f64>),
+    hi: (f64, Point3<f64>),
+    depth: u32,
+    off_chord: &impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool,
+    emit: &mut impl FnMut(f64, Point3<f64>),
+) {
+    if depth > 0 {
+        let t = f64::midpoint(lo.0, hi.0);
+        if probe_valid(&curve.knots, t) {
+            let mid = (t, curve.at(t));
+            if off_chord(&mid.1, &lo.1, &hi.1) {
+                refine_span(curve, lo, mid, depth - 1, off_chord, emit);
+                refine_span(curve, mid, hi, depth - 1, off_chord, emit);
+                return;
+            }
         }
     }
-    samples
+    emit(hi.0, hi.1);
 }
 
 #[cfg(test)]

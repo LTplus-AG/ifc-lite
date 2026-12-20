@@ -15,7 +15,7 @@
 
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { recordCompoundMutation, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { EntityRef, MutateBackendMethods } from './types.js';
 
 /**
@@ -112,6 +112,11 @@ export function createEffectiveEntityCheck(input: {
  * extractors that give the overlay a base to merge against, and building it
  * for a session that never edits anything is wasted work.
  *
+ * `options.recordPropertyUndo` defaults to `false` so non-undoable CLI, flow,
+ * and bulk headless writes do not pay sparse-overlay proxy or compound-record
+ * retention overhead. Interactive hosts with `undoRecordedMutationOperations`
+ * (such as MCP script execution) opt in explicitly.
+ *
  * `undo` / `redo` answer `false`. The mutation history they would walk belongs
  * to the viewer's store, and neither headless backend has one; a `false` return
  * is the documented "nothing to undo" answer, so callers read it correctly.
@@ -122,7 +127,9 @@ export function createEffectiveEntityCheck(input: {
 export function createHeadlessMutateAdapter(
   getView: () => MutablePropertyView,
   checkRef: EntityRefCheck,
+  options: { recordPropertyUndo?: boolean } = {},
 ): MutateBackendMethods {
+  const recordPropertyUndo = options.recordPropertyUndo === true;
   // A write to an entity the model does not hold used to be accepted in
   // silence: `MutablePropertyView` created the overlay entry for it, the query
   // overlay echoed it back as if the edit had landed, and the exporter — which
@@ -146,11 +153,16 @@ export function createHeadlessMutateAdapter(
   return {
     setProperty(ref: EntityRef, psetName: string, propName: string, value: string | number | boolean, dataType?: string): void {
       requireEntity('setProperty', ref);
-      if (dataType === undefined) getView().setProperty(ref.expressId, psetName, propName, value, propertyValueTypeOf(value));
-      else {
-        const declaration = validatePropertyDataType(value, dataType);
-        getView().setProperty(ref.expressId, psetName, propName, value, declaration.valueType, undefined, false, declaration.dataType);
-      }
+      const declaration = dataType === undefined ? undefined : validatePropertyDataType(value, dataType);
+      const write = (view: MutablePropertyView): void => {
+        if (declaration === undefined) {
+          view.setProperty(ref.expressId, psetName, propName, value, propertyValueTypeOf(value));
+        } else {
+          view.setProperty(ref.expressId, psetName, propName, value, declaration.valueType, undefined, false, declaration.dataType);
+        }
+      };
+      if (recordPropertyUndo) recordCompoundMutation(getView(), write);
+      else write(getView());
     },
     setAttribute(ref: EntityRef, attrName: string, value: string): void {
       requireEntity('setAttribute', ref);

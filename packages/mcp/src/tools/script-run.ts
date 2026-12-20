@@ -23,6 +23,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { createSandbox, SANDBOX_CONSOLE_LEVELS, ScriptError, type SandboxPermissions } from '@ifc-lite/sandbox';
+import { createHeadlessMutateAdapter, MutateNamespace } from '@ifc-lite/sdk';
 import { MAX_VALUE_CHARS, clipMessage, readEnvelope, shapeLogs } from './script-output.js';
 import { wrapScript } from './script-wrapper.js';
 import type { JsonSchema } from '../protocol/index.js';
@@ -174,6 +175,18 @@ function hintFor(mode: Mode, code: string, message: string, { trusted, exportAll
   return undefined;
 }
 
+/** Opt MCP script property writes into compound undo; CLI/flow bulk writes stay unretained. */
+function withRecordedPropertyUndo(model: LoadedModel): LoadedModel['bim'] {
+  const mutate = new MutateNamespace({ mutate: createHeadlessMutateAdapter(() => model.backend.getOrCreateMutationView(), model.backend.checkEntityRef, { recordPropertyUndo: true }) });
+  return new Proxy(model.bim, {
+    get(target, prop) {
+      if (prop === 'mutate') return mutate;
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+}
+
 async function runScript(mode: Mode, input: Record<string, unknown>, ctx: ToolContext) {
   // A script reads the model and (in mutate mode) can export it, so the
   // token needs those scopes too, not only the tool's own 'mutate'. Checked
@@ -230,7 +243,7 @@ async function runScript(mode: Mode, input: Record<string, unknown>, ctx: ToolCo
   return withScriptSlot(slotKey(ctx), async () => {
     let sandbox: Awaited<ReturnType<typeof createSandbox>>;
     try {
-      sandbox = await createSandbox(model.bim, {
+      sandbox = await createSandbox(mode === 'mutate' ? withRecordedPropertyUndo(model) : model.bim, {
         permissions,
         jsonBridgeArguments: true,
         limits: { timeoutMs, memoryBytes: memoryMb * 1024 * 1024, maxStackBytes: MAX_STACK_BYTES },

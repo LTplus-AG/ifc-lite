@@ -263,11 +263,11 @@ it('keeps a picked point fixed through a typed angle with RTC and scaled map uni
   assert.equal(reset.xAxisOrdinate, start.xAxisOrdinate);
 });
 
-it('measures a quarter turn at the visible handle while keeping the off-screen IFC origin fixed (#14333)', async () => {
+it('measures a turn at the visible handle while keeping the off-screen IFC origin fixed (#14333)', async () => {
   seed(false, true);
   const coordinateInfo: CoordinateInfo = {
-    originShift: { x: 1000, y: 0, z: 0 }, hasLargeCoordinates: true,
-    originalBounds: { min: { x: 995, y: 0, z: -5 }, max: { x: 1005, y: 10, z: 5 } },
+    originShift: { x: 60, y: 0, z: 0 }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: 55, y: 0, z: -5 }, max: { x: 65, y: 10, z: 5 } },
     shiftedBounds: { min: { x: -5, y: 0, z: -5 }, max: { x: 5, y: 10, z: 5 } },
   };
   useViewerStore.getState().updateCesiumPlacementDraft({ rotationPivot: { kind: 'origin' } });
@@ -278,13 +278,48 @@ it('measures a quarter turn at the visible handle while keeping the off-screen I
     act(() => handle()!.dispatchEvent(new PointerEvent(event, { bubbles: true, pointerId: 1, clientX, clientY })));
   };
   drag('pointerdown', 72.5, 50);
-  drag('pointermove', 66, 34);
-  drag('pointermove', 50, 27.5);
-  drag('pointerup', 50, 27.5);
+  drag('pointermove', 72.157, 46.093);
+  drag('pointerup', 72.157, 46.093);
   const draft = useViewerStore.getState().cesiumPlacementDraft;
-  assert.equal(draft?.xAxisOrdinate, 1);
-  assert.equal(draft?.xAxisAbscissa, 0);
+  assert.ok(Math.abs((draft?.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 18)) < 1e-3);
+  assert.ok(Math.abs((draft?.xAxisAbscissa ?? 0) - Math.cos(Math.PI / 18)) < 1e-3);
   assert.equal(draft?.eastings, conversion.eastings);
+  assert.equal(draft?.northings, conversion.northings);
+});
+
+it('keeps the fallback ring on a translated draft and rotates about its off-screen pivot (#14333)', async () => {
+  seed(false, true);
+  const coordinateInfo: CoordinateInfo = {
+    originShift: { x: 60, y: 0, z: 0 }, hasLargeCoordinates: true,
+    originalBounds: { min: { x: 55, y: 0, z: -5 }, max: { x: 65, y: 10, z: 5 } },
+    shiftedBounds: { min: { x: -5, y: 0, z: -5 }, max: { x: 5, y: 10, z: 5 } },
+  };
+  useViewerStore.getState().updateCesiumPlacementDraft({
+    eastings: conversion.eastings + 10,
+    rotationPivot: { kind: 'origin' },
+  });
+  const ui = render(<Probe initialCRS={projected} coordinateInfo={coordinateInfo} />);
+  const handle = () => ui.querySelector<HTMLButtonElement>('[aria-label="Drag to rotate the model"]');
+  await waitFor(() => Boolean(handle()), 'fallback handle is visible on the translated model');
+
+  // The RTC-shifted model center is viewer x=0, and the +10 m easting draft
+  // moves it to viewer x=10. The ring radius is 22.5 m in this test fixture.
+  assert.equal(Number.parseFloat(handle()!.style.left) + 16, 82.5,
+    'the screen-space ring is centered on the translated model, not the saved center');
+
+  const drag = (event: string, clientX: number, clientY: number) => {
+    act(() => handle()!.dispatchEvent(new PointerEvent(event, { bubbles: true, pointerId: 1, clientX, clientY })));
+  };
+  drag('pointerdown', 82.5, 50);
+  drag('pointermove', 82.157, 46.093);
+  drag('pointerup', 82.157, 46.093);
+
+  const draft = useViewerStore.getState().cesiumPlacementDraft;
+  assert.ok(Math.abs((draft?.xAxisOrdinate ?? 0) - Math.sin(Math.PI / 18)) < 1e-3,
+    'dragging around the displayed fallback ring makes a ten-degree turn');
+  assert.ok(Math.abs((draft?.xAxisAbscissa ?? 0) - Math.cos(Math.PI / 18)) < 1e-3);
+  assert.equal(draft?.eastings, conversion.eastings + 10,
+    'rotation keeps the off-screen IFC origin at its translated map location');
   assert.equal(draft?.northings, conversion.northings);
 });
 

@@ -150,7 +150,6 @@ export function CesiumPlacementGizmo({
     ? projectGizmoGeometry(camera, canvas, anchorWorld, gizmoHalfWorldSize, controller.deltaAngle)
     : null;
 
-  const center = useMemo(() => viewerFrameCenter(coordinateInfo), [coordinateInfo]);
   const width = canvas?.clientWidth ?? 0;
   const height = canvas?.clientHeight ?? 0;
   const project = (point: WorldPoint) => camera?.projectToScreen(point, width, height) ?? null;
@@ -159,7 +158,9 @@ export function CesiumPlacementGizmo({
   // the ring near the visible model in that case, with the same rotation axis.
   const pivotVisible = pivotScreen && pivotScreen.x >= 0 && pivotScreen.y >= 0
     && pivotScreen.x <= width && pivotScreen.y <= height;
-  const rotationHandleCenter = pivotVisible ? pivot : center;
+  // The fallback handle follows the displayed model's translated anchor;
+  // the drag still rotates around `rotationPivotWorld` below.
+  const rotationHandleCenter = pivotVisible ? pivot : anchorWorld;
   const rotationTip = mapAbsoluteActive ? null : project(rotationTipWorld(rotationHandleCenter, gizmoHalfWorldSize * 1.5, deltaAngle));
   const rotationPlaneY = rotationHandleCenter.y;
 

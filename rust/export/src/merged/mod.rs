@@ -142,11 +142,17 @@ pub struct MergedStats {
 /// An unsupported explicit target schema or an unrepresentable bounded property
 /// (#11117) yields empty output and a diagnostic in `stats.warnings`.
 pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (String, MergedStats) {
-    let mut text = String::new();
-    match emit(models, opts, output::Destination::Text(&mut text)) {
-        Ok(stats) => (text, stats),
+    match emit_text(models, opts) {
+        Ok(result) => result,
         Err(error) => MergedStats::new(models.len()).refused(error),
     }
+}
+
+pub(super) fn emit_text(models: &[MergedModel<'_>], opts: &MergedOptions) -> std::io::Result<(String, MergedStats)> {
+    let schema = header::resolve_output_schema(models, opts)?;
+    let mut text = String::new();
+    let stats = emit(models, opts, schema, output::Destination::Text(&mut text))?;
+    Ok((text, stats))
 }
 
 /// Merge into a buffered destination and flush it. Inspect `unmerged_model_count`
@@ -162,15 +168,14 @@ pub fn export_merged_models_to_writer<W: std::io::Write>(
     writer: &mut W,
 ) -> std::io::Result<MergedStats> {
     use std::io::Write;
-    let _ = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
+    let schema = header::resolve_output_schema(models, opts)?;
     let mut out = std::io::BufWriter::with_capacity(1 << 20, writer);
-    let stats = emit(models, opts, output::Destination::Writer(&mut out))?;
+    let stats = emit(models, opts, schema, output::Destination::Writer(&mut out))?;
     out.flush()?;
     Ok(stats)
 }
 
-fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, out: output::Destination<'_>) -> std::io::Result<MergedStats> {
-    let schema = header::resolve_output_schema(models, opts)?;
+fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, schema: String, out: output::Destination<'_>) -> std::io::Result<MergedStats> {
     let header = header::merged_header(opts, &schema);
     let mut stats = MergedStats::new(models.len());
     if models.is_empty() {

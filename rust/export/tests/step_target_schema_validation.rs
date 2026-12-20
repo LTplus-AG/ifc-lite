@@ -241,16 +241,20 @@ fn implicit_reexport_preserves_exact_source_file_schema() {
 
         let out = export_step(src.as_bytes(), &step_opts(None)).expect("implicit step re-export");
         assert_eq!(schema_line(&out), expected, "export_step implicit {token}");
+        assert!(out.contains(wall), "export_step implicit {token} must preserve untouched DATA");
 
         let (out, _) = export_step_with_log(src.as_bytes(), &step_opts(None), &log)
             .expect("implicit log re-export");
         assert_eq!(schema_line(&out), expected, "export_step_with_log implicit {token}");
+        assert!(out.contains(wall), "export_step_with_log implicit {token} must preserve untouched DATA");
 
         let out = export_step_json(src.as_bytes(), None, None, "").expect("implicit json re-export");
         assert_eq!(schema_line(&out), expected, "export_step_json implicit {token}");
+        assert!(out.contains(wall), "export_step_json implicit {token} must preserve untouched DATA");
 
         let (out, _) = export_merged_models(&[MergedModel::new(src.as_bytes())], &merged_opts(None));
         assert_eq!(schema_line(&out), expected, "export_merged_models implicit {token}");
+        assert!(out.contains(wall), "export_merged_models implicit {token} must preserve untouched DATA");
     }
 }
 
@@ -355,4 +359,35 @@ fn valid_explicit_targets_aliases_ifc5_and_draft_contracts_hold() {
         schema_line(&export_step(ifc5.as_bytes(), &step_opts(Some("IFC4X3"))).unwrap()),
         "FILE_SCHEMA(('IFC4X3_ADD2'));"
     );
+}
+
+#[test]
+fn facility_downgrade_valid_vs_invalid_targets() {
+    for (facility, predefined) in [
+        ("IFCBRIDGE", ".GIRDER."),
+        ("IFCROAD", ".USERDEFINED."),
+        ("IFCRAILWAY", ".NOTDEFINED."),
+        ("IFCMARINEFACILITY", ".QUAY."),
+    ] {
+        let line = format!("#2={facility}('3wkd_mjInDCfOthy7w_A6V',#1,'Span',$,'Obj',$,$,'Long',.ELEMENT.,{predefined});");
+        let src = model("IFC4X3_ADD2", &line);
+
+        for bad in ["BOGUS_SCHEMA", "", "   "] {
+            let err = expect_err_with(export_step(src.as_bytes(), &step_opts(Some(bad))), format_args!("{facility} -> {bad:?}"));
+            assert_eq!(err.kind(), ErrorKind::InvalidInput);
+            let err = expect_err_with(try_export_merged(&[src.as_bytes()], &merged_opts(Some(bad))), format_args!("merge {facility} -> {bad:?}"));
+            assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        }
+
+        for target in ["IFC4", "IFC2X3"] {
+            let out = expect_ok_with(export_step(src.as_bytes(), &step_opts(Some(target))), format_args!("{facility} -> {target}"));
+            assert_eq!(schema_line(&out), format!("FILE_SCHEMA(('{target}'));"));
+            assert!(
+                out.contains("#2=IFCBUILDING('3wkd_mjInDCfOthy7w_A6V',#1,'Span',$,'Obj',$,$,'Long',.ELEMENT.,$,$,$);"),
+                "{facility} -> {target} must reconcile to 12-slot IfcBuilding: {out}"
+            );
+            let merged = expect_ok_with(try_export_merged(&[src.as_bytes()], &merged_opts(Some(target))), format_args!("merge {facility} -> {target}"));
+            assert!(merged.contains("=IFCBUILDING('3wkd_mjInDCfOthy7w_A6V',#1,'Span',$,'Obj',$,$,'Long',.ELEMENT.,$,$,$);"));
+        }
+    }
 }

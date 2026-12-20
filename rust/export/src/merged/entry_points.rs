@@ -10,28 +10,24 @@ pub fn export_merged(models: &[&[u8]], opts: &MergedOptions) -> String {
     })
 }
 
-/// Like [`export_merged`] but also returns coverage stats.
-pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (String, MergedStats) {
-    let inputs: Vec<MergedModel> = models
+fn whole_models<'a>(models: &[&'a [u8]]) -> Vec<MergedModel<'a>> {
+    models
         .iter()
         .enumerate()
         .map(|(i, &content)| MergedModel { content, id: i.to_string(), included: None })
-        .collect();
-    export_merged_models(&inputs, opts)
+        .collect()
+}
+
+/// Like [`export_merged`] but also returns coverage stats.
+pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (String, MergedStats) {
+    export_merged_models(&whole_models(models), opts)
 }
 
 /// Merge whole models into a STEP file, returning `InvalidInput` if an explicit
 /// target schema is unsupported, or `InvalidData` with the record diagnostic if
 /// conversion is refused.
 pub fn try_export_merged(models: &[&[u8]], opts: &MergedOptions) -> std::io::Result<String> {
-    let inputs: Vec<MergedModel> = models
-        .iter()
-        .enumerate()
-        .map(|(i, &content)| MergedModel { content, id: i.to_string(), included: None })
-        .collect();
-    let mut out = String::new();
-    super::emit(&inputs, opts, super::output::Destination::Text(&mut out))?;
-    Ok(out)
+    super::emit_text(&whole_models(models), opts).map(|(out, _)| out)
 }
 
 #[cfg(test)]

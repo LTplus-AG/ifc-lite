@@ -24,5 +24,57 @@
  * not: it cannot know which layouts a file declared as bare `IFC4X3` carries.
  */
 export function fileSchemaIdentifier(schema: string): string {
-  return schema === 'IFC4X3' ? 'IFC4X3_ADD2' : schema;
+  return /^IFC4X3$/i.test(schema) ? 'IFC4X3_ADD2' : schema;
+}
+
+/** Canonical STEP export target schema family. */
+export type StepTargetSchemaFamily = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
+
+/** Validated and normalized explicit STEP target schema. */
+export interface ResolvedStepTargetSchema {
+  /** Canonical schema family used by converters and writers. */
+  readonly family: StepTargetSchemaFamily;
+  /** Trimmed ASCII-uppercase target label (`IFC4X3`, `IFC4X3_ADD2`, `IFC2X3_TC1`, ...). */
+  readonly normalized: string;
+  /** `FILE_SCHEMA` token declared when this export chooses the identifier (`IFC4X3` -> `IFC4X3_ADD2`). */
+  readonly token: string;
+}
+
+const STEP_REVISION_SUFFIX = '(?:_(?:ADD|TC|RC)[0-9]+)*';
+const STEP_TARGET_FAMILIES: ReadonlyArray<readonly [RegExp, StepTargetSchemaFamily]> = [
+  [new RegExp(`^IFC4X3${STEP_REVISION_SUFFIX}$`), 'IFC4X3'],
+  [new RegExp(`^IFC4(?:X[12])?${STEP_REVISION_SUFFIX}$`), 'IFC4'],
+  [new RegExp(`^IFC2X3${STEP_REVISION_SUFFIX}$`), 'IFC2X3'],
+  [/^IFC5$/, 'IFC5'],
+];
+
+/**
+ * Validate and normalize an optional explicit STEP export target schema.
+ *
+ * `undefined` preserves implicit re-export semantics (keep the source schema
+ * and exact source `FILE_SCHEMA`). Any defined value must be an ASCII string
+ * naming a supported STEP target schema family or standard `_ADD`/`_TC`/`_RC`
+ * revision recognized by Rust `SchemaFamily::of_file_schema` (`IFC2X3`, `IFC4`,
+ * `IFC4X1`, `IFC4X2`, `IFC4X3`, `IFC4X3_ADD2`, `IFC5`, ...). Unsupported
+ * explicit targets throw before any output is produced.
+ *
+ * TypeScript twin of `rust/export/src/file_schema.rs::validate_target_schema`.
+ */
+export function validateStepTargetSchema(target: unknown): ResolvedStepTargetSchema | undefined {
+  if (target === undefined) return undefined;
+  if (typeof target === 'string') {
+    const trimmed = target.trim();
+    // ASCII-only check mirrors Rust `to_ascii_uppercase()` (avoiding Unicode folds like `ı` -> `I`, #7740).
+    if (/^[A-Za-z0-9_]+$/.test(trimmed)) {
+      const normalized = trimmed.toUpperCase();
+      for (const [pattern, family] of STEP_TARGET_FAMILIES) {
+        if (pattern.test(normalized)) {
+          return { family, normalized, token: fileSchemaIdentifier(normalized) };
+        }
+      }
+    }
+  }
+  throw new Error(
+    `unsupported target schema ${JSON.stringify(target)}: expected IFC2X3, IFC4, IFC4X3 (or IFC4X3_ADD2), or IFC5 (standard _ADD/_TC/_RC revisions accepted)`,
+  );
 }

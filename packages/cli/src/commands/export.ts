@@ -22,7 +22,7 @@ import { outputOverInput } from '../same-file.js';
 import { exportKernel, exportRetained } from './export-retained.js';
 import { resolveStoreyIds } from './query-storey.js';
 import { export3dm, validateRhinoArgs } from './export-3dm.js';
-import { exportRustFormat } from './export-rust-formats.js';
+import { exportRustFormat, resolveExportSchemaFlag } from './export-rust-formats.js';
 import { exportCityJson } from './export-cityjson.js';
 import { exportGeoParquet, geoParquetOutPath } from './export-geoparquet.js';
 import type { ComparisonOp } from '@ifc-lite/sdk';
@@ -166,6 +166,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const overInput = local && outputOverInput(args, ['--out', '--retained-report'], local);
   if (overInput) fatal(`${overInput} is the input model; pass a different output path`);
   const format = getFlag(args, '--format') ?? 'csv';
+  const requestedSchema = format === 'ifc' || format === 'step' ? resolveExportSchemaFlag(args) : undefined;
   const rhinoArgs = format === '3dm' ? validateRhinoArgs(args) : undefined;
   const retainedEngine = await exportKernel(args, format);
   if (retainedEngine && !internal?.retainedChild) {
@@ -204,8 +205,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const { bim, store } = await createReadContext(filePath);
 
   if (format === 'ifc' && !retainedEngine && !filterRequested) {
-    const requestedSchema = getFlag(args, '--schema');
-    if (requestedSchema === undefined || requestedSchema.toUpperCase() === store.schemaVersion) {
+    if (requestedSchema === undefined || requestedSchema.family === store.schemaVersion) {
       if (!outPath) fatal('--out is required for IFC export');
       const result = new StepExporter(store).export({ schema: store.schemaVersion, preserveSource: true });
       await writeFile(outPath, result.content);
@@ -320,7 +320,6 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       break;
     }
     case 'ifc': {
-      const schema = getFlag(args, '--schema') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | undefined;
       // bim.export.ifc() isolates to the given refs (plus their reference
       // closure); OMITTING the argument is "no isolation filter, export the
       // whole model" (#4738, the SDK twin of the wasm exporters' `undefined`
@@ -333,7 +332,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
         fatal('Filter matched 0 entities — nothing to export. Check --type/--storey/--where/--limit.');
       }
       const exportRefs = filterRequested ? refs : undefined;
-      const content = bim.export.ifc(exportRefs, { schema }) as string;
+      const content = bim.export.ifc(exportRefs, requestedSchema ? { schema: requestedSchema.normalized as 'IFC2X3' | 'IFC4' | 'IFC4X3' } : {}) as string;
       if (!outPath) fatal('--out is required for IFC export');
       await writeFile(outPath, content, 'utf-8');
       if (filterRequested) {

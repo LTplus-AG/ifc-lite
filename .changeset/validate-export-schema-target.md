@@ -1,5 +1,15 @@
 ---
+"@ifc-lite/data": minor
+"@ifc-lite/export": patch
+"@ifc-lite/sdk": patch
+"@ifc-lite/cli": patch
 "@ifc-lite/wasm": patch
 ---
 
-Fail closed on unsupported explicit STEP export target schemas across `exportStep` / `exportMerged` and the underlying Rust `export_step*`, `export_step_with_log*`, `export_step_json`, and `export_merged*` entry points. Passing an unrecognized explicit target schema now returns an error before producing any output instead of falling back to `IFC4` (or silently ignoring the target on `IFC4` models). Implicit re-exports (`""` / `None`) continue to preserve the exact source `FILE_SCHEMA`, and supported schema families, standard `_ADD`/`_TC`/`_RC` revisions (including `IFC4X3_ADD2`), `IFC5`, and IFC 4.4 draft round-trip behavior are preserved.
+Fail closed on unsupported explicit STEP export target schemas before producing any output across both Rust/WASM and TypeScript surfaces:
+
+- `@ifc-lite/data`: export `validateStepTargetSchema` (the TypeScript twin of Rust `file_schema::validate_target_schema` backed by `SchemaFamily::of_file_schema`) and make `fileSchemaIdentifier` ASCII-case-insensitive on `IFC4X3`.
+- `@ifc-lite/wasm` & Rust `ifc-lite-export`: validate explicit target schemas before allocating buffers or writing bytes across `exportStep` / `exportMerged` and all `export_step*`, `export_step_with_log*`, `export_step_json`, and `export_merged*` entry points.
+- `@ifc-lite/export`, `@ifc-lite/sdk`, `@ifc-lite/cli`: enforce the same runtime validation on `StepExporter` (`export`, `exportAsync`, `exportPropertiesOnly`), `exportToStep`, `MergedExporter` (`export`, `exportAsync`, `exportBlobAsync`), `exportIfcxToStep`, `bim.export.ifc` (headless and viewer backends), and CLI `export --format ifc|step --schema`, `convert --schema`, and `merge --schema`.
+
+Passing an unrecognized or blank explicit target schema now throws before producing output instead of falling back to `IFC4` (or silently ignoring the target). Implicit re-exports (`undefined` / `None` / `""` on the WASM ABI) continue to preserve the exact source `FILE_SCHEMA`, and supported families, standard `_ADD`/`_TC`/`_RC` revisions (including `IFC4X3_ADD2`), `IFC5`, and IFC 4.4 draft round-trip contracts are preserved.

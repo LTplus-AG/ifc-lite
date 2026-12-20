@@ -10,6 +10,7 @@
  * entities to include, and delegates to the appropriate exporter.
  */
 
+import { validateStepTargetSchema } from '@ifc-lite/data';
 import { escapeCsvCell } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
@@ -205,7 +206,11 @@ export class ExportNamespace {
         + 'Refusing to export the whole model instead. Omit the argument to export the whole model.',
       );
     }
-    const content = this.backend.export.ifc(refs ?? undefined, options);
+    const target = validateStepTargetSchema(options.schema);
+    const forwarded = target && options.schema !== target.normalized
+      ? { ...options, schema: target.normalized as ExportStepOptions['schema'] }
+      : options;
+    const content = this.backend.export.ifc(refs ?? undefined, forwarded);
     if (options.filename) {
       this.backend.export.download(content, options.filename, 'application/x-step;charset=utf-8;');
     }

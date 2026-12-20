@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { validateStepTargetSchema } from '@ifc-lite/data';
 import type { StepExporter, StepExportOptions } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
@@ -28,7 +29,7 @@ interface IfcExportOptions {
 function isIfcExportOptions(v: unknown): v is IfcExportOptions {
   if (v === null || typeof v !== 'object') return false;
   const options = v as IfcExportOptions;
-  if (options.schema !== undefined && options.schema !== 'IFC2X3' && options.schema !== 'IFC4' && options.schema !== 'IFC4X3') return false;
+  if (options.schema !== undefined && typeof options.schema !== 'string') return false;
   if (options.filename !== undefined && typeof options.filename !== 'string') return false;
   if (options.includeMutations !== undefined && typeof options.includeMutations !== 'boolean') return false;
   if (options.visibleOnly !== undefined && typeof options.visibleOnly !== 'boolean') return false;
@@ -83,6 +84,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
     if (!isIfcExportOptions(candidateOptions)) {
       throw new Error('export.ifc: second argument must be { schema?: IFC2X3|IFC4|IFC4X3, filename?: string, includeMutations?: boolean, visibleOnly?: boolean }');
     }
+    const targetSchema = validateStepTargetSchema(candidateOptions.schema);
     const refs = rawRefs == null ? null : normalizeRefs(rawRefs);
     if (refs?.length === 0) {
       throw new Error('export.ifc: expected at least one entity reference');
@@ -141,7 +143,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       : undefined;
 
     const exportOptions: StepExportOptions = {
-      schema: options.schema ?? model.ifcDataStore.schemaVersion,
+      schema: (targetSchema?.normalized ?? model.ifcDataStore.schemaVersion) as StepExportOptions['schema'],
       includeGeometry: true,
       includeProperties: true,
       includeQuantities: true,

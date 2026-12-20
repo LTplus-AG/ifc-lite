@@ -10,7 +10,7 @@
  * deletions back onto the preserved STEP records).
  */
 
-import { escapeStepString } from '@ifc-lite/data';
+import { escapeStepString, validateStepTargetSchema } from '@ifc-lite/data';
 import { composeIfcx, IFCLITE_ATTR, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { getIfcRootTypes } from './subset-roots.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
@@ -145,6 +145,10 @@ export function exportIfcxToStep(
   input: Uint8Array | string | IfcxFile,
   options: IfcxToStepOptions = {},
 ): IfcxToStepResult {
+  const requestedTarget = validateStepTargetSchema(options.schema);
+  if (requestedTarget?.family === 'IFC5') {
+    throw new Error('unsupported target schema "IFC5": exportIfcxToStep targets STEP schemas IFC2X3, IFC4, or IFC4X3 (or IFC4X3_ADD2)');
+  }
   const file = parseIfcxInput(input);
 
   // Resolve latest STEP header, instance records, record chunks, deletions, and null masks per path.
@@ -221,18 +225,18 @@ export function exportIfcxToStep(
     if (headerByPath.size || instanceByPath.size || chunkRecordsByPath.size) {
       throw new Error(`IFCX document carries STEP provenance records without an active ${IFCX_STEP_HEADER}.`);
     }
-    if (options.schema && options.schema !== 'IFC4') {
+    if (requestedTarget && requestedTarget.family !== 'IFC4') {
       throw new Error(
-        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${options.schema}.`,
+        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${requestedTarget.normalized}.`,
       );
     }
     return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp });
   }
 
   const preservedSchema = readPreservedStepSchema(header.schemaVersion, header.statements);
-  if (options.schema && options.schema !== preservedSchema) {
+  if (requestedTarget && requestedTarget.family !== preservedSchema) {
     throw new Error(
-      `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${options.schema}.`,
+      `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${requestedTarget.normalized}.`,
     );
   }
 

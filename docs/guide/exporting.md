@@ -847,8 +847,14 @@ which it declares as **`IFC4X3_ADD2`** (ISO 16739-1:2024). ifc-lite writes the
 IFC4X3_ADD2 attribute layouts, and IfcOpenShell (and so the buildingSMART
 Validation Service) resolves a bare `IFC4X3` token to a later development schema
 whose layouts differ, so the bare token would fail validation. The `schema`
-option still takes `'IFC4X3'`; only the header token differs. ifc-lite reads
-both identifiers as IFC4X3. The Rust exporter (CLI, wasm) follows the same rule.
+option still takes `'IFC4X3'` (standard `_ADD`/`_TC`/`_RC` revisions such as
+`'IFC4X3_ADD2'` are also accepted); only the header token differs. ifc-lite reads
+both identifiers as IFC4X3. Explicit target schemas are validated at runtime
+before any output is written across Rust, WASM, TypeScript (`StepExporter`,
+`MergedExporter`, `exportToStep`, `exportIfcxToStep`), SDK (`bim.export.ifc`),
+and CLI (`export --format ifc|step --schema`, `convert`, `merge`): unsupported
+or blank explicit values throw instead of falling back to `IFC4`, while omitting
+`schema` preserves the source file's exact `FILE_SCHEMA` verbatim. The Rust exporter (CLI, wasm) follows the same rule.
 
 ### Visible-Only Export
 

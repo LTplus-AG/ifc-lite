@@ -77,7 +77,12 @@ export {
   escapeStepString,
 } from './step-serializers.js';
 export { isCompleteStepNumericLiteral } from './step-numeric-literal.js';
-export { fileSchemaIdentifier } from './file-schema-identifier.js';
+export {
+  fileSchemaIdentifier,
+  validateStepTargetSchema,
+  type ResolvedStepTargetSchema,
+  type StepTargetSchemaFamily,
+} from './file-schema-identifier.js';
 export type {
   StepValue,
   EntityRef,

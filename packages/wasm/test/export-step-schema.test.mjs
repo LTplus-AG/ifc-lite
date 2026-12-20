@@ -8,28 +8,21 @@ import { test } from 'node:test';
 
 const wasm = new URL('../pkg/ifc-lite_bg.wasm', import.meta.url);
 const extrasWasm = new URL('../pkg-extras/ifc-lite-extras_bg.wasm', import.meta.url);
-
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function model(schemaToken, wallLine) {
-  return enc.encode(
-    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n`
-    + `FILE_NAME('m.ifc','2026-01-01T00:00:00',('A'),('O'),'App','System','');\n`
-    + `FILE_SCHEMA(('${schemaToken}'));\nENDSEC;\nDATA;\n`
-    + `#1=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);\n`
-    + `${wallLine}\nENDSEC;\nEND-ISO-10303-21;\n`,
-  );
-}
-
-const WALL_IFC2X3 = "#2=IFCWALL('3wkd_mjInDCfOthy7w_A6V',#1,'Wall',$,$,$,$,$);";
-const WALL_IFC4 = "#2=IFCWALL('3wkd_mjInDCfOthy7w_A6V',#1,'Wall',$,$,$,$,$,.STANDARD.);";
-
-function schemaLine(bytes) {
+const model = (token, wall) => enc.encode(
+  `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n`
+  + `FILE_NAME('m.ifc','2026-01-01T00:00:00',('A'),('O'),'App','System','');\n`
+  + `FILE_SCHEMA(('${token}'));\nENDSEC;\nDATA;\n#1=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);\n${wall}\nENDSEC;\nEND-ISO-10303-21;\n`,
+);
+const WALL_2X3 = "#2=IFCWALL('3wkd_mjInDCfOthy7w_A6V',#1,'Wall',$,$,$,$,$);";
+const WALL_4 = "#2=IFCWALL('3wkd_mjInDCfOthy7w_A6V',#1,'Wall',$,$,$,$,$,.STANDARD.);";
+const schemaLine = (bytes) => {
   const line = dec.decode(bytes).split('\n').find((l) => l.startsWith('FILE_SCHEMA('));
   assert.ok(line, 'exported STEP must carry a FILE_SCHEMA line');
   return line;
-}
+};
 
 test('IfcAPI.exportStep and exportMerged reject unsupported explicit target schemas and preserve valid contracts', {
   skip: !existsSync(wasm) || !existsSync(extrasWasm) ? 'run pnpm build:wasm' : false,
@@ -40,53 +33,32 @@ test('IfcAPI.exportStep and exportMerged reject unsupported explicit target sche
 
   const api = new IfcAPI();
   try {
-    const ifc2x3 = model('IFC2X3', WALL_IFC2X3);
-    const ifc4 = model('IFC4', WALL_IFC4);
-    const ifc4x3Add2 = model('IFC4X3_ADD2', WALL_IFC4);
-    const ifc4x4Draft = model('IFC4X4_DEV_20250101', WALL_IFC4);
+    const ifc2x3 = model('IFC2X3', WALL_2X3);
+    const ifc4 = model('IFC4', WALL_4);
+    const ifc4x3Add2 = model('IFC4X3_ADD2', WALL_4);
+    const ifc4x4Draft = model('IFC4X4_DEV_20250101', WALL_4);
 
-    for (const [label, src] of [
-      ['IFC2X3', ifc2x3],
-      ['IFC4', ifc4],
-      ['IFC4X3_ADD2', ifc4x3Add2],
-      ['IFC4X4_DEV_20250101', ifc4x4Draft],
-    ]) {
+    for (const [label, src] of [['IFC2X3', ifc2x3], ['IFC4', ifc4], ['IFC4X3_ADD2', ifc4x3Add2], ['IFC4X4_DEV_20250101', ifc4x4Draft]]) {
       for (const bad of ['BOGUS_SCHEMA', '   ', 'IFC4FOO', 'IFC4_BOGUS', 'IFCX']) {
-        assert.throws(
-          () => api.exportStep(src, bad, undefined, ''),
-          /exportStep: unsupported target schema/,
-          `exportStep(${label}, ${JSON.stringify(bad)}) must throw`,
-        );
-        assert.throws(
-          () => api.exportStep(src, bad, undefined, '{"mutations":[]}'),
-          /exportStep: unsupported target schema/,
-          `exportStep mutation log(${label}, ${JSON.stringify(bad)}) must throw`,
-        );
-        assert.throws(
-          () => api.exportMerged(src, new Uint32Array([src.byteLength]), bad),
-          /exportMerged: unsupported target schema/,
-          `exportMerged(${label}, ${JSON.stringify(bad)}) must throw`,
-        );
+        assert.throws(() => api.exportStep(src, bad, undefined, ''), /exportStep: unsupported target schema/, `exportStep(${label},${bad})`);
+        assert.throws(() => api.exportStep(src, bad, undefined, '{"mutations":[]}'), /exportStep: unsupported target schema/, `log(${label},${bad})`);
+        assert.throws(() => api.exportMerged(src, new Uint32Array([src.byteLength]), bad), /exportMerged: unsupported target schema/, `merge(${label},${bad})`);
       }
     }
 
-    // Implicit re-export (empty schema string) preserves exact source FILE_SCHEMA.
     assert.equal(schemaLine(api.exportStep(ifc2x3, '', undefined, '')), "FILE_SCHEMA(('IFC2X3'));");
     assert.equal(schemaLine(api.exportStep(ifc4x3Add2, '', undefined, '')), "FILE_SCHEMA(('IFC4X3_ADD2'));");
     assert.equal(schemaLine(api.exportStep(ifc4x4Draft, '', undefined, '')), "FILE_SCHEMA(('IFC4X4_DEV_20250101'));");
-    assert.equal(
-      schemaLine(api.exportMerged(ifc4x4Draft, new Uint32Array([ifc4x4Draft.byteLength]), '')),
-      "FILE_SCHEMA(('IFC4X4_DEV_20250101'));",
-    );
+    assert.equal(schemaLine(api.exportMerged(ifc4x4Draft, new Uint32Array([ifc4x4Draft.byteLength]), '')), "FILE_SCHEMA(('IFC4X4_DEV_20250101'));");
 
-    // Valid explicit families/aliases/IFC5/draft contracts.
-    assert.equal(schemaLine(api.exportStep(ifc2x3, 'IFC4', undefined, '')), "FILE_SCHEMA(('IFC4'));");
-    assert.equal(schemaLine(api.exportStep(ifc2x3, 'IFC4X3', undefined, '')), "FILE_SCHEMA(('IFC4X3_ADD2'));");
-    assert.equal(schemaLine(api.exportStep(ifc2x3, 'IFC4X3_ADD2', undefined, '')), "FILE_SCHEMA(('IFC4X3_ADD2'));");
-    assert.equal(schemaLine(api.exportStep(ifc2x3, 'ifc4x3', undefined, '')), "FILE_SCHEMA(('IFC4X3_ADD2'));");
-    assert.equal(schemaLine(api.exportStep(ifc4, 'IFC5', undefined, '')), "FILE_SCHEMA(('IFC5'));");
-    assert.equal(schemaLine(api.exportStep(ifc4x4Draft, 'IFC4X3', undefined, '')), "FILE_SCHEMA(('IFC4X4_DEV_20250101'));");
-    assert.equal(schemaLine(api.exportStep(ifc4x4Draft, 'IFC4', undefined, '')), "FILE_SCHEMA(('IFC4'));");
+    for (const [src, target, want] of [
+      [ifc2x3, 'IFC4', "FILE_SCHEMA(('IFC4'));"], [ifc2x3, 'IFC4X3', "FILE_SCHEMA(('IFC4X3_ADD2'));"],
+      [ifc2x3, 'IFC4X3_ADD2', "FILE_SCHEMA(('IFC4X3_ADD2'));"], [ifc2x3, 'ifc4x3', "FILE_SCHEMA(('IFC4X3_ADD2'));"],
+      [ifc4, 'IFC5', "FILE_SCHEMA(('IFC5'));"], [ifc4x4Draft, 'IFC4X3', "FILE_SCHEMA(('IFC4X4_DEV_20250101'));"],
+      [ifc4x4Draft, 'IFC4', "FILE_SCHEMA(('IFC4'));"],
+    ]) {
+      assert.equal(schemaLine(api.exportStep(src, target, undefined, '')), want);
+    }
 
     const combined = new Uint8Array(ifc2x3.byteLength + ifc4.byteLength);
     combined.set(ifc2x3, 0);

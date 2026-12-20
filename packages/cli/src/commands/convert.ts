@@ -14,6 +14,7 @@ import { writeFile } from 'node:fs/promises';
 import { localModelPath, readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
+import { validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import {
   Ifc5Exporter,
   StepExporter,
@@ -21,8 +22,6 @@ import {
   exportIfcxToStep,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
-
-const VALID_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'];
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
 const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
@@ -46,15 +45,19 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   const targetSchema = getFlag(args, '--schema');
   if (!targetSchema) fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
-  if (!VALID_SCHEMAS.includes(targetSchema.toUpperCase())) {
-    fatal(`Invalid schema: ${targetSchema}. Supported: ${VALID_SCHEMAS.join(', ')}`);
+  let resolvedTarget: ResolvedStepTargetSchema | undefined;
+  try {
+    resolvedTarget = validateStepTargetSchema(targetSchema);
+  } catch (err) {
+    fatal(`Invalid schema: ${targetSchema}. ${err instanceof Error ? err.message : String(err)}`);
   }
+  if (!resolvedTarget) fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
 
   const outPath = getFlag(args, '--out');
   if (!outPath) fatal('--out is required for convert command');
 
   const jsonOutput = hasFlag(args, '--json');
-  const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;
+  const targetSchemaVersion: IfcSchemaVersion = resolvedTarget.family;
   const local = localModelPath(filePath) !== undefined;
   // Only IFC5 can be a byte-preserving pass-through. Every other target
   // can reject an alias before reading a potentially large model.
@@ -163,7 +166,10 @@ export async function convertCommand(args: string[]): Promise<void> {
   // `exportToStep` returns only the string, so the exporter's `stats.warnings`
   // (a value it kept or left unset because the target schema has none) would be
   // dropped; `anonymize` and `merge` print theirs, and so does this.
-  const result = new StepExporter(store).export({ schema: targetSchemaVersion, preserveSource: true });
+  const result = new StepExporter(store).export({
+    schema: resolvedTarget.normalized as IfcSchemaVersion,
+    preserveSource: true,
+  });
   const content = result.content;
   const warnings = [...extraWarnings, ...result.stats.warnings];
 

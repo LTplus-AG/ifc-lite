@@ -20,6 +20,7 @@ import { computeVisibilityIsolation } from '@/lib/visibility/effective-empty';
 
 export function useVisibilityIsolation(): Set<number> | null {
   const models = useViewerStore((s) => s.models);
+  const mutationViews = useViewerStore((s) => s.mutationViews);
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const selectedStoreys = useViewerStore((s) => s.selectedStoreys);
   const isolatedEntities = useViewerStore((s) => s.isolatedEntities);
@@ -30,7 +31,7 @@ export function useVisibilityIsolation(): Set<number> | null {
   return useMemo(() => {
     void storeyRevision;
     return computeVisibilityIsolation({
-      models, ifcDataStore, selectedStoreys, isolatedEntities, classFilter, resolveGlobalIdFromModels,
+      models, ifcDataStore, mutationViews, selectedStoreys, isolatedEntities, classFilter, resolveGlobalIdFromModels,
     });
-  }, [models, ifcDataStore, selectedStoreys, isolatedEntities, classFilter, resolveGlobalIdFromModels, storeyRevision]);
+  }, [models, ifcDataStore, mutationViews, selectedStoreys, isolatedEntities, classFilter, resolveGlobalIdFromModels, storeyRevision]);
 }

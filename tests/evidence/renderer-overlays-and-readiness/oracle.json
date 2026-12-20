@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/renderer-overlays-and-readiness.ts",
-  "mutation": "tests/evidence/renderer-overlays-and-readiness/skip-device-lost-guard.oracle.patch",
-  "test": "packages/renderer/src/renderer-overlays-and-readiness.test.ts",
-  "why": "Overlay forwarding, readiness/device-loss gating, and destroy lifecycle extraction preserves origin/main behavior; surgical mutation drops the deviceLost guard in getRendererGPUDevice so the witness test observes returning a zombie GPUDevice."
-}

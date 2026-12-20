@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving check-changeset-bump's pending-changeset reader into scripts/lib/changeset-bump-pending.mjs must keep the HIGHEST declared bump per package; letting the last changeset read win would report a correctly bumped package as under-bumped, or the reverse.",
-  "key": "scripts/lib/changeset-bump-pending.mjs",
-  "mutation": "tests/evidence/cleanup-p04-changeset-bump-pending/highest-declared-bump.oracle.patch",
-  "test": "scripts/check-changeset-bump.test.mjs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving run-reviewer's prompt assembly into scripts/review/review-prompt.mjs must keep a PR with no candidate paths reserving zero applicability bytes; otherwise the prompt budget charges rows that can never render and the pinned promptEnvelopeBytes(undefined) === base breaks.",
-  "key": "scripts/review/review-prompt.mjs",
-  "mutation": "tests/evidence/cleanup-p04-review-prompt/no-paths-reserve-nothing.oracle.patch",
-  "test": "scripts/review/review-prompt.test.mjs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Invert the flipped section-plane sign in pointClipped inside ray-primitives.ts so scene-raycaster-primitives.test.ts observes clipped points passing through.",
-  "key": "packages/renderer/src/ray-primitives.ts",
-  "mutation": "tests/evidence/renderer-ray-primitives/invert-flipped-section-sign.oracle.patch",
-  "test": "packages/renderer/src/scene-raycaster-primitives.test.ts"
-}

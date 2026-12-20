@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "The #13379 script-preflight extraction must keep reporting missing required keys from validateCreateContracts in script-preflight.test.ts.",
-  "key": "apps/viewer/src/lib/llm/script-create-contracts.ts",
-  "mutation": "tests/evidence/cleanup-p07-script-create-contracts/skip-required-keys.oracle.patch",
-  "test": "apps/viewer/src/lib/llm/script-preflight.test.ts"
-}

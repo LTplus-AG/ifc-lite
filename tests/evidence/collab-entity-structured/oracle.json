@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Omit removeChild in moveEntity so old parent keeps dangling child link and fails schema.test.ts.",
-  "key": "packages/collab/src/doc/entity-structured.ts",
-  "mutation": "tests/evidence/collab-entity-structured/skip-move-remove.oracle.patch",
-  "test": "packages/collab/test/schema.test.ts"
-}

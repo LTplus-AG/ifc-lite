@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable reserved prefix detection in auditPropertyFacet so unknown Pset_*/Qto_* sets emit no warning and fail audit.test.ts (#13375).",
-  "key": "packages/ids/src/audit/ifc-schema/property-audit.ts",
-  "mutation": "tests/evidence/ids-audit-property/skip-reserved-prefix.oracle.patch",
-  "test": "packages/ids/src/audit/audit.test.ts"
-}

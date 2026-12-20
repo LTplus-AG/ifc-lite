@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Stop validating updateNode.patch lacing values against the Lacing vocabulary in parseNodeUpdatePatch so out-of-vocabulary lacing strings are admitted, failing flow-envelope-typing.test.ts.",
-  "key": "apps/viewer/src/lib/assistant/flow-envelope-guards.ts",
-  "mutation": "tests/evidence/viewer-assistant-flow-envelopes/update-node-patch.oracle.patch",
-  "test": "apps/viewer/src/lib/assistant/flow-envelope-typing.test.ts"
-}

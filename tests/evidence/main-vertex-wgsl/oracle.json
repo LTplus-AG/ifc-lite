@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Witnesses vertex stage WGSL composition, @invariant clip position, LOD1/normal-mode instance constants, and derived shader anchor compatibility in main-vertex.wgsl.ts.",
-  "key": "packages/renderer/src/shaders/main-vertex.wgsl.ts",
-  "mutation": "tests/evidence/main-vertex-wgsl/preserve-invariant-vertex-position.oracle.patch",
-  "test": "packages/renderer/src/main-vertex-shader.test.ts"
-}

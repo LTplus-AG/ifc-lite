@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop the X step from the cloned duplicate mesh origin so the copy draws on top of its source and mutationSlice.duplicate-federated-bounds.test.ts fails (#13379 mutationSlice split, layer 4).",
-  "key": "apps/viewer/src/store/slices/mutationSlice.duplicate.ts",
-  "mutation": "tests/evidence/cleanup-p07-mutation-slice-duplicate/clone-offset.oracle.patch",
-  "test": "apps/viewer/src/store/slices/mutationSlice.duplicate-federated-bounds.test.ts"
-}

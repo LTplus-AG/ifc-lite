@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving the coverage ledger's fixture scan into scripts/coverage-ledger-fixtures.mjs must keep sorting the corpus; unsorted, the cited fixture depends on directory order and the committed ledger stops regenerating byte-identically across hosts.",
-  "key": "scripts/coverage-ledger-fixtures.mjs",
-  "mutation": "tests/evidence/cleanup-p04-coverage-ledger-fixtures/first-sorted-path-wins.oracle.patch",
-  "test": "scripts/coverage-ledger-fixtures.test.mjs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Dropping IfcSite from BUILDING_EXTENT_EXCLUDED_TYPES in computeBuildingExtentBounds causes frameBuildingExtent to frame the distant site instead of the building (#13380).",
-  "key": "apps/viewer/src/components/viewer/viewport/viewport-bounds-resolution.ts",
-  "mutation": "tests/evidence/viewer-viewport-bounds-resolution/exclude-site-extent.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/Viewport.part1.test.tsx"
-}

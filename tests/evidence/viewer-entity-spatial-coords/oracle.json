@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/properties/useEntitySpatialAndCoords.ts",
-  "mutation": "tests/evidence/viewer-entity-spatial-coords/entity-spatial-coords.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/PropertiesPanel.storey-elevation.test.tsx",
-  "why": "Witnesses useEntitySpatialAndCoords absolute storey elevation computation via PropertiesPanel."
-}

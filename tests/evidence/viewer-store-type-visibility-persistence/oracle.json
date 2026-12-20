@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Dropping the legacy ifcAnnotations fallback for ifcGrid in typeVisibilityPersistence fails the #862 upgrade migration test in typeVisibilityPersistence.test.ts (#13379).",
-  "key": "apps/viewer/src/store/typeVisibilityPersistence.ts",
-  "mutation": "tests/evidence/viewer-store-type-visibility-persistence/drop-grid-legacy-fallback.oracle.patch",
-  "test": "apps/viewer/src/store/typeVisibilityPersistence.test.ts"
-}

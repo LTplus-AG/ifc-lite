@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "New @ifc-lite/lca package: a full revert removes the module the tests import, so this mutation drops the duplicate-code check to prove dataset.test.ts rejects editions where overrides keyed by code would be ambiguous.",
-  "key": "packages/lca/src/dataset.ts",
-  "mutation": "tests/evidence/lca-dataset-duplicates/behaviour.oracle.patch",
-  "test": "packages/lca/test/dataset.test.ts"
-}

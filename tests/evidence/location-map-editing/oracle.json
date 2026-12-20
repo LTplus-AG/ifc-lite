@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "LocationMap editing hook extraction must preserve reprojected easting when applying a picked origin",
-  "key": "apps/viewer/src/components/viewer/properties/use-location-map-editing.ts",
-  "mutation": "tests/evidence/location-map-editing/zero-applied-easting.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/properties/LocationMap.editing.test.tsx"
-}

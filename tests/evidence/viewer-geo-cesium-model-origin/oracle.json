@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Omitting the grid-to-ground scale factor (1 / kc) on groundScale in cesium-model-origin leaves map-absolute grid models at grid scale instead of ENU ground scale, failing cesium-bridge.test.ts (#13379).",
-  "key": "apps/viewer/src/lib/geo/cesium-model-origin.ts",
-  "mutation": "tests/evidence/viewer-geo-cesium-model-origin/ground-scale-dropped.oracle.patch",
-  "test": "apps/viewer/src/lib/geo/cesium-bridge.test.ts"
-}

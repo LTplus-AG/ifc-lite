@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Zero default alpha in SymbolicText::new inside symbolic_annotations.rs so symbolic_zero_copy.rs fails (#13382).",
-  "key": "rust/wasm-bindings/src/zero_copy/symbolic_annotations.rs",
-  "mutation": "tests/evidence/wasm-bindings-symbolic-annotations/drop-text-default-alpha.oracle.patch",
-  "test": "rust/wasm-bindings/tests/symbolic_zero_copy.rs"
-}

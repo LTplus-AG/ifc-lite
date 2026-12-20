@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "The #13380 DataConnector target-model hook extraction must preserve the legacy single-model (__legacy__) fallback when models Map is empty.",
-  "key": "apps/viewer/src/components/viewer/useDataConnectorModel.ts",
-  "mutation": "tests/evidence/cleanup-p08-data-connector-model/legacy-model-fallback.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/DataConnector.legacy-model.test.tsx"
-}

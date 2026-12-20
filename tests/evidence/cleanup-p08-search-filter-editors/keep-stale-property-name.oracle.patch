@@ -1,7 +1,0 @@
---- a/apps/viewer/src/components/viewer/SearchModal.filter.editors.psetQto.tsx
-+++ b/apps/viewer/src/components/viewer/SearchModal.filter.editors.psetQto.tsx
-@@ -55,3 +55,3 @@
-         className="h-7 w-52 text-xs font-mono"
--        onChange={(next) => onChange({ ...rule, setName: next, setNameKind: undefined, propertyNameKind: undefined })}
-+        onChange={(next) => onChange({ ...rule, setName: next, setNameKind: undefined, propertyName: '', propertyNameKind: undefined })}
-       />

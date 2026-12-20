@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Downgrading placement_context_mismatch from 'block' to 'local' in defaultRepairScope breaks grouped root-cause scope widening in chatSlice.test.ts (#13379).",
-  "key": "apps/viewer/src/lib/llm/script-diagnostics-root-cause.ts",
-  "mutation": "tests/evidence/viewer-llm-script-diagnostics-root-cause/drop-placement-root-cause.oracle.patch",
-  "test": "apps/viewer/src/store/slices/chatSlice.test.ts"
-}

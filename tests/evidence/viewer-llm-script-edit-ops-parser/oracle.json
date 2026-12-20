@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Weakening the occurrences.length > 1 guard in parseSearchReplaceFence stops rejecting ambiguous SEARCH blocks, failing script-edit-ops.test.ts (#13379).",
-  "key": "apps/viewer/src/lib/llm/script-edit-ops-parser.ts",
-  "mutation": "tests/evidence/viewer-llm-script-edit-ops-parser/drop-ambiguous-search-guard.oracle.patch",
-  "test": "apps/viewer/src/lib/llm/script-edit-ops.test.ts"
-}

@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Using the optional reference extent as the layer offset puts a reversed layer set on the wrong side of its reference line (#13373).",
-  "key": "rust/geometry/src/material_layer_index/buildup.rs",
-  "mutation": "tests/evidence/cleanup-p01-layers/layer-offset.oracle.patch",
-  "test": "rust/geometry/tests/material_layers_test.rs"
-}

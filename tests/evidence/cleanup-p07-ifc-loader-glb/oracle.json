@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "loadFile's GLB branch, split out of useIfcLoader.ts (#13379), must hand a federated GLB its minimal data store so finalize can register it",
-  "key": "apps/viewer/src/hooks/ingest/glbModelLoad.ts",
-  "mutation": "tests/evidence/cleanup-p07-ifc-loader-glb/drop-federated-glb-store.oracle.patch",
-  "test": "apps/viewer/src/hooks/useIfcLoader.glbTextures.test.tsx"
-}

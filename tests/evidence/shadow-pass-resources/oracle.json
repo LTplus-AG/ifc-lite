@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/shadow-pass-resources.ts",
-  "mutation": "tests/evidence/shadow-pass-resources/strip-model-translation-in-draw-uniform.oracle.patch",
-  "test": "packages/renderer/src/shadow-pass-resources.test.ts",
-  "why": "ShadowPass resource extraction preserves origin/main behavior; surgical mutation stops clearing f32 model translation in packShadowDrawUniforms so the witness test observes the regression."
-}

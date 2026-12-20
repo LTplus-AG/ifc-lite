@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Omitting triangle area scaling makes the separating-plane test reject a flush wall after f32 rounding (#13373).",
-  "key": "rust/geometry/src/router/voids/aabb_clip/sat.rs",
-  "mutation": "tests/evidence/cleanup-p01-aabb-clip/plane-slack.oracle.patch",
-  "test": "rust/geometry/src/router/voids/aabb_clip_tests.rs"
-}

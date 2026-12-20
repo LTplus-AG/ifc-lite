@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Omitting editor from roleCanEdit in collabSlice.mirrors.ts blocks editor-role writes, failing collabSlice.gates.test.ts (#13379).",
-  "key": "apps/viewer/src/store/slices/collabSlice.mirrors.ts",
-  "mutation": "tests/evidence/viewer-collab-slice-mirrors/role-can-edit.oracle.patch",
-  "test": "apps/viewer/src/store/slices/collabSlice.gates.test.ts"
-}

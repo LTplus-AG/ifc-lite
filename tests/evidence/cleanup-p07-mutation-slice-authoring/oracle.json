@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Invert the undo-entry guard in recordAuthoredElementIn so an added element leaves nothing to undo or redo and mutationSlice.add-remesh.test.ts fails (#13379 mutationSlice split, layer 2).",
-  "key": "apps/viewer/src/store/slices/mutationSlice.authoringActions.ts",
-  "mutation": "tests/evidence/cleanup-p07-mutation-slice-authoring/add-history.oracle.patch",
-  "test": "apps/viewer/src/store/slices/mutationSlice.add-remesh.test.ts"
-}

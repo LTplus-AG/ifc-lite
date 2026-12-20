@@ -1,9 +1,0 @@
---- a/apps/viewer/src/components/viewer/SearchModal.filter.runBar.tsx
-+++ b/apps/viewer/src/components/viewer/SearchModal.filter.runBar.tsx
-@@ -108,5 +108,5 @@
-           size="sm"
-           disabled={!hasRows}
--          onClick={() => {}}
-+          onClick={onCreateList}
-           className="h-7 gap-1 text-xs"
-           title={t('searchModal.filterRun.createListTitle')}

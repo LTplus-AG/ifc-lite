@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/renderer-sky-draw.ts",
-  "mutation": "tests/evidence/renderer-sky-draw/rebuild.oracle.patch",
-  "test": "packages/renderer/src/renderer-environment-passes.test.ts",
-  "why": "The renderer must reuse the existing sky pass across background toggles without drawing while disabled (#13378)."
-}

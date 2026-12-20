@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/geometry/src/sharded-prepass.ts",
-  "mutation": "tests/evidence/geometry-sharded-prepass/one-slice-per-worker.oracle.patch",
-  "test": "packages/geometry/src/geometry-parallel-sharded-prepass.test.ts",
-  "why": "The sharded pre-pass distributes styled items in two slices per worker. Reducing that to one changes the dispatch transcript and the slices available to finalize after a timeout."
-}

@@ -1419,6 +1419,9 @@ importers:
       '@ifc-lite/tiles3d':
         specifier: workspace:^
         version: link:../tiles3d
+      '@ifc-lite/validate':
+        specifier: workspace:^
+        version: link:../validate
       '@ifc-lite/viewer-core':
         specifier: workspace:^
         version: link:../viewer

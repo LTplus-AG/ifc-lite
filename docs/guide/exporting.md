@@ -823,6 +823,20 @@ objects and their type assignments retain the duct classification. An
 occurrence-only `PredefinedType` has no corresponding slot on the IFC2X3 base
 and is dropped; the converter does not synthesize a type object.
 
+When downgrading IFC4X3 to IFC4 or IFC2X3, concrete facilities (`IfcBridge`,
+`IfcRoad`, `IfcRailway`, `IfcMarineFacility`) map to `IfcBuilding`, and
+facility parts (`IfcFacilityPart`, `IfcFacilityPartCommon`, `IfcBridgePart`,
+`IfcRoadPart`, `IfcRailwayPart`, `IfcMarinePart`) map to `IfcBuildingStorey`.
+Shared attributes from `GlobalId` through `CompositionType` — including any
+existing `ObjectType`, placement, representation and relationship endpoints —
+survive by name, while target-only elevation and address slots are written `$`
+(with IFC2X3 required-slot fills still applying to an unset `OwnerHistory` or
+`CompositionType`). Facility-only `PredefinedType` and `UsageType` attributes
+have no slot on `IfcBuilding` or `IfcBuildingStorey`; when populated they are
+omitted rather than copied into an elevation slot, do not overwrite
+`ObjectType`, and are reported through export warnings, Rust
+`attribute_values_dropped` statistics, and `analyzeConversionLoss`.
+
 #### Which schema identifier is written
 
 A re-export that does not change schema keeps the source file's own

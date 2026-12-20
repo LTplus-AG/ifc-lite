@@ -598,7 +598,7 @@ export function useIfcLoader() {
       const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = format === 'landxml';
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
       oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
-        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined,
+        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined, allowStreaming: true,
       }), metadataAbort.signal);
       const streamingFileOoc = oocSession.active;
       let fileReadStart = performance.now();
@@ -637,8 +637,7 @@ export function useIfcLoader() {
 
       if (!pointCloudFormat && (headFormat === 'ifc' || headIsZip(headBuf))) {
         format = 'ifc';
-        if (headFormat === 'ifc' && streamingFileOoc) earlyScout?.cancel(); // a streamed load was qualified without the prefix scout
-        else if (headFormat === 'ifc') earlyScout?.attach({ modelId, fileName: file.name, trace, isCurrent, onFirstAppend: (ms) => { firstAppendGeometryBatchMs ??= ms; }, onFirstVisible: (ms) => { firstVisibleGeometryMs ??= ms; } });
+        if (headFormat === 'ifc') earlyScout?.attach({ modelId, fileName: file.name, trace, isCurrent, onFirstAppend: (ms) => { firstAppendGeometryBatchMs ??= ms; }, onFirstVisible: (ms) => { firstVisibleGeometryMs ??= ms; } });
         else { if (!await localAdmission.admit(file.size)) return; earlyScout?.cancel(); }
       } else { earlyScout?.cancel(); }
       const acquired: AcquiredBuffer = pointCloudFormat
@@ -969,7 +968,7 @@ export function useIfcLoader() {
       // Use adaptive processing: sync for small files, streaming for large files
       let estimatedTotal = 0;
       let totalMeshes = 0;
-      const retainForFinalizeOrCache = !streamingFileOoc; // a streamed load (primary, never cached) keeps no mesh or shard copies
+      const retainForFinalizeOrCache = target.kind === 'federated' || cachePlan.shouldCache || opfsWriteEligible; // non-cacheable primary loads keep no duplicate mesh or shard copies
       const allMeshes: MeshData[] = []; // Collect all meshes for finalize, the cache write and load stats
       let seenMeshCount = 0, seenVertexCount = 0, seenTriangleCount = 0;
       let hasTexturedMeshes = false;

@@ -17,6 +17,7 @@ import {
   createSparseInstallScratch, ensureSparseClosure, findIndexRow, installSparseIds,
   type OutOfCoreIndex, type SparseFetchStats,
 } from './out-of-core.js';
+import { computeAllSparseJobAffinities } from './worker-sparse-affinity.js';
 
 const CLASS_CODE_MASK = 0x3f;
 const CLASS_PROJECT = 2, CLASS_SITE = 3, CLASS_STYLED_ITEM = 4, CLASS_INDEXED_COLOUR_MAP = 5;
@@ -97,7 +98,7 @@ export function runSparsePrepass(
   emit: (event: Record<string, unknown>) => void,
 ): void {
   const api: SparsePrepassApi = ifcApi;
-  const source = byteSourceFromBacking(msg.source, 32 * 1024 * 1024);
+  const source = byteSourceFromBacking(msg.source, 64 * 1024 * 1024);
   const index: OutOfCoreIndex = {
     ids: msg.sortedIds,
     starts: msg.sortedStarts,
@@ -113,9 +114,9 @@ export function runSparsePrepass(
 
   // Build O(1) lookup flags indexed by u16 typeIndex (~100-800 distinct types).
   const tCount = typeStrings.length;
-  const isDisabledType = new Uint8Array(tCount), isClosureRootType = new Uint8Array(tCount);
-  const isRecordRootType = new Uint8Array(tCount), isTextureMapType = new Uint8Array(tCount);
-  const isFillAreaType = new Uint8Array(tCount), isRepMapType = new Uint8Array(tCount);
+  const isDisabledType = new Uint8Array(tCount), isClosureRootType = new Uint8Array(tCount), isRecordRootType = new Uint8Array(tCount);
+  const isTextureMapType = new Uint8Array(tCount), isFillAreaType = new Uint8Array(tCount), isRepMapType = new Uint8Array(tCount);
+  const isShapeRepType = new Uint8Array(tCount), isPdsType = new Uint8Array(tCount);
   for (let t = 0; t < tCount; t++) {
     const kw = typeStrings[t].toUpperCase();
     if (disabledSet.has(kw)) isDisabledType[t] = 1;
@@ -124,34 +125,28 @@ export function runSparsePrepass(
     if (kw === 'IFCINDEXEDTRIANGLETEXTUREMAP') isTextureMapType[t] = 1;
     if (kw === 'IFCANNOTATIONFILLAREA') isFillAreaType[t] = 1;
     if (kw === 'IFCREPRESENTATIONMAP') isRepMapType[t] = 1;
+    if (kw === 'IFCSHAPEREPRESENTATION') isShapeRepType[t] = 1;
+    if (kw === 'IFCPRODUCTDEFINITIONSHAPE') isPdsType[t] = 1;
   }
 
-  let projectId: number | undefined;
-  let siteId: number | undefined;
-  let hasLayerSet = false;
-  let hasRepresentationMap = false;
-  let unsupportedReason: string | undefined;
+  let projectId: number | undefined, siteId: number | undefined, hasLayerSet = false, hasRepresentationMap = false, unsupportedReason: string | undefined;
   let firstEntityStart = n > 0 ? fileStarts[0] : 0;
-
   const closureRoots: number[] = [], recordRoots: number[] = [], textureMapIds: number[] = [];
   const styledIds: number[] = [], colourMapIds: number[] = [], materialDefIds: number[] = [];
   const relMaterialIds: number[] = [], voidIds: number[] = [], fillsIds: number[] = [];
   const aggregateIds: number[] = [], mappedItemIds: number[] = [], definesByTypeIds: number[] = [];
-  const geomJobRows: number[] = [], typeCandidateIds: number[] = [];
+  const mappedItemRows: number[] = [], shapeRepRows: number[] = [], pdsRows: number[] = [], geomJobRows: number[] = [], typeCandidateIds: number[] = [];
 
   for (let i = 0; i < n; i++) {
-    const id = fileIds[i];
-    const start = fileStarts[i];
+    const id = fileIds[i], start = fileStarts[i], cls = fileClasses[i], code = cls & CLASS_CODE_MASK, ti = fileTypeIndices[i];
     if (start < firstEntityStart) firstEntityStart = start;
-    const cls = fileClasses[i];
-    const code = cls & CLASS_CODE_MASK;
-    const ti = fileTypeIndices[i];
-
     if (isClosureRootType[ti]) closureRoots.push(id);
     if (isRecordRootType[ti]) recordRoots.push(id);
     if (isTextureMapType[ti]) textureMapIds.push(id);
     if (isFillAreaType[ti]) unsupportedReason = 'annotation fill areas';
     if (isRepMapType[ti]) hasRepresentationMap = true;
+    if (isShapeRepType[ti]) shapeRepRows.push(i);
+    if (isPdsType[ti]) pdsRows.push(i);
 
     switch (code) {
       case CLASS_PROJECT: if (projectId === undefined) projectId = id; break;
@@ -169,7 +164,7 @@ export function runSparsePrepass(
       case CLASS_REL_VOIDS: voidIds.push(id); break;
       case CLASS_REL_FILLS: fillsIds.push(id); break;
       case CLASS_REL_AGGREGATES: aggregateIds.push(id); break;
-      case CLASS_MAPPED_ITEM: mappedItemIds.push(id); break;
+      case CLASS_MAPPED_ITEM: mappedItemIds.push(id); mappedItemRows.push(i); break;
       case CLASS_REL_DEFINES_BY_TYPE: definesByTypeIds.push(id); break;
       case CLASS_MATERIAL_LAYER_SET: hasLayerSet = true; break;
     }
@@ -362,7 +357,7 @@ export function runSparsePrepass(
 
     const chunkSize = Math.max(1024, msg.chunkSize ?? 50_000);
     let totalJobs = 0;
-    const emitRowsSlice = (from: number, to: number) => {
+    const emitRowsSlice = (from: number, to: number, allAffinity: Uint32Array | null, firstWave: number) => {
       const count = to - from;
       if (count <= 0) return;
       const jobs = new Uint32Array(count * 3);
@@ -370,13 +365,15 @@ export function runSparsePrepass(
         const row = geomJobRows[from + k], o = k * 3;
         jobs[o] = fileIds[row]; jobs[o + 1] = fileStarts[row]; jobs[o + 2] = fileStarts[row] + fileLengths[row];
       }
+      const affinity = allAffinity && from >= firstWave ? allAffinity.slice(from - firstWave, to - firstWave) : undefined;
       totalJobs += count;
-      emit({ type: 'jobs', jobs });
+      emit(affinity ? { type: 'jobs', jobs, affinity } : { type: 'jobs', jobs });
     };
     const firstWave = Math.min(FIRST_WAVE_JOBS, geomJobRows.length);
-    emitRowsSlice(0, firstWave);
+    emitRowsSlice(0, firstWave, null, firstWave);
+    const allAffinity = computeAllSparseJobAffinities(source, fileIds, fileStarts, fileLengths, mappedItemRows, shapeRepRows, pdsRows, geomJobRows, firstWave);
     for (let offset = firstWave; offset < geomJobRows.length; offset += chunkSize) {
-      emitRowsSlice(offset, Math.min(geomJobRows.length, offset + chunkSize));
+      emitRowsSlice(offset, Math.min(geomJobRows.length, offset + chunkSize), allAffinity, firstWave);
     }
     if (typeJobIds.length > 0) {
       const jobs = new Uint32Array(typeJobIds.length * 3);

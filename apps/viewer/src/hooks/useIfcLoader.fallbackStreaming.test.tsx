@@ -26,7 +26,7 @@ function wallFile(id: string): File {
   return new File([creator.toIfc().content, '\n'.repeat(2 * 1024 * 1024)], `${id}.ifc`);
 }
 
-it('#13141: out-of-core workers share the source and cancellation skips the fallback parser', { skip, timeout: 10_000 }, async (t) => {
+it('#13141: file-backed out-of-core avoids whole-file SAB, shares blocked source with parser, and cancellation skips the fallback parser', { skip, timeout: 10_000 }, async (t) => {
   assert.ok(hook);
   const loader = hook;
   t.mock.getter(window.location, 'search', () => '?perf.ooc=1&perf.globalInstancing=0&meshCache=0');
@@ -54,7 +54,21 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
     throw new Error('cancelled source reached the parser');
   });
   const disposed = deferred();
-  const geometryStarted = deferred<SharedArrayBuffer>();
+  const blockedSab = new SharedArrayBuffer(fixtureSize);
+  const idxSab = new SharedArrayBuffer(8);
+  new Uint32Array(idxSab).set([0, fixtureSize]);
+  const maskSab = new SharedArrayBuffer(1);
+  new Uint8Array(maskSab).set([1]);
+  const blockedTransfer = {
+    kind: 'blocked' as const,
+    blocks: new Uint8Array(blockedSab),
+    index: new Uint32Array(idxSab),
+    storedMask: new Uint8Array(maskSab),
+    blockSize: 65536,
+    totalLength: fixtureSize,
+    contentKey: 'sha256:test',
+  };
+  const geometryStarted = deferred<typeof blockedTransfer>();
   const dispose = GeometryProcessor.prototype.dispose;
   let processor: GeometryProcessor | undefined;
   t.mock.method(GeometryProcessor.prototype, 'dispose', function (this: GeometryProcessor) {
@@ -64,12 +78,18 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
   t.mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (
     this: GeometryProcessor, ...[source, options]: Parameters<GeometryProcessor['processAdaptive']>
   ): AsyncGenerator<StreamingGeometryEvent> {
-    assert.equal(this.outOfCore, true);
-    assert.equal(options?.file, undefined);
-    assert.ok(source.buffer instanceof SharedArrayBuffer);
-    assert.equal(options?.existingSab, source.buffer);
+    try {
+      assert.equal(this.outOfCore, true);
+      assert.equal(options?.file, file);
+      assert.equal(source.byteLength, 0);
+      assert.equal(options?.existingSab, undefined);
+    } catch (err) {
+      geometryStarted.reject(err);
+      throw err;
+    }
     processor = this;
-    geometryStarted.resolve(source.buffer);
+    options?.onBlockedSource?.(blockedTransfer, 'sha256:test');
+    geometryStarted.resolve(blockedTransfer);
     const origin = { x: 0, y: 0, z: 0 };
     const bounds = { min: origin, max: origin };
     yield { type: 'complete', totalMeshes: 0, coordinateInfo: {
@@ -88,7 +108,7 @@ it('#13141: out-of-core workers share the source and cancellation skips the fall
         ]);
         assert.equal(workerParse.mock.callCount(), 1);
         assert.equal(workerParse.mock.calls[0].arguments[0], source);
-        assert.deepEqual(allocations, [file.size]);
+        assert.deepEqual(allocations, [], 'zero whole-file SAB allocations on file-backed OOC');
       });
       await act(async () => {
         const cancel = selectLoadCanceller(useViewerStore.getState());

@@ -503,4 +503,53 @@ describe('runSparsePrepass', () => {
     expect(collectJobs(disabledEvents)).toEqual([3]);
     expect(disabledEvents.find((e) => e.type === 'complete')?.totalJobs).toBe(1);
   });
+
+  it('emits per-job mapped-item affinity after the first wave while assigning 0 to unique non-mapped products', () => {
+    const records: Array<{ id: number; text: string; cls: number; type: string }> = [
+      { id: 1, text: "#1=IFCPROJECT('0',$,'P',$,$,$,$,$,$);\n", cls: 2, type: 'IFCPROJECT' },
+      { id: 10, text: '#10=IFCREPRESENTATIONMAP(#2,#3);\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
+      { id: 11, text: '#11=IFCREPRESENTATIONMAP(#2,#4);\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
+      { id: 20, text: '#20=IFCMAPPEDITEM(/* map */#10,#5);\n', cls: 11, type: 'IFCMAPPEDITEM' },
+      { id: 21, text: '#21=IFCMAPPEDITEM(#10,#6);\n', cls: 11, type: 'IFCMAPPEDITEM' },
+      { id: 22, text: '#22=IFCMAPPEDITEM(#11,#7);\n', cls: 11, type: 'IFCMAPPEDITEM' },
+      { id: 30, text: "#30=IFCSHAPEREPRESENTATION(#8,'Body','MappedRepresentation',(#20));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 31, text: "#31=IFCSHAPEREPRESENTATION(#8,'Body','MappedRepresentation',(#21));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 32, text: "#32=IFCSHAPEREPRESENTATION(#8,'Body','MappedRepresentation',(#22));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 33, text: "#33=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#99));\n", cls: 0, type: 'IFCSHAPEREPRESENTATION' },
+      { id: 40, text: '#40=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 41, text: '#41=IFCPRODUCTDEFINITIONSHAPE($,$,(#31));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 42, text: '#42=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+      { id: 43, text: '#43=IFCPRODUCTDEFINITIONSHAPE($,$,(#33));\n', cls: 0, type: 'IFCPRODUCTDEFINITIONSHAPE' },
+    ];
+    // 1024 first-wave filler jobs so wave 2 carries affinity keys.
+    for (let i = 0; i < 1024; i++) {
+      const id = 100 + i;
+      records.push({ id, text: `#${id}=IFCWALL('g',$,'w',$,$,#9,#43,$);\n`, cls: 0x80, type: 'IFCWALL' });
+    }
+    // Wave 2 products: #2001/#2002 share repMap #10 (with escaped quotes/comments in Name), #2003 uses repMap #11, #2004 is unmapped.
+    records.push(
+      { id: 2001, text: "#2001=IFCFURNISHINGELEMENT('g',$,'Chair ''(#99)'' /* , */',$,$,#9,#40,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 2002, text: "#2002=IFCFURNISHINGELEMENT('g',$,'Chair 2',$,$,#9,#41,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 2003, text: "#2003=IFCFURNISHINGELEMENT('g',$,'Table',$,$,#9,#42,$);\n", cls: 0x80, type: 'IFCFURNISHINGELEMENT' },
+      { id: 2004, text: "#2004=IFCWALL('g',$,'Unique',$,$,#9,#43,$);\n", cls: 0x80, type: 'IFCWALL' },
+    );
+
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', records);
+    const mock = makeMockApi();
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(mock.api, { type: 'prepass-streaming-sparse', ...fixture, chunkSize: 16 }, (evt) => events.push(evt));
+
+    const jobEvents = events.filter((e) => e.type === 'jobs');
+    expect(jobEvents.length).toBe(2);
+    expect(jobEvents[0].affinity).toBeUndefined(); // first wave spreads without affinity
+    const wave2Aff = jobEvents[1].affinity as Uint32Array;
+    expect(wave2Aff).toBeInstanceOf(Uint32Array);
+    expect(wave2Aff.length).toBe(4);
+    expect(wave2Aff.buffer.byteLength).toBe(wave2Aff.byteLength); // exact-sized slice (never clones full backing over postMessage)
+    expect(wave2Aff[0]).toBeGreaterThan(0);
+    expect(wave2Aff[0]).toBe(wave2Aff[1]); // #2001 and #2002 map to same IfcRepresentationMap #10
+    expect(wave2Aff[2]).toBeGreaterThan(0);
+    expect(wave2Aff[2]).not.toBe(wave2Aff[0]); // #2003 maps to IfcRepresentationMap #11
+    expect(wave2Aff[3]).toBe(0); // #2004 is non-mapped -> unique locality queue
+  });
 });

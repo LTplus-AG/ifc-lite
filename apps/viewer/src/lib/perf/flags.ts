@@ -276,9 +276,9 @@ export const PERF_FLAGS = [
     id: 'gpuInstancing',
     kind: 'kill-switch',
     owner: '@louistrue',
-    removalCondition: 'Huge-geometry phase 2 (adaptive instancing): fold into the joint instancing policy or delete with evidence by 2026-01-31.',
+    removalCondition: 'Delete the kill switch once adaptive GPU-driven instancing (>= 16,384 occurrences) has shipped two releases with no field regression.',
     introducedAt: '2026-11-23',
-    default: false,
+    default: true,
     bindings: { global: '__IFC_LITE_GPU_INSTANCING', urlParam: 'perf.gpuInstancing', posthogKey: 'perf-gpu-instancing' },
   },
   {

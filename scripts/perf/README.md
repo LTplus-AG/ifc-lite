@@ -117,6 +117,11 @@ The native mesh determinism pins passed. Timing was inconclusive because
 the baseline spread exceeded the noise threshold. On this short workload,
 small differences between runs can dominate the relative timing deltas.
 
+## Full-edit OOC File streaming & adaptive GPU instancing
+
+- **Won on large full-edit memory and hardware VRAM (`?perf.ooc=1` + default adaptive `GpuInstancePool`):**
+  Enabled direct `File`-backed OOC streaming (`allowStreaming: true`), shrank LZ4 shard blocks from 64 KiB to 16 KiB to cut random sparse decompression amplification and quadruple cached blocks per worker, replaced multi-pass affinity extraction with a single monotonic file-order pass emitting exact-sized per-chunk slices, added bounded per-worker affinity backpressure (`enqueueForWorker`), deferred parser handoff until sparse acceptance, restored `earlyScout` first-frame paint, and enabled adaptive `GpuInstancePool` by default above its high-occurrence threshold (`?perf.gpuInstancing=0` kill switch). On large heavily instanced CSG models this dramatically cuts D3D12 hardware VRAM and OS private memory by eliminating per-batch instanced buffer explosion, with zero overhead on small/medium models below the occurrence threshold.
+
 ## OPFS zero-copy instant reopen and offline app shell
 
 **Won on browser reopen.** Reopening a previously loaded local IFC model in an empty

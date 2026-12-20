@@ -3,10 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Hook for loading and processing IFC files (single-model path)
- * Handles format detection, WASM geometry streaming, IFC parsing,
- * cache management, and server-side parsing delegation
- *
+ * Load IFC files through format detection, WASM geometry streaming,
+ * parsing, caching and optional server-side processing.
  */
 import { resetCityBatching, configureCityBatching } from '../utils/cityBatching.js';
 import { gpuOnlyRequested, installGpuOnlyResidency } from '@/lib/geometry-backing/gpu-only-mode';

@@ -75,7 +75,7 @@ function bakeDefinition(doc: EmbeddedDefinition) {
     ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
   const clearance = volumes.length > 0 || entries.length > 0;
   const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  return { inputs: doc.inputs, clearance, requiresClearance, requiredEnvelopes };
+  return { clearance, requiresClearance, requiredEnvelopes };
 }
 
 function errorMessage(error: unknown): string {
@@ -161,7 +161,7 @@ function* staleOccurrences(
         definition = bakeDefinition(document);
         definitions.set(pin.digest, definition);
       }
-      projection = hashInputs(projected.attributes, definition, projected.typedOwn);
+      projection = hashInputs(projected.attributes, document, projected.typedOwn);
       if (!stamp) throw new CarrierError('invalidStamp', path);
       // A project's requested Clearance does not require an envelope on a handle.
       const requested = profiles.get(node);

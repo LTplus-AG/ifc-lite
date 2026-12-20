@@ -375,15 +375,30 @@ describe('ifc-lite validate --express (real CLI subprocess)', () => {
 });
 
 describe('validateCommand --express matrix and edge contracts', () => {
-  it('validates IFC2X3 and IFC4X3_ADD2 while preserving original FILE_SCHEMA identifiers', async () => {
+  it('validates IFC2X3 and IFC2X3_TC1 against bundled IFC2X3 (TC1) tables and catches IFC2X3 rule failures', async () => {
     const ifc2x3Valid = writeTempFile('valid-2x3.ifc', buildStep(VALID_IFC2X3_LINES, { schemaExpr: "('IFC2X3')" }));
     const res2x3 = await runValidate([ifc2x3Valid, '--express', '--json']);
     expect(res2x3.exitCode).toBe(0);
-    expect(res2x3.json()).toMatchObject({
+    const json2x3 = res2x3.json();
+    expect(json2x3).toMatchObject({
       valid: true,
       schema: 'IFC2X3',
-      express: { status: 'valid', valid: true, schema: 'IFC2X3_TC1', schemaIdentifiers: ['IFC2X3'] },
+      express: { status: 'valid', valid: true, schema: 'IFC2X3', schemaIdentifiers: ['IFC2X3'] },
     });
+    expect(json2x3.express?.schemaNote).toBeUndefined();
+
+    // IFC2X3_TC1 preserves its declared identifier while evaluating against the bundled IFC2X3 (TC1) EXPRESS table.
+    const ifc2x3Tc1 = writeTempFile('valid-2x3-tc1.ifc', buildStep(VALID_IFC2X3_LINES, { schemaExpr: "('IFC2X3_TC1')" }));
+    const resTc1 = await runValidate([ifc2x3Tc1, '--express', '--json']);
+    expect(resTc1.exitCode).toBe(0);
+    const jsonTc1 = resTc1.json();
+    expect(jsonTc1).toMatchObject({
+      valid: true,
+      schema: 'IFC2X3_TC1',
+      express: { status: 'valid', valid: true, schema: 'IFC2X3', schemaIdentifiers: ['IFC2X3_TC1'] },
+    });
+    expect(jsonTc1.express?.schemaNote).toContain('IFC2X3_TC1');
+    expect(jsonTc1.express?.schemaNote).toContain('IFC2X3');
 
     const ifc2x3Invalid = writeTempFile(
       'invalid-2x3.ifc',
@@ -394,12 +409,15 @@ describe('validateCommand --express matrix and edge contracts', () => {
     );
     const bad2x3 = await runValidate([ifc2x3Invalid, '--express', '--json']);
     expect(bad2x3.exitCode).toBe(1);
+    expect(bad2x3.json().valid).toBe(false);
     expect(bad2x3.json().express?.findings).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ category: 'entity_rule', schema: 'IFC2X3_TC1', rule: 'IfcProject.WR31', instance: 11 }),
+        expect.objectContaining({ category: 'entity_rule', schema: 'IFC2X3', rule: 'IfcProject.WR31', instance: 11 }),
       ]),
     );
+  });
 
+  it('validates IFC4X3_ADD2 while preserving original FILE_SCHEMA identifier and reporting bundled table note', async () => {
     const ifc4x3Valid = writeTempFile('valid-4x3.ifc', buildStep(VALID_IFC4_LINES, { schemaExpr: "('IFC4X3_ADD2')" }));
     const res4x3 = await runValidate(['--express', ifc4x3Valid, '--json']);
     expect(res4x3.exitCode).toBe(0);
@@ -409,6 +427,7 @@ describe('validateCommand --express matrix and edge contracts', () => {
       schema: 'IFC4X3_ADD2',
       express: { status: 'valid', valid: true, schema: 'IFC4X3_DEV_923b0514', schemaIdentifiers: ['IFC4X3_ADD2'] },
     });
+    expect(json4x3.express?.schemaNote).toContain('IFC4X3_ADD2');
     expect(json4x3.express?.schemaNote).toContain('IFC4X3_DEV_923b0514');
   });
 

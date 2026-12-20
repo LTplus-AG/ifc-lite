@@ -16,10 +16,10 @@
  *
  * With `--express`, lazily loads `@ifc-lite/validate` and additionally runs
  * compiled buildingSMART EXPRESS schema checks against the parsed model using
- * the bundled schema tables (`IFC2X3_TC1`, `IFC4_ADD2_TC1`, and
- * `IFC4X3_DEV_923b0514` for IFC4X3/IFC4X3_ADD2). Inputs must first pass the
- * CLI STEP envelope and record pre-parse (`validateStepInput` /
- * `assertParsedEntities`); malformed statements alongside at least one
+ * the bundled schema tables (`IFC2X3` from IFC2X3 TC1, `IFC4_ADD2_TC1` from
+ * IFC4 ADD2 TC1, and `IFC4X3_DEV_923b0514` for IFC4X3/IFC4X3_ADD2). Inputs
+ * must first pass the CLI STEP envelope and record pre-parse (`validateStepInput`
+ * / `assertParsedEntities`); malformed statements alongside at least one
  * parseable record are reported by `@ifc-lite/validate` as `record-syntax`.
  *
  * Exit codes:

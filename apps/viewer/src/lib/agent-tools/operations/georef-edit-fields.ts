@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import type { JSONSchemaType } from 'ajv';
 
 interface GeorefFieldEdit {
   field: string;
@@ -14,6 +15,28 @@ export interface GeorefEditInput {
   entity: 'mapConversion' | 'projectedCRS';
   fields: GeorefFieldEdit[];
 }
+
+export const georefEditSchema: JSONSchemaType<GeorefEditInput> = {
+  type: 'object',
+  properties: {
+    entity: { type: 'string', enum: ['mapConversion', 'projectedCRS'] },
+    fields: {
+      type: 'array', minItems: 1, maxItems: 20,
+      items: {
+        type: 'object',
+        properties: {
+          field: { type: 'string', minLength: 1, maxLength: 80 },
+          value: { anyOf: [{ type: 'string', maxLength: 2000 }, { type: 'number' }] },
+          oldValue: { anyOf: [{ type: 'string', maxLength: 2000 }, { type: 'number' }, { type: 'null', nullable: true }] },
+        },
+        required: ['field', 'value', 'oldValue'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['entity', 'fields'],
+  additionalProperties: false,
+};
 
 const mapConversionFields = [
   'eastings', 'northings', 'orthogonalHeight', 'xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ',

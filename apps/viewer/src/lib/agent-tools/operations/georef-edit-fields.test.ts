@@ -4,12 +4,31 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkGeorefEditFields } from './georef-edit-fields';
+import Ajv from 'ajv';
+import { checkGeorefEditFields, georefEditSchema } from './georef-edit-fields';
 
 const effective = {
   mapConversion: { id: 5, sourceCRS: 6, targetCRS: 7, eastings: 100, northings: 0, orthogonalHeight: 4 },
   projectedCRS: { id: 7, name: 'EPSG:2056' },
 };
+
+const validateGeorefEdit = new Ajv({ strict: true, allErrors: false }).compile(georefEditSchema);
+
+test('#13379: georeference edit admission accepts a null old value and keeps it required', () => {
+  const input = { entity: 'projectedCRS', fields: [{ field: 'description', value: 'Swiss grid', oldValue: null }] };
+  assert.equal(validateGeorefEdit(input), true);
+  assert.equal(validateGeorefEdit({ ...input, fields: [{ field: 'description', value: 'Swiss grid' }] }), false);
+  assert.equal(validateGeorefEdit({ ...input, fields: [{ ...input.fields[0], value: null }] }), false);
+});
+
+test('#13379: georeference edit admission preserves number and string value limits', () => {
+  const field = { field: 'description', value: 'v'.repeat(2000), oldValue: 'o'.repeat(2000) };
+  const projectedCRS = { entity: 'projectedCRS', fields: [field] };
+  assert.equal(validateGeorefEdit(projectedCRS), true);
+  assert.equal(validateGeorefEdit({ ...projectedCRS, fields: [{ ...field, value: `${field.value}v` }] }), false);
+  assert.equal(validateGeorefEdit({ ...projectedCRS, fields: [{ ...field, oldValue: `${field.oldValue}o` }] }), false);
+  assert.equal(validateGeorefEdit({ entity: 'mapConversion', fields: [{ field: 'eastings', value: 100, oldValue: 0 }] }), true);
+});
 
 test('#13379: georeference edits match zero, text and absent fields against their own native entity', () => {
   assert.equal(checkGeorefEditFields({ entity: 'mapConversion', fields: [

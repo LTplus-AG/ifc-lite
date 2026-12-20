@@ -166,21 +166,26 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());
 
   const summary = alive() ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 25_000, () => ({ hasResult: false })) : { hasResult: false };
-  const { profile, newUnhandled } = alive() ? await withTimeout(page.evaluate((prev) => ({
+  const unavailable = reason => ({ profile: null, newUnhandled: [], diagnosticsError: reason });
+  const readDiagnostics = () => page.evaluate((prev) => ({
     profile: globalThis.__ifc_lite_clash_last_profile__ ?? null,
     newUnhandled: (globalThis.__clashProbeErrors ?? []).slice(prev),
-  }), prevUnhandled), 5000, () => { throw new Error('Renderer diagnostics timed out'); }) : { profile: null, newUnhandled: [] };
+  }), prevUnhandled).catch(err => unavailable(`Renderer diagnostics failed: ${err}`));
+  const { profile, newUnhandled, diagnosticsError } = alive()
+    ? await withTimeout(readDiagnostics(), 5000, () => unavailable('Renderer diagnostics timed out'))
+    : unavailable('Renderer closed');
+  if (diagnosticsError) events.diagnosticsError = diagnosticsError;
   const newPageErrors = events.pageErrors.slice(prevErrCount);
   const oom = events.crashed || events.console.some((l) => OOM_RE.test(l)) || newPageErrors.some((e) => OOM_RE.test(e)) || Boolean(summary.error && OOM_RE.test(summary.error));
   const pairs = summary.candidatesExamined || lastProgress?.total || 0;
 
   return {
     name,
-    ok: !oom && !timedOut && alive() && !summary.error && newPageErrors.length === 0 && newUnhandled.length === 0 && (cancelAfterMs !== null ? cancelLatencyMs !== null : publishedCompleteResult(summary, prevSeq)),
+    ok: !diagnosticsError && !oom && !timedOut && alive() && !summary.error && newPageErrors.length === 0 && newUnhandled.length === 0 && (cancelAfterMs !== null ? cancelLatencyMs !== null : publishedCompleteResult(summary, prevSeq)),
     wallMs, timedOut, crashed: events.crashed, oom, cancelLatencyMs, cancelWorkerSettleMs, lastProgress,
     pairsPerSec: wallMs > 0 && pairs > 0 ? Math.round((pairs / wallMs) * 1000) : null,
     orbit, baselineOs, peakOs, peakDeltaMiB: memDelta(peakOs, baselineOs), afterOs, retainedDeltaMiB: memDelta(afterOs, baselineOs),
-    summary, profile, newPageErrors, newUnhandled,
+    summary, profile, diagnosticsError, newPageErrors, newUnhandled,
   };
 }
 

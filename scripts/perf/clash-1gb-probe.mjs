@@ -6,11 +6,6 @@
 /**
  * Real-browser (Chromium + Firefox, real GPU) clash detection benchmark probe
  * for 1 GB+ IFC models.
- *
- * Usage:
- *   node scripts/perf/clash-1gb-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc \
- *     [--browser chrome-win|chromium|chromium-hw|firefox|firefox-headed] \
- *     [--scenarios all,matrix,duplicates,cancel,leak3] [--no-coi] [--enforce-targets] [--out DIR]
  */
 
 import { execFileSync } from 'node:child_process';
@@ -204,13 +199,18 @@ export async function runClashProbe(opts) {
     await page.waitForTimeout(1200);
     result.idleOrbit = await page.evaluate(() => globalThis.__clashOrbit?.stop?.());
 
+    // After a diagnostic failure even a cleanup evaluation can hang. Teardown still runs in finally.
+    const responsive = () => !events.crashed && !events.closed && !events.diagnosticsError;
     result.scenarios = {};
     for (const sc of opts.scenarios) {
       if (!['all', 'matrix', 'duplicates', 'cancel', 'leak3'].includes(sc)) throw new Error(`Unknown scenario: ${sc}`);
-      if (events.crashed || events.closed) { result.scenarios[sc] = { name: sc, ok: false, crashed: true, reason: 'browser already crashed' }; continue; }
+      if (!responsive()) {
+        result.scenarios[sc] = { name: sc, ok: false, skipped: true, crashed: events.crashed, reason: events.diagnosticsError ?? 'browser unavailable' };
+        continue;
+      }
       if (sc === 'all') {
         result.scenarios.all = await runClashScenario(page, memMonitor, events, { name: 'all', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, captureActiveScreenshot: !opts.scenarios.includes('leak3') });
-        if (!events.crashed && !events.closed) result.compactRightAfterAll = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null).catch(() => null);
+        if (responsive()) result.compactRightAfterAll = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null).catch(() => null);
         if (result.scenarios.all.ok && (result.scenarios.all.summary?.clashCount ?? 0) > 0) result.postClashUx = await measurePostClashUx(page, outDir);
       } else if (sc === 'matrix') {
         result.scenarios.matrix = await runClashScenario(page, memMonitor, events, { name: 'matrix', buttonRegex: /Discipline matrix/i, timeoutSec: opts.timeoutSec, outDir });
@@ -220,12 +220,12 @@ export async function runClashProbe(opts) {
         result.scenarios.cancel = await runClashScenario(page, memMonitor, events, { name: 'cancel', buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, cancelAfterMs: 1800 });
       } else if (sc === 'leak3') {
         const runs = [];
-        for (let k = 1; k <= 3 && !events.crashed && !events.closed; k++) runs.push(await runClashScenario(page, memMonitor, events, { name: `leak-run-${k}`, buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, settleMs: 2500, captureActiveScreenshot: k === 1 }));
-        result.scenarios.leak3 = { ok: runs.length === 3 && runs.every((r) => r.ok), runs, run3MinusRun1MiB: runs.length === 3 ? memDelta(runs[2].afterOs, runs[0].afterOs) : null };
+        for (let k = 1; k <= 3 && responsive(); k++) runs.push(await runClashScenario(page, memMonitor, events, { name: `leak-run-${k}`, buttonRegex: /Detect all clashes/i, timeoutSec: opts.timeoutSec, outDir, settleMs: 2500, captureActiveScreenshot: k === 1 }));
+        result.scenarios.leak3 = { diagnosticsError: events.diagnosticsError, ok: runs.length === 3 && runs.every((r) => r.ok), runs, run3MinusRun1MiB: runs.length === 3 ? memDelta(runs[2].afterOs, runs[0].afterOs) : null };
       }
     }
 
-    if (!events.crashed && !events.closed) {
+    if (responsive()) {
       result.compactAfterClash = await page.evaluate(() => globalThis.__ifc_lite_compact_stats__?.() ?? null);
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clearClash?.()).catch(() => {});
       await new Promise((r) => setTimeout(r, 1000));
@@ -269,7 +269,7 @@ async function main() {
   });
   if (!result.ok) process.exitCode = 1;
   const scenariosOut = Object.fromEntries(Object.entries(result.scenarios ?? {}).map(([k, v]) => [k, {
-    ok: v.ok, wallMs: v.wallMs, oom: v.oom, crashed: v.crashed, timedOut: v.timedOut,
+    ok: v.ok, reason: v.diagnosticsError ?? v.reason, wallMs: v.wallMs, oom: v.oom, crashed: v.crashed, timedOut: v.timedOut,
     fps: v.orbit?.fps, medianCbMs: v.orbit?.medianCbMs, maxDtMs: v.orbit?.maxDtMs,
     peakDeltaMiB: v.peakDeltaMiB, retainedDeltaMiB: v.retainedDeltaMiB, cancelLatencyMs: v.cancelLatencyMs,
     cancelWorkerSettleMs: v.cancelWorkerSettleMs, clashCount: v.summary?.clashCount,

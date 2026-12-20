@@ -91,7 +91,7 @@ export function summarizeSelection(
   };
   const unitsFor = (modelId: string, store: IfcDataStore | null, view: MutablePropertyView | undefined) => {
     if (!units.has(modelId)) {
-      const current = store && view ? readCurrentProjectUnits(store, view) : null;
+      const current = store && (store.schemaVersion === 'IFC5' || view) ? readCurrentProjectUnits(store, view) : null;
       units.set(modelId, {
         value: current?.value ?? (current ? ProjectUnits.empty() : store?.source?.length && store.entityIndex
           ? extractProjectUnits(store.source, store.entityIndex) : ProjectUnits.empty()),

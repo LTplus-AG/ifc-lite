@@ -4,9 +4,9 @@
 
 use super::{
     diagnostic, equation_direction, evaluate_segment, inverse_endpoint_slack,
-    inverse_internal_station, station_mapping, validate_numeric_alignment, validate_segment,
-    LandXmlAlignment, LandXmlAlignmentProbe, LandXmlAlignmentSegment, LandXmlStationMapping, Result,
-    EPSILON,
+    inverse_internal_station, station_mapping, station_tolerance, validate_numeric_alignment,
+    validate_segment, LandXmlAlignment, LandXmlAlignmentProbe, LandXmlAlignmentSegment,
+    LandXmlStationMapping, Result, EPSILON,
 };
 
 impl LandXmlAlignment {
@@ -64,7 +64,14 @@ impl LandXmlAlignment {
         for equation in self.station_equations.iter().map(Some).chain([None]) {
             span.upper = equation.map_or(end, |equation| equation.sta_internal);
             let on_shared_equation = std::mem::take(&mut previous_at_upper);
-            if let Some(hit) = span.hit(station, equation.is_some()) {
+            let authored_back = equation.is_some_and(|eq| eq.sta_back == Some(station));
+            // The authored label belongs to the equation itself. Keep a
+            // separate hit earlier on the axis only if the forward mapping
+            // would place it outside this equation's boundary window.
+            if let Some(hit) = span.hit(station, equation.is_some()).filter(|hit| {
+                !authored_back
+                    || span.upper - hit.internal > station_tolerance(span.upper, hit.internal)
+            }) {
                 let distance = (hit.internal - self.sta_start).clamp(0.0, self.length);
                 if !hit.exact {
                     if fallback.last() != Some(&distance) {
@@ -82,6 +89,11 @@ impl LandXmlAlignment {
                 }
             }
             if let Some(equation) = equation {
+                if authored_back {
+                    exact.push((equation.sta_internal - self.sta_start).clamp(0.0, self.length));
+                    self.ensure_probe_cap(exact.len(), max_matches)?;
+                    previous_at_upper = true;
+                }
                 span = Span {
                     lower: equation.sta_internal,
                     upper: end,

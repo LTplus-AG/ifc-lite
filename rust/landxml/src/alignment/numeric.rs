@@ -191,6 +191,14 @@ fn validate_station_equations(alignment: &LandXmlAlignment, end: f64) -> Result<
                 "station equations must lie on the alignment and be strictly ordered",
             ));
         }
+        // A later reset can hide overflow of the preceding display axis,
+        // even when this equation has no explicit back label.
+        finite_add(
+            &alignment.source_id,
+            displayed,
+            direction * (equation.sta_internal - previous),
+            "station equation derived station overflows",
+        )?;
         // Forward `displayed + dir*(internal-previous)` and inverse
         // `previous + (back-displayed)/dir` round differently, so a staBack
         // at the tolerance edge can pass a forward check and still miss the

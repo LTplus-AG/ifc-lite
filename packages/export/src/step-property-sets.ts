@@ -244,19 +244,21 @@ export function generatePropertyAndQuantitySetEntities(
       for (const kind of modificationKinds) pass.modifications.acknowledgeUndelivered(entityId, kind);
       continue;
     }
-    const { line, repointed } = rewriteTypeOwnedPsetLine(mutated.text, emittedResolved);
+    const preNarrow = rewriteTypeOwnedPsetLine(mutated.text, resolved);
+    const { line, repointed } = emittedResolved.length === resolved.length
+      ? preNarrow
+      : rewriteTypeOwnedPsetLine(mutated.text, emittedResolved);
     if (repointed) {
       // A repoint that resolves to the list the line ALREADY names changes
       // nothing, and it is reachable: deleting a pset name the type object
       // does not own leaves every original id in place (it is "affected" but
       // matches none of them) and generates no replacement, so slot 5 comes
-      // back byte-identical. Same rule as the fallback branch below — an
-      // unchanged line has no place in a delta, and claiming it delivered the
-      // edit would put a modification in the header over a line that carries
-      // none. A FULL export still emits it: `rewrittenEntityIds` made the
-      // source-iteration pass skip this entity, so withholding the line there
-      // would delete the record from the file (#2469).
-      const changed = line !== sourceLine;
+      // back byte-identical. Compare BEFORE omitted-ref narrowing so dropping
+      // an excluded/deleted sibling pset does not falsely claim a delivered
+      // property-set edit or emit an unchanged entity in a delta. A FULL
+      // export still emits the narrowed `line`: `rewrittenEntityIds` made the
+      // source-iteration pass skip this entity (#2469).
+      const changed = preNarrow.line !== sourceLine;
       if (options.deltaOnly !== true || changed) {
         pass.rewrittenEntityLines.set(entityId, line);
       }

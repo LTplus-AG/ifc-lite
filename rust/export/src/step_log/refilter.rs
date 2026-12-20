@@ -5,8 +5,11 @@
 //! list slot, or is withheld when the reference sits where no omitted spelling
 //! exists. This is the reference cleanup behind `DELETE_ENTITY`.
 
+use ifc_lite_core::slot;
+
 use crate::generated::step_log_tables::{NONREL_AGGREGATE_SLOTS, STYLE_SLOT_BOUNDS};
 
+use super::collect::is_type_class;
 use super::lines::read_slots;
 use crate::step_record_frame::{opens_record, record_frame};
 
@@ -212,6 +215,33 @@ fn narrow(text: &str, excluded: &dyn Fn(u32) -> bool, upper: &str, schema: &str)
     }
 }
 
+/// `narrowTypeOwnedPsetLine`: narrow omitted references out of
+/// `IfcTypeObject.HasPropertySets` (slot 5, `OPTIONAL SET [1:?]` across
+/// IFC2X3/IFC4/IFC4X3) without touching `RepresentationMaps` or other slots.
+fn narrow_type_owned_pset_slot(text: &str, excluded: &dyn Fn(u32) -> bool) -> Filtered {
+    let slot_idx = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
+    let Some((_, mut args)) = read_slots(text) else { return Filtered::Keep };
+    let Some(raw) = args.get(slot_idx) else { return Filtered::Keep };
+    let (lead, attr, trail) = framed(raw);
+    if !is_list(attr) {
+        return Filtered::Keep;
+    }
+    let inner = &attr[1..attr.len() - 1];
+    let items = if inner.trim().is_empty() { Vec::new() } else { list_items(inner) };
+    let survivors: Vec<&String> = items.iter().filter(|i| !bare_ref(i).is_some_and(excluded)).collect();
+    if survivors.len() == items.len() {
+        return Filtered::Keep;
+    }
+    let replacement = if survivors.is_empty() {
+        format!("{lead}${trail}")
+    } else {
+        let joined: Vec<&str> = survivors.iter().map(|s| s.as_str()).collect();
+        format!("{lead}({}){trail}", joined.join(","))
+    };
+    args[slot_idx] = replacement;
+    Filtered::Rewrite(rebuild(text, &args))
+}
+
 /// Whether `NONREL_AGGREGATE_SLOTS` (sorted by schema, then type) has a row
 /// for `upper` in `schema`.
 fn has_aggregate_rows(schema: &str, upper: &str) -> bool {
@@ -246,10 +276,16 @@ pub(crate) fn filter_source_line(
         return relationship(text, excluded, registry.or(Some("")))
             .unwrap_or_else(|| Filtered::Withhold(withheld(id, upper, false)));
     }
+    if !any_excluded {
+        return Filtered::Keep;
+    }
+    if is_type_class(upper) {
+        return narrow_type_owned_pset_slot(text, excluded);
+    }
     let registry = if matches!(schema, "IFC2X3" | "IFC4" | "IFC4X3") { schema } else { "" };
     // Narrowing changes nothing for a type with no bounded aggregate slot in
-    // this schema, or when the pass omits nothing; skip the split for them.
-    if !any_excluded || !has_aggregate_rows(registry, upper) {
+    // this schema; skip the split for them.
+    if !has_aggregate_rows(registry, upper) {
         return Filtered::Keep;
     }
     narrow(text, excluded, upper, registry)

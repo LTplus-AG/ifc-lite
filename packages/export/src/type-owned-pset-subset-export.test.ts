@@ -278,7 +278,7 @@ describe('type-owned HasPropertySets retention and narrowing in selected STEP ex
 #2=IFCBUILDINGSTOREY('${guid(2)}',$,'Storey',$,$,$,$,$,.ELEMENT.,0.);
 #3=IFCWALL('${guid(3)}',$,'Visible Wall',$,$,$,$,$);
 #4=IFCWALL('${guid(4)}',$,'Hidden Wall',$,$,$,$,$);
-#5=IFCWALLTYPE('${guid(5)}',$,'Visible Type',$,$,(#7,#11),$,$,$,.STANDARD.);
+#5=IFCWALLTYPE('${guid(5)}',$,'Visible Type',$,$,(#7,#11),(#15),$,$,.STANDARD.);
 #6=IFCWALLTYPE('${guid(6)}',$,'Hidden Type',$,$,(#8),$,$,$,.STANDARD.);
 #7=IFCPROPERTYSET('${guid(7)}',$,'Pset_A',$,(#9));
 #8=IFCPROPERTYSET('${guid(8)}',$,'Pset_Hidden',$,(#10));
@@ -286,6 +286,9 @@ describe('type-owned HasPropertySets retention and narrowing in selected STEP ex
 #10=IFCPROPERTYSINGLEVALUE('PropH',$,IFCLABEL('H'),$);
 #11=IFCPROPERTYSET('${guid(11)}',$,'Pset_B',$,(#12));
 #12=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('B'),$);
+#13=IFCCARTESIANPOINT((0.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#13,$,$);
+#15=IFCREPRESENTATIONMAP(#14,$);
 #20=IFCRELAGGREGATES('${guid(20)}',$,$,$,#1,(#2));
 #21=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(21)}',$,$,$,(#3,#4),#2);
 #22=IFCRELDEFINESBYTYPE('${guid(22)}',$,$,$,(#3),#5);
@@ -303,7 +306,7 @@ describe('type-owned HasPropertySets retention and narrowing in selected STEP ex
     expect(visibleOut).not.toMatch(/^#[468]=/m);
 
     // Live overlay: editing Pset_A on type #5 while #11 is excluded from subsetEntityIds keeps the
-    // generated replacement pset and narrows #11 out of rewritten HasPropertySets.
+    // generated replacement pset connected to 'EditedA' and narrows #11 out of rewritten HasPropertySets.
     const editView = new MutablePropertyView(null, 'live-edit');
     editView.setProperty(5, 'Pset_A', 'PropA', 'EditedA');
     const editedSubsetOut = decode(new StepExporter(store, editView).export({
@@ -311,21 +314,53 @@ describe('type-owned HasPropertySets retention and narrowing in selected STEP ex
       subsetEntityIds: new Set([1, 2, 3, 5, 7, 20, 21, 22]),
     }).content);
     expect(findDanglingRefs(editedSubsetOut)).toEqual([]);
-    expect(editedSubsetOut).toContain("'EditedA'");
     expect(editedSubsetOut).not.toMatch(/^#11=/m);
-    expect(lineArgs(editedSubsetOut, 5)[HAS_PROPERTY_SETS_SLOT]).not.toContain('#11');
+    const repMatch = /^\(#(\d+)\)$/.exec(lineArgs(editedSubsetOut, 5)[HAS_PROPERTY_SETS_SLOT]);
+    expect(repMatch).not.toBeNull();
+    const repId = Number(repMatch![1]);
+    expect(repId).not.toBe(7);
+    expect(extractTypeEntityOwnProperties(await parse(editedSubsetOut), 5)).toEqual([
+      expect.objectContaining({
+        name: 'Pset_A',
+        properties: [expect.objectContaining({ name: 'PropA', value: 'EditedA' })],
+      }),
+    ]);
 
-    // Live overlay deletion of a source pset and overlay-created type naming that deleted pset both narrow cleanly.
+    // No-op deletion of a pset #5 does not own alongside omitted sibling #11 narrows #11 out in full
+    // subset export without claiming a delivered modification, and emits nothing in deltaOnly.
+    const noopView = new MutablePropertyView(null, 'live-noop');
+    noopView.deletePropertySet(5, 'Pset_NotOwned');
+    const noopFull = new StepExporter(store, noopView).export({
+      schema: 'IFC4',
+      subsetEntityIds: new Set([1, 2, 3, 5, 7, 20, 21, 22]),
+    });
+    const noopFullOut = decode(noopFull.content);
+    expect(findDanglingRefs(noopFullOut)).toEqual([]);
+    expect(lineArgs(noopFullOut, 5)[HAS_PROPERTY_SETS_SLOT]).toBe('(#7)');
+    expect(noopFull.stats.modifiedEntityCount).toBe(0);
+
+    const noopDelta = new StepExporter(store, noopView).export({
+      schema: 'IFC4',
+      subsetEntityIds: new Set([1, 2, 3, 5, 7, 20, 21, 22]),
+      deltaOnly: true,
+    });
+    expect(noopDelta.stats.entityCount).toBe(0);
+    expect(noopDelta.stats.modifiedEntityCount).toBe(0);
+
+    // Live overlay deletion of a source pset narrows HasPropertySets on both source and overlay-created
+    // types without narrowing RepresentationMaps (#15).
     const deleteView = new MutablePropertyView(null, 'live-delete');
     const deleteEditor = new StoreEditor(store, deleteView);
     deleteView.deleteEntity(7);
+    deleteView.deleteEntity(15);
     const createdTypeId = deleteEditor.addEntity('IfcWallType', [
       guid(500), null, 'CreatedType', null, null, ['#7', '#11'], null, null, null, '.STANDARD.',
     ]).expressId;
     const deletedOut = decode(new StepExporter(store, deleteView).export({ schema: 'IFC4' }).content);
-    expect(findDanglingRefs(deletedOut)).toEqual([]);
     expect(lineArgs(deletedOut, 5)[HAS_PROPERTY_SETS_SLOT]).toBe('(#11)');
+    expect(lineArgs(deletedOut, 5)[HAS_PROPERTY_SETS_SLOT + 1]).toBe('(#15)');
     expect(lineArgs(deletedOut, createdTypeId)[HAS_PROPERTY_SETS_SLOT]).toBe('(#11)');
+    expect(findDanglingRefs(deletedOut)).toEqual([15]);
 
     // Source-domain helpers stay independent of live overlays.
     const rel = collectRelatedEntities(store, [3], { IfcRelDefinesByProperties: true });

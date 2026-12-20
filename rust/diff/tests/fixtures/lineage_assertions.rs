@@ -19,7 +19,12 @@ pub fn assert_lineage(vector: &Value, core: &KeyDiff<'_, Value>, matches: &[Cont
         provenance.reasons.insert(pair[0].as_str().unwrap().into(), pair[1].as_str().unwrap().into());
     }
     for pair in vector["aliasRelations"].as_array().into_iter().flatten() {
-        provenance.relations.insert(pair[0].as_str().unwrap().into(), if pair[1] == "identity" { LineageRelation::Identity } else { LineageRelation::Replaced });
+        let relation = match pair[1].as_str() {
+            Some("identity") => LineageRelation::Identity,
+            Some("replaced") => LineageRelation::Replaced,
+            other => panic!("unknown alias relation {other:?} in case {}", vector["name"]),
+        };
+        provenance.relations.insert(pair[0].as_str().unwrap().into(), relation);
     }
     let lineage = lineage_of_diff(core, matches, splits, accepted, &provenance);
     let entries: Vec<_> = lineage.entries.iter().map(|e| {

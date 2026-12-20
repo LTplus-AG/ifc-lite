@@ -133,6 +133,9 @@ fn run_vectors(file: &str) {
         lineage_assertions::assert_lineage(&vector, &result, content_matches.as_deref().unwrap_or(&[]), split_claims.as_deref().unwrap_or(&[]), successors.as_deref().unwrap_or(&[]));
         let entries: Vec<_> = result.entries.iter().map(entry).collect();
         // JS Map iteration follows entries, while Rust stores lookup indices.
+        // The index holds exactly one live row per key: content matching
+        // retires rows, and a stale key would still answer a lookup.
+        assert_eq!(result.by_key.len(), result.entries.len(), "stale by_key rows in case {}", vector["name"]);
         let by_key: Vec<_> = result.entries.iter().map(|item| {
             let index = result.by_key[&item.key];
             json!([item.key, entries[index]])

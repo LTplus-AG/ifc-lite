@@ -93,6 +93,17 @@ fn settle(
     let mut merged = take_grid_slots(grid, breaks, cap)?;
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     let original_len = merged.len();
+    // A displaced grid point exactly on a knot is inside neither adjacent
+    // span. Test it against its replacement chord before restoring spans.
+    // Only displaced slots can trigger an evaluation.
+    for &t in grid {
+        if let Some((a, b)) = chord(t, &merged[..original_len]) {
+            let i = distinct.partition_point(|&(k, _)| k < t);
+            if i < distinct.len() && distinct[i].0 == t && bends(t, a, b) {
+                merged.push(t);
+            }
+        }
+    }
     for pair in distinct.windows(2) {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
         if holds(grid, a, b) && !holds(&merged[..original_len], a, b) {

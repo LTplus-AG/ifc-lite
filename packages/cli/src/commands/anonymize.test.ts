@@ -13,12 +13,19 @@
  * triangle-count check that the geometry survives the round trip.
  */
 
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { RelationshipType } from '@ifc-lite/data';
+import {
+  IfcParser,
+  extractPropertiesOnDemand,
+  extractTypePropertiesOnDemand,
+  type IfcDataStore,
+} from '@ifc-lite/parser';
+import { exportCommand } from './export.js';
 import { anonymizeCommand } from './anonymize.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -81,6 +88,48 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+/**
+ * Two sibling walls sharing one `IfcWallType` that owns `Pset_WallTypeCommon`
+ * directly via `HasPropertySets` (slot 5), plus shared `IfcRelDefinesByType`
+ * and `IfcRelContainedInSpatialStructure` relationships and per-wall
+ * occurrence property sets. Selecting Wall A (`#10`) must keep the shared
+ * type-owned property values under `--keep-psets`, drop them cleanly by
+ * default, narrow every shared relationship to `(#10)`, never leak sibling
+ * Wall B (`#14`) or its properties, and emit zero dangling refs.
+ */
+const SIBLING_WALLS_TYPE_PSET_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('sibling-walls-type-pset.ifc','2024-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,$);
+#2=IFCSITE('${guid(2)}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('${guid(3)}',$,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('${guid(4)}',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);
+#5=IFCBUILDINGSTOREY('${guid(5)}',$,'Level 2',$,$,$,$,$,.ELEMENT.,3.);
+#10=IFCWALL('${guid(10)}',$,'Wall A',$,$,$,$,'TAG-A',$);
+#14=IFCWALL('${guid(14)}',$,'Wall B',$,$,$,$,'TAG-B',$);
+#13=IFCWALLTYPE('${guid(13)}',$,'SharedWallType',$,$,(#45),$,$,$,.STANDARD.);
+#40=IFCPROPERTYSET('${guid(40)}',$,'Pset_WallCommon',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#43=IFCPROPERTYSET('${guid(43)}',$,'Pset_WallCommon',$,(#44,#48));
+#44=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
+#48=IFCPROPERTYSINGLEVALUE('SiblingNote',$,IFCLABEL('SIBLING-SECRET'),$);
+#45=IFCPROPERTYSET('${guid(45)}',$,'Pset_WallTypeCommon',$,(#46));
+#46=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
+#22=IFCRELDEFINESBYTYPE('${guid(22)}',$,$,$,(#10,#14),#13);
+#30=IFCRELAGGREGATES('${guid(30)}',$,$,$,#1,(#2));
+#31=IFCRELAGGREGATES('${guid(31)}',$,$,$,#2,(#3));
+#32=IFCRELAGGREGATES('${guid(32)}',$,$,$,#3,(#4,#5));
+#33=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(33)}',$,$,$,(#10,#14),#4);
+#42=IFCRELDEFINESBYPROPERTIES('${guid(42)}',$,$,$,(#10),#40);
+#47=IFCRELDEFINESBYPROPERTIES('${guid(47)}',$,$,$,(#14),#43);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
 /** Every `#N` referenced with no `#N=` defining line — same helper as the
  *  `@ifc-lite/export` anonymize test files. */
 function findDanglingRefs(content: string): number[] {
@@ -118,7 +167,7 @@ class ProcessExited extends Error {
 /** Run `anonymizeCommand`, capturing stderr/stdout and turning `fatal()`'s
  *  `process.exit` into a catchable throw — same pattern as
  *  `export.whole-model-filters.test.ts`. */
-async function run(args: string[]): Promise<{ stderr: string; stdout: string; exited: boolean }> {
+async function run(args: string[], command = anonymizeCommand): Promise<{ stderr: string; stdout: string; exited: boolean }> {
   let stderr = '';
   let stdout = '';
   const errSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
@@ -133,7 +182,7 @@ async function run(args: string[]): Promise<{ stderr: string; stdout: string; ex
     throw new ProcessExited(code);
   }) as never);
   try {
-    await anonymizeCommand(args);
+    await command(args);
     return { stderr, stdout, exited: false };
   } catch (err) {
     if (err instanceof ProcessExited) return { stderr, stdout, exited: true };
@@ -402,6 +451,62 @@ describe('anonymize — relationship expansion flags', () => {
     const content = await readFile(outKeep, 'utf-8');
     expect(content).toContain('Concrete');
     expect(findDanglingRefs(content)).toEqual([]);
+  });
+});
+
+describe('selected IFC exports with shared type properties', () => {
+  it.each([
+    { mode: 'anonymize', args: ['--id', '10'], anonymous: true, keep: false, split: false },
+    { mode: 'anonymize --keep-psets', args: ['--id', '10', '--keep-psets'], anonymous: true, keep: true, split: false },
+    { mode: 'export by occurrence', args: ['--format', 'ifc', '--type', 'IfcWall', '--where', 'Pset_WallCommon.IsExternal=true'], anonymous: false, keep: true, split: false },
+    { mode: 'export by type property and storey', args: ['--format', 'ifc', '--where', 'Pset_WallTypeCommon.FireRating=REI60', '--storey', 'Level 1'], anonymous: false, keep: true, split: true },
+  ])('$mode preserves only the selected wall and its requested properties', async ({ args, anonymous, keep, split }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-type-pset-'));
+    try {
+      const src = join(dir, 'model.ifc');
+      const out = join(dir, 'selected.ifc');
+      const input = split
+        ? SIBLING_WALLS_TYPE_PSET_MODEL.replace('(#10,#14),#4);',
+          `(#10),#4);\n#34=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(34)}',$,$,$,(#14),#5);`)
+        : SIBLING_WALLS_TYPE_PSET_MODEL;
+      await writeFile(src, input);
+      const result = await run([src, ...args, '--out', out], anonymous ? anonymizeCommand : exportCommand);
+      expect(result.exited, result.stderr).toBe(false);
+      const content = await readFile(out, 'utf-8');
+      const store = await parseOutput(content);
+      expect(findDanglingRefs(content)).toEqual([]);
+      expect(store.entityIndex.byType.get('IFCWALL')).toEqual([10]);
+      expect(store.relationships.getRelated(13, RelationshipType.DefinesByType, 'forward')).toEqual([10]);
+      expect(store.relationships.getRelated(4, RelationshipType.ContainsElements, 'forward')).toEqual([10]);
+      expect(content).not.toMatch(/^#(?:14|34|43|44|47|48)=/m);
+      for (const secret of ['Wall B', 'TAG-B', 'SIBLING-SECRET', guid(14)]) expect(content).not.toContain(secret);
+      if (anonymous) {
+        expect(content).not.toMatch(/^#5=/m);
+        expect(content).not.toContain('SharedWallType');
+        expect(content).not.toContain('Pset_WallTypeCommon');
+        expect(content).not.toContain(guid(45));
+      }
+      const type = extractTypePropertiesOnDemand(store, 10);
+      const occurrence = extractPropertiesOnDemand(store, 10);
+      if (keep) {
+        expect(type?.typeId).toBe(13);
+        expect(type?.properties.flatMap(p => p.properties)).toContainEqual(
+          expect.objectContaining({ name: 'FireRating', value: 'REI60' }),
+        );
+        expect(occurrence.flatMap(p => p.properties)).toContainEqual(
+          expect.objectContaining({ name: 'IsExternal', value: true }),
+        );
+      } else {
+        expect(hasType(store, 'IFCPROPERTYSET')).toBe(false);
+        expect(hasType(store, 'IFCRELDEFINESBYPROPERTIES')).toBe(false);
+        expect(content).toMatch(/^#13=IFCWALLTYPE\('[^']+',\$,'[^']+',\$,\$,\$,\$,\$,\$,\.STANDARD\.\);$/m);
+        expect(type).toBeNull();
+        expect(occurrence).toEqual([]);
+        expect(content).not.toContain('REI60');
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

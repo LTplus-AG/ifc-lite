@@ -21,7 +21,9 @@ import { crates, recover, releaseTags, verifyPublished } from './release-recover
 const head = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
 const phase = 'bootstrap';
-const binding = { head, tree, train: trainHash, versionCommit: train.versionCommit, phase };
+const frozen = 'ddb1da6e8c6af63c79574c299dddcd3d74940921';
+const frozenTree = '20f0e2f2485e2ac461904f32669afb3047b4451c';
+const binding = { head, tree, packageHead: frozen, packageTree: frozenTree, train: trainHash, versionCommit: train.versionCommit, phase };
 const owner = { login: 'louistrue', id: 78563314, type: 'User' };
 const env = { GITHUB_ACTOR: owner.login, GITHUB_ACTOR_ID: String(owner.id), GITHUB_TRIGGERING_ACTOR: owner.login,
   GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
@@ -41,28 +43,36 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data));
 const { jobs, on } = parse(readFileSync(workflow, 'utf8'));
 
-test('#13830 1–3: only the reviewed successor after #14100, zero changesets cannot reach a writer', () => {
+test('#13830 1–3: only the reviewed workflow successor with #14145 ancestry', () => {
   const paths = [
+    workflow,
+    '.github/workflows/test-templates.yml',
     'RELEASE.md',
-    'scripts/lib/recovery-artifacts.mjs',
     'scripts/lib/recovery-authority.mjs',
+    'scripts/release-nightly.test.mjs',
+    'scripts/release-recovery.mjs',
     'scripts/release-recovery.test.mjs',
   ];
   const landing = {
-    parents: ['77673481c8441219a386a1fdfea6e6c8ccc861e3'],
-    baseTree: 'd51e4fccc1674315d1b6015704f789af1525e616',
+    parents: ['4dbcf08ec078d028fb864b8af5cfb6df996de46d'],
+    baseTree: '849433c38b5991b3d4b7ffdc57c250ad3ba9a72b',
     versionTree: train.versionTree, versionParents: [train.versionParent], ancestor: train.versionCommit,
     changes: paths.map(path => 'M\t' + path), summary: '',
-    pending: [], dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
+    frozenAncestor: frozen, dirty: '', root: train.root, cargo: train.cargo, crates: train.cratesInOrder,
   };
   checkProjection(landing);
+  const modern = [...train.cratesInOrder];
+  modern.splice(8, 0, 'ifc-lite-city-model');
+  checkProjection({ ...landing, crates: modern, landingPush: true });
+  assert.throws(() => checkProjection({ ...landing, crates: modern }));
+  assert.throws(() => checkProjection({ ...landing, landingPush: true }));
   for (const delta of [{ parents: [train.rootVersionCommit] }, { parents: [head] },
     { versionParents: [head] }, { versionParents: [train.versionParent, head] },
     { parents: [train.versionCommit] }, { parents: [...landing.parents, head] },
     { ancestor: head }, { versionTree: tree }, { changes: landing.changes.slice(1) }, { summary: 'mode change 100644 => 100755 RELEASE.md' },
     { changes: ['D\tRELEASE.md', ...landing.changes.slice(1)] }, { changes: [...landing.changes, 'M\t' + workflow] },
     { changes: [...landing.changes, 'M\tscripts/lib/param-recovery-train.json'] },
-    { pending: ['late.md'] }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },
+    { frozenAncestor: head }, { root: '17.2.0' }, { baseTree: tree }, { dirty: 'M package.json' },
     { cargo: '35.0.0' }, { crates: [] }]) {
     assert.throws(() => checkProjection({ ...landing, ...delta }));
   }
@@ -91,16 +101,24 @@ test('#13830 4–5: disjoint routes, attempts, checked-out and live SHA, tree an
   const gateFor = (tip, green) => pickGreenCommit({
     tip, parentOf: sha => sha === head ? null : head, verdictOf: sha => sha === green ? 'success' : 'failure',
   });
-  const check = (delta, rev = head, gate = gateFor(head, head)) =>
-    source({ ...env, ...delta }, inputs, (_, ref) => ref === 'HEAD' ? rev : tree, () => {}, () => gate);
+  const check = (delta, rev = frozen, gate = gateFor(head, head), bytes = frozenTree, pending = []) =>
+    source({ ...env, ...delta }, inputs, (_, ref) => {
+      if (ref === 'HEAD') return rev;
+      if (ref === 'HEAD^{tree}') return bytes;
+      assert.equal(ref, head + '^{tree}');
+      return tree;
+    }, h => assert.equal(h, head), () => gate, () => pending);
   assert.deepEqual(check({}), binding);
+  assert.throws(() => check({}, head), /wrong package source/);
+  assert.throws(() => check({}, frozen, undefined, tree), /wrong package tree/);
+  assert.throws(() => check({}, frozen, undefined, frozenTree, ['late.md']), /changesets in frozen/);
   for (const bad of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REF: 'refs/heads/topic' }, { GITHUB_REF_PROTECTED: 'false' },
     { GITHUB_WORKFLOW_REF: 'other' }, { GITHUB_WORKFLOW_SHA: tree }, { GITHUB_REPOSITORY: 'fork/name' },
     { GITHUB_SHA: tree }, { GITHUB_EVENT_NAME: 'push' }, { RECOVERY_TARGET: [head, head, trainHash].join(':') },
     { RECOVERY_TARGET: [head, tree, inputs.receipt].join(':') }]) assert.throws(() => check(bad));
   assert.throws(() => check({}, tree));
-  assert.throws(() => check({}, head, gateFor(tree, head)));
-  assert.throws(() => check({}, head, gateFor(head, null)));
+  assert.throws(() => check({}, frozen, gateFor(tree, head)));
+  assert.throws(() => check({}, frozen, gateFor(head, null)));
 });
 
 function published(url) {
@@ -411,14 +429,21 @@ test('#13830 11: fail-closed crate precheck, expiry and exact crate order', asyn
 });
 
 test('#13830 11: no tag on failed verification or existing ref, exact sidecar and version targets', async () => {
+  assert.equal(jobs['recovery-scaffolds'].with['frozen-recovery'], true);
+  for (const id of ['recovery-review', 'recovery-execute', 'recovery-tags']) {
+    const steps = jobs[id].steps;
+    assert.equal(steps[1].with['fetch-depth'], 0);
+    assert.equal(steps[2].run, jobs['recovery-review'].steps[2].run);
+    assert.equal(steps[2].shell, 'bash');
+  }
   const job = jobs['recovery-execute'];
   assert.equal(job.environment, jobs['recovery-tags'].environment);
   assert.equal(job.if, "needs.route.outputs.mode == 'execute'");
-  const steps = job.steps.slice(job.steps.findIndex(s => s.run === 'node scripts/release-recovery.mjs npm') + 1);
+  const steps = job.steps.slice(job.steps.findIndex(s => s.run === 'node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" npm') + 1);
   assert.ok(steps.length);
   for (const step of steps) assert.equal(step.if, "inputs.phase == 'continue'");
   assert.deepEqual(steps.filter(s => s.run && s.id !== 'minted').map(s => s.run.split(' --')[0]),
-    ['node scripts/verify-npm-publish.js', 'pnpm check:rust-semver', 'node scripts/release-recovery.mjs crates',
+    ['node scripts/verify-npm-publish.js', 'pnpm check:rust-semver', 'node "$RECOVERY_CONTROLLER/scripts/release-recovery.mjs" crates',
       'node scripts/verify-crates-publish.js']);
   assert.equal(jobs['recovery-scaffolds'].uses, './.github/workflows/test-templates.yml');
   assert.deepEqual(jobs['recovery-tags'].needs, ['recovery-execute', 'recovery-scaffolds']);
@@ -466,7 +491,7 @@ test('#13830 11: no tag on failed verification or existing ref, exact sidecar an
   assert.equal(packages.length, 49);
   assert.deepEqual(writes[0], ['git', ['push', '--atomic',
     ...[...packages, ...releases].map(ref => '--force-with-lease=' + ref + ':'),
-    'origin', ...packages.map(ref => head + ':' + ref),
+    'origin', ...packages.map(ref => frozen + ':' + ref),
     ...releases.map(ref => train.rootVersionCommit + ':' + ref)]]);
   assert.deepEqual(writes.slice(1).map(([, args]) => args[2]), ['v17.1.0']);
 });
@@ -482,7 +507,7 @@ test('#13830 7,12–13: one approved run, live manual hold, no active landings t
   const check = (approval = a, hold = h, queue = q, tip = head) => verifyWindow(binding, inputs, '42', approval, hold, queue, tip, 200010);
   check();
   assert.throws(() => check({ ...a, scope: 'seven-only' }));
-  for (const delta of [{ head: tree }, { run: '43' }, { phase: 'continue' }, { receipt: 'other' }, { expires: 100 }]) {
+  for (const delta of [{ packageHead: head }, { packageTree: tree }, { head: tree }, { run: '43' }, { phase: 'continue' }, { receipt: 'other' }, { expires: 100 }]) {
     assert.throws(() => check({ ...a, ...delta }));
     assert.throws(() => check(a, { ...h, ...delta }));
   }

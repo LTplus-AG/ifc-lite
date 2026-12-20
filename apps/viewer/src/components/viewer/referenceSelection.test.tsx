@@ -6,7 +6,7 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { Camera, type PickOptions, type PickResult, type ReferenceImageHit, type Renderer } from '@ifc-lite/renderer';
-import { render, cleanup } from '@/test/render.js';
+import { render, renderCommits, cleanup } from '@/test/render.js';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
@@ -15,6 +15,7 @@ import { placementFrameKey } from '@/lib/model-placement/persistence.js';
 import { handleSelectionClick } from './selectionHandlers.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { useTouchControls, type UseTouchControlsParams } from './useTouchControls.js';
+import { HOLD_MS } from './touchLongPress.js';
 import { captureViewportFrame, registerViewportCapture, noteLiveFrameSubmitted } from '@/lib/viewport-capture';
 import { invalidateSelectionPick } from './referenceSelection.js';
 import { registerViewportFacePicker } from './appearance/face-mask/viewport-face-picker.js';
@@ -65,11 +66,15 @@ async function fixture(modelCount = 1) {
     activeToolRef: tool, hiddenEntitiesRef: ref(options.hiddenIds), isolatedEntitiesRef: ref(options.isolatedIds),
     selectedEntityIdRef: ref(null), selectedModelIndexRef: ref(undefined), clearColorRef: ref([0, 0, 0, 1]),
     sectionPlaneRef: ref(state.sectionPlane), sectionRangeRef: ref(null), geometryRef: ref(null), isInteractingRef: ref(false),
-    getPickOptions: () => options, handlePickForSelection, openContextMenu() {},
+    getPickOptions: () => options, handlePickForSelection, openContextMenu: state.openContextMenu,
     touchStateRef: ref({ touches: [], lastDistance: 0, lastCenter: { x: 0, y: 0 }, tapStartTime: 0,
       tapStartPos: { x: 0, y: 0 }, didMove: false, multiTouch: false, twoFingerGesture: 'none', gestureDistanceAccum: 0, gesturePanAccum: 0 }),
   };
-  function Probe() { useTouchControls(touch); return null; }
+  function Probe() {
+    // Viewport passes fresh callbacks on every render, including during a gesture.
+    useTouchControls({ ...touch, handlePickForSelection: pick => handlePickForSelection(pick), getPickOptions: () => options });
+    return null;
+  }
   return { canvas, camera, ctx, calls, tool, options, Probe,
     setReferencePick(value: typeof referencePick) { referencePick = value; }, setIfcPick(value: PickResult | null) { ifcPick = value; },
     setExactHit(value: typeof exactHit) { exactHit = value; } };
@@ -130,6 +135,46 @@ test('ordinary touch tap selects once and its compatibility click cannot select 
   assert.equal(f.calls.reference, 1, 'compatibility click is not processed again');
   assert.deepEqual(f.calls.selected, []);
 });
+
+for (const stage of ['picking', 'open', 'replaced', 'drag'] as const) {
+  test(`a delayed lift after the hold frame preserves the original gesture: ${stage} (#14277)`, async (t) => {
+    const f = await fixture();
+    const ui = renderCommits(<f.Probe />, () => null);
+    t.after(() => useViewerStore.getState().closeContextMenu());
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+    const frames: FrameRequestCallback[] = [];
+    t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    const dispatch = (kind: string, timeStamp: number) => {
+      const event = new window.Event(kind, { bubbles: true, cancelable: true });
+      const finger = { identifier: 1, target: f.canvas, clientX: kind === 'touchmove' ? 60 : 40, clientY: 30 };
+      Object.defineProperties(event, { timeStamp: { value: timeStamp }, touches: { value: kind === 'touchend' ? [] : [finger] } });
+      f.canvas.dispatchEvent(event);
+    };
+    act(() => {
+      dispatch('touchstart', 1_000);
+      t.mock.timers.tick(HOLD_MS + 200);
+      for (const frame of frames.splice(0)) frame(1_700);
+    });
+    assert.equal(f.calls.ifc, 1, 'the hold frame started a menu pick');
+    if (stage !== 'picking') {
+      await Promise.resolve();
+      assert.equal(useViewerStore.getState().contextMenu.entityId, 19);
+      if (stage === 'replaced') useViewerStore.getState().openContextMenu(42, 40, 30);
+    }
+    ui.rerender(<f.Probe />);
+    const before = { ...f.camera.getPosition() };
+    await act(async () => {
+      if (stage === 'drag') dispatch('touchmove', 1_050);
+      dispatch('touchend', stage === 'drag' ? 1_100 : 1_050);
+    });
+    if (stage === 'drag') assert.notDeepEqual(f.camera.getPosition(), before, 'the drag must orbit');
+    assert.equal(f.calls.reference, stage === 'drag' ? 0 : 1);
+    assert.equal(useViewerStore.getState().selectedAppearanceReferenceId, stage === 'drag' ? null : 'drawing:one');
+    const menu = useViewerStore.getState().contextMenu;
+    assert.equal(menu.isOpen, stage === 'replaced');
+    assert.equal(menu.entityId, stage === 'replaced' ? 42 : null);
+  });
+}
 
 test('appearance face touch uses the exact surface hit without ordinary selection (#4555)', async () => {
   const f = await fixture(2); f.tool.current = 'appearance-face';

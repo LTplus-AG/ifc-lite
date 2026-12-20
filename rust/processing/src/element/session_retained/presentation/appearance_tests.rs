@@ -2,7 +2,7 @@
 //! M11-A internals, SMLib-free: the seams the kernel-free witness in `tests/m11_a_appearance.rs` cannot reach
 //! (pending bindings, material bands, part-count and cursor sharing).
 use super::super::appearance_resolve::{bind, resolve_parts, Bound, PartSource};
-use super::{apply, Context, Requirement};
+use super::{apply, resolve_appearances, Context, Requirement};
 use crate::element::assembly_job::AssemblyJob;
 use crate::element::session_retained::error::RetainedExecutionError;
 use crate::element::session_retained::publication::{PartAppearance, PresentationObligationsUnmet, ShapeOnlyProduct, ShapePart};
@@ -11,6 +11,7 @@ use crate::element::{ElementJobKind, ElementMeshJob, OwnedMeshProductionData, Pr
 use crate::prepass::{resolve_prepass, PrepassSpans};
 use ifc_lite_core::{EntityScanner, IfcType, SourceBundle};
 use ifc_lite_geometry::program::transactions::{PresentationFacts, Traversal};
+use ifc_lite_geometry::resource::{BudgetStart, ExecutionAccount, ExecutionPolicy, ProductBudget, ResourceLimits};
 use ifc_lite_geometry::GeometryRouter;
 use std::sync::Arc;
 
@@ -245,4 +246,65 @@ fn m4_band_appearance_missing_style_matches_exact_bits_and_names() {
         &model, &mut decoder).unwrap();
     near(appearances[1].rgba, [0.1, 0.2, 0.8, 0.75]);
     near(appearances[3].rgba, [0.8, 0.2, 0.1, 1.]);
+}
+
+// #14048: binding, decoding and resolving every part's style ran before any charge, so an
+// exhausted product budget let the whole resolution run before `apply` noticed.
+#[test]
+fn appearance_resolution_is_charged_before_it_runs() {
+    let source = source("#10", WALL);
+    let plan = product_plan(&source, 14);
+    let resolve = || resolve_appearances(&source, OwnedMeshProductionData::default(), 14, &IfcType::IfcWall, &plan, [0.5; 4]);
+    assert_eq!(resolve().unwrap().len(), 1);
+    let budget = ProductBudget::new(BudgetStart::now(), 0, 1 << 20, 10_000);
+    let error = budget.scope(resolve).unwrap_err();
+    assert_eq!(error.refusal().0.code(), "resource_exhausted");
+}
+
+// #14048: `prepare` charges each part's normal buffer to the product; `apply` then charged and
+// held a second buffer of the same size instead of filling the first.
+#[test]
+fn surface_normals_hold_one_charged_buffer_per_part() {
+    let source = source("#10", WALL);
+    let plan = product_plan(&source, 14);
+    let model = snapshot(&source);
+    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    account.scope(|| {
+        let resources = OwnedResourceContext::capture_current();
+        let context = Context { layer_class: 0, plan: &plan, model: &model, resources: &resources,
+            element_color: [0.; 4], faces: &[], chord_metres: 0.001, angle_degrees: 5. };
+        let triangle = ShapePart { positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0.], indices: vec![0, 1, 2],
+            revision_local_faces: vec![0], world_from_object: [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.],
+            ..hand_part() };
+        let mut product = ShapeOnlyProduct { band_ms: 0., cap_ms: 0., max_snap_metres: 0., cuts: 0, consumed_parts: 0,
+            cut_times_ms: Vec::new(), normal_planar_fallbacks: 0, product_id: 14, ifc_type: IfcType::IfcWall,
+            parts: vec![triangle], obligations: PresentationObligationsUnmet(Vec::new()), _storage: Storage::default() };
+        super::super::normals::prepare(&mut product, &context).unwrap();
+        let prepared = account.usage().live_bytes;
+        assert!(prepared >= 9 * 8, "the prepared buffer is charged: {prepared}");
+        super::super::normals::apply(&mut product, &context).unwrap();
+        assert_eq!(account.usage().live_bytes, prepared, "apply holds no second buffer");
+        assert_eq!(product.parts[0].normals.as_deref(), Some(&[0., 0., 1., 0., 0., 1., 0., 0., 1.][..]));
+    });
+}
+
+// #14048: `join` named a material key after the first styled item in its representation with the
+// selected colour, even one attached to geometry. The colour index selects only orphan (material)
+// styled items, so a same-coloured attached style lent the key the wrong name.
+#[test]
+fn material_key_name_comes_from_the_selected_orphan_style() {
+    let source = source("#10", "#15=IFCMATERIAL('M');#30=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#31),#15);\
+        #31=IFCSTYLEDREPRESENTATION(#2,'S','Material',(#32,#40));\
+        #32=IFCSTYLEDITEM(#10,(#33),$);#33=IFCSURFACESTYLE('Attached',.BOTH.,(#34));\
+        #34=IFCSURFACESTYLERENDERING(#35,0.,$,$,$,$,$,$,.NOTDEFINED.);#35=IFCCOLOURRGB($,1.,0.,0.);\
+        #40=IFCSTYLEDITEM($,(#41),$);#41=IFCSURFACESTYLE('Material',.BOTH.,(#42));\
+        #42=IFCSURFACESTYLERENDERING(#43,0.,$,$,$,$,$,$,.NOTDEFINED.);#43=IFCCOLOURRGB($,1.,0.,0.);");
+    let mut decoder = source.decoder();
+    let mut spans = PrepassSpans::default();
+    let mut scanner = EntityScanner::new(source.bytes());
+    while let Some((id, name, start, end)) = scanner.next_entity() { spans.stash(name, id, start, end); }
+    let mut resolved = resolve_prepass(&spans, &mut decoder, Default::default());
+    assert!(!resolved.orphan_styled_items.contains_key(&32) && resolved.orphan_styled_items.contains_key(&40));
+    super::super::material_styles::join(&mut resolved, &mut decoder);
+    assert_eq!(resolved.geometry_style_index[&15].material_name.as_deref(), Some("Material"));
 }

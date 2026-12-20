@@ -52,6 +52,10 @@ class ByteCache implements TilesCache {
   clear(): void { this.entries.clear(); this.bytes = 0; }
 }
 
+function canonicalIdentityKey(property: string, value: string | number, sourceClass?: string): string {
+  return JSON.stringify(sourceClass !== undefined ? [property, sourceClass, value] : [property, value]);
+}
+
 /** Finite camera-window sessions over the existing 3D Tiles traversal/codec path.
  * Each complete query replaces atomically. Failed/partial children retain the
  * previous view. This does not claim progressive per-child renderer adoption or
@@ -75,6 +79,9 @@ export class TilesetCameraSession {
 
   constructor(private readonly options: CameraSessionOptions, private readonly sink: CameraSessionSink) {
     if (!options.identityProperty || options.identityProperty.length > 256) throw new RangeError('A bounded source identity property is required');
+    if (options.metadataIdentityProperty !== undefined && options.metadataIdentityProperty !== options.identityProperty) {
+      throw new RangeError('metadataIdentityProperty must match identityProperty when both are specified');
+    }
     this.residentLimit = positiveInteger(options.maxResidentBytes, 32 * 1024 * 1024, 'maxResidentBytes');
     this.idLimit = positiveInteger(options.maxEntityIds, 50_000, 'maxEntityIds');
     this.identityLimit = positiveInteger(options.maxIdentityBytes, 2 * 1024 * 1024, 'maxIdentityBytes');
@@ -89,7 +96,9 @@ export class TilesetCameraSession {
   }
   /** Local identities remain allocated across eviction. A fresh scene/session is
    * the only recovery from exhaustion; a stale global ID is never recycled. */
-  localId(sourceId: string): number | undefined { return this.ids.get(sourceId); }
+  localId(sourceId: string | number, sourceClass?: string): number | undefined {
+    return this.ids.get(canonicalIdentityKey(this.options.identityProperty, sourceId, sourceClass));
+  }
 
   update(region: GeoRegion, maxGeometricError = 0): Promise<CameraSessionUpdate> {
     if (this.disposed) return Promise.reject(new Error('Camera session disposed'));
@@ -114,7 +123,7 @@ export class TilesetCameraSession {
     const maxIndices = Math.min(this.options.maxDecodedIndices ?? Infinity, Math.floor(this.residentLimit / 8));
     let read: RegionReadResult;
     try {
-      read = await readTilesetRegionUsing({ ...this.options, region, maxGeometricError: error,
+      read = await readTilesetRegionUsing({ ...this.options, metadataIdentityProperty: this.options.identityProperty, region, maxGeometricError: error,
         maxDecodedVertices: maxVertices, maxDecodedIndices: maxIndices, signal: controller.signal }, this.fetcher.fork(controller.signal));
     } catch (cause) {
       if (controller.signal.aborted || this.disposed) return { state: 'superseded' };
@@ -125,12 +134,28 @@ export class TilesetCameraSession {
     const next: CameraSessionFeature[] = [];
     const keys = new Set<string>(); let bytes = 0; let newIds = 0; let identityBytes = this.identityBytes;
     for (const mesh of read.features) {
-      const raw = mesh.sourceObjectId ?? mesh.attributes[this.options.identityProperty];
+      let raw: unknown;
+      let sourceClass: string | undefined;
+      if (mesh.sourceObjectIdentity !== undefined) {
+        if (mesh.sourceObjectIdentity.property !== this.options.identityProperty) {
+          return { state: 'retained', reason: 'missing-source-identity', read };
+        }
+        raw = mesh.sourceObjectIdentity.value;
+        sourceClass = mesh.sourceObjectIdentity.class;
+      } else if (Object.hasOwn(mesh.attributes, this.options.identityProperty)) {
+        raw = mesh.attributes[this.options.identityProperty];
+        sourceClass = mesh.surfaces?.[0]?.class;
+      } else {
+        return { state: 'retained', reason: 'missing-source-identity', read };
+      }
       if ((typeof raw !== 'string' && typeof raw !== 'number') || (typeof raw === 'number' && !Number.isSafeInteger(raw))) {
         return { state: 'retained', reason: 'missing-source-identity', read };
       }
-      const key = String(raw);
-      if (!key || key.length > 1024 || keys.has(key)) return { state: 'retained', reason: 'ambiguous-source-identity', read };
+      if (typeof raw === 'string' && (!raw || raw.length > 1024)) {
+        return { state: 'retained', reason: 'ambiguous-source-identity', read };
+      }
+      const key = canonicalIdentityKey(this.options.identityProperty, raw, sourceClass);
+      if (key.length > 2048 || keys.has(key)) return { state: 'retained', reason: 'ambiguous-source-identity', read };
       keys.add(key);
       bytes += mesh.positions.byteLength + mesh.indices.byteLength + (mesh.normals?.byteLength ?? 0);
       if (bytes > this.residentLimit) return { state: 'retained', reason: 'resident-capacity', read };

@@ -35,6 +35,9 @@ export async function readPinnedElevationWindow(source: ElevationCogSource, opti
   if (north > 85 || south < -85) return gap('polar-outside-source', 'This finite source pilot does not qualify polar coverage');
   if (west < source.bounds[0] || south < source.bounds[1] || east > source.bounds[2] || north > source.bounds[3]) return gap('outside-source', 'Requested area is outside this pinned source tile; absence is not zero elevation');
   if (signal?.aborted) return gap('cancelled', 'Elevation read cancelled');
+  if (aggregate && (aggregate.samples >= budget.maxSamples || aggregate.decodedBytes >= budget.maxDecodedBytes)) {
+    return gap('budget-exceeded', 'Elevation sample or decode budget exhausted before opening source');
+  }
   try {
     const tiff = await openCog(client, source.url, { signal: signal });
     const base = await tiff.getImage(0);

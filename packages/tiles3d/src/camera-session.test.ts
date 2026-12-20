@@ -40,16 +40,88 @@ describe('bounded camera sessions', () => {
   });
 
   it('retains the coarse parent on cumulative network or identity exhaustion', async () => {
-    for (const cap of [{ maxRequests: 2 }, { maxEntityIds: 2 }, { maxIdentityBytes: 132 }]) {
+    // Each canonical key '["name","a"]' has length 12 -> 12*2 + 64 = 88 bytes; 2 keys = 176 bytes.
+    for (const cap of [{ maxRequests: 2 }, { maxEntityIds: 2 }, { maxIdentityBytes: 176 }]) {
       let keys: string[] = [];
       const session = new TilesetCameraSession({ url, identityProperty: 'name', fetch: source(), featureFilter: 'tiles', ...cap },
         { replace: next => { keys = next.map(item => item.key); } });
       expect((await session.update(region, 101)).state).toBe('adopted');
       expect((await session.update(region, 0)).state).toBe('retained');
-      expect(keys).toEqual(['a', 'b']);
+      expect(keys).toEqual(['["name","a"]', '["name","b"]']);
       expect(session.localId('c')).toBeUndefined();
       session.dispose();
     }
+  });
+
+  it('distinguishes typed numeric and string identities across eviction and rejects mismatched identity config', async () => {
+    expect(() => new TilesetCameraSession(
+      { url, identityProperty: 'name', metadataIdentityProperty: 'other', fetch: source() },
+      { replace: () => {} },
+    )).toThrow(/metadataIdentityProperty/);
+
+    const root = {
+      asset: { version: '1.0' }, geometricError: 100,
+      root: {
+        boundingVolume: { region: regionRad(region.west, region.south, region.east, region.north) },
+        geometricError: 100, refine: 'REPLACE', content: { uri: 'coarse.b3dm' },
+        children: [{
+          boundingVolume: { region: regionRad(region.west, region.south, region.east, region.north) },
+          geometricError: 0, content: { uri: 'fine.b3dm' },
+        }],
+      },
+    };
+    const tile = (ids: Array<string | number>) => buildB3dm({ featureTable: { BATCH_LENGTH: 2 }, batchTable: { gid: ids }, glb: quadGlb() });
+    const typedFetch = mapFetch({
+      [url]: new TextEncoder().encode(JSON.stringify(root)),
+      'https://tiles.example/coarse.b3dm': tile([1, '2']),
+      'https://tiles.example/fine.b3dm': tile(['1', 2]),
+    });
+
+    let displayed: readonly CameraSessionFeature[] = [];
+    const session = new TilesetCameraSession(
+      { url, identityProperty: 'gid', fetch: typedFetch, featureFilter: 'tiles' },
+      { replace: next => { displayed = next; } },
+    );
+    expect((await session.update(region, 101)).state).toBe('adopted');
+    const num1 = session.localId(1);
+    const str2 = session.localId('2');
+    expect(num1).toBe(1);
+    expect(str2).toBe(2);
+    expect(session.localId('1')).toBeUndefined();
+
+    // Replacing view with string '1' and numeric 2 allocates distinct local IDs rather than recycling.
+    expect((await session.update(region, 0)).state).toBe('adopted');
+    const str1 = session.localId('1');
+    const num2 = session.localId(2);
+    expect(str1).toBe(3);
+    expect(num2).toBe(4);
+    expect(displayed.map(f => f.key)).toEqual(['["gid","1"]', '["gid",2]']);
+
+    // Returning to coarse view restores the original typed local IDs stably.
+    expect((await session.update(region, 101)).state).toBe('adopted');
+    expect(session.localId(1)).toBe(num1);
+    expect(session.localId('2')).toBe(str2);
+    expect(session.stats.allocatedIds).toBe(4);
+    session.dispose();
+
+    // Metadata grouping preserves typed, class- and property-qualified identity records.
+    const { groupMetadataFeatures } = await import('./content/metadata-groups.js');
+    const mkSurface = (cls: string, val: string | number) => ({
+      featureId: 0,
+      positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      groups: [{ start: 0, count: 3, node: 0, mesh: 0, primitive: 0 }],
+      surfaces: [{ propertyTable: 0, featureId: 0, class: cls, attributes: { gid: val }, groups: [{ start: 0, count: 3, node: 0, mesh: 0, primitive: 0 }] }],
+      attributes: { gid: val },
+      tile: { url: 'https://tiles.example/t.glb', tilesetUrl: url, tilesetChain: [url], assetVersion: '1.1' },
+    });
+    const grouped = groupMetadataFeatures([mkSurface('Building', 1), mkSurface('Building', '1'), mkSurface('Bridge', '1')], 'gid');
+    expect(grouped).toHaveLength(3);
+    expect(grouped.map(f => f.sourceObjectIdentity)).toEqual([
+      { property: 'gid', class: 'Building', value: 1 },
+      { property: 'gid', class: 'Building', value: '1' },
+      { property: 'gid', class: 'Bridge', value: '1' },
+    ]);
   });
 
   it('does not burn IDs on host admission failure and supersedes queued views', async () => {

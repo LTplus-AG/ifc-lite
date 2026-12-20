@@ -75,6 +75,80 @@ it('P2 preserves uncovered request partitions alongside qualified grids (#13091)
   expect(result.gaps.map(gap => gap.bounds)).toEqual([[6.5, 46.5, 7, 47]]);
 });
 
+it('P2 enforces shared aggregate request, byte, sample and decode budgets across dateline partitions (#13091)', async () => {
+  const first = Uint8Array.from(atob(RASTERS.files.point), c => c.charCodeAt(0));
+  const moveLon = (lon: number) => {
+    const copy = first.slice();
+    const view = new DataView(copy.buffer);
+    let changed = 0;
+    for (let i = 0; i <= copy.length - 8; i += 1) {
+      if (view.getFloat64(i, false) === 7) { view.setFloat64(i, lon, false); changed += 1; }
+    }
+    expect(changed).toBe(1);
+    return copy;
+  };
+  const westBytes = moveLon(179);
+  const eastBytes = moveLon(-180);
+  const catalog = [
+    { ...ELEVATION_CATALOG[0], id: 'dateline-west', url: 'https://fixture.test/w.tif', etag: '"dw"', byteLength: westBytes.length, bounds: [179, 46, 180, 47] as [number, number, number, number] },
+    { ...ELEVATION_CATALOG[0], id: 'dateline-east', url: 'https://fixture.test/e.tif', etag: '"de"', byteLength: eastBytes.length, bounds: [-180, 46, -179, 47] as [number, number, number, number] },
+  ];
+  const makeFetch = () => vi.fn(async (url: string, init?: RequestInit) => {
+    const isEast = url.includes('/e.tif');
+    const data = isEast ? eastBytes : westBytes;
+    const tag = isEast ? '"de"' : '"dw"';
+    const match = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('Range') ?? '')!;
+    const start = Number(match[1]), end = Number(match[2]);
+    return new Response(data.slice(start, end + 1), {
+      status: 206,
+      headers: { ETag: tag, 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': String(end - start + 1) },
+    });
+  });
+
+  // Unconstrained dateline read decodes both partitions.
+  const fullFetch = makeFetch();
+  const full = await readCatalogElevationMosaic(catalog, { bounds: [179.5, 46.5, -179.5, 47], splitDateline: true, imageIndex: 0, haloPixels: 0, fetch: fullFetch });
+  expect(full.gaps).toEqual([]);
+  expect(full.grids).toHaveLength(2);
+  const firstTileRequests = fullFetch.mock.calls.filter(c => String(c[0]).includes('/w.tif')).length;
+  expect(firstTileRequests).toBeGreaterThan(0);
+
+  // Tight request budget exhausted by partition 1 must permit ZERO extra requests on partition 2.
+  const reqFetch = makeFetch();
+  const reqCapped = await readCatalogElevationMosaic(catalog, {
+    bounds: [179.5, 46.5, -179.5, 47], splitDateline: true, imageIndex: 0, haloPixels: 0,
+    fetch: reqFetch, budget: { maxRequests: firstTileRequests },
+  });
+  expect(reqCapped.transport.requests).toBe(firstTileRequests);
+  expect(reqFetch.mock.calls.filter(c => String(c[0]).includes('/e.tif'))).toHaveLength(0);
+  expect(reqCapped.gaps.some(gap => gap.code === 'budget-exceeded')).toBe(true);
+
+  // Tight sample and decoded-byte budgets apply cumulatively across both partitions.
+  const firstSamples = full.grids[0].width * full.grids[0].height;
+  for (const budget of [{ maxSamples: firstSamples }, { maxDecodedBytes: 64 }, { maxBytes: 1500 }]) {
+    const capFetch = makeFetch();
+    const capped = await readCatalogElevationMosaic(catalog, {
+      bounds: [179.5, 46.5, -179.5, 47], splitDateline: true, imageIndex: 0, haloPixels: 0, fetch: capFetch, budget,
+    });
+    expect(capped.grids.length).toBeLessThan(2);
+    expect(capped.gaps.some(gap => gap.code === 'budget-exceeded')).toBe(true);
+    expect(capped.transport.bytes).toBeLessThanOrEqual(budget.maxBytes ?? 2 * 1024 * 1024);
+  }
+
+  // Service-catalog dateline split charges catalog discovery against the single aggregate request cap.
+  const serviceFetch = vi.fn(async () => new Response(JSON.stringify({
+    schemaVersion: 1, digest: `sha256:${'a'.repeat(64)}`, revision: 'test', tiles: [],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  const svc = await readElevationMosaic({
+    bounds: [179.5, 46.5, -179.5, 47], splitDateline: true, catalog: 'service',
+    transport: { kind: 'service', endpoint: 'https://service.test/elevation' },
+    budget: { maxRequests: 1 }, fetch: serviceFetch,
+  });
+  expect(serviceFetch).toHaveBeenCalledTimes(1);
+  expect(svc.transport.requests).toBe(1);
+  expect(svc.gaps.some(gap => gap.code === 'budget-exceeded')).toBe(true);
+});
+
 it.skipIf(process.env.IFC_LITE_LIVE_ELEVATION !== '1')('P2 reads both pinned live adjacent Copernicus objects with original DSM/EGM2008 semantics (#13091)', async () => {
   const result = await readElevationMosaic({ bounds: [7.999, 46.6, 8.001, 46.601], imageIndex: 3, haloPixels: 0 });
   expect(result.gaps).toEqual([]);

@@ -36,6 +36,8 @@ export interface FeatureMesh {
   featureId: number | null;
   /** Source-declared stable object identity, only when explicitly configured. */
   sourceObjectId?: string;
+  /** Typed, property- and class-qualified object identity recorded by metadata grouping. */
+  sourceObjectIdentity?: { readonly property: string; readonly class?: string; readonly value: string | number };
   surfaces?: SurfaceMembership[];
   /**
    * Vertex positions in the tileset root frame, metres, float64: ECEF (WGS84)

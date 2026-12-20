@@ -1,6 +1,6 @@
 --- a/packages/tiles3d/src/camera-session.ts
 +++ b/packages/tiles3d/src/camera-session.ts
-@@ -135,7 +135,7 @@
+@@ -160,7 +160,7 @@
        bytes += mesh.positions.byteLength + mesh.indices.byteLength + (mesh.normals?.byteLength ?? 0);
        if (bytes > this.residentLimit) return { state: 'retained', reason: 'resident-capacity', read };
        const localId = this.ids.get(key) ?? this.ids.size + ++newIds;

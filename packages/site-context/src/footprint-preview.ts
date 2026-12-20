@@ -140,6 +140,9 @@ export async function contextSnapshotFromFootprintIntermediate(
   const massingMode = massing?.mode ?? 'planar';
   const estHeight = massing?.estimatedHeightMetres ?? 9;
   const expectedParts = new Map<number, number>();
+  const MAX_MASSING_PARTS = 50_000;
+  const MAX_MASSING_RING_VERTICES = 2_000_000;
+  let totalMassingVertices = 0;
   const extrudeRequests: Array<{
     featureIndex: number;
     groundZ: number | null;
@@ -182,18 +185,27 @@ export async function contextSnapshotFromFootprintIntermediate(
         if (missingGround > 0) {
           unplacedGroundParts = missingGround;
         } else if (validPolys.length > 0) {
+          if (extrudeRequests.length + validPolys.length > MAX_MASSING_PARTS) {
+            throw new SiteContextFormatError(`Footprint massing exceeds finite part budget (${MAX_MASSING_PARTS})`);
+          }
           expectedParts.set(featureIndex, validPolys.length);
           for (let partIndex = 0; partIndex < validPolys.length; partIndex++) {
+            const rings = validPolys[partIndex];
+            for (const ring of rings) totalMassingVertices += ring.length;
+            if (totalMassingVertices > MAX_MASSING_RING_VERTICES) {
+              throw new SiteContextFormatError(`Footprint massing exceeds finite vertex budget (${MAX_MASSING_RING_VERTICES})`);
+            }
+            // Source WKB and feature attributes stay once on the feature; pass only geometry and height per part.
             extrudeRequests.push({
               featureIndex,
               groundZ: partGrounds[partIndex]!,
               foundationDepth: srcMin === 0 ? foundationDepth : 0,
               input: {
                 id: validPolys.length === 1 ? feature.id : `${feature.id}#${partIndex}`,
-                rings: validPolys[partIndex],
+                rings,
                 height: heightSpec,
-                source_wkb_hex: attrs.source_wkb_hex,
-                attributes: attrs,
+                source_wkb_hex: '',
+                attributes: null,
               },
             });
           }

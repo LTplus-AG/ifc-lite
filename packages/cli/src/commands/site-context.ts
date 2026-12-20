@@ -50,7 +50,7 @@ import { modelFootprint, type ModelFootprint } from './site-context-footprint.js
 import { SiteContextModelError, siteCentreFromModel, type ModelCentre } from './site-context-model.js';
 
 const DEFAULT_RADIUS = 150;
-const VALUE_FLAGS = new Set(['--radius', '--layers', '--resolution', '--out', '--centre', '--egrid', '--cache-dir', '--rate', '--subject-egid', '--tile-requests', '--format', '--inspect', '--import-city-model', '--import-footprints', '--massing', '--plan-corridor', '--solar-shadow', '--certify-controls', '--target-crs', '--freeze', '--verify-frozen', '--camera-trace', '--materialize-elevation', '--elevation-service']);
+const VALUE_FLAGS = new Set(['--radius', '--layers', '--resolution', '--out', '--centre', '--egrid', '--cache-dir', '--rate', '--subject-egid', '--tile-requests', '--format', '--inspect', '--import-city-model', '--import-footprints', '--massing', '--plan-corridor', '--solar-shadow', '--certify-controls', '--target-crs', '--freeze', '--verify-frozen', '--camera-trace', '--tileset-origin', '--materialize-elevation', '--elevation-service']);
 const BOOL_FLAGS = new Set(['--json', '--offline']);
 
 export class SiteContextUsageError extends Error {}
@@ -172,10 +172,16 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
   if (p.values.has('--elevation-service')) throw new SiteContextUsageError('--elevation-service requires --materialize-elevation');
   const trace = p.values.get('--camera-trace');
   if (trace !== undefined) {
-    assertExclusiveFlags(p, ['--camera-trace', '--out'], '--camera-trace requires --out report.json; only --json may accompany it', ['--out']);
-    await replayContextCamera(trace, p.values.get('--out')!, p.booleans.has('--json'));
+    assertExclusiveFlags(
+      p,
+      ['--camera-trace', '--tileset-origin', '--out'],
+      '--camera-trace requires --tileset-origin ORIGIN and --out report.json; only --json may accompany it',
+      ['--tileset-origin', '--out'],
+    );
+    await replayContextCamera(trace, p.values.get('--out')!, p.values.get('--tileset-origin')!, p.booleans.has('--json'), deps.fetch);
     return;
   }
+  if (p.values.has('--tileset-origin')) throw new SiteContextUsageError('--tileset-origin requires --camera-trace');
   const corridor = p.values.get('--plan-corridor');
   if (corridor !== undefined) {
     assertExclusiveFlags(p, ['--plan-corridor', '--out'], '--plan-corridor requires --out plan.json; only --json may accompany it', ['--out']);

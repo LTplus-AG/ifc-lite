@@ -19,15 +19,16 @@ export function groupMetadataFeatures(features: FeatureMesh[], identityProperty:
   const loose: FeatureMesh[] = [];
   for (const feature of features) {
     const value = Object.hasOwn(feature.attributes, identityProperty) ? feature.attributes[identityProperty] : undefined;
-    if (!feature.surfaces?.length || (typeof value !== 'string' && typeof value !== 'number')) { loose.push(feature); continue; }
+    if (!feature.surfaces?.length || (typeof value !== 'string' && (typeof value !== 'number' || !Number.isFinite(value)))) { loose.push(feature); continue; }
     // JSON tuple preserves prototype-looking identifiers and distinguishes numeric/string identities.
     const key = JSON.stringify([feature.surfaces[0].class, value]);
     const group = groups.get(key);
     if (group) group.push(feature); else groups.set(key, [feature]);
   }
   for (const members of groups.values()) {
-    const first = members[0]; const value = first.attributes[identityProperty];
-    if (members.length === 1) { loose.push({ ...first, sourceObjectId: String(value) }); continue; }
+    const first = members[0]; const value = first.attributes[identityProperty] as string | number;
+    const sourceObjectIdentity = { property: identityProperty, class: first.surfaces?.[0]?.class, value };
+    if (members.length === 1) { loose.push({ ...first, sourceObjectId: String(value), sourceObjectIdentity }); continue; }
     const positions = new Float64Array(members.reduce((n, m) => n + m.positions.length, 0));
     const indices = new Uint32Array(members.reduce((n, m) => n + m.indices.length, 0));
     const normals = members.every(m => m.normals) ? new Float32Array(positions.length) : undefined;
@@ -44,7 +45,7 @@ export function groupMetadataFeatures(features: FeatureMesh[], identityProperty:
     }
     // Only common properties belong to the building; differing surface semantics remain on memberships.
     const attributes = Object.fromEntries(Object.entries(first.attributes).filter(([key, value]) => members.every(member => Object.hasOwn(member.attributes, key) && JSON.stringify(member.attributes[key]) === JSON.stringify(value))));
-    loose.push({ ...first, featureId: null, sourceObjectId: String(value), positions, normals, indices, groups: ranges, surfaces, attributes });
+    loose.push({ ...first, featureId: null, sourceObjectId: String(value), sourceObjectIdentity, positions, normals, indices, groups: ranges, surfaces, attributes });
   }
   return loose;
 }

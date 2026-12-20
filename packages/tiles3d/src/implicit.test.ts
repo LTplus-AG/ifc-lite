@@ -187,4 +187,56 @@ describe('3D Tiles 1.1 implicit tiling', () => {
     const res = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}bad.json`, prepareRegion({ west: -1, south: -1, east: 1, north: 1 }));
     expect(res.issues.some((i) => i.severity === 'error' && i.message.includes('region or box'))).toBe(true);
   });
+
+  it('subdivides antimeridian-crossing regions with positive unwrapped spans for QUADTREE and OCTREE', async () => {
+    // Symmetric crossing root: 170°E to 170°W (20° span across ±180°).
+    const sym = [170 * DEG, 0, -170 * DEG, 10 * DEG, 0, 200];
+    const qWest = subdivideVolume({ region: sym }, 'QUADTREE', 1, 0, 0, 0).region!;
+    const qEast = subdivideVolume({ region: sym }, 'QUADTREE', 1, 1, 0, 0).region!;
+    expect(qWest[0]).toBeCloseTo(170 * DEG);
+    expect(qWest[2]).toBeCloseTo(180 * DEG);
+    expect(qEast[0]).toBeCloseTo(-180 * DEG);
+    expect(qEast[2]).toBeCloseTo(-170 * DEG);
+
+    // Asymmetric crossing root: 175°E to 165°W (20° span) -> x=0 still crosses (175°E..-175°W), x=1 is [-175°,-165°].
+    const asym = [175 * DEG, 0, -165 * DEG, 10 * DEG, 0, 200];
+    const oWestHi = subdivideVolume({ region: asym }, 'OCTREE', 1, 0, 0, 1).region!;
+    const oEastLo = subdivideVolume({ region: asym }, 'OCTREE', 1, 1, 0, 0).region!;
+    expect(oWestHi[0]).toBeCloseTo(175 * DEG);
+    expect(oWestHi[2]).toBeCloseTo(-175 * DEG);
+    expect(oWestHi[4]).toBeCloseTo(100);
+    expect(oWestHi[5]).toBeCloseTo(200);
+    expect(oEastLo[0]).toBeCloseTo(-175 * DEG);
+    expect(oEastLo[2]).toBeCloseTo(-165 * DEG);
+    expect(oEastLo[4]).toBeCloseTo(0);
+    expect(oEastLo[5]).toBeCloseTo(100);
+
+    // End-to-end traversal selects only the eastern-side child (-178°W) for both QUADTREE and OCTREE.
+    for (const scheme of ['QUADTREE', 'OCTREE'] as const) {
+      const subtree = JSON.stringify({
+        tileAvailability: { constant: 1 },
+        contentAvailability: [{ constant: 1 }],
+        childSubtreeAvailability: { constant: 0 },
+      });
+      const uri = scheme === 'OCTREE' ? '{level}/{x}/{y}/{z}.glb' : '{level}/{x}/{y}.glb';
+      const subUri = scheme === 'OCTREE' ? 'sub/{level}/{x}/{y}/{z}.json' : 'sub/{level}/{x}/{y}.json';
+      const ts = JSON.stringify({
+        asset: { version: '1.1' },
+        geometricError: 100,
+        root: {
+          boundingVolume: { region: sym },
+          geometricError: 100,
+          refine: 'REPLACE',
+          content: { uri },
+          implicitTiling: { subdivisionScheme: scheme, subtreeLevels: 2, availableLevels: 2, subtrees: { uri: subUri } },
+        },
+      });
+      const subKey = scheme === 'OCTREE' ? `${BASE}sub/0/0/0/0.json` : `${BASE}sub/0/0/0.json`;
+      const fetch = mapFetch({ [`${BASE}am.json`]: ts, [subKey]: subtree });
+      const query = prepareRegion({ west: -178, south: 1, east: -176, north: 2, minHeight: 120, maxHeight: 180 });
+      const res = await traverseTileset(new BudgetedFetcher({ fetch }), `${BASE}am.json`, query, { maxGeometricError: 0 });
+      expect(res.issues).toEqual([]);
+      expect(res.selected.map(s => s.url.slice(BASE.length))).toEqual([scheme === 'OCTREE' ? '1/1/0/1.glb' : '1/1/0.glb']);
+    }
+  });
 });

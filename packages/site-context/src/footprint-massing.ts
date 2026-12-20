@@ -139,34 +139,98 @@ export function mergeExtrudedParts(
   };
 }
 
+export const MAX_MASSING_INPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_MASSING_FALLBACK_CALLS = 256;
+export const MAX_MASSING_FALLBACK_BYTES = 32 * 1024 * 1024;
+
 /**
- * Extrude every outline. The bridge refuses a whole batch for one outline it cannot build,
- * so then each one is tried alone and only the refused ones are left out, with the reason.
+ * Extrude every outline under explicit aggregate serialization and retry budgets.
+ * Each item is serialized once; if a batch fails, bounded divide-and-conquer
+ * isolation separates bad outlines without O(N) re-serialization or unbounded retries.
  */
 export async function extrudeEach(
   inputs: Record<string, unknown>[],
   extrude: (inputJson: string) => Promise<string> | string,
+  limits: { maxInputBytes?: number; maxFallbackCalls?: number; maxFallbackBytes?: number } = {},
 ): Promise<Array<{ mesh: RustMassingMesh } | { refused: string }>> {
-  const run = async (batch: Record<string, unknown>[]) => JSON.parse(await extrude(JSON.stringify(batch))) as RustMassingMesh[];
-  let reason: unknown;
-  try {
-    const meshes = await run(inputs);
-    if (meshes.length === inputs.length) return meshes.map(mesh => ({ mesh }));
-    throw new SiteContextFormatError('Massing returned a different number of buildings than requested');
-  } catch (error) {
-    reason = error;
-  }
-  const results: Array<{ mesh: RustMassingMesh } | { refused: string }> = [];
-  for (const input of inputs) {
-    try {
-      const [mesh] = inputs.length > 1 ? await run([input]) : [];
-      if (!mesh) throw reason;
-      results.push({ mesh });
-    } catch (error) {
-      results.push({ refused: error instanceof Error ? error.message : String(error) });
+  if (inputs.length === 0) return [];
+  const maxInputBytes = limits.maxInputBytes ?? MAX_MASSING_INPUT_BYTES;
+  const maxFallbackCalls = limits.maxFallbackCalls ?? MAX_MASSING_FALLBACK_CALLS;
+  const maxFallbackBytes = limits.maxFallbackBytes ?? MAX_MASSING_FALLBACK_BYTES;
+
+  const encoded: string[] = new Array(inputs.length);
+  let totalBytes = 2; // '[' + ']'
+  for (let i = 0; i < inputs.length; i++) {
+    const item = JSON.stringify(inputs[i]);
+    totalBytes += item.length + (i > 0 ? 1 : 0);
+    if (totalBytes > maxInputBytes) {
+      throw new SiteContextFormatError(`Footprint massing request exceeds serialization budget (${maxInputBytes} bytes)`);
     }
+    encoded[i] = item;
   }
+
+  const runRange = async (start: number, end: number): Promise<RustMassingMesh[]> => {
+    const payload = `[${encoded.slice(start, end).join(',')}]`;
+    const meshes = JSON.parse(await extrude(payload)) as RustMassingMesh[];
+    if (meshes.length !== end - start) {
+      throw new SiteContextFormatError('Massing returned a different number of buildings than requested');
+    }
+    return meshes;
+  };
+
+  let rootReason: unknown;
+  try {
+    const meshes = await runRange(0, inputs.length);
+    return meshes.map(mesh => ({ mesh }));
+  } catch (error) {
+    rootReason = error;
+  }
+
+  if (inputs.length === 1) {
+    return [{ refused: rootReason instanceof Error ? rootReason.message : String(rootReason) }];
+  }
+
+  const results: Array<{ mesh: RustMassingMesh } | { refused: string }> = new Array(inputs.length);
+  let fallbackCalls = 0;
+  let fallbackBytes = 0;
+
+  const rangeBytes = (start: number, end: number): number => {
+    let bytes = 2;
+    for (let i = start; i < end; i++) bytes += encoded[i].length + (i > start ? 1 : 0);
+    return bytes;
+  };
+
+  const isolate = async (start: number, end: number): Promise<void> => {
+    const count = end - start;
+    if (count <= 0) return;
+    const cost = rangeBytes(start, end);
+    if (fallbackCalls >= maxFallbackCalls || fallbackBytes + cost > maxFallbackBytes) {
+      const msg = 'Massing fallback retry budget exceeded';
+      for (let i = start; i < end; i++) results[i] = { refused: msg };
+      return;
+    }
+    fallbackCalls++;
+    fallbackBytes += cost;
+    try {
+      const meshes = await runRange(start, end);
+      for (let i = 0; i < meshes.length; i++) results[start + i] = { mesh: meshes[i] };
+      return;
+    } catch (error) {
+      if (count === 1) {
+        results[start] = { refused: error instanceof Error ? error.message : String(error) };
+        return;
+      }
+      const mid = start + Math.floor(count / 2);
+      await isolate(start, mid);
+      await isolate(mid, end);
+    }
+  };
+
+  const mid = Math.floor(inputs.length / 2);
+  await isolate(0, mid);
+  await isolate(mid, inputs.length);
+
   // Nothing worked, so the engine failed rather than an outline.
-  if (inputs.length > 1 && results.every(result => 'refused' in result)) throw reason;
+  if (results.every(result => 'refused' in result)) throw rootReason;
   return results;
 }

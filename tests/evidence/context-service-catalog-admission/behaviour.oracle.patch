@@ -1,6 +1,6 @@
 --- a/packages/site-context/src/providers/elevation-catalog-service.ts
 +++ b/packages/site-context/src/providers/elevation-catalog-service.ts
-@@ -61,7 +61,7 @@
+@@ -76,7 +76,7 @@
        throw new ElevationReadError('invalid-request', 'Elevation bounds disagree with source identity');
      }
      const expected = `https://copernicus-dem-30m.s3.amazonaws.com/${id}/${id}.tif`;

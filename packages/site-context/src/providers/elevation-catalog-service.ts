@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { ELEVATION_CATALOG } from './elevation.js';
+import { DEFAULT_ELEVATION_BUDGET } from './elevation-read.js';
 import { ElevationReadError, elevationServiceEndpoint } from './elevation-range.js';
 import type { ElevationCogSource, ElevationWindowOptions } from './elevation-types.js';
 
@@ -15,10 +16,23 @@ function text(value: unknown, maximum: number): string {
 }
 
 /** Transport admission only; raster interpretation remains the shared COG path. */
-export async function readServiceElevationCatalog(options: ElevationWindowOptions, signal: AbortSignal,
-  usage = { requests: 0, bytes: 0 }) {
+export async function readServiceElevationCatalog(
+  options: ElevationWindowOptions,
+  signal: AbortSignal,
+  usage: { requests: number; bytes: number; reservedBytes?: number } = { requests: 0, bytes: 0, reservedBytes: 0 },
+) {
   if (!options.transport) throw new ElevationReadError('invalid-request', 'Service catalog requires an explicit elevation service transport');
   const endpoint = elevationServiceEndpoint(options.transport.endpoint);
+  const budget = { ...DEFAULT_ELEVATION_BUDGET, ...options.budget };
+  if (signal.aborted) throw new ElevationReadError('cancelled', 'Elevation catalog request cancelled');
+  if (usage.requests >= budget.maxRequests) {
+    throw new ElevationReadError('budget-exceeded', 'Elevation request budget exceeded before catalog discovery');
+  }
+  const usedBytes = usage.reservedBytes ?? usage.bytes;
+  const remainingBytes = budget.maxBytes - usedBytes;
+  if (remainingBytes <= 0) {
+    throw new ElevationReadError('budget-exceeded', 'Elevation byte budget exceeded before catalog discovery');
+  }
   const [west, south, east, north] = options.bounds;
   const url = `${endpoint}/catalog?west=${west}&south=${south}&east=${east}&north=${north}`;
   usage.requests++;
@@ -27,13 +41,14 @@ export async function readServiceElevationCatalog(options: ElevationWindowOption
     await response.body?.cancel();
     throw new ElevationReadError('source-unavailable', `Elevation catalog unavailable (HTTP ${response.status})`);
   }
-  const cap = Math.min(256 * 1024, options.budget?.maxBytes ?? 256 * 1024);
+  const cap = Math.min(256 * 1024, remainingBytes);
   const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let length = 0;
   try {
     for (;;) {
       const chunk = await reader.read(); if (chunk.done) break;
       length += chunk.value.byteLength;
       usage.bytes += chunk.value.byteLength;
+      if (usage.reservedBytes !== undefined) usage.reservedBytes += chunk.value.byteLength;
       if (length > cap) throw new ElevationReadError('budget-exceeded', 'Elevation catalog exceeds its admitted response bytes');
       chunks.push(chunk.value);
     }

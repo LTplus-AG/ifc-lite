@@ -122,16 +122,33 @@ export function subdivideVolume(
   const cells = Math.pow(2, level);
   if (root.region && root.region.length >= 6) {
     const [w, s, e, n, h0, h1] = root.region;
-    const dx = (e - w) / cells;
+    const twoPi = 2 * Math.PI;
+    const lonSpan = e >= w ? e - w : e + twoPi - w;
+    const dx = lonSpan / cells;
     const dy = (n - s) / cells;
-    const west = w + x * dx;
+    let west = w;
+    let east = e;
+    if (dx > 0) {
+      const wrapWest = (rad: number): number => {
+        let v = (((rad + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+        if (Math.abs(v - Math.PI) < 1e-12) v = -Math.PI;
+        return v;
+      };
+      const wrapEast = (rad: number): number => {
+        let v = (((rad + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+        if (Math.abs(v + Math.PI) < 1e-12) v = Math.PI;
+        return v;
+      };
+      west = wrapWest(w + x * dx);
+      east = wrapEast(w + (x + 1) * dx);
+    }
     const south = s + y * dy;
     if (scheme === 'OCTREE') {
       const dz = (h1 - h0) / cells;
       const minH = h0 + z * dz;
-      return { region: [west, south, west + dx, south + dy, minH, minH + dz] };
+      return { region: [west, south, east, south + dy, minH, minH + dz] };
     }
-    return { region: [west, south, west + dx, south + dy, h0, h1] };
+    return { region: [west, south, east, south + dy, h0, h1] };
   }
   if (root.box && root.box.length >= 12) {
     const [cx, cy, cz, xx, xy, xz, yx, yy, yz, zx, zy, zz] = root.box;

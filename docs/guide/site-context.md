@@ -412,13 +412,49 @@ snapshot codec and canonical viewer file loader:
 ifc-lite site-context --import-footprints footprints.citymodel.json --target-crs EPSG:32619 --out footprints.glb --json
 ```
 
-The target must be an explicit projected metre CRS. This is a planar footprint
-preview: zero is a visualization plane, not ground elevation. Original WKB,
-source coordinates, nullable height fields, parent references and contributor
-provenance survive. Declared credit/release is retained without granting usage
-rights. The output states unknown vertical reference and horizontal operation
-accuracy; it cannot qualify engineering placement or imply building massing.
-Input/output aliases are refused. `--target-crs` belongs only to this import mode.
+The target must be an explicit projected metre CRS. By default (`--massing planar`),
+this produces a planar footprint preview where zero is a visualization plane rather
+than ground elevation. Opt-in 3D massing modes are also available via `--massing`:
+
+- `planar` (default): keeps Z=0 visualization-plane footprints without extrusion.
+- `source-heights`: extrudes only features carrying finite `source_height` above `source_min_height`, leaving missing-height footprints planar.
+- `estimated`: also extrudes features without source heights using an explicit visualization estimate, tagged `estimated_height: true` and `height_provenance` on every emitted feature.
+
+Original WKB, source coordinates, nullable height fields, parent references and
+contributor provenance survive once per feature. Declared credit/release is retained
+without granting usage rights. The output states unknown vertical reference and
+horizontal operation accuracy; it cannot qualify engineering placement or claim
+surveyed building heights. Input/output aliases are refused. `--target-crs` and
+`--massing` belong only to this import mode.
+
+## Additional offline analysis, replay and materialization modes
+
+The `ifc-lite site-context` CLI exposes finite, explicit modes whose flags are
+mutually exclusive (only `--json` may accompany each mode, plus the explicit
+companion flag noted below):
+
+- **Bounded corridor planning** (`--plan-corridor corridor.json --out plan.json [--json]`):
+  Evaluates a corridor request against qualified CRS frames through the shared Rust
+  corridor planner and writes the bounded window plan JSON. Reports stop reasons
+  and window/evaluation caps without fabricating unsupported transforms.
+- **Neighborhood solar and shadow occlusion** (`--solar-shadow request.json --out report.json [--json]`):
+  Runs Context-on-BIM and Right-to-Light occlusion checks on explicit input meshes
+  and solar vectors, writing deterministic sun-hour and occlusion reports. Analysis
+  is limited to the supplied mesh geometry and solar sampling schedule.
+- **Survey control residual certification** (`--certify-controls request.json --out receipt.json [--json]`):
+  Certifies independent XY/Z survey control residuals against declared horizontal and
+  vertical tolerances and `IFCG` geoid grid SHA-256 digests, writing a deterministic
+  `receipt_sha256` placement receipt.
+- **Bounded 3D Tiles camera replay** (`--camera-trace trace.json --tileset-origin https://tiles.example --out report.json [--json]`):
+  Replays 1–256 explicit WGS84 camera windows with cumulative network, residency and
+  typed source-identity caps without exporting source geometry. Requires an explicit
+  `--tileset-origin` (HTTPS, or HTTP for localhost only); embedded URL credentials,
+  cross-origin URLs and HTTP redirects are refused before or during transport.
+  Reports headless decoded residency only (GPU/codec heaps are host responsibilities).
+- **Offline elevation materialization** (`--materialize-elevation request.json --out new-package-directory [--elevation-service URL] [--json]`):
+  Fetches a finite elevation region/overview into a verified new frozen package
+  directory using either the pinned catalog or an explicit `--elevation-service`
+  relay, refusing credentials, redirects and pre-existing output directories.
 
 ## Browser relief through a scoped service
 

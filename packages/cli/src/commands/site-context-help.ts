@@ -18,7 +18,7 @@ export const SITE_CONTEXT_HELP = `
     ifc-lite site-context --plan-corridor corridor.json --out plan.json [--json]
     ifc-lite site-context --solar-shadow request.json --out report.json [--json]
     ifc-lite site-context --certify-controls request.json --out receipt.json [--json]
-    ifc-lite site-context --camera-trace trace.json --out report.json [--json]
+    ifc-lite site-context --camera-trace trace.json --tileset-origin https://tiles.example --out report.json [--json]
     ifc-lite site-context --materialize-elevation request.json --out new-package-directory [--elevation-service URL] [--json]
 
   The centre comes from the model's IfcMapConversion (Eastings/Northings), which must be
@@ -42,6 +42,7 @@ export const SITE_CONTEXT_HELP = `
     --certify-controls F Certify survey control residuals and emit a deterministic SHA-256 placement receipt
     --target-crs EPSG:N  Required projected metre CRS for --import-footprints; conversion accuracy unknown
     --camera-trace F    Replay 1–256 explicit camera windows with cumulative network and residency caps
+    --tileset-origin U  Required trusted origin for --camera-trace (HTTPS, or HTTP for localhost; no credentials/redirects)
     --materialize-elevation F  Fetch a finite region/overview into a verified NEW frozen package
     --elevation-service URL   Explicit operator relay used for catalog selection and bounded ranges
     --freeze F          Freeze permitted rendered bytes plus a verified manifest into a NEW --out directory

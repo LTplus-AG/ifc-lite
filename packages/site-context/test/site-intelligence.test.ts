@@ -106,6 +106,10 @@ describe('site-context intelligence engines (Rust/WASM)', () => {
     expect(evalRes.shifts[0]).toBeCloseTo(3.0, 5);
     expect(evalRes.shifts[1]).toBeNull();
 
+    // Incorrect expected SHA-256 digest pin must be refused before evaluation.
+    const wrongSha256 = sha256.startsWith('0') ? `1${sha256.slice(1)}` : `0${sha256.slice(1)}`;
+    await expect(evaluateSiteGeoidGrid(bytes, [[8.5, 47.5]], wrongSha256)).rejects.toThrow(/SHA-256 digest mismatch/i);
+
     const baseRequest = {
       horizontal_crs: 'EPSG:2056',
       vertical_crs: 'EPSG:5728',

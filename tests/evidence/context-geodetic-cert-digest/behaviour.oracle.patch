@@ -4,7 +4,7 @@
    pointsLonLat: readonly (readonly [number, number])[],
    expectedSha256?: string,
  ): Promise<GeoidGridEvaluationResult> {
-   const json = await evaluateGeoidGridPoints(gridBytes, expectedSha256, JSON.stringify(pointsLonLat));
--  return { ...(JSON.parse(json) as GeoidGridEvaluationResult), shifts: [] };
-+  return JSON.parse(json) as GeoidGridEvaluationResult;
+-  const json = await evaluateGeoidGridPoints(gridBytes, undefined, JSON.stringify(pointsLonLat));
++  const json = await evaluateGeoidGridPoints(gridBytes, expectedSha256, JSON.stringify(pointsLonLat));
+   return JSON.parse(json) as GeoidGridEvaluationResult;
  }

@@ -174,3 +174,48 @@ it('keeps the other buildings when the massing engine refuses one', async () => 
   // If none can be built, the engine is at fault and the import says so.
   await expect(prepare(model, source, 'EPSG:32632', { mode: 'source-heights', extrude: refuse(['first', 'refused', 'last']) })).rejects.toThrow(/too far/);
 });
+
+it('does not duplicate WKB or feature attributes per multipart part and bounds massing serialization/retries', async () => {
+  const model = multipartIntermediate(false);
+  const bigHex = 'ab'.repeat(4096);
+  const attrs = model.features[0]!.attributes as Record<string, unknown>;
+  attrs.source_wkb_hex = bigHex;
+  attrs.heavy_payload = 'x'.repeat(8192);
+
+  let sentJson = '';
+  const snap = await prepare(model, source, 'EPSG:32632', {
+    mode: 'source-heights',
+    extrude: (json) => { sentJson = json; return stubExtrude(json); },
+  });
+  const sent = JSON.parse(sentJson) as Array<{ source_wkb_hex: string; attributes: unknown }>;
+  expect(sent).toHaveLength(2);
+  expect(sent.every(item => item.source_wkb_hex === '' && item.attributes === null)).toBe(true);
+  expect(sentJson.length).toBeLessThan(2048);
+  // Original WKB and attributes remain preserved once on the feature itself.
+  const fp = (snap.layers[0]!.features[0]!.attributes as { FootprintPreview: { Attributes: { source: Record<string, unknown> } } }).FootprintPreview.Attributes;
+  expect(fp.source.source_wkb_hex).toBe(bigHex);
+  expect(fp.source.heavy_payload).toBe('x'.repeat(8192));
+
+  // extrudeEach enforces serialization and fallback retry budgets explicitly.
+  const { extrudeEach } = await import('../src/footprint-massing.js');
+  await expect(extrudeEach(
+    [{ id: 'oversized', data: 'z'.repeat(256) }],
+    () => '[]',
+    { maxInputBytes: 128 },
+  )).rejects.toThrow(/serialization budget/i);
+
+  let calls = 0;
+  const many = Array.from({ length: 16 }, (_, i) => ({ id: `b-${i}`, rings: [[[0, 0], [1, 0], [1, 1], [0, 0]]], height: { kind: 'source-attribute', height_m: 10, min_height_m: 0 } }));
+  const isolated = await extrudeEach(
+    many,
+    (json) => {
+      calls++;
+      if (json.includes('"id":"b-7"')) throw new Error('bad-part');
+      return stubExtrude(json);
+    },
+    { maxFallbackCalls: 12 },
+  );
+  expect(calls).toBeLessThanOrEqual(10); // O(log N) bisection instead of 17 linear retries
+  expect(isolated.filter(r => 'refused' in r)).toHaveLength(1);
+  expect('refused' in isolated[7]!).toBe(true);
+});

@@ -184,6 +184,7 @@ pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) 
 
 /// Level zero uses half-open knot spans. At a repeated knot the interval
 /// on its right determines whether a probe can produce a nonzero basis.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn probe_valid(knots: &[f64], t: f64) -> bool {
     let i = knots.partition_point(|&k| k <= t);
     i == 0 || i == knots.len() || knots[i] - knots[i - 1] >= tol::BASIS_EPS
@@ -221,21 +222,19 @@ fn skipped_span_ends(
     bends: &impl Fn(f64, f64, f64) -> bool,
 ) -> Vec<f64> {
     let (lo, hi) = (samples[0], samples[samples.len() - 1]);
-    let mut spans = Vec::new();
-    for pair in distinct.windows(2) {
+    // Check the budget before evaluating the curve. Keep only a cursor
+    // into the knots instead of allocating four parameters per skipped span.
+    let spans = distinct.windows(2).filter_map(|pair| {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
         if b <= a {
-            continue;
+            return None;
         }
-        // The first sample past `a`; `lo <= a < b <= hi` keeps both in range.
         let i = samples.partition_point(|&t| t <= a);
         let (before, after) = (samples[i - 1], samples[i]);
-        if after >= b && (before, after) != (a, b) {
-            if spans.len() == cap {
-                return Vec::new();
-            }
-            spans.push((a, b, before, after));
-        }
+        (after >= b && (before, after) != (a, b)).then_some((a, b, before, after))
+    });
+    if spans.clone().nth(cap).is_some() {
+        return Vec::new();
     }
     let mut ends = Vec::new();
     for (a, b, before, after) in spans {

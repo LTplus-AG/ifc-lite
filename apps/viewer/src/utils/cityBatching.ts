@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Renderer } from '@ifc-lite/renderer/core';
+import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
 import { readPerfFlag } from '../lib/perf/flags.js';
 
 type Scene = ReturnType<Renderer['getScene']>;
@@ -24,7 +25,13 @@ function tiledExport(head: ArrayBuffer): boolean {
     && (sample.match(/IFCTRIANGULATEDFACESET\s*\(/g)?.length ?? 0) >= 4;
 }
 
+// A primary file can arrive before the viewport mounts. Keep only the decision,
+// never the file or header, until the configured renderer takes ownership.
+let unsubscribe: (() => void) | undefined;
+
 export function resetCityBatching(renderer: Renderer | null | undefined): void {
+  unsubscribe?.();
+  unsubscribe = undefined;
   const scene = renderer?.getScene();
   if (!renderer || !scene || !overrides.has(scene)) return;
   scene.setSpatialChunking(overrides.get(scene) ?? null);
@@ -33,8 +40,25 @@ export function resetCityBatching(renderer: Renderer | null | undefined): void {
 }
 
 export function configureCityBatching(renderer: Renderer | null, bytes: number, head: ArrayBuffer): void {
-  if (!renderer || bytes < 1024 ** 3 || !tiledExport(head)
+  if (bytes < 1024 ** 3 || !tiledExport(head)
     || readPerfFlag('chunks') !== undefined || readPerfFlag('quantized') !== undefined) return;
+  if (renderer && isGlobalRendererConfigured(renderer)) {
+    applyCityBatching(renderer);
+    return;
+  }
+  // Applying earlier would let configureInitializedRenderer overwrite the
+  // spatial policy and would save the wrong defaults for the next primary.
+  unsubscribe?.();
+  unsubscribe = subscribeGlobalRenderer(() => {
+    const current = getGlobalRenderer();
+    if (!current || !isGlobalRendererConfigured(current)) return;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    applyCityBatching(current);
+  });
+}
+
+function applyCityBatching(renderer: Renderer): void {
   const scene = renderer.getScene();
   if (!scene || overrides.has(scene) || !configurable(scene)) return;
   overrides.set(scene, scene.getSpatialChunking());

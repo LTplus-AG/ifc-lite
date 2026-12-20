@@ -6,6 +6,7 @@ import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useRef, useState } from 'react';
 import { decodeInstancedShard, type MeshData, type CoordinateInfo } from '@ifc-lite/geometry';
+import { clearGlobalRefs, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { configureCityBatching, resetCityBatching } from '../../utils/cityBatching.js';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
@@ -269,6 +270,31 @@ it('defers the retained tail of a dense preview to finalize without discarding i
   assert.deepEqual(limit.mock.calls.map(call => call.arguments), [[0]]);
 });
 
+
+// #14217 A file can arrive before the viewport mounts or while WebGPU initializes.
+for (const timing of ['before mount', 'during init', 'replaced'] as const) {
+  it(`Manhattan admission ${timing} respects the active primary when viewport defaults arrive`, () => {
+    const { renderer, scene } = harness('exact');
+    Object.assign(renderer, { enableQuantizedBatches: async () => false });
+    const tile = 'IFCCARTESIANPOINTLIST3D(());IFCTRIANGULATEDFACESET();';
+    const head = new TextEncoder().encode('IFCMAPCONVERSION();' + tile.repeat(4)).buffer;
+    const mount = () => setGlobalRendererRef({ current: renderer }, { awaitingConfiguration: true });
+    try {
+      if (timing === 'during init') mount();
+      configureCityBatching(timing === 'during init' ? renderer : null, 1024 ** 3, head);
+      if (timing === 'replaced') resetCityBatching(null);
+      if (timing !== 'during init') mount();
+      scene.setSpatialChunking({ cellSize: 32 });
+      markGlobalRendererConfigured(renderer);
+      assert.deepEqual(scene.getSpatialChunking(), timing === 'replaced' ? { cellSize: 32 } : null);
+      resetCityBatching(renderer);
+      assert.deepEqual(scene.getSpatialChunking(), { cellSize: 32 });
+    } finally {
+      resetCityBatching(renderer);
+      clearGlobalRefs();
+    }
+  });
+}
 
 it('Manhattan keeps spatial chunking for small models and restores it after a tiled primary', async () => {
   const { scene, renderer } = harness('exact');

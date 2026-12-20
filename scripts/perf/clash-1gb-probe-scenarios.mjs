@@ -40,8 +40,8 @@ export async function readClashResultSummary(page) {
     for (let i = 0; i < clashes.length; i++) {
       const c = clashes[i];
       feedStr(c.rule ?? ''); feedStr(c.status); feedStr(c.severity); feedStr(c.distanceKind ?? '');
-      feedStr(normModel(c.a?.model)); feedStr(c.a?.key ?? ''); feedStr(String(c.a?.ref ?? ''));
-      feedStr(normModel(c.b?.model)); feedStr(c.b?.key ?? ''); feedStr(String(c.b?.ref ?? ''));
+      feedStr(normModel(c.a?.model)); feedStr(c.a?.key ?? ''); feedStr(String(c.a?.ref ?? '')); feedStr(c.a?.tag ?? '');
+      feedStr(normModel(c.b?.model)); feedStr(c.b?.key ?? ''); feedStr(String(c.b?.ref ?? '')); feedStr(c.b?.tag ?? '');
       feedF64(c.distance); feedF64(c.depthFloor);
       if (c.point) { feedF64(c.point[0]); feedF64(c.point[1]); feedF64(c.point[2]); } else feedStr('none');
       if (c.bounds?.min && c.bounds?.max) {
@@ -166,8 +166,10 @@ export async function runClashScenario(page, memMonitor, events, opts) {
   if (memMonitor.getPeak) updatePeak(peakOs, memMonitor.getPeak());
 
   const summary = alive() ? await withTimeout(readClashResultSummary(page).catch(() => ({ hasResult: false })), 25_000, () => ({ hasResult: false })) : { hasResult: false };
-  const profile = alive() ? await page.evaluate(() => globalThis.__ifc_lite_clash_last_profile__ ?? null).catch(() => null) : null;
-  const newUnhandled = alive() ? await page.evaluate((prev) => (globalThis.__clashProbeErrors ?? []).slice(prev), prevUnhandled).catch(() => []) : [];
+  const { profile, newUnhandled } = alive() ? await withTimeout(page.evaluate((prev) => ({
+    profile: globalThis.__ifc_lite_clash_last_profile__ ?? null,
+    newUnhandled: (globalThis.__clashProbeErrors ?? []).slice(prev),
+  }), prevUnhandled), 5000, () => { throw new Error('Renderer diagnostics timed out'); }) : { profile: null, newUnhandled: [] };
   const newPageErrors = events.pageErrors.slice(prevErrCount);
   const oom = events.crashed || events.console.some((l) => OOM_RE.test(l)) || newPageErrors.some((e) => OOM_RE.test(e)) || Boolean(summary.error && OOM_RE.test(summary.error));
   const pairs = summary.candidatesExamined || lastProgress?.total || 0;

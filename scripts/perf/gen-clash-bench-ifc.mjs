@@ -115,7 +115,7 @@ export function generateClashBenchIfc(sink, options = {}) {
       const item = emitTfs(rec, mesh.pts, mesh.tris);
       const rep = rec(`IFCSHAPEREPRESENTATION(#${body},'Body','Tessellation',(#${item}))`);
       const pds = rec(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${rep}))`);
-      const el = rec(`${ifcType}('${gid()}',#${oh},'${name}_${bay}',$,$,#${pl},#${pds},$,.ELEMENT.)`);
+      const el = rec(`${ifcType}('${gid()}',#${oh},'${name}_${bay}',$,$,#${pl},#${pds},$,$)`);
       storey.members.push(el);
       flatElements++;
       flatTriangles += mesh.tris.length;
@@ -135,7 +135,7 @@ export function generateClashBenchIfc(sink, options = {}) {
       const mi = rec(`IFCMAPPEDITEM(#${proto.mapId},#${identOp})`);
       const rep = rec(`IFCSHAPEREPRESENTATION(#${body},'Body','MappedRepresentation',(#${mi}))`);
       const pds = rec(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${rep}))`);
-      const el = rec(`${proto.type}('${gid()}',#${oh},'${proto.name}_${bay}${tagSuffix}',$,$,#${pl},#${pds},$,.ELEMENT.)`);
+      const el = rec(`${proto.type}('${gid()}',#${oh},'${proto.name}_${bay}${tagSuffix}',$,$,#${pl},#${pds},$${proto.type === 'IFCFLOWTERMINAL' ? '' : ',$'})`);
       storey.members.push(el);
       instancedElements++;
       instancedTriangles += proto.triCount;

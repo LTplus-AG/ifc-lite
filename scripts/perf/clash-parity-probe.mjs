@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { HARNESS_INIT, SCENE_STATS } from './huge-geometry-page.mjs';
 import { DIALOG_BUTTONS, MEMORY_WARNING, withTimeout } from './oom-load-probe-lib.mjs';
@@ -66,22 +66,10 @@ async function runOneMode(page, mode, timeoutSec) {
 export function diffClashLists(oracle, worker) {
   const diffs = [];
   if (oracle.length !== worker.length) diffs.push(`count mismatch: oracle=${oracle.length} worker=${worker.length}`);
-  const byIdO = new Map(oracle.map((c) => [c.id, c])), byIdW = new Map(worker.map((c) => [c.id, c]));
-  for (const [id, c] of byIdO) {
-    if (!byIdW.has(id)) { diffs.push(`missing in worker: ${id} (status=${c.status} dist=${c.distance})`); if (diffs.length >= 10) return diffs; }
-  }
-  for (const [id, c] of byIdW) {
-    if (!byIdO.has(id)) { diffs.push(`extra in worker: ${id} (status=${c.status} dist=${c.distance})`); if (diffs.length >= 10) return diffs; }
-  }
-  for (let i = 0; i < Math.min(oracle.length, worker.length); i++) {
+  for (let i = 0; i < Math.min(oracle.length, worker.length) && diffs.length < 10; i++) {
     const o = oracle[i], w = worker[i];
-    if (o.id !== w.id) { diffs.push(`order mismatch at [${i}]: oracle=${o.id} worker=${w.id}`); if (diffs.length >= 10) return diffs; continue; }
-    if (o.status !== w.status || o.severity !== w.severity || o.distanceKind !== w.distanceKind
-      || !Object.is(o.distance, w.distance) || !Object.is(o.depthFloor, w.depthFloor)
-      || JSON.stringify(o.point) !== JSON.stringify(w.point) || JSON.stringify(o.bounds) !== JSON.stringify(w.bounds)) {
-      diffs.push(`field diff on ${o.id}`);
-      if (diffs.length >= 10) return diffs;
-    }
+    if (o.id !== w.id) diffs.push(`order mismatch at [${i}]: oracle=${o.id} worker=${w.id}`);
+    else if (!isDeepStrictEqual(o, w)) diffs.push(`field diff on ${o.id}`);
   }
   return diffs;
 }
@@ -134,10 +122,25 @@ export async function runParityCheck(opts) {
       return { models: models.length, compactMeshes: compact, flatMeshes: flat, instancedDrawn: globalThis.__ifc_lite_render_stats__?.()?.frame?.instancedDrawn ?? null };
     });
 
+    await page.evaluate(() => {
+      if (typeof Worker !== 'function') throw new Error('Worker API unavailable for parity check');
+      globalThis.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', ({ data }) => {
+            if (data?.type === 'dupResult' && data.packed instanceof Uint32Array) globalThis.__dupSweepDone = true;
+          });
+        }
+      };
+    });
     const modes = {};
     let allExact = true;
     for (const mode of opts.modes) {
+      await page.evaluate(() => { globalThis.__ifc_lite_clash_last_profile__ = null; globalThis.__dupSweepDone = false; });
       const worker = await runOneMode(page, mode, opts.timeoutSec);
+      const ran = await page.evaluate(m => m === 'duplicates' ? globalThis.__dupSweepDone
+        : globalThis.__ifc_lite_clash_last_profile__?.workers > 0, mode);
+      if (!ran) throw new Error(`${mode} did not complete on the worker route`);
       await page.evaluate(() => globalThis.__ifc_lite_viewer_store__?.getState()?.clearClash?.());
       await page.waitForTimeout(150);
 

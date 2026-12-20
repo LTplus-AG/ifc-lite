@@ -21,7 +21,7 @@ export function subdividedBox(x0, y0, z0, x1, y1, z1, segs, jitterAmp, rand) {
     const a = s * 4, b = a + 4;
     for (let k = 0; k < 4; k++) {
       const kn = (k + 1) & 3;
-      tris.push([a + k, b + k, b + kn], [a + k, b + kn, a + kn]);
+      tris.push([a + k, b + kn, b + k], [a + k, a + kn, b + kn]);
     }
   }
   const last = segs * 4;

@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { subdividedBox } from './clash-bench-meshes.mjs';
 import { generateClashBenchIfc } from './gen-clash-bench-ifc.mjs';
 import { memDelta, updatePeak, withPeakTracking } from './clash-1gb-probe-env.mjs';
 import { evaluateTargetChecks, publishedCompleteResult } from './clash-1gb-probe-scenarios.mjs';
@@ -22,8 +23,23 @@ describe('gen-clash-bench-ifc and clash probes', () => {
     assert.equal(s1.duplicateElements, 1);
     assert.equal(s1.prototypes, 9);
     assert.ok(s1.sampleBayBroadPairs >= 20, `expected >= 20 broad pairs/bay, got ${s1.sampleBayBroadPairs}`);
+    const products = text1.split('\n').filter(line => /^#\d+=IFC(?:BEAM|WALL|SLAB|COLUMN|FLOWTERMINAL|PIPESEGMENT|PIPEFITTING|DUCTSEGMENT|DUCTFITTING|CABLECARRIERSEGMENT)\(/.test(line));
+    assert.equal(products.length, s1.totalElements);
+    for (const line of products) {
+      const attrs = line.slice(line.indexOf('(') + 1, -2).split(',');
+      assert.equal(attrs.length, line.includes('IFCFLOWTERMINAL') ? 8 : 9);
+      assert.equal(attrs.at(-1), '$');
+    }
     assert.ok(text1.startsWith('ISO-10303-21;\n'));
     assert.ok(text1.endsWith('ENDSEC;\nEND-ISO-10303-21;\n'));
+  });
+
+  it('#13287 closes each box edge with opposite orientations', () => {
+    const { tris } = subdividedBox(0, 0, 0, 1, 1, 1, 3, 0);
+    const edges = tris.flatMap(t => t.map((a, i) => [a, t[(i + 1) % 3]]));
+    const directed = new Set(edges.map(([a, b]) => `${a}:${b}`));
+    assert.equal(directed.size, edges.length);
+    for (const [a, b] of edges) assert.ok(directed.has(`${b}:${a}`));
   });
 
   it('tracks high-water OS memory peaks and computes deltas', () => {
@@ -77,6 +93,10 @@ describe('gen-clash-bench-ifc and clash probes', () => {
 
   it('detects signed-zero and ordering differences in diffClashLists', () => {
     const base = { id: 'c1', status: 'hard', severity: 'major', distanceKind: 'mesh', distance: -0, depthFloor: null, point: [0, 0, 0], bounds: null };
+    for (const side of ['a', 'b']) {
+      const tagged = { ...base, [side]: { tag: 'original' } };
+      assert.equal(diffClashLists([tagged], [{ ...base, [side]: { tag: 'changed' } }]).length, 1);
+    }
     const other = { ...base, id: 'c2' };
     assert.ok(diffClashLists([base, other], [other, base]).length > 0);
     assert.deepEqual(diffClashLists([base], [{ ...base }]), []);

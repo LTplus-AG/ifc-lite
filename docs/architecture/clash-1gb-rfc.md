@@ -1,14 +1,7 @@
 # RFC: Smooth 1 GB+ Clash Detection in Chromium & Firefox
 
 - **Status:** The implementation merged in #13203, #13222, #13223, #13226, #13263 and #13286. The probes and this RFC complete the stack in #13287.
-- **Scope:** `rust/clash`, `rust/wasm-bindings`, `packages/clash`, `packages/geometry`, `packages/renderer`, `apps/viewer`
-- **Hard Targets (real browsers with GPU, Chromium & Firefox, including `!crossOriginIsolated`):**
-  - Peak additional OS RAM during clash: **≤ +512 MiB** above loaded-model baseline (zero leak across 3 consecutive runs, verified on non-null OS process-tree samples).
-  - Active viewport orbit FPS while checking: **≥ 55–60 FPS** (`medianCbMs < 4 ms`).
-  - Wall time for ~300k–400k broad-phase candidate pairs on 1 GB (130k+ elements, 13–20M+ triangles): **≤ 10–15 s**.
-  - Mid-run Cancel latency: **< 100 ms** (click-to-UI and click-to-worker-settlement) with full worker/WASM OS memory reclamation.
-  - Bit-exact parity: **100%** green on `cargo test -p ifc-lite-clash` (incl. `bvh_tests`, `bvh_order_parity`, and `TriBvh` ray/AABB/NaN/±0 tests), `packages/clash` `differential.test.ts`, and exact IEEE-754 clash-set + `ruleCoverage` equivalence vs sequential oracle across FZK, Holter, Snowdon, federated models, and synthetic dense MEP.
-  - Bundle budget: **+0 B** `bundle/viewer-eager-js-bytes` regression (lazy-load clash worker + WASM on first use), and `engine-wasm-bytes` under the `10,911,717 B` ratchet ceiling (`10,922,628 B` allowed).
+The targets for hardware Chromium and Firefox, including the non-isolated route, are at most 512 MiB additional process memory, at least 55 FPS during orbit, median callback below 4 ms, at most 15 seconds per dense scan and cancellation under 100 ms. Compare complete results and rule coverage with the sequential oracle. Keep eager viewer bytes flat and use the current [engine WASM budget](../../tests/perf-ratchets/bundle.json) for the lazy engine.
 
 ## 1. Root-Cause Diagnosis & Real-GPU Measurements
 
@@ -16,7 +9,7 @@ The original viewer ran TypeScript clash detection on the main thread. Expanding
 
 ### Historical GPU measurements (`pop-os`, NVIDIA RTX 4000 Ada)
 
-These runs compared the original implementation with the worker stack during development. They describe the measured builds only. The three-run check allows 32 MiB of sampling variation and cannot establish zero leakage.
+These runs compared the original implementation with the worker stack during development. They predate the corrections to IFC4 product attributes, box winding and parity checks. Historical digests omit participant tags. The three-run check allows 32 MiB of sampling variation and cannot establish zero leakage.
 
 Firefox completed the dense All Hard scan without an OOM. It missed all three targets with +720.3 MiB peak growth (limit +512 MiB), 17.5 FPS (minimum 55) and 21.5 s elapsed (limit 15 s).
 
@@ -38,44 +31,14 @@ Firefox completed the dense All Hard scan without an OOM. It missed all three ta
 | `ISSUE_053_20181220Holter_Tower_10.ifc` | `all` / `matrix` / `dup` | 41,542 (287,886) / 0 / 1,200 | 41,542 (287,886) / 0 / 1,200 | **exact** |
 | Federated 2-model (`FZK + mep-smoke-20bays`) | `all` / `matrix` / `dup` | 738 (1,290) / 317 (511) / 1 | 738 (1,290) / 317 (511) / 1 | `75ac537986b75a0f` / `984c5f348afe83d6` (**exact**) |
 
-## 2. Architecture & Correctness Invariants
+## 2. Geometry and scheduling
 
-### (a) Zero-Materialization Broad Phase, Outward Interval Bounds & Compact Exclusions
+The catalog uses the live instance snapshot and compact mesh metadata. It avoids materializing world-space vertices for every occurrence. The broad phase rounds intervals outward at both f32 conversion steps, falling back to transient exact bounds on overflow. Paged queries preserve ordering and apply object and IFC exclusions before counting candidates.
 
-1. **Zero-copy element catalog (`<= 3 ms/slice`):**
-   - **Flat compact meshes (`mesh.compact`):** Never read `mesh.positions`/`mesh.indices` getters or spread `{ ...mesh }`. Carry `decodeOrigin = mesh.compact.origin ?? [0,0,0]` and `placedOrigin = mesh.origin + displayedTranslation` explicitly.
-   - **Flat resident `f32` meshes:** Compute exact `f64` world bounds skipping non-finite coordinates axis-by-axis; drop occurrences with any wholly non-finite axis before rule matching.
-   - **GPU-instanced occurrences (`Scene.getInstancedClashSnapshot`):** Mirrors `getAllInstancedMeshData()` (hidden instances, suppression sets, owner `modelIndex`, parse ranges), reading live `(mat3, origin)` directly from template buffers without materializing world-space `Float32Array`s.
-   - **Released CPU geometry fallback:** Uses `geometryOwnerNeedsReadback` and leases only rows/template spans needed by each admitted chunk, releasing in `finally`.
-2. **Cancellation-safe two-step outward interval bounds:**
-   - Compute exact `f64` interval `[linLo, linHi]` of `m0*x + m4*y + m8*z` widened by `4 * EPS * (|m0|*max|x| + |m4|*max|y| + |m8|*max|z|)`, outward-round through Step 1 `f32` (`[nextDownF32, nextUpF32]`), then if `origin` is not all exact zero, add `origin[a]` widened by `2 * EPS * (|s1| + |origin[a]|)` and outward-round through Step 2 `f32`.
-   - Non-finite/overflow bounds fall back to an exact transient vertex scan before rule matching.
-3. **Exact candidate stream & O(1) IFC exclusions:**
-   - Self-rule (`groupB === null`) queries `inflate(exactA[i], margin)` for `j > i`; cross-group (`groupB !== null`) queries `inflate(exactB[j], margin)` for `i`, skipping `sameClashObject(a, b)` before counting/capping. Workers compute exact `f64` world AABBs and apply the exact asymmetric gate.
-   - `CompactExclusions` indexes per-model `firstAggParent`, `aggChildren`, packed `voidFillEdges`, and `aliasedRefsByKey` for repeated GlobalIds, retaining only a compact snapshot in `lastPublished`.
+Workers widen shared f32 coordinates to f64 for calculation. Each 28-byte flat BVH node holds bounds and a child or triangle index. Remaining-use counts release meshes after their last pair in a chunk. A byte-budgeted LRU limits retained trees across chunks. Oversized pairs run alone and workers recycle above 128 MiB of linear memory.
 
-### (b) Zero-Clone `f32`-Stored / `f64`-Computed `rust/clash`, 28 B `TriBvh` & Memory Admission
+A JavaScript worker sweeps duplicate candidates. The host refines shape signatures per occurrence and prepares the results, targeting 2 ms between yields. Dense groups can exceed that interval. The synchronous Highlight all fixture hydrated zero additional compact meshes. The full Chromium run went from 1 to 121 (+120).
 
-1. **Flat arenas & 28 B `TriBvh` (56 B/tri):** `TriMesh` references shared `f32` arenas (`Flat`, `InstancedTwoStep`, `TransformedOneStep`) and widens vertices to `f64` in registers. `TriBvh` packs `TriNode { min: [f32; 3], max: [f32; 3], right_or_item: u32 }` (28 B/node, `LEAF_BIT = 1 << 31`), preserving exact ordered AABB/ray hits, signed-zero rules (`js_min`/`js_max`), and iterative zero-allocation traversal. Dual-BVH queries plus 13-DOP slab and 12-op triangle separating-plane pruning accelerate diagonal MEP narrow phase ~7.5×.
-2. **Belady + soft-budget LRU cache & `PoolMemoryBudget`:** Within each chunk, exact `remaining_uses[e]` drops `TriMesh`es immediately on their last pair; cross-chunk entries obey a soft `max_bvh_bytes` LRU budget (minimum residency: current pair's two meshes). Coordinator reserves `PoolMemoryBudget` (`256 MiB` ceiling) pre-dispatch, serializing oversized operands (`> 64 MiB`) solo and recycling workers above `128 MiB` linear memory.
-3. **Bounded paged broad phase (`BroadPhaseCursor`):** Holds the `groupA` `Bvh` (~15 MiB for 130.5k elements) and streams `32,768`-pair pages on demand with zero dedup table allocation for disjoint groups and `O(N)` packed `b_pos` dedup for overlapping cross-groups. All packed WASM boundaries validate header/body lengths and missing/OOB slots loudly.
+## 3. Memory estimate
 
-### (c) Instanced Prototypes, Multi-Worker Pool & Phase 2 Smoothness Polish
-
-1. **Instanced prototype sharing & transient compact decoding:** Unique `InstancedTemplateCpu` geometries transfer once per worker; each occurrence transfers a 68-byte record. `instanced_world_vertex` reproduces exact two-step `f32` quantization and `-0.0` preservation. `decodeCompactPositionsIndices` decodes into reusable scratch arenas without mutating `compact-shell`'s hydration cache.
-2. **Worker pool, `!crossOriginIsolated` fallback & buffer ping-pong:** Uses `clamp(min(cores - 1, 6), 2, 6)` workers, zero `SharedArrayBuffer`, `DataCloneError` + URL fallback, generation-fenced `< 100 ms` cancel, and `ChunkBufferPool` worker-to-main `ArrayBuffer` ping-pong to prevent SpiderMonkey GC accumulation on large runs.
-3. **Duplicate detection and publication.** A JavaScript worker runs the candidate sweep in `clash-dup-sweep.ts` without loading WASM. On the host, `clash-duplicates-worker.ts` applies exclusions and refines exact candidates using per-occurrence shape signatures. Before the store update, `clash-publish-prep.ts` filters, groups and sorts results. Its cooperative yield checks target 2 ms slices. Work between checks can take longer, especially in dense groups.
-4. **Highlight all.** The synchronous `highlightAll()` action routes tints through `clashHighlightColors` and `pendingColorUpdates`. The loaded compact fixture hydrated zero additional meshes during the action. In the full Chromium run, the count rose from 1 to 121 (+120) after Highlight all.
-
-## 3. Estimated Memory by Component (130.5k Elements, 19.4M Tris, 400k Pairs, `W = 4`)
-
-| Component | Lifetime | Estimated size |
-|---|---|---|
-| Main-thread lightweight catalog (`f64` intervals + metadata + compact exclusions) | Run only (freed in `finally`) | ~26 MiB |
-| Broad-phase `Bvh` (1 worker, `groupA`, paged 32k cursor) | Rule only | ~16 MiB |
-| Instanced prototypes (9–50 unique templates × `W` workers) | Run only | ~4 MiB |
-| Pool-wide admitted budget (`W` workers: WASM base + `TriBvh` LRU + scratch + ping-pong chunks) | Enforced pre-dispatch by `PoolMemoryBudget` | **≤ 256 MiB** |
-| Result clashes (`30k` clashes) + compact shared-table `ruleCoverage` + groups | Post-clash UI (cleared on Clear) | ~24 MiB |
-| **Sum of listed components** | Four-worker example | **~326 MiB** |
-
-The component estimate excludes browser overhead and transient allocations. It cannot bound OS process-tree memory. Use measured peak growth over the loaded baseline to evaluate the +512 MiB target.
+For 130,500 elements and four workers, the listed components total about 326 MiB. This includes 26 MiB for the catalog, 16 MiB for the broad phase, 4 MiB for prototypes, a 256 MiB pool budget and 24 MiB for 30,000 results. Browser overhead and transient allocations can increase OS usage. Measure the process tree against the loaded baseline.

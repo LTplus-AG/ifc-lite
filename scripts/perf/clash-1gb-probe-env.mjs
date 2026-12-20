@@ -136,35 +136,42 @@ export async function launchWinChrome(cdpPort) {
   const tempWin = execFileSync('cmd.exe', ['/c', 'echo %LOCALAPPDATA%'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\r/g, '').trim() + '\\Temp';
   const tempWsl = execFileSync('wslpath', ['-u', tempWin], { encoding: 'utf8' }).trim();
   const profileWsl = join(tempWsl, `ifclite-clash-probe-${randomBytes(5).toString('hex')}`);
-  mkdirSync(profileWsl, { recursive: true });
   const profileWin = execFileSync('wslpath', ['-w', profileWsl], { encoding: 'utf8' }).trim();
-
-  const child = spawn(WIN_CHROME, [
-    `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profileWin}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-    '--disable-backgrounding-occluded-windows', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist',
-    '--window-size=1600,960', '--window-position=40,40', 'about:blank',
-  ], { detached: true, stdio: 'ignore' });
-  child.unref();
-
-  const cdpHttpUrl = `http://127.0.0.1:${cdpPort}`;
-  const deadline = Date.now() + 25_000;
-  while (Date.now() < deadline) {
-    try { if ((await fetch(`${cdpHttpUrl}/json/version`)).ok) break; } catch { /* swallow-ok: poll CDP startup */ }
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  if (!(await fetch(`${cdpHttpUrl}/json/version`)).ok) throw new Error(`Windows Chrome CDP did not come up on ${cdpHttpUrl}`);
 
   const dispose = async () => {
     try {
-      const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*--remote-debugging-port=${cdpPort}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+      const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${profileWin.replaceAll("'", "''")}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
       execFileSync('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe', ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', ps], { timeout: 10_000, stdio: 'ignore' });
     } catch { /* swallow-ok: best-effort Windows Chrome teardown */ }
     await new Promise((r) => setTimeout(r, 500));
     try { rmSync(profileWsl, { recursive: true, force: true }); } catch { /* swallow-ok: temp profile cleanup */ }
   };
-  return { cdpHttpUrl, profileWsl, profileWin, dispose };
+  const cdpHttpUrl = `http://127.0.0.1:${cdpPort}`;
+  mkdirSync(profileWsl);
+  try {
+    const child = spawn(WIN_CHROME, [
+      `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profileWin}`,
+      '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist',
+      '--window-size=1600,960', '--window-position=40,40', 'about:blank',
+    ], { detached: true, stdio: 'ignore' });
+    let failure;
+    child.once('error', err => { failure = err; });
+    child.unref();
+    const signal = AbortSignal.timeout(25_000);
+    while (!signal.aborted && !failure && child.exitCode === null) {
+      try {
+        const response = await fetch(`${cdpHttpUrl}/json/version`, { signal });
+        if (response.ok && (await response.json()).webSocketDebuggerUrl) return { cdpHttpUrl, profileWsl, profileWin, dispose };
+      } catch { /* swallow-ok: retry until the startup deadline */ }
+      await new Promise(r => setTimeout(r, 250));
+    }
+    throw failure ?? new Error(`Windows Chrome CDP did not come up on ${cdpHttpUrl}`);
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
 }
 
 /** Page-side init script capturing unhandledrejections and live continuous orbit FPS. */

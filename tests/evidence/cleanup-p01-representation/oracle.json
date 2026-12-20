@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Using RepresentationType for the opening role would misclassify a Reference opening carrying a SweptSolid as a new cut (#13373).",
-  "key": "rust/geometry/src/representation/select/effective_type.rs",
-  "mutation": "tests/evidence/cleanup-p01-representation/opening-role.oracle.patch",
-  "test": "rust/geometry/src/representation/entry_policy_tests.rs"
-}

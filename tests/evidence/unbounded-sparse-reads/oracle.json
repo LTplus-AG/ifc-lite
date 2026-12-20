@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Narrowing a coalesced sparse source offset to 32 bits silently reads the wrong STEP records above 4 GiB (#13165).",
-  "key": "apps/viewer/src/lib/unbounded/sparse-tile-closure.ts",
-  "mutation": "tests/evidence/unbounded-sparse-reads/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/unbounded/sparse-tile-closure.test.ts"
-}

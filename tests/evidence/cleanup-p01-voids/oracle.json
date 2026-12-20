@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "A placement without a representation should never hide a layer or prevent traversal to a represented ancestor (#13373).",
-  "key": "rust/geometry/src/void_index/aggregates.rs",
-  "mutation": "tests/evidence/cleanup-p01-voids/layer-owner.oracle.patch",
-  "test": "rust/geometry/tests/void_index_nested_aggregates.rs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/hierarchy/unifiedStoreys.ts",
-  "mutation": "tests/evidence/viewer-unified-storeys/resolve-unified-storey-global-ids.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.decomposed.test.ts",
-  "why": "unifiedStoreys extraction preserves globalId offset resolution; surgical mutation returns raw local ids so the witness test observes the regression."
-}

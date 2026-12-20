@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "findCalls must step over the parenthesized table of it.each(...) before locating the call's own argument list, or each-parameterized tests lose their names and timeouts.",
-  "key": "scripts/lib/vitest-call-sites.mjs",
-  "mutation": "tests/evidence/cleanup-p04-vitest-call-sites/each-modifier.oracle.patch",
-  "test": "scripts/lib/vitest-timeout-audit.test.mjs"
-}

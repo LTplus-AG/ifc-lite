@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "visit_mapped_item in walk/items.rs must compose mapped.transform with node.transform rather than discarding the parent transform, or nested mapped world-frame assertions in walk_tests.rs fail.",
-  "key": "rust/processing/src/analytic_export/walk/items.rs",
-  "mutation": "tests/evidence/cleanup-p02-analytic-pdf-vector/mapped-parent-transform.oracle.patch",
-  "test": "rust/processing/src/analytic_export/walk_tests.rs"
-}

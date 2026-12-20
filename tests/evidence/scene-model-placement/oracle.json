@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/scene-model-placement.ts",
-  "mutation": "tests/evidence/scene-model-placement/shift-bucket-frame-origin.oracle.patch",
-  "test": "packages/renderer/src/scene-entity-transforms.test.ts",
-  "why": "Model placement extraction preserves origin/main behavior; surgical mutation drops shifting bucket.frameOrigin on setModelTranslation so the witness test observes the regression."
-}

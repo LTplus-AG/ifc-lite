@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skip removing a Shift+Enter-deselected search result from selectedEntityIds in search-toggle-selection.ts so the renderer keeps highlighting it and SearchModal.text.toggle.test.tsx fails.",
-  "key": "apps/viewer/src/components/viewer/search-toggle-selection.ts",
-  "mutation": "tests/evidence/search-modal-toggle-highlight/skip-renderer-remove.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/SearchModal.text.toggle.test.tsx"
-}

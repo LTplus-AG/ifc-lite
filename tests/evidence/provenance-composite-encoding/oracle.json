@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Sort raw UTF-8 keys before NFC encoding so the decomposed multi-property vector no longer matches its frozen hash (#13375).",
-  "key": "packages/provenance/src/composite-encoding.ts",
-  "mutation": "tests/evidence/provenance-composite-encoding/nfc-sort.oracle.patch",
-  "test": "packages/provenance/test/golden-vectors.test.ts"
-}

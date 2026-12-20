@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/clash/useClashPanelActions.ts",
-  "mutation": "tests/evidence/viewer-clash-panel-actions/unmount-clears-focus.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/ClashPanel.part2.test.tsx",
-  "why": "useClashPanelActions extraction preserves clearing clash focus when ClashPanel unmounts with no remaining clash host; surgical mutation removes s.clearClashFocus() so the ClashPanel DOM witness observes the regression."
-}

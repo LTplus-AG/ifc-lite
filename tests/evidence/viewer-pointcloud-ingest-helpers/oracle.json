@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Omitting the synthetic pointClouds descriptor in createPointCloudGeometryResult breaks federation identity binding for streamed scans, failing pointCloudIdentity.test.ts (#13379).",
-  "key": "apps/viewer/src/hooks/ingest/pointCloudIngestHelpers.ts",
-  "mutation": "tests/evidence/viewer-pointcloud-ingest-helpers/omit-pointcloud-descriptor.oracle.patch",
-  "test": "apps/viewer/src/hooks/ingest/pointCloudIdentity.test.ts"
-}

@@ -1,7 +1,0 @@
---- a/packages/renderer/src/shadow-mesh-draws.ts
-+++ b/packages/renderer/src/shadow-mesh-draws.ts
-@@ -84,3 +84,3 @@
-       model: mesh.transform.m,
--      origin: [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]],
-+      origin: mesh.rteOrigin ?? [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]],
-     });

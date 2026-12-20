@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "The #13380 ZonesPanel extraction must keep clamping box zone extents to at least 0.05m when edited in ZoneRow.",
-  "key": "apps/viewer/src/components/viewer/ZoneRow.tsx",
-  "mutation": "tests/evidence/cleanup-p08-zones-panel/clamp-box-size.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/ZonesPanel.test.tsx"
-}

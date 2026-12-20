@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Zero out the red channel when parsing 6-digit hex colors in viewer-appearance.ts so viewer_colorize returns [0, g, b, 1] and fails viewer.test.ts (#13375).",
-  "key": "packages/mcp/src/tools/viewer-appearance.ts",
-  "mutation": "tests/evidence/mcp-viewer-appearance/zero-hex-red-channel.oracle.patch",
-  "test": "packages/mcp/src/tools/viewer.test.ts"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Passing isInitialized: false to useRenderUpdates in useViewportRuntimeHooks suppresses render requests on selection changes (#13380).",
-  "key": "apps/viewer/src/components/viewer/viewport/useViewportRuntimeHooks.ts",
-  "mutation": "tests/evidence/viewer-viewport-runtime-hooks/render-updates-initialized.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/Viewport.part2.test.tsx"
-}

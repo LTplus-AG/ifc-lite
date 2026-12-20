@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable null-deletion lookup in resolveComponentKey so deleting a custom-named set member fails component-state assertions (#13375).",
-  "key": "packages/merge/src/component-key.ts",
-  "mutation": "tests/evidence/merge-component-key/null-resolve.oracle.patch",
-  "test": "packages/merge/src/component-state.test.ts"
-}

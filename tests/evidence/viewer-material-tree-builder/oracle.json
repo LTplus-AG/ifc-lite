@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/hierarchy/materialTreeBuilder.ts",
-  "mutation": "tests/evidence/viewer-material-tree-builder/emit-material-group-node.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.decomposed.test.ts",
-  "why": "materialTreeBuilder extraction preserves material group emission; surgical mutation skips non-empty entries so the witness test observes the regression."
-}

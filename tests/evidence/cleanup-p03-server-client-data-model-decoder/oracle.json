@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Moving ServerEntityIndex out of data-model-decoder.ts must keep row materialization identical; an empty-string GlobalId from the server must still read as undefined, not '' (here || weakened to ??).",
-  "key": "packages/server-client/src/server-entity-index.ts",
-  "mutation": "tests/evidence/cleanup-p03-server-client-data-model-decoder/empty-global-id.oracle.patch",
-  "test": "packages/server-client/src/data-model-decoder.test.ts"
-}

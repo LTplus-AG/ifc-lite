@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Invert has_texture() inside mesh_getters.rs so mesh_zero_copy.rs fails (#13382).",
-  "key": "rust/wasm-bindings/src/zero_copy/mesh_getters.rs",
-  "mutation": "tests/evidence/wasm-bindings-mesh-getters/invert-has-texture.oracle.patch",
-  "test": "rust/wasm-bindings/tests/mesh_zero_copy.rs"
-}

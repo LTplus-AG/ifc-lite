@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/scene-partial-and-overrides.ts",
-  "mutation": "tests/evidence/renderer-scene-partial-and-overrides/scene-partial-and-overrides.oracle.patch",
-  "test": "packages/renderer/src/scene-partial-and-overrides.test.ts",
-  "why": "Witnesses setColorOverridesInScene cloning caller tuples so caller mutations do not corrupt retained overrides."
-}

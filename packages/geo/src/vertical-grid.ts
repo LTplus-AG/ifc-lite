@@ -56,6 +56,14 @@ async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 }
 
 function validateHeader(header: GeoidGridHeader): void {
+  if (!header || typeof header !== 'object' || typeof header.grid_id !== 'string'
+    || typeof header.source_vertical_crs !== 'string' || typeof header.target_vertical_crs !== 'string'
+    || typeof header.attribution !== 'string') {
+    throw new RangeError('geoid grid header requires string grid_id, source_vertical_crs, target_vertical_crs and attribution');
+  }
+  if (!Array.isArray(header.bounds) || header.bounds.length !== 4) {
+    throw new RangeError('geoid grid bounds must have four entries');
+  }
   if (!Number.isInteger(header.cols) || !Number.isInteger(header.rows)
     || header.cols < 2 || header.rows < 2 || header.cols > MAX_DIM || header.rows > MAX_DIM) {
     throw new RangeError('geoid grid dimensions must be integers in 2..8192');
@@ -125,7 +133,7 @@ export async function decodeIfcgGeoidGrid(
   const jsonLen = view.getUint32(8, true);
   const dataStart = 12 + jsonLen;
   if (dataStart > bytes.byteLength) throw new Error('truncated IFCG header');
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, dataStart))) as GeoidGridHeader;
+  const header = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(12, dataStart))) as GeoidGridHeader;
   validateHeader(header);
   const count = header.cols * header.rows;
   if (bytes.byteLength - dataStart !== count * 4) {

@@ -178,6 +178,16 @@ function addCoplanarEdges(edgesByKey: Map<string, { start: Point2D; end: Point2D
   }
 }
 
+/** Cuts and silhouettes use the same complete, in-range triangle references. */
+function* indexedTriangles({ positions, indices }: SiteSectionMeshInput) {
+  const count = Math.floor(positions.length / 3);
+  const valid = (index: number) => Number.isInteger(index) && index >= 0 && index < count;
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i]!, b = indices[i + 1]!, c = indices[i + 2]!;
+    if (valid(a) && valid(b) && valid(c)) yield [a, b, c] as const;
+  }
+}
+
 function cutMesh(mesh: SiteSectionMeshInput, basis: PlaneBasis, layer: SiteSectionLayer, entityId?: string): SiteSectionSegment[] {
   const out: SiteSectionSegment[] = [];
   const coplanarEdges = new Map<string, { start: Point2D; end: Point2D; count: number }>();
@@ -188,10 +198,7 @@ function cutMesh(mesh: SiteSectionMeshInput, basis: PlaneBasis, layer: SiteSecti
     seenEdges.add(keyed[2]);
     out.push({ start, end, layer, entityId, depthMetres: 0 });
   };
-  const vCount = Math.floor(mesh.positions.length / 3);
-  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
-    const [i0, i1, i2] = [mesh.indices[i]!, mesh.indices[i + 1]!, mesh.indices[i + 2]!];
-    if (i0 >= vCount || i1 >= vCount || i2 >= vCount) continue;
+  for (const [i0, i1, i2] of indexedTriangles(mesh)) {
     const [a, b, c] = [readProjectedVertex(mesh, i0, basis), readProjectedVertex(mesh, i1, basis), readProjectedVertex(mesh, i2, basis)];
     if ((a[2] > 1e-9 && b[2] > 1e-9 && c[2] > 1e-9) || (a[2] < -1e-9 && b[2] < -1e-9 && c[2] < -1e-9)) continue;
     if (Math.abs(a[2]) <= 1e-9 && Math.abs(b[2]) <= 1e-9 && Math.abs(c[2]) <= 1e-9) {
@@ -208,14 +215,14 @@ function cutMesh(mesh: SiteSectionMeshInput, basis: PlaneBasis, layer: SiteSecti
 }
 
 function buildNeighborSilhouette(building: SiteSectionBuildingInput, basis: PlaneBasis): SiteSectionSegment[] {
-  const vCount = Math.floor(building.mesh.positions.length / 3);
-  if (vCount === 0) return [];
   let [minU, maxU, minV, maxV, minW, maxW] = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
-  for (let i = 0; i < vCount; i += 1) {
-    const [u, v, w] = readProjectedVertex(building.mesh, i, basis);
-    minU = Math.min(minU, u); maxU = Math.max(maxU, u);
-    minV = Math.min(minV, v); maxV = Math.max(maxV, v);
-    minW = Math.min(minW, w); maxW = Math.max(maxW, w);
+  for (const triangle of indexedTriangles(building.mesh)) {
+    for (const i of triangle) {
+      const [u, v, w] = readProjectedVertex(building.mesh, i, basis);
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u);
+      minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+      minW = Math.min(minW, w); maxW = Math.max(maxW, w);
+    }
   }
   // Only project neighbors lying behind the section cut within the configured depth band.
   if (maxW <= 1e-6 || minW > basis.depth || maxU - minU < 1e-4 || maxV - minV < 1e-4) return [];
@@ -246,7 +253,7 @@ export function generateSiteContextSection(input: SiteSectionInput): SiteSection
   for (const b of input.neighborBuildings ?? []) {
     const cuts = cutMesh(b.mesh, basis, 'SITE-NEIGHBORS-CUT', b.id);
     if (cuts.length > 0) {
-      neighborCutSegs.push(...cuts);
+      for (const cut of cuts) neighborCutSegs.push(cut);
     } else {
       neighborSilSegs.push(...buildNeighborSilhouette(b, basis));
     }

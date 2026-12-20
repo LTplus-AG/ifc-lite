@@ -220,7 +220,39 @@ describe('generateSiteContextSection', () => {
       },
     }).existingGroundProfile;
     const [trunk, low, high] = [[0, 1, 2], [1, 3, 4], [1, 5, 6]] as const;
-    expect(profiles([...trunk, ...low, ...high])).toEqual(profiles([...trunk, ...high, ...low]));
+    const chains = profiles([...trunk, ...low, ...high]);
+    expect(chains).toEqual(profiles([...trunk, ...high, ...low]));
+    const links = chains.flatMap(chain => chain.slice(1).map((end, i) => [chain[i]!.x, chain[i]!.y, end.x, end.y]));
+    expect(links).toHaveLength(3);
+    expect(links).toEqual(expect.arrayContaining([[0, 0, 1, 0], [1, 0, 2, 1], [1, 0, 2, 2]]));
+  });
+
+  it('bounds silhouettes by complete indexed triangles only (#14197)', () => {
+    const positions = [0, 10, 0, 1, 10, 0, 0, 10, 1, 1000, 10, 1000];
+    const silhouette = (indices: number[]) => generateSiteContextSection({
+      plane: { origin: [0, 0], direction: [1, 0] },
+      neighborBuildings: [{ id: 'indexed', mesh: { positions, indices } }],
+    });
+    expect(silhouette([0, 1, 2, 3, 0, 99, 3]).bounds).toEqual({ min: { x: 0, y: 0 }, max: { x: 1, y: 1 } });
+    for (const indices of [[], [3, 0], [3, 0, -1], [3, 0, 0.5]]) {
+      expect(silhouette(indices).segments).toEqual([]);
+    }
+  });
+
+  it('keeps large neighbor cuts without spreading them as arguments (#14197)', () => {
+    const count = 150_000;
+    const positions = new Float32Array(count * 9);
+    const indices = new Uint32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions.set([i, 0, 0, i, 0, 1, i, 1, 0], i * 9);
+      indices.set([3 * i, 3 * i + 1, 3 * i + 2], 3 * i);
+    }
+    const section = generateSiteContextSection({
+      plane: { origin: [0, 0], direction: [1, 0] },
+      neighborBuildings: [{ id: 'dense', mesh: { positions, indices } }],
+    });
+    expect(section.stats.neighborCutSegments).toBe(count);
+    expect(section.bounds?.max).toEqual({ x: count - 1, y: 1 });
   });
 
   it('scales parcel vertical tick markers proportionally to the section vertical span', () => {

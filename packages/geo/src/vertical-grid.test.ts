@@ -33,6 +33,36 @@ async function sampleSwissGeoidGrid() {
 }
 
 describe('IFCG vertical datum shift grids', () => {
+  it('reads the IFCG v1 bytes pinned by the Rust encoder test (#14197)', async () => {
+    const bytes = Buffer.from(
+      'SUZDRwEAAADhAAAAeyJncmlkX2lkIjoiY2hnZW8yMDA0LXRlc3QiLCJzb3VyY2VfdmVydGljYWxfY3JzIjoiRVBTRzozODU1IiwidGFyZ2V0X3ZlcnRpY2FsX2NycyI6IkVQU0c6NTcyOCIsImJvdW5kcyI6WzcuMCw0Ni4wLDkuMCw0OC4wXSwiY29scyI6Mywicm93cyI6Mywibm9kYXRhIjotOTk5OS4wLCJhY2N1cmFjeV9tZXRyZXMiOjAuMDIsImF0dHJpYnV0aW9uIjoiU3ludGhldGljIGdlb2lkIHRlc3QgZ3JpZCJ9AACAPwAAAEAAAEBAAAAAQAAAQEAAAIBAAABAQAAAgEAAPBzG',
+      'base64',
+    );
+    const grid = await decodeIfcgGeoidGrid(bytes, '8be742c1b2f115ce82e50f27a80e916309f3443d721515914f18a580d867c226');
+    assert.equal(grid.gridId, 'chgeo2004-test');
+    assert.deepEqual(grid.bounds, [7, 46, 9, 48]);
+    assert.equal(grid.evaluate(7.5, 46.5), 2);
+    assert.equal(grid.evaluate(8.5, 47.5), null);
+  });
+
+  it('refuses malformed IFCG identity, CRS, attribution and bounds (#14197)', async () => {
+    const { bytes } = await sampleSwissGeoidGrid();
+    const start = 12 + new DataView(bytes.buffer).getUint32(8, true);
+    const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, start))) as Record<string, unknown>;
+    for (const invalid of [
+      { grid_id: 17 }, { source_vertical_crs: null }, { target_vertical_crs: undefined },
+      { attribution: false }, { bounds: [8, 47, 9, 48, 49] },
+    ]) {
+      const json = new TextEncoder().encode(JSON.stringify({ ...header, ...invalid }));
+      const wire = new Uint8Array(12 + json.length + bytes.length - start);
+      wire.set(bytes.subarray(0, 8));
+      new DataView(wire.buffer).setUint32(8, json.length, true);
+      wire.set(json, 12);
+      wire.set(bytes.subarray(start), 12 + json.length);
+      await assert.rejects(decodeIfcgGeoidGrid(wire), /geoid grid (header|bounds)/);
+    }
+  });
+
   it('round-trips, bilinearly interpolates, and refuses nodata or tampered SHA-256', async () => {
     const { bytes, sha256 } = await sampleSwissGeoidGrid();
     const grid = await decodeIfcgGeoidGrid(bytes, sha256);

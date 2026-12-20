@@ -34,6 +34,8 @@ fn binary_geoid_grid_roundtrips_interpolates_and_refuses_nodata_or_tamper() {
     // Row 0 (lat=46): 1.0, 2.0, 3.0; Row 1 (lat=47): 2.0, 3.0, 4.0; Row 2 (lat=48): 3.0, 4.0, nodata
     let values = vec![1.0, 2.0, 3.0, 2.0, 3.0, 4.0, 3.0, 4.0, -9999.0];
     let (bytes, sha) = encode_geoid_grid(&header, &values).unwrap();
+    // #14197: the TypeScript reader carries this exact IFCG v1 fixture.
+    assert_eq!(sha, "8be742c1b2f115ce82e50f27a80e916309f3443d721515914f18a580d867c226");
     let grid = decode_geoid_grid(&bytes, Some(&sha)).unwrap();
 
     // Centre of lower-left cell (lon=7.5, lat=46.5): average of 1, 2, 2, 3 = 2.0

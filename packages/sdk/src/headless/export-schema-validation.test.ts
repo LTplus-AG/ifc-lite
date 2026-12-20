@@ -41,6 +41,8 @@ describe('SDK bim.export.ifc runtime schema validation', () => {
     try {
       const wallRefs = m4.bim.query().byType('IfcWall').toArray().map((e) => e.ref);
       for (const bad of ['BOGUS_SCHEMA', '', '   ', 'IFCX']) {
+        expect(() => m4.bim.export.ifc(undefined, { schema: bad as never, includeMutations: false }))
+          .toThrow(/unsupported target schema/);
         expect(() => m4.bim.export.ifc(wallRefs, { schema: bad as never, includeMutations: false }))
           .toThrow(/unsupported target schema/);
         expect(() => m4.bim.export.ifc(undefined, { schema: bad as never })).toThrow(/unsupported target schema/);
@@ -57,6 +59,8 @@ describe('SDK bim.export.ifc runtime schema validation', () => {
       const [firstWall] = wallRefs;
       expect(firstWall).toBeDefined();
       m4.bim.mutate.setProperty(firstWall, 'Pset_ExportTest', 'Marker', 'PendingEdit14354');
+      expect(() => m4.bim.export.ifc(undefined, { schema: 'BOGUS_SCHEMA' as never, includeMutations: false }))
+        .toThrow(/unsupported target schema/);
       const clean = m4.bim.export.ifc(wallRefs, { schema: 'IFC2X3', includeMutations: false });
       expect(schemaLine(clean)).toBe("FILE_SCHEMA(('IFC2X3'));");
       expect(stepText(clean)).not.toContain('PendingEdit14354');

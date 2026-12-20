@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,5 +71,26 @@ describe('CLI --format ifc --schema runtime validation', () => {
     const outMerge = outFile('merge-4x3.ifc');
     await mergeCommand([SAMPLE_IFC2X3, SAMPLE_IFC4, '--schema', 'IFC4X3_ADD2', '--out', outMerge]);
     expect(schemaLine(outMerge)).toBe("FILE_SCHEMA(('IFC4X3_ADD2'));");
+  }, 60_000);
+
+  it('preserves explicit same-family revision when FILE_SCHEMA is absent while keeping verbatim round-trip when present', async () => {
+    const outSameFamily = outFile('same-family-roundtrip.ifc');
+    await exportCommand([SAMPLE_IFC4, '--format', 'ifc', '--schema', 'IFC4_ADD2_TC1', '--out', outSameFamily]);
+    expect(Buffer.compare(readFileSync(outSameFamily), readFileSync(SAMPLE_IFC4))).toBe(0);
+    expect(schemaLine(outSameFamily)).toBe("FILE_SCHEMA(('IFC4'));");
+
+    const withoutFileSchema = readFileSync(SAMPLE_IFC4, 'utf-8').replace(/^FILE_SCHEMA\([^\n]*\r?\n/m, '');
+    expect(withoutFileSchema).not.toContain('FILE_SCHEMA(');
+    const noSchemaInput = outFile('hello-wall-no-file-schema.ifc');
+    writeFileSync(noSchemaInput, withoutFileSchema, 'utf-8');
+
+    const outNoSchemaFull = outFile('no-schema-full-tc1.ifc');
+    await exportCommand([noSchemaInput, '--format', 'ifc', '--schema', 'IFC4_ADD2_TC1', '--out', outNoSchemaFull]);
+    expect(schemaLine(outNoSchemaFull)).toBe("FILE_SCHEMA(('IFC4_ADD2_TC1'));");
+    expect(readFileSync(outNoSchemaFull, 'utf-8')).toContain('IFCWALL');
+
+    const outNoSchemaFiltered = outFile('no-schema-filtered-tc1.ifc');
+    await exportCommand([noSchemaInput, '--format', 'ifc', '--type', 'IFCWALL', '--schema', 'IFC4_ADD2_TC1', '--out', outNoSchemaFiltered]);
+    expect(schemaLine(outNoSchemaFiltered)).toBe("FILE_SCHEMA(('IFC4_ADD2_TC1'));");
   }, 60_000);
 });

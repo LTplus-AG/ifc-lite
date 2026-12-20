@@ -182,6 +182,97 @@ fn room<const N: usize>(pts: [Pt; N], half: [f64; N], snap: f64) -> SpacePlate {
     SpacePlate::build(&segs, opts(snap, 0.5))
 }
 
+// #14211. Exercise each offset path separately so either regression is visible.
+fn assert_inset_refused(plate: SpacePlate, gap: bool) {
+    let f = only_room(&plate);
+    let ring = if gap {
+        plate.gap_boundary(f, -1.0)
+    } else {
+        plate.net_outline(f, true)
+    };
+    assert_same_ring(&ring, &plate.face_outline(f), if gap { "gap" } else { "net" });
+}
+
+fn notched_room() -> SpacePlate {
+    // Every inset vertex is inside. Two horizontal edges cross the exterior notch.
+    room(
+        [[0., 0.], [10., 0.], [10., 6.], [6., 6.], [6., 3.], [4., 3.], [4., 6.], [0., 6.]],
+        [4., 8., 5., 1., 1., 1., 2.5, 8.],
+        0.01,
+    )
+}
+
+fn passage(half: f64) -> SpacePlate {
+    // At 0.25 m per side the half-metre passage collapses to a doubled segment.
+    room(
+        [
+            [0., 0.], [3., 0.], [3., 1.25], [5., 1.25], [5., 0.], [8., 0.],
+            [8., 3.], [5., 3.], [5., 1.75], [3., 1.75], [3., 3.], [0., 3.],
+        ],
+        [half; 12],
+        0.01,
+    )
+}
+
+fn inverted_split() -> SpacePlate {
+    // The short piece still points east, but the whole south wall runs west.
+    room(
+        [[0., 0.], [0.125, 0.], [1., 0.], [1., 1.], [0., 1.]],
+        [0.8125, 0.6875, 0.75, 0.75, 0.75],
+        0.01,
+    )
+}
+
+#[test]
+fn net_edge_cannot_cross_a_notch_14211() {
+    assert_inset_refused(notched_room(), false);
+}
+
+#[test]
+fn gap_edge_cannot_cross_a_notch_14211() {
+    assert_inset_refused(notched_room(), true);
+}
+
+#[test]
+fn net_passage_cannot_collapse_to_a_bridge_14211() {
+    assert_inset_refused(passage(0.25), false);
+}
+
+#[test]
+fn gap_passage_cannot_collapse_to_a_bridge_14211() {
+    assert_inset_refused(passage(0.25), true);
+}
+
+#[test]
+fn net_split_cannot_hide_an_inversion_14211() {
+    assert_inset_refused(inverted_split(), false);
+}
+
+#[test]
+fn gap_split_cannot_hide_an_inversion_14211() {
+    assert_inset_refused(inverted_split(), true);
+}
+
+#[test]
+fn an_open_passage_and_an_authored_bridge_survive_an_inset_14211() {
+    let plate = passage(0.24);
+    let f = only_room(&plate);
+    let expected = 2.0 * 2.52 * 2.52 + 2.48 * 0.02;
+    for ring in [plate.net_outline(f, true), plate.gap_boundary(f, -1.0)] {
+        assert!((signed_area(&ring) - expected).abs() < 1e-9, "{ring:?}");
+    }
+
+    // The tie to the island already traverses the same segment twice.
+    let mut segs = rect([0., 0.], [8., 6.], 0.25);
+    segs.extend(rect([3., 2.], [5., 4.], 0.0));
+    segs.push(InputSegment::new([5., 3.], [8., 3.], Some(9)));
+    let plate = SpacePlate::build(&segs, opts(0.01, 0.5));
+    let f = plate.rooms().find(|&f| (plate.face_area(f) - 44.).abs() < 1e-9).unwrap();
+    for ring in [plate.net_outline(f, true), plate.gap_boundary(f, -1.0)] {
+        assert!((signed_area(&ring) - (7.5 * 5.5 - 4.)).abs() < 1e-9, "{ring:?}");
+    }
+}
+
 #[test]
 fn a_gap_inset_falls_back_when_a_narrow_arm_folds_over_14048() {
     let plate = room(

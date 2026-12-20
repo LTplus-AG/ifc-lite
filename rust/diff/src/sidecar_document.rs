@@ -4,6 +4,7 @@
 //! Creation, parsing, validation and serialization of lossless sidecar documents.
 use std::collections::HashSet;
 use std::fmt;
+mod claims;
 use crate::sidecar_value::{DocumentValue as Value, JsString};
 use crate::sidecar_json;
 pub use crate::sidecar_parse::parse_ordered_json;
@@ -52,13 +53,6 @@ fn select(value: &Value, required: &[&str], optional: &[&str]) -> Value {
     Value::Object(fields)
 }
 fn key(value: &Value) -> &[u16] { value.as_string().map(JsString::units).unwrap_or(&[]) }
-/// `JSON.stringify` of the claim tuple, the creators' duplicate key (#8088).
-/// A missing field encodes as `null`, as `undefined` does in a JS array. A
-/// non-string or non-array field therefore never shares a key with an empty
-/// string or list (#14048).
-fn signature(fields: &[&Value]) -> String {
-    sidecar_json::serialize(&Value::Array(fields.iter().map(|&field| field.clone()).collect()))
-}
 /// JavaScript truthiness, as the creators test `if (entry.shares)`.
 fn truthy(value: &Value) -> bool {
     match value {
@@ -127,16 +121,7 @@ pub fn create_sidecar_document(init: &Value, kind: SidecarKind, valid_date: impl
     let Some(input) = init["entries"].as_array() else {
         return Err(SidecarDocumentError { message: format!("Invalid {} sidecar: entries must be an array", kind.label()).into() });
     };
-    let mut seen = HashSet::new();
-    let mut entries = vec![];
-    for entry in input {
-        // Structural tuples retain field/array boundaries and lossless UTF-16
-        // keys, including delimiter code units (#8088). Provenance is first-wins.
-        let tuple = if lineage { signature(&[&entry["relation"], &entry["base"], &entry["head"]]) }
-            else { signature(&[&entry["base"], &entry["here"]]) };
-        if !seen.insert(tuple) { continue; }
-        entries.push(normalize_entry(entry, lineage));
-    }
+    let mut entries = claims::unique_entries(input, lineage);
     entries.sort_by(|a, b| {
         let (ab, bb, ah, bh) = if lineage { (&a["base"][0], &b["base"][0], &a["head"][0], &b["head"][0]) }
             else { (&a["base"], &b["base"], &a["here"], &b["here"]) };
